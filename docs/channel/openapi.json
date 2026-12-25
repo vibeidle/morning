@@ -1,0 +1,2793 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "morning Channel HTTP API",
+    "version": "1",
+    "description": "Channel downstream routes: GET /tools, POST /call, GET /resources, POST /resources/read, and GET/HEAD /files/*. Sending uses the message.send tool; upstream incremental sync uses sync.delta events; resource changes emit resources.changed. See [docs/channel/README.md](README.md) for minimum tier requirements, transports, and quickstart."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Access through an authorized Channel tunnel"
+    }
+  ],
+  "paths": {
+    "/tools": {
+      "get": {
+        "operationId": "listTools",
+        "summary": "List all tool declarations",
+        "description": "Required. Return complete declarations in one response, without pagination. Custom inputs use JSON Schema 2020-12 with an object root, compiled and validated by morning before calls; output schemas are descriptive only. Standard names use morning's fixed schema/readOnly/stream definitions.",
+        "responses": {
+          "200": {
+            "description": "Success; omit data when there is no result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Response"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "ok"
+                        },
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "items"
+                          ],
+                          "properties": {
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/ToolSpec"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; retain known partial results without replaying native operations. Unknown operations return 404; unsupported methods return 405.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/call": {
+      "post": {
+        "operationId": "callTool",
+        "summary": "Call a tool",
+        "description": "Execute once without automatic side-effect replay. Unknown tools return HTTP 404 with code channel.tool_not_found. Omitted arguments become {}. stream=false returns a JSON object; stream=true requires declared streaming support. Accept derives from stream. JSON uses the total tool timeout; SSE has no total deadline, pings every 15s, and closes after 60s without bytes. Standard arguments/results are in x-standard-tools. sync.pull requires stream:true and sync.header/contact/group/trailer/done order; commit only after count and Seq validation. Failures before streaming use the JSON error envelope. gzip is supported; flush every frame and ping.",
+        "responses": {
+          "200": {
+            "description": "JSON data must be an object, {} without a result; sync.pull is SSE only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Response"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "ok"
+                        },
+                        "data": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": ": ping\n\nid: 1\nevent: sync.header\ndata: {\"seq\":1}\n\nid: 2\nevent: sync.trailer\ndata: {\"seq\":1}\n\nid: 3\nevent: done\ndata: {}\n\n"
+              }
+            }
+          },
+          "default": {
+            "description": "Error; retain known partial results without replaying native operations. Unknown operations return 404; unsupported methods return 405.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolCallRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/resources": {
+      "get": {
+        "operationId": "listResources",
+        "summary": "List declared resources",
+        "description": "Optional MCP-style resources endpoint. Return read-only resource metadata (such as ui://manifest and skill://<name>/SKILL.md) sorted ascending by URI with optional cursor pagination. Channels that do not support resources return 404.",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque exclusive pagination cursor from the previous page's nextCursor."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resource declaration page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Response"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "ok"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/ResourceListResult"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; 404 means the Channel does not support resources; unsupported methods return 405.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/resources/read": {
+      "post": {
+        "operationId": "readResource",
+        "summary": "Read a declared resource",
+        "description": "Read one declared resource by URI. Reject unknown request members or empty URI with 400; unknown resource URI returns 404; unsupported methods return 405.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceReadReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Resource contents.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Response"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "ok"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/ResourceReadResult"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; unknown URI returns 404; invalid body returns 400; unsupported methods return 405.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/files/{path}": {
+      "get": {
+        "operationId": "getFile",
+        "summary": "Get file",
+        "description": "Return Channel file content. Name, extension, and query are descriptive; Content-Type comes from the file. Support Range (206/416) and conditional requests (304). Files in independent object storage may return 302 with absolute HTTPS Location; Cache-Control: private, no-store is recommended. Unknown IDs return 404; known but unready files return 503.",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "<fileID>, <fileID>.<ext>, or <fileID>/<name>.<ext>; name is one URL-encoded path segment. FileID is a file UUIDv7 TypeID."
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true,
+            "description": "Descriptive parameters forwarded unchanged, without changing resource identity or content."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Binary file content.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial Range content.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "302": {
+            "description": "Redirect to object storage; Location is an absolute HTTPS URL."
+          },
+          "default": {
+            "description": "Errors use the JSON envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "headFile",
+        "summary": "Get file headers",
+        "description": "Same path and redirect semantics as GET, without a body.",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "<fileID>, <fileID>.<ext>, or <fileID>/<name>.<ext>; name is one URL-encoded path segment. FileID is a file UUIDv7 TypeID."
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true,
+            "description": "Descriptive parameters forwarded unchanged, without changing resource identity or content."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File response headers."
+          },
+          "302": {
+            "description": "Redirect to object storage."
+          },
+          "default": {
+            "description": "Error."
+          }
+        }
+      }
+    },
+    "/api/channel/tasks": {
+      "post": {
+        "description": "Replace the entire live connection's in-memory list in source order; [] clears it. Identity comes only from the authenticated Channel session or bound tunnel, never the body. At most 64 unique tasks; invalid reports leave the previous list unchanged. Disconnect, heartbeat expiry and server restart discard tasks without replay. No database writes or events. A finished task cannot change while retained; running cannot return to pending. Reports require a ready connection and do not refresh the heartbeat.",
+        "operationId": "reportChannelTasks",
+        "parameters": [
+          {
+            "description": "Registered Channel ID; the authenticated tunnel supplies identity without headers",
+            "in": "header",
+            "name": "X-Channel-ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Registered client fingerprint; the authenticated tunnel supplies identity without headers",
+            "in": "header",
+            "name": "X-Finger",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/http.ChannelTasksReq",
+                "description": "Complete task list; at most 1 MiB; unknown fields, duplicate keys and extra JSON values are rejected",
+                "summary": "body"
+              }
+            }
+          },
+          "description": "Complete task list; at most 1 MiB; unknown fields, duplicate keys and extra JSON values are rejected",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/http.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/http.Response"
+                }
+              }
+            },
+            "description": "Invalid arguments, lengths, state or transition; previous list unchanged"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/http.Response"
+                }
+              }
+            },
+            "description": "Missing or invalid Channel session"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/http.Response"
+                }
+              }
+            },
+            "description": "Channel connection is not ready or is offline"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/http.Response"
+                }
+              }
+            },
+            "description": "Service failure"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Report Channel tasks",
+        "tags": [
+          "Channel access"
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Media": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "URL is a stable media reference: media://<fileID>[.ext][/name.ext][?extra], or a stable, anonymously accessible public absolute http(s) URL with a host and no credentials or fragment. Temporary signed URLs, private-network addresses, and local paths are forbidden. Saving only a reference does not guarantee offline attachment access."
+          },
+          "type": {
+            "type": "string",
+            "description": "Type is the media category, using the MediaType constants defined in this file."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name is the source filename or display name; empty when absent."
+          },
+          "mimeType": {
+            "type": "string",
+            "description": "MIMEType is the source-provided MIME type; empty when absent."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Size is the known file byte count; zero does not distinguish absent size from an empty file."
+          },
+          "width": {
+            "type": "integer",
+            "description": "Width is the known pixel width for images/video only; zero means absent."
+          },
+          "height": {
+            "type": "integer",
+            "description": "Height is the known pixel height for images/video only; zero means absent."
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "DurationMilliseconds is the known duration in milliseconds for voice/video only; zero means absent."
+          },
+          "thumbnail": {
+            "type": "string",
+            "description": "Thumbnail is this video's cover, a stable media reference under the same constraints as url; empty means no cover. The cover is a separate media item, downloaded and backed up independently without taking the video's resource slot."
+          }
+        },
+        "required": [
+          "url",
+          "type"
+        ]
+      },
+      "ToolSpec": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+            "description": "Tool name; standard names are reserved, while custom names require no prefix."
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "Tool description."
+          },
+          "inputSchema": {
+            "description": "Required for custom tools: JSON Schema 2020-12 with an object root and no external references.",
+            "type": "object"
+          },
+          "outputSchema": {
+            "description": "Optional result JSON Schema, descriptive only.",
+            "type": "object"
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Total JSON timeout; omitted uses morning's default, and values above the limit are capped."
+          },
+          "readOnly": {
+            "type": "boolean",
+            "default": false
+          },
+          "stream": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "GroupMember": {
+        "type": "object",
+        "properties": {
+          "contactID": {
+            "type": "string",
+            "description": "ContactID is the source contact ID; the corresponding Contact need not be synced."
+          },
+          "nickName": {
+            "type": "string",
+            "description": "NickName is the source group nickname and does not replace the contact name."
+          },
+          "payload": {
+            "description": "Payload is a source extension JSON object; omission means absent.",
+            "type": "object"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Source-maintained display name; members prefer group nickname, then remark, name, and ID."
+          },
+          "sortName": {
+            "type": "string",
+            "description": "Source-maintained sort key, stored unchanged by the server."
+          },
+          "name": {
+            "type": "string",
+            "description": "Snapshot of the member's contact name."
+          },
+          "remark": {
+            "type": "string",
+            "description": "Snapshot of the member's contact remark."
+          }
+        },
+        "required": [
+          "contactID",
+          "displayName",
+          "sortName",
+          "name",
+          "remark"
+        ],
+        "description": "Group member details; ownership comes from the parent group or request path."
+      },
+      "Message": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ID is the source record's original key, scoped by the registered account and parent resource."
+          },
+          "sessionID": {
+            "type": "string",
+            "description": "SessionID is the original session ID containing the message; session details need not be synced."
+          },
+          "sessionName": {
+            "type": "string",
+            "description": "SessionName is a source-provided session-name snapshot, not session identity."
+          },
+          "senderID": {
+            "type": "string",
+            "description": "SenderID is the source sender ID; empty when unavailable, such as for system messages."
+          },
+          "senderName": {
+            "type": "string",
+            "description": "SenderName is the source-provided sender display name; the contact need not be synced."
+          },
+          "isSelf": {
+            "type": "boolean",
+            "description": "IsSelf is source confirmation that the current Channel account sent the message."
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Time is the source event time; zero means unknown and is not replaced with local receipt time."
+          },
+          "type": {
+            "type": "string",
+            "description": "Type is the standard message category, using this file's MessageType constants."
+          },
+          "content": {
+            "type": "string",
+            "description": "Content is the standard message body, interpreted according to Type."
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Media"
+            },
+            "description": "Media is the message's attachment list."
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Mention"
+            },
+            "description": "Mentions is the message's mention list."
+          },
+          "payload": {
+            "description": "Payload is a source extension JSON object; omission means absent. Standard fields include quote, link, location, contact, forward, transcript, and turn. All read paths limit payload to 512 KiB; on-demand blocks use submessage.list.",
+            "type": "object"
+          },
+          "isMentionSelf": {
+            "type": "boolean",
+            "description": "Explicit mention of the current account; false means unconfirmed and everyone mentions do not count. morning normalizes using structured Mentions and Channel.SelfID."
+          },
+          "replyTo": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "",
+              "unconsumed",
+              "running",
+              "succeeded",
+              "failed",
+              "canceled",
+              "interrupted"
+            ]
+          },
+          "subsessionID": {
+            "type": "string",
+            "description": "SubsessionID identifies the message's subagent subsession; empty means the root timeline."
+          },
+          "subsessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubsessionSummary"
+            },
+            "maxItems": 64,
+            "description": "Subsessions is the authoritative set of the anchor's direct child subsessions, in stable creation order; an empty array clears relationships."
+          },
+          "submessageCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "submessages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Submessage"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "sessionID",
+          "type"
+        ],
+        "description": "Source message record. Optional replyTo, status, subsessionID, subsessions, submessageCount, and submessages carry reply, delivery status, and thread metadata from the source. subsessions authoritatively lists direct child subsession summaries; set payload.subsessionsTruncated=true when returning a partial list so receivers update supplied summaries without clearing absent entries."
+      },
+      "Session": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ID is the source record's original key, scoped by the registered account and parent resource."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name is the source session display name, not used to infer send targets."
+          },
+          "avatarURL": {
+            "type": "string",
+            "description": "AvatarURL is the avatar URL supplied by the source; storing the URL does not mean the image is cached."
+          },
+          "contactID": {
+            "type": "string",
+            "description": "ContactID is the explicitly associated source contact ID; empty when unknown or inapplicable."
+          },
+          "groupID": {
+            "type": "string",
+            "description": "GroupID is the explicitly associated source group ID; empty when unknown or inapplicable."
+          },
+          "lastMessageTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "LastMessageTime is the source-reported last-message time; zero means unknown, not local archival progress."
+          },
+          "payload": {
+            "description": "Payload is a source extension JSON object; omission means absent.",
+            "type": "object"
+          },
+          "content": {
+            "type": "string",
+            "description": "Content is the source session preview; it may be empty and need not contain the complete last-message body."
+          }
+        },
+        "required": [
+          "id",
+          "content"
+        ]
+      },
+      "Info": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "description": "DisplayName is the account nickname supplied by the source, never the owner-set name or an identity key."
+          },
+          "avatarURL": {
+            "type": "string",
+            "description": "AvatarURL is the source-reported account avatar URL."
+          },
+          "payload": {
+            "description": "Payload is a source extension JSON object; omission means absent.",
+            "type": "object"
+          },
+          "selfID": {
+            "type": "string",
+            "description": "SelfID is the account's identity in platform contacts/messages; absent is empty or omitted and is not inferred as AccountID."
+          }
+        },
+        "description": "Mutable channel.info / channel.updated details; omitted fields retain values, empty strings clear them, and identity is immutable."
+      },
+      "Group": {
+        "type": "object",
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupMember"
+            },
+            "description": "Details require a complete array, [] for an empty group. In full sync snapshots, omitted or empty clears members."
+          },
+          "id": {
+            "type": "string",
+            "description": "ID is the source record's original key, scoped by the registered account and parent resource."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name is the source group name, not an identity key."
+          },
+          "remark": {
+            "type": "string",
+            "description": "Remark is the current account's group remark on the source platform."
+          },
+          "avatarURL": {
+            "type": "string",
+            "description": "AvatarURL is the source group avatar URL and does not mean the image is stored locally."
+          },
+          "announcement": {
+            "type": "string",
+            "description": "Announcement is the source group announcement; empty means absent or cleared."
+          },
+          "ownerID": {
+            "type": "string",
+            "description": "OwnerID is the group owner's source contact ID; the Contact need not be synced."
+          },
+          "payload": {
+            "description": "Payload is a source extension JSON object; omission means absent.",
+            "type": "object"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Source-maintained final display name, stored unchanged by the server."
+          },
+          "sortName": {
+            "type": "string",
+            "description": "Source-maintained sort key, stored unchanged by the server."
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "sortName"
+        ]
+      },
+      "ToolCallRequest": {
+        "type": "object",
+        "properties": {
+          "callID": {
+            "type": "string",
+            "pattern": "^call_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+            "description": "morning-assigned UUIDv7 TypeID for call logs and Channel-side deduplication."
+          },
+          "name": {
+            "type": "string",
+            "description": "Declared tool name."
+          },
+          "arguments": {
+            "description": "Tool input; omission means {}.",
+            "type": "object"
+          },
+          "stream": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "callID",
+          "name"
+        ]
+      },
+      "SessionPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Session"
+            },
+            "description": "Items are complete records on this page; empty pages use an empty array."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Exact total under current filters, independent of cursor and limit. Omit when costly to count; 0 means no matches."
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "description": "Bidirectional cursor page; pagination has_more_before and has_more_after indicate whether more records exist in each direction, and each continuation cursor is present only when its corresponding has_more flag is true and omitted on exhausted directions."
+      },
+      "MessagePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "description": "Items are complete records on this page; empty pages use an empty array."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Exact total under current filters, independent of cursor and limit. Omit when costly to count; 0 means no matches."
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "description": "Bidirectional cursor page; pagination has_more_before and has_more_after indicate whether more records exist in each direction, and each continuation cursor is present only when its corresponding has_more flag is true and omitted on exhausted directions."
+      },
+      "Contact": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ID is the source record's original key, scoped by the registered account and parent resource."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name is the source display name, not the contact's unique identifier."
+          },
+          "remark": {
+            "type": "string",
+            "description": "Remark is the current account's contact remark on the source platform."
+          },
+          "avatarURL": {
+            "type": "string",
+            "description": "AvatarURL is the source avatar URL; saving it does not mean the image is cached."
+          },
+          "phones": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Phones is a list preserving leading zeros and original formatting, stored as a JSON array."
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Emails is an email-address list, stored as a JSON array."
+          },
+          "company": {
+            "type": "string",
+            "description": "Company is the source-provided company name."
+          },
+          "department": {
+            "type": "string",
+            "description": "Department is the source-provided department name."
+          },
+          "job": {
+            "type": "string",
+            "description": "Job is the source-provided job title."
+          },
+          "signature": {
+            "type": "string",
+            "description": "Signature is the source personal signature."
+          },
+          "country": {
+            "type": "string",
+            "description": "Country is the source region's country, without inferring or converting region codes."
+          },
+          "province": {
+            "type": "string",
+            "description": "Province is the source province or equivalent administrative region."
+          },
+          "city": {
+            "type": "string",
+            "description": "City is the source city."
+          },
+          "isContact": {
+            "type": "boolean",
+            "description": "IsContact is the source-confirmed contact relationship; false does not distinguish unknown from confirmed non-contact."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels is the source label list, stored as a JSON array."
+          },
+          "payload": {
+            "description": "Payload is a source extension JSON object; omission means absent.",
+            "type": "object"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Source-maintained final display name, stored unchanged by the server."
+          },
+          "sortName": {
+            "type": "string",
+            "description": "Source-maintained sort key, stored unchanged by the server."
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "sortName"
+        ]
+      },
+      "Mention": {
+        "type": "object",
+        "properties": {
+          "contactID": {
+            "type": "string",
+            "description": "ContactID is the source-confirmed mentioned contact ID; empty when unavailable."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name is the source mention display name, not used to match contacts."
+          },
+          "isSelf": {
+            "type": "boolean",
+            "description": "IsSelf is source confirmation that the mention targets the current Channel account."
+          },
+          "all": {
+            "type": "boolean",
+            "description": "All is source confirmation that the mention targets all members, not inferred from the body."
+          }
+        }
+      },
+      "Response": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "\"ok\" means success; any other dot-separated lowercase semantic identifier indicates an error. HTTP status is carried on the HTTP status line."
+          },
+          "message": {
+            "type": "string",
+            "description": "Safe English message, omitted when empty."
+          },
+          "messageParams": {
+            "type": "object",
+            "description": "Optional safe scalar parameters (string or finite number) for UI-side localized error rendering.",
+            "additionalProperties": {}
+          },
+          "data": {
+            "description": "Actual result, optional; explicit empty lists use [], without placeholder null."
+          }
+        }
+      },
+      "SendMedia": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Stable reference forwarded unchanged: a media:// reference or stable public HTTP(S) URL. Use SDK OpenFile when bytes are needed."
+          },
+          "type": {
+            "type": "string",
+            "description": "Type is the media category, using the MediaType constants defined in this file."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name is the source filename or display name; empty when absent."
+          },
+          "mimeType": {
+            "type": "string",
+            "description": "MIMEType is the source-provided MIME type; empty when absent."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Size is the known file byte count; zero does not distinguish absent size from an empty file."
+          }
+        },
+        "required": [
+          "url",
+          "type"
+        ],
+        "description": "Attachments for this send; URL is a stable reference like Message Media.url, not a temporary signed URL."
+      },
+      "Pagination": {
+        "type": "object",
+        "description": "Both has_more flags are always returned. True requires a nonempty corresponding cursor; false omits it without null or empty string. Empty-page directions depend on records on each side of the anchor. END is never a response cursor.",
+        "required": [
+          "has_more_before",
+          "has_more_after"
+        ],
+        "properties": {
+          "has_more_before": {
+            "type": "boolean"
+          },
+          "has_more_after": {
+            "type": "boolean"
+          },
+          "before_cursor": {
+            "type": "string",
+            "description": "Return a nonempty continuation cursor when has_more_before=true; otherwise omit.",
+            "minLength": 1
+          },
+          "after_cursor": {
+            "type": "string",
+            "description": "Return a nonempty continuation cursor when has_more_after=true; otherwise omit.",
+            "minLength": 1
+          }
+        }
+      },
+      "FileResolveRequest": {
+        "type": "object",
+        "required": [
+          "refs"
+        ],
+        "properties": {
+          "refs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string"
+            },
+            "description": "Media references served by this Channel, preserving descriptive suffixes and query."
+          }
+        },
+        "description": "Request to resolve file read URLs in a batch."
+      },
+      "FileResolveResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileResolveItem"
+            },
+            "description": "Same length and order as refs."
+          }
+        },
+        "description": "Batch resolution results."
+      },
+      "FileResolveItem": {
+        "type": "object",
+        "required": [
+          "ref"
+        ],
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "Echo the requested reference unchanged."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Absolute HTTPS read URL; when empty, morning falls back to the proxy path."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "URL expiry time; omitted for long-lived URLs."
+          },
+          "error": {
+            "type": "string",
+            "enum": [
+              "not_found",
+              "pending",
+              "invalid"
+            ],
+            "description": "Reason no URL is available; mutually exclusive with url."
+          }
+        },
+        "description": "Resolution result for one reference."
+      },
+      "SubsessionSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Subagent subsession ID, unique within the owner's root session."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Subsession name; sources truncate beyond 256 bytes at UTF-8 boundaries."
+          },
+          "replyCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Visible unfiltered message count in this subsession, excluding parent anchor, submessages, and descendant subsessions."
+          },
+          "lastReplyTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Latest visible message time in the subsession; omitted when unknown."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Subsession creation time; omitted when unknown. Known createdAt values sort first ascending, unknown last, with id ascending for ties."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "replyCount"
+        ],
+        "description": "Inline summaries of the anchor message's direct child subsessions; at most 64 per message."
+      },
+      "Subsession": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "replyCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastReplyTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sessionID": {
+            "type": "string"
+          },
+          "anchorMessageID": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "sessionID",
+          "anchorMessageID",
+          "name",
+          "replyCount",
+          "content"
+        ]
+      },
+      "Submessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "step": {
+            "type": "string"
+          },
+          "senderID": {
+            "type": "string"
+          },
+          "senderName": {
+            "type": "string"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Media"
+            }
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Mention"
+            }
+          },
+          "data": {
+            "type": "object"
+          },
+          "payload": {
+            "type": "object"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "submessageCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "submessages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Submessage"
+            }
+          }
+        },
+        "required": [
+          "type",
+          "content"
+        ],
+        "description": "Nested or on-demand child message unit. Inline forwarded nodes may nest, with optional id and position. On-demand blocks returned by submessage.list require id, position, and step, must sort by position ascending, and cannot nest."
+      },
+      "SubmessagePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Submessage"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Exact total under current filters, independent of cursor and limit. Omit when costly to count; 0 means no matches."
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "description": "Bidirectional cursor page; pagination has_more_before and has_more_after indicate whether more records exist in each direction, and each continuation cursor is present only when its corresponding has_more flag is true and omitted on exhausted directions."
+      },
+      "SyncHeader": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "seq"
+        ]
+      },
+      "SyncTrailer": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "contacts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "groups": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "memberRefs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "seq"
+        ]
+      },
+      "SyncDelta": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "contacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Contact"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Group"
+            }
+          },
+          "removedContactIDs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "removedGroupIDs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fullSyncRequired": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MessageRemoved": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionID",
+          "id"
+        ]
+      },
+      "PageQuery": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "before": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 100
+          }
+        },
+        "description": "after/before are mutually exclusive; only before accepts END."
+      },
+      "CancelSessionResult": {
+        "type": "object",
+        "properties": {
+          "canceled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "canceled"
+        ]
+      },
+      "ChannelInfoArguments": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "ContactGetArguments": {
+        "type": "object",
+        "properties": {
+          "contactID": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contactID"
+        ],
+        "additionalProperties": false
+      },
+      "GroupGetArguments": {
+        "type": "object",
+        "properties": {
+          "groupID": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "groupID"
+        ],
+        "additionalProperties": false
+      },
+      "SessionListArguments": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "before": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "SessionGetArguments": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionID"
+        ],
+        "additionalProperties": false
+      },
+      "SessionCreateArguments": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SessionCancelArguments": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionID"
+        ],
+        "additionalProperties": false
+      },
+      "MessageListArguments": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "before": {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "senderID": {
+            "type": "string"
+          },
+          "sessionID": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "subsessionID": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionID"
+        ],
+        "type": "object"
+      },
+      "MessageEstimateArguments": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "type": "string"
+          },
+          "subsessionID": {
+            "type": "string",
+            "description": "Selects only this timeline; unsupported subsessions return not_found."
+          },
+          "start": {
+            "type": "string",
+            "description": "Inclusive bound, RFC3339 or YYYY-MM-DD at source-local midnight, floored to the effective granularity. Omission begins at the earliest message."
+          },
+          "end": {
+            "type": "string",
+            "description": "Exclusive bound, same formats as start, ceiled to the effective granularity. Omitted or future end counts up to the latest data, at most the end of the current hour."
+          },
+          "g": {
+            "type": "string",
+            "enum": [
+              "hour",
+              "day"
+            ],
+            "description": "Optional granularity; explicit values win. Without start use day; otherwise an hour-aligned range shorter than 24 hours uses hour, else day. Hour ranges allow up to 366 days; day ranges up to 3660 days; excess returns invalid_argument without truncation."
+          }
+        },
+        "required": [
+          "sessionID"
+        ],
+        "additionalProperties": false
+      },
+      "MessageEstimateItem": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Effective boundary with the source-local offset."
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Effective boundary with the source-local offset."
+          },
+          "messages": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Top-level messages with known times, each counted once; quoted and forwarded children are excluded."
+          },
+          "textBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "UTF-8 bytes of top-level standard text messages own text, excluding quotes, forwarded children, media and transcripts."
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional estimate over the same own text as textBytes; omitted means unavailable, zero is known."
+          },
+          "types": {
+            "type": "object",
+            "propertyNames": {
+              "enum": [
+                "text",
+                "image",
+                "voice",
+                "video",
+                "file",
+                "sticker",
+                "link",
+                "location",
+                "contact",
+                "forward",
+                "mixed",
+                "system",
+                "recall",
+                "other"
+              ]
+            },
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Positive counts of standard top-level message types, summing to messages."
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "messages",
+          "textBytes",
+          "types"
+        ],
+        "additionalProperties": false
+      },
+      "MessageEstimate": {
+        "type": "object",
+        "properties": {
+          "g": {
+            "type": "string",
+            "enum": [
+              "hour",
+              "day"
+            ],
+            "description": "Effective granularity after defaulting."
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Effective boundary with the source-local offset."
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Effective boundary with the source-local offset."
+          },
+          "total": {
+            "$ref": "#/components/schemas/MessageEstimateCounts"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 8784,
+            "items": {
+              "$ref": "#/components/schemas/MessageEstimateItem"
+            },
+            "description": "Nonempty, ascending, nonoverlapping half-open buckets inside the effective range; at most 8784 hourly or 3660 daily items."
+          }
+        },
+        "required": [
+          "g",
+          "start",
+          "end",
+          "total",
+          "items"
+        ],
+        "additionalProperties": false,
+        "description": "Complete message.estimate counts after outward alignment and clamping; total equals the sum of items. Unfinished counts return retryable unavailable instead of partial data. Used for read planning, not exact analysis windows."
+      },
+      "MessageSearchArguments": {
+        "type": "object",
+        "properties": {
+          "keyword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "sessionID": {
+            "type": "string",
+            "minLength": 1
+          },
+          "subsessionID": {
+            "type": "string",
+            "minLength": 1
+          },
+          "senderID": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start": {
+            "type": "string",
+            "minLength": 1
+          },
+          "end": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "after": {
+            "type": "string",
+            "minLength": 1
+          },
+          "before": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "keyword"
+        ],
+        "additionalProperties": false
+      },
+      "MessageGetArguments": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "type": "string"
+          },
+          "messageID": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionID",
+          "messageID"
+        ],
+        "additionalProperties": false
+      },
+      "SubmessageListArguments": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "before": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 100
+          },
+          "sessionID": {
+            "type": "string"
+          },
+          "messageID": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionID",
+          "messageID"
+        ],
+        "additionalProperties": false
+      },
+      "SubsessionGetArguments": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "type": "string"
+          },
+          "subsessionID": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionID",
+          "subsessionID"
+        ],
+        "additionalProperties": false
+      },
+      "SyncPullArguments": {
+        "type": "object",
+        "properties": {
+          "refresh": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "FileResolveArguments": {
+        "type": "object",
+        "properties": {
+          "refs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string"
+            },
+            "description": "Media references served by this Channel, preserving descriptive suffixes and query."
+          }
+        },
+        "required": [
+          "refs"
+        ],
+        "additionalProperties": false
+      },
+      "StandardToolCall": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "channel.info"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/ChannelInfoArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "contact.get"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/ContactGetArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "group.get"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/GroupGetArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "session.list"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/SessionListArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "session.get"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/SessionGetArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "session.create"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/SessionCreateArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "session.cancel"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/SessionCancelArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "message.list"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/MessageListArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "message.estimate"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/MessageEstimateArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "message.search"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/MessageSearchArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "message.get"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/MessageGetArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "message.send"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/MessageSendArguments"
+              },
+              "stream": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "submessage.list"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/SubmessageListArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "subsession.get"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/SubsessionGetArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "sync.pull"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/SyncPullArguments"
+              },
+              "stream": {
+                "const": true
+              }
+            },
+            "required": [
+              "name",
+              "stream"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "file.resolve"
+              },
+              "arguments": {
+                "$ref": "#/components/schemas/FileResolveArguments"
+              },
+              "stream": {
+                "const": false
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        ],
+        "description": "Each item is used with ToolCallRequest; custom tools use their declared schemas."
+      },
+      "SendContent": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Standard message category."
+          },
+          "content": {
+            "type": "string",
+            "description": "Body to send."
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SendMedia"
+            },
+            "description": "Attachment references to send."
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Mention"
+            },
+            "description": "Mentions explicitly supported by the source."
+          },
+          "replyToMessageID": {
+            "type": "string",
+            "description": "Source message ID quoted by this content block."
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false
+      },
+      "MessageSendArguments": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "type": "string"
+          },
+          "subsessionID": {
+            "type": "string",
+            "description": "Reply in an existing subsession; mutually exclusive with anchorMessageID."
+          },
+          "anchorMessageID": {
+            "type": "string",
+            "description": "Open a subsession anchored by this message or reply in its subsession."
+          },
+          "contents": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/SendContent"
+            }
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "sessionID",
+          "contents"
+        ],
+        "additionalProperties": false
+      },
+      "MessageSendResult": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "description": "Input messages actually produced by this call; IM results match contents in length/order, and id may be empty."
+          },
+          "data": {
+            "type": "object",
+            "description": "Source operation result, at most 512 KiB."
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "additionalProperties": false
+      },
+      "http.ChannelTaskProgressResp": {
+        "properties": {
+          "current": {
+            "description": "Current is required, includes zero and may exceed a source's estimated total.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Total is optional, including a known zero; omission or null on input means unknown and is omitted on output."
+          },
+          "unit": {
+            "description": "Unit is an optional label of at most 32 UTF-8 bytes.",
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "current"
+        ],
+        "type": "object"
+      },
+      "http.ChannelTaskResp": {
+        "properties": {
+          "id": {
+            "description": "ID is unique within the Channel's current list, with 1 to 128 UTF-8 bytes.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "message": {
+            "description": "Message is a source-supplied status or error summary of at most 1024 UTF-8 bytes, without private diagnostics.",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/http.ChannelTaskProgressResp"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Progress is optional; omission or null means no progress on input, and absent progress is omitted on output."
+          },
+          "startedAt": {
+            "description": "StartedAt is the source declaration time including queued time, RFC3339 with timezone and fractional seconds.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "description": "State is the source state; finished tasks cannot change while retained in the list.",
+            "enum": [
+              "pending",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "description": "Title is a display label with 1 to 256 UTF-8 bytes.",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": {
+            "description": "Type is an uninterpreted identifier with 1 to 64 UTF-8 bytes.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "UpdatedAt is the source change time, RFC3339, no earlier than startedAt; reads use the server local timezone.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "startedAt",
+          "state",
+          "title",
+          "type",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "http.ChannelTasksReq": {
+        "properties": {
+          "items": {
+            "description": "Items is the complete list, at most 64 entries with unique IDs; [] clears it.",
+            "items": {
+              "$ref": "#/components/schemas/http.ChannelTaskResp"
+            },
+            "maxItems": 64,
+            "type": "array",
+            "uniqueItems": false
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "http.Response": {
+        "properties": {
+          "code": {
+            "description": "Code is \"ok\" on success, or a semantic dot-separated error identifier on failure.",
+            "type": "string"
+          },
+          "data": {
+            "description": "Data is the operation payload or safe error context, omitted when absent."
+          },
+          "message": {
+            "description": "Message is an optional safe English description.",
+            "type": "string"
+          },
+          "messageParams": {
+            "additionalProperties": {},
+            "description": "MessageParams carries safe scalar parameters (string or finite number) for UI localization.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "MessageEstimateCounts": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Top-level messages with known times, each counted once; quoted and forwarded children are excluded."
+          },
+          "textBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "UTF-8 bytes of top-level standard text messages own text, excluding quotes, forwarded children, media and transcripts."
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional estimate over the same own text as textBytes; omitted means unavailable, zero is known."
+          },
+          "types": {
+            "type": "object",
+            "propertyNames": {
+              "enum": [
+                "text",
+                "image",
+                "voice",
+                "video",
+                "file",
+                "sticker",
+                "link",
+                "location",
+                "contact",
+                "forward",
+                "mixed",
+                "system",
+                "recall",
+                "other"
+              ]
+            },
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Positive counts of standard top-level message types, summing to messages."
+          }
+        },
+        "required": [
+          "messages",
+          "textBytes",
+          "types"
+        ],
+        "additionalProperties": false
+      },
+      "ResourceSpec": {
+        "type": "object",
+        "description": "One read-only resource exposed by a Channel (such as ui://manifest or skill://<name>/SKILL.md).",
+        "properties": {
+          "uri": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "_meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "uri",
+          "name"
+        ]
+      },
+      "ResourceListResult": {
+        "type": "object",
+        "properties": {
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResourceSpec"
+            }
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "resources"
+        ]
+      },
+      "ResourceReadReq": {
+        "type": "object",
+        "properties": {
+          "uri": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "required": [
+          "uri"
+        ],
+        "additionalProperties": false
+      },
+      "ResourceContent": {
+        "type": "object",
+        "properties": {
+          "uri": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "blob": {
+            "type": "string",
+            "contentEncoding": "base64"
+          }
+        },
+        "required": [
+          "uri"
+        ]
+      },
+      "ResourceReadResult": {
+        "type": "object",
+        "properties": {
+          "contents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResourceContent"
+            }
+          }
+        },
+        "required": [
+          "contents"
+        ]
+      },
+      "UIAsset": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^media://\\S+$",
+            "maxLength": 2048,
+            "description": "media:// reference served by this Channel's /files/ route."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Lowercase hex SHA-256 of the exact bytes."
+          }
+        },
+        "required": [
+          "ref",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "UICapabilities": {
+        "type": "object",
+        "properties": {
+          "worker": {
+            "type": "boolean",
+            "description": "Allow blob: workers."
+          },
+          "wasm": {
+            "type": "boolean",
+            "description": "Allow WebAssembly compilation."
+          },
+          "media": {
+            "type": "boolean",
+            "description": "Map to camera and microphone iframe permissions policy."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UICustomView": {
+        "type": "object",
+        "description": "One HTML document or multi-file UI bundle addressed by content; morning verifies every byte against sha256/bundleSHA256 before use.",
+        "properties": {
+          "document": {
+            "type": "string",
+            "pattern": "^media://\\S+$",
+            "maxLength": 2048,
+            "description": "media:// reference served by this Channel's /files/ route."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Lowercase hex SHA-256 of the exact entry document bytes."
+          },
+          "bundle": {
+            "type": "boolean",
+            "description": "Enable multi-file bundling of document and assets via pluginview.BundleWeb."
+          },
+          "bundleSHA256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Lowercase hex SHA-256 snapshot digest across index.html and all assets when bundle is true."
+          },
+          "bridge": {
+            "const": 1,
+            "description": "View bridge protocol version."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "icon": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "header": {
+            "type": "string",
+            "enum": [
+              "",
+              "view"
+            ],
+            "description": "Host reveal timing: empty reveals on ready; \"view\" waits for first ui.setHeader or fallback."
+          },
+          "assets": {
+            "type": "object",
+            "maxProperties": 256,
+            "additionalProperties": {
+              "$ref": "#/components/schemas/UIAsset"
+            },
+            "description": "Named files the view reads through bridge.files.get or bundles when bundle is true."
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/UICapabilities"
+          }
+        },
+        "required": [
+          "document",
+          "sha256",
+          "bridge"
+        ],
+        "additionalProperties": false
+      },
+      "UIManifest": {
+        "type": "object",
+        "description": "UI manifest resource payload (mimeType application/vnd.morning.ui-manifest+json, default URI ui://manifest). Unknown members are invalid; an invalid result clears the stored declaration.",
+        "properties": {
+          "builtinView": {
+            "type": "string",
+            "enum": [
+              "",
+              "conversation",
+              "agent-turn"
+            ]
+          },
+          "ui": {
+            "$ref": "#/components/schemas/UICustomView"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {
+      "BearerAuth": {
+        "description": "API key; enter only the raw key and let the client add the Bearer prefix. Administration requires admin; other operations require the corresponding Channel tool or channelAccess grant.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "x-standard-tools": {
+    "channel.info": {
+      "arguments": {
+        "$ref": "#/components/schemas/ChannelInfoArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/Info"
+      },
+      "readOnly": true,
+      "stream": false
+    },
+    "contact.get": {
+      "arguments": {
+        "$ref": "#/components/schemas/ContactGetArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/Contact"
+      },
+      "readOnly": true,
+      "stream": false
+    },
+    "group.get": {
+      "arguments": {
+        "$ref": "#/components/schemas/GroupGetArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/Group"
+      },
+      "readOnly": true,
+      "stream": false
+    },
+    "session.list": {
+      "arguments": {
+        "$ref": "#/components/schemas/SessionListArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/SessionPage"
+      },
+      "readOnly": true,
+      "stream": false
+    },
+    "session.get": {
+      "arguments": {
+        "$ref": "#/components/schemas/SessionGetArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/Session"
+      },
+      "readOnly": true,
+      "stream": false
+    },
+    "session.create": {
+      "arguments": {
+        "$ref": "#/components/schemas/SessionCreateArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/Session"
+      },
+      "readOnly": false,
+      "stream": false
+    },
+    "session.cancel": {
+      "arguments": {
+        "$ref": "#/components/schemas/SessionCancelArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/CancelSessionResult"
+      },
+      "readOnly": false,
+      "stream": false
+    },
+    "message.list": {
+      "arguments": {
+        "$ref": "#/components/schemas/MessageListArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/MessagePage"
+      },
+      "readOnly": true,
+      "stream": false
+    },
+    "message.estimate": {
+      "arguments": {
+        "$ref": "#/components/schemas/MessageEstimateArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/MessageEstimate"
+      },
+      "readOnly": true,
+      "stream": false
+    },
+    "message.search": {
+      "arguments": {
+        "$ref": "#/components/schemas/MessageSearchArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/MessagePage"
+      },
+      "readOnly": true,
+      "stream": false
+    },
+    "message.get": {
+      "arguments": {
+        "$ref": "#/components/schemas/MessageGetArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/Message"
+      },
+      "readOnly": true,
+      "stream": false
+    },
+    "submessage.list": {
+      "arguments": {
+        "$ref": "#/components/schemas/SubmessageListArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/SubmessagePage"
+      },
+      "readOnly": true,
+      "stream": false
+    },
+    "subsession.get": {
+      "arguments": {
+        "$ref": "#/components/schemas/SubsessionGetArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/Subsession"
+      },
+      "readOnly": true,
+      "stream": false
+    },
+    "sync.pull": {
+      "arguments": {
+        "$ref": "#/components/schemas/SyncPullArguments"
+      },
+      "result": {
+        "type": "string",
+        "description": "sync.header -> sync.contact/group -> sync.trailer -> done SSE"
+      },
+      "readOnly": true,
+      "stream": true
+    },
+    "file.resolve": {
+      "arguments": {
+        "$ref": "#/components/schemas/FileResolveArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/FileResolveResponse"
+      },
+      "readOnly": true,
+      "stream": false
+    },
+    "message.send": {
+      "arguments": {
+        "$ref": "#/components/schemas/MessageSendArguments"
+      },
+      "result": {
+        "$ref": "#/components/schemas/MessageSendResult"
+      },
+      "readOnly": false,
+      "stream": true
+    }
+  }
+}

@@ -1,0 +1,7 @@
+  /* Native HTML Primitives */
+  :where(.mk-dialog) { max-width: min(520px, calc(100vw - 32px)); width: 100%; padding: 20px; border-radius: var(--morning-radius-dialog, 12px); box-shadow: var(--morning-shadow-dialog, 0 0 0 0.5px rgb(20 22 30 / 0.10), 0 24px 64px -12px rgb(15 15 15 / 0.28)); }
+  :where(.mk-dialog:modal) { overscroll-behavior: contain; }
+  :where(.mk-dialog)::backdrop { background: var(--morning-scrim, light-dark(rgb(15 15 15 / 0.32), rgb(0 0 0 / 0.5))); overflow: hidden; overscroll-behavior: contain; }
+  :where(.mk-tabs [role="tablist"]) { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--morning-radius-control, 6px); }
+  :where(.mk-tabs [role="tab"]) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 4px; background: transparent; font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+  :where(.mk-tabs [role="tab"][aria-selected="true"]) { background: var(--morning-card, light-dark(#fff, #202024)); color: var(--morning-mark, light-dark(#1c1c21, #ededf1)); border-color: var(--morning-border-subtle, light-dark(#ededf1, #26262b)); }

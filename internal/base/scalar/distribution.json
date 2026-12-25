@@ -1,0 +1,12 @@
+{
+  "package": "@scalar/api-reference",
+  "version": "1.69.2",
+  "tarball": "https://registry.npmjs.org/@scalar/api-reference/-/api-reference-1.69.2.tgz",
+  "integrity": "sha512-dh72RlSKRfjk+wTfplO1oNLQBGKmczWxi+zoI553pgPA7Zer03iBf084qqGoIwwSA+odO2oXIxwvcXVHTWRE/Q==",
+  "bundlePath": "package/dist/browser/standalone.js",
+  "bundleSHA256": "1415ce90f71e179d1d1dea2731d949f94368766dc535a9fbd961b24c46be9b4d",
+  "sourceBundleSHA256": "d8f4028c4ed27c58c4d424331b8ed5fd9c1e59856d413df2477eba7bf82a0ee6",
+  "patch": "morning-featured-clients-v1",
+  "licenseURL": "https://raw.githubusercontent.com/scalar/scalar/20151e227922fb9423f71ff8e6f8b6b04c668917/LICENSE",
+  "licenseSHA256": "380cd0a6ad700e1f821f2a509f0dd9ff835041cee2d43daf5dedc1adb2bcc620"
+}

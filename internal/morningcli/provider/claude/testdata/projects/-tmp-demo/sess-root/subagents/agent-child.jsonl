@@ -1,0 +1,3 @@
+{"type":"user","uuid":"cu1","parentUuid":null,"sessionId":"sess-root","agentId":"child-1","isSidechain":true,"cwd":"/tmp/demo","timestamp":"2026-01-01T00:00:10Z","message":{"role":"user","content":"subtask"}}
+{"type":"assistant","uuid":"ca1","parentUuid":"cu1","sessionId":"sess-root","agentId":"child-1","isSidechain":true,"timestamp":"2026-01-01T00:00:11Z","message":{"role":"assistant","content":[{"type":"text","text":"child reply"},{"type":"tool_use","id":"call-2","name":"Agent","input":{}}],"stop_reason":"tool_use"}}
+{"type":"assistant","uuid":"ca2","parentUuid":"ca1","sessionId":"sess-root","agentId":"child-1","isSidechain":true,"timestamp":"2026-01-01T00:00:12Z","message":{"role":"assistant","content":[{"type":"text","text":"child done"}],"stop_reason":"end_turn"}}

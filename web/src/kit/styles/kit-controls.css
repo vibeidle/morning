@@ -1,0 +1,17 @@
+  /* Actions & Forms */
+  :where(.mk-btn) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; font-weight: 500; line-height: 1; text-decoration: none; white-space: nowrap; cursor: pointer; user-select: none; transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease; }
+  :where(.mk-btn[data-variant="primary"]) { border-color: transparent; background: var(--morning-primary, light-dark(#1c1c21, #ededf1)); color: var(--morning-primary-foreground, light-dark(#fff, #18181b)); }
+  :where(.mk-btn[data-variant="secondary"]) { border-color: var(--morning-border, light-dark(#e5e5ea, #2e2e34)); background: var(--morning-muted, light-dark(#f1f1f4, #27272b)); }
+  :where(.mk-btn[data-variant="ghost"]) { border-color: transparent; background: transparent; }
+  :where(.mk-btn[data-variant="danger"]) { border-color: transparent; background: var(--morning-destructive, light-dark(#d13b3b, #f28b82)); color: var(--morning-destructive-foreground, light-dark(#fff, #0d1626)); }
+  :where(.mk-btn[data-size="sm"]) { height: 28px; padding: 0 10px; font-size: 12px; }
+  :where(.mk-btn[data-size="md"]) { height: 32px; padding: 0 12px; font-size: 13px; }
+  :where(.mk-input, .mk-select, .mk-textarea) { width: 100%; background: var(--morning-background, light-dark(#fff, #19191b)); }
+  :where(.mk-input, .mk-select) { height: 32px; padding: 0 10px; }
+  :where(.mk-textarea) { min-height: 76px; padding: 8px 10px; line-height: 1.5; resize: vertical; }
+  :where(.mk-input, .mk-textarea)::placeholder { color: var(--morning-faint, light-dark(#85858d, #85858f)); }
+  :where(.mk-checkbox) { width: 16px; height: 16px; margin: 0; accent-color: var(--morning-primary, light-dark(#1c1c21, #ededf1)); cursor: pointer; vertical-align: middle; }
+  :where(.mk-switch[role="switch"]) { position: relative; display: inline-flex; align-items: center; width: 34px; height: 20px; padding: 2px; border-radius: 999px; cursor: pointer; flex-shrink: 0; transition: background-color 140ms ease, border-color 140ms ease; }
+  :where(.mk-switch[role="switch"])::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 999px; background: var(--morning-card, #fff); background: light-dark(var(--morning-card, #fff), var(--morning-foreground, #ededf1)); box-shadow: 0 1px 2px rgb(0 0 0 / 0.18); transition: transform 140ms ease, background-color 140ms ease; }
+  :where(.mk-switch[role="switch"][aria-checked="true"]) { border-color: transparent; background: var(--morning-primary, light-dark(#1c1c21, #ededf1)); }
+  :where(.mk-switch[role="switch"][aria-checked="true"])::before { transform: translateX(14px); background: var(--morning-primary-foreground, light-dark(#fff, #18181b)); }

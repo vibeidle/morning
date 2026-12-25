@@ -1,0 +1,1010 @@
+package analyze
+
+import (
+	"cmp"
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"maps"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	base "github.com/vibeidle/morning/internal/base/model"
+	"github.com/vibeidle/morning/internal/base/uri"
+	"github.com/vibeidle/morning/internal/llm"
+	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/internal/trace"
+	"github.com/vibeidle/morning/internal/workflow"
+	"github.com/vibeidle/morning/pkg/database/sqltype"
+	"github.com/vibeidle/morning/pkg/errors"
+)
+
+type multiUnitState struct {
+	sessIdx        int
+	unitIdx        int
+	unit           workUnit
+	chunkMsgCounts []int
+	filteredCount  int
+	resolvedSet    map[string]any
+	unitHeader     string
+	chunkResults   []chunkExecResult
+	chunksDone     int
+	reduceResult   *chunkExecResult
+	finalItem      map[string]jsontext.Value
+	finalSummary   string
+	finalErr       error
+	finished       bool
+}
+
+type multiSessionState struct {
+	idx                int
+	ref                model.MapSessionRef
+	channelLabel       string
+	sessionName        string
+	sessionURI         string
+	sessionIdentityURI string
+	totalMessages      int
+	filteredMessages   int
+	contacts           map[string]contactProfile
+	openRows           []OpenRowHint
+	units              []*multiUnitState
+	unitsDone          int
+	totalChunks        int
+	plannedUnits       int
+	metaLoaded         bool
+	fetchErr           error
+	budgetErr          error
+	pendingItems       []map[string]jsontext.Value
+	loaded             bool
+	finished           bool
+}
+
+func (s *Service) runMultiSessionMap(
+	ctx context.Context,
+	in MapInput,
+	cfg *mapPreparedConfig,
+	resolvedModel llm.ResolvedModel,
+) (MapOutput, error) {
+	fetchStart, fetchEnd := cfg.startTime, cfg.endTime
+	if cfg.bucketizer != nil {
+		fetchStart, fetchEnd = cfg.bucketizer.ExpandRange(cfg.startTime, cfg.endTime, cfg.loc)
+	}
+
+	chunkBudget := s.chunkBudget
+	if chunkBudget <= 0 {
+		chunkBudget = defaultChunkBudget
+	}
+
+	maxConc := resolveMapConcurrency(in.MaxConcurrency, max(len(cfg.sessions), 1))
+	maxLoaded := maxConc
+	flow := workflow.FlowFrom(ctx)
+	parentID := parentTraceID(ctx)
+
+	var completedSteps atomic.Int64
+	var plannedSteps atomic.Int64
+	var stageMu sync.Mutex
+	recordProgress := func() {
+		if flow == nil {
+			return
+		}
+		stageMu.Lock()
+		defer stageMu.Unlock()
+		_ = flow.SetStage(context.WithoutCancel(ctx), "analyze.map", completedSteps.Add(1), plannedSteps.Load())
+	}
+
+	sessions := make([]*multiSessionState, len(cfg.sessions))
+	for i, ref := range cfg.sessions {
+		sessions[i] = &multiSessionState{
+			idx:        i,
+			ref:        ref,
+			sessionURI: uri.FormatSessionURI(string(ref.ChannelID), ref.SessionID),
+		}
+	}
+
+	releaseSessionBuffers := func(sess *multiSessionState) {
+		if sess == nil {
+			return
+		}
+		sess.contacts = nil
+		sess.openRows = nil
+		for _, u := range sess.units {
+			u.unit.allMsgs = nil
+			u.unit.filteredMsgs = nil
+			for ci := range u.unit.chunks {
+				u.unit.chunks[ci].Messages = nil
+			}
+		}
+	}
+
+	fetchSessionMeta := func(sess *multiSessionState) error {
+		if sess.metaLoaded {
+			return nil
+		}
+		ref := sess.ref
+		ch, err := s.channels.GetChannel(ctx, string(ref.ChannelID))
+		if err != nil {
+			return err
+		}
+		sess.channelLabel = cmp.Or(strings.TrimSpace(ch.Alias), strings.TrimSpace(ch.Name), strings.TrimSpace(ch.DisplayName), ch.AccountID, string(ch.ID))
+		sess.sessionName = ref.SessionID
+		var gotSess model.Session
+		if sInfo, sErr := s.channels.GetSession(ctx, ref.ChannelID, ref.SessionID); sErr == nil {
+			gotSess = sInfo
+			if strings.TrimSpace(gotSess.Name) != "" {
+				sess.sessionName = strings.TrimSpace(gotSess.Name)
+			}
+		}
+		sess.sessionIdentityURI = s.resolveSessionIdentityURI(ctx, ref.ChannelID, ref.SessionID, gotSess, &sess.sessionName)
+		sess.metaLoaded = true
+		return nil
+	}
+
+	buildSessionUnits := func(sess *multiSessionState, allMsgs, msgs []model.Message, retain bool) (int, int, []*multiUnitState) {
+		var contacts map[string]contactProfile
+		if retain {
+			contacts = s.preloadContacts(ctx, sess.ref.ChannelID, allMsgs)
+			sess.contacts = contacts
+		}
+		if cfg.bucketizer != nil {
+			rawUnits := cfg.bucketizer.Bucketize(sess.ref.ChannelID, cfg.startTime, cfg.endTime, allMsgs, msgs, cfg.loc, contacts)
+			if len(rawUnits) == 0 {
+				sess.contacts = nil
+				return 0, 0, nil
+			}
+			neededUnits := 0
+			totalChunks := 0
+			for ui := range rawUnits {
+				rawUnits[ui].chunks = PartitionMessagesInLocation(rawUnits[ui].filteredMsgs, chunkBudget, false, cfg.loc)
+				totalChunks += len(rawUnits[ui].chunks)
+				neededUnits += len(rawUnits[ui].chunks)
+				if len(rawUnits[ui].chunks) > 1 {
+					neededUnits++
+				}
+			}
+			if !retain {
+				return neededUnits, totalChunks, nil
+			}
+			units := make([]*multiUnitState, len(rawUnits))
+			for ui, u := range rawUnits {
+				pctx := setPlaceholderContext{
+					stats:              u.stats,
+					bucketDate:         u.bucketDate,
+					bucketStart:        u.bucketStart,
+					loc:                cfg.loc,
+					sessionURI:         sess.sessionURI,
+					sessionIdentityURI: sess.sessionIdentityURI,
+				}
+				chunkCounts := make([]int, len(u.chunks))
+				for ci, ch := range u.chunks {
+					chunkCounts[ci] = len(ch.Messages)
+				}
+				units[ui] = &multiUnitState{
+					sessIdx:        sess.idx,
+					unitIdx:        ui,
+					unit:           u,
+					chunkMsgCounts: chunkCounts,
+					filteredCount:  len(u.filteredMsgs),
+					resolvedSet:    resolveSetMap(cfg.setByFieldName, pctx),
+					unitHeader:     formatUnitStatsHeader(u.stats),
+					chunkResults:   make([]chunkExecResult, len(u.chunks)),
+				}
+			}
+			return neededUnits, totalChunks, units
+		}
+
+		chunks := PartitionMessagesInLocation(msgs, chunkBudget, false, cfg.loc)
+		neededUnits := len(chunks)
+		totalChunks := len(chunks)
+		if !retain || neededUnits == 0 {
+			if neededUnits == 0 {
+				sess.contacts = nil
+			}
+			return neededUnits, totalChunks, nil
+		}
+		overallStats := computeUnitStats(sess.ref.ChannelID, allMsgs, contacts)
+		pctx := setPlaceholderContext{
+			stats:              overallStats,
+			bucketDate:         cfg.startTime.In(cfg.loc).Format(time.DateOnly),
+			bucketStart:        cfg.startTime.In(cfg.loc),
+			loc:                cfg.loc,
+			sessionURI:         sess.sessionURI,
+			sessionIdentityURI: sess.sessionIdentityURI,
+		}
+		u := workUnit{
+			key:          fmt.Sprintf("session_%d", sess.idx+1),
+			bucketDate:   cfg.startTime.In(cfg.loc).Format(time.DateOnly),
+			bucketStart:  cfg.startTime.In(cfg.loc),
+			allMsgs:      allMsgs,
+			filteredMsgs: msgs,
+			stats:        overallStats,
+			chunks:       chunks,
+		}
+		chunkCounts := make([]int, len(chunks))
+		for ci, ch := range chunks {
+			chunkCounts[ci] = len(ch.Messages)
+		}
+		units := []*multiUnitState{{
+			sessIdx:        sess.idx,
+			unitIdx:        0,
+			unit:           u,
+			chunkMsgCounts: chunkCounts,
+			filteredCount:  len(msgs),
+			resolvedSet:    resolveSetMap(cfg.setByFieldName, pctx),
+			unitHeader:     formatUnitStatsHeader(overallStats),
+			chunkResults:   make([]chunkExecResult, len(chunks)),
+		}}
+		return neededUnits, totalChunks, units
+	}
+
+	loadedSessions := 0
+	totalPlannedUnits := 0
+	for _, sess := range sessions {
+		if err := ctx.Err(); err != nil {
+			for _, cs := range sessions {
+				releaseSessionBuffers(cs)
+				cs.units = nil
+				cs.loaded = false
+			}
+			return MapOutput{}, err
+		}
+		if err := fetchSessionMeta(sess); err != nil {
+			sess.fetchErr = err
+			sess.finished = true
+			continue
+		}
+		allMsgs, msgs, err := s.fetchRangeMessages(ctx, sess.ref.ChannelID, sess.ref.SessionID, fetchStart, fetchEnd, "", "", "")
+		if err != nil {
+			sess.fetchErr = err
+			sess.finished = true
+			continue
+		}
+		sess.totalMessages = len(allMsgs)
+		sess.filteredMessages = len(msgs)
+		if len(msgs) == 0 {
+			sess.finished = true
+			continue
+		}
+		if sess.sessionName == sess.ref.SessionID && strings.TrimSpace(msgs[0].SessionName) != "" {
+			sess.sessionName = strings.TrimSpace(msgs[0].SessionName)
+		}
+
+		cacheInRAM := loadedSessions < maxLoaded
+		neededUnits, totalChunks, units := buildSessionUnits(sess, allMsgs, msgs, cacheInRAM)
+		if neededUnits == 0 {
+			sess.finished = true
+			continue
+		}
+		sess.plannedUnits = neededUnits
+		sess.totalChunks = totalChunks
+		totalPlannedUnits += neededUnits
+		if totalPlannedUnits > maxMapWorkUnits {
+			for _, cs := range sessions {
+				releaseSessionBuffers(cs)
+				cs.units = nil
+				cs.loaded = false
+			}
+			return MapOutput{}, errors.ErrInvalidArgument.Newf(
+				"analyze.map work budget exceeded: planned %d work units exceeds limit %d; split the call into fewer sessions or smaller time windows",
+				totalPlannedUnits, maxMapWorkUnits,
+			)
+		}
+		if cacheInRAM {
+			sess.units = units
+			sess.loaded = true
+			loadedSessions++
+		}
+	}
+
+	writeState := newTableWriteState(cfg.tbl, cfg.matchFields, cfg.matchFieldIDs, len(cfg.targetFieldIDs) > 0, fetchEnd)
+
+	workBudget := newWorkUnitBudget(totalPlannedUnits, maxMapWorkUnits)
+	plannedSteps.Store(int64(totalPlannedUnits))
+	if flow != nil && totalPlannedUnits > 0 {
+		stageMu.Lock()
+		_ = flow.SetStage(context.WithoutCancel(ctx), "analyze.map", completedSteps.Load(), plannedSteps.Load())
+		stageMu.Unlock()
+	}
+
+	type chunkTask struct {
+		sessIdx  int
+		unitIdx  int
+		chunkIdx int
+	}
+	type reduceTask struct {
+		sessIdx int
+		unitIdx int
+	}
+	type taskCompletion struct {
+		isReduce bool
+		sessIdx  int
+		unitIdx  int
+		chunkIdx int
+		res      chunkExecResult
+	}
+
+	var chunkQueue []chunkTask
+	var reduceQueue []reduceTask
+	doneCh := make(chan taskCompletion, maxConc*4+16)
+
+	var firstWriteErr error
+	flushSessionWrites := func(sess *multiSessionState, force bool) {
+		if sess == nil || len(sess.pendingItems) == 0 {
+			return
+		}
+		if !force && len(sess.pendingItems) < incrementalWriteStep {
+			return
+		}
+		batch := sess.pendingItems
+		sess.pendingItems = nil
+		if err := s.commitTableItems(ctx, writeState, sess.ref.ChannelID, batch, sess.contacts); err != nil && firstWriteErr == nil {
+			firstWriteErr = err
+		}
+	}
+
+	releaseSessionMemory := func(sess *multiSessionState) {
+		if sess == nil {
+			return
+		}
+		flushSessionWrites(sess, true)
+		releaseSessionBuffers(sess)
+		if sess.loaded {
+			sess.loaded = false
+			loadedSessions--
+		}
+		sess.finished = true
+	}
+
+	activateLoadedSession := func(sess *multiSessionState) {
+		if cfg.bucketizer != nil && cfg.bucketizer.Name() == "session" && len(cfg.matchFields) > 0 && len(sess.units) == 1 {
+			sess.openRows = s.lookupExistingSessionRowHint(ctx, cfg.tbl, cfg.matchFields, sess.units[0].resolvedSet, cfg.setFieldIDs)
+		}
+		for ui, u := range sess.units {
+			for ci := range u.unit.chunks {
+				chunkQueue = append(chunkQueue, chunkTask{sessIdx: sess.idx, unitIdx: ui, chunkIdx: ci})
+			}
+		}
+	}
+
+	for _, sess := range sessions {
+		if sess.loaded {
+			activateLoadedSession(sess)
+		}
+	}
+
+	submitLeaf := func(name string, inputObj chunkStepInput, fn func(context.Context) chunkExecResult, onDone func(chunkExecResult)) {
+		if flow != nil {
+			inputRaw, _ := json.Marshal(inputObj)
+			inputData := string(inputRaw)
+			runID := flow.RunID()
+			var stepRes chunkExecResult
+			future, err := flow.Submit(ctx, workflow.StepSpec{
+				Name: name,
+				Input: &trace.Content{
+					ID:        base.NewTraceContentID(),
+					RunID:     runID,
+					Format:    "json",
+					Data:      inputData,
+					Bytes:     int64(len(inputData)),
+					CreatedAt: sqltype.NormalizeTime(time.Now()),
+				},
+			}, func(stepCtx context.Context, step *workflow.Step) error {
+				stepRes = fn(stepCtx)
+				outRaw, _ := json.Marshal(stepRes.stepOutput)
+				outData := string(outRaw)
+				return step.Result(stepRes.err, &trace.Content{
+					ID:        base.NewTraceContentID(),
+					RunID:     runID,
+					Format:    "json",
+					Data:      outData,
+					Bytes:     int64(len(outData)),
+					CreatedAt: sqltype.NormalizeTime(time.Now()),
+				})
+			})
+			if err != nil {
+				recordProgress()
+				go onDone(chunkExecResult{err: err})
+				return
+			}
+			go func() {
+				_, waitErr := future.Wait(context.WithoutCancel(ctx))
+				if waitErr != nil && stepRes.err == nil {
+					stepRes.err = waitErr
+				}
+				recordProgress()
+				onDone(stepRes)
+			}()
+			return
+		}
+		go func() {
+			res := fn(ctx)
+			onDone(res)
+		}()
+	}
+
+	finalizeBucketRow := func(sess *multiSessionState, u *multiUnitState, res chunkExecResult) {
+		u.finished = true
+		if res.err != nil {
+			u.finalErr = res.err
+			return
+		}
+		if len(res.subFailures) > 0 {
+			u.finalErr = errors.ErrInvalidArgument.Newf("bucket %s has %d failed split sub-chunk(s)", u.unit.key, len(res.subFailures))
+			return
+		}
+		if len(res.items) == 0 {
+			u.finalErr = errors.ErrInvalidArgument.Newf("bucket %s produced 0 rows (expected strictly 1 row)", u.unit.key)
+			return
+		}
+		item := maps.Clone(res.items[0])
+		applySetToItem(item, cfg.tbl, u.resolvedSet)
+		if countProjectableItems([]map[string]jsontext.Value{item}, sess.ref.ChannelID, cfg.tbl) == 0 {
+			writeState.droppedItems += len(res.items)
+			u.finalErr = errors.ErrInvalidArgument.Newf("0 of %d items matched target table columns", len(res.items))
+			return
+		}
+		u.finalItem = item
+		u.finalSummary = res.summary
+		sess.pendingItems = append(sess.pendingItems, item)
+	}
+
+	loadRemainingSession := func(sess *multiSessionState) {
+		if err := fetchSessionMeta(sess); err != nil {
+			workBudget.Release(sess.plannedUnits)
+			sess.fetchErr = err
+			sess.finished = true
+			return
+		}
+		allMsgs, msgs, err := s.fetchRangeMessages(ctx, sess.ref.ChannelID, sess.ref.SessionID, fetchStart, fetchEnd, "", "", "")
+		if err != nil {
+			workBudget.Release(sess.plannedUnits)
+			sess.fetchErr = err
+			sess.finished = true
+			return
+		}
+		sess.totalMessages = len(allMsgs)
+		sess.filteredMessages = len(msgs)
+		if len(msgs) == 0 {
+			workBudget.Release(sess.plannedUnits)
+			sess.totalChunks = 0
+			sess.finished = true
+			return
+		}
+		if sess.sessionName == sess.ref.SessionID && strings.TrimSpace(msgs[0].SessionName) != "" {
+			sess.sessionName = strings.TrimSpace(msgs[0].SessionName)
+		}
+
+		actualUnits, totalChunks, units := buildSessionUnits(sess, allMsgs, msgs, true)
+		if actualUnits == 0 {
+			workBudget.Release(sess.plannedUnits)
+			sess.totalChunks = 0
+			sess.finished = true
+			return
+		}
+		if delta := actualUnits - sess.plannedUnits; delta > 0 {
+			if !workBudget.TryReserve(delta) {
+				workBudget.Release(sess.plannedUnits)
+				sess.contacts = nil
+				sess.budgetErr = errors.ErrInvalidArgument.Newf(
+					"analyze.map work budget exceeded: estimated %d + %d work units exceeds limit %d; split the call into fewer sessions or smaller time windows",
+					workBudget.Used(), delta, maxMapWorkUnits,
+				)
+				sess.finished = true
+				return
+			}
+			plannedSteps.Add(int64(delta))
+		} else if delta < 0 {
+			workBudget.Release(-delta)
+			plannedSteps.Add(int64(delta))
+		}
+		sess.plannedUnits = actualUnits
+		sess.totalChunks = totalChunks
+		sess.units = units
+		sess.loaded = true
+		loadedSessions++
+		activateLoadedSession(sess)
+		if flow != nil {
+			stageMu.Lock()
+			_ = flow.SetStage(context.WithoutCancel(ctx), "analyze.map", completedSteps.Load(), plannedSteps.Load())
+			stageMu.Unlock()
+		}
+	}
+
+	nextSessionIdx := 0
+	inFlight := 0
+	for {
+		for inFlight < maxConc && len(reduceQueue) > 0 && ctx.Err() == nil {
+			rt := reduceQueue[0]
+			reduceQueue = reduceQueue[1:]
+			sess := sessions[rt.sessIdx]
+			u := sess.units[rt.unitIdx]
+			firstCh := u.unit.chunks[0]
+			lastCh := u.unit.chunks[len(u.unit.chunks)-1]
+			inFlight++
+			inputObj := chunkStepInput{
+				ParentID:     parentID,
+				ChunkIndex:   rt.unitIdx + 1,
+				TotalChunks:  len(sess.units),
+				UnitKey:      u.unit.key,
+				Phase:        "unit_reduce",
+				ChannelID:    string(sess.ref.ChannelID),
+				SessionID:    sess.ref.SessionID,
+				Start:        firstCh.RangeStart.UTC().Format(time.RFC3339Nano),
+				End:          lastCh.RangeEnd.UTC().Format(time.RFC3339Nano),
+				StartMsgID:   firstCh.StartMsgID,
+				EndMsgID:     lastCh.EndMsgID,
+				MessageCount: len(u.unit.filteredMsgs),
+				Table:        cfg.tablePath,
+			}
+			sIdx, uIdx := rt.sessIdx, rt.unitIdx
+			submitLeaf(fmt.Sprintf("analyze.map/s%d_unit_reduce_%s", sIdx+1, u.unit.key), inputObj, func(stepCtx context.Context) chunkExecResult {
+				return s.executeUnitReduce(stepCtx, resolvedModel, in.Prompt, cfg, u.unit, u.unitHeader, u.chunkResults, u.resolvedSet, sess.openRows, uIdx+1)
+			}, func(res chunkExecResult) {
+				doneCh <- taskCompletion{isReduce: true, sessIdx: sIdx, unitIdx: uIdx, res: res}
+			})
+		}
+
+		for loadedSessions < maxLoaded && nextSessionIdx < len(sessions) && ctx.Err() == nil {
+			sess := sessions[nextSessionIdx]
+			nextSessionIdx++
+			if sess.finished || sess.loaded {
+				continue
+			}
+			loadRemainingSession(sess)
+		}
+
+		for inFlight < maxConc && len(chunkQueue) > 0 && ctx.Err() == nil {
+			ct := chunkQueue[0]
+			chunkQueue = chunkQueue[1:]
+			sess := sessions[ct.sessIdx]
+			u := sess.units[ct.unitIdx]
+			chSlice := u.unit.chunks[ct.chunkIdx]
+			var overlapMsgs []model.Message
+			if ct.chunkIdx > 0 && cfg.overlap > 0 {
+				prev := u.unit.chunks[ct.chunkIdx-1].Messages
+				take := min(cfg.overlap, len(prev))
+				overlapMsgs = prev[len(prev)-take:]
+			}
+			inFlight++
+			inputObj := chunkStepInput{
+				ParentID:     parentID,
+				ChunkIndex:   ct.chunkIdx + 1,
+				TotalChunks:  len(u.unit.chunks),
+				UnitKey:      u.unit.key,
+				Phase:        "chunk",
+				ChannelID:    string(sess.ref.ChannelID),
+				SessionID:    sess.ref.SessionID,
+				Start:        chSlice.RangeStart.UTC().Format(time.RFC3339Nano),
+				End:          chSlice.RangeEnd.UTC().Format(time.RFC3339Nano),
+				StartMsgID:   chSlice.StartMsgID,
+				EndMsgID:     chSlice.EndMsgID,
+				MessageCount: len(chSlice.Messages),
+				Table:        cfg.tablePath,
+			}
+			sIdx, uIdx, cIdx := ct.sessIdx, ct.unitIdx, ct.chunkIdx
+			isBucketed := cfg.bucketizer != nil
+			reserveReduceOnSplit := isBucketed && len(u.unit.chunks) == 1
+			stepName := fmt.Sprintf("analyze.map/s%d_unit_%s_chunk_%d_%d", sIdx+1, u.unit.key, cIdx+1, len(u.unit.chunks))
+			submitLeaf(stepName, inputObj, func(stepCtx context.Context) chunkExecResult {
+				return s.executeChunkWithSplit(
+					stepCtx,
+					resolvedModel,
+					in.Prompt,
+					cfg.outputSchema,
+					cfg.validationSchema,
+					chSlice,
+					overlapMsgs,
+					sess.openRows,
+					u.unitHeader,
+					sess.ref.ChannelID,
+					sess.ref.SessionID,
+					sess.channelLabel,
+					sess.sessionName,
+					sess.contacts,
+					cfg.loc,
+					cfg.tbl,
+					cfg.nonSetIdentityFlds,
+					u.resolvedSet,
+					cfg.anchorDateFields,
+					cfg.selectOptionGuidance,
+					isBucketed,
+					cIdx+1,
+					maxChunkAttempts,
+					true,
+					workBudget,
+					reserveReduceOnSplit,
+				)
+			}, func(res chunkExecResult) {
+				doneCh <- taskCompletion{isReduce: false, sessIdx: sIdx, unitIdx: uIdx, chunkIdx: cIdx, res: res}
+			})
+		}
+
+		if inFlight == 0 {
+			if ctx.Err() == nil && (len(reduceQueue) > 0 || len(chunkQueue) > 0 || (loadedSessions < maxLoaded && nextSessionIdx < len(sessions))) {
+				continue
+			}
+			break
+		}
+
+		comp := <-doneCh
+		inFlight--
+		sess := sessions[comp.sessIdx]
+		u := sess.units[comp.unitIdx]
+
+		if cfg.bucketizer == nil {
+			if comp.res.err == nil && len(comp.res.items) > 0 {
+				if countProjectableItems(comp.res.items, sess.ref.ChannelID, cfg.tbl) == 0 {
+					writeState.droppedItems += len(comp.res.items)
+					comp.res.err = errors.ErrInvalidArgument.Newf("0 of %d items matched target table columns", len(comp.res.items))
+					comp.res.stepOutput.Error = formatChunkError(comp.res.err)
+				} else {
+					sess.pendingItems = append(sess.pendingItems, comp.res.items...)
+					flushSessionWrites(sess, false)
+				}
+			}
+			u.chunkResults[comp.chunkIdx] = comp.res
+			u.chunksDone++
+			if u.chunksDone == len(u.unit.chunks) {
+				u.finished = true
+				sess.unitsDone++
+				if sess.unitsDone == len(sess.units) {
+					releaseSessionMemory(sess)
+				}
+			}
+			continue
+		}
+
+		if comp.isReduce {
+			resCopy := comp.res
+			u.reduceResult = &resCopy
+			finalizeBucketRow(sess, u, comp.res)
+			sess.unitsDone++
+			if sess.unitsDone == len(sess.units) {
+				releaseSessionMemory(sess)
+			} else {
+				flushSessionWrites(sess, false)
+			}
+			continue
+		}
+
+		u.chunkResults[comp.chunkIdx] = comp.res
+		u.chunksDone++
+		if u.chunksDone == len(u.unit.chunks) {
+			hasFailure := false
+			for _, cr := range u.chunkResults {
+				if cr.err != nil || len(cr.subFailures) > 0 {
+					hasFailure = true
+					break
+				}
+			}
+			if hasFailure {
+				for i := range u.chunkResults {
+					if u.chunkResults[i].reduceReserved {
+						workBudget.Release(1)
+						u.chunkResults[i].reduceReserved = false
+					}
+				}
+				u.finished = true
+				if len(u.unit.chunks) == 1 && comp.res.err != nil {
+					u.finalErr = comp.res.err
+				}
+				sess.unitsDone++
+				if sess.unitsDone == len(sess.units) {
+					releaseSessionMemory(sess)
+				}
+			} else if len(u.unit.chunks) == 1 {
+				if len(comp.res.items) > 1 {
+					canReduce := comp.res.reduceReserved
+					if !canReduce {
+						canReduce = workBudget.TryReserve(1)
+					}
+					if canReduce {
+						plannedSteps.Add(1)
+						reduceQueue = append(reduceQueue, reduceTask{sessIdx: comp.sessIdx, unitIdx: comp.unitIdx})
+					} else {
+						u.finished = true
+						u.finalErr = errors.ErrInvalidArgument.Newf(
+							"bucket %s requires unit_reduce after split recovery, but analyze.map work budget (%d units) is exhausted",
+							u.unit.key, maxMapWorkUnits,
+						)
+						sess.unitsDone++
+						if sess.unitsDone == len(sess.units) {
+							releaseSessionMemory(sess)
+						}
+					}
+				} else {
+					if comp.res.reduceReserved {
+						workBudget.Release(1)
+					}
+					finalizeBucketRow(sess, u, comp.res)
+					sess.unitsDone++
+					if sess.unitsDone == len(sess.units) {
+						releaseSessionMemory(sess)
+					} else {
+						flushSessionWrites(sess, false)
+					}
+				}
+			} else {
+				anyItems := false
+				for _, cr := range u.chunkResults {
+					if len(cr.items) > 0 {
+						anyItems = true
+						break
+					}
+				}
+				if anyItems {
+					reduceQueue = append(reduceQueue, reduceTask{sessIdx: comp.sessIdx, unitIdx: comp.unitIdx})
+				} else {
+					u.finished = true
+					u.finalErr = errors.ErrInvalidArgument.Newf("bucket %s produced 0 rows (expected strictly 1 row)", u.unit.key)
+					sess.unitsDone++
+					if sess.unitsDone == len(sess.units) {
+						releaseSessionMemory(sess)
+					}
+				}
+			}
+		}
+	}
+
+	if ctx.Err() != nil {
+		for _, ct := range chunkQueue {
+			sessions[ct.sessIdx].units[ct.unitIdx].chunkResults[ct.chunkIdx] = chunkExecResult{err: ctx.Err()}
+		}
+		for _, rt := range reduceQueue {
+			u := sessions[rt.sessIdx].units[rt.unitIdx]
+			if !u.finished {
+				u.finished = true
+				u.finalErr = ctx.Err()
+			}
+		}
+		for _, sess := range sessions {
+			if !sess.finished && !sess.loaded {
+				sess.fetchErr = ctx.Err()
+				sess.finished = true
+			}
+		}
+	}
+	for _, sess := range sessions {
+		if len(sess.pendingItems) > 0 {
+			flushSessionWrites(sess, true)
+		}
+		if sess.loaded {
+			releaseSessionMemory(sess)
+		}
+	}
+
+	out := MapOutput{
+		Table:        cfg.tablePath,
+		Chunks:       []MapChunkSummary{},
+		FailedChunks: []MapFailedChunk{},
+	}
+
+	var gaps []model.RunGap
+	chunkSeq := 0
+	for _, sess := range sessions {
+		out.Stats.TotalMessages += sess.totalMessages
+		out.Stats.FilteredMessages += sess.filteredMessages
+		out.Stats.TotalChunks += sess.totalChunks
+
+		if sess.fetchErr != nil || sess.budgetErr != nil {
+			errVal := sess.fetchErr
+			if errVal == nil {
+				errVal = sess.budgetErr
+			}
+			errMsg := formatChunkError(errVal)
+			out.FailedSessions = append(out.FailedSessions, MapFailedSession{
+				ChannelID: sess.ref.ChannelID,
+				SessionID: sess.ref.SessionID,
+				Error:     errMsg,
+			})
+			gaps = append(gaps, model.RunGap{
+				ChannelID: sess.ref.ChannelID,
+				SessionID: sess.ref.SessionID,
+				Start:     fetchStart.UTC().Format(time.RFC3339Nano),
+				End:       fetchEnd.UTC().Format(time.RFC3339Nano),
+				Error:     errMsg,
+			})
+			continue
+		}
+
+		sessFirstErr := ""
+		for _, u := range sess.units {
+			if u.reduceResult != nil && u.reduceResult.usage != nil {
+				out.Stats.Usage = addLLMUsage(out.Stats.Usage, u.reduceResult.usage)
+			}
+			unitFailedLogged := false
+			for ci, chSlice := range u.unit.chunks {
+				chunkSeq++
+				res := u.chunkResults[ci]
+				startISO := chSlice.RangeStart.UTC().Format(time.RFC3339Nano)
+				endISO := chSlice.RangeEnd.UTC().Format(time.RFC3339Nano)
+				if res.usage != nil {
+					out.Stats.Usage = addLLMUsage(out.Stats.Usage, res.usage)
+				}
+				for _, sf := range res.subFailures {
+					sf.Index = chunkSeq
+					sf.ChannelID = sess.ref.ChannelID
+					sf.SessionID = sess.ref.SessionID
+					out.Stats.FailedChunks++
+					out.FailedChunks = append(out.FailedChunks, sf)
+					if sessFirstErr == "" {
+						sessFirstErr = sf.Error
+					}
+					gaps = append(gaps, model.RunGap{
+						ChannelID:  sess.ref.ChannelID,
+						SessionID:  sess.ref.SessionID,
+						Start:      sf.Start,
+						End:        sf.End,
+						StartMsgID: sf.StartMsgID,
+						EndMsgID:   sf.EndMsgID,
+						Error:      sf.Error,
+					})
+				}
+				if len(res.subFailures) > 0 {
+					unitFailedLogged = true
+					errMsg := formatSubFailureError(res.subFailures)
+					if sessFirstErr == "" {
+						sessFirstErr = errMsg
+					}
+					out.Chunks = append(out.Chunks, MapChunkSummary{
+						Index:        chunkSeq,
+						ChannelID:    sess.ref.ChannelID,
+						SessionID:    sess.ref.SessionID,
+						Start:        startISO,
+						End:          endISO,
+						StartMsgID:   chSlice.StartMsgID,
+						EndMsgID:     chSlice.EndMsgID,
+						MessageCount: u.chunkMsgCounts[ci],
+						Status:       "failed",
+						Summary:      res.summary,
+						Usage:        res.usage,
+						Error:        errMsg,
+					})
+					continue
+				}
+				chunkErr := res.err
+				if chunkErr == nil && cfg.bucketizer != nil && len(u.unit.chunks) == 1 && u.finalErr != nil {
+					chunkErr = u.finalErr
+				}
+				if chunkErr != nil {
+					unitFailedLogged = true
+					errMsg := formatChunkError(chunkErr)
+					if sessFirstErr == "" {
+						sessFirstErr = errMsg
+					}
+					out.Stats.FailedChunks++
+					out.Chunks = append(out.Chunks, MapChunkSummary{
+						Index:        chunkSeq,
+						ChannelID:    sess.ref.ChannelID,
+						SessionID:    sess.ref.SessionID,
+						Start:        startISO,
+						End:          endISO,
+						StartMsgID:   chSlice.StartMsgID,
+						EndMsgID:     chSlice.EndMsgID,
+						MessageCount: u.chunkMsgCounts[ci],
+						Status:       "failed",
+						Usage:        res.usage,
+						Error:        errMsg,
+					})
+					out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
+						Index:        chunkSeq,
+						ChannelID:    sess.ref.ChannelID,
+						SessionID:    sess.ref.SessionID,
+						Start:        startISO,
+						End:          endISO,
+						StartMsgID:   chSlice.StartMsgID,
+						EndMsgID:     chSlice.EndMsgID,
+						MessageCount: u.chunkMsgCounts[ci],
+						Error:        errMsg,
+					})
+					gaps = append(gaps, model.RunGap{
+						ChannelID:  sess.ref.ChannelID,
+						SessionID:  sess.ref.SessionID,
+						Start:      startISO,
+						End:        endISO,
+						StartMsgID: chSlice.StartMsgID,
+						EndMsgID:   chSlice.EndMsgID,
+						Error:      errMsg,
+					})
+					continue
+				}
+				out.Stats.SucceededChunks++
+				itemCount := len(res.rawItems)
+				chunkSummary := res.summary
+				if cfg.bucketizer != nil {
+					itemCount = 0
+					if len(u.unit.chunks) == 1 && u.finalItem != nil {
+						itemCount = 1
+					} else if len(res.rawItems) > 0 {
+						itemCount = 1
+					}
+					if len(u.unit.chunks) == 1 && u.finalSummary != "" {
+						chunkSummary = u.finalSummary
+					}
+				} else {
+					out.Stats.ExtractedItems += len(res.rawItems)
+				}
+				out.Chunks = append(out.Chunks, MapChunkSummary{
+					Index:        chunkSeq,
+					ChannelID:    sess.ref.ChannelID,
+					SessionID:    sess.ref.SessionID,
+					Start:        startISO,
+					End:          endISO,
+					StartMsgID:   chSlice.StartMsgID,
+					EndMsgID:     chSlice.EndMsgID,
+					MessageCount: u.chunkMsgCounts[ci],
+					ItemCount:    itemCount,
+					Status:       "succeeded",
+					Summary:      chunkSummary,
+					Usage:        res.usage,
+				})
+			}
+			if cfg.bucketizer != nil {
+				if u.finalItem != nil {
+					out.Stats.ExtractedItems++
+				} else if u.finalErr != nil && !unitFailedLogged && len(u.unit.chunks) > 1 {
+					firstCh := u.unit.chunks[0]
+					lastCh := u.unit.chunks[len(u.unit.chunks)-1]
+					startISO := firstCh.RangeStart.UTC().Format(time.RFC3339Nano)
+					endISO := lastCh.RangeEnd.UTC().Format(time.RFC3339Nano)
+					errMsg := formatChunkError(u.finalErr)
+					if sessFirstErr == "" {
+						sessFirstErr = errMsg
+					}
+					out.Stats.FailedChunks++
+					out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
+						Index:        chunkSeq,
+						ChannelID:    sess.ref.ChannelID,
+						SessionID:    sess.ref.SessionID,
+						Start:        startISO,
+						End:          endISO,
+						StartMsgID:   firstCh.StartMsgID,
+						EndMsgID:     lastCh.EndMsgID,
+						MessageCount: u.filteredCount,
+						Error:        errMsg,
+					})
+					gaps = append(gaps, model.RunGap{
+						ChannelID:  sess.ref.ChannelID,
+						SessionID:  sess.ref.SessionID,
+						Start:      startISO,
+						End:        endISO,
+						StartMsgID: firstCh.StartMsgID,
+						EndMsgID:   lastCh.EndMsgID,
+						Error:      errMsg,
+					})
+				}
+			}
+		}
+		if sessFirstErr != "" {
+			out.FailedSessions = append(out.FailedSessions, MapFailedSession{
+				ChannelID: sess.ref.ChannelID,
+				SessionID: sess.ref.SessionID,
+				Error:     sessFirstErr,
+			})
+		}
+	}
+
+	if writeState != nil && firstWriteErr == nil {
+		s.consolidateTableTaxonomy(ctx, resolvedModel, writeState, &out)
+	}
+
+	if collector := model.RunCollectorFrom(ctx); collector != nil {
+		if cfg.tbl != nil && cfg.tbl.nodeID != "" {
+			collector.RecordTableTarget(cfg.tbl.nodeID, cfg.tablePath)
+		}
+		if out.Stats.Usage != nil {
+			collector.AddUsage(out.Stats.Usage)
+		}
+		if len(gaps) > 0 {
+			collector.AddGaps(gaps...)
+		}
+	}
+
+	applyWriteStateToOutput(&out, writeState)
+	if firstWriteErr != nil {
+		return out, firstWriteErr
+	}
+	return out, nil
+}

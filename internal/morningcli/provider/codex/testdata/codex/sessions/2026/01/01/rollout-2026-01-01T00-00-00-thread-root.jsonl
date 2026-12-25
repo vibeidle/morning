@@ -1,0 +1,7 @@
+{"timestamp":"2026-01-01T00:00:00Z","ordinal":0,"type":"session_meta","payload":{"id":"thread-root","session_id":"thread-root","cwd":"/tmp/demo","history_mode":"paginated","timestamp":"2026-01-01T00:00:00Z","source":"cli"}}
+{"timestamp":"2026-01-01T00:00:01Z","ordinal":2,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Run it"}]}}
+{"timestamp":"2026-01-01T00:00:02Z","ordinal":3,"type":"response_item","payload":{"type":"function_call","call_id":"call-1","name":"exec_command","arguments":"{\"cmd\":\"echo hi\"}"}}
+{"timestamp":"2026-01-01T00:00:03Z","ordinal":4,"type":"response_item","payload":{"type":"function_call_output","call_id":"call-1","output":"hi\n"}}
+{"timestamp":"2026-01-01T00:00:04Z","ordinal":5,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"subAgentActivity","id":"act-1","kind":"started","agentThreadId":"thread-child"}}}
+{"timestamp":"2026-01-01T00:00:05Z","ordinal":6,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]}}
+{"timestamp":"2026-01-01T00:00:06Z","ordinal":7,"type":"event_msg","payload":{"type":"task_complete"}}

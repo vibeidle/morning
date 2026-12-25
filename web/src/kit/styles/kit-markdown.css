@@ -1,0 +1,31 @@
+  /* Light DOM prose styles for <mk-markdown> (zero specificity under @layer morning-kit, 33 frozen tokens only) */
+  :where(mk-markdown) { display: block; line-height: 1.65; overflow-wrap: anywhere; color: inherit; }
+  :where(mk-markdown[hidden]) { display: none; }
+  :where(mk-markdown > * + *) { margin-top: 0.6em; }
+  :where(mk-markdown p) { margin: 0; }
+  :where(mk-markdown :is(h1, h2, h3, h4, h5, h6)) { font-weight: 600; margin: 1em 0 0; line-height: 1.35; }
+  :where(mk-markdown > :first-child) { margin-top: 0; }
+  :where(mk-markdown h1) { font-size: 1.15rem; }
+  :where(mk-markdown h2) { font-size: 1.05rem; }
+  :where(mk-markdown :is(h3, h4, h5, h6)) { font-size: 1rem; }
+  :where(mk-markdown ul) { list-style: disc; margin: 0; padding-inline-start: 1.25rem; }
+  :where(mk-markdown ol) { list-style: decimal; margin: 0; padding-inline-start: 1.25rem; }
+  :where(mk-markdown li + li) { margin-top: 0.2em; }
+  :where(mk-markdown li:has(> input[type="checkbox"])) { list-style: none; margin-inline-start: -1.1rem; }
+  :where(mk-markdown input[type="checkbox"]) { margin-inline-end: 0.45em; vertical-align: middle; accent-color: var(--morning-primary, light-dark(#1c1c21, #ededf1)); }
+  :where(mk-markdown a) { color: var(--morning-foreground, light-dark(#1c1c21, #ededf1)); text-decoration: underline; text-decoration-color: var(--morning-muted-foreground, light-dark(#63636b, #9c9ca6)); text-underline-offset: 2px; }
+  :where(mk-markdown a:hover) { text-decoration-color: var(--morning-foreground, light-dark(#1c1c21, #ededf1)); }
+  :where(mk-markdown a:focus-visible) { outline: 2px solid var(--morning-ring, light-dark(#707079, #a1a1aa)); outline-offset: 2px; border-radius: 2px; }
+  :where(mk-markdown code) { font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.85em; background: var(--morning-muted, light-dark(#f1f1f4, #27272b)); padding: 0.1em 0.35em; border-radius: 4px; }
+  :where(mk-markdown pre) { margin: 0; background: var(--morning-muted, light-dark(#f1f1f4, #27272b)); padding: 0.75rem; border-radius: var(--morning-radius-control, 6px); overflow-x: auto; font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.85em; line-height: 1.55; }
+  :where(mk-markdown pre code) { background: transparent; padding: 0; font-size: inherit; }
+  :where(mk-markdown pre[data-mk-plain="1"]) { white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: inherit; background: transparent; padding: 0; }
+  :where(mk-markdown blockquote) { margin: 0; border-inline-start: 3px solid var(--morning-border, light-dark(#e5e5ea, #2e2e34)); padding-inline-start: 0.75rem; color: var(--morning-muted-foreground, light-dark(#63636b, #9c9ca6)); }
+  :where(mk-markdown hr) { border: 0; border-top: 1px solid var(--morning-border, light-dark(#e5e5ea, #2e2e34)); margin: 0.9em 0; }
+  :where(mk-markdown table) { border-collapse: collapse; font-size: 0.875rem; max-width: 100%; }
+  :where(mk-markdown :is(th, td)) { border: 1px solid var(--morning-border, light-dark(#e5e5ea, #2e2e34)); padding: 0.3rem 0.6rem; text-align: left; }
+  :where(mk-markdown th) { background: var(--morning-muted, light-dark(#f1f1f4, #27272b)); font-weight: 600; }
+  :where(mk-markdown img) { display: block; max-width: 100%; height: auto; border-radius: var(--morning-radius-card, 8px); }
+  :where(mk-markdown[mode="im"] > * + *) { margin-top: 0.35em; }
+  :where(mk-markdown[mode="im"] :is(h1, h2, h3, h4, h5, h6)) { font-size: inherit; margin-top: 0.35em; }
+  :where(mk-markdown[mode="im"] blockquote) { border-inline-start-width: 2px; border-radius: 0 var(--morning-radius-control, 6px) var(--morning-radius-control, 6px) 0; background: var(--morning-muted, light-dark(#f1f1f4, #27272b)); padding: 0.25rem 0.5rem; font-size: 0.8125rem; }

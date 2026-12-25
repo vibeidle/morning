@@ -1,0 +1,11 @@
+  /* Layout */
+  :where(.mk-page) { max-width: 960px; margin-inline: auto; padding: 16px; }
+  :where(.mk-stack) { display: flex; flex-direction: column; gap: 12px; }
+  :where(.mk-row) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  :where(.mk-card) { padding: 16px; border-radius: var(--morning-radius-card, 8px); color: var(--morning-card-foreground, light-dark(#1c1c21, #ededf1)); }
+  :where(.mk-strip) { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; border-radius: var(--morning-radius-control, 6px); font-size: 13px; }
+  :where(.mk-divider) { height: 0; margin: 12px 0; border: 0; border-top: 1px solid var(--morning-border, light-dark(#e5e5ea, #2e2e34)); }
+  :where(.mk-kv) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 13px; }
+  :where(.mk-kv dt) { white-space: nowrap; }
+  :where(.mk-kv dd) { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  :where(.mk-toolbar) { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; min-height: 36px; }

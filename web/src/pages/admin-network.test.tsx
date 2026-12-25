@@ -1,0 +1,236 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { toast } from "sonner";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { client } from "@/lib/api";
+import { chooseLocale } from "@/locales/locale-state";
+import { shared } from "@/locales/shared";
+import AdminNetworkPage from "./admin-network";
+
+const fixedReason = "MORNING_HTTP_ADDR fixes the HTTP listener; change the environment and restart to use the sharing switch.";
+const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
+
+vi.hoisted(() => {
+  window.scrollTo = () => {};
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as never;
+});
+
+type SharingState = {
+  enabled: boolean;
+  httpEnabled: boolean;
+  canToggleHTTP: boolean;
+  port: number;
+  readOnly: boolean;
+  publicURL: string;
+  lanURLs?: string[];
+  reason?: string;
+};
+
+beforeEach(() => chooseLocale("zh-Hans"));
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  delete window.morningBridge;
+  delete window.mygo;
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+function renderGateway(query: QueryClient) {
+  const router = createRouter({
+    routeTree: createRootRoute({ component: AdminNetworkPage }),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  return render(
+    <QueryClientProvider client={query}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+function mockNetworkReads(options: { sharing?: Partial<SharingState> } = {}) {
+  const sharing: SharingState = {
+    enabled: false,
+    httpEnabled: true,
+    canToggleHTTP: false,
+    port: 5031,
+    readOnly: false,
+    publicURL: "http://127.0.0.1:5031",
+    ...options.sharing,
+  };
+  return vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/system-settings") return ok({ version: "1.2.3", jwtConfigured: true, restartRequired: false, lanSharing: sharing });
+    if (path === "/api/v1/lan-sharing") return ok(sharing);
+    if (path === "/api/v1/channels") return ok({ items: [], pagination: {} });
+    return ok({});
+  });
+}
+
+it("renders Gateway without device name editing, supports port/scope edits, and launches AllowDevice dialog from next-step guidance", async () => {
+  let state: SharingState = {
+    enabled: false,
+    httpEnabled: true,
+    canToggleHTTP: false,
+    port: 5031,
+    readOnly: false,
+    publicURL: "http://127.0.0.1:5031",
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/system-settings") return ok({ version: "1.2.3", jwtConfigured: true, restartRequired: false, lanSharing: state });
+    if (path === "/api/v1/lan-sharing") return ok(state);
+    if (path === "/api/v1/channels") return ok({ items: [], pagination: {} });
+    return ok({});
+  });
+  const put = vi.spyOn(client, "PUT").mockImplementation(async (path: string, req?: unknown) => {
+    if (path === "/api/v1/lan-sharing") {
+      const body = (req as { body: { enabled?: boolean; port?: number } }).body;
+      const nextEnabled = body.enabled ?? state.enabled;
+      const nextPort = body.port ?? state.port;
+      state = {
+        ...state,
+        enabled: nextEnabled,
+        port: nextPort,
+        publicURL: nextEnabled ? `http://192.0.2.10:${nextPort}` : `http://127.0.0.1:${nextPort}`,
+        lanURLs: nextEnabled ? [`http://192.0.2.10:${nextPort}`, `http://100.64.2.15:${nextPort}`] : undefined,
+      };
+      return ok(state);
+    }
+    return ok({});
+  });
+  const toastSuccess = vi.spyOn(toast, "success").mockImplementation(() => "toast");
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container } = renderGateway(query);
+
+  expect(await screen.findByRole("heading", { level: 1, name: "网关" })).toBeTruthy();
+  expect(container.querySelector("[data-page-content]")?.className).toContain("max-w-(--container-settings)");
+  expect(await screen.findByText("已启用")).toBeTruthy();
+  expect(screen.getAllByRole("heading", { level: 2 }).map((el) => el.textContent)).toEqual([
+    "网关",
+    "端口",
+    "访问范围",
+    "让另一台 morning 连接本机",
+  ]);
+  expect(screen.queryByLabelText("本机名称")).toBeNull();
+  expect(screen.queryByLabelText("实例名称")).toBeNull();
+
+  const portInput = screen.getByRole("spinbutton", { name: "端口" }) as HTMLInputElement;
+  const savePort = within(portInput.closest("section")!).getByRole("button", { name: "保存" }) as HTMLButtonElement;
+  expect(savePort.disabled).toBe(true);
+  fireEvent.change(portInput, { target: { value: "5032" } });
+  fireEvent.click(savePort);
+  await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/lan-sharing", { body: { port: 5032 } }));
+  expect(toastSuccess).toHaveBeenCalledWith("端口已保存");
+
+  const scopeGroup = screen.getByRole("radiogroup", { name: "访问范围" });
+  const lanRadio = within(scopeGroup).getByRole("radio", { name: "局域网" });
+  fireEvent.click(lanRadio);
+  await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/lan-sharing", { body: { enabled: true } }));
+  expect(await screen.findByRole("link", { name: "http://192.0.2.10:5032" })).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "http://100.64.2.15:5032" })).toBeTruthy();
+  const copyButtons = screen.getAllByRole("button", { name: "复制访问地址" });
+  fireEvent.click(copyButtons[0]);
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("http://192.0.2.10:5032"));
+
+  fireEvent.click(screen.getByRole("button", { name: "允许其他设备连接" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText("允许其他设备连接")).toBeTruthy();
+  expect(dialog.queryByLabelText("名称")).toBeNull();
+  query.clear();
+});
+
+it("keeps Port and Access scope editable while Gateway is off, hides Browser access until turned on", async () => {
+  let state: SharingState = {
+    enabled: false,
+    httpEnabled: false,
+    canToggleHTTP: true,
+    port: 5031,
+    readOnly: false,
+    publicURL: "",
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/system-settings") return ok({ version: "1.2.3", jwtConfigured: true, restartRequired: false, lanSharing: state });
+    if (path === "/api/v1/lan-sharing") return ok(state);
+    return ok({});
+  });
+  const put = vi.spyOn(client, "PUT").mockImplementation(async (path: string, req?: unknown) => {
+    if (path === "/api/v1/lan-sharing") {
+      const body = (req as { body: { httpEnabled?: boolean; port?: number; enabled?: boolean } }).body;
+      state = {
+        ...state,
+        httpEnabled: body.httpEnabled ?? state.httpEnabled,
+        port: body.port ?? state.port,
+        enabled: body.enabled ?? state.enabled,
+        publicURL: (body.httpEnabled ?? state.httpEnabled) ? `http://127.0.0.1:${body.port ?? state.port}` : "",
+      };
+      return ok(state);
+    }
+    return ok({});
+  });
+  const call = vi.fn(async (method: string) => method.endsWith("BrowserAddress") ? { address: "http://127.0.0.1:5039/", error: "" } : undefined);
+  Object.defineProperty(window, "morningBridge", { configurable: true, value: { localAdministrator: true } });
+  Object.defineProperty(window, "mygo", { configurable: true, value: { call } });
+  const toastSuccess = vi.spyOn(toast, "success").mockImplementation(() => "toast");
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderGateway(query);
+
+  const httpSwitch = await screen.findByRole("switch", { name: "网关" });
+  expect(httpSwitch.getAttribute("aria-checked")).toBe("false");
+  expect(screen.queryByRole("heading", { level: 2, name: "浏览器访问" })).toBeNull();
+
+  fireEvent.click(httpSwitch);
+  await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/lan-sharing", { body: { httpEnabled: true } }));
+  expect(await screen.findByRole("heading", { level: 2, name: "浏览器访问" })).toBeTruthy();
+  expect(toastSuccess).toHaveBeenCalledWith("已开启网关");
+  query.clear();
+});
+
+it("shows read-only lock explanation, disables gateway controls, and preserves custom server reasons", async () => {
+  mockNetworkReads({ sharing: { enabled: false, httpEnabled: true, canToggleHTTP: false, port: 5031, readOnly: true, publicURL: "http://127.0.0.1:5031", reason: fixedReason } });
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container } = renderGateway(query);
+
+  expect(await screen.findByText("由环境锁定")).toBeTruthy();
+  expect((screen.getByRole("spinbutton", { name: "端口" }) as HTMLInputElement).disabled).toBe(true);
+  for (const radio of within(screen.getByRole("radiogroup", { name: "访问范围" })).getAllByRole("radio")) {
+    expect((radio as HTMLButtonElement).disabled).toBe(true);
+  }
+  expect(screen.getByText(/MORNING_HTTP_ADDR/)).toBeTruthy();
+
+  act(() => chooseLocale("en"));
+  expect(screen.getByRole("heading", { level: 1, name: "Gateway" })).toBeTruthy();
+  expect(container.textContent).not.toMatch(/[\u3400-\u9fff]/);
+  cleanup();
+
+  mockNetworkReads({ sharing: { enabled: false, httpEnabled: true, canToggleHTTP: false, port: 5031, readOnly: true, publicURL: "http://127.0.0.1:5031", reason: "Different service-provided reason." } });
+  const query2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderGateway(query2);
+  expect(await screen.findByText("Different service-provided reason.")).toBeTruthy();
+  query.clear();
+  query2.clear();
+});
+
+it("shows error recovery states when system settings fail to load on Gateway", async () => {
+  let mode = "forbidden";
+  const sharing: SharingState = { enabled: false, httpEnabled: true, canToggleHTTP: false, port: 5031, readOnly: false, publicURL: "http://127.0.0.1:5031" };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/lan-sharing") return ok(sharing);
+    if (path === "/api/v1/system-settings" && mode === "forbidden") {
+      return { error: { code: "common.permission_denied", message: "System settings forbidden." }, response: new Response(null, { status: 403 }) } as never;
+    }
+    return ok({ version: "1.2.3", jwtConfigured: true, restartRequired: false, lanSharing: sharing });
+  });
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderGateway(query);
+  fireEvent.click(await screen.findByText(shared.details));
+  expect(await screen.findByText("System settings forbidden.")).toBeTruthy();
+  mode = "ready";
+  fireEvent.click(screen.getByRole("button", { name: shared.retry }));
+  expect(await screen.findByRole("radiogroup", { name: "访问范围" })).toBeTruthy();
+  query.clear();
+});

@@ -1,0 +1,95 @@
+{
+  "name": "local-todo",
+  "version": "1.0.0",
+  "description": "Local todo plugin fixture",
+  "permissions": ["library.read", "library.write", "channels.read"],
+  "templates": ["items.data"],
+  "tools": {
+    "echo": {
+      "script": "echo.js",
+      "description": "Echo an item label",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "required": ["label"],
+        "properties": {"label": {"type": "string"}},
+        "additionalProperties": false
+      },
+      "outputSchema": {"type": "object"}
+    },
+    "on_message": {
+      "script": "on-message.js",
+      "description": "Capture /todo add commands from messages",
+      "readOnly": false,
+      "inputSchema": {"type": "object", "additionalProperties": false},
+      "outputSchema": {"type": "object"},
+      "coalesce": "none"
+    }
+  },
+  "ui": {
+    "pages": [
+      {
+        "id": "main",
+        "entry": "index.html",
+        "assets": ["view.js"],
+        "title": "Todo"
+      }
+    ],
+    "server": {
+      "entry": "server.js",
+      "handlers": {
+        "echo": {
+          "description": "Echo an item label",
+          "readOnly": true,
+          "inputSchema": {
+            "type": "object",
+            "required": ["label"],
+            "properties": {"label": {"type": "string"}},
+            "additionalProperties": false
+          },
+          "outputSchema": {"type": "object"}
+        },
+        "status_field": {
+          "description": "Read the Status field definition for the view",
+          "readOnly": true,
+          "inputSchema": {
+            "type": "object",
+            "required": ["table"],
+            "properties": {"table": {"type": "string"}},
+            "additionalProperties": false
+          },
+          "outputSchema": {"type": "object"}
+        },
+        "list_items": {
+          "description": "List items for the view",
+          "readOnly": true,
+          "inputSchema": {
+            "type": "object",
+            "required": ["table"],
+            "properties": {
+              "table": {"type": "string"},
+              "fields": {"type": "array", "items": {"type": "string"}}
+            },
+            "additionalProperties": false
+          },
+          "outputSchema": {"type": "object"}
+        },
+        "save_item": {
+          "description": "Save one edited item from the view",
+          "readOnly": false,
+          "inputSchema": {
+            "type": "object",
+            "required": ["table", "requestID", "updates"],
+            "properties": {
+              "table": {"type": "string"},
+              "requestID": {"type": "string"},
+              "updates": {"type": "array"}
+            },
+            "additionalProperties": false
+          },
+          "outputSchema": {"type": "object"}
+        }
+      }
+    }
+  }
+}

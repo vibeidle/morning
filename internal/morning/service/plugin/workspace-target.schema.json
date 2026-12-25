@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "oneOf": [{"required": ["path"]}, {"required": ["ref"]}],
+  "properties": {
+    "path": {"type": "string"},
+    "ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nodeID", "admissionPath"],
+      "properties": {"nodeID": {"type": "string"}, "admissionPath": {"type": "string"}}
+    }
+  }
+}

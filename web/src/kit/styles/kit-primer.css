@@ -1,0 +1,25 @@
+  /* Zero-specificity (:where()) readable base theme primer under @layer morning-base (33 stable --morning-* tokens only). */
+  :where(h1, h2, h3, h4, h5, h6) { margin: 0; font-weight: 600; line-height: 1.3; color: var(--morning-foreground, light-dark(#1c1c21, #ededf1)); }
+  :where(h1) { font-size: 1.5rem; }
+  :where(h2) { font-size: 1.25rem; }
+  :where(h3) { font-size: 1.1rem; }
+  :where(h4, h5, h6) { font-size: 1rem; }
+  :where(p) { margin: 0; }
+  :where(a) { color: var(--morning-primary, light-dark(#1c1c21, #ededf1)); text-decoration-color: var(--morning-muted-foreground, light-dark(#63636b, #9c9ca6)); text-underline-offset: 2px; }
+  :where(a:hover) { text-decoration-color: var(--morning-foreground, light-dark(#1c1c21, #ededf1)); }
+  :where(hr) { border: 0; border-top: 1px solid var(--morning-border, light-dark(#e5e5ea, #2e2e34)); }
+  :where(code, pre, kbd) { font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+  :where(code) { font-size: 0.875em; background: var(--morning-muted, light-dark(#f1f1f4, #27272b)); padding: 0.1em 0.35em; border-radius: 4px; }
+  :where(pre) { margin: 0; padding: 10px 12px; background: var(--morning-muted, light-dark(#f1f1f4, #27272b)); border-radius: var(--morning-radius-control, 6px); overflow-x: auto; font-size: 0.875em; line-height: 1.5; }
+  :where(pre code) { background: transparent; padding: 0; font-size: inherit; }
+  :where(button, input, select, textarea) { font: inherit; color: inherit; }
+  :where(button) { background: var(--morning-card, light-dark(#fff, #202024)); color: var(--morning-foreground, light-dark(#1c1c21, #ededf1)); border: 1px solid var(--morning-input, light-dark(#d8d8de, #3a3a40)); border-radius: var(--morning-radius-control, 6px); padding: 5px 10px; line-height: 1.25; cursor: pointer; }
+  :where(button:hover:not(:disabled)) { background: var(--morning-hover, light-dark(rgb(28 28 33 / 0.055), rgb(255 255 255 / 0.06))); }
+  :where(button:disabled, input:disabled, select:disabled, textarea:disabled) { opacity: 0.55; cursor: not-allowed; }
+  :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) { background: var(--morning-background, light-dark(#fff, #19191b)); color: var(--morning-foreground, light-dark(#1c1c21, #ededf1)); border: 1px solid var(--morning-input, light-dark(#d8d8de, #3a3a40)); border-radius: var(--morning-radius-control, 6px); padding: 5px 8px; }
+  :where(input, textarea)::placeholder { color: var(--morning-faint, light-dark(#85858d, #85858f)); }
+  :where(input[type="checkbox"], input[type="radio"]) { accent-color: var(--morning-primary, light-dark(#1c1c21, #ededf1)); }
+  :where(button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible) { outline: 2px solid var(--morning-ring, light-dark(#707079, #a1a1aa)); outline-offset: 2px; }
+  :where(table) { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  :where(th, td) { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--morning-border-subtle, light-dark(#ededf1, #26262b)); }
+  :where(th) { font-weight: 500; color: var(--morning-muted-foreground, light-dark(#63636b, #9c9ca6)); border-bottom-color: var(--morning-border, light-dark(#e5e5ea, #2e2e34)); }

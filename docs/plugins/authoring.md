@@ -1,0 +1,496 @@
+# morning Plugin Authoring Guide
+
+A **morning plugin** is a self-contained directory centered on a strictly validated `plugin.json` manifest. Plugins extend morning across six orthogonal contribution surfaces—`tools`, `skills`, `hooks`, `automation`, `templates`, and `ui`—under an explicit atomic permission model.
+
+> For packaging, Release Manifest v1, and distribution workflows, see [Publishing Plugins](publishing.md).
+
+## 1. Manifest Contract (`plugin.json`)
+
+morning decodes `plugin.json` strictly (`RejectUnknownMembers` / `additionalProperties: false`). Unknown or removed legacy fields are rejected at validation and install time.
+
+### Top-Level Fields
+
+| Field | Required | Type / Format | Notes |
+| --- | --- | --- | --- |
+| `name` | Yes | Lowercase package name (`1..64` chars) | Cannot use reserved namespaces (`channel`, `catalog`, `jobs`, `settings`, `plugin-settings`, host tool namespaces, or built-in domains). |
+| `description` | Yes | Non-empty UTF-8 string | Shown in management lists, previews, and search documents. |
+| `version` | Local: No<br>Remote / `pack`: Yes | SemVer (`MAJOR.MINOR.PATCH[-pre][+build]`) | Optional for local directories under `$MORNING_HOME/plugins/` and `dev` mounts; non-empty values must be valid SemVer. Required when resolving remote sources or running `morning plugin pack`. |
+| `title` | No | String | Display label; falls back to `name`. |
+| `icon` | No | Lucide name or single-path SVG object | Either a lowercase Lucide name (`^[a-z0-9][a-z0-9-]{0,48}$`) or `{"path":"...","viewBox":"0 0 24 24","mode":"stroke"\|"fill"}` (`path` ≤ 2048 bytes). |
+| `author` | No | String | Author or organization name. |
+| `homepage` | No | `http(s)://` URL | Must not contain userinfo (`user:pass@`). |
+| `repository` | No | `http(s)://` URL | Must not contain userinfo. |
+| `license` | No | SPDX string | For example `"MIT"` or `"AGPL-3.0-or-later"`. |
+| `keywords` | No | `string[]` (max 10) | Non-empty discovery tags. |
+| `engines` | No | `{ "morning": ">=MAJOR.MINOR.PATCH" }` | Minimum compatible morning release version. |
+| `visibility` | No | `"admin"` \| `"workspace"` | Controls non-admin workspace access (see derivation rules below). |
+| `docs` | No | `string[]` | Package-relative UTF-8 doc files. Root `README.md` and `CHANGELOG.md` are automatically recognized even when omitted from `docs`. |
+| `permissions` | No | `string[]` (default `[]`) | Atomic permissions from the 11-item table below (no duplicates). |
+| `config` | No | JSON object | Default configuration values; validated against `configSchema` (ignoring top-level `required`). |
+| `configSchema` | No | JSON Schema object | Drives the admin configuration form. Supports top-level `"writeOnly": true` secrets and semantic pickers (`"format": "morning-table"` / `"morning-channel"`). |
+| `tools` / `skills` / `hooks` / `automation` / `templates` / `ui` | At least one | Contribution objects/arrays | Every plugin must declare at least one contribution. |
+
+Bundle size limit: `32 MiB` total across `plugin.json` and all non-ignored package files. Symlinks and paths escaping the package root are forbidden.
+
+## 2. Permissions, Visibility, and Risk Level
+
+### Atomic Permissions (11 Items)
+
+All plugin backend execution (`tools`, `ui.server`, `hooks`, and `automation.rules`) enters through a unified permission guard. Permission denials return a structured `Deny` error so JavaScript callers can `try`/`catch` and Agents can recover without crashing the run.
+
+| Permission | Covered Tool Domains / Host Capabilities | Implies | Notes |
+| --- | --- | --- | --- |
+| `library.read` | Read-only `doc.*`, `table.*`, `file.*` | Own `templates` tables are always readable | Subject to caller principal and workspace scope. |
+| `library.write` | Write `doc.*`, `table.*` (`table.create`, batch/view/field edits), `file.*` | `library.read`; own `templates` tables are writable in writable slots | Requires admin principal and a writable slot. |
+| `channels.read` | Read-only `channel.*`, `message.*`, `inbox.*`, read-only Channel extension tools | — | Required for `message`-triggered rules and reading Channel events. |
+| `channels.write` | Write `channel.*`, `message.*`, `outbox.*`, write Channel extension tools, `POST /channels/:id/messages` | `channels.read` | Requires writable channel access and a writable slot. |
+| `people.read` | Read-only `identity.*`, `directory.*`, `person.*` | — | Reading messages via `identity.messages`/`identity.content` also requires `channels.read`; table hits also require `library.read`. |
+| `people.write` | Write `identity.*`, `person.*` | `people.read` | Requires admin principal. |
+| `events.read` | `morning.events.list(...)` and non-message `event`-triggered rules | — | Channel-scoped events also require `channels.read`. |
+| `events.write` | `morning.events.emit(name, data)` | `events.read` | Emits `plugin.<pkg>.<name>` only. |
+| `net` | `morning.http.fetch(url, options?)` | — | Available only inside plugin code, never in ad-hoc `execute` scripts. |
+| `llm` | `morning.llm.generate`, `morning.agent.run`, `bot.ask`, `analyze.*`, plugin `kind: "agent"` rules | — | Admin only (`analyze.*` also requires `channels.read`, and `library.write` when writing tables). |
+| `exec` | `morning.exec.{start,wait,kill,list}` | — | Admin only; capability approval pins the full package `execBundleDigest`. |
+
+- **No declaration required**: `search`, `call`, `execute`, `table.outputSchema`, `text.*`, `schema.*`, `morning.kv.*` (package-private KV), `morning.views.post`, `run.start`, and calling tools declared by the same package.
+- **Never open to plugins**: management domains such as `apikey`, `system`, `remote`, `webhook`, `storage`, `plugin`, `model`, `bot` (management writes), and `automation` (management writes).
+- **Cross-plugin calls**: When plugin A calls a tool in plugin B, runtime switches to B's package identity, templates, and KV namespace while intersecting permissions (`A ∩ B`) and writability.
+- **Hook isolation**: Host-dispatched hooks clear any outer plugin's guard and scope before mounting the hook plugin's own permissions, preventing an outer plugin from breaking another plugin's `tool.before` hook.
+
+### Visibility & Risk Level Derivation
+
+- **Default `visibility`**: If the manifest declares any `permissions` or any backend capability (`tools`, `hooks`, `ui.server`, `automation`, or a page with `replaces`), the default is `"admin"`. Otherwise it defaults to `"workspace"`. Setting `"visibility": "workspace"` on a plugin with permissions or backend capabilities requires explicit administrator approval; host `visibilityOverride` can only tighten `"workspace"` to `"admin"`.
+- **Read-only `riskLevel`** (highest match wins):
+  1. `elevated`: declares `exec` permission or any `ui.pages[].replaces`.
+  2. `standard`: declares any other `permissions` or any backend capability (`tools`, `hooks`, `ui.server`, `automation`).
+  3. `sandboxed`: frontend HTML/TS/TSX UI (`ui.pages[].entry`, `ui.panels`, or `ui.actions`) with no permissions or backend capabilities.
+  4. `declarative`: pure `skills`, `docs`, `templates`, or `board`-only pages.
+
+## 3. Orthogonal Contributions
+
+### 3.1 `tools`
+
+External callable tools registered as `<package>.<toolName>`. Each tool points to a package-relative `.js` or `.ts` file with a **`default` export function**.
+
+- Required fields: `script`, `inputSchema` (JSON Schema object or boolean).
+- Optional fields: `description`, `outputSchema` (omit to skip output schema validation), `readOnly` (default `false`), `agentVisible` (default `true`; when `false`, hidden from Agent `search`/`call` while remaining callable by Automations, `run.start`, same-package scripts, and admin `POST /api/v1/call`), `coalesce` (`"latest"` | `"none"`), `parameters` (map of parameter name to `"file"` | `"table"` | `"outputDir"`), `chatEntry` (one-line prompt entry, only when `agentVisible` is true), `outputKind` (`"value"` | `"run"` | `"report"` | `"table"`), `partialStatus` (requires an object `outputSchema` whose `status` property accepts `"partial"`), `recoverWriteReceipt`, `redactInput`.
+
+### 3.2 `skills`
+
+Markdown instructions registered as `/<package>.<skillID>`. Each entry declares `id`, `name`, optional `description`, and a `.md` `file` (non-empty UTF-8, ≤ `256 KiB`, max 64 skills per package). A **skill-only plugin needs only 2 files**: `plugin.json` and one `.md` file.
+
+### 3.3 `hooks`
+
+Supported hook points:
+
+- `agent.prepare`: `{ script, order?, timeoutMs? }`
+- `tool.before`: `{ script, onError: "allow"|"deny", tools?, order?, timeoutMs? }`
+- `tool.after`: `{ script, tools?, order?, timeoutMs? }`
+- `message.before_send`: `{ script, onError: "allow"|"deny", order?, timeoutMs? }`
+
+Hook scripts export a `default` function. Default `timeoutMs` is `1000` (1 second).
+
+### 3.4 `automation` (`bots` and `rules`)
+
+Mirrors morning's Automations module 1:1:
+
+- `bots[]`: `{ key, name, description?, avatar?, soul? }`
+  - `soul` points to a package-relative `.md` file (≤ `32 KiB`, may reference `/<pkg>.<skillID>`). Synced read-only into `bots.soul`; plugins never declare `model`—users assign and keep their own model override in **Automations → Bots** across upgrades and rollbacks.
+- `rules[]`: `{ key, name, bot?, trigger, cron?, intervalSeconds?, events?, sessionRules?, messageFilters?, debounceSeconds?, recentMessages?, permissionMode?, coalesce?, action }`
+  - `trigger`: `"manual"` | `"cron"` (5-field) | `"interval"` | `"message"` (requires `channels.read`) | `"event"` (requires `events.read`; non-`plugin.*` events also require `channels.read`).
+  - `action.kind`:
+    - `"tool"`: `{ kind: "tool", tool: "<shortToolName>", input?: { ... } }`. `input` supports symbolic references `{"$template": "items.data"}` and `{"$config": "key"}` (non-`writeOnly` keys only).
+    - `"script"`: `{ kind: "script", script: "rules/run.js" }`. Package-relative `.js`/`.ts` file exporting a `default` function (no inline code).
+    - `"agent"`: `{ kind: "agent", prompt: "...", reasoning?, maxSteps? }`. Requires `llm` permission; non-secret projected config is appended automatically as `[plugin config]`.
+  - `recentMessages` is allowed only on `kind: "agent"` rules.
+  - `coalesce` (`"latest"` | `"none"`): resolves as `rule.coalesce` → `tool.coalesce` → default (channel-less events default to `"none"`).
+
+### 3.5 `templates`
+
+Package-relative `.data` table schema JSON files initialized automatically under `/Plugins/<name>/` on enable/approval. A plugin can always read its own template tables and write them in writable slots.
+
+### 3.6 `ui` (`pages`, `panels`, `actions`, `server`)
+
+- `pages[]`: Standalone views at `/plugins/<pkg>/<id>`. Declare exactly one of `entry` (`.html`/`.ts`/`.tsx`) or `board` (`.json`), plus `id`, `title`, optional `titles`, `icon`, `assets`, `keepAlive`, `replaces` (`channel:<type>`, `entities`, or `workspace`), and `reference` (JSON Schema).
+- `panels[]`: Embedded views with `id`, `slot`, `entry`, `title`, optional `titles`, `icon`, `assets`, `channelTypes`, `keepAlive`. Allowed `slot` values:
+  - `channel.aside`, `entity.detail`, `table.view`, `dashboard.widget`, `record.detail`.
+- `actions[]`: Host menu/header actions with `id`, `placement`, `title`, optional `titles`, `icon`, `channelTypes`, and exactly one of `open` (a declared page or panel ID) or `run` (a `ui.server` handler name).
+  - Channel placements (`channel.header`, `session.menu`, `message.menu`) support **`open` only**.
+  - Database placements (`table.toolbar`, `row.menu`, `record.header`) support **`open` or `run`**.
+- `server`: Private UI backend module invoked from browser views via `window.morning.call(handlerName, args)` (`POST /api/v1/views/plugin/<pkg>/call`). Never enters the global Tools catalog.
+  - String shorthand (`"ui/server.ts"`) or object (`{ "entry": "ui/server.ts", "handlers": { ... } }`).
+  - Must export at least one **named function** (`export function getStatus(...) {}` or hyphenated `export { fn as "channel-prepare" }`).
+  - **`export *` is forbidden**, and `"default"` is not callable as a handler.
+  - Optional `handlers.<name>` metadata: `description`, `readOnly`, `viewerCallable` (explicitly allows non-admin viewers on `workspace`-visible plugins), `inputSchema`, `outputSchema`, `redactInput`.
+
+## 4. Validatable Examples
+
+All JSON manifests below pass strict schema validation and `morning plugin validate --offline` once their referenced files exist in the package directory.
+
+### Example A: Minimal 2-File Skill-Only Package (No `version` Needed Locally)
+
+Directory layout:
+
+```text
+triage-skill/
+├── plugin.json
+└── skills/triage.md
+```
+
+`plugin.json`:
+
+```json
+{
+  "name": "triage-skill",
+  "title": "Triage Skill",
+  "description": "Reusable Markdown checklist for triaging incoming customer threads.",
+  "skills": [
+    {
+      "id": "triage",
+      "name": "Thread Triage Checklist",
+      "description": "Classify urgency, owner, and required follow-up.",
+      "file": "skills/triage.md"
+    }
+  ]
+}
+```
+
+### Example B: Tool + `ui.server` (Named & Hyphenated Exports, No `export *`)
+
+Directory layout:
+
+```text
+ops-console/
+├── plugin.json
+├── README.md
+├── tools/ping.ts
+└── ui/
+    ├── index.html
+    └── server.ts
+```
+
+`plugin.json`:
+
+```json
+{
+  "name": "ops-console",
+  "version": "0.1.0",
+  "title": "Ops Console",
+  "description": "Inspect service health via an agent tool and a private UI backend.",
+  "icon": "activity",
+  "visibility": "workspace",
+  "permissions": ["net", "events.write"],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "endpoint": { "type": "string", "title": "Health Endpoint" },
+      "apiToken": { "type": "string", "title": "API Token", "writeOnly": true }
+    }
+  },
+  "tools": {
+    "ping": {
+      "description": "Check the configured health endpoint and emit an event on failure.",
+      "script": "tools/ping.ts",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 10000 }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": ["ok", "status"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "status": { "type": "integer" }
+        }
+      }
+    }
+  },
+  "ui": {
+    "pages": [
+      {
+        "id": "main",
+        "title": "Ops Console",
+        "entry": "ui/index.html",
+        "icon": "activity",
+        "keepAlive": true
+      }
+    ],
+    "server": {
+      "entry": "ui/server.ts",
+      "handlers": {
+        "getStatus": {
+          "description": "Read cached health status for the page.",
+          "readOnly": true,
+          "viewerCallable": true
+        },
+        "channel-prepare": {
+          "description": "Run a hyphenated admin action.",
+          "readOnly": false
+        }
+      }
+    }
+  }
+}
+```
+
+`ui/server.ts` (explicit named exports; never use `export *`):
+
+```ts
+export function getStatus() {
+  return morning.kv.get("last-status") ?? { ok: false, status: 0 };
+}
+
+function prepareChannel(input: { id: string }) {
+  morning.kv.set("prepared", input.id);
+  return { ok: true, id: input.id };
+}
+
+export { prepareChannel as "channel-prepare" };
+```
+
+### Example C: `automation: { bots, rules }` (Bot + `agent`, `script`, and `tool` Rules)
+
+`plugin.json`:
+
+```json
+{
+  "name": "daily-chat-analyst",
+  "version": "0.1.0",
+  "title": "Daily Chat Analyst",
+  "description": "Summarize daily conversations into a Library table with a dedicated Bot.",
+  "permissions": ["channels.read", "library.write", "events.write", "llm"],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "watchChannel": {
+        "type": "string",
+        "title": "Channel",
+        "format": "morning-channel"
+      }
+    }
+  },
+  "templates": ["templates/digest.data"],
+  "tools": {
+    "record_digest": {
+      "description": "Write a digest summary row into the plugin table.",
+      "script": "tools/record-digest.js",
+      "inputSchema": {
+        "type": "object",
+        "required": ["table"],
+        "properties": {
+          "table": { "type": "string" }
+        }
+      }
+    }
+  },
+  "automation": {
+    "bots": [
+      {
+        "key": "analyst",
+        "name": "Chat Analyst",
+        "description": "Summarizes channel activity into concise daily briefs.",
+        "soul": "bots/analyst.md"
+      }
+    ],
+    "rules": [
+      {
+        "key": "daily_summary",
+        "name": "Daily Channel Summary",
+        "bot": "analyst",
+        "trigger": "cron",
+        "cron": "0 9 * * *",
+        "recentMessages": 50,
+        "permissionMode": "standard",
+        "action": {
+          "kind": "agent",
+          "prompt": "Review recent messages and write a concise brief."
+        }
+      },
+      {
+        "key": "sync_digest",
+        "name": "Sync Digest Row",
+        "trigger": "manual",
+        "permissionMode": "standard",
+        "action": {
+          "kind": "tool",
+          "tool": "record_digest",
+          "input": {
+            "table": { "$template": "templates/digest.data" }
+          }
+        }
+      },
+      {
+        "key": "on_message_tag",
+        "name": "Tag Incoming Messages",
+        "trigger": "message",
+        "sessionRules": [
+          { "channelID": { "$config": "watchChannel" } }
+        ],
+        "permissionMode": "standard",
+        "action": {
+          "kind": "script",
+          "script": "rules/on-message.js"
+        }
+      }
+    ]
+  }
+}
+```
+
+### Example D: Channel Sidebar Panel (`channel.aside`) + Message Menu Action (`message.menu`)
+
+`plugin.json`:
+
+```json
+{
+  "name": "thread-inspector",
+  "version": "0.1.0",
+  "title": "Thread Inspector",
+  "description": "Inspect thread context in the channel sidebar and jump from any message menu.",
+  "permissions": ["channels.read"],
+  "visibility": "workspace",
+  "ui": {
+    "panels": [
+      {
+        "id": "inspector",
+        "slot": "channel.aside",
+        "title": "Inspector",
+        "entry": "ui/panel.html",
+        "icon": "panel-right",
+        "channelTypes": ["slack", "telegram"],
+        "keepAlive": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "inspect-message",
+        "placement": "message.menu",
+        "title": "Inspect Message",
+        "icon": "search",
+        "channelTypes": ["slack", "telegram"],
+        "open": "inspector"
+      }
+    ]
+  }
+}
+```
+
+## 5. Backend Runtime Primitives
+
+These three host primitives are exposed on global `morning.*` **only inside installed or built-in plugin code** (`tools`, `ui.server`, `hooks`, and plugin `script` rules). Ad-hoc `execute` scripts receive a permission denial.
+
+### 5.1 `morning.http.fetch(url, options?)`
+
+- **Permission**: `net` (mutating methods also require a writable context; `GET` and `HEAD` are marked read-only).
+- **Signature**:
+
+  ```ts
+  const res = morning.http.fetch(url, {
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD", // default "GET"
+    headers?: Record<string, string>,
+    body?: string,                                                  // forbidden on GET/HEAD; max 512 KiB
+    timeoutMs?: number,                                             // default 30000, max 60000 (hooks default 1000ms)
+  });
+  ```
+
+- **Return shape**:
+
+  ```json
+  {
+    "ok": true,
+    "status": 200,
+    "headers": { "content-type": "application/json" },
+    "body": "{\"healthy\":true}"
+  }
+  ```
+
+  - HTTP 4xx/5xx responses return normally with `ok: false`, actual `status`, lowercased `headers`, and `body`.
+  - Network failures return `{ ok: false, status: 0, headers: {}, body: "", error: { code, message } }` without crashing the script or marking a write as committed.
+  - Error codes: `response_too_large` (response > `1 MiB`), `timeout`, `dns_error`, `too_many_redirects` (follows up to `5` redirects; cross-host redirects strip `Authorization`, `Proxy-Authorization`, and `Cookie`), `invalid_redirect`, `network_error`.
+- **Network & URL rules**: Only `http://` and `https://` without userinfo. Private/LAN addresses and standard environment proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`) are supported.
+- **Audit & redaction**: Script receipts and `GET /api/v1/plugins/:name/runtime` record method, URL, status, duration, response byte length, and response SHA-256—**never** response bodies or `Set-Cookie`. Request headers, request bodies, and any configured `writeOnly` secret values appearing in URLs or error messages are redacted (`[REDACTED]`).
+
+### 5.2 `morning.kv.{get,list,set,patch,delete}`
+
+- **Permission**: None required (strictly scoped to the owning plugin).
+- **Scopes**:
+  - Default `"shared"` (`plugin:<pkg>:shared`): shared with `window.morning.kv` in plugin UI views and automatically publishes `view.kv_changed`.
+  - Optional `{ scope: "user" }` (`plugin:<pkg>:u:<viewerKey>`): available only inside `ui.server` handlers. Non-admin callers invoking a `viewerCallable: true` handler may read `"shared"` and write their own `"user"` scope, but cannot write `"shared"`.
+- **Operations**:
+  - `morning.kv.get(key, { scope? })` → `{ key, value, revision, updatedAt }` or `null` when absent (never throws `NotFound`).
+  - `morning.kv.list({ prefix?, limit?, cursor?, scope? })` → `{ items: [...], nextCursor?, truncated }`.
+  - `morning.kv.set(key, value, expectedRevision | { expectedRevision?, scope? })`:
+    - Omitting `expectedRevision` performs an **unconditional overwrite** (`{ ok: true, key, value, revision, updatedAt }`).
+    - Passing `expectedRevision` checks optimistic concurrency and returns `{ ok: false, current }` on conflict without crashing the script.
+  - `morning.kv.patch(ops, { scope? })`: batch operations `[{ op?: "set"|"delete", key, value?, expectedRevision? }]` → `{ items: [{ key, ok, version?, conflict?, current?, error? }] }`.
+  - `morning.kv.delete(key, expectedRevision | { expectedRevision?, scope? })` → `{ ok: true, deleted, key?, revision? }` or `{ ok: false, current }` on conflict.
+- **Isolation & cleanup**: Cross-plugin calls isolate KV to the callee package. Uninstalling `foo` deletes only `plugin:foo` and `plugin:foo:*` scopes, never touching `plugin:foo-bar:*`.
+
+### 5.3 `morning.events.{emit,list}`
+
+- **`morning.events.emit(name, data?)`**:
+  - **Permission**: `events.write` (and writable context).
+  - `name` must match `^[a-z0-9][a-z0-9._-]{0,63}$`; host prefixes it to `plugin.<pkg>.<name>`.
+  - `data` must be a valid JSON object ≤ `64 KiB` (defaults to `{}`).
+  - Returns `{ ok: true, type, sequence, depth, time }`.
+  - Persisted to `event_log`, wakes automation subscribers immediately, and broadcasts to live listeners/webhooks.
+  - **Rate limit**: `60` emits per minute per package (both accepted emits and rejections are logged to plugin logs).
+  - **4-layer cycle guard**: `eventDepth` starts at `0`, increments by `1` per emitted event, and propagates across event-triggered rules, `run.start` child runs, and continuations. When `eventDepth >= 3`, `events.emit` is rejected with `event_depth_exceeded` (blocking layer 4).
+  - **Spoofing protection**: `plugin.*` is reserved; Channels and Links cannot emit or forge `plugin.*` events.
+- **`morning.events.list(query?)`**:
+  - **Permission**: `events.read` (reading Channel-scoped events additionally requires `channels.read` and caller channel access).
+  - Query: `{ types?: string[], channelID?: string, afterSeq?: number, limit?: number }` (`limit` 1..200, default `50`).
+  - Excludes `message.created` (use `message.*` tools for message bodies). Returns `{ items: [{ sequence, type, channelID?, sessionID?, data, depth, time }], nextAfterSeq?, hasMore }`.
+
+## 6. Local Development, Auto-Management, and Detach/Fork Boundaries
+
+### CLI Workflow
+
+```sh
+# 1. Scaffold a new plugin offline (templates: page, channel-aside, hook, full)
+morning plugin create my-plugin --template full
+
+# 2. Generate TypeScript bridge declarations & optional client/harness
+morning plugin types ./my-plugin/morning.d.ts
+
+# 3. Validate manifest, backend bundling, templates, and UI bundling offline
+morning plugin validate --offline ./my-plugin
+morning plugin inspect --offline ./my-plugin
+
+# 4. Mount in dev mode (or watch for hot reload)
+morning plugin dev ./my-plugin
+morning plugin dev ./my-plugin --watch
+
+# 5. Invoke a declared tool or a private ui.server handler directly
+morning plugin dev call my-plugin ping --data '{"timeoutMs":3000}'
+morning plugin dev call my-plugin getStatus --ui --data '{}'
+
+# 6. Inspect runtime logs or capture a headless read-only screenshot
+#    (shot enforces X-Morning-View-Scope: write=0 on the backend)
+morning plugin logs my-plugin --limit 100
+morning plugin shot my-plugin --page main --theme dark --out preview.png
+```
+
+### Automatic Management under `$MORNING_HOME/plugins/`
+
+morning automatically discovers every direct subdirectory under `$MORNING_HOME/plugins/` containing a regular `plugin.json` (`origin: "local"`):
+
+- Newly discovered local plugins are registered with `enabled: false` and `approvedBy: ""`—disk code is never executed silently.
+- Invalid or syntactically broken `plugin.json` directories are still registered with a live `loadError` so administrators can inspect files, fix them on disk (metadata refreshes automatically without restarting), or uninstall them.
+- There is no unmanaged/adopt workflow: uninstalling a managed plugin (`local` or `installed`) removes its database state and deletes `$MORNING_HOME/plugins/<name>` (use Disable to keep files). Uninstalling a `dev` mount only removes the registration and watcher without deleting your external working directory.
+
+### Read-Only Body vs. User Layer & Detach/Fork Escape Hatches
+
+- **Read-only plugin body**: Plugin code, `skills` text, `bots[].soul`, and `rules[]` definitions are owned by the package and update cleanly without merge conflicts.
+- **Preserved user layer**: Per-resource `enabled` toggles (separate from lifecycle `suspended`), `bot.model` assignments, and plugin `config` (including `writeOnly` secrets and unknown keys across rollbacks) are preserved across upgrades and rollbacks.
+- **Escape hatches** (each Detach atomically copies into user-owned state and disables the plugin original to prevent duplicate triggers or duplicate Agent skills):
+  - **Bot + bound rules group**: `POST /api/v1/bots/:botID/detach` copies the Bot (`/bots/<newSlug>/SOUL`) and all bound rules, rebinds them, and disables the original plugin Bot. Returns `409 Conflict` if the group includes any `script` rule (use Fork instead).
+  - **Standalone rule**: `POST /api/v1/automations/:automationID/detach` copies a standalone `agent` or `tool` rule and disables the original. Returns `409 Conflict` for rules bound to a plugin Bot (detach the Bot group) or `script` rules (use Fork).
+  - **Skill**: `POST /api/v1/skills/:id/detach` creates a user-owned Skill copy and disables the plugin Skill via overlay (works even while the owning plugin is disabled).
+  - **Full package customization**: `POST /api/v1/plugins/:name/fork` creates an editable local fork of any `installed`, `dev`, or `builtin` plugin.

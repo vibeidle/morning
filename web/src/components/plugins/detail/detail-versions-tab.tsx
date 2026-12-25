@@ -1,0 +1,350 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Badge, LoadError, Skeleton } from "@/components/ui/display";
+import { NativeSelect } from "@/components/ui/form";
+import { ApiError, client, errorMessage, unwrap, type Schemas } from "@/lib/api";
+import {
+  isArchiveSpec,
+  type PluginDetail,
+} from "@/lib/plugin-helpers";
+import { pluginKeys, pluginVersionsQuery } from "@/lib/plugins";
+import { formatMessage } from "@/locales/format-message";
+import { pt } from "@/locales/plugins";
+
+export type VersionSwitchRequest = {
+  pluginName: string;
+  pluginTitle?: string;
+  fromVersion?: string;
+  target: string;
+  targetVersion?: string;
+  targetChannel?: string;
+  publishedAt?: string;
+  changelog?: string;
+  isUpgrade: boolean;
+  defaultLock: boolean;
+  canUnlockToChannel?: string;
+  preserveSource?: boolean;
+  sourceSpec?: string;
+  currentPermissions?: readonly string[];
+  approvalRequired?: boolean;
+};
+
+export function DetailVersionsTab({
+  detail,
+  onRequestSwitch,
+  onRequestArchiveUpdate,
+}: {
+  detail: PluginDetail;
+  onRequestSwitch: (req: VersionSwitchRequest) => void;
+  onRequestArchiveUpdate?: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [checking, setChecking] = useState(false);
+
+  const isArchiveBySpec = Boolean(
+    (detail.source?.spec && isArchiveSpec(detail.source.spec)) || detail.update?.directArchive,
+  );
+  const versionsQuery = useQuery({
+    ...pluginVersionsQuery(detail.name),
+    enabled: !isArchiveBySpec,
+  });
+
+  const isDirectArchiveFallback =
+    isArchiveBySpec ||
+    Boolean(versionsQuery.data && (versionsQuery.data.directArchive || versionsQuery.data.supportsVersions === false)) ||
+    (versionsQuery.isError &&
+      versionsQuery.error instanceof ApiError &&
+      versionsQuery.error.status === 400 &&
+      Boolean(detail.source?.spec));
+
+  const handleCheck = async () => {
+    if (checking) return;
+    setChecking(true);
+    try {
+      const res = await unwrap<Schemas["http.PluginUpdatesResp"]>(
+        client.POST("/api/v1/plugins/check-updates"),
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: pluginKeys.all() }),
+        queryClient.invalidateQueries({ queryKey: pluginKeys.detail(detail.name) }),
+        !isDirectArchiveFallback ? versionsQuery.refetch() : Promise.resolve(),
+      ]);
+      const item = res.items?.[detail.name];
+      if (item?.state === "available") {
+        toast.success(
+          formatMessage(pt("VersionsCheckSingleAvailable"), {
+            version: item.revision || "",
+          }),
+        );
+      } else if (item?.state === "error") {
+        toast.error(item.message || pt("VersionsCheckSingleError"));
+      } else {
+        toast.success(pt("VersionsCheckSingleUpToDate"));
+      }
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  if (isDirectArchiveFallback) {
+    const update = detail.update;
+    const hasUpdate = update?.state === "available";
+    return (
+      <div className="grid max-w-[880px] gap-6">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex min-w-[200px] flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="text-xl font-semibold tabular text-foreground">{detail.version || "—"}</span>
+            <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+              {pt("TrackArchive")}
+            </Badge>
+            {update?.state === "current" && (
+              <span className="text-sm text-muted-foreground">{pt("StatusUpToDate")}</span>
+            )}
+            {update?.state === "error" && (
+              <span className="text-sm text-destructive">{update.message || pt("VersionsCheckSingleError")}</span>
+            )}
+            {hasUpdate && (
+              <span className="text-sm text-warning">
+                {formatMessage(
+                  pt(update.approvalRequired ? "StatusUpdatePendingApproval" : "StatusUpdateAvailable"),
+                  { version: update.revision || "" },
+                )}
+              </span>
+            )}
+          </div>
+
+          {hasUpdate && onRequestArchiveUpdate && (
+            <Button size="sm" onClick={onRequestArchiveUpdate}>
+              {update?.approvalRequired
+                ? pt("ReviewAndUpdate")
+                : formatMessage(pt("UpdateTo"), { version: update?.revision || "" })}
+            </Button>
+          )}
+          <Button size="sm" variant="outline" disabled={checking} onClick={() => void handleCheck()}>
+            {checking ? pt("CheckingUpdates") : pt("CheckUpdates")}
+          </Button>
+        </div>
+
+        <div className="grid gap-3 rounded-card border border-border bg-card p-5 text-sm">
+          <p className="text-muted-foreground">{pt("VersionsArchiveNote")}</p>
+          {detail.source?.spec && (
+            <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2">
+              <span className="text-muted-foreground">{pt("VersionsArchiveSourceLabel")}</span>
+              <span className="font-mono text-xs text-foreground wrap-anywhere">{detail.source.spec}</span>
+            </div>
+          )}
+          {detail.source?.integrity && (
+            <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2">
+              <span className="text-muted-foreground">{pt("VersionsArchiveIntegrityLabel")}</span>
+              <span className="font-mono text-xs text-foreground wrap-anywhere">{detail.source.integrity}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (versionsQuery.isPending) {
+    return (
+      <div className="grid max-w-[880px] gap-4">
+        <Skeleton className="h-10 w-1/2" />
+        <Skeleton className="h-44 rounded-card" />
+      </div>
+    );
+  }
+
+  if (versionsQuery.isError) {
+    return (
+      <div className="max-w-[880px]">
+        <LoadError resource="plugins" error={versionsQuery.error} onRetry={() => void versionsQuery.refetch()} />
+      </div>
+    );
+  }
+
+  const data = versionsQuery.data;
+  const versions = data?.versions ?? [];
+  const currentVersion = data?.currentVersion || detail.version || "";
+  const currentIdx = versions.findIndex((v) => v.current || v.version === currentVersion);
+  const channels = Object.keys(data?.channels ?? {});
+  const canFollow = channels.length > 0 || Boolean(data?.tracking);
+  const followValue = data?.pinned ? "pinned" : (data?.tracking || "latest");
+
+  const nextTrackedVersion =
+    !data?.pinned && data?.tracking
+      ? versions.find((v, idx) => (idx < currentIdx || currentIdx < 0) && v.channels?.includes(data.tracking!))
+      : undefined;
+
+  const handleTrackChange = (nextValue: string) => {
+    if (nextValue === "pinned") {
+      if (!currentVersion) return;
+      onRequestSwitch({
+        pluginName: detail.name,
+        pluginTitle: detail.title || detail.name,
+        fromVersion: currentVersion,
+        target: currentVersion,
+        targetVersion: currentVersion,
+        isUpgrade: true,
+        defaultLock: true,
+      });
+      return;
+    }
+
+    const channelTargetVer = data?.channels?.[nextValue] || currentVersion;
+    const targetEntry = versions.find((v) => v.version === channelTargetVer);
+    onRequestSwitch({
+      pluginName: detail.name,
+      pluginTitle: detail.title || detail.name,
+      fromVersion: currentVersion,
+      target: nextValue,
+      targetVersion: channelTargetVer,
+      targetChannel: nextValue,
+      publishedAt: targetEntry?.publishedAt,
+      changelog: targetEntry?.changelog,
+      isUpgrade: true,
+      defaultLock: false,
+      canUnlockToChannel: nextValue,
+    });
+  };
+
+  return (
+    <div className="grid max-w-[880px] gap-6">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex min-w-[200px] flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span className="text-xl font-semibold tabular text-foreground">{currentVersion}</span>
+          {!nextTrackedVersion && !data?.pinned && (
+            <span className="text-sm text-muted-foreground">{pt("StatusUpToDate")}</span>
+          )}
+        </div>
+
+        {canFollow && (
+          <NativeSelect
+            aria-label={pt("TrackSelectLabel")}
+            value={followValue}
+            onChange={(e) => handleTrackChange(e.target.value)}
+            className="h-8 w-auto min-w-[140px] text-xs"
+          >
+            {channels.map((ch) => (
+              <option key={ch} value={ch}>
+                {formatMessage(pt("TrackFollow"), { channel: ch })}
+              </option>
+            ))}
+            {currentVersion && (
+              <option value="pinned">
+                {formatMessage(pt("TrackPinVersion"), { version: currentVersion })}
+              </option>
+            )}
+          </NativeSelect>
+        )}
+
+        {nextTrackedVersion ? (
+          <Button
+            size="sm"
+            onClick={() =>
+              onRequestSwitch({
+                pluginName: detail.name,
+                pluginTitle: detail.title || detail.name,
+                fromVersion: currentVersion,
+                target: data?.tracking || nextTrackedVersion.version,
+                targetVersion: nextTrackedVersion.version,
+                targetChannel: data?.tracking,
+                publishedAt: nextTrackedVersion.publishedAt,
+                changelog: nextTrackedVersion.changelog,
+                isUpgrade: true,
+                defaultLock: false,
+                canUnlockToChannel: data?.tracking,
+              })
+            }
+          >
+            {formatMessage(pt("UpdateTo"), { version: nextTrackedVersion.version })}
+          </Button>
+        ) : (
+          <Button size="sm" variant="outline" disabled={checking} onClick={() => void handleCheck()}>
+            {checking ? pt("CheckingUpdates") : pt("CheckUpdates")}
+          </Button>
+        )}
+      </div>
+
+      {versions.length === 0 ? (
+        <div className="rounded-card border border-border bg-card px-5 py-4 text-sm text-muted-foreground">
+          {pt("VersionsEmpty")}
+        </div>
+      ) : (
+        <div className="divide-y divide-border-subtle rounded-card border border-border bg-card">
+          {versions.map((v, idx) => {
+            const isCurrent = Boolean(v.current || v.version === currentVersion);
+            const isNewer = currentIdx >= 0 ? idx < currentIdx : false;
+            const notes = (v.changelog ?? "")
+              .split("\n")
+              .map((l) => l.replace(/^[-*]\s*/, "").trim())
+              .filter(Boolean);
+            const firstChannel = v.channels?.[0];
+
+            return (
+              <div key={v.version} className="flex flex-wrap items-start gap-5 px-5 py-3.5">
+                <div className="grid w-[120px] shrink-0 justify-items-start gap-0.5">
+                  <span className="font-mono text-sm font-semibold text-foreground">{v.version}</span>
+                  {v.publishedAt && (
+                    <span className="text-xs tabular text-muted-foreground">{v.publishedAt.slice(0, 10)}</span>
+                  )}
+                </div>
+
+                <div className="grid min-w-[200px] flex-1 gap-1.5">
+                  {(isCurrent || Boolean(v.channels?.length) || Boolean(v.engines?.morning)) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {isCurrent && (
+                        <Badge tone="success" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+                          {pt("VersionsCurrentChip")}
+                        </Badge>
+                      )}
+                      {v.channels?.map((ch) => (
+                        <Badge key={ch} tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+                          {ch}
+                        </Badge>
+                      ))}
+                      {v.engines?.morning && (
+                        <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+                          morning {v.engines.morning}
+                        </Badge>
+                      )}
+                    </div>
+                  )}
+                  {notes.map((line, i) => (
+                    <p key={i} className="text-sm text-foreground">{line}</p>
+                  ))}
+                </div>
+
+                {!isCurrent && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      onRequestSwitch({
+                        pluginName: detail.name,
+                        pluginTitle: detail.title || detail.name,
+                        fromVersion: currentVersion,
+                        target: v.version,
+                        targetVersion: v.version,
+                        targetChannel: firstChannel,
+                        publishedAt: v.publishedAt,
+                        changelog: v.changelog,
+                        isUpgrade: isNewer,
+                        defaultLock: !isNewer || !firstChannel || firstChannel !== data?.tracking,
+                        canUnlockToChannel: firstChannel,
+                      })
+                    }
+                  >
+                    {isNewer ? pt("Update") : pt("Rollback")}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

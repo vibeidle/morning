@@ -1,0 +1,5 @@
+  /* Light DOM scroll container styles for <mk-scroll-view> (zero specificity under @layer morning-kit) */
+  :where(mk-scroll-view) { display: block; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; min-height: 0; }
+  :where(mk-scroll-view[hidden]) { display: none; }
+  :where(mk-scroll-view [data-mk-key]) { transition: background-color 0.25s ease; }
+  :where(mk-scroll-view [data-mk-highlight="1"]) { background-color: var(--morning-primary-soft, light-dark(#ededf1, #2c2c32)); transition: none; }

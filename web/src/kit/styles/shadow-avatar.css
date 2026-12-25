@@ -1,0 +1,10 @@
+:host { display: inline-flex; vertical-align: middle; flex-shrink: 0; }
+.wrap { position: relative; display: inline-flex; flex-shrink: 0; }
+.root { position: relative; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; user-select: none; font-weight: 500; line-height: 1; border-radius: 9999px; background: hsl(var(--_h, 210) 45% 88%); color: hsl(var(--_h, 210) 45% 28%); }
+@supports (color: oklch(0.9 0.05 0)) {
+  .root { background: oklch(0.9 0.05 var(--_h, 210)); color: oklch(0.38 0.08 var(--_h, 210)); }
+}
+.root.rounded { border-radius: var(--_rk); }
+.initials { line-height: 1; }
+.image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.badge { position: absolute; right: -2px; bottom: -2px; display: inline-flex; align-items: center; justify-content: center; }

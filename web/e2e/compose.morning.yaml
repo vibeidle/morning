@@ -1,0 +1,29 @@
+# Browser E2E stack override over deploy/compose.yaml; change only host ports, data volumes, and test environment variables.
+# Used by scripts/web-e2e.sh, not real deployments; reuse the deployment image, healthcheck, identity, and volume layout.
+# A random suffix in each run's Compose project name ensures fresh data through distinct volume names.
+services:
+  morning:
+    # The script selects a free host port; the container still listens on 5031.
+    ports: !override
+      - "${MORNING_HOST_PORT:?set MORNING_HOST_PORT}:5031"
+    # env_file: !reset [] only clears container env_file injection so deployment variables do not enter the container;
+    # it does not disable Compose CLI interpolation from the project .env. The script exports addresses and admin credentials explicitly.
+    env_file: !reset []
+    environment:
+      # The browser's actual origin is required for a wildcard listener and also completes /files and media addresses.
+      # Interpolation reads the script's exported shell environment, which takes precedence over deploy/.env;
+      # the value for this run is scripts/web-e2e.sh E2E_BASE_URL.
+      MORNING_PUBLIC_URL: ${MORNING_PUBLIC_URL:?Export MORNING_PUBLIC_URL through scripts/web-e2e.sh}
+      # Create the synthetic admin on first startup using the same script variables as the specs.
+      MORNING_ADMIN_KEY: ${MORNING_ADMIN_KEY:?set MORNING_ADMIN_KEY}
+      MORNING_LOG_LEVEL: warn
+      # Model HTTP calls use the default Transport (ProxyFromEnvironment). Docker injects host proxy settings,
+      # which cannot reach host.docker.internal through the proxy, so exclude the local stack's host addresses.
+      NO_PROXY: localhost,127.0.0.1,host.docker.internal
+      no_proxy: localhost,127.0.0.1,host.docker.internal
+      # Match playwright.config.ts timezoneId so server time fields align with the page time zone.
+      TZ: Asia/Shanghai
+    # Linux hosts lack Docker Desktop's host.docker.internal; host-gateway resolves to the host on both platforms.
+    # The model container publishes a host port that morning reaches through this address.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

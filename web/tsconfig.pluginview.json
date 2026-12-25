@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "types": []
+  },
+  "include": [
+    "../internal/base/pluginview/morning.d.ts",
+    "../internal/base/pluginview/morning-client.ts",
+    "../internal/base/pluginview/bridge.js"
+  ]
+}

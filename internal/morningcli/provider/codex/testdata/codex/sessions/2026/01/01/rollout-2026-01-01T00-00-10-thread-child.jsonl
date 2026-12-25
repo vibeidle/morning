@@ -1,0 +1,5 @@
+{"timestamp":"2026-01-01T00:00:10Z","ordinal":0,"type":"session_meta","payload":{"id":"thread-child","session_id":"thread-root","cwd":"/tmp/demo","source":{"subagent":{"thread_spawn":{"parent_thread_id":"thread-root","depth":1,"agent_nickname":"worker"}}}}}
+{"timestamp":"2026-01-01T00:00:11Z","ordinal":2,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Child work"}]}}
+{"timestamp":"2026-01-01T00:00:12Z","ordinal":3,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"subAgentActivity","id":"act-2","kind":"started","agentThreadId":"thread-grand"}}}
+{"timestamp":"2026-01-01T00:00:13Z","ordinal":4,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Child done"}]}}
+{"timestamp":"2026-01-01T00:00:14Z","ordinal":5,"type":"event_msg","payload":{"type":"task_complete"}}

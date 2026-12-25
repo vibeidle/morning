@@ -1,0 +1,837 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowRightLeft, Calendar } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/menu";
+import { client, errorMessage, type Schemas } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { requestID, type Receipt } from "@/lib/workspace";
+import { combineTableFilters, resolveOptionColorIndex } from "@/lib/workspace-fields";
+import { afterCursor, useWorkspacePages } from "@/lib/workspace-listing";
+import { mergeWorkspaceRefs, type WorkspaceRefs } from "@/lib/workspace-refs";
+import { readRows, readRowsWindow, readRowsWindowOrLegacy, readStats, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/workspace-rows";
+import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
+import { useLocale } from "@/locales/runtime";
+import { tableText as wt, workspaceNoticeText, type WorkspaceNotice } from "@/locales/workspace";
+import { attachmentIDs } from "./attachment-cell";
+import { displayCellValue } from "./cell-surface";
+import { optionClasses, OptionChip } from "./editor-ui";
+import { referenceCaptions, ReferenceChips, referenceIDs } from "./references";
+import type { ViewPresentationPatch } from "./view-session";
+import { matchTableSkeletonQuery, matchTableValuesQuery, tableKeys, useSyncTableOptionsRev } from "./window";
+
+type TableFilter = Schemas["http.TableFilterInput"];
+
+const UNSET_LANE_ID = "__unset__";
+const BOARD_CARD_MIME = "application/x-morning-board-card";
+const BOARD_WINDOW_LIMIT = 200;
+
+function isBoardCardDrag(dataTransfer: DataTransfer | null | undefined): boolean {
+  if (!dataTransfer?.types) return false;
+  return Array.from(dataTransfer.types).includes(BOARD_CARD_MIME);
+}
+
+type LaneSpec = {
+  id: string;
+  optionID: string | undefined;
+  label: string;
+  colorClass: string;
+  filter: TableFilter;
+};
+
+type DragPayload = {
+  rowID: string;
+  fromOptionID: string | undefined;
+};
+
+function resolveBoardCover(
+  row: Row,
+  coverFieldID: string | undefined,
+  refs: WorkspaceRefs,
+): { url: string; alt: string } | undefined {
+  if (!coverFieldID) return undefined;
+  const ids = attachmentIDs(row.values[coverFieldID]);
+  for (const id of ids) {
+    const ref = refs.attachments?.[id];
+    if (!ref || ref.status === "missing") continue;
+    const isSvg = ref.ext === "svg" || ref.mimeType === "image/svg+xml";
+    if (ref.kind !== "image" || isSvg) continue;
+    const baseThumb = ref.thumbUrl
+      ? (/[?&]w=\d+/.test(ref.thumbUrl) ? ref.thumbUrl.replace(/([?&])w=\d+/, "$1w=384") : ref.thumbUrl)
+      : ref.url
+        ? `${ref.url}${ref.url.includes("?") ? "&" : "?"}w=384`
+        : `/files/${encodeURIComponent(id)}?w=384`;
+    return { url: baseThumb, alt: ref.name || id };
+  }
+  return undefined;
+}
+
+function BoardCard({
+  table,
+  row,
+  refs,
+  groupField,
+  coverFieldID,
+  lanes,
+  currentLaneID,
+  chipFields,
+  messageFields,
+  moving,
+  readOnly,
+  onOpenRow,
+  onMoveRow,
+  onDragStart,
+  onDragEnd,
+}: {
+  table: Table;
+  row: Row;
+  refs: WorkspaceRefs;
+  groupField: FieldInfo;
+  coverFieldID?: string;
+  lanes: LaneSpec[];
+  currentLaneID: string;
+  chipFields: FieldInfo[];
+  messageFields: FieldInfo[];
+  moving: boolean;
+  readOnly: boolean;
+  onOpenRow: (rowID: string) => void;
+  onMoveRow: (row: Row, targetOptionID: string | undefined) => void;
+  onDragStart: (payload: DragPayload) => void;
+  onDragEnd: () => void;
+}) {
+  const title = rowTitle(table, row, wt("Untitled"), refs);
+  const currentOptionID = currentLaneID === UNSET_LANE_ID ? undefined : currentLaneID;
+  const moveTargets = lanes.filter(lane => lane.id !== currentLaneID);
+  const cover = resolveBoardCover(row, coverFieldID, refs);
+  const [coverFailedURL, setCoverFailedURL] = useState<string>();
+  const showCover = Boolean(cover && coverFailedURL !== cover.url);
+
+  return (
+    <article
+      draggable={!readOnly && !moving}
+      onDragStart={event => {
+        if (readOnly || moving) return;
+        const payload: DragPayload = { rowID: row.rowID, fromOptionID: currentOptionID };
+        event.dataTransfer.setData(BOARD_CARD_MIME, JSON.stringify(payload));
+        event.dataTransfer.effectAllowed = "move";
+        onDragStart(payload);
+      }}
+      onDragEnd={onDragEnd}
+      data-board-card={row.rowID}
+      className={cn(
+        "group overflow-hidden rounded-card border bg-card text-sm shadow-xs transition-colors hover:border-primary/40 hover:bg-accent/30",
+        !readOnly && !moving && "cursor-grab active:cursor-grabbing",
+        moving && "opacity-60",
+      )}
+    >
+      {showCover && cover && (
+        <div
+          data-board-cover={row.rowID}
+          className="aspect-video w-full overflow-hidden border-b bg-muted"
+          onClick={() => onOpenRow(row.rowID)}
+        >
+          <img
+            src={cover.url}
+            alt={cover.alt}
+            loading="lazy"
+            className="h-full w-full object-cover"
+            onError={() => setCoverFailedURL(cover.url)}
+          />
+        </div>
+      )}
+      <div className="p-2.5">
+        <div className="flex items-start gap-1.5">
+          <button
+            type="button"
+            onClick={() => onOpenRow(row.rowID)}
+            className="min-w-0 flex-1 text-left font-medium text-foreground hover:text-primary focus-visible:underline"
+          >
+            <span className="line-clamp-2 break-words">{title}</span>
+          </button>
+          {!readOnly && groupField.writable && moveTargets.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  disabled={moving}
+                  aria-label={`${wt("MoveToLane")} · ${title}`}
+                  title={wt("MoveToLane")}
+                  className="size-6 shrink-0 text-muted-foreground"
+                  onClick={event => event.stopPropagation()}
+                >
+                  <ArrowRightLeft className="size-3.5" aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuLabel>{wt("MoveToLane")}</DropdownMenuLabel>
+                {moveTargets.map(target => (
+                  <DropdownMenuItem
+                    key={target.id}
+                    disabled={moving}
+                    onSelect={() => onMoveRow(row, target.optionID)}
+                  >
+                    {target.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+
+        {chipFields.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {chipFields.map(field => {
+              const value = row.values[field.id];
+              if (value == null || value === "" || (Array.isArray(value) && value.length === 0)) return null;
+              if (field.kind === "identity") {
+                const ids = referenceIDs(field, value);
+                if (!ids.length) return null;
+                const captions = referenceCaptions(field, ids, refs);
+                return (
+                  <div key={field.id} onClick={event => event.stopPropagation()}>
+                    <ReferenceChips field={field} captions={captions} refs={refs} follow />
+                  </div>
+                );
+              }
+              if (field.kind === "select" && typeof value === "string") {
+                return <OptionChip key={field.id} field={field} id={value} />;
+              }
+              if (field.kind === "multiSelect" && Array.isArray(value)) {
+                return (
+                  <span key={field.id} className="inline-flex flex-wrap items-center gap-1">
+                    {value.filter((id): id is string => typeof id === "string").slice(0, 3).map(id => (
+                      <OptionChip key={id} field={field} id={id} />
+                    ))}
+                  </span>
+                );
+              }
+              if (field.kind === "date") {
+                return (
+                  <span key={field.id} className="inline-flex h-5 items-center gap-1 rounded-chip bg-muted px-1.5 text-xs text-muted-foreground">
+                    <Calendar className="size-3 shrink-0" aria-hidden />
+                    <span>{displayCellValue(field, value)}</span>
+                  </span>
+                );
+              }
+              return null;
+            })}
+          </div>
+        )}
+
+        {messageFields.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-1" onClick={event => event.stopPropagation()}>
+            {messageFields.map(field => {
+              const ids = referenceIDs(field, row.values[field.id]);
+              if (!ids.length) return null;
+              const captions = referenceCaptions(field, ids, refs);
+              return <ReferenceChips key={field.id} field={field} captions={captions} refs={refs} follow />;
+            })}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function BoardLaneShell({
+  table,
+  groupField,
+  coverFieldID,
+  lane,
+  lanes,
+  rows,
+  refs,
+  total,
+  loading,
+  error,
+  hasMore,
+  loadingMore,
+  onRetry,
+  onLoadMore,
+  chipFields,
+  messageFields,
+  movingRowID,
+  readOnly,
+  dragging,
+  onOpenRow,
+  onMoveRow,
+  onDragStart,
+  onDragEnd,
+  onDropOnLane,
+}: {
+  table: Table;
+  groupField: FieldInfo;
+  coverFieldID?: string;
+  lane: LaneSpec;
+  lanes: LaneSpec[];
+  rows: Row[];
+  refs: WorkspaceRefs;
+  total: number;
+  loading: boolean;
+  error?: unknown;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onRetry: () => void;
+  onLoadMore: () => void;
+  chipFields: FieldInfo[];
+  messageFields: FieldInfo[];
+  movingRowID?: string;
+  readOnly: boolean;
+  dragging?: DragPayload;
+  onOpenRow: (rowID: string) => void;
+  onMoveRow: (row: Row, targetOptionID: string | undefined) => void;
+  onDragStart: (payload: DragPayload) => void;
+  onDragEnd: () => void;
+  onDropOnLane: (payload: DragPayload, targetLane: LaneSpec) => void;
+}) {
+  const [dragOver, setDragOver] = useState(false);
+
+  return (
+    <section
+      aria-label={lane.label}
+      data-board-lane={lane.id}
+      onDragOver={event => {
+        if (readOnly || !groupField.writable || !isBoardCardDrag(event.dataTransfer)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        if (!dragOver) setDragOver(true);
+      }}
+      onDragLeave={event => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setDragOver(false);
+        }
+      }}
+      onDrop={event => {
+        setDragOver(false);
+        if (readOnly || !groupField.writable || !isBoardCardDrag(event.dataTransfer)) return;
+        event.preventDefault();
+        let payload: DragPayload | undefined;
+        try {
+          const raw = event.dataTransfer.getData(BOARD_CARD_MIME);
+          if (raw) payload = JSON.parse(raw) as DragPayload;
+        } catch {
+          payload = undefined;
+        }
+        if (!payload) payload = dragging;
+        if (payload) onDropOnLane(payload, lane);
+      }}
+      className={cn(
+        "flex h-full w-72 shrink-0 flex-col rounded-card border bg-muted/25 transition-colors",
+        dragOver && "border-primary bg-primary-soft/40",
+      )}
+    >
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2">
+        <span className={cn("inline-flex h-5 max-w-48 items-center truncate rounded-chip px-2 text-xs font-medium", lane.colorClass)}>
+          {lane.label}
+        </span>
+        <span data-board-lane-count={lane.id} className="text-xs font-medium text-muted-foreground tabular">{total}</span>
+      </header>
+
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
+        {loading ? (
+          <p role="status" className="px-1 py-2 text-xs text-muted-foreground">{wt("Loading")}</p>
+        ) : error ? (
+          <div role="alert" className="space-y-1.5 rounded-control border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">
+            <p>{errorMessage(error)}</p>
+            <Button type="button" size="sm" variant="outline" onClick={onRetry}>{wt("Retry")}</Button>
+          </div>
+        ) : rows.length === 0 ? (
+          <p className="px-1 py-4 text-center text-xs text-faint">{wt("NoCardsInLane")}</p>
+        ) : (
+          rows.map(row => (
+            <BoardCard
+              key={row.rowID}
+              table={table}
+              row={row}
+              refs={refs}
+              groupField={groupField}
+              coverFieldID={coverFieldID}
+              lanes={lanes}
+              currentLaneID={lane.id}
+              chipFields={chipFields}
+              messageFields={messageFields}
+              moving={movingRowID === row.rowID}
+              readOnly={readOnly}
+              onOpenRow={onOpenRow}
+              onMoveRow={onMoveRow}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
+            />
+          ))
+        )}
+        {hasMore && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="w-full"
+            disabled={loadingMore}
+            onClick={onLoadMore}
+          >
+            {wt("LoadMoreCards")}
+          </Button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function BoardLane({
+  table,
+  view,
+  groupField,
+  coverFieldID,
+  lane,
+  lanes,
+  isLegacyMode,
+  batchRows,
+  batchRefs,
+  batchTotal,
+  batchLoading,
+  batchError,
+  batchHasMore,
+  extraLoading,
+  onBatchRetry,
+  onBatchLoadMore,
+  cardFieldIDs,
+  chipFields,
+  messageFields,
+  movingRowID,
+  readOnly,
+  dragging,
+  onOpenRow,
+  onMoveRow,
+  onDragStart,
+  onDragEnd,
+  onDropOnLane,
+}: {
+  table: Table;
+  view: View;
+  groupField: FieldInfo;
+  coverFieldID?: string;
+  lane: LaneSpec;
+  lanes: LaneSpec[];
+  isLegacyMode: boolean;
+  batchRows: Row[];
+  batchRefs: WorkspaceRefs;
+  batchTotal: number;
+  batchLoading: boolean;
+  batchError?: unknown;
+  batchHasMore: boolean;
+  extraLoading: boolean;
+  onBatchRetry: () => void;
+  onBatchLoadMore: () => void;
+  cardFieldIDs: string[];
+  chipFields: FieldInfo[];
+  messageFields: FieldInfo[];
+  movingRowID?: string;
+  readOnly: boolean;
+  dragging?: DragPayload;
+  onOpenRow: (rowID: string) => void;
+  onMoveRow: (row: Row, targetOptionID: string | undefined) => void;
+  onDragStart: (payload: DragPayload) => void;
+  onDragEnd: () => void;
+  onDropOnLane: (payload: DragPayload, targetLane: LaneSpec) => void;
+}) {
+  const filterKey = JSON.stringify(lane.filter);
+  const sortKey = JSON.stringify(view.view.sort);
+
+  const legacyQuery = useWorkspacePages(
+    tableKeys.boardLane(table.id, view.queryRev, lane.id, filterKey, sortKey, table.definitionETag),
+    (after, signal) =>
+      readRows(
+        table,
+        undefined,
+        {
+          filter: lane.filter,
+          ...(view.view.sort.length ? { sort: view.view.sort } : {}),
+          fields: cardFieldIDs,
+          limit: 50,
+          includeCount: after === undefined,
+          after,
+        },
+        signal,
+      ),
+    afterCursor,
+    { enabled: isLegacyMode, gcTime: undefined, refetchOnWindowFocus: false },
+  );
+  useSyncTableOptionsRev(table, isLegacyMode ? legacyQuery.data?.pages : undefined);
+
+  const legacyRows = useMemo(() => legacyQuery.data?.pages.flatMap(page => page.items) ?? [], [legacyQuery.data]);
+  const legacyRefs = useMemo(() => mergeWorkspaceRefs(...(legacyQuery.data?.pages.map(page => page.refs) ?? [])), [legacyQuery.data]);
+  const legacyTotal = legacyQuery.data?.pages[0]?.total ?? legacyRows.length;
+
+  return (
+    <BoardLaneShell
+      table={table}
+      groupField={groupField}
+      coverFieldID={coverFieldID}
+      lane={lane}
+      lanes={lanes}
+      rows={isLegacyMode ? legacyRows : batchRows}
+      refs={isLegacyMode ? legacyRefs : batchRefs}
+      total={isLegacyMode ? legacyTotal : batchTotal}
+      loading={isLegacyMode ? legacyQuery.isPending : batchLoading}
+      error={isLegacyMode ? legacyQuery.error : batchError}
+      hasMore={isLegacyMode ? Boolean(legacyQuery.hasNextPage) : batchHasMore}
+      loadingMore={isLegacyMode ? legacyQuery.isFetchingNextPage : extraLoading}
+      onRetry={isLegacyMode ? () => void legacyQuery.refresh() : onBatchRetry}
+      onLoadMore={isLegacyMode ? () => void legacyQuery.fetchNextPage() : onBatchLoadMore}
+      chipFields={chipFields}
+      messageFields={messageFields}
+      movingRowID={movingRowID}
+      readOnly={readOnly}
+      dragging={dragging}
+      onOpenRow={onOpenRow}
+      onMoveRow={onMoveRow}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onDropOnLane={onDropOnLane}
+    />
+  );
+}
+
+/**
+ * BoardView renders a multi-lane Kanban board grouped by a single-value select field.
+ * It prefers a single /rows/window batch fetch paired with grouped readStats totals to avoid
+ * N+1 lane queries, supports optional attachment cover thumbnails (uiRev-only), respects view
+ * sort order, and cleanly falls back to per-lane reads when a legacy stub returns RowsPageResp.
+ */
+export function BoardView({
+  table,
+  view,
+  filter,
+  readOnly,
+  onOpenRow,
+}: {
+  table: Table;
+  view: View;
+  filter?: TableFilter;
+  readOnly: boolean;
+  onOpenRow: (rowID: string) => void;
+  onPersistPresentation?: (patch: ViewPresentationPatch) => void;
+}) {
+  useLocale();
+  const queryClient = useQueryClient();
+  const [dragging, setDragging] = useState<DragPayload>();
+  const [movingRowID, setMovingRowID] = useState<string>();
+  const [moveError, setMoveError] = useState<WorkspaceNotice>();
+  const [extraByLane, setExtraByLane] = useState<Record<string, { rows: Row[]; refs: WorkspaceRefs; nextOffset?: number; hasMore: boolean; loading: boolean }>>({});
+
+  const groupField = useMemo(
+    () => table.fields.find(field => field.id === view.view.groupByFieldID && field.kind === "select" && !field.config.multiple),
+    [table.fields, view.view.groupByFieldID],
+  );
+
+  const attachmentFields = useMemo(
+    () => table.fields.filter(field => field.kind === "attachment"),
+    [table.fields],
+  );
+
+  const effectiveCoverFieldID = useMemo(() => {
+    const configured = view.view.coverFieldID;
+    if (!configured) return undefined;
+    return attachmentFields.some(field => field.id === configured) ? configured : undefined;
+  }, [attachmentFields, view.view.coverFieldID]);
+
+  const visible = useMemo(() => {
+    const hidden = new Set(view.view.hidden);
+    return view.view.fieldOrder
+      .filter(id => !hidden.has(id))
+      .map(id => table.fields.find(field => field.id === id))
+      .filter((field): field is FieldInfo => Boolean(field));
+  }, [table.fields, view.view.fieldOrder, view.view.hidden]);
+
+  const chipFields = useMemo(
+    () => visible.filter(field => field.id !== table.primary && field.id !== groupField?.id && ["identity", "date", "select", "multiSelect"].includes(field.kind)),
+    [visible, table.primary, groupField?.id],
+  );
+
+  const messageFields = useMemo(
+    () => visible.filter(field => field.kind === "message"),
+    [visible],
+  );
+
+  const cardFieldIDs = useMemo(() => {
+    const ids = new Set<string>();
+    if (table.primary) ids.add(table.primary);
+    if (groupField) ids.add(groupField.id);
+    for (const field of chipFields) ids.add(field.id);
+    for (const field of messageFields) ids.add(field.id);
+    for (const field of attachmentFields) ids.add(field.id);
+    return [...ids];
+  }, [table.primary, groupField, chipFields, messageFields, attachmentFields]);
+
+  const lanes = useMemo<LaneSpec[]>(() => {
+    if (!groupField) return [];
+    const optionLanes: LaneSpec[] = (groupField.config.options ?? []).map((option, index) => {
+      const colorIndex = resolveOptionColorIndex(option, index);
+      return {
+        id: option.id,
+        optionID: option.id,
+        label: option.name,
+        colorClass: optionClasses[colorIndex],
+        filter: combineTableFilters(filter, { field: groupField.id, op: "eq", value: option.id })!,
+      };
+    });
+    optionLanes.push({
+      id: UNSET_LANE_ID,
+      optionID: undefined,
+      label: wt("Uncategorized"),
+      colorClass: "bg-muted text-muted-foreground",
+      filter: combineTableFilters(filter, { field: groupField.id, op: "isEmpty" })!,
+    });
+    return optionLanes;
+  }, [groupField, filter]);
+
+  const filterKey = useMemo(() => JSON.stringify(filter ?? null), [filter]);
+  const sortKey = useMemo(() => JSON.stringify(view.view.sort), [view.view.sort]);
+  const fieldsKey = useMemo(() => cardFieldIDs.join(","), [cardFieldIDs]);
+
+  useEffect(() => {
+    setExtraByLane({});
+  }, [table.id, view.queryRev, filterKey, sortKey, table.definitionETag]);
+
+  const batchQuery = useQuery({
+    queryKey: tableKeys.boardWindow(table.id, view.queryRev, filterKey, sortKey, fieldsKey, table.definitionETag),
+    enabled: Boolean(groupField),
+    queryFn: ({ signal }) =>
+      readRowsWindowOrLegacy(
+        table,
+        undefined,
+        {
+          ...(filter ? { filter } : {}),
+          ...(view.view.sort.length ? { sort: view.view.sort } : {}),
+          fields: cardFieldIDs,
+          offset: 0,
+          limit: BOARD_WINDOW_LIMIT,
+          includeRefs: true,
+        },
+        signal,
+      ),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
+  const batchPages = useMemo(() => (batchQuery.data ? [batchQuery.data] : undefined), [batchQuery.data]);
+  useSyncTableOptionsRev(table, batchPages);
+
+  const isLegacyMode = batchQuery.data?.__source === "legacy";
+
+  const countsQuery = useQuery({
+    queryKey: tableKeys.boardCounts(table.id, view.queryRev, groupField?.id ?? "", filterKey, table.definitionETag),
+    enabled: Boolean(groupField) && !isLegacyMode,
+    queryFn: ({ signal }) =>
+      readStats(
+        table,
+        {
+          aggregate: [{ name: "count", op: "count" }],
+          groupBy: [groupField!.id],
+          ...(filter ? { filter } : {}),
+          limit: 500,
+        },
+        signal,
+      ),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
+  const countsByLane = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!groupField || !countsQuery.data) return map;
+    for (const item of countsQuery.data.items) {
+      const group = item.group as Record<string, unknown> | undefined;
+      const rawVal = group?.[groupField.id];
+      const count = typeof item.count === "number" ? item.count : 0;
+      const key = typeof rawVal === "string" && rawVal ? rawVal : UNSET_LANE_ID;
+      map.set(key, (map.get(key) ?? 0) + count);
+    }
+    return map;
+  }, [countsQuery.data, groupField]);
+
+  const bucketedByLane = useMemo(() => {
+    const map = new Map<string, Row[]>();
+    for (const lane of lanes) map.set(lane.id, []);
+    if (!groupField || !batchQuery.data || batchQuery.data.__source !== "window") return map;
+    const validLaneIDs = new Set(lanes.map(lane => lane.id));
+    for (const row of batchQuery.data.items) {
+      const rawVal = row.values[groupField.id];
+      const laneID = typeof rawVal === "string" && validLaneIDs.has(rawVal) ? rawVal : UNSET_LANE_ID;
+      map.get(laneID)?.push(row);
+    }
+    return map;
+  }, [batchQuery.data, groupField, lanes]);
+
+  const loadMoreForLane = useCallback(async (lane: LaneSpec) => {
+    if (!groupField) return;
+    const current = extraByLane[lane.id];
+    const baseRows = bucketedByLane.get(lane.id) ?? [];
+    const offset = current?.nextOffset ?? baseRows.length;
+    setExtraByLane(prev => ({
+      ...prev,
+      [lane.id]: {
+        rows: prev[lane.id]?.rows ?? [],
+        refs: prev[lane.id]?.refs ?? {},
+        nextOffset: offset,
+        hasMore: prev[lane.id]?.hasMore ?? true,
+        loading: true,
+      },
+    }));
+    try {
+      const win = await readRowsWindow(table, undefined, {
+        filter: lane.filter,
+        ...(view.view.sort.length ? { sort: view.view.sort } : {}),
+        fields: cardFieldIDs,
+        offset,
+        limit: 50,
+        includeRefs: true,
+      });
+      setExtraByLane(prev => {
+        const existing = prev[lane.id];
+        const seen = new Set([
+          ...baseRows.map(r => r.rowID),
+          ...(existing?.rows.map(r => r.rowID) ?? []),
+        ]);
+        const appended = win.items.filter(r => !seen.has(r.rowID));
+        return {
+          ...prev,
+          [lane.id]: {
+            rows: [...(existing?.rows ?? []), ...appended],
+            refs: mergeWorkspaceRefs(existing?.refs, win.refs),
+            nextOffset: win.nextOffset ?? offset + win.items.length,
+            hasMore: Boolean(win.hasMore),
+            loading: false,
+          },
+        };
+      });
+    } catch {
+      setExtraByLane(prev => ({
+        ...prev,
+        [lane.id]: {
+          rows: prev[lane.id]?.rows ?? [],
+          refs: prev[lane.id]?.refs ?? {},
+          nextOffset: prev[lane.id]?.nextOffset,
+          hasMore: prev[lane.id]?.hasMore ?? false,
+          loading: false,
+        },
+      }));
+    }
+  }, [bucketedByLane, cardFieldIDs, extraByLane, groupField, table, view.view.sort]);
+
+  if (!groupField) {
+    return (
+      <div role="alert" className="p-4 text-sm text-muted-foreground">
+        {wt("RepairBoardGroupHint")}
+      </div>
+    );
+  }
+
+  const moveRow = async (rowID: string, originalOptionID: string | undefined, targetOptionID: string | undefined) => {
+    if (readOnly || !groupField.writable || originalOptionID === targetOptionID) return;
+    setMovingRowID(rowID);
+    setMoveError(undefined);
+    const id = requestID();
+    const update: Schemas["http.TableCellUpdate"] = {
+      row: rowID,
+      ...(targetOptionID === undefined ? { unset: [groupField.id] } : { set: { [groupField.id]: targetOptionID } }),
+      ...(originalOptionID === undefined ? { expectMissing: [groupField.id] } : { expect: { [groupField.id]: originalOptionID } }),
+    };
+    try {
+      const receipt = await unwrapWorkspace<Receipt>(
+        client.PATCH("/api/v1/workspace/tables/{id}/rows", {
+          ...rawResponse,
+          params: { path: { id: table.id } },
+          headers: { "Idempotency-Key": id },
+          body: { ifDefinitionETag: table.definitionETag, updates: [update] },
+        }),
+      );
+      if (receipt.status !== "committed") {
+        setMoveError(receipt.error ? { code: receipt.error.code ?? "", message: receipt.error.message } : { key: "WriteFailed" });
+      }
+      setExtraByLane({});
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: tableKeys.boardPrefix(table.id) }),
+        queryClient.invalidateQueries({ queryKey: tableKeys.statsPrefix(table.id) }),
+        queryClient.invalidateQueries({ queryKey: tableKeys.timelinePrefix(table.id) }),
+        queryClient.invalidateQueries({ queryKey: tableKeys.calendarPrefix(table.id) }),
+        queryClient.invalidateQueries({ queryKey: tableKeys.ganttPrefix(table.id) }),
+        queryClient.invalidateQueries({ queryKey: tableKeys.peekRowPrefix(table.id, rowID) }),
+        queryClient.invalidateQueries({
+          queryKey: tableKeys.all(table.id),
+          predicate: ({ queryKey }) => {
+            const matched = matchTableValuesQuery(queryKey);
+            if (matched) return matched.ids.includes(rowID);
+            return Boolean(matchTableSkeletonQuery(queryKey));
+          },
+        }),
+      ]);
+    } catch (error) {
+      setMoveError({ message: errorMessage(error) });
+    } finally {
+      setMovingRowID(undefined);
+      setDragging(undefined);
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {moveError && (
+        <div role="alert" className="shrink-0 border-b bg-destructive/5 px-4 py-2 text-xs text-destructive">
+          {workspaceNoticeText(moveError)}
+        </div>
+      )}
+      <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden px-4 py-3">
+        {lanes.map(lane => {
+          const baseRows = bucketedByLane.get(lane.id) ?? [];
+          const extra = extraByLane[lane.id];
+          const laneRows = extra?.rows.length ? [...baseRows, ...extra.rows] : baseRows;
+          const laneRefs = mergeWorkspaceRefs(batchQuery.data?.refs, extra?.refs);
+          const statsCount = countsByLane.get(lane.id);
+          const total = statsCount !== undefined ? Math.max(statsCount, laneRows.length) : laneRows.length;
+          const hasMore = extra
+            ? extra.hasMore
+            : Boolean(batchQuery.data?.__source === "window" && (batchQuery.data.hasMore && total > laneRows.length));
+          return (
+            <BoardLane
+              key={lane.id}
+              table={table}
+              view={view}
+              groupField={groupField}
+              coverFieldID={effectiveCoverFieldID}
+              lane={lane}
+              lanes={lanes}
+              isLegacyMode={isLegacyMode}
+              batchRows={laneRows}
+              batchRefs={laneRefs}
+              batchTotal={total}
+              batchLoading={batchQuery.isPending}
+              batchError={batchQuery.error}
+              batchHasMore={hasMore}
+              extraLoading={Boolean(extra?.loading)}
+              onBatchRetry={() => void batchQuery.refetch()}
+              onBatchLoadMore={() => void loadMoreForLane(lane)}
+              cardFieldIDs={cardFieldIDs}
+              chipFields={chipFields}
+              messageFields={messageFields}
+              movingRowID={movingRowID}
+              readOnly={readOnly}
+              dragging={dragging}
+              onOpenRow={onOpenRow}
+              onMoveRow={(row, targetOptionID) => {
+                const fromOptionID = lane.optionID;
+                void moveRow(row.rowID, fromOptionID, targetOptionID);
+              }}
+              onDragStart={setDragging}
+              onDragEnd={() => setDragging(undefined)}
+              onDropOnLane={(payload, targetLane) => {
+                void moveRow(payload.rowID, payload.fromOptionID, targetLane.optionID);
+              }}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}

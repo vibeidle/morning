@@ -1,0 +1,20 @@
+# Browser E2E PostgreSQL override, layered over deploy/compose.yaml and compose.morning.yaml.
+# scripts/web-e2e.sh adds it for E2E_DATABASE=postgres and enables the deployment's postgres profile.
+# Reuse the deployment's postgres:18 service, healthcheck, and morning depends_on; change only three test settings:
+# keep data off the host, use a synthetic password, and set morning's backend and DSN to the Compose postgres service.
+services:
+  morning:
+    environment:
+      MORNING_DATABASE_BACKEND: postgres
+      # postgres resolves only inside the Compose network; keep the deployment's default morning database and user.
+      MORNING_DATABASE_POSTGRES_DSN: postgres://morning:${MORNING_POSTGRES_PASSWORD:?set MORNING_POSTGRES_PASSWORD}@postgres:5432/morning?sslmode=disable
+
+  postgres:
+    environment:
+      # web-e2e.sh supplies a synthetic password for this temporary instance without reading the deployment .env.
+      POSTGRES_PASSWORD: ${MORNING_POSTGRES_PASSWORD:?set MORNING_POSTGRES_PASSWORD}
+    # Test data needs no persistence: replace the deployment's postgres-data mount with tmpfs (postgres:18 PGDATA
+    # is under /var/lib/postgresql); removing the container removes the data without leaving a host data directory.
+    volumes: !override []
+    tmpfs:
+      - /var/lib/postgresql

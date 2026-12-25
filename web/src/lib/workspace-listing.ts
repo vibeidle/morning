@@ -1,0 +1,163 @@
+import {
+  queryOptions,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryFunctionContext,
+  type QueryKey,
+} from "@tanstack/react-query";
+import { ApiError, client, unwrap, type Pagination } from "./api";
+import { useEffect, useRef } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { basename, readNode, type WorkspaceNode } from "./workspace";
+
+export const workspaceKeys = {
+  childrenPrefix: () => ["workspace-children"] as const,
+  childrenPath: (path: string) => ["workspace-children", path] as const,
+  children: (path: string, id: string | undefined, pageSize: 100 | 200) => ["workspace-children", path, path === "/" ? undefined : id, pageSize] as const,
+  nodePrefix: () => ["workspace-node"] as const,
+  node: (target: { path?: string; nodeID?: string }) => ["workspace-node", target] as const,
+  quickOpenPrefix: () => ["workspace-quick-open"] as const,
+  quickOpen: (text: string) => ["workspace-quick-open", text] as const,
+};
+
+const readOptions = {
+  staleTime: 0,
+  gcTime: 0,
+  retry: false,
+  refetchOnReconnect: false,
+  networkMode: "always",
+} as const;
+
+export function afterCursor(page: { pagination: Pagination }) {
+  return page.pagination.has_more_after
+    ? page.pagination.after_cursor
+    : undefined;
+}
+
+export function workspacePagesOptions<Page>(
+  queryKey: QueryKey,
+  read: (after: string | undefined, signal: AbortSignal) => Promise<Page>,
+  getNextPageParam: (last: Page) => string | undefined,
+) {
+  return {
+    queryKey,
+    queryFn: ({
+      pageParam,
+      signal,
+    }: QueryFunctionContext<QueryKey, string | undefined>) =>
+      read(pageParam, signal),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam,
+    ...readOptions,
+  };
+}
+
+export function useWorkspacePages<Page>(
+  queryKey: QueryKey,
+  read: (after: string | undefined, signal: AbortSignal) => Promise<Page>,
+  getNextPageParam: (last: Page) => string | undefined,
+  observer: {
+    enabled?: boolean;
+    gcTime?: number;
+    structuralSharing?: boolean;
+    initialData?: InfiniteData<Page, string | undefined>;
+    refetchOnMount?: "always";
+    refetchOnWindowFocus?: boolean | "always";
+  } = {},
+) {
+  const cache = useQueryClient();
+  const options = { ...workspacePagesOptions(queryKey, read, getNextPageParam), structuralSharing: observer.structuralSharing };
+  const query = useInfiniteQuery({ ...options, ...observer });
+  const refresh = async (pages = 1) => {
+    await cache.cancelQueries({ queryKey, exact: true });
+    return cache.infiniteQuery({ ...options, pages }).catch(() => undefined);
+  };
+  return { ...query, refresh };
+}
+
+const childLimit = 100;
+export const readWorkspaceChildren = (path: string, after?: string, signal?: AbortSignal) => unwrap<WorkspaceNode[]>(
+  client.GET("/api/v1/workspace/files/list", { params: { query: { path, limit: childLimit, after } }, signal }),
+);
+export const childContinuation = (entries: WorkspaceNode[], limit = childLimit) =>
+  entries.length === limit && entries.at(-1)?.path ? basename(entries.at(-1)!.path!) : undefined;
+
+export function useWorkspaceChildren(
+  path: string,
+  id?: string,
+  enabled = true,
+  pageSize: 100 | 200 = 100,
+) {
+  return useWorkspacePages(
+    workspaceKeys.children(path, id, pageSize),
+    async (after, signal) => {
+      const first = await readWorkspaceChildren(path, after, signal);
+      const next = pageSize > childLimit ? childContinuation(first) : undefined;
+      return next ? first.concat(await readWorkspaceChildren(path, next, signal)) : first;
+    },
+    entries => childContinuation(entries, pageSize),
+    { enabled: enabled && !!path, gcTime: undefined },
+  );
+}
+
+export function workspaceNodeQuery(target: { path?: string; nodeID?: string }, read = readNode) {
+  return queryOptions({
+    queryKey: workspaceKeys.node(target),
+    queryFn: ({ signal }) => read(target, signal),
+    ...readOptions,
+  });
+}
+
+export function useWorkspaceNode(target: { path?: string; nodeID?: string }, enabled = true, read = readNode) {
+  return useQuery({
+    ...workspaceNodeQuery(target, read),
+    enabled,
+  });
+}
+
+export function useWorkspaceListing(params: URLSearchParams) {
+  const path = params.get("path") ?? "",
+    nodeID = params.get("nodeID") ?? "";
+  const search = params.toString(),
+    navigate = useNavigate();
+  const target = nodeID ? { nodeID } : { path: path || "/" };
+  const reads = useRef({ started: 0, completed: 0 });
+  const node = useWorkspaceNode(target, true, async (query, signal) => {
+    const sequence = ++reads.current.started;
+    const value = await readNode(query, signal);
+    if (!signal?.aborted) reads.current.completed = sequence;
+    return value;
+  });
+  const current = node.error ? undefined : node.data;
+  useEffect(() => {
+    if (!nodeID && path && current?.id) {
+      const query = new URLSearchParams(search);
+      query.delete("path");
+      query.set("nodeID", current.id);
+      void navigate({ href: "/workspace?" + query, replace: true });
+    }
+  }, [nodeID, path, current?.id, search, navigate]);
+  const listing = useWorkspaceChildren(
+    current?.path ?? "",
+    current?.id,
+    current?.kind === "directory",
+  );
+  return {
+    ...listing,
+    node: current,
+    document: node.data?.kind === "document" ? node.data : undefined,
+    dashboard: node.data?.kind === "dashboard" ? node.data : undefined,
+    table: node.data?.kind === "table" && !(node.error instanceof ApiError && node.error.status === 404) ? node.data : undefined,
+    documentRead: { completed: reads.current.completed, started: () => reads.current.started },
+    entries: listing.data?.pages.flat(),
+    isFetching: node.isFetching || listing.isFetching,
+    error: node.error ?? listing.error,
+    refetch: node.error ? node.refetch : listing.refetch,
+    refresh: () => {
+      void node.refetch();
+      if (node.data?.kind === "directory") void listing.refresh();
+    },
+  };
+}

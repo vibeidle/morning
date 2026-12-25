@@ -1,0 +1,10 @@
+[
+  {
+    "progress": false,
+    "output": "{\"requestID\":\"01a1fedc-1e01-742d-95f2-6a54a0a7c1a2\",\"status\":\"failed\",\"atomicity\":\"batch\",\"committed\":false,\"items\":[{\"itemIndex\":0,\"sectionIndex\":0,\"path\":\"/topic/Rollback/reports/01a1fedc-1e00-796c-bf2f-697ae54a2fdc.md\",\"action\":\"update\",\"status\":\"rolled_back\"},{\"itemIndex\":1,\"operationIndex\":0,\"action\":\"insert\",\"status\":\"failed\",\"error\":{\"code\":\"schema_changed\",\"message\":\"Starting definition has changed\",\"operationIndex\":0,\"definitionETag\":\"node_01m7zdr7f0f18s1bk4kbxbr8p6-d2\"}}],\"error\":{\"code\":\"schema_changed\",\"message\":\"Starting definition has changed\",\"operationIndex\":0,\"definitionETag\":\"node_01m7zdr7f0f18s1bk4kbxbr8p6-d2\"}}"
+  },
+  {
+    "progress": true,
+    "output": "{\"requestID\":\"01a1fedc-2057-7c76-81fc-6904ab1cf3cb\",\"status\":\"failed\",\"atomicity\":\"batch\",\"committed\":false,\"items\":[{\"itemIndex\":0,\"sectionIndex\":0,\"path\":\"/topic/Rollback/reports/01a1fedc-2057-728f-b6a8-8be20dd7524a.md\",\"action\":\"update\",\"status\":\"rolled_back\"},{\"itemIndex\":1,\"operationIndex\":0,\"action\":\"insert\",\"status\":\"failed\",\"error\":{\"code\":\"schema_changed\",\"message\":\"Starting definition has changed\",\"operationIndex\":0,\"definitionETag\":\"node_01m7zdr81tf55tbzfhahh8whq0-d2\"}}],\"error\":{\"code\":\"schema_changed\",\"message\":\"Starting definition has changed\",\"operationIndex\":0,\"definitionETag\":\"node_01m7zdr81tf55tbzfhahh8whq0-d2\"}}"
+  }
+]

@@ -1,0 +1,2 @@
+{"type":"user","uuid":"ou1","parentUuid":null,"sessionId":"sess-root","agentId":"orphan-1","isSidechain":true,"timestamp":"2026-01-01T00:00:30Z","message":{"role":"user","content":"orphan work"}}
+{"type":"assistant","uuid":"oa1","parentUuid":"ou1","sessionId":"sess-root","agentId":"orphan-1","isSidechain":true,"timestamp":"2026-01-01T00:00:31Z","message":{"role":"assistant","content":[{"type":"text","text":"orphan done"}],"stop_reason":"end_turn"}}

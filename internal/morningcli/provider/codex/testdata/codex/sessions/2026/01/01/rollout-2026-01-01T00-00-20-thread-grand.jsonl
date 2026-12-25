@@ -1,0 +1,4 @@
+{"timestamp":"2026-01-01T00:00:20Z","ordinal":0,"type":"session_meta","payload":{"id":"thread-grand","session_id":"thread-root","source":{"subagent":{"thread_spawn":{"parent_thread_id":"thread-child","depth":2,"agent_role":"tester"}}}}}
+{"timestamp":"2026-01-01T00:00:21Z","ordinal":2,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Grand work"}]}}
+{"timestamp":"2026-01-01T00:00:22Z","ordinal":3,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Grand done"}]}}
+{"timestamp":"2026-01-01T00:00:23Z","ordinal":4,"type":"event_msg","payload":{"type":"task_complete"}}

@@ -1,0 +1,32 @@
+@layer morning-base {
+  :where(*, *::before, *::after) {
+    box-sizing: border-box;
+  }
+
+  :where(html) {
+    color-scheme: light dark;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior: none;
+  }
+
+  :where(body) {
+    margin: 0;
+    overscroll-behavior: none;
+    background: var(--morning-background, #ffffff);
+    background: var(--morning-background, light-dark(#ffffff, #19191b));
+    color: var(--morning-foreground, #1c1c21);
+    color: var(--morning-foreground, light-dark(#1c1c21, #ededf1));
+  }
+
+  :where([hidden]) {
+    display: none !important;
+  }
+
+  :where(*) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--morning-input, var(--morning-border, #d8d8de)) transparent;
+  }
+}

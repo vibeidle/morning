@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Community Channel</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;font:14px/1.45 system-ui,-apple-system,sans-serif;background:var(--morning-background);color:var(--morning-foreground)}
+mk-split-pane{height:100vh}
+.side{display:flex;height:100%;background:var(--morning-muted)}
+.rail{width:56px;flex:0 0 56px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 6px;border-right:1px solid var(--morning-border-subtle)}
+.rail-btn{position:relative;width:40px;height:40px;padding:0;border:0;border-radius:12px;background:var(--morning-card);color:var(--morning-foreground);cursor:pointer;display:grid;place-items:center}
+.rail-btn[aria-current="true"]{outline:2px solid var(--morning-primary);outline-offset:1px}
+.rooms{flex:1;min-width:0;display:flex;flex-direction:column;padding:10px 8px;gap:4px;overflow-y:auto}
+.space-title{font-size:12px;font-weight:600;color:var(--morning-muted-foreground);padding:4px 8px 6px;text-transform:uppercase;letter-spacing:.04em}
+.room-btn{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:0;border-radius:var(--morning-radius-control);background:transparent;color:var(--morning-foreground);font:inherit;font-size:13px;cursor:pointer;text-align:left}
+.room-btn:hover{background:var(--morning-hover)}
+.room-btn[aria-current="true"]{background:var(--morning-selected);color:var(--morning-primary);font-weight:600}
+.pane{display:flex;flex-direction:column;height:100%;min-width:0;background:var(--morning-background)}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:1px solid var(--morning-border-subtle);min-height:46px;box-sizing:border-box}
+.bar-title{display:flex;align-items:center;gap:8px;font-weight:600;min-width:0}
+.bar-topic{font-size:12px;color:var(--morning-muted-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+mk-scroll-view{flex:1;min-height:0;padding:8px 0}
+.msg{display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px;padding:8px 14px;position:relative}
+.msg:hover{background:var(--morning-hover)}
+.msg-head{display:flex;align-items:baseline;gap:8px}
+.msg-author{font-weight:600;font-size:13px}
+.msg-time{font-size:11px;color:var(--morning-faint)}
+.msg-actions{position:absolute;top:6px;right:12px;display:flex;align-items:center;gap:2px;opacity:0;transition:opacity .12s;background:var(--morning-card);border:1px solid var(--morning-border);border-radius:var(--morning-radius-control);padding:2px}
+.msg:hover .msg-actions,.msg:focus-within .msg-actions{opacity:1}
+.msg-media{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.reacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.react-chip{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:1px solid var(--morning-border);border-radius:999px;background:var(--morning-card);color:var(--morning-foreground);font:inherit;font-size:12px;cursor:pointer}
+.react-chip[data-mine="true"]{border-color:var(--morning-primary);background:var(--morning-primary-soft);color:var(--morning-primary)}
+.thread-pill{display:inline-flex;align-items:center;gap:6px;margin-top:6px;padding:3px 8px;border:0;border-radius:var(--morning-radius-control);background:var(--morning-primary-soft);color:var(--morning-primary);font:inherit;font-size:12px;cursor:pointer}
+.emoji-grid{display:grid;grid-template-columns:repeat(4,34px);gap:4px}
+.emoji-btn{width:34px;height:34px;border:0;border-radius:var(--morning-radius-control);background:transparent;font-size:18px;cursor:pointer}
+.emoji-btn:hover{background:var(--morning-hover)}
+.foot{padding:10px 14px 12px;border-top:1px solid var(--morning-border-subtle)}
+.aside-wrap{display:flex;flex-direction:column;height:100%;background:var(--morning-background)}
+.aside-anchor{padding:10px 14px;border-bottom:1px solid var(--morning-border-subtle);background:var(--morning-muted);font-size:13px}
+.empty{padding:24px;text-align:center;color:var(--morning-muted-foreground);font-size:13px}
+</style>
+</head>
+<body>
+<mk-split-pane id="split" resizable sidebar-width="256px" aside-width="340px" dock-breakpoint="920">
+  <div slot="sidebar" class="side">
+    <nav class="rail" id="rail" aria-label="Spaces"></nav>
+    <div class="rooms">
+      <div class="space-title" id="space-title">Community</div>
+      <div id="room-list"></div>
+    </div>
+  </div>
+  <main class="pane" data-mk-drop-scope="main">
+    <header class="bar">
+      <div class="bar-title">
+        <mk-icon name="hash" size="16"></mk-icon>
+        <span id="room-name">announcements</span>
+        <span class="bar-topic" id="room-topic"></span>
+      </div>
+      <div class="mk-row">
+        <mk-popover id="info-pop" side="bottom" align="end">
+          <button slot="trigger" type="button" class="mk-btn" data-variant="ghost" data-size="sm" aria-label="Space info">
+            <mk-icon name="info" size="15"></mk-icon>
+          </button>
+          <div style="width:220px;font-size:12px">
+            <strong id="pop-space">Studio Core</strong>
+            <p style="margin:6px 0 0;color:var(--morning-muted-foreground)">Zero-build community channel powered by morning-kit.</p>
+          </div>
+        </mk-popover>
+        <button id="toggle-thread" type="button" class="mk-btn" data-variant="ghost" data-size="sm" aria-label="Toggle thread">
+          <mk-icon name="panel-right" size="15"></mk-icon>
+        </button>
+      </div>
+    </header>
+    <mk-scroll-view id="timeline" anchor="bottom"></mk-scroll-view>
+    <div class="foot">
+      <mk-composer id="main-composer" attachments placeholder="Message #announcements" submit-label="Send">
+        <mk-popover slot="toolbar-end" id="composer-emoji" side="top" align="end">
+          <button slot="trigger" type="button" class="mk-btn" data-variant="ghost" data-size="sm" aria-label="Insert emoji">
+            <mk-icon name="smile" size="15"></mk-icon>
+          </button>
+          <div class="emoji-grid" id="composer-emoji-grid"></div>
+        </mk-popover>
+      </mk-composer>
+    </div>
+  </main>
+  <section slot="aside" class="aside-wrap" data-mk-drop-scope="thread">
+    <header class="bar">
+      <div class="bar-title">
+        <mk-icon name="messages-square" size="16"></mk-icon>
+        <span id="thread-title">Thread</span>
+      </div>
+      <button id="close-thread" type="button" class="mk-btn" data-variant="ghost" data-size="sm" aria-label="Close thread">
+        <mk-icon name="x" size="15"></mk-icon>
+      </button>
+    </header>
+    <div id="thread-anchor" class="aside-anchor" hidden></div>
+    <mk-scroll-view id="thread-list" anchor="bottom"></mk-scroll-view>
+    <div class="foot">
+      <mk-composer id="thread-composer" attachments placeholder="Reply in thread..." submit-label="Reply"></mk-composer>
+    </div>
+  </section>
+</mk-split-pane>
+<mk-menu id="msg-menu" action-placement="message.menu"></mk-menu>
+<mk-popover id="react-pop" side="top" align="end"><div class="emoji-grid" id="react-grid"></div></mk-popover>
+<script type="module">
+const EMOJIS = ["👍","🎉","🚀","❤️","👀","🔥","✅","🙌"];
+const kit = window.morningKit;
+const client = kit?.client;
+const live = Boolean(client?.available);
+
+const FALLBACK = {
+  spaces: [
+    { id: "core", name: "Studio Core", rooms: [
+      { id: "room-ann", name: "announcements", topic: "Release milestones and updates" },
+      { id: "room-eng", name: "engineering", topic: "Architecture and kit primitives" },
+    ]},
+    { id: "lab", name: "Design Lab", rooms: [
+      { id: "room-crit", name: "design-crit", topic: "Visual polish and accessibility" },
+    ]},
+  ],
+  messages: {
+    "room-ann": [
+      { id: "m-1", sessionID: "room-ann", senderName: "Lin", content: "Welcome to **Studio Core**! Zero-build HTML + `morning-kit` running in an opaque iframe.", time: new Date(Date.now() - 36e5).toISOString(), subsessions: [{ id: "th-1", name: "Launch checklist", replyCount: 1 }] },
+    ],
+    "room-eng": [
+      { id: "m-2", sessionID: "room-eng", senderName: "Mina", content: "Drop a file into main or thread aside — `data-mk-drop-scope` routes it cleanly.", time: new Date(Date.now() - 12e5).toISOString() },
+    ],
+    "room-crit": [
+      { id: "m-3", sessionID: "room-crit", senderName: "Tao", content: "Hover any message to react, open a thread, or right-click for `<mk-menu>`.", time: new Date(Date.now() - 6e5).toISOString() },
+    ],
+  },
+  threads: {
+    "th-1": [{ id: "tm-1", sessionID: "room-ann", subsessionID: "th-1", senderName: "Mina", content: "All 10 `<mk-*>` elements verified.", time: new Date(Date.now() - 18e5).toISOString() }],
+  },
+  reactions: { "m-1": { "🎉": ["self"], "🚀": ["lin"] } },
+};
+
+const state = { spaces: [], spaceID: "", roomID: "", messages: [], thread: null, threadMsgs: [], reactions: {}, menuTarget: null, reactTarget: null };
+const $ = (id) => document.getElementById(id);
+const split = $("split"), rail = $("rail"), roomList = $("room-list"), timeline = $("timeline"), threadList = $("thread-list");
+const mainComp = $("main-composer"), threadComp = $("thread-composer"), msgMenu = $("msg-menu"), reactPop = $("react-pop");
+
+function currentSpace() { return state.spaces.find((s) => s.id === state.spaceID) || state.spaces[0]; }
+function currentRoom() { return currentSpace()?.rooms.find((r) => r.id === state.roomID) || currentSpace()?.rooms[0]; }
+
+async function loadMeta() {
+  if (live) {
+    const res = await client.call("community.spaces", {});
+    state.spaces = res?.spaces || [];
+    state.reactions = res?.reactions || {};
+  } else {
+    state.spaces = FALLBACK.spaces;
+    state.reactions = structuredClone(FALLBACK.reactions);
+  }
+  state.spaceID = state.spaces[0]?.id || "";
+  state.roomID = state.spaces[0]?.rooms[0]?.id || "";
+  renderNav();
+  await selectRoom(state.roomID);
+}
+
+async function selectRoom(roomID) {
+  state.roomID = roomID;
+  state.thread = null;
+  split.setAsideOpen(false);
+  const room = currentRoom();
+  $("room-name").textContent = room?.name || roomID;
+  $("room-topic").textContent = room?.topic || "";
+  mainComp.placeholder = `Message #${room?.name || roomID}`;
+  renderNav();
+  if (live) {
+    client.ui.setHeader({ title: `#${room?.name || roomID}`, subnav: true }).catch(() => {});
+    const res = await client.api.get("/sessions/{sessionID}/messages", { path: { sessionID: roomID }, query: { limit: 50 } });
+    state.messages = res?.data?.items || [];
+  } else {
+    state.messages = [...(FALLBACK.messages[roomID] || [])];
+  }
+  renderMessages(timeline, state.messages, false);
+}
+
+async function openThread(msg) {
+  const th = msg.subsessions?.[0] || { id: `th-${msg.id}`, name: `Thread · ${msg.senderName || "User"}` };
+  state.thread = { id: th.id, name: th.name, anchor: msg };
+  $("thread-title").textContent = th.name;
+  const anchorEl = $("thread-anchor");
+  anchorEl.hidden = false;
+  anchorEl.textContent = `${msg.senderName || "Member"}: ${msg.content || ""}`;
+  split.setAsideOpen(true);
+  if (live) {
+    const res = await client.api.get("/sessions/{sessionID}/messages", { path: { sessionID: state.roomID }, query: { subsessionID: th.id, limit: 50 } });
+    state.threadMsgs = res?.data?.items || [];
+  } else {
+    state.threadMsgs = [...(FALLBACK.threads[th.id] || [])];
+  }
+  renderMessages(threadList, state.threadMsgs, true);
+}
+
+function renderNav() {
+  rail.replaceChildren(...state.spaces.map((sp) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "rail-btn";
+    btn.title = sp.name;
+    btn.setAttribute("aria-label", sp.name);
+    btn.setAttribute("aria-current", String(sp.id === state.spaceID));
+    const av = document.createElement("mk-avatar");
+    av.name = sp.name; av.seed = sp.id; av.size = 32; av.shape = "rounded";
+    btn.append(av);
+    btn.addEventListener("click", () => { state.spaceID = sp.id; selectRoom(sp.rooms[0]?.id || ""); });
+    return btn;
+  }));
+  const sp = currentSpace();
+  $("space-title").textContent = sp?.name || "Community";
+  $("pop-space").textContent = sp?.name || "Community";
+  roomList.replaceChildren(...(sp?.rooms || []).map((rm) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "room-btn";
+    btn.setAttribute("aria-current", String(rm.id === state.roomID));
+    const ic = document.createElement("mk-icon");
+    ic.name = "hash"; ic.size = 14;
+    btn.append(ic, document.createTextNode(rm.name));
+    btn.addEventListener("click", () => selectRoom(rm.id));
+    return btn;
+  }));
+}
+
+function renderMessages(container, list, inThread) {
+  if (!list.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = inThread ? "No replies yet. Start the thread below." : "No messages in this room yet.";
+    container.replaceChildren(empty);
+    return;
+  }
+  const nodes = list.map((m) => {
+    const row = document.createElement("article");
+    row.className = "msg";
+    row.dataset.mkKey = m.id;
+    row.addEventListener("contextmenu", (e) => { e.preventDefault(); openMessageMenu(m, e.clientX, e.clientY); });
+
+    const av = document.createElement("mk-avatar");
+    av.name = m.senderName || "Member"; av.seed = m.senderID || m.senderName || m.id; av.size = 36;
+
+    const body = document.createElement("div");
+    const head = document.createElement("div");
+    head.className = "msg-head";
+    const author = document.createElement("span");
+    author.className = "msg-author"; author.textContent = m.senderName || "Member";
+    const tm = document.createElement("mk-time");
+    tm.className = "msg-time"; tm.value = m.time || Date.now(); tm.mode = "relative";
+    head.append(author, tm);
+
+    const md = document.createElement("mk-markdown");
+    md.mode = "im"; md.content = m.content || "";
+    body.append(head, md);
+
+    if (m.media?.length) {
+      const mwrap = document.createElement("div");
+      mwrap.className = "msg-media";
+      for (const item of m.media) {
+        const el = document.createElement("mk-media");
+        el.media = item; el.compact = true;
+        mwrap.append(el);
+      }
+      body.append(mwrap);
+    }
+
+    const rmap = state.reactions[m.id] || {};
+    const rkeys = Object.keys(rmap).filter((k) => rmap[k]?.length);
+    if (rkeys.length) {
+      const rwrap = document.createElement("div");
+      rwrap.className = "reacts";
+      for (const emoji of rkeys) {
+        const chip = document.createElement("button");
+        chip.type = "button"; chip.className = "react-chip";
+        chip.dataset.mine = String(rmap[emoji].includes("self"));
+        chip.textContent = `${emoji} ${rmap[emoji].length}`;
+        chip.addEventListener("click", () => toggleReaction(m.id, emoji));
+        rwrap.append(chip);
+      }
+      body.append(rwrap);
+    }
+
+    if (!inThread && m.subsessions?.length) {
+      const sub = m.subsessions[0];
+      const pill = document.createElement("button");
+      pill.type = "button"; pill.className = "thread-pill";
+      const ic = document.createElement("mk-icon"); ic.name = "messages-square"; ic.size = 13;
+      pill.append(ic, document.createTextNode(`${sub.replyCount} ${sub.replyCount === 1 ? "reply" : "replies"} · ${sub.name}`));
+      pill.addEventListener("click", () => openThread(m));
+      body.append(pill);
+    }
+
+    const acts = document.createElement("div");
+    acts.className = "msg-actions";
+    const mkAct = (icon, label, fn) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "mk-btn"; b.dataset.variant = "ghost"; b.dataset.size = "sm"; b.setAttribute("aria-label", label);
+      const ic = document.createElement("mk-icon"); ic.name = icon; ic.size = 14;
+      b.append(ic); b.addEventListener("click", (e) => { e.stopPropagation(); fn(b); });
+      return b;
+    };
+    acts.append(mkAct("smile", "Add reaction", (btn) => { state.reactTarget = m.id; reactPop.anchor = btn; reactPop.show(); }));
+    if (!inThread) acts.append(mkAct("corner-up-left", "Reply in thread", () => openThread(m)));
+    acts.append(mkAct("ellipsis", "More actions", (btn) => { const r = btn.getBoundingClientRect(); openMessageMenu(m, r.right, r.bottom); }));
+
+    row.append(av, body, acts);
+    return row;
+  });
+  container.replaceChildren(...nodes);
+}
+
+function openMessageMenu(msg, x, y) {
+  state.menuTarget = msg;
+  msgMenu.actionPayload = { sessionID: state.roomID, messageID: msg.id };
+  msgMenu.items = [
+    { id: "reply", label: "Open thread", icon: "messages-square" },
+    { id: "copy", label: "Copy text", icon: "copy" },
+    { id: "react", label: "Add thumbs up", icon: "smile" },
+  ];
+  msgMenu.openAt(x, y);
+}
+
+async function toggleReaction(messageID, emoji) {
+  if (live) {
+    const res = await client.call("community.react", { messageID, emoji });
+    if (res?.reactions) state.reactions[messageID] = res.reactions;
+  } else {
+    const cur = (state.reactions[messageID] ||= {});
+    const list = (cur[emoji] ||= []);
+    const idx = list.indexOf("self");
+    if (idx >= 0) list.splice(idx, 1); else list.push("self");
+  }
+  renderMessages(timeline, state.messages, false);
+  if (state.thread) renderMessages(threadList, state.threadMsgs, true);
+}
+
+async function sendMessage(text, files, subsessionID, reset) {
+  const media = files.map((f) => ({ url: f.ref, type: f.mimeType?.startsWith("image/") ? "image" : "file", name: f.name, mimeType: f.mimeType, size: f.size }));
+  if (live) {
+    const res = await client.api.post("/messages", {
+      contextRevision: client.context?.contextRevision,
+      body: { sessionID: state.roomID, ...(subsessionID ? { subsessionID } : {}), contents: [{ type: "text", content: text, ...(media.length ? { media } : {}) }] },
+    });
+    const sent = res?.data?.messages?.[0];
+    if (sent) {
+      if (subsessionID) { state.threadMsgs.push(sent); renderMessages(threadList, state.threadMsgs, true); }
+      else { state.messages.push(sent); renderMessages(timeline, state.messages, false); }
+    }
+  } else {
+    const sent = { id: `m-${Date.now()}`, sessionID: state.roomID, subsessionID, senderName: "You", content: text, media, time: new Date().toISOString() };
+    if (subsessionID) { state.threadMsgs.push(sent); (FALLBACK.threads[subsessionID] ||= []).push(sent); renderMessages(threadList, state.threadMsgs, true); }
+    else { state.messages.push(sent); (FALLBACK.messages[state.roomID] ||= []).push(sent); renderMessages(timeline, state.messages, false); }
+  }
+  reset();
+}
+
+msgMenu.addEventListener("mk-select", (e) => {
+  if (e.detail.source !== "item" || !state.menuTarget) return;
+  if (e.detail.id === "reply") openThread(state.menuTarget);
+  else if (e.detail.id === "copy") { live ? client.ui.copyText(state.menuTarget.content || "") : navigator.clipboard?.writeText(state.menuTarget.content || ""); }
+  else if (e.detail.id === "react") toggleReaction(state.menuTarget.id, "👍");
+});
+
+mainComp.addEventListener("mk-submit", (e) => {
+  mainComp.submitting = true;
+  sendMessage(e.detail.text, e.detail.files, "", e.detail.reset).finally(() => { mainComp.submitting = false; });
+});
+threadComp.addEventListener("mk-submit", (e) => {
+  if (!state.thread) return;
+  threadComp.submitting = true;
+  sendMessage(e.detail.text, e.detail.files, state.thread.id, e.detail.reset).finally(() => { threadComp.submitting = false; });
+});
+
+$("toggle-thread").addEventListener("click", () => { if (split.asideOpen) split.setAsideOpen(false); else if (state.messages[0]) openThread(state.messages[0]); });
+$("close-thread").addEventListener("click", () => split.setAsideOpen(false));
+
+const fillEmojiGrid = (el, onPick) => el.replaceChildren(...EMOJIS.map((em) => {
+  const b = document.createElement("button"); b.type = "button"; b.className = "emoji-btn"; b.textContent = em;
+  b.addEventListener("click", () => onPick(em)); return b;
+}));
+fillEmojiGrid($("react-grid"), (em) => { if (state.reactTarget) toggleReaction(state.reactTarget, em); reactPop.hide(); });
+fillEmojiGrid($("composer-emoji-grid"), (em) => { mainComp.insertText(em); $("composer-emoji").hide(); mainComp.focus(); });
+
+loadMeta();
+</script>
+</body>
+</html>

@@ -1,0 +1,59 @@
+-- src/github.com/egoist/mygo/window.go --
+package mygo
+
+type Window struct{}
+func (*Window) NewWebView() {}
+-- src/github.com/egoist/mygo/ui/ui.go --
+package ui
+
+func WebView() {}
+func Box() {}
+-- src/github.com/vibeidle/morning/internal/desktop/shell.go --
+package desktop
+
+import (
+    window "github.com/egoist/mygo"
+    native "github.com/egoist/mygo/ui" // want "native-ui: internal/desktop does not import github.com/egoist/mygo/ui"
+)
+
+func page(win *window.Window) {
+    win.NewWebView() // want "native-webview: internal/desktop creates no WebView"
+    native.WebView() // want "native-webview:"
+}
+-- src/github.com/vibeidle/morning/internal/desktop/view_leak.go --
+package desktop
+
+import "github.com/egoist/mygo/ui" // want "native-ui:"
+
+func leak() { ui.Box() }
+-- src/github.com/vibeidle/morning/internal/desktop/shell_test.go --
+package desktop
+
+import (
+    "github.com/egoist/mygo"
+    "github.com/egoist/mygo/ui"
+)
+
+func probe(win *mygo.Window) {
+    win.NewWebView()
+    ui.WebView()
+    ui.Box()
+}
+-- src/github.com/vibeidle/morning/internal/desktop/plugin_views.go --
+package desktop
+
+import (
+    "github.com/egoist/mygo"
+    "github.com/egoist/mygo/ui" // want "native-ui:"
+)
+
+func plugin(win *mygo.Window) { win.NewWebView(); ui.WebView(); ui.Box() } // want "native-webview:" "native-webview:"
+-- src/github.com/vibeidle/morning/internal/desktop/nested/plugin_views.go --
+package nested
+
+import (
+    "github.com/egoist/mygo"
+    _ "github.com/egoist/mygo/ui" // want "native-ui:"
+)
+
+func page(win *mygo.Window) { win.NewWebView() } // want "native-webview:"

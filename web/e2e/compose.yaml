@@ -1,0 +1,87 @@
+# Browser E2E test stack: fake model, testsource control API, and Playwright runner.
+# The stack under test is a separate Compose project using deploy/compose.yaml plus compose.morning.yaml;
+# the two projects connect only through published host ports, with all addresses supplied by scripts/web-e2e.sh environment variables.
+# All mount paths are relative to this file: docker compose -f web/e2e/compose.yaml works regardless of the caller's directory.
+services:
+  # runner owns the test stack's network namespace: Playwright and the testsource control API share 127.0.0.1;
+  # reach the stack under test and fake model through host.docker.internal and published host ports.
+  runner:
+    # Match @playwright/test 1.63.0 in web/package-lock.json and use the image's bundled Chromium.
+    image: mcr.microsoft.com/playwright:v1.63.0-noble
+    # Match the host Docker architecture for cross-compiled binaries and avoid emulation when resolving the multi-architecture tag.
+    platform: ${E2E_PLATFORM:?set E2E_PLATFORM}
+    init: true
+    ipc: host
+    working_dir: /work/web
+    # Run npm ci inside the container: host web/node_modules contains macOS dependencies unsuitable for Linux.
+    # Write a readiness marker after installation so up --wait only succeeds when the service is usable.
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["npm ci --no-audit --no-fund && touch /tmp/e2e-deps-ready && exec sleep infinity"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/e2e-deps-ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 300
+    environment:
+      # Docker runtimes (including OrbStack and Docker Desktop) inject host proxy settings. Local stack requests
+      # must bypass external proxies, which cannot resolve host.docker.internal and treat it as a remote domain.
+      # Chromium and Node both use no_proxy to connect directly to these host addresses.
+      NO_PROXY: localhost,127.0.0.1,host.docker.internal
+      no_proxy: localhost,127.0.0.1,host.docker.internal
+      E2E_BASE_URL: ${E2E_BASE_URL:?set E2E_BASE_URL}
+      E2E_MODEL_URL: ${E2E_MODEL_URL:?set E2E_MODEL_URL}
+      E2E_SOURCE_URL: ${E2E_SOURCE_URL:-http://127.0.0.1:18480}
+      E2E_ADMIN_KEY: ${E2E_ADMIN_KEY:?set E2E_ADMIN_KEY}
+      E2E_ARTIFACT_DIR: /e2e-artifacts
+    volumes:
+      # Mount source and output separately: Playwright clears only this run's variant output, leaving other runs untouched.
+      - ..:/work/web
+      - ${E2E_ARTIFACT_DIR:?set E2E_ARTIFACT_DIR}:/e2e-artifacts
+      # An anonymous volume isolates host web/node_modules; a unique project name gives each run fresh Linux dependencies.
+      - node_modules:/work/web/node_modules
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  testsource:
+    # Run a host-built Linux binary mounted into a slim image; test tools need no additional Dockerfile.
+    image: debian:13-slim
+    platform: ${E2E_PLATFORM:?set E2E_PLATFORM}
+    # testsource listens only on 127.0.0.1 in runner's network namespace, without occupying a host loopback port.
+    network_mode: "service:runner"
+    depends_on:
+      - runner
+    entrypoint: ["/bin-e2e/testsource"]
+    environment:
+      # testsource joins runner's network namespace because it listens only on 127.0.0.1. Docker forbids extra_hosts
+      # in this mode, so the script builds its morning address from the host gateway and the tested stack's host port.
+      TESTSOURCE_MORNING_ORIGIN: http://${E2E_HOST_ADDRESS:?set E2E_HOST_ADDRESS}:${MORNING_HOST_PORT:?set MORNING_HOST_PORT}
+      # As with runner, the SDK HTTP client must bypass the host proxy for registration requests.
+      NO_PROXY: localhost,127.0.0.1,host.docker.internal,${E2E_HOST_ADDRESS:?set E2E_HOST_ADDRESS}
+      no_proxy: localhost,127.0.0.1,host.docker.internal,${E2E_HOST_ADDRESS:?set E2E_HOST_ADDRESS}
+      TESTSOURCE_MORNING_KEY: ${E2E_ADMIN_KEY:?set E2E_ADMIN_KEY}
+      TESTSOURCE_PORT: "18480"
+    volumes:
+      - ../../bin/e2e:/bin-e2e:ro
+
+  model:
+    # A standard Node image runs the existing TypeScript fake model without an extra build step.
+    image: node:24-slim
+    platform: ${E2E_PLATFORM:?set E2E_PLATFORM}
+    working_dir: /work/web/e2e
+    entrypoint: ["node", "fake-model-server.ts"]
+    environment:
+      # The container port is fixed; E2E_MODEL_HOST_PORT selects the persistent host port.
+      E2E_MODEL_PORT: "8080"
+    ports:
+      - "${E2E_MODEL_HOST_PORT:?set E2E_MODEL_HOST_PORT}:8080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/models').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    volumes:
+      - .:/work/web/e2e:ro
+      - ../package.json:/work/web/package.json:ro
+
+volumes:
+  node_modules:

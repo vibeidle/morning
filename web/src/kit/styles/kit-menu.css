@@ -1,0 +1,5 @@
+  :where(.mk-menu[popover]) { margin: 4px 0 0; min-width: 160px; padding: 4px; border-radius: var(--morning-radius-card, 8px); box-shadow: var(--morning-shadow-popover, 0 0 0 0.5px rgb(20 22 30 / 0.10), 0 2px 8px rgb(20 22 30 / 0.06), 0 16px 40px rgb(20 22 30 / 0.14)); }
+  :where(.mk-menu[popover]:popover-open) { display: flex; flex-direction: column; gap: 2px; }
+  :where(.mk-menu :is([role="menuitem"], button, a)) { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer; }
+  :where(.mk-menu [role="menuitem"][aria-selected="true"]) { background: var(--morning-primary-soft, light-dark(#ededf1, #2c2c32)); color: var(--morning-primary, light-dark(#1c1c21, #ededf1)); }
+  :where(.mk-menu [role="separator"]) { height: 1px; margin: 4px 0; border: 0; background: var(--morning-border-subtle, light-dark(#ededf1, #26262b)); }

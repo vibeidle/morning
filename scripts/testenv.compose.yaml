@@ -1,0 +1,35 @@
+# Task test services: scripts/testenv.sh starts one stack per workspace with -p <project>.
+# Reuse it within the task, then remove it with down -v. Add new services here and update
+# testenv.sh env output together; currently the script exposes only the pg connection string.
+services:
+  pg:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: morning_test
+      # Test ports and passwords are controlled and supplied only by testenv.sh.
+      POSTGRES_PASSWORD: "${MORNING_TEST_PG_PASSWORD:?set by scripts/testenv.sh}"
+    # Docker assigns a random loopback-only host port so parallel tasks do not compete for ports.
+    # testenv.sh env reads the actual port from compose rather than assuming a fixed value.
+    ports:
+      - "127.0.0.1::5432"
+    # Since postgres:18, PGDATA is /var/lib/postgresql/18/docker and the image declares a volume at
+    # /var/lib/postgresql. Cover that parent with tmpfs to keep this disposable instance off disk.
+    tmpfs:
+      - /var/lib/postgresql
+    # Test instances need no crash recovery; disable disk synchronization and full-page writes for faster startup and writes.
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - max_connections=1000
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d morning_test"]
+      interval: 1s
+      timeout: 5s
+      retries: 30

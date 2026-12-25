@@ -1,0 +1,25 @@
+package tool
+
+import (
+	"github.com/vibeidle/morning/internal/morning/model"
+)
+
+type workspaceNodeView struct {
+	ID         string                `json:"id"`
+	Path       string                `json:"path"`
+	Kind       string                `json:"kind"`
+	ETag       string                `json:"etag"`
+	Content    *string               `json:"content,omitempty"`
+	TotalLines int                   `json:"totalLines,omitzero"`
+	Definition *model.TableRead      `json:"definition,omitempty"`
+	Links      []model.WorkspaceLink `json:"links,omitempty"`
+	Refs       *model.WorkspaceRefs  `json:"refs,omitempty"`
+}
+
+func workspaceNodeOutput(v model.WorkspaceNodeView) workspaceNodeView {
+	out := workspaceNodeView{ID: string(v.Node.ID), Path: v.Path, Kind: v.Node.Kind, ETag: v.ETag, Definition: v.Definition, Links: v.Links, Refs: model.StripRefAvatars(v.Refs)}
+	if v.Node.Kind == "document" || v.Node.Kind == "dashboard" {
+		out.Content = new(v.Node.Content)
+	}
+	return out
+}

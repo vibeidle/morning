@@ -1,0 +1,8 @@
+# Keep only the prebuilt binary and entrypoint script in the runtime image build context.
+# Only scripts/build.sh writes dist/; the extra deploy/compose.yaml and .env.example files are small examples.
+*
+!dist/
+!dist/linux_*/
+!dist/linux_*/morning
+!deploy/
+!deploy/docker-entrypoint.sh

@@ -1,0 +1,8 @@
+  /* Interactive states */
+  :where(.mk-btn:not([data-variant="primary"], [data-variant="danger"], :disabled, [aria-disabled="true"]):hover, .mk-table tbody tr:not([aria-selected="true"]):hover, .mk-tabs [role="tab"]:not([aria-selected="true"], :disabled):hover, .mk-menu :is([role="menuitem"], button, a):not(:disabled):hover) { background: var(--morning-hover, light-dark(rgb(28 28 33 / 0.055), rgb(255 255 255 / 0.06))); }
+  :where(.mk-tabs [role="tab"]:not([aria-selected="true"], :disabled):hover) { color: var(--morning-foreground, light-dark(#1c1c21, #ededf1)); }
+  :where(.mk-btn:not([data-variant="primary"], [data-variant="danger"], :disabled, [aria-disabled="true"]):active) { background: var(--morning-active, light-dark(rgb(28 28 33 / 0.095), rgb(255 255 255 / 0.11))); }
+  :where(.mk-btn:is([data-variant="primary"], [data-variant="danger"]):not(:disabled, [aria-disabled="true"]):hover) { opacity: 0.92; }
+  :where(:is(.mk-btn, .mk-input, .mk-select, .mk-textarea, .mk-checkbox, .mk-switch[role="switch"], .mk-tabs [role="tab"], .mk-menu :is([role="menuitem"], button, a)):focus-visible) { outline: 2px solid var(--morning-ring, light-dark(#707079, #a1a1aa)); outline-offset: 1px; }
+  :where(:is(.mk-btn, .mk-input, .mk-select, .mk-textarea, .mk-checkbox, .mk-switch[role="switch"]):is(:disabled, [aria-disabled="true"])) { opacity: 0.5; cursor: not-allowed; }
+  @media (prefers-reduced-motion: reduce) { :where(.mk-skeleton, .mk-spinner) { animation: none; } }

@@ -1,0 +1,11 @@
+Simplified Chinese dictionary s_1.txt from go-ego/gse
+Version: v1.3.1
+Commit: ec0977c94cbe6b7194836b95a8dff96e855563b5
+Source: https://github.com/go-ego/gse/blob/ec0977c94cbe6b7194836b95a8dff96e855563b5/data/dict/zh/s_1.txt
+Copyright ego authors. Distributed under Apache License 2.0 (see LICENSE).
+Stored as a deterministic gzip stream; the uncompressed SHA-256 is checked when loaded.
+SHA-256: 2b3063ec552327520bee3c0c5819d6e131ab3db50a60b94641ec90f611c24bcd
+
+Upstream data/dict/README.md attribution:
+"Some dict/zh data is from [github.com/fxsjy/jieba](https://github.com/fxsjy/jieba)"
+Source: https://github.com/go-ego/gse/blob/ec0977c94cbe6b7194836b95a8dff96e855563b5/data/dict/README.md

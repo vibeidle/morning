@@ -1,0 +1,1050 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { cleanup, render, screen } from "@testing-library/react";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { compile } from "tailwindcss";
+import ts from "typescript";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Th } from "@/components/common";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Badge, badgeVariants, StatusDot } from "@/components/ui/display";
+import { Checkbox, Field, FormRow, Input, Switch } from "@/components/ui/form";
+import { TooltipProvider } from "@/components/ui/menu";
+import { readCanvasPalette } from "@/components/table/canvas/canvas-renderer";
+import { sectionToneClass } from "@/components/table/record-page-designer";
+import { TOKEN_FALLBACK_CSS } from "@/kit/core/tokens";
+import { client } from "@/lib/api";
+import { events } from "@/lib/events";
+import { PLUGIN_THEME_TOKENS } from "@/lib/view-bridge/types";
+import { chooseLocale } from "@/locales/locale-state";
+import AssistantPage from "@/pages/assistant";
+import ChatPage from "@/pages/chat";
+
+vi.hoisted(() => {
+  window.scrollTo = (() => {}) as typeof window.scrollTo;
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes("reduce"),
+    media: query,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as never;
+});
+
+const webRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+const srcRoot = join(webRoot, "src");
+const cssPath = join(srcRoot, "app.css");
+const cssSource = readFileSync(cssPath, "utf8");
+const emojiPattern = /\p{Extended_Pictographic}/gu;
+const allowedSymbols = new Set(["©", "®", "™"]);
+const cssPackages: Record<string, string> = {
+  tailwindcss: "tailwindcss/index.css",
+  "tw-animate-css": "tw-animate-css/dist/tw-animate.css",
+};
+
+type CompiledRule = {
+  selector: string;
+  pseudo?: "focus" | "focus-visible";
+  layer: number;
+  order: number;
+  declarations: [string, string][];
+};
+
+function collectSourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "test") continue;
+      out.push(...collectSourceFiles(full));
+    } else if (/\.(ts|tsx)$/.test(entry.name) && !/\.(test|spec)\.(ts|tsx)$/.test(entry.name)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function parseBlockTokens(css: string, selector: string): Map<string, string> {
+  const pattern = new RegExp(`(?:^|\\n)\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([\\s\\S]*?)\\n\\}`, "m");
+  const match = pattern.exec(css);
+  if (!match) throw new Error(`missing CSS block for ${selector}`);
+  const tokens = new Map<string, string>();
+  for (const decl of match[1].matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
+    tokens.set(decl[1], decl[2].trim());
+  }
+  return tokens;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) throw new Error(`expected 6-digit hex color, got ${hex}`);
+  return [
+    Number.parseInt(clean.slice(0, 2), 16),
+    Number.parseInt(clean.slice(2, 4), 16),
+    Number.parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function relativeLuminance([r, g, b]: [number, number, number]): number {
+  const channel = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
+function resolveCssToken(value: string, primaryMap: Map<string, string>, fallbackMap?: Map<string, string>): string {
+  let resolved = value.trim();
+  for (let i = 0; i < 6 && resolved.includes("var("); i++) {
+    resolved = resolved.replace(/var\((--[\w-]+)\)/g, (_, name: string) => {
+      return primaryMap.get(name) ?? fallbackMap?.get(name) ?? `var(${name})`;
+    });
+  }
+  return resolved;
+}
+
+function normalizeCssValue(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/#([0-9a-f])([0-9a-f])([0-9a-f])\b/g, "#$1$1$2$2$3$3")
+    .replace(/\s*\/\s*/g, "/")
+    .replace(/\s*,\s*/g, ",")
+    .replace(/\s+/g, " ")
+    .replace(/(?<![\d.])0+(\.\d+)/g, "$1")
+    .replace(/(\.\d*?[1-9])0+(?![\d])/g, "$1")
+    .replace(/\.0+(?![\d])/g, "");
+}
+
+function parseKitFallbackValues(css: string): { light: Map<string, string>; dark: Map<string, string> } {
+  const supportsIdx = css.indexOf("@supports");
+  const lightSection = supportsIdx >= 0 ? css.slice(0, supportsIdx) : css;
+  const darkSection = supportsIdx >= 0 ? css.slice(supportsIdx) : "";
+  const light = new Map<string, string>();
+  const dark = new Map<string, string>();
+
+  const extractArgs = (section: string, start: number): string => {
+    let depth = 0;
+    for (let i = start; i < section.length; i++) {
+      if (section[i] === "(") depth++;
+      else if (section[i] === ")") {
+        if (depth === 0) return section.slice(start, i).trim();
+        depth--;
+      }
+    }
+    return section.slice(start).trim();
+  };
+
+  for (const match of lightSection.matchAll(/var\(--morning-([\w-]+),/g)) {
+    const name = match[1];
+    const start = match.index + match[0].length;
+    light.set(name, extractArgs(lightSection, start));
+  }
+
+  for (const match of darkSection.matchAll(/var\(--morning-([\w-]+),light-dark\(/g)) {
+    const name = match[1];
+    const start = match.index + match[0].length;
+    const args = extractArgs(darkSection, start);
+    let depth = 0;
+    let splitAt = -1;
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === "(") depth++;
+      else if (args[i] === ")") depth--;
+      else if (args[i] === "," && depth === 0) {
+        splitAt = i;
+        break;
+      }
+    }
+    if (splitAt > 0) {
+      dark.set(name, args.slice(splitAt + 1).trim());
+    }
+  }
+
+  return { light, dark };
+}
+
+function contrastRatio(fgHex: string, bgHex: string): number {
+  const l1 = relativeLuminance(hexToRgb(fgHex));
+  const l2 = relativeLuminance(hexToRgb(bgHex));
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+async function compileUtilities(classes: string[]): Promise<CompiledRule[]> {
+  const compiler = await compile(cssSource, {
+    base: srcRoot,
+    loadStylesheet: async (id: string) => {
+      const path = join(webRoot, "node_modules", cssPackages[id] ?? id);
+      return { path, base: dirname(path), content: readFileSync(path, "utf8") };
+    },
+  });
+  const text = compiler.build(classes).replace(/\/\*[\s\S]*?\*\//g, "");
+  const layers: string[] = [];
+  const rules: CompiledRule[] = [];
+  let order = 0;
+
+  function parseRule(selector: string, from: number, layer: number, applies: boolean, pseudo?: "focus" | "focus-visible"): number {
+    let i = from;
+    let start = from;
+    const declarations: [string, string][] = [];
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === "}") {
+        const tail = text.slice(start, i).trim();
+        if (tail) addDecl(declarations, tail);
+        if (applies && declarations.length) rules.push({ selector, pseudo, layer, order: order++, declarations });
+        return i + 1;
+      }
+      if (ch === ";") {
+        addDecl(declarations, text.slice(start, i).trim());
+        start = ++i;
+        continue;
+      }
+      if (ch === "{") {
+        const nested = text.slice(start, i).trim();
+        if (nested === "&:focus" || nested === "&:focus-visible") {
+          i = parseRule(selector, i + 1, layer, applies, nested === "&:focus" ? "focus" : "focus-visible");
+        } else {
+          i = parseBlock(i + 1, layer, false);
+        }
+        start = i;
+        continue;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  function parseBlock(from: number, layer: number, applies: boolean): number {
+    let i = from;
+    let start = from;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === "}") return i + 1;
+      if (ch === ";") {
+        const statement = text.slice(start, i).trim();
+        const names = /^@layer\s+([^{]+)$/.exec(statement);
+        if (names) {
+          for (const name of names[1].split(",").map((n) => n.trim())) {
+            if (!layers.includes(name)) layers.push(name);
+          }
+        }
+        start = ++i;
+        continue;
+      }
+      if (ch !== "{") {
+        i++;
+        continue;
+      }
+      const prelude = text.slice(start, i).trim();
+      const layerMatch = /^@layer\s+([\w-]+)$/.exec(prelude);
+      if (layerMatch) {
+        if (!layers.includes(layerMatch[1])) layers.push(layerMatch[1]);
+        i = parseBlock(i + 1, layers.indexOf(layerMatch[1]), applies);
+      } else if (prelude.startsWith("@")) {
+        i = parseBlock(i + 1, layer, false);
+      } else {
+        const focusPseudo = prelude.endsWith(":focus-visible") ? "focus-visible" : prelude.endsWith(":focus") ? "focus" : undefined;
+        const cleanSelector = focusPseudo ? prelude.slice(0, -focusPseudo.length - 1) : prelude;
+        i = parseRule(cleanSelector, i + 1, layer, applies, focusPseudo);
+      }
+      start = i;
+    }
+    return i;
+  }
+
+  parseBlock(0, Number.POSITIVE_INFINITY, true);
+  return rules;
+}
+
+function addDecl(declarations: [string, string][], raw: string) {
+  const colon = raw.indexOf(":");
+  if (colon <= 0) return;
+  const name = raw.slice(0, colon).trim();
+  const value = raw.slice(colon + 1).trim();
+  if (name && value) declarations.push([name, value]);
+}
+
+function selectorMatches(element: Element, selector: string): boolean {
+  for (const part of selector.split(",").map((s) => s.trim())) {
+    if (!part) continue;
+    try {
+      if (element.matches(part)) return true;
+    } catch {
+      continue;
+    }
+  }
+  return false;
+}
+
+function cascadedValue(rules: CompiledRule[], element: Element, property: string, state?: "focus" | "focus-visible"): string | undefined {
+  const matched = rules
+    .filter((rule) => (!rule.pseudo || rule.pseudo === state) && selectorMatches(element, rule.selector))
+    .sort((a, b) => a.layer - b.layer || (a.pseudo ? 1 : 0) - (b.pseudo ? 1 : 0) || a.order - b.order);
+  let value: string | undefined;
+  for (const rule of matched) {
+    for (const [name, propValue] of rule.declarations) {
+      if (name === property) value = propValue;
+    }
+  }
+  return value;
+}
+
+function numericPx(value: string | undefined): number {
+  if (!value) return 0;
+  const match = /^([0-9.]+)(px)?$/.exec(value.trim());
+  return match ? Number.parseFloat(match[1]) : Number.NaN;
+}
+
+function isZeroShadow(value: string | undefined): boolean {
+  if (!value) return true;
+  const trimmed = value.trim();
+  if (trimmed === "none") return true;
+  if (/^0(px)?\s+0(px)?\s+(#0000|rgb\(0\s+0\s+0\s*\/\s*0\))$/.test(trimmed)) return true;
+  if (/^inset\s+0\s+0\s+0\s+0px\b/.test(trimmed)) return true;
+  return /0\s+0\s+0\s+calc\(0px\s*\+\s*var\(--tw-ring-offset-width\)\)/.test(trimmed);
+}
+
+function assertSingleBorderComposer(rules: CompiledRule[], outer: HTMLElement, textarea: HTMLTextAreaElement, name: string) {
+  const outerBorder = cascadedValue(rules, outer, "border-width");
+  const outerBorderStyle = cascadedValue(rules, outer, "border-style");
+  expect(numericPx(outerBorder), `${name} outer wrapper must own a positive border`).toBeGreaterThan(0);
+  expect(outerBorderStyle, `${name} outer wrapper border-style`).not.toBe("none");
+
+  expect(textarea.style.border, `${name} inner textarea inline border`).toBe("");
+  expect(textarea.style.borderWidth, `${name} inner textarea inline borderWidth`).toBe("");
+  expect(textarea.style.boxShadow, `${name} inner textarea inline boxShadow`).toBe("");
+
+  for (const prop of ["border-width", "border-top-width", "border-right-width", "border-bottom-width", "border-left-width"]) {
+    const val = cascadedValue(rules, textarea, prop);
+    expect(numericPx(val), `${name} inner textarea ${prop} must be 0px`).toBe(0);
+  }
+  expect(cascadedValue(rules, textarea, "background-color"), `${name} inner textarea background`).toBe("transparent");
+  expect(isZeroShadow(cascadedValue(rules, textarea, "--tw-inset-ring-shadow")), `${name} inner textarea resting inset-ring must be zero`).toBe(true);
+  expect(isZeroShadow(cascadedValue(rules, textarea, "--tw-inset-ring-shadow", "focus")), `${name} inner textarea focus inset-ring must be zero`).toBe(true);
+  expect(isZeroShadow(cascadedValue(rules, textarea, "--tw-ring-shadow", "focus")), `${name} inner textarea focus ring must be zero`).toBe(true);
+  expect(isZeroShadow(cascadedValue(rules, textarea, "--tw-inset-ring-shadow", "focus-visible")), `${name} inner textarea focus-visible inset-ring must be zero`).toBe(true);
+  expect(isZeroShadow(cascadedValue(rules, textarea, "--tw-ring-shadow", "focus-visible")), `${name} inner textarea focus-visible ring must be zero`).toBe(true);
+}
+
+const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) });
+
+describe("design anti-drift contracts", () => {
+  beforeEach(() => chooseLocale("en"));
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("forbids emoji characters across web/src production sources", () => {
+    const offenders: string[] = [];
+    for (const file of collectSourceFiles(srcRoot)) {
+      const content = readFileSync(file, "utf8");
+      const matches = [...content.matchAll(emojiPattern)]
+        .map((m) => m[0])
+        .filter((ch) => !allowedSymbols.has(ch));
+      if (matches.length > 0) {
+        offenders.push(`${relative(webRoot, file)}: ${[...new Set(matches)].join(" ")}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("enforces WCAG contrast ratios in both Light and Dark Graphite themes", () => {
+    const light = parseBlockTokens(cssSource, ":root");
+    const dark = parseBlockTokens(cssSource, ".dark");
+
+    for (const [name, tokens] of [["light", light], ["dark", dark]] as const) {
+      const bg = tokens.get("--background")!;
+      const sidebar = tokens.get("--sidebar")!;
+      const fg = tokens.get("--foreground")!;
+      const muted = tokens.get("--muted-foreground")!;
+      const faint = tokens.get("--faint")!;
+      const primary = tokens.get("--primary")!;
+      const primaryFg = tokens.get("--primary-foreground")!;
+      const primarySoft = tokens.get("--primary-soft")!;
+      const ring = tokens.get("--ring")!;
+
+      expect(contrastRatio(fg, bg), `${name} foreground/background`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(muted, bg), `${name} muted-foreground/background`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(muted, sidebar), `${name} muted-foreground/sidebar`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(faint, bg), `${name} faint/background`).toBeGreaterThanOrEqual(3.0);
+      expect(contrastRatio(primaryFg, primary), `${name} primary-foreground/primary`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(primary, primarySoft), `${name} primary/primary-soft`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(ring, bg), `${name} ring/background`).toBeGreaterThanOrEqual(3.0);
+    }
+  });
+
+  it("uses Graphite monochrome primary tokens and forbids legacy cobalt blue primary values", () => {
+    const light = parseBlockTokens(cssSource, ":root");
+    const dark = parseBlockTokens(cssSource, ".dark");
+
+    expect(light.get("--primary")).toBe("#1c1c21");
+    expect(light.get("--primary-foreground")).toBe("#ffffff");
+    expect(light.get("--primary-soft")).toBe("#ededf1");
+    expect(light.get("--selected")).toBe("#ededf1");
+    expect(light.get("--ring")).toBe("#707079");
+    expect(light.get("--cell-selected")).toBe("rgb(28 28 33 / 0.06)");
+    expect(light.get("--cell-range")).toBe("rgb(28 28 33 / 0.12)");
+
+    expect(dark.get("--primary")).toBe("#ededf1");
+    expect(dark.get("--primary-foreground")).toBe("#18181b");
+    expect(dark.get("--primary-soft")).toBe("#2c2c32");
+    expect(dark.get("--selected")).toBe("#2c2c32");
+    expect(dark.get("--ring")).toBe("#a1a1aa");
+    expect(dark.get("--cell-selected")).toBe("rgb(237 237 241 / 0.08)");
+    expect(dark.get("--cell-range")).toBe("rgb(237 237 241 / 0.16)");
+
+    expect(light.get("--primary")).not.toBe("#2f6bd6");
+    expect(dark.get("--primary")).not.toBe("#6ea0f2");
+  });
+
+  it("keeps literal blue record-page tone and canvas fallback decoupled from legacy cobalt primary", () => {
+    const blueSection = sectionToneClass("blue", false);
+    expect(blueSection).toContain("option-6-bg");
+    expect(blueSection).not.toContain("primary-soft");
+
+    const lightPalette = readCanvasPalette(null);
+    expect(lightPalette.primary).toBe("rgb(28 28 33)");
+    expect(lightPalette.cellSelected).toBe("rgb(28 28 33 / 0.06)");
+    expect(lightPalette.cellRange).toBe("rgb(28 28 33 / 0.12)");
+
+    document.documentElement.classList.add("dark");
+    try {
+      const darkPalette = readCanvasPalette(null);
+      expect(darkPalette.primary).toBe("rgb(237 237 241)");
+      expect(darkPalette.primaryForeground).toBe("rgb(24 24 27)");
+      expect(darkPalette.cellSelected).toBe("rgb(237 237 241 / 0.08)");
+      expect(darkPalette.cellRange).toBe("rgb(237 237 241 / 0.16)");
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
+  });
+
+  it("ensures Switch, Checkbox, and primary Badge use high-contrast Graphite classes across light and dark states", () => {
+    const view = render(
+      <div>
+        <Switch aria-label="Toggle" />
+        <Checkbox aria-label="Accept" />
+        <Badge tone="primary">Graphite</Badge>
+      </div>,
+    );
+    const sw = screen.getByRole("switch", { name: "Toggle" });
+    const thumb = sw.querySelector("span")!;
+    expect(sw.className).toContain("data-[state=checked]:bg-primary");
+    expect(sw.className).toContain("focus-visible:ring-ring");
+    expect(sw.className).not.toContain("ring-ring/50");
+    expect(thumb.className).toContain("dark:data-[state=unchecked]:bg-foreground");
+    expect(thumb.className).toContain("data-[state=checked]:bg-primary-foreground");
+
+    const cb = screen.getByRole("checkbox", { name: "Accept" });
+    expect(cb.className).toContain("data-[state=checked]:bg-primary");
+    expect(cb.className).toContain("data-[state=checked]:text-primary-foreground");
+    expect(cb.className).not.toContain("ring-ring/50");
+
+    const badge = screen.getByText("Graphite");
+    expect(badge.className).toContain("bg-primary-soft");
+    expect(badge.className).toContain("text-primary");
+    view.unmount();
+  });
+
+  it("sets v5 slim sidebar and subnav width tokens", () => {
+    const light = parseBlockTokens(cssSource, ":root");
+    expect(light.get("--sidebar-width")).toBe("200px");
+    expect(light.get("--subnav-width")).toBe("260px");
+    expect(light.get("--topbar-height")).toBe("44px");
+  });
+
+  it("locks --container-settings to 1200px and compiles max-w-(--container-settings)", async () => {
+    const theme = parseBlockTokens(cssSource, "@theme");
+    expect(theme.get("--container-settings")).toBe("1200px");
+    const rules = await compileUtilities(["max-w-(--container-settings)"]);
+    const el = document.createElement("div");
+    el.className = "max-w-(--container-settings)";
+    expect(cascadedValue(rules, el, "max-width")).toBe("var(--container-settings)");
+  });
+
+  it("uses Graphite active-selection tokens and zero-offset document first paragraph", () => {
+    const light = parseBlockTokens(cssSource, ":root");
+    const dark = parseBlockTokens(cssSource, ".dark");
+    expect(light.get("--sidebar-active-bg")).toBeTruthy();
+    expect(dark.get("--sidebar-active-bg")).toBeTruthy();
+    expect(light.get("--mark")).toBeTruthy();
+    expect(cssSource).not.toMatch(/\.document-editor\s+\.ProseMirror\s*>\s*p:first-child\s*\{\s*margin-inline:\s*2px/);
+  });
+
+  it("hides native WebKit search cancel buttons inside @layer base", () => {
+    const baseMatch = /@layer\s+base\s*\{([\s\S]*?)\n\}/m.exec(cssSource);
+    expect(baseMatch, "missing @layer base block").not.toBeNull();
+    const baseCSS = baseMatch![1];
+    expect(baseCSS).toContain('input[type="search"]::-webkit-search-cancel-button');
+    expect(baseCSS).toMatch(/-webkit-appearance:\s*none;/);
+    expect(baseCSS).toMatch(/appearance:\s*none;/);
+  });
+
+  it("maintains exact 33 --morning-* token parity across view-bridge types, kit tokens, and app.css", () => {
+    const rootTokens = parseBlockTokens(cssSource, ":root");
+    const darkTokens = parseBlockTokens(cssSource, ".dark");
+    const rootNames = [...rootTokens.keys()].map((name) => name.slice(2)).sort();
+    const bridgeMap = new Map(PLUGIN_THEME_TOKENS.map(([name, light, dark]) => [name, { light, dark }]));
+    const bridgeNames = [...bridgeMap.keys()].sort();
+
+    expect(bridgeNames).toEqual(rootNames);
+    for (const [name, { light, dark }] of bridgeMap.entries()) {
+      const cssLight = resolveCssToken(rootTokens.get(`--${name}`)!, rootTokens);
+      expect(normalizeCssValue(light), `light value drift for --${name} in view-bridge/types.ts`).toBe(normalizeCssValue(cssLight));
+      const rawDark = darkTokens.get(`--${name}`);
+      if (rawDark !== undefined) {
+        const cssDark = resolveCssToken(rawDark, darkTokens, rootTokens);
+        expect(dark, `missing dark value for --${name} in view-bridge/types.ts`).toBeTruthy();
+        expect(normalizeCssValue(dark!), `dark value drift for --${name} in view-bridge/types.ts`).toBe(normalizeCssValue(cssDark));
+      }
+    }
+
+    const kitValues = parseKitFallbackValues(TOKEN_FALLBACK_CSS);
+    const kitNames = [...new Set([...TOKEN_FALLBACK_CSS.matchAll(/var\(--morning-([\w-]+),/g)].map((m) => m[1]))];
+    expect(kitNames).toHaveLength(33);
+    for (const name of kitNames) {
+      expect(bridgeMap.has(name), `missing --morning-${name} in view-bridge/types.ts`).toBe(true);
+      expect(rootTokens.has(`--${name}`), `missing --${name} in app.css :root`).toBe(true);
+      const cssLight = resolveCssToken(rootTokens.get(`--${name}`)!, rootTokens);
+      expect(normalizeCssValue(kitValues.light.get(name)!), `light value drift for --morning-${name} in kit/core/tokens.ts`).toBe(normalizeCssValue(cssLight));
+    }
+
+    const darkKitNames = [...new Set([...TOKEN_FALLBACK_CSS.matchAll(/var\(--morning-([\w-]+),light-dark\(/g)].map((m) => m[1]))];
+    expect(darkKitNames.length).toBeGreaterThan(0);
+    for (const name of darkKitNames) {
+      expect(bridgeMap.get(name)?.dark, `missing dark fallback for ${name} in view-bridge/types.ts`).toBeTruthy();
+      expect(darkTokens.has(`--${name}`), `missing --${name} in app.css .dark`).toBe(true);
+      const cssDark = resolveCssToken(darkTokens.get(`--${name}`)!, darkTokens, rootTokens);
+      expect(normalizeCssValue(kitValues.dark.get(name)!), `dark value drift for --morning-${name} in kit/core/tokens.ts`).toBe(normalizeCssValue(cssDark));
+    }
+  });
+
+  it("declares overscroll-behavior: none on html and body in app.css", () => {
+    const stripped = cssSource.replace(/\/\*[\s\S]*?\*\//g, "");
+    const baseMatch = /@layer\s+base\s*\{([\s\S]*?)\n\}/m.exec(stripped);
+    expect(baseMatch, "missing @layer base block").not.toBeNull();
+    const baseCSS = baseMatch![1];
+    const htmlMatch = /(?:^|\n)\s*html\s*\{([^}]*)\}/.exec(baseCSS);
+    const bodyMatch = /(?:^|\n)\s*body\s*\{([^}]*)\}/.exec(baseCSS);
+    expect(htmlMatch?.[1], "html block in @layer base").toMatch(/\boverscroll-behavior\s*:\s*none\b/);
+    expect(bodyMatch?.[1], "body block in @layer base").toMatch(/\boverscroll-behavior\s*:\s*none\b/);
+  });
+
+  it("pins exact semver versions for all web/package.json dependencies and devDependencies", () => {
+    const pkg = JSON.parse(readFileSync(join(webRoot, "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const exactSemver = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+    const offenders: string[] = [];
+    for (const [section, entries] of [
+      ["dependencies", pkg.dependencies ?? {}],
+      ["devDependencies", pkg.devDependencies ?? {}],
+    ] as const) {
+      for (const [name, version] of Object.entries(entries)) {
+        if (!exactSemver.test(version) || /[\^~><*]|latest/i.test(version)) {
+          offenders.push(`${section}.${name}=${version}`);
+        }
+      }
+    }
+    expect(Object.keys(pkg.dependencies ?? {}).length).toBeGreaterThan(0);
+    expect(Object.keys(pkg.devDependencies ?? {}).length).toBeGreaterThan(0);
+    expect(offenders).toEqual([]);
+  });
+
+  it("retains whitespace-nowrap on Button, Badge, StatusDot, and Th", () => {
+    expect(buttonVariants().split(/\s+/)).toContain("whitespace-nowrap");
+    expect(badgeVariants().split(/\s+/)).toContain("whitespace-nowrap");
+    const view = render(
+      <div>
+        <Button>Action</Button>
+        <Badge>Status</Badge>
+        <StatusDot tone="success" label="Online" />
+        <table>
+          <thead>
+            <tr>
+              <Th>Column</Th>
+            </tr>
+          </thead>
+        </table>
+      </div>,
+    );
+    expect(screen.getByRole("button", { name: "Action" }).classList.contains("whitespace-nowrap")).toBe(true);
+    expect(screen.getByText("Status").classList.contains("whitespace-nowrap")).toBe(true);
+    expect(screen.getByText("Online").classList.contains("whitespace-nowrap")).toBe(true);
+    expect(screen.getByRole("columnheader", { name: "Column" }).classList.contains("whitespace-nowrap")).toBe(true);
+    view.unmount();
+  });
+
+  it("keeps composite composers single-bordered with a transparent, borderless, ringless inner textarea", async () => {
+    vi.spyOn(events, "subscribe").mockImplementation(() => () => {});
+    vi.spyOn(events, "onResync").mockImplementation(() => () => {});
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels") return ok({ items: [{ id: "ch_1", type: "discord", name: "Work", online: true }], pagination: {} });
+      if (path === "/api/v1/channels/{channelID}") return ok({ id: "ch_1", type: "discord", name: "Work", online: true });
+      if (path === "/api/v1/channels/{channelID}/tools") return ok({ online: true, items: [{ name: "message.send", readOnly: false }] });
+      if (path === "/api/v1/channels/{channelID}/sessions/{sessionID}") return ok({ id: "room", channelID: "ch_1", name: "Team" });
+      if (path === "/api/v1/chat/config") return ok({ modelID: "m1" });
+      return ok({ items: [], pagination: {} });
+    }) as never);
+
+    const renderComposer = async (initialPath: string, routePath: string, Component: typeof AssistantPage | typeof ChatPage, containerAttr: string) => {
+      const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      query.setQueryData(["me"], { kind: "admin", admin: true });
+      const root = createRootRoute();
+      const route = createRoute({ getParentRoute: () => root, path: routePath, component: Component });
+      const router = createRouter({ routeTree: root.addChildren([route]), history: createMemoryHistory({ initialEntries: [initialPath] }) });
+      const view = render(
+        <QueryClientProvider client={query}>
+          <TooltipProvider>
+            <RouterProvider router={router} />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+      const textarea = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+      const composer = textarea.closest<HTMLElement>(`[${containerAttr}]`);
+      expect(composer, `${initialPath} composer container`).not.toBeNull();
+      const outer = textarea.closest<HTMLElement>("[data-composer-shell]") ?? textarea.parentElement!;
+      const classes = [...outer.classList, ...textarea.classList];
+      return { outer, textarea, classes, unmount: view.unmount };
+    };
+
+    const assistant = await renderComposer("/assistant", "/assistant", AssistantPage, "data-assistant-composer");
+    const assistantRules = await compileUtilities(assistant.classes);
+    assertSingleBorderComposer(assistantRules, assistant.outer, assistant.textarea, "Assistant composer");
+    assistant.unmount();
+
+    const chat = await renderComposer("/chat/ch_1/room", "/chat/$channelID/$sessionID", ChatPage, "data-chat-composer");
+    const chatRules = await compileUtilities(chat.classes);
+    assertSingleBorderComposer(chatRules, chat.outer, chat.textarea, "Chat composer");
+    chat.unmount();
+  });
+
+const VIEWPORT_BREAKPOINTS: Record<string, number> = {
+  "": 0,
+  sm: 640,
+  md: 768,
+  lg: 1024,
+  xl: 1280,
+  "2xl": 1536,
+};
+
+function parseContainerBreakpoint(prefix: string): { name: string; px: number } | null {
+  const m = /^@\[(\d+)px\](?:\/([a-z0-9_-]+))?$/i.exec(prefix);
+  if (!m) return null;
+  return { px: Number(m[1]), name: m[2] ?? "" };
+}
+
+function parseMinViewportBreakpoint(prefix: string): number | null {
+  if (Object.hasOwn(VIEWPORT_BREAKPOINTS, prefix)) return VIEWPORT_BREAKPOINTS[prefix];
+  const m = /^min-\[(\d+)px\]$/i.exec(prefix);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Reports whether an items-start prefix applies at the same or broader breakpoint as a grid-cols-[23] prefix.
+ * E.g., "" covers everything; "sm" covers "sm" and "md"; "md" does NOT cover "sm".
+ */
+function alignmentCoversGridBreakpoint(itemsPrefix: string, gridPrefix: string): boolean {
+  if (itemsPrefix === "" || itemsPrefix === gridPrefix) return true;
+  const itemsVp = parseMinViewportBreakpoint(itemsPrefix);
+  const gridVp = parseMinViewportBreakpoint(gridPrefix);
+  if (itemsVp !== null && gridVp !== null) return itemsVp <= gridVp;
+  const itemsCq = parseContainerBreakpoint(itemsPrefix);
+  const gridCq = parseContainerBreakpoint(gridPrefix);
+  if (itemsCq && gridCq && itemsCq.name === gridCq.name) return itemsCq.px <= gridCq.px;
+  return false;
+}
+
+function collectClassStringsFromExpr(expr: ts.Expression): string[] {
+  const out: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      out.push(node.text);
+      return;
+    }
+    if (ts.isTemplateExpression(node)) {
+      out.push(node.head.text);
+      for (const span of node.templateSpans) {
+        visit(span.expression);
+        out.push(span.literal.text);
+      }
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(expr);
+  return out;
+}
+
+function extractJsxClassTokens(opening: ts.JsxOpeningLikeElement): string[] {
+  const tokens: string[] = [];
+  for (const prop of opening.attributes.properties) {
+    if (!ts.isJsxAttribute(prop) || prop.name.getText() !== "className" || !prop.initializer) continue;
+    if (ts.isStringLiteral(prop.initializer)) {
+      tokens.push(...prop.initializer.text.split(/\s+/).filter(Boolean));
+    } else if (ts.isJsxExpression(prop.initializer) && prop.initializer.expression) {
+      for (const raw of collectClassStringsFromExpr(prop.initializer.expression)) {
+        tokens.push(...raw.split(/\s+/).filter(Boolean));
+      }
+    }
+  }
+  return tokens;
+}
+
+function jsxTagName(tag: ts.JsxTagNameExpression): string {
+  return tag.getText();
+}
+
+function hasDirectFieldChild(children: ts.NodeArray<ts.JsxChild>): boolean {
+  const checkNode = (node: ts.Node): boolean => {
+    if (ts.isJsxSelfClosingElement(node)) {
+      return jsxTagName(node.tagName) === "Field";
+    }
+    if (ts.isJsxElement(node)) {
+      const name = jsxTagName(node.openingElement.tagName);
+      if (name === "Field") return true;
+      if (name === "Fragment" || name === "React.Fragment") {
+        return hasDirectFieldChild(node.children);
+      }
+      return false;
+    }
+    if (ts.isJsxFragment(node)) {
+      return hasDirectFieldChild(node.children);
+    }
+    if (ts.isJsxExpression(node) && node.expression) {
+      return checkExpr(node.expression);
+    }
+    return false;
+  };
+
+  const checkExpr = (expr: ts.Expression): boolean => {
+    if (ts.isParenthesizedExpression(expr)) return checkExpr(expr.expression);
+    if (ts.isJsxElement(expr) || ts.isJsxSelfClosingElement(expr) || ts.isJsxFragment(expr)) {
+      return checkNode(expr);
+    }
+    if (ts.isConditionalExpression(expr)) {
+      return checkExpr(expr.whenTrue) || checkExpr(expr.whenFalse);
+    }
+    if (ts.isBinaryExpression(expr)) {
+      return checkExpr(expr.left) || checkExpr(expr.right);
+    }
+    if (ts.isCallExpression(expr)) {
+      for (const arg of expr.arguments) {
+        if (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg)) {
+          if (ts.isBlock(arg.body)) {
+            let found = false;
+            const walkReturns = (n: ts.Node) => {
+              if (found) return;
+              if (ts.isReturnStatement(n) && n.expression) {
+                if (checkExpr(n.expression)) found = true;
+                return;
+              }
+              if (ts.isFunctionLike(n)) return;
+              ts.forEachChild(n, walkReturns);
+            };
+            walkReturns(arg.body);
+            if (found) return true;
+          } else if (checkExpr(arg.body)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
+  for (const child of children) {
+    if (checkNode(child)) return true;
+  }
+  return false;
+}
+
+/**
+ * AST-based C2 check: inspects every JSX element (not just <div>) for grid-cols-2 / grid-cols-3
+ * directly containing <Field>, and also verifies FormRow's gridClass definitions in ui/form.tsx.
+ */
+function findMultiColumnFieldGridOffenders(relPath: string, sourceText: string): string[] {
+  const offenders: string[] = [];
+  const sf = ts.createSourceFile(relPath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const gridColRe = /^(?:(.+):)?grid-cols-[23]$/;
+  const itemsStartRe = /^(?:(.+):)?items-start$/;
+
+  const checkTokenSet = (tokens: string[], pos: number, label: string) => {
+    const gridPrefixes: string[] = [];
+    const itemsPrefixes: string[] = [];
+    for (const token of tokens) {
+      const gm = gridColRe.exec(token);
+      if (gm) gridPrefixes.push(gm[1] ?? "");
+      const im = itemsStartRe.exec(token);
+      if (im) itemsPrefixes.push(im[1] ?? "");
+    }
+    if (gridPrefixes.length === 0) return;
+    const uncovered = gridPrefixes.filter(
+      (gp) => !itemsPrefixes.some((ip) => alignmentCoversGridBreakpoint(ip, gp)),
+    );
+    if (uncovered.length > 0) {
+      const { line } = sf.getLineAndCharacterOfPosition(pos);
+      offenders.push(`${relPath}:${line + 1} (${label}: uncovered ${uncovered.map((p) => (p ? `${p}:grid-cols-*` : "grid-cols-*")).join(", ")})`);
+    }
+  };
+
+  const visit = (node: ts.Node) => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === "FormRow" && node.body) {
+      const walkFormRow = (inner: ts.Node) => {
+        if (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) {
+          const tokens = inner.text.split(/\s+/).filter(Boolean);
+          if (tokens.some((t) => gridColRe.test(t))) {
+            checkTokenSet(tokens, inner.getStart(sf), "FormRow");
+          }
+        }
+        ts.forEachChild(inner, walkFormRow);
+      };
+      walkFormRow(node.body);
+    }
+
+    if (ts.isJsxElement(node)) {
+      if (hasDirectFieldChild(node.children)) {
+        const tokens = extractJsxClassTokens(node.openingElement);
+        checkTokenSet(tokens, node.openingElement.getStart(sf), `<${jsxTagName(node.openingElement.tagName)}>`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return offenders;
+}
+
+const COLOR_UTILITY_RE = /^(?:[a-z0-9@[\]_./-]+:)*((?:bg|text|border|ring|fill|stroke)-(?!\[)[a-z][a-z0-9-]*)(?:\/\d+)?$/;
+
+function collectColorUtilityCandidates(relPath: string, sourceText: string): Array<{ utility: string; line: number }> {
+  const sf = ts.createSourceFile(
+    relPath,
+    sourceText,
+    ts.ScriptTarget.Latest,
+    true,
+    relPath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  const found: Array<{ utility: string; line: number }> = [];
+
+  const isStyleContext = (node: ts.Node): boolean => {
+    if (node.parent && ts.isPropertyAssignment(node.parent) && node.parent.name === node) {
+      return false;
+    }
+    let cur: ts.Node | undefined = node.parent;
+    while (cur) {
+      if (ts.isJsxAttribute(cur) && /className$/i.test(cur.name.getText())) return true;
+      if (ts.isCallExpression(cur)) {
+        const callee = cur.expression.getText(sf);
+        if (callee === "cn" || callee === "cva" || callee.endsWith(".cn")) return true;
+      }
+      if (ts.isVariableDeclaration(cur) && ts.isIdentifier(cur.name)) {
+        if (/tokens$/i.test(cur.name.text)) return false;
+        if (/(?:class|style|tone|badge|avatar|chip|pill|variant|surface|field)/i.test(cur.name.text)) {
+          return true;
+        }
+      }
+      if (ts.isFunctionDeclaration(cur) && cur.name && /(?:class|style|tone|badge|avatar|chip|variant|color)/i.test(cur.name.text)) {
+        return true;
+      }
+      if (ts.isPropertyAssignment(cur) && /(?:class|className|badge|tone|dot|bg|border|text|ring|fill|stroke|avatar)/i.test(cur.name.getText(sf))) {
+        return true;
+      }
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  const scanString = (text: string, pos: number) => {
+    if (/[。，、；：！？\n]/.test(text)) return;
+    const { line } = sf.getLineAndCharacterOfPosition(pos);
+    for (const rawToken of text.split(/\s+/)) {
+      const m = COLOR_UTILITY_RE.exec(rawToken);
+      if (m) {
+        found.push({ utility: m[1], line: line + 1 });
+      }
+    }
+  };
+
+  const visit = (node: ts.Node) => {
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && isStyleContext(node)) {
+      scanString(node.text, node.getStart(sf));
+    } else if (ts.isTemplateExpression(node) && isStyleContext(node)) {
+      const headParts = node.head.text.split(/\s+/);
+      if (!/\s$/.test(node.head.text)) headParts.pop();
+      for (const part of headParts) {
+        const m = COLOR_UTILITY_RE.exec(part);
+        if (m) found.push({ utility: m[1], line: sf.getLineAndCharacterOfPosition(node.head.getStart(sf)).line + 1 });
+      }
+      for (const span of node.templateSpans) {
+        visit(span.expression);
+        const litParts = span.literal.text.split(/\s+/);
+        if (!/^\s/.test(span.literal.text)) litParts.shift();
+        if (!/\s$/.test(span.literal.text) && span !== node.templateSpans.at(-1)) litParts.pop();
+        for (const part of litParts) {
+          const m = COLOR_UTILITY_RE.exec(part);
+          if (m) found.push({ utility: m[1], line: sf.getLineAndCharacterOfPosition(span.literal.getStart(sf)).line + 1 });
+        }
+      }
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+async function findUndeclaredColorUtilities(files: Array<{ rel: string; content: string }>): Promise<string[]> {
+  const compiler = await compile(cssSource, {
+    base: srcRoot,
+    loadStylesheet: async (id: string) => {
+      const p = join(webRoot, "node_modules", cssPackages[id] ?? id);
+      return { path: p, base: dirname(p), content: readFileSync(p, "utf8") };
+    },
+  });
+  const themeTokens = parseBlockTokens(cssSource, "@theme inline");
+  const declaredColors = new Set(
+    [...themeTokens.keys()].filter((k) => k.startsWith("--color-")).map((k) => k.slice("--color-".length)),
+  );
+
+  const occurrences = new Map<string, string[]>();
+  for (const { rel, content } of files) {
+    for (const { utility, line } of collectColorUtilityCandidates(rel, content)) {
+      const list = occurrences.get(utility) ?? [];
+      list.push(`${rel}:${line}`);
+      occurrences.set(utility, list);
+    }
+  }
+
+  const offenders: string[] = [];
+  const uniqueUtilities = [...occurrences.keys()].sort();
+  if (uniqueUtilities.length === 0) return offenders;
+
+  const built = compiler.build(uniqueUtilities);
+  for (const utility of uniqueUtilities) {
+    const token = utility.replace(/^(?:bg|text|border|ring|fill|stroke)-/, "");
+    if (declaredColors.has(token)) continue;
+    const escaped = utility.replace(/([^a-zA-Z0-9_-])/g, "\\$1");
+    const selectorRe = new RegExp(`\\.${escaped}(?:[\\s,:{]|$)`);
+    if (!selectorRe.test(built)) {
+      offenders.push(`${utility} (${occurrences.get(utility)!.slice(0, 3).join(", ")})`);
+    }
+  }
+  return offenders;
+}
+
+  it("C1 & Consider #1: enforces top-aligned grid geometry on <Field> root and 496px container breakpoint on <FormRow>", async () => {
+    const view = render(
+      <FormRow cols={2}>
+        <Field label="Slug" fieldKey="slug" hint="对应 /bots/<dir>/SOUL">
+          {(p) => <Input {...p} />}
+        </Field>
+      </FormRow>,
+    );
+    const root = view.container.querySelector<HTMLElement>('[data-field="slug"]');
+    expect(root).not.toBeNull();
+    const classes = [...root!.classList];
+    expect(classes).toContain("min-w-0");
+    expect(classes).toContain("content-start");
+    expect(classes).toContain("self-start");
+
+    const rowGrid = root!.parentElement!;
+    const rowClasses = [...rowGrid.classList];
+    expect(rowClasses).toContain("items-start");
+    expect(rowClasses).toContain("@[496px]:grid-cols-2");
+
+    const rules = await compileUtilities([...classes, ...rowClasses]);
+    const alignContent = cascadedValue(rules, root!, "align-content");
+    const alignSelf = cascadedValue(rules, root!, "align-self");
+    const alignItems = cascadedValue(rules, rowGrid, "align-items");
+    expect(alignContent === "flex-start" || alignContent === "start", `align-content=${alignContent}`).toBe(true);
+    expect(alignSelf === "flex-start" || alignSelf === "start", `align-self=${alignSelf}`).toBe(true);
+    expect(alignItems === "flex-start" || alignItems === "start", `align-items=${alignItems}`).toBe(true);
+    view.unmount();
+  });
+
+  it("C2: parses real JSX nesting, breakpoint coverage, and FormRow so multi-column grids directly containing <Field> always top-align", () => {
+    const offenders: string[] = [];
+    for (const file of collectSourceFiles(srcRoot)) {
+      if (!file.endsWith(".tsx")) continue;
+      const rel = relative(webRoot, file);
+      const content = readFileSync(file, "utf8");
+      offenders.push(...findMultiColumnFieldGridOffenders(rel, content));
+    }
+    expect(offenders).toEqual([]);
+
+    expect(
+      findMultiColumnFieldGridOffenders(
+        "src/components/ui/form.tsx",
+        `export function FormRow() { const gridClass = "grid gap-4 @[496px]:grid-cols-2"; return <div className={gridClass} />; }`,
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      findMultiColumnFieldGridOffenders(
+        "src/components/settings/skills-panel.tsx",
+        `export function X() { return <div className="grid gap-3 sm:grid-cols-2 md:items-start"><Field label="A">{() => null}</Field></div>; }`,
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      findMultiColumnFieldGridOffenders(
+        "src/pages/example.tsx",
+        `export function X() { return <section className="grid sm:grid-cols-2 gap-4"><Field label="A">{() => null}</Field></section>; }`,
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      findMultiColumnFieldGridOffenders(
+        "src/pages/indirect.tsx",
+        `export function X() { return <div className="grid grid-cols-2"><section><Field label="A">{() => null}</Field></section></div>; }`,
+      ),
+    ).toEqual([]);
+    expect(
+      findMultiColumnFieldGridOffenders(
+        "src/pages/valid.tsx",
+        `export function X() { return <section className="grid sm:grid-cols-2 sm:items-start gap-4"><Field label="A">{() => null}</Field></section>; }`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("C3: validates all semantic color utility classes in production sources against @theme inline and Tailwind compilation", async () => {
+    const themeTokens = parseBlockTokens(cssSource, "@theme inline");
+    expect(themeTokens.has("--color-info")).toBe(false);
+    expect(themeTokens.has("--color-info-soft")).toBe(false);
+    expect(themeTokens.has("--color-surface")).toBe(false);
+
+    const prodFiles = collectSourceFiles(srcRoot).map((file) => ({
+      rel: relative(webRoot, file),
+      content: readFileSync(file, "utf8"),
+    }));
+    const offenders = await findUndeclaredColorUtilities(prodFiles);
+    expect(offenders).toEqual([]);
+
+    const mutated = await findUndeclaredColorUtilities([
+      {
+        rel: "src/lib/bots.ts",
+        content: `const AVATAR_STYLES = { sky: "border-option-6-bg bg-option-6-border text-option-6-fg" };`,
+      },
+      {
+        rel: "src/pages/example.tsx",
+        content: `export function X() { return <div className="bg-info-soft text-info bg-surface" />; }`,
+      },
+    ]);
+    expect(mutated.some((m) => m.startsWith("bg-option-6-border"))).toBe(true);
+    expect(mutated.some((m) => m.startsWith("bg-info-soft"))).toBe(true);
+    expect(mutated.some((m) => m.startsWith("text-info"))).toBe(true);
+    expect(mutated.some((m) => m.startsWith("bg-surface"))).toBe(true);
+  });
+});

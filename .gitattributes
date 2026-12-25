@@ -1,0 +1,2 @@
+# Upstream JS contains meaningful template-string whitespace; distribution.json and tests verify integrity.
+internal/base/scalar/scalar.js -whitespace

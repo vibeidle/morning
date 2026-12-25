@@ -1,0 +1,9 @@
+{
+  "name":"Items",
+  "fields":[
+    {"name":"Task","kind":"text","primary":true},
+    {"name":"Status","kind":"select","config":{"options":[{"name":"open"},{"name":"done"}]}},
+    {"name":"Source message","kind":"text"}
+  ],
+  "fullText":["Task"]
+}

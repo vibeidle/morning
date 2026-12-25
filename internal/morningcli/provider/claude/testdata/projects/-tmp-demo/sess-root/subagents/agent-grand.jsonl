@@ -1,0 +1,2 @@
+{"type":"user","uuid":"gu1","parentUuid":null,"sessionId":"sess-root","agentId":"grand-1","isSidechain":true,"timestamp":"2026-01-01T00:00:20Z","message":{"role":"user","content":"grandchild work"}}
+{"type":"assistant","uuid":"ga1","parentUuid":"gu1","sessionId":"sess-root","agentId":"grand-1","isSidechain":true,"timestamp":"2026-01-01T00:00:21Z","message":{"role":"assistant","content":[{"type":"text","text":"grand done"}],"stop_reason":"end_turn"}}

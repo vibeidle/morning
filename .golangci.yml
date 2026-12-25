@@ -1,0 +1,313 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - depguard
+    - forbidigo
+    - importas
+    - nolintlint
+  settings:
+    depguard:
+      rules:
+        workspace:
+          files: ['${base-path}/internal/morning/service/workspace/**.go', '${base-path}/internal/morning/db/workspace*.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/llm$
+              desc: &workspace Keep model policy outside the neutral workspace.
+            - pkg: github.com/vibeidle/morning/internal/llm/
+              desc: *workspace
+        morning-tool:
+          files: ['${base-path}/internal/morning/tool/**.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/morning/service$
+              desc: &morning-tool Keep tool adapters decoupled from concrete services. Inject narrow capabilities in internal/morning.
+            - pkg: github.com/vibeidle/morning/internal/morning/service/
+              desc: *morning-tool
+        desktop:
+          files: ['${base-path}/internal/desktop/**.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/morning/db$
+              desc: &desktop Desktop shell must talk to the application through its narrow client contract, not server db/service/http internals.
+            - pkg: github.com/vibeidle/morning/internal/morning/db/
+              desc: *desktop
+            - pkg: github.com/vibeidle/morning/internal/morning/service$
+              desc: *desktop
+            - pkg: github.com/vibeidle/morning/internal/morning/service/
+              desc: *desktop
+            - pkg: github.com/vibeidle/morning/internal/morning/http$
+              desc: *desktop
+            - pkg: github.com/vibeidle/morning/internal/morning/http/
+              desc: *desktop
+        non-desktop-mygo:
+          files: ['${base-path}/**.go', '!${base-path}/internal/desktop/**.go', '!$test']
+          deny:
+            - pkg: github.com/egoist/mygo$
+              desc: &mygo Keep native desktop runtime imports inside internal/desktop.
+            - pkg: github.com/egoist/mygo/
+              desc: *mygo
+        morningcli:
+          files: ['${base-path}/internal/morningcli/**.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/morning$
+              desc: &morningcli Keep morningcli decoupled from server and desktop packages.
+            - pkg: github.com/vibeidle/morning/internal/morning/
+              desc: *morningcli
+            - pkg: github.com/vibeidle/morning/internal/desktop$
+              desc: *morningcli
+            - pkg: github.com/vibeidle/morning/internal/desktop/
+              desc: *morningcli
+        workflow-isolation:
+          files: ['${base-path}/internal/workflow/**.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/script$
+              desc: &workflow-script Keep workflow and script engines mutually isolated. Compose them in internal/morning.
+            - pkg: github.com/vibeidle/morning/internal/script/
+              desc: *workflow-script
+        script-isolation:
+          files: ['${base-path}/internal/script/**.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/workflow$
+              desc: *workflow-script
+            - pkg: github.com/vibeidle/morning/internal/workflow/
+              desc: *workflow-script
+        public-libraries:
+          files: ['${base-path}/pkg/**.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal$
+              desc: &public Keep public libraries independent. Inject the application adapter in internal/morning.
+            - pkg: github.com/vibeidle/morning/internal/
+              desc: *public
+        base:
+          files: ['${base-path}/internal/base/**.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/agent$
+              desc: &base Move application policy to its upper module. Keep internal/base independent.
+            - pkg: github.com/vibeidle/morning/internal/agent/
+              desc: *base
+            - pkg: github.com/vibeidle/morning/internal/llm$
+              desc: *base
+            - pkg: github.com/vibeidle/morning/internal/llm/
+              desc: *base
+            - pkg: github.com/vibeidle/morning/internal/morning$
+              desc: *base
+            - pkg: github.com/vibeidle/morning/internal/morning/
+              desc: *base
+            - pkg: github.com/vibeidle/morning/internal/script$
+              desc: *base
+            - pkg: github.com/vibeidle/morning/internal/script/
+              desc: *base
+            - pkg: github.com/vibeidle/morning/internal/workflow$
+              desc: *base
+            - pkg: github.com/vibeidle/morning/internal/workflow/
+              desc: *base
+        execution:
+          files: ['${base-path}/internal/{agent,llm,script,workflow}/**.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/morning$
+              desc: &execution Inject a narrow capability from internal/morning assembly.
+            - pkg: github.com/vibeidle/morning/internal/morning/
+              desc: *execution
+        llm:
+          files: ['${base-path}/internal/llm/**.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/agent$
+              desc: &llm Keep provider calls in internal/llm. Compose the runner in the application.
+            - pkg: github.com/vibeidle/morning/internal/agent/
+              desc: *llm
+            - pkg: github.com/vibeidle/morning/internal/workflow$
+              desc: *llm
+            - pkg: github.com/vibeidle/morning/internal/workflow/
+              desc: *llm
+        agent-runner:
+          files: ['${base-path}/internal/agent/*.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/workflow$
+              desc: &runner Compose Agent and workflow in internal/morning.
+            - pkg: github.com/vibeidle/morning/internal/workflow/
+              desc: *runner
+        agent-tool:
+          files: ['${base-path}/internal/agent/tool/*.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/agent$
+              desc: Keep tool contracts in internal/agent/tool. Inject runner capabilities at assembly.
+        morning-model:
+          files: ['${base-path}/internal/morning/model/*.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/base/channelclient$
+              desc: &model Keep persistence values in morning/model. Convert wire or service types at their owner.
+            - pkg: github.com/vibeidle/morning/internal/morning$
+              desc: *model
+            - pkg: github.com/vibeidle/morning/internal/morning/conf$
+              desc: *model
+            - pkg: github.com/vibeidle/morning/internal/morning/db$
+              desc: *model
+            - pkg: github.com/vibeidle/morning/internal/morning/http$
+              desc: *model
+            - pkg: github.com/vibeidle/morning/internal/morning/service$
+              desc: *model
+            - pkg: github.com/vibeidle/morning/internal/morning/service/
+              desc: *model
+        morning-http:
+          files: ['${base-path}/internal/morning/http/*.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/morning$
+              desc: &http Use an HTTP-owned interface. Inject its implementation in internal/morning.
+            - pkg: github.com/vibeidle/morning/internal/morning/db$
+              desc: *http
+            - pkg: github.com/vibeidle/morning/internal/morning/service$
+              desc: *http
+            - pkg: github.com/vibeidle/morning/internal/morning/service/
+              desc: *http
+        server-channel:
+          files: ['${base-path}/internal/{base,morning}/**.go', '!${base-path}/internal/base/channelclient/*.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/pkg/channel$
+              desc: &channel Use base/channelclient for server wire values. Verify the SDK across HTTP.
+            - pkg: github.com/vibeidle/morning/pkg/channel/
+              desc: *channel
+        channelclient-sdk:
+          files: ['${base-path}/internal/base/channelclient/*.go', '!$test']
+          list-mode: lax
+          allow:
+            - github.com/vibeidle/morning/pkg/channel/model$
+          deny:
+            - pkg: github.com/vibeidle/morning/pkg/channel$
+              desc: &channelclient-sdk base/channelclient may import only pkg/channel/model wire DTOs, never SDK runtime, HTTP, or content packages.
+            - pkg: github.com/vibeidle/morning/pkg/channel/
+              desc: *channelclient-sdk
+        pkg-errors-stdlib:
+          files: ['${base-path}/pkg/errors/*.go', '!$test']
+          list-mode: strict
+          allow: [$gostd]
+        morning-db:
+          files: ['${base-path}/internal/morning/db/**.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/morning$
+              desc: &morning-db Keep database stores decoupled from root assembly, services, and HTTP layers.
+            - pkg: github.com/vibeidle/morning/internal/morning/service$
+              desc: *morning-db
+            - pkg: github.com/vibeidle/morning/internal/morning/service/
+              desc: *morning-db
+            - pkg: github.com/vibeidle/morning/internal/morning/http$
+              desc: *morning-db
+            - pkg: github.com/vibeidle/morning/internal/morning/http/
+              desc: *morning-db
+        morning-service:
+          files: ['${base-path}/internal/morning/service/**.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/morning/http$
+              desc: &morning-service Services must not import HTTP handlers or request/response DTOs.
+            - pkg: github.com/vibeidle/morning/internal/morning/http/
+              desc: *morning-service
+        base-event:
+          files: ['${base-path}/internal/base/event/**.go', '!$test']
+          list-mode: strict
+          allow:
+            - $gostd
+            - encoding/json/jsontext
+            - github.com/vibeidle/morning/internal/base/model$
+            - github.com/vibeidle/morning/pkg/errors$
+        cmd-morning:
+          files: ['${base-path}/cmd/morning/**.go', '!$test']
+          deny:
+            - pkg: github.com/vibeidle/morning/internal/morning/db$
+              desc: &cmd-morning Keep CLI entry points decoupled from server storage, services, and HTTP internals.
+            - pkg: github.com/vibeidle/morning/internal/morning/db/
+              desc: *cmd-morning
+            - pkg: github.com/vibeidle/morning/internal/morning/service$
+              desc: *cmd-morning
+            - pkg: github.com/vibeidle/morning/internal/morning/service/
+              desc: *cmd-morning
+            - pkg: github.com/vibeidle/morning/internal/morning/http$
+              desc: *cmd-morning
+            - pkg: github.com/vibeidle/morning/internal/morning/http/
+              desc: *cmd-morning
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^zerolog\.(Event|Logger)\.(Err|AnErr|Errs)$'
+          pkg: '^github\.com/rs/zerolog$'
+          msg: &safe-error Use xlog.WithError(event, err) from pkg/xlog to log the safe description.
+        - pattern: '^xlog\.Logger\.Err$'
+          pkg: '^github\.com/vibeidle/morning/pkg/xlog$'
+          msg: *safe-error
+        - pattern: '^os\.(Getenv|LookupEnv)$'
+          pkg: '^os$'
+          msg: Read environment variables at configuration or CLI entry points instead of calling os.Getenv/os.LookupEnv directly.
+        - pattern: '^json\.'
+          pkg: '^encoding/json$'
+          msg: Use encoding/json/v2 instead of legacy encoding/json v1.
+        - pattern: '^gin\.Context\.(ShouldBindJSON|BindJSON|MustBindWith)$'
+          pkg: '^github\.com/gin-gonic/gin$'
+          msg: Use readJSON or readJSONLimit in internal/morning/http/request.go instead of Gin JSON binding.
+        - pattern: '^os\.Exit$'
+          pkg: '^os$'
+          msg: Libraries must not call os.Exit; return an error to the entry point.
+        - pattern: '^os\.UserHomeDir$'
+          pkg: '^os$'
+          msg: Do not read real user HOME in tests; use t.TempDir() instead.
+        - pattern: '^os\.(Open|OpenFile|Create|ReadFile|WriteFile|Remove|RemoveAll|Mkdir|MkdirAll|Stat|Lstat|ReadDir)$'
+          pkg: '^os$'
+          msg: Workspace is virtual database storage; do not perform direct OS file I/O in internal/morning/service/workspace.
+    importas:
+      no-unaliased: true
+      alias:
+        - pkg: 'github\.com/vibeidle/morning/internal/morning/model'
+          alias: model
+        - pkg: 'github\.com/vibeidle/morning/internal/base/model'
+          alias: base
+        - pkg: 'github\.com/vibeidle/morning/pkg/errors'
+          alias: errors
+        - pkg: errors
+          alias: stderrors
+    nolintlint:
+      require-specific: true
+      require-explanation: true
+      allow-unused: false
+  exclusions:
+    generated: disable
+    rules:
+      - linters: [importas]
+        text: '^import "(github\.com/vibeidle/morning/(internal/morning/model|pkg/errors)|errors)" imported without alias '
+      - linters: [forbidigo]
+        text: '^use of `[A-Za-z0-9_]+\.(Number|DefaultOptionsV1|OmitEmptyWithLegacySemantics)` forbidden because "Use encoding/json/v2 instead of legacy encoding/json v1\."'
+      - linters: [forbidigo]
+        path: '_test\.go$'
+        text: 'Read environment variables at configuration or CLI entry points|Use encoding/json/v2 instead of legacy encoding/json v1'
+      - linters: [forbidigo]
+        path: '^(cmd/morning/console_windows\.go|pkg/confm/loader\.go|pkg/database/databasetest/databasetest\.go|pkg/channel/service\.go|internal/desktop/(desktop|process_locale_darwin)\.go|internal/morning/morning\.go|internal/morningcli/(config/config|cli/root|agentchannel/service|daemon/daemon|daemon/socket|provider/fs)\.go|internal/morningcli/integration/|internal/update/(update|release/main)\.go)'
+        text: 'Read environment variables at configuration or CLI entry points'
+      - linters: [forbidigo]
+        path: '^scripts/upgrade/(main|preflight|checks|flow|database)\.go$'
+        source: '^([^o]|o[^s]|os[^.]|os\.Getenv\((c|o\.cfg|a\.cfg)\.(PostgresEnv|RestoreEnv|AdminKeyEnv)\))*$'
+        text: 'Read environment variables at configuration or CLI entry points'
+      - linters: [forbidigo]
+        path: '^(pkg/confm/types\.go|internal/base/storage/storage\.go|internal/morning/http/storage\.go|internal/morning/service/storage/storage\.go|internal/morningcli/integration/testdata/installed-channel/main\.go|scripts/(test-runner|genmodels)/)'
+        text: 'Use encoding/json/v2 instead of legacy encoding/json v1'
+      - linters: [forbidigo]
+        path: '^(cmd/|scripts/|examples/community-channel/main\.go$|internal/update/release/main\.go$|internal/morningcli/integration/testdata/)'
+        text: 'Libraries must not call os\.Exit'
+      - linters: [forbidigo]
+        path: '_test\.go$'
+        text: 'Libraries must not call os\.Exit'
+      - linters: [forbidigo]
+        path-except: '_test\.go$'
+        text: 'Do not read real user HOME in tests'
+      - linters: [forbidigo]
+        path: '^internal/desktop/probe_home_test\.go$'
+        text: 'Do not read real user HOME in tests'
+      - linters: [forbidigo]
+        path-except: '^internal/morning/service/workspace/.*\.go$'
+        text: 'Workspace is virtual database storage'
+      - linters: [forbidigo]
+        path: '_test\.go$'
+        text: 'Workspace is virtual database storage'
+      - linters: [depguard]
+        path: '^cmd/morning/plugin(_dx)?\.go$'
+        text: "import 'github\\.com/vibeidle/morning/internal/morning/service/plugin' is not allowed from list 'cmd-morning'"
+
+issues:
+  max-same-issues: 0
+  max-issues-per-linter: 0
+  uniq-by-line: false

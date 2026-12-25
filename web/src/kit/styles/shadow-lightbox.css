@@ -1,0 +1,12 @@
+dialog, .st, .st img, .st video { max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); }
+dialog { box-sizing: border-box; margin: auto; padding: 0; border: 0; background: transparent; color: var(--_fg); overflow: visible; }
+dialog:modal, dialog::backdrop { overscroll-behavior: contain; }
+dialog::backdrop { background: var(--_sc); backdrop-filter: blur(2px); }
+.st { position: relative; display: flex; align-items: center; justify-content: center; }
+.st img, .st video { display: block; height: auto; border-radius: var(--_rk); box-shadow: var(--_sd); object-fit: contain; }
+.st video { background: #000; }
+.close-btn { position: fixed; top: 16px; right: 16px; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--_bd); border-radius: 999px; background: var(--_po); color: var(--_pf); box-shadow: var(--_sp); cursor: pointer; }
+.close-btn:hover { background: var(--_hv); }
+.close-btn:focus-visible, .rb:focus-visible { outline: 2px solid var(--_rg); outline-offset: 2px; }
+.eb { display: inline-flex; align-items: center; gap: 8px; padding: 12px 16px; border: 1px dashed var(--_bd); border-radius: var(--_rk); background: var(--_po); color: var(--_mf); font: inherit; font-size: 13px; box-shadow: var(--_sd); }
+.rb { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--_in); border-radius: var(--_rc); background: var(--_cd); color: var(--_pr); font: inherit; font-size: 12px; cursor: pointer; }

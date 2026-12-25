@@ -1,0 +1,406 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EvidencePeekProvider } from "@/components/evidence-peek";
+import { client } from "@/lib/api";
+import { workspaceLink, type WorkspaceNode } from "@/lib/workspace";
+import { RefsProvider, type WorkspaceRefs } from "@/lib/workspace-refs";
+import { chooseLocale } from "@/locales/locale-state";
+import { shellText as t } from "@/locales/workspace";
+import { DocumentEditor } from "./document";
+import { MarkdownEditor } from "./markdown-editor";
+
+vi.hoisted(() => {
+  window.scrollTo = (() => {}) as typeof window.scrollTo;
+  if (!Range.prototype.getClientRects) {
+    Range.prototype.getClientRects = (() => ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} })) as unknown as typeof Range.prototype.getClientRects;
+  }
+  if (!Range.prototype.getBoundingClientRect) {
+    Range.prototype.getBoundingClientRect = (() => ({ x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON: () => ({}) })) as unknown as typeof Range.prototype.getBoundingClientRect;
+  }
+  if (!document.elementsFromPoint) {
+    document.elementsFromPoint = () => [];
+  }
+  if (!HTMLElement.prototype.scrollIntoView) {
+    HTMLElement.prototype.scrollIntoView = () => {};
+  }
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as never;
+});
+
+const okJSON = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
+
+beforeEach(() => {
+  chooseLocale("en");
+});
+
+afterEach(() => {
+  cleanup();
+  chooseLocale("");
+  vi.restoreAllMocks();
+});
+
+describe("MarkdownEditor mention chips and link interaction", () => {
+  const groupURI = "morning://channels/ch_1/groups/grp_1";
+  const msgURI = "morning://channels/ch_1/sessions/grp_1/messages/m_12";
+  const refs: WorkspaceRefs = {
+    identities: {
+      [groupURI]: {
+        kind: "group",
+        name: "Product Room",
+        channelID: "ch_1",
+        channelName: "Discord",
+        sourceID: "grp_1",
+      },
+    },
+    sessions: {
+      "morning://channels/ch_1/sessions/grp_1": {
+        channelID: "ch_1",
+        sessionID: "grp_1",
+        name: "Product Room",
+        channelName: "Discord",
+      },
+    },
+    files: {
+      node_tbl1: { path: "/collections/Discord/Product Room/Topics", kind: "table" },
+    },
+  };
+
+  function mountEditor(markdown: string, onNavigate: (path: string) => void) {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={cache}>
+        <RefsProvider refs={refs}>
+          <EvidencePeekProvider>
+            <MarkdownEditor
+              value={markdown}
+              refs={refs}
+              onChange={() => {}}
+              onBlur={() => {}}
+              onSource={() => {}}
+              navigate={onNavigate}
+              resolveLink={(href) => workspaceLink(href)}
+            />
+          </EvidencePeekProvider>
+        </RefsProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("navigates on a single click for first-line chip, mid-doc chip, and opens EvidencePeek on single click for message chip", async () => {
+    const navigate = vi.fn();
+    vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+      if (path === "/api/v1/channels/{channelID}/sessions/{sessionID}/messages/{messageID}/context") {
+        const target = {
+          id: "m_12",
+          channelID: "ch_1",
+          sessionID: "grp_1",
+          senderName: "Alice",
+          content: "First-click EvidencePeek works",
+          time: "2026-12-08T10:00:00Z",
+          type: "text",
+          isSelf: false,
+        };
+        return okJSON({ target, items: [target] });
+      }
+      throw new Error(`Unexpected GET ${path}`);
+    });
+
+    const doc = [
+      `[Product Room](${groupURI})`,
+      "",
+      `See [Topics](morning://files/node_tbl1) and [Evidence](${msgURI}) for details.`,
+    ].join("\n");
+
+    mountEditor(doc, navigate);
+
+    const firstLineLink = await screen.findByRole("link", { name: "Product Room" });
+    const midDocLink = await screen.findByRole("link", { name: "Topics" });
+    const evidenceBtn = await screen.findByRole("button", { name: "Evidence" });
+
+    const firstDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+    firstLineLink.dispatchEvent(firstDown);
+    expect(firstDown.defaultPrevented).toBe(true);
+    fireEvent.click(firstLineLink);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenLastCalledWith(`/entities?uri=${encodeURIComponent(groupURI)}`);
+
+    const midDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+    midDocLink.dispatchEvent(midDown);
+    expect(midDown.defaultPrevented).toBe(true);
+    fireEvent.click(midDocLink);
+    expect(navigate).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveBeenLastCalledWith("/workspace?nodeID=node_tbl1");
+
+    const msgDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+    evidenceBtn.dispatchEvent(msgDown);
+    expect(msgDown.defaultPrevented).toBe(true);
+    fireEvent.click(evidenceBtn);
+    expect(await screen.findByText("First-click EvidencePeek works")).toBeTruthy();
+  });
+
+  it("keeps chip rendered when focused cursor is adjacent (open interval) and requires Cmd/Ctrl+Click on exposed native internal links", async () => {
+    const navigate = vi.fn();
+    const doc = `[Product Room](${groupURI}) trailing text`;
+    const { container } = mountEditor(doc, navigate);
+
+    await screen.findByRole("link", { name: "Product Room" });
+    const pm = container.querySelector(".ProseMirror") as HTMLElement;
+    expect(pm).not.toBeNull();
+
+    fireEvent.focus(pm);
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: "Product Room" })).toBeTruthy();
+    });
+
+    const rawAnchor = pm.querySelector("a[data-document-link]") as HTMLAnchorElement;
+    expect(rawAnchor).not.toBeNull();
+    fireEvent.click(rawAnchor, { button: 0 });
+    expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(rawAnchor, { button: 0, metaKey: true });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith(`/entities?uri=${encodeURIComponent(groupURI)}`);
+  });
+});
+
+function selectElementText(element: Node) {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  fireEvent(document, new Event("selectionchange"));
+}
+
+function placeCaretAtEnd(element: Node) {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  range.collapse(false);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  fireEvent(document, new Event("selectionchange"));
+}
+
+describe("MarkdownEditor formatting shortcuts, link popover, and document Cmd+F find", () => {
+  it("supports inline shortcuts (Cmd+B/I/E, Cmd+Shift+X), macOS Digit code headings (Cmd+Opt+1/2/3/0), lists (Cmd+Shift+7/8/9), quote (Cmd+Shift+B), Tab indent, and Cmd+K link popover", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const latestMarkdown = { value: "Hello world" };
+    const { container } = render(
+      <QueryClientProvider client={cache}>
+        <RefsProvider refs={{}}>
+          <EvidencePeekProvider>
+            <MarkdownEditor
+              value="Hello world"
+              onChange={(next) => { latestMarkdown.value = next; }}
+              onBlur={() => {}}
+              onSource={() => {}}
+              navigate={() => {}}
+              resolveLink={(href) => workspaceLink(href)}
+            />
+          </EvidencePeekProvider>
+        </RefsProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(container.querySelector(".ProseMirror p")?.textContent).toBe("Hello world"));
+    const pm = container.querySelector(".ProseMirror") as HTMLElement;
+    const paragraph = pm.querySelector("p")!;
+    pm.focus();
+    selectElementText(paragraph.firstChild!);
+
+    fireEvent.keyDown(pm, { key: "e", code: "KeyE", metaKey: true });
+    await waitFor(() => expect(pm.querySelector("code")?.textContent).toBe("Hello world"));
+
+    fireEvent.keyDown(pm, { key: "e", code: "KeyE", metaKey: true });
+    await waitFor(() => expect(pm.querySelector("code")).toBeNull());
+
+    selectElementText(pm.querySelector("p")!.firstChild!);
+    fireEvent.keyDown(pm, { key: "X", code: "KeyX", metaKey: true, shiftKey: true });
+    await waitFor(() => expect(pm.querySelector("del, s")?.textContent).toBe("Hello world"));
+    fireEvent.keyDown(pm, { key: "X", code: "KeyX", metaKey: true, shiftKey: true });
+    await waitFor(() => expect(pm.querySelector("del, s")).toBeNull());
+
+    selectElementText(pm.querySelector("p")!.firstChild!);
+    fireEvent.keyDown(pm, { key: "k", code: "KeyK", metaKey: true });
+    const linkDialog = await screen.findByRole("dialog", { name: t("DocLinkURL") });
+    const urlInput = within(linkDialog).getByRole<HTMLInputElement>("textbox", { name: t("DocLinkURL") });
+    expect(document.activeElement).toBe(urlInput);
+    fireEvent.change(urlInput, { target: { value: "https://example.com" } });
+    fireEvent.keyDown(urlInput, { key: "Enter" });
+    await waitFor(() => expect(pm.querySelector('a[href="https://example.com"]')?.textContent).toBe("Hello world"));
+
+    fireEvent.keyDown(pm, { key: "k", code: "KeyK", metaKey: true });
+    const reopenDialog = await screen.findByRole("dialog", { name: t("DocLinkURL") });
+    const reopenInput = within(reopenDialog).getByRole<HTMLInputElement>("textbox", { name: t("DocLinkURL") });
+    expect(reopenInput.value).toBe("https://example.com");
+    fireEvent.keyDown(reopenInput, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: t("DocLinkURL") })).toBeNull());
+
+    placeCaretAtEnd(pm.querySelector("p")!);
+    fireEvent.keyDown(pm, { key: "¡", code: "Digit1", metaKey: true, altKey: true });
+    await waitFor(() => expect(pm.querySelector("h1")?.textContent).toBe("Hello world"));
+
+    fireEvent.keyDown(pm, { key: "™", code: "Digit2", metaKey: true, altKey: true });
+    await waitFor(() => expect(pm.querySelector("h2")?.textContent).toBe("Hello world"));
+
+    fireEvent.keyDown(pm, { key: "£", code: "Digit3", metaKey: true, altKey: true });
+    await waitFor(() => expect(pm.querySelector("h3")?.textContent).toBe("Hello world"));
+
+    fireEvent.keyDown(pm, { key: "º", code: "Digit0", metaKey: true, altKey: true });
+    await waitFor(() => expect(pm.querySelector("h3")).toBeNull());
+    expect(pm.querySelector("p")?.textContent).toBe("Hello world");
+
+    fireEvent.keyDown(pm, { key: "&", code: "Digit7", metaKey: true, shiftKey: true });
+    await waitFor(() => expect(pm.querySelector("ol li")?.textContent).toContain("Hello world"));
+
+    fireEvent.keyDown(pm, { key: "*", code: "Digit8", metaKey: true, shiftKey: true });
+    await waitFor(() => expect(pm.querySelector("ul li")?.textContent).toContain("Hello world"));
+    expect(pm.querySelector("ol")).toBeNull();
+
+    fireEvent.keyDown(pm, { key: "(", code: "Digit9", metaKey: true, shiftKey: true });
+    await waitFor(() => expect(pm.querySelector('ul li input[type="checkbox"]')).not.toBeNull());
+
+    fireEvent.keyDown(pm, { key: "(", code: "Digit9", metaKey: true, shiftKey: true });
+    await waitFor(() => expect(pm.querySelector("ul")).toBeNull());
+
+    fireEvent.keyDown(pm, { key: "B", code: "KeyB", metaKey: true, shiftKey: true });
+    await waitFor(() => expect(pm.querySelector("blockquote")?.textContent).toContain("Hello world"));
+    fireEvent.keyDown(pm, { key: "B", code: "KeyB", metaKey: true, shiftKey: true });
+    await waitFor(() => expect(pm.querySelector("blockquote")).toBeNull());
+    cache.clear();
+  });
+
+  it("indents and outdents list items on Tab / Shift+Tab without leaving the editor", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={cache}>
+        <RefsProvider refs={{}}>
+          <EvidencePeekProvider>
+            <MarkdownEditor
+              value={"- First item\n- Second item"}
+              onChange={() => {}}
+              onBlur={() => {}}
+              onSource={() => {}}
+              navigate={() => {}}
+              resolveLink={(href) => workspaceLink(href)}
+            />
+          </EvidencePeekProvider>
+        </RefsProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(container.querySelectorAll(".ProseMirror li")).toHaveLength(2));
+    const pm = container.querySelector(".ProseMirror") as HTMLElement;
+    const secondItem = pm.querySelectorAll("li")[1].querySelector("p")!;
+    pm.focus();
+    placeCaretAtEnd(secondItem);
+
+    const tabEvent = new KeyboardEvent("keydown", { key: "Tab", code: "Tab", bubbles: true, cancelable: true });
+    pm.dispatchEvent(tabEvent);
+    expect(tabEvent.defaultPrevented).toBe(true);
+    await waitFor(() => expect(pm.querySelectorAll("ul ul li")).toHaveLength(1));
+
+    const shiftTabEvent = new KeyboardEvent("keydown", { key: "Tab", code: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+    pm.dispatchEvent(shiftTabEvent);
+    expect(shiftTabEvent.defaultPrevented).toBe(true);
+    await waitFor(() => expect(pm.querySelectorAll("ul ul li")).toHaveLength(0));
+    cache.clear();
+  });
+
+  it("opens document find bar on Cmd+F, highlights and cycles matches on Enter / Shift+Enter, and clears highlights on Escape", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const node: WorkspaceNode = {
+      id: "doc_1",
+      path: "/Notes/Roadmap.md",
+      kind: "document",
+      etag: "e1",
+      content: "Alpha launch plan\n\nSecond alpha milestone\n\nFinal ALPHA review",
+    };
+
+    const { container } = render(
+      <QueryClientProvider client={cache}>
+        <EvidencePeekProvider>
+          <DocumentEditor
+            initial={node}
+            navigate={() => {}}
+            renderHeader={() => <div data-testid="doc-header" />}
+          />
+        </EvidencePeekProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(container.querySelector(".ProseMirror")?.textContent).toContain("Alpha launch plan"));
+    expect(container.querySelector("[data-document-find-bar]")).toBeNull();
+
+    fireEvent.keyDown(window, { key: "f", code: "KeyF", metaKey: true });
+    const findInput = await screen.findByRole<HTMLInputElement>("textbox", { name: t("DocFindPlaceholder") });
+    expect(document.activeElement).toBe(findInput);
+
+    fireEvent.change(findInput, { target: { value: "alpha" } });
+    await waitFor(() => expect(screen.getByTestId("doc-find-count").textContent).toBe("1 / 3"));
+    expect(container.querySelectorAll('[data-doc-find-match="true"]')).toHaveLength(3);
+    expect(container.querySelector('[data-doc-find-active="true"]')?.textContent).toBe("Alpha");
+
+    fireEvent.keyDown(findInput, { key: "Enter" });
+    await waitFor(() => expect(screen.getByTestId("doc-find-count").textContent).toBe("2 / 3"));
+    expect(container.querySelector('[data-doc-find-active="true"]')?.textContent).toBe("alpha");
+
+    fireEvent.keyDown(findInput, { key: "Enter", shiftKey: true });
+    await waitFor(() => expect(screen.getByTestId("doc-find-count").textContent).toBe("1 / 3"));
+
+    fireEvent.keyDown(findInput, { key: "Enter", shiftKey: true });
+    await waitFor(() => expect(screen.getByTestId("doc-find-count").textContent).toBe("3 / 3"));
+    expect(container.querySelector('[data-doc-find-active="true"]')?.textContent).toBe("ALPHA");
+
+    fireEvent.change(findInput, { target: { value: "nonexistent" } });
+    await waitFor(() => expect(screen.getByTestId("doc-find-count").textContent).toBe("0 / 0"));
+    expect(container.querySelectorAll('[data-doc-find-match="true"]')).toHaveLength(0);
+
+    fireEvent.keyDown(findInput, { key: "Escape" });
+    await waitFor(() => expect(container.querySelector("[data-document-find-bar]")).toBeNull());
+    expect(container.querySelectorAll('[data-doc-find-match="true"]')).toHaveLength(0);
+    cache.clear();
+  });
+
+  it("closes the Cmd+K link popover when syncVersion refreshes the document so links are never applied to shifted text", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const renderEditor = (value: string, syncVersion: number) => (
+      <QueryClientProvider client={cache}>
+        <RefsProvider refs={{}}>
+          <EvidencePeekProvider>
+            <MarkdownEditor
+              value={value}
+              syncVersion={syncVersion}
+              onChange={() => {}}
+              onBlur={() => {}}
+              onSource={() => {}}
+              navigate={() => {}}
+              resolveLink={(href) => workspaceLink(href)}
+            />
+          </EvidencePeekProvider>
+        </RefsProvider>
+      </QueryClientProvider>
+    );
+
+    const { container, rerender } = render(renderEditor("Hello world", 0));
+    await waitFor(() => expect(container.querySelector(".ProseMirror p")?.textContent).toBe("Hello world"));
+    const pm = container.querySelector(".ProseMirror") as HTMLElement;
+    pm.focus();
+    selectElementText(pm.querySelector("p")!.firstChild!);
+
+    fireEvent.keyDown(pm, { key: "k", code: "KeyK", metaKey: true });
+    await screen.findByRole("dialog", { name: t("DocLinkURL") });
+
+    rerender(renderEditor("Intro paragraph ahead\n\nHello world", 1));
+    await waitFor(() => expect(pm.textContent).toContain("Intro paragraph ahead"));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: t("DocLinkURL") })).toBeNull());
+    expect(pm.querySelector("a")).toBeNull();
+    cache.clear();
+  });
+});

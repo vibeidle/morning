@@ -1,0 +1,182 @@
+package analyze
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	base "github.com/vibeidle/morning/internal/base/model"
+	"github.com/vibeidle/morning/internal/base/uri"
+	"github.com/vibeidle/morning/internal/morning/model"
+	morningtool "github.com/vibeidle/morning/internal/morning/tool"
+	execution "github.com/vibeidle/morning/internal/workflow/model"
+	"github.com/vibeidle/morning/pkg/database/sqltype"
+	"github.com/vibeidle/morning/pkg/errors"
+)
+
+// SummarizeInput aliases model.AnalyzeSummarizeInput for package callers.
+type SummarizeInput = model.AnalyzeSummarizeInput
+
+// Summarize admits a one-off background Run using the agent executor and the built-in analyze-summary Skill.
+// Callers supply the legal OriginKind (model.RunOriginAPI for HTTP, chatOrigin for Chat) and OneOff stays nil
+// so Chat-originated Runs automatically create chat_run_deliveries and wake Chat upon completion.
+func (s *Service) Summarize(ctx context.Context, subject string, origin model.RunOrigin, in SummarizeInput) (execution.Run, error) {
+	if s.channels == nil || s.admissions == nil {
+		return execution.Run{}, errors.ErrUnavailable.New("Analyze summarize service is unavailable")
+	}
+	if subject == "" {
+		return execution.Run{}, errors.ErrUnauthenticated
+	}
+	if err := in.ChannelID.Validate(); err != nil {
+		return execution.Run{}, err
+	}
+	if !base.ValidKey(in.SessionID) {
+		return execution.Run{}, errors.ErrInvalidArgument.New("sessionID is required")
+	}
+	if origin.Kind == "" || origin.Kind == "manual" {
+		return execution.Run{}, errors.ErrInvalidArgument.New("OriginKind must be api or chat")
+	}
+	if origin.Subject == "" {
+		origin.Subject = subject
+	}
+
+	endTime := time.Now()
+	if strings.TrimSpace(in.End) != "" {
+		parsed, err := parseISOTime(in.End, true)
+		if err != nil {
+			return execution.Run{}, errors.ErrInvalidArgument.Wrap(err, "Invalid end time")
+		}
+		endTime = parsed
+	}
+	startTime := endTime.AddDate(0, 0, -7)
+	if strings.TrimSpace(in.Start) != "" {
+		parsed, err := parseISOTime(in.Start, false)
+		if err != nil {
+			return execution.Run{}, errors.ErrInvalidArgument.Wrap(err, "Invalid start time")
+		}
+		startTime = parsed
+	}
+	if endTime.Before(startTime) {
+		return execution.Run{}, errors.ErrInvalidArgument.New("end must not precede start")
+	}
+
+	ch, err := s.channels.GetChannel(ctx, string(in.ChannelID))
+	if err != nil {
+		return execution.Run{}, err
+	}
+	channelName := cmp.Or(strings.TrimSpace(ch.Alias), strings.TrimSpace(ch.Name), strings.TrimSpace(ch.DisplayName), ch.AccountID, string(ch.ID))
+
+	sessionName := in.SessionID
+	entityURI := ""
+	if sess, sErr := s.channels.GetSession(ctx, in.ChannelID, in.SessionID); sErr == nil {
+		if name := strings.TrimSpace(sess.Name); name != "" {
+			sessionName = name
+		}
+		switch {
+		case sess.GroupID != "":
+			entityURI = uri.FormatIdentityURI(string(ch.ID), model.IdentityKindGroup, sess.GroupID)
+		case sess.ContactID != "":
+			entityURI = uri.FormatIdentityURI(string(ch.ID), model.IdentityKindContact, sess.ContactID)
+		}
+	}
+	if entityURI == "" {
+		if gl, ok := s.channels.(GroupLookup); ok {
+			if grp, gErr := gl.GetGroup(ctx, string(ch.ID), in.SessionID, false); gErr == nil {
+				entityURI = uri.FormatIdentityURI(string(ch.ID), model.IdentityKindGroup, grp.ID)
+				if sessionName == in.SessionID && strings.TrimSpace(grp.Name) != "" {
+					sessionName = strings.TrimSpace(grp.Name)
+				}
+			}
+		}
+	}
+	if entityURI == "" {
+		if cl, ok := s.channels.(ContactLookup); ok {
+			if ct, cErr := cl.GetContact(ctx, string(ch.ID), in.SessionID, false); cErr == nil {
+				entityURI = uri.FormatIdentityURI(string(ch.ID), model.IdentityKindContact, ct.ID)
+				if sessionName == in.SessionID {
+					if name := cmp.Or(strings.TrimSpace(ct.Remark), strings.TrimSpace(ct.DisplayName), strings.TrimSpace(ct.Name)); name != "" {
+						sessionName = name
+					}
+				}
+			}
+		}
+	}
+
+	permissionMode := morningtool.PermissionModeFrom(ctx)
+	if permissionMode != "" {
+		normalized, normErr := model.NormalizeChatPermissionMode(permissionMode)
+		if normErr != nil {
+			return execution.Run{}, normErr
+		}
+		permissionMode = normalized
+	}
+	prompt := buildSummarizePrompt(ch.ID, channelName, in.SessionID, sessionName, entityURI, startTime, endTime, strings.TrimSpace(in.Focus))
+	runID := base.NewRunID()
+	cfg := model.RunConfig{
+		Name:           fmt.Sprintf("Analyze Summary · %s", sessionName),
+		Subject:        subject,
+		Origin:         origin,
+		RunKind:        model.RunKindAnalysis,
+		PermissionMode: permissionMode,
+		Action: &model.AutomationAction{
+			Kind:      "agent",
+			Prompt:    "/" + string(SkillAnalyzeSummaryID) + "\n\n" + prompt,
+			Model:     strings.TrimSpace(in.Model),
+			Reasoning: "medium",
+			MaxSteps:  32,
+		},
+		Sessions:    []model.SessionRef{{ChannelID: in.ChannelID, SessionID: in.SessionID}},
+		MaxSteps:    32,
+		MaxParallel: 8,
+		EndAt:       endTime.UTC(),
+	}
+	rawCfg, err := sqltype.EncodeJSON(cfg)
+	if err != nil {
+		return execution.Run{}, err
+	}
+	row, err := s.admissions.AdmitOneOff(ctx, model.RunAssignment{
+		ID:         runID,
+		Lane:       string(runID),
+		Subject:    subject,
+		OriginKind: origin.Kind,
+		Config:     rawCfg,
+	}, nil)
+	if err != nil {
+		return execution.Run{}, err
+	}
+	return row.Run(), nil
+}
+
+func buildSummarizePrompt(channelID base.ChannelID, channelName, sessionID, sessionName, entityURI string, start, end time.Time, focus string) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Run a one-off analysis summary for the following session:\n")
+	fmt.Fprintf(&sb, "- Channel: %s (channelID: %s)\n", channelName, channelID)
+	fmt.Fprintf(&sb, "- Session: %s (sessionID: %s)\n", sessionName, sessionID)
+	if entityURI != "" {
+		fmt.Fprintf(&sb, "- Canonical Entity URI: %s\n", entityURI)
+	}
+	fmt.Fprintf(&sb, "- Target time window: %s to %s (local: %s to %s)\n",
+		start.UTC().Format(time.RFC3339),
+		end.UTC().Format(time.RFC3339),
+		start.Local().Format("2006-01-02 15:04"),
+		end.Local().Format("2006-01-02 15:04"),
+	)
+	fmt.Fprintf(&sb, "- Default Library directory (if no ANALYZE document exists yet): /collections/%s/%s\n", sanitizePathSegment(channelName), sanitizePathSegment(sessionName))
+	if focus != "" {
+		fmt.Fprintf(&sb, "- Extra focus: %s\n", focus)
+	}
+	sb.WriteString("\nFollow the analyze-summary Skill methodology directly via `call` using the tool signatures documented in the Skill (skip exploratory `search` calls): sample messages first to fit the conversation, choose the right grain and deterministic `set` placeholders, design localized domain tables, run `analyze.map` with direct table writes (retrying small `failedChunks` gaps), read full table data, write a deep Markdown report under `{dir}/reports/`, and record the run in the ledger table after `committed: true`.")
+	return sb.String()
+}
+
+func sanitizePathSegment(s string) string {
+	clean := strings.TrimSpace(s)
+	clean = strings.ReplaceAll(clean, "/", "_")
+	clean = strings.ReplaceAll(clean, "\\", "_")
+	if clean == "" {
+		return "unknown"
+	}
+	return clean
+}

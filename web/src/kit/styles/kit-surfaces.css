@@ -1,0 +1,11 @@
+  /* Selectors wrap class/attribute matching in :where(...); pseudo-elements (::before, ::backdrop, ::placeholder) sit outside :where(...) per CSS Selectors Level 4, yielding minimum legal specificity (0,0,1) inside @layer morning-kit. */
+  /* Shared semantic surfaces & borders (ordered before component specializations and states) */
+  :where(.mk-card, .mk-btn, .mk-kbd) { background: var(--morning-card, light-dark(#fff, #202024)); }
+  :where(.mk-strip, .mk-badge, .mk-badge[data-tone="neutral"], .mk-callout, .mk-callout[data-tone="neutral"], .mk-table th, .mk-skeleton, .mk-code, .mk-tabs [role="tablist"], .mk-switch[role="switch"], .mk-switch[role="switch"][aria-checked="false"]) { background: var(--morning-muted, light-dark(#f1f1f4, #27272b)); }
+  :where(.mk-dialog, .mk-menu[popover]) { background: var(--morning-popover, light-dark(#fff, #242428)); color: var(--morning-popover-foreground, light-dark(#1c1c21, #ededf1)); border: 1px solid var(--morning-border, light-dark(#e5e5ea, #2e2e34)); }
+  :where(.mk-card, .mk-callout, .mk-callout[data-tone="neutral"], .mk-kbd) { border: 1px solid var(--morning-border, light-dark(#e5e5ea, #2e2e34)); }
+  :where(.mk-strip, .mk-tabs [role="tablist"]) { border: 1px solid var(--morning-border-subtle, light-dark(#ededf1, #26262b)); }
+  :where(.mk-kv dt, .mk-badge, .mk-badge[data-tone="neutral"], .mk-table th, .mk-empty, .mk-kbd, .mk-tabs [role="tab"]) { color: var(--morning-muted-foreground, light-dark(#63636b, #9c9ca6)); }
+  :where(.mk-btn, .mk-input, .mk-select, .mk-textarea, .mk-switch[role="switch"]) { border: 1px solid var(--morning-input, light-dark(#d8d8de, #3a3a40)); }
+  :where(.mk-btn, .mk-input, .mk-select, .mk-textarea) { border-radius: var(--morning-radius-control, 6px); color: var(--morning-foreground, light-dark(#1c1c21, #ededf1)); font: inherit; font-size: 13px; }
+  :where(.mk-code, .mk-kbd) { font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; border-radius: 4px; }

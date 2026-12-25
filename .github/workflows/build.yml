@@ -1,0 +1,96 @@
+# Verify Go build/vet/lint, OpenAPI output consistency, and Web generated types/build in a clean checkout
+# after a push to main. Do not run Go tests, frontend unit tests, or browser E2E tests.
+name: build
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Keep only the latest run for each ref; a new push cancels the previous run.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Backend: tracked dist placeholders let Go build without Web output, so neither job blocks the other.
+  go:
+    name: go
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/nativecheck/go.sum
+
+      - name: Build
+        run: go build ./...
+
+      - name: Cross-build Windows (amd64)
+        run: GOOS=windows GOARCH=amd64 go build ./...
+
+      - name: vet
+        run: go vet ./...
+
+      - name: Cross-vet Windows (amd64)
+        run: GOOS=windows GOARCH=amd64 go vet ./...
+
+      - name: Check Go package boundaries, error logging and native ownership
+        env:
+          LINT_VERSION: 2.15.0
+        run: |
+          archive="golangci-lint-$LINT_VERSION-linux-amd64"
+          curl -fsSL "https://github.com/golangci/golangci-lint/releases/download/v$LINT_VERSION/$archive.tar.gz" -o "$RUNNER_TEMP/$archive.tar.gz"
+          echo "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea  $RUNNER_TEMP/$archive.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP" "$archive/golangci-lint"
+          PATH="$RUNNER_TEMP/$archive:$PATH" bash scripts/check.sh --go-lint
+
+      - name: Check static contracts (OpenAPI, Channel, Scalar, release policy)
+        run: go run ./scripts/test-runner contracts
+
+      - name: Check generated OpenAPI output
+        run: bash scripts/swagger-gen.sh --check
+
+  # Frontend: install locked dependencies, check generated types against source, and build (including tsc).
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.22.0"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+
+      - name: Check generated types
+        working-directory: web
+        run: npm run api:check
+
+      - name: Lint Web and built-in plugin sources
+        working-directory: web
+        run: npm run lint
+
+      - name: Build
+        working-directory: web
+        run: npm run build

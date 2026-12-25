@@ -1,0 +1,9 @@
+@(?:accept|authorizationurl|basepath|bearerformat|contact\.(?:name|url|email))
+@(?:deprecated(?:router)?|description(?:\.markdown)?|discriminator|externaldocs\.(?:description|url))
+@(?:failure|header|host(?:state)?|id|in|license(?:\.(?:name|url))?|name|param|produce)
+@(?:query\.collection\.format|response|router|schemes|scope\.\S+|security)
+@securitydefinitions(?:\.(?:apikey|basic|bearerauth|oauth2\.(?:accesscode|application|implicit|password)))?
+@servers\.(?:description|url|variables\.(?:default|description(?:\.markdown)?|enum))
+@(?:state|success|summary|tag\.(?:name|description(?:\.markdown)?|docs\.(?:description|url))|tags)
+@(?:termsofservice|title|tokenurl|version|x-[\w-]+)
+SPDX-License-Identifier:

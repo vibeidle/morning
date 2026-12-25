@@ -1,0 +1,550 @@
+[
+  {
+    "name": "unnamed sticker uses the default label",
+    "type": "sticker",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e00800000000000k",
+        "type": "sticker",
+        "name": "",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "![Sticker](media://file_0000000000e00800000000000k)"
+  },
+  {
+    "name": "video item without a URL is cover only",
+    "type": "video",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "",
+        "type": "video",
+        "name": "",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "[Video|cover only]"
+  },
+  {
+    "name": "text with a quoted message",
+    "type": "text",
+    "sourceContent": "回复一下",
+    "payload": {
+      "quote": {
+        "messageID": "m_101",
+        "senderID": "bob",
+        "senderName": "Bob",
+        "time": "2026-09-24T19:35:00+08:00",
+        "type": "text",
+        "content": "123"
+      }
+    },
+    "content": "> [Quote|Bob 2026-09-24T19:35:00+08:00]\n> 123\n\n回复一下"
+  },
+  {
+    "name": "quote with name only",
+    "type": "text",
+    "sourceContent": "Reply",
+    "payload": {
+      "quote": {
+        "senderName": "Bob",
+        "type": "text",
+        "content": "123"
+      }
+    },
+    "content": "> [Quote|Bob]\n> 123\n\nReply"
+  },
+  {
+    "name": "quote with time only",
+    "type": "text",
+    "sourceContent": "Reply",
+    "payload": {
+      "quote": {
+        "time": "2026-10-08T08:25:44Z",
+        "type": "text",
+        "content": "123"
+      }
+    },
+    "content": "> [Quote|2026-10-08T08:25:44Z]\n> 123\n\nReply"
+  },
+  {
+    "name": "quote with sender ID only",
+    "type": "text",
+    "sourceContent": "Reply",
+    "payload": {
+      "quote": {
+        "senderID": "contact_bob",
+        "type": "text",
+        "content": "123"
+      }
+    },
+    "content": "> [Quote|Quote]\n> 123\n\nReply"
+  },
+  {
+    "name": "quote with sender ID and time",
+    "type": "text",
+    "sourceContent": "Reply",
+    "payload": {
+      "quote": {
+        "senderID": "contact_bob",
+        "time": "2026-10-08T08:25:44Z",
+        "type": "text",
+        "content": "123"
+      }
+    },
+    "content": "> [Quote|2026-10-08T08:25:44Z]\n> 123\n\nReply"
+  },
+  {
+    "name": "quote without attribution",
+    "type": "text",
+    "sourceContent": "Reply",
+    "payload": {
+      "quote": {
+        "type": "text",
+        "content": "123"
+      }
+    },
+    "content": "> [Quote|Quote]\n> 123\n\nReply"
+  },
+  {
+    "name": "quote with empty content",
+    "type": "text",
+    "sourceContent": "Reply",
+    "payload": {
+      "quote": {
+        "senderName": "Bob",
+        "type": "voice"
+      }
+    },
+    "content": "> [Quote|Bob]\n> [Voice]\n\nReply"
+  },
+  {
+    "name": "quote with escaped name",
+    "type": "text",
+    "sourceContent": "Reply",
+    "payload": {
+      "quote": {
+        "senderName": "Bob [Support] \\\r\nDesk",
+        "type": "voice"
+      }
+    },
+    "content": "> [Quote|Bob \\[Support\\] \\\\ Desk]\n> [Voice]\n\nReply"
+  },
+  {
+    "name": "image quote with a text reply",
+    "type": "text",
+    "sourceContent": "这么便宜",
+    "payload": {
+      "quote": {
+        "senderName": "lx",
+        "time": "2026-10-08T08:25:44Z",
+        "type": "image",
+        "content": "![Image](media://file_0000000000e008000000000003)"
+      }
+    },
+    "content": "> [Quote|lx 2026-10-08T08:25:44Z]\n> ![Image](media://file_0000000000e008000000000003)\n\n这么便宜"
+  },
+  {
+    "name": "image quote with an image reply",
+    "type": "image",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e008000000000003",
+        "type": "image",
+        "name": "quoted",
+        "mimeType": "",
+        "size": 0
+      },
+      {
+        "url": "media://file_0000000000e008000000000004",
+        "type": "image",
+        "name": "reply",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "payload": {
+      "quote": {
+        "senderName": "Bob",
+        "type": "image",
+        "content": "![Image](media://file_0000000000e008000000000003)"
+      }
+    },
+    "content": "> [Quote|Bob]\n> ![Image](media://file_0000000000e008000000000003)\n\n![quoted](media://file_0000000000e008000000000003)\n![reply](media://file_0000000000e008000000000004)"
+  },
+  {
+    "name": "inline video with a file ID",
+    "type": "video",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e008000000000004",
+        "type": "video",
+        "name": "",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "![Video](media://file_0000000000e008000000000004)"
+  },
+  {
+    "name": "inline voice with a file ID",
+    "type": "voice",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e008000000000004",
+        "type": "voice",
+        "name": "",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "![Voice](media://file_0000000000e008000000000004)"
+  },
+  {
+    "name": "inline sticker with a file ID",
+    "type": "sticker",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e008000000000004",
+        "type": "sticker",
+        "name": "",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "![Sticker](media://file_0000000000e008000000000004)"
+  },
+  {
+    "name": "quote with name and time but no content",
+    "type": "text",
+    "sourceContent": "Reply",
+    "payload": {
+      "quote": {
+        "senderName": "Bob",
+        "time": "2026-10-08T08:25:44Z",
+        "type": "voice"
+      }
+    },
+    "content": "> [Quote|Bob 2026-10-08T08:25:44Z]\n> [Voice]\n\nReply"
+  },
+  {
+    "name": "mixed inline media with file IDs",
+    "type": "mixed",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e008000000000004",
+        "type": "video",
+        "name": "",
+        "mimeType": "",
+        "size": 0
+      },
+      {
+        "url": "media://file_0000000000e008000000000009",
+        "type": "voice",
+        "name": "",
+        "mimeType": "",
+        "size": 0
+      },
+      {
+        "url": "media://file_0000000000e008000000000010",
+        "type": "sticker",
+        "name": "",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "![Video](media://file_0000000000e008000000000004)\n![Voice](media://file_0000000000e008000000000009)\n![Sticker](media://file_0000000000e008000000000010)"
+  },
+  {
+    "name": "quote before a source status block",
+    "type": "text",
+    "sourceContent": "> [Ticket|Support]\n> [Pending]\n\nReply",
+    "payload": {
+      "quote": {
+        "senderName": "Bob",
+        "type": "voice"
+      }
+    },
+    "content": "> [Quote|Bob]\n> [Voice]\n\n> [Ticket|Support]\n> [Pending]\n\nReply"
+  },
+  {
+    "name": "image replying to a quote puts the quote first",
+    "type": "image",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e00800000000000a",
+        "type": "image",
+        "name": "photo.jpg",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "payload": {
+      "quote": {
+        "senderName": "lx",
+        "type": "image",
+        "content": "![Image](media://file_0000000000e008000000000009)"
+      }
+    },
+    "content": "> [Quote|lx]\n> ![Image](media://file_0000000000e008000000000009)\n\n![photo.jpg](media://file_0000000000e00800000000000a)"
+  },
+  {
+    "name": "a reply with no body keeps only the quote",
+    "type": "text",
+    "sourceContent": "",
+    "payload": {
+      "quote": {
+        "senderName": "Bob",
+        "type": "voice"
+      }
+    },
+    "content": "> [Quote|Bob]\n> [Voice]"
+  },
+  {
+    "name": "image without a caption",
+    "type": "image",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e00800000000000a",
+        "type": "image",
+        "name": "photo.jpg",
+        "mimeType": "image/jpeg",
+        "size": 92559,
+        "width": 800,
+        "height": 600
+      }
+    ],
+    "content": "![photo.jpg](media://file_0000000000e00800000000000a)"
+  },
+  {
+    "name": "image reference repeated in content is not duplicated",
+    "type": "image",
+    "sourceContent": "![Image](media://file_0000000000e00800000000000a)",
+    "media": [
+      {
+        "url": "media://file_0000000000e00800000000000a",
+        "type": "image",
+        "name": "photo.jpg",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "![photo.jpg](media://file_0000000000e00800000000000a)"
+  },
+  {
+    "name": "video carries its duration",
+    "type": "video",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e00800000000000n",
+        "type": "video",
+        "name": "clip.mp4",
+        "mimeType": "",
+        "size": 0,
+        "width": 1920,
+        "height": 1080,
+        "durationMs": 90000
+      }
+    ],
+    "content": "![Video 1:30](media://file_0000000000e00800000000000n)"
+  },
+  {
+    "name": "video with only a poster says so",
+    "type": "video",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e00800000000000g",
+        "type": "image",
+        "name": "poster.jpg",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "![poster.jpg](media://file_0000000000e00800000000000g)"
+  },
+  {
+    "name": "voice carries its duration and transcript",
+    "type": "voice",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e00800000000000m",
+        "type": "voice",
+        "name": "",
+        "mimeType": "audio/wav",
+        "size": 0,
+        "durationMs": 3200
+      }
+    ],
+    "payload": {
+      "transcript": "测试测试。"
+    },
+    "content": "![Voice 0:03](media://file_0000000000e00800000000000m)\nTranscript: 测试测试。"
+  },
+  {
+    "name": "file shows its size",
+    "type": "file",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e008000000000003",
+        "type": "file",
+        "name": "报告.pdf",
+        "mimeType": "",
+        "size": 204800
+      }
+    ],
+    "content": "[File|报告.pdf 200.0 KB](media://file_0000000000e008000000000003)"
+  },
+  {
+    "name": "unreadable file keeps its name",
+    "type": "file",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "",
+        "type": "file",
+        "name": "报告.pdf",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "[File|报告.pdf unavailable]"
+  },
+  {
+    "name": "sticker without bytes falls back to its label",
+    "type": "sticker",
+    "sourceContent": "[Sticker]",
+    "content": "[Sticker]"
+  },
+  {
+    "name": "sticker given as a third-party URL keeps the caption",
+    "type": "sticker",
+    "sourceContent": "![Sticker](https://cdn.example.com/s.gif)",
+    "content": "![Sticker](https://cdn.example.com/s.gif)"
+  },
+  {
+    "name": "a multiline caption holding its own reference is kept",
+    "type": "image",
+    "sourceContent": "今天的天气\n![另一张](media://file_0000000000e008000000000008)",
+    "media": [
+      {
+        "url": "media://file_0000000000e008000000000007",
+        "type": "image",
+        "name": "photo.jpg",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "![photo.jpg](media://file_0000000000e008000000000007)\n今天的天气\n![另一张](media://file_0000000000e008000000000008)"
+  },
+  {
+    "name": "image caption is kept beside the media reference",
+    "type": "image",
+    "sourceContent": "今天的天气",
+    "media": [
+      {
+        "url": "media://file_0000000000e008000000000007",
+        "type": "image",
+        "name": "photo.jpg",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "![photo.jpg](media://file_0000000000e008000000000007)\n今天的天气"
+  },
+  {
+    "name": "media type without attachments keeps the source reference",
+    "type": "file",
+    "sourceContent": "[File|接口文档.md](media://file_0000000000e00800000000000e)",
+    "content": "[File|接口文档.md](media://file_0000000000e00800000000000e)"
+  },
+  {
+    "name": "voice keeps the source transcript when no structured field is given",
+    "type": "voice",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e00800000000000f",
+        "type": "voice",
+        "name": "a.wav",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "![Voice](media://file_0000000000e00800000000000f)"
+  },
+  {
+    "name": "a bracket in a file name does not close the link",
+    "type": "file",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e008000000000003",
+        "type": "file",
+        "name": "report]final.pdf",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "[File|report\\]final.pdf](media://file_0000000000e008000000000003)"
+  },
+  {
+    "name": "local target and label are escaped",
+    "type": "image",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "/tmp/a (1).jpg",
+        "type": "image",
+        "name": "a [1]",
+        "mimeType": "",
+        "size": 0
+      }
+    ],
+    "content": "![a \\[1\\]](/tmp/a%20%281%29.jpg)"
+  },
+  {
+    "name": "inline media and attachments are distinguished",
+    "type": "mixed",
+    "sourceContent": "",
+    "media": [
+      {
+        "url": "media://file_0000000000e008000000000005",
+        "type": "image",
+        "name": "照片.jpg",
+        "mimeType": "",
+        "size": 0
+      },
+      {
+        "url": "media://file_0000000000e00800000000000m",
+        "type": "video",
+        "name": "片段.mp4",
+        "mimeType": "",
+        "size": 0,
+        "durationMs": 90000
+      },
+      {
+        "url": "media://file_0000000000e008000000000003",
+        "type": "file",
+        "name": "报告.pdf",
+        "mimeType": "",
+        "size": 204800
+      }
+    ],
+    "content": "![照片.jpg](media://file_0000000000e008000000000005)\n![Video 1:30](media://file_0000000000e00800000000000m)\n[File|报告.pdf 200.0 KB](media://file_0000000000e008000000000003)"
+  }
+]

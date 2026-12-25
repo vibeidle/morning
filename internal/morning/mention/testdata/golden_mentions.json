@@ -1,0 +1,89 @@
+{
+  "promptMentions": [
+    {
+      "name": "encoded slash and group and balanced parens",
+      "text": "Ask @[Alice](morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/org%2Falice) and @[Core Group](morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/groups/room%40group) plus @[VIP](morning://channels/ch_01m9zgczmqf75apqwh36xajm6c/contacts/u(vip)).",
+      "expected": [
+        {
+          "label": "Alice",
+          "kind": "contact",
+          "channelID": "ch_01m9zfp3kkfyx9x9944cwwdmwp",
+          "sourceID": "org/alice",
+          "targetURI": "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/org%2Falice"
+        },
+        {
+          "label": "Core Group",
+          "kind": "group",
+          "channelID": "ch_01m9zfp3kkfyx9x9944cwwdmwp",
+          "sourceID": "room@group",
+          "targetURI": "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/groups/room%40group"
+        },
+        {
+          "label": "VIP",
+          "kind": "contact",
+          "channelID": "ch_01m9zgczmqf75apqwh36xajm6c",
+          "sourceID": "u(vip)",
+          "targetURI": "morning://channels/ch_01m9zgczmqf75apqwh36xajm6c/contacts/u%28vip%29"
+        }
+      ]
+    },
+    {
+      "name": "nested opener recovery",
+      "text": "Broken @[outer @[Alice](morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/alice) end",
+      "expected": [
+        {
+          "label": "Alice",
+          "kind": "contact",
+          "channelID": "ch_01m9zfp3kkfyx9x9944cwwdmwp",
+          "sourceID": "alice",
+          "targetURI": "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/alice"
+        }
+      ]
+    },
+    {
+      "name": "invalid URIs and broken syntax ignored",
+      "text": "@[Query](morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/u1?x=1) @[Unknown](morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/unknown/u1) @[Space](morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/u 1) @[Break\nLine](morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/u1)",
+      "expected": []
+    }
+  ],
+  "extractTargets": [
+    {
+      "name": "message URI normalized to session URI and deduplicated",
+      "text": "See @[Chat](morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/sessions/dm%2Fsess-1), @[Msg](morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/sessions/dm%2Fsess-1/messages/m%2F99), bare morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/sessions/dm%2Fsess-1/messages/m%2F99, and duplicate @[Alice](morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/org%2Falice).",
+      "expected": [
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/sessions/dm%2Fsess-1",
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/org%2Falice"
+      ]
+    },
+    {
+      "name": "titled markdown links preserve trailing dot while bare text strips punctuation",
+      "text": "Titled [Acme](morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/plain. \"Title\"), angle [Beta](<morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/dot2.> 'Single'), paren [Gamma](morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/dot3. (Paren)), and bare morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/bare.",
+      "expected": [
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/plain.",
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/dot2.",
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/dot3.",
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/bare"
+      ]
+    },
+    {
+      "name": "reference link definition on own line preserves trailing dot",
+      "text": "[r1]: morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/refdot. \"Title\"\n[r2]: <morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/refangle.> 'Angle'\nSee morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/bare.",
+      "expected": [
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/refdot.",
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/refangle.",
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/bare"
+      ]
+    },
+    {
+      "name": "multiline, blockquote, list reference definitions and autolink preserve trailing dot",
+      "text": "[Acme][r1] [Beta][r2] [Gamma][r3]\n\n[r1]:\n  morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/newline. \"Title\"\n\n> [r2]: morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/quoted. \"Title\"\n\n- [r3]: morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/listed. \"Title\"\n\nAuto <morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/auto.> and bare morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/bare.",
+      "expected": [
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/newline.",
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/quoted.",
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/listed.",
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/auto.",
+        "morning://channels/ch_01m9zfp3kkfyx9x9944cwwdmwp/contacts/bare"
+      ]
+    }
+  ]
+}

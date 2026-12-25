@@ -1,0 +1,501 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { ChevronDown, ChevronUp, Code, Download, Info, Search, X } from "lucide-react";
+import { useEvidencePeek } from "@/components/evidence-peek";
+import type { PageHeader } from "@/components/layout/page";
+import Markdown, { evidenceMessageURI, resolveDocumentLink } from "@/components/markdown";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/form";
+import { client, unwrap, errorMessage } from "@/lib/api";
+import {
+  binding,
+  basename,
+  readNode,
+  readOnly,
+  libraryName,
+  type WorkspaceNode,
+  type Receipt,
+} from "@/lib/workspace";
+import { shellText as t } from "@/locales/workspace";
+import { useWorkspaceWrite, WriteView } from "./write";
+import { markdownRoundTrips } from "@/lib/markdown-roundtrip";
+
+const MarkdownEditor = lazy(() => import("./markdown-editor").then((module) => ({ default: module.MarkdownEditor })));
+const writeConflict = (code?: string) => code === "etag_conflict" || code === "key_conflict";
+
+function downloadMarkdown(path: string, text: string) {
+  const anchor = document.createElement("a");
+  const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+  anchor.href = url;
+  anchor.download = basename(path);
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+export type DocumentLeave = {
+  dirty: boolean;
+  canSave: boolean;
+  automatic: boolean;
+  failed: boolean;
+  canDiscard: boolean;
+  save: (done: (ok: boolean) => void) => void;
+  discard?: () => void;
+};
+
+export function DocumentEditor({
+  initial,
+  loadedNodes = [],
+  creating = false,
+  unavailable = false,
+  read,
+  navigate,
+  onCreated,
+  leave, renderHeader,
+}: {
+  initial: WorkspaceNode;
+  loadedNodes?: WorkspaceNode[];
+  creating?: boolean;
+  unavailable?: boolean;
+  read?: { completed: number; started: () => number };
+  navigate: (path: string) => void;
+  onCreated?: (nodeID: string) => void;
+  leave?: RefObject<DocumentLeave | undefined>;
+  renderHeader: (props: Pick<ComponentProps<typeof PageHeader>, "status" | "more">) => ReactNode;
+}) {
+  const evidencePeek = useEvidencePeek();
+  const handleNavigate = (path: string) => {
+    const messageURI = evidenceMessageURI(path);
+    if (messageURI && evidencePeek.available) {
+      evidencePeek.openEvidence(messageURI);
+      return;
+    }
+    navigate(path);
+  };
+  const headerRegion = useRef<HTMLDivElement>(null);
+  const [node, setNode] = useState(initial),
+    [text, setText] = useState(initial.content ?? ""),
+    [saved, setSaved] = useState(initial.content ?? "");
+  const [isNew, setNew] = useState(creating);
+  const [pageInfoOpen, setPageInfoOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findActiveIndex, setFindActiveIndex] = useState(0);
+  const [findScrollTrigger, setFindScrollTrigger] = useState(0);
+  const [editorFindCount, setEditorFindCount] = useState(0);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const editorFocusRef = useRef<(() => void) | null>(null);
+  const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const [error, setError] = useState("");
+  const [sourceMode, setSourceMode] = useState(creating);
+  const [guarded, setGuarded] = useState(() => !markdownRoundTrips(initial.content ?? ""));
+  const [resolving, setResolving] = useState(false);
+  const [editorVersion, setEditorVersion] = useState(0);
+  const [editorSync, setEditorSync] = useState(0);
+  const uploadPendingRef = useRef(false);
+  const incoming = read?.completed ?? initial;
+  const [snapshot, setSnapshot] = useState(incoming);
+  const editedThroughRead = useRef(-1);
+  const draftRevision = useRef(0);
+  const locked = readOnly(node.path ?? "");
+  const available = useRef(!unavailable);
+  available.current = !unavailable;
+  const sent = useRef("");
+  const leaving = useRef<((ok: boolean) => void) | undefined>(undefined);
+  const discarded = useRef(false);
+  const pendingCreated = useRef(creating);
+  const acceptedETag = useRef(node.etag);
+  const write = useWorkspaceWrite(receipt => {
+    const done = leaving.current;
+    leaving.current = undefined;
+    if (receipt?.status === "committed") {
+      const item = receipt.items?.[0];
+      const submitted = sent.current;
+      acceptedETag.current = item?.etag;
+      setSaved(submitted);
+      setNew(false);
+      setNode((previous) => ({
+        ...previous,
+        id: item?.nodeID ?? previous.id,
+        etag: item?.etag ?? previous.etag,
+      }));
+      if (text === submitted && leave?.current) leave.current.dirty = false;
+      done?.(text === submitted);
+      if (done && text === submitted) return;
+      if (
+        pendingCreated.current &&
+        text === submitted &&
+        item?.nodeID &&
+        onCreated
+      ) {
+        pendingCreated.current = false;
+        onCreated(item.nodeID);
+        return;
+      }
+      void readNode({ nodeID: item?.nodeID ?? node.id })
+        .then((current) => {
+          if (
+            current.etag === acceptedETag.current &&
+            current.etag === item?.etag
+          ) {
+            setNode(current);
+            setSaved(current.content ?? "");
+            setText((value) =>
+              value === submitted ? (current.content ?? "") : value,
+            );
+          }
+        })
+        .catch((e) => setError(errorMessage(e)));
+    } else {
+      done?.(false);
+    }
+  });
+  const { phase, problem, receipt } = write.state;
+  const hasConflict = writeConflict(problem?.code) || writeConflict(receipt?.error?.code) || !!receipt?.items?.some(item => writeConflict(item.error?.code));
+  const failed = phase === "unknown" || (phase === "settled" && receipt?.status !== "committed");
+  const dirty = !locked && (isNew || text !== saved || phase === "unknown");
+  if (snapshot !== incoming) {
+    setSnapshot(incoming);
+    if (initial.id && initial.id === node.id) {
+      const settled = write.state.phase === "idle" || write.state.phase === "settled";
+      if (text === saved && !isNew && settled && (!read || read.completed > editedThroughRead.current)) {
+        setNode(initial);
+        const current = initial.content ?? "";
+        if (current !== saved) {
+          setSaved(current);
+          setText(current);
+          setGuarded(!markdownRoundTrips(current));
+          if (uploadPendingRef.current) setEditorSync(version => version + 1);
+          else setEditorVersion(version => version + 1);
+        }
+      } else if (initial.path !== node.path)
+        setNode({ ...node, path: initial.path });
+    }
+  }
+  const save = (overwrite?: WorkspaceNode, keepalive = false) => {
+    if (unavailable || !dirty || write.blocked || (!overwrite && hasConflict)) return;
+    const target = overwrite ?? node;
+    void write.begin((requestID) => {
+      sent.current = text;
+      const body = {
+        requestID,
+        content: text,
+        ...(isNew && !overwrite
+          ? { path: node.path!, ifNoneMatch: "*" }
+          : { ref: binding(target), ifMatch: target.etag! }),
+      };
+      return () =>
+        unwrap<Receipt>(client.PUT("/api/v1/workspace/files", keepalive ? { body, keepalive } : { body }));
+    }, () => available.current);
+  };
+  useEffect(() => {
+    if (!leave) return;
+    leave.current = {
+      dirty,
+      failed,
+      canDiscard: !isNew && failed,
+      automatic: !isNew && !failed && !unavailable && (phase === "sending" || !write.blocked),
+      canSave: !unavailable && !write.blocked && !hasConflict && dirty,
+      save: (done) => {
+        if (phase === "unknown" || unavailable || hasConflict) { done(false); return; }
+        leaving.current = done;
+        if (phase !== "sending") save();
+      },
+      discard: () => {
+        discarded.current = true;
+      },
+    };
+    return () => {
+      leave.current = undefined;
+    };
+  });
+  useEffect(() => {
+    if (phase !== "unknown" || isNew) return;
+    leaving.current?.(false);
+    leaving.current = undefined;
+  }, [phase, isNew]);
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    if (!dirty || (isNew && text === saved) || unavailable || failed || write.blocked) return;
+    const timer = window.setTimeout(() => saveRef.current(), 800);
+    return () => window.clearTimeout(timer);
+  }, [text, saved, isNew, dirty, unavailable, failed, write.blocked]);
+  useEffect(() => {
+    const onDocumentKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (event.isComposing || event.altKey || event.shiftKey) return;
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod) return;
+      if (event.target instanceof Element && event.target.closest("[role='grid'], [data-table-grid], [data-table-beside], [data-record-mode], [data-record-page-designer]")) return;
+      const key = event.key.toLowerCase();
+      if (key === "s" || event.code === "KeyS") {
+        event.preventDefault();
+        saveRef.current();
+        return;
+      }
+      if (!unavailable && !pageInfoOpen && (key === "f" || event.code === "KeyF")) {
+        const inFind = findInputRef.current !== null && event.target === findInputRef.current;
+        if (!inFind && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+        event.preventDefault();
+        setFindOpen(true);
+        if (findInputRef.current) {
+          findInputRef.current.focus();
+          findInputRef.current.select();
+        }
+      }
+    };
+    window.addEventListener("keydown", onDocumentKey);
+    return () => window.removeEventListener("keydown", onDocumentKey);
+  }, [pageInfoOpen, unavailable]);
+  useEffect(() => {
+    if (findOpen) {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    }
+  }, [findOpen]);
+  useEffect(() => {
+    if (failed || unavailable) return;
+    const flush = () => { if (!discarded.current) saveRef.current(undefined, true); };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, [failed, unavailable]);
+  const resolveConflict = async (overwrite: boolean) => {
+    // eslint-disable-next-line morning/no-native-dialogs -- tracked legacy native dialog
+    if (resolving || (!overwrite && !window.confirm(t("LoseChangesConfirm")))) return;
+    const confirmedRevision = draftRevision.current;
+    setResolving(true);
+    try {
+      const current = await readNode(
+        node.id ? { nodeID: node.id } : { path: node.path },
+      );
+      if (!overwrite && draftRevision.current !== confirmedRevision) return;
+      setError("");
+      setNode(current);
+      if (overwrite) saveRef.current(current);
+      else {
+        write.dismiss();
+        setText(current.content ?? "");
+        setSaved(current.content ?? "");
+        setNew(false);
+        setGuarded(!markdownRoundTrips(current.content ?? ""));
+        setEditorVersion(version => version + 1);
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setResolving(false);
+    }
+  };
+  const source = sourceMode || guarded;
+  const sourceFindMatches = useMemo(() => {
+    const trimmed = findQuery.trim().toLowerCase();
+    if (!findOpen || !trimmed || (!source && !locked)) return [] as Array<{ start: number; end: number }>;
+    const lower = text.toLowerCase();
+    const out: Array<{ start: number; end: number }> = [];
+    let cursor = 0;
+    while (cursor <= lower.length - trimmed.length) {
+      const idx = lower.indexOf(trimmed, cursor);
+      if (idx < 0) break;
+      out.push({ start: idx, end: idx + trimmed.length });
+      cursor = idx + Math.max(1, trimmed.length);
+    }
+    return out;
+  }, [findOpen, findQuery, locked, source, text]);
+  const findMatchCount = !source && !locked ? editorFindCount : sourceFindMatches.length;
+  const safeFindIndex = findMatchCount > 0 ? ((findActiveIndex % findMatchCount) + findMatchCount) % findMatchCount : -1;
+  const stepFindMatch = (delta: 1 | -1) => {
+    if (findMatchCount === 0) return;
+    const nextIndex = ((safeFindIndex + delta) % findMatchCount + findMatchCount) % findMatchCount;
+    setFindActiveIndex(nextIndex);
+    setFindScrollTrigger(count => count + 1);
+    if (source && !locked) {
+      const match = sourceFindMatches[nextIndex];
+      const textarea = sourceTextareaRef.current;
+      if (match && textarea) {
+        textarea.setSelectionRange(match.start, match.end);
+      }
+    }
+  };
+  const closeFindBar = () => {
+    setFindOpen(false);
+    setFindQuery("");
+    setFindActiveIndex(0);
+    if (!source && !locked) editorFocusRef.current?.();
+    else sourceTextareaRef.current?.focus();
+  };
+  const switchMode = () => {
+    if (!source) setSourceMode(true);
+    else {
+      setGuarded(!markdownRoundTrips(text));
+      setSourceMode(false);
+    }
+  };
+  const retry = async () => {
+    if (phase !== "unknown") { save(); return; }
+    if (!write.replayable()) await write.check();
+    if (write.replayable()) await write.resend();
+  };
+  const status = <span aria-live="polite" className="text-sm text-faint">
+    {locked ? t("ReadOnly") : failed && !hasConflict ? <Button variant="ghost" size="sm" onClick={() => void retry()}>{t("NotSavedRetry")}</Button>
+      : failed ? t("Failed") : phase === "sending" || phase === "checking" || text !== saved ? t("Sending") : isNew ? t("Unsaved") : t("Saved")}
+  </span>;
+  const header = renderHeader({ status: unavailable ? undefined : status, more: unavailable ? [] : [...(!locked ? [{
+    icon: Code, label: t(source ? "VisualEditor" : "ViewMarkdownSource"), onClick: switchMode,
+  }] : []), ...(node.path ? [{ icon: Download, label: t("DownloadMarkdown"), onClick: () => downloadMarkdown(node.path!, text) }] : []), {
+    icon: Info, label: t("PageInfo"), onClick: () => setPageInfoOpen(true),
+  }] });
+  if (unavailable) return <>{header}{write.blocked && <WriteView write={write} />}</>;
+  const links = (node.links ?? []).map((link, index) => {
+    let targetID: string | undefined;
+    if (link.reference) {
+      try {
+        const url = new URL(link.reference);
+        if (url.protocol === "morning:" && ["files", "tables"].includes(url.hostname)) targetID = decodeURIComponent(url.pathname.split("/")[1] ?? "");
+      } catch {}
+    }
+    const loaded = loadedNodes.find(candidate => candidate.id === targetID || (!!link.path && candidate.path === link.path));
+    return { key: `${link.input}-${index}`, title: loaded ? libraryName(loaded) : targetID || link.input };
+  });
+  const change = (value: string) => {
+    discarded.current = false;
+    draftRevision.current++;
+    if (read) editedThroughRead.current = read.started();
+    setText(value);
+  };
+  return (
+    <><div ref={headerRegion} className="contents">{header}</div><section className="relative mx-auto w-[calc(100%-2rem)] max-w-(--doc-width) space-y-6 pb-40 pt-8 docked:w-[calc(100%-96px)]">
+      {findOpen && (
+        <div className="pointer-events-none sticky top-3 z-30 -mb-6 flex justify-end">
+          <div
+            data-document-find-bar=""
+            className="pointer-events-auto flex h-9 items-center gap-1 rounded-card border border-border-subtle bg-popover px-2 shadow-popover"
+          >
+            <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            <input
+              ref={findInputRef}
+              type="text"
+              aria-label={t("DocFindPlaceholder")}
+              placeholder={t("DocFindPlaceholder")}
+              value={findQuery}
+              onChange={event => {
+                setFindQuery(event.target.value);
+                setFindActiveIndex(0);
+                setFindScrollTrigger(count => count + 1);
+              }}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  closeFindBar();
+                } else if (event.key === "Enter") {
+                  event.preventDefault();
+                  stepFindMatch(event.shiftKey ? -1 : 1);
+                }
+              }}
+              className="h-full w-44 min-w-0 bg-transparent px-1 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+            />
+            <span
+              data-testid="doc-find-count"
+              className="shrink-0 px-1 text-[11px] tabular-nums text-muted-foreground"
+            >
+              {findQuery.trim()
+                ? (findMatchCount > 0 ? `${safeFindIndex + 1} / ${findMatchCount}` : "0 / 0")
+                : "0 / 0"}
+            </span>
+            <button
+              type="button"
+              aria-label={t("PreviousMatch")}
+              title={t("PreviousMatch")}
+              disabled={findMatchCount === 0}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => stepFindMatch(-1)}
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-control text-muted-foreground hover:bg-hover hover:text-foreground disabled:opacity-35"
+            >
+              <ChevronUp className="size-3.5" aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-label={t("NextMatch")}
+              title={t("NextMatch")}
+              disabled={findMatchCount === 0}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => stepFindMatch(1)}
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-control text-muted-foreground hover:bg-hover hover:text-foreground disabled:opacity-35"
+            >
+              <ChevronDown className="size-3.5" aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-label={t("DocFindClose")}
+              title={t("DocFindClose")}
+              onMouseDown={event => event.preventDefault()}
+              onClick={closeFindBar}
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-control text-muted-foreground hover:bg-hover hover:text-foreground"
+            >
+              <X className="size-3.5" aria-hidden />
+            </button>
+          </div>
+        </div>
+      )}
+      {guarded && <p role="status" className="rounded-card border bg-muted p-3 text-sm">{t("RoundTripNotice")}</p>}
+      {hasConflict && (
+        <div role="alert" className="space-y-2 rounded-card border bg-warning-soft p-3">
+          <p>{t("DocumentConflict")}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={resolving} onClick={() => void resolveConflict(false)}>{t("LoadLatest")}</Button>
+            <Button variant="outline" disabled={resolving} onClick={() => void resolveConflict(true)}>{t("OverwriteMine")}</Button>
+          </div>
+        </div>
+      )}
+      {!source && !locked ? (
+        <Suspense fallback={<p>{t("LoadingEditor")}</p>}>
+          <MarkdownEditor
+            key={editorVersion}
+            value={text}
+            syncVersion={editorSync}
+            headerRegion={headerRegion}
+            refs={node.refs}
+            workspaceLinks={node.links}
+            onChange={change}
+            onPendingUploads={pending => { uploadPendingRef.current = pending; }}
+            onBlur={() => { if (!failed) save(); }}
+            onSource={unsafe => {
+              if (unsafe) setGuarded(true); else setSourceMode(true);
+            }}
+            navigate={handleNavigate}
+            resolveLink={href => resolveDocumentLink(href, node.links)}
+            findQuery={findOpen ? findQuery : ""}
+            findActiveIndex={safeFindIndex >= 0 ? safeFindIndex : 0}
+            findScrollTrigger={findScrollTrigger}
+            onFindMatchesChange={setEditorFindCount}
+            editorFocusRef={editorFocusRef}
+          />
+        </Suspense>
+      ) : !locked ? (
+        <Textarea
+          ref={sourceTextareaRef}
+          aria-label={t("Document")}
+          value={text}
+          onChange={e => change(e.target.value)}
+          onBlur={() => { if (!failed) save(); }}
+          rows={14}
+          className="font-mono"
+        />
+      ) : (
+        <Markdown text={text} variant="document" workspaceLinks={node.links} refs={node.refs} resolveWorkspacePaths onNavigate={navigate} />
+      )}
+      {error && <p role="alert">{error}</p>}
+      {phase === "unknown" && <WriteView write={write} />}
+    </section><Dialog open={pageInfoOpen} onOpenChange={setPageInfoOpen}>
+      <DialogContent closeLabel={t("Close")} className="max-w-lg">
+        <DialogHeader title={t("PageInfo")} />
+        <dl className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+          <dt className="text-muted-foreground">{t("PageID")}</dt><dd className="break-all font-mono">{node.id || "—"}</dd>
+          <dt className="text-muted-foreground">{t("PagePath")}</dt><dd className="break-all">{node.path || "—"}</dd>
+          <dt className="text-muted-foreground">{t("PageETag")}</dt><dd className="break-all font-mono">{node.etag || "—"}</dd>
+          <dt className="text-muted-foreground">{t("PageLinks")}</dt><dd>{links.length ? <ul className="grid gap-1">{links.map(link => <li key={link.key} className="break-all">{link.title}</li>)}</ul> : "0"}</dd>
+        </dl>
+      </DialogContent>
+    </Dialog></>
+  );
+}
