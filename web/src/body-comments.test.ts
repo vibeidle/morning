@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 
 vi.setConfig({ testTimeout: 30_000 });
 
-const lint = new ESLint({ cwd: fileURLToPath(new URL("../..", import.meta.url)) });
+const lint = new ESLint({ cwd: fileURLToPath(new URL("../..", import.meta.url)), overrideConfigFile: "web/eslint.config.cjs" });
 const fix = "Remove the body comment. Express the behavior in code or a test, or document the contract on its owning declaration.";
 
 it.each([

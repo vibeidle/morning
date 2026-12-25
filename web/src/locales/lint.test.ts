@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 
 vi.setConfig({ testTimeout: 30_000 });
 
-const lint = new ESLint({ cwd: fileURLToPath(new URL("../../../", import.meta.url)) });
+const lint = new ESLint({ cwd: fileURLToPath(new URL("../../../", import.meta.url)), overrideConfigFile: "web/eslint.config.cjs" });
 it.each([
   ["module-copy", "web/src/components/layout/app-layout.tsx", `import { pt } from "@/locales/plugins";
 export const links = [{ to: "/plugins", label: pt("Title") }];`, [[2, /keep a key.*translate at render/i]], `

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.setConfig({ testTimeout: 30_000 });
 
-const eslint = new ESLint({ cwd: fileURLToPath(new URL("../..", import.meta.url)) });
+const eslint = new ESLint({ cwd: fileURLToPath(new URL("../..", import.meta.url)), overrideConfigFile: "web/eslint.config.cjs" });
 
 async function lintRule(source: string, filePath: string, ruleId: string) {
   const [result] = await eslint.lintText(source, { filePath });

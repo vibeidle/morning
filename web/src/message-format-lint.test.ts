@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 
 vi.setConfig({ testTimeout: 30_000 });
 
-const eslint = new ESLint({ cwd: fileURLToPath(new URL("../..", import.meta.url)) });
+const eslint = new ESLint({ cwd: fileURLToPath(new URL("../..", import.meta.url)), overrideConfigFile: "web/eslint.config.cjs" });
 const ruleId = "morning/no-string-placeholder-replacement";
 
 async function lint(source: string, filePath = "web/src/locales/locale-state.ts") {
