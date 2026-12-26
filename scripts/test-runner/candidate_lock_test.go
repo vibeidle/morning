@@ -8,9 +8,27 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
@@ -245,5 +263,200 @@ esac
 	}
 	if _, err := os.Stat(staticSentinel); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("static ran before PG DSN mismatch precheck failed")
+	}
+}
+
+func TestPrHoldsGlobalLockAgainstCandidate(t *testing.T) {
+	t.Parallel()
+
+	repoRoot, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	wtA := filepath.Join(work, "wt-a")
+	wtB := filepath.Join(work, "wt-b")
+	fakeBin := filepath.Join(work, "bin")
+	stateDir := filepath.Join(work, "state")
+	tmpDir := filepath.Join(work, "tmp")
+	for _, dir := range []string{filepath.Join(wtA, "scripts"), fakeBin, stateDir, tmpDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, name := range []string{"test.sh", "candidate-lock.sh"} {
+		data, err := os.ReadFile(filepath.Join(repoRoot, "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wtA, "scripts", name), data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkStub := `#!/usr/bin/env bash
+set -eu
+if [ -n "${STATIC_ENTERED_FILE:-}" ]; then
+  : > "$STATIC_ENTERED_FILE"
+fi
+if [ -n "${STATIC_RELEASE_FILE:-}" ]; then
+  while [ ! -e "$STATIC_RELEASE_FILE" ]; do
+    sleep 0.05
+  done
+fi
+`
+	if err := os.WriteFile(filepath.Join(wtA, "scripts", "check.sh"), []byte(checkStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, stub := range []string{"web-e2e.sh", "shell-checks.sh"} {
+		if err := os.WriteFile(filepath.Join(wtA, "scripts", stub), []byte("#!/usr/bin/env bash\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fakeGo := `#!/usr/bin/env bash
+set -eu
+case "${1:-}" in
+  build) cp "$0" "$3" ;;
+  plan|integration|test) exit 0 ;;
+  skips)
+    printf 'fail: 0\nover-budget total: 0\n'
+    ;;
+  *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(fakeGo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	runGit(t, wtA, "init", "-q")
+	runGit(t, wtA, "add", "scripts")
+	runGit(t, wtA, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "fixture")
+	runGit(t, wtA, "worktree", "add", "-q", "-b", "wt-b", wtB)
+
+	baseEnv := append(os.Environ(), "PATH="+fakeBin+":"+os.Getenv("PATH"), "TMPDIR="+tmpDir)
+	startTestSh := func(dir string, extraEnv []string, args ...string) (*lockedBuffer, <-chan struct{}, func() error) {
+		cmd := exec.CommandContext(t.Context(), "bash", append([]string{"scripts/test.sh"}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = append(append([]string(nil), baseEnv...), extraEnv...)
+		out := &lockedBuffer{}
+		cmd.Stdout = out
+		cmd.Stderr = out
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start test.sh %v: %v", args, err)
+		}
+		done := make(chan struct{})
+		var waitErr error
+		go func() {
+			waitErr = cmd.Wait()
+			close(done)
+		}()
+		return out, done, func() error {
+			<-done
+			return waitErr
+		}
+	}
+
+	prEntered := filepath.Join(stateDir, "pr-static-entered")
+	prRelease := filepath.Join(stateDir, "pr-static-release")
+	candEntered := filepath.Join(stateDir, "candidate-static-entered")
+
+	prOut, prDone, prWait := startTestSh(wtA, []string{
+		"STATIC_ENTERED_FILE=" + prEntered,
+		"STATIC_RELEASE_FILE=" + prRelease,
+	}, "pr", "HEAD")
+	t.Cleanup(func() {
+		_ = os.WriteFile(prRelease, []byte("release\n"), 0o644)
+		<-prDone
+	})
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(prEntered); err == nil {
+			break
+		}
+		select {
+		case <-prDone:
+			t.Fatalf("pr exited before entering static: err=%v\n%s", prWait(), prOut.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for pr to enter static:\n%s", prOut.String())
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	for _, args := range [][]string{{"unit"}, {"dev", "HEAD"}, {"pr", "HEAD", "--plan"}} {
+		cmd := exec.CommandContext(t.Context(), "bash", append([]string{"scripts/test.sh"}, args...)...)
+		cmd.Dir = wtB
+		cmd.Env = baseEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("cross-worktree %v failed while pr held lock: %v\n%s", args, err, out)
+		}
+		if strings.Contains(string(out), "candidate lock: waiting for worktree=") {
+			t.Fatalf("cross-worktree %v waited on pr lock:\n%s", args, out)
+		}
+	}
+
+	candOut, candDone, candWait := startTestSh(wtB, []string{
+		"STATIC_ENTERED_FILE=" + candEntered,
+	}, "candidate", "HEAD")
+	t.Cleanup(func() {
+		_ = os.WriteFile(prRelease, []byte("release\n"), 0o644)
+		<-candDone
+	})
+
+	waitDeadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(candEntered); err == nil {
+			t.Fatalf("candidate entered static while pr held global lock:\ncandidate:\n%s\npr:\n%s", candOut.String(), prOut.String())
+		}
+		select {
+		case <-candDone:
+			t.Fatalf("candidate exited while pr held global lock: err=%v\ncandidate:\n%s\npr:\n%s", candWait(), candOut.String(), prOut.String())
+		default:
+		}
+		if strings.Contains(candOut.String(), "candidate lock: waiting for worktree=") {
+			break
+		}
+		if time.Now().After(waitDeadline) {
+			t.Fatalf("candidate did not emit waiting notice while pr held global lock:\ncandidate:\n%s\npr:\n%s", candOut.String(), prOut.String())
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	select {
+	case <-candDone:
+		t.Fatalf("candidate exited before pr was released: err=%v\n%s", candWait(), candOut.String())
+	case <-time.After(250 * time.Millisecond):
+	}
+	if _, err := os.Stat(candEntered); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("candidate entered static before pr was released:\n%s", candOut.String())
+	}
+
+	if err := os.WriteFile(prRelease, []byte("release\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-prDone:
+		if err := prWait(); err != nil {
+			t.Fatalf("pr failed after release: %v\n%s", err, prOut.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for pr to finish:\n%s", prOut.String())
+	}
+
+	select {
+	case <-candDone:
+		if err := candWait(); err != nil {
+			t.Fatalf("candidate failed after pr release: %v\n%s", err, candOut.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for candidate to finish after pr release:\n%s", candOut.String())
+	}
+
+	if _, err := os.Stat(candEntered); err != nil {
+		t.Fatalf("candidate did not enter static after pr released lock: %v\n%s", err, candOut.String())
 	}
 }

@@ -69,7 +69,7 @@ trap cleanup EXIT
 trap 'FAILED=1; exit 130' INT TERM
 if [ "$PLAN" -eq 0 ]; then
   case "$ROLE" in
-    candidate) candidate_lock_acquire || exit 1 ;;
+    candidate|pr) candidate_lock_acquire || exit 1 ;;
     unit|dev) candidate_lock_wait "$ROOT" || exit 1 ;;
     *) candidate_lock_wait || exit 1 ;;
   esac
