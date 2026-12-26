@@ -413,8 +413,8 @@ func TestSameVersionHashMismatchWarnsWithoutBackup(t *testing.T) {
 			schema_hash text NOT NULL,
 			updated_at datetime NOT NULL
 		);
-		INSERT INTO schema_meta VALUES (1, 2, 'dev', 'old-dev-hash', '2026-12-26 00:00:00');
-	`); err != nil {
+		INSERT INTO schema_meta VALUES (1, ?, 'dev', 'old-dev-hash', '2026-12-26 00:00:00');
+	`, CurrentVersion); err != nil {
 		t.Fatal(err)
 	}
 	_ = c.Close()

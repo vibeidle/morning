@@ -515,7 +515,8 @@ func (s *Service) start(ctx context.Context, subject string, ref model.SessionRe
 		}
 	}
 	now := sqltype.NormalizeTime(time.Now())
-	capabilities, err := s.capabilities(ctx, subject)
+	effectivePermissionMode := cmp.Or(permissionMode, c.PermissionMode)
+	capabilities, err := s.capabilities(ctx, subject, ref.SessionID, sessionBot, effectivePermissionMode)
 	if err != nil {
 		return model.ChatExecution{}, err
 	}

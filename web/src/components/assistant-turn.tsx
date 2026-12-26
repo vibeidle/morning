@@ -17,10 +17,12 @@ import { client, unwrap, type Message, type Page, type Submessage, type Submessa
 import { isActiveStatus as isActiveRunStatus, runDetailQuery, runKeys } from "@/lib/runs";
 import { useEvents } from "@/lib/events";
 import { refreshLive } from "@/lib/live-cache";
+import { formatMCPBytes, mcpServersQuery } from "@/lib/mcp";
 import { CursorTracker } from "@/lib/query";
 import {
   blockDuration,
   conciseToolError,
+  countUnknownOutcomes,
   formatClock,
   runningElapsed,
   tokenText,
@@ -315,7 +317,51 @@ type BlockData = CallBlock & {
 };
 
 function blockData(block: Submessage): BlockData {
-  return (block.data ?? {}) as BlockData;
+  const raw = (block.data ?? {}) as Record<string, unknown>;
+  const outcome = typeof raw.outcome === "string" && raw.outcome !== "" ? raw.outcome : undefined;
+  const truncatedBytes =
+    typeof raw.truncatedBytes === "number" && Number.isFinite(raw.truncatedBytes) && raw.truncatedBytes > 0
+      ? raw.truncatedBytes
+      : undefined;
+  return {
+    ...(raw as BlockData),
+    outcome,
+    truncatedBytes,
+  };
+}
+
+function resolvedToolName(data: BlockData): string {
+  if (data.name === "call" && data.arguments && typeof data.arguments === "object" && !Array.isArray(data.arguments)) {
+    const wrapped = (data.arguments as Record<string, unknown>).name;
+    if (typeof wrapped === "string" && wrapped !== "") return wrapped;
+  }
+  return data.name ?? "";
+}
+
+function mcpServerSlugOf(name: string): string | undefined {
+  if (!name.startsWith("mcp.")) return undefined;
+  const rest = name.slice(4);
+  const dot = rest.indexOf(".");
+  if (dot <= 0 || dot === rest.length - 1) return undefined;
+  return rest.slice(0, dot);
+}
+
+function lookupMCPServerName(data: unknown, slug?: string): string | undefined {
+  if (!slug || !data) return undefined;
+  const items = Array.isArray(data)
+    ? data
+    : typeof data === "object" && Array.isArray((data as { items?: unknown }).items)
+      ? (data as { items: unknown[] }).items
+      : undefined;
+  if (!items) return undefined;
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const entry = item as { slug?: unknown; name?: unknown };
+    if (entry.slug === slug && typeof entry.name === "string" && entry.name.trim() !== "") {
+      return entry.name;
+    }
+  }
+  return undefined;
 }
 
 function blockKey(block: Submessage): string {
@@ -351,37 +397,83 @@ function argumentText(value: unknown): string {
   }
 }
 
-function OutputBlock({ label, text, failed, truncated }: { label: string; text: string; failed?: boolean; truncated?: boolean }) {
+function OutputBlock({
+  label,
+  text,
+  failed,
+  truncated,
+  mcpTruncatedBytes,
+}: {
+  label: string;
+  text: string;
+  failed?: boolean;
+  truncated?: boolean;
+  mcpTruncatedBytes?: number;
+}) {
+  const hasMCPTruncation = Boolean(mcpTruncatedBytes && mcpTruncatedBytes > 0);
+  const shownBytes = hasMCPTruncation ? new TextEncoder().encode(text).length : 0;
+  const totalBytes = hasMCPTruncation ? shownBytes + mcpTruncatedBytes! : 0;
+  const truncationNote = hasMCPTruncation
+    ? formatMessage(assistantText.mcpTruncatedHeadTailNote, {
+        total: formatMCPBytes(totalBytes),
+        omitted: formatMCPBytes(mcpTruncatedBytes!),
+      })
+    : assistantText.truncatedOnlyTheBeginningIsKept;
   return (
     <div className="space-y-1">
       <div className="text-[11px] text-muted-foreground">{label}</div>
       <pre className={cn("max-h-64 overflow-auto rounded-md border bg-muted/50 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all", failed && "text-destructive")}>{text || assistantText.empty}</pre>
-      {truncated && <p className="text-[11px] text-muted-foreground">{assistantText.truncatedOnlyTheBeginningIsKept}</p>}
+      {(truncated || hasMCPTruncation) && <p className="text-[11px] text-muted-foreground">{truncationNote}</p>}
     </div>
   );
 }
 
 /** TimelineToolItem renders one flat tool step on the 1px vertical timeline (no 3rd-level nesting). */
-function TimelineToolItem({ block, turnSucceeded }: { block: Submessage; turnSucceeded: boolean }) {
+function TimelineToolItem({
+  block,
+  turnSucceeded,
+  mcpServersData,
+}: {
+  block: Submessage;
+  turnSucceeded: boolean;
+  mcpServersData?: unknown;
+}) {
   const [open, setOpen] = useState(false);
   const data = blockData(block);
   const active = isActiveStatus(block.status);
   const failed = isFailureStatus(block.status);
+  const unknownOutcome = data.outcome === "unknown";
+  const toolName = resolvedToolName(data);
+  const isMcpTool = toolName.startsWith("mcp.");
+  const mcpServerName = lookupMCPServerName(mcpServersData, mcpServerSlugOf(toolName));
+  const truncatedBytes = data.truncatedBytes;
+  const hasHeadTailTruncation = Boolean(truncatedBytes && truncatedBytes > 0);
+  const mcpTruncatedBytes = hasHeadTailTruncation ? truncatedBytes : undefined;
+  const omittedSize = hasHeadTailTruncation ? formatMCPBytes(truncatedBytes!) : "";
   const title = blockTitle(block);
   const attemptLabel = /^[A-Za-z0-9]/.test(title) && !assistantText.attemptedPrefix.includes(" ") ? ` ${title}` : title;
-  const displayTitle = failed && turnSucceeded ? formatMessage(assistantText.attemptedPrefix, { label: attemptLabel }) : title;
-  const collapsedError = failed && data.error ? conciseToolError(data.error) : "";
-  const state = active ? assistantText.running : failed ? assistantText.failed : assistantText.done;
+  const displayTitle = failed && turnSucceeded && !unknownOutcome ? formatMessage(assistantText.attemptedPrefix, { label: attemptLabel }) : title;
+  const collapsedError = failed && !unknownOutcome && data.error ? conciseToolError(data.error) : "";
+  const state = active
+    ? assistantText.running
+    : unknownOutcome
+      ? assistantText.mcpOutcomeUnknown
+      : failed
+        ? assistantText.failed
+        : assistantText.done;
   const input = argumentText(data.arguments);
   const duration = blockDuration(block);
-  const hasDetail = Boolean(input || data.error || data.output !== undefined || active);
-  const dotClass = failed
-    ? turnSucceeded
-      ? "bg-background border-[1.5px] border-warning"
-      : "bg-background border-[1.5px] border-destructive"
-    : active
-      ? "bg-foreground animate-pulse"
-      : "bg-faint";
+  const showOutput = data.output !== undefined || (isMcpTool && !active && !failed && !unknownOutcome && !data.error);
+  const hasDetail = Boolean(input || data.error || showOutput || active);
+  const dotClass = unknownOutcome
+    ? "bg-background border-[1.5px] border-warning"
+    : failed
+      ? turnSucceeded
+        ? "bg-background border-[1.5px] border-warning"
+        : "bg-background border-[1.5px] border-destructive"
+      : active
+        ? "bg-foreground animate-pulse"
+        : "bg-faint";
 
   return (
     <li className="relative text-[13px] leading-5">
@@ -401,7 +493,22 @@ function TimelineToolItem({ block, turnSucceeded }: { block: Submessage; turnSuc
         className="flex w-full min-w-0 items-center gap-1.5 rounded-control py-0.5 text-left text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
       >
         <span className={cn("min-w-0 truncate", active && "animate-pulse text-foreground")}>{displayTitle}</span>
-        {failed && !turnSucceeded && <span className="shrink-0 text-xs text-destructive">{assistantText.failed}</span>}
+        {mcpServerName && (
+          <span data-mcp-server-name="" className="max-w-40 shrink-0 truncate text-xs text-faint">
+            {mcpServerName}
+          </span>
+        )}
+        {unknownOutcome && (
+          <Badge tone="warning" className="shrink-0 py-0 text-[11px]">
+            {assistantText.mcpOutcomeUnknown}
+          </Badge>
+        )}
+        {hasHeadTailTruncation && (
+          <Badge tone="neutral" className="shrink-0 py-0 text-[11px]">
+            {formatMessage(assistantText.mcpOmittedBytes, { size: omittedSize })}
+          </Badge>
+        )}
+        {failed && !turnSucceeded && !unknownOutcome && <span className="shrink-0 text-xs text-destructive">{assistantText.failed}</span>}
         {hasDetail && (
           <ChevronRight className={cn("size-3 shrink-0 text-faint transition-transform", open && "rotate-90")} aria-hidden />
         )}
@@ -411,6 +518,14 @@ function TimelineToolItem({ block, turnSucceeded }: { block: Submessage; turnSuc
           </span>
         )}
       </button>
+      {unknownOutcome && (
+        <p
+          role="status"
+          className="mt-1 rounded-control border border-warning/30 bg-warning-soft px-2.5 py-1.5 text-xs leading-relaxed text-warning"
+        >
+          {assistantText.mcpOutcomeUnknownNote}
+        </p>
+      )}
       {failed && collapsedError && !open && (
         <p className={cn("mt-0.5 line-clamp-2 text-xs leading-[18px] wrap-anywhere", turnSucceeded ? "text-faint" : "text-destructive/90")}>
           {collapsedError}
@@ -420,9 +535,20 @@ function TimelineToolItem({ block, turnSucceeded }: { block: Submessage; turnSuc
         <div className="mt-1.5 mb-1 space-y-2">
           {input && <OutputBlock label={assistantText.input} text={input} truncated={data.argumentsTruncated || block.truncated} />}
           {data.error ? (
-            <OutputBlock label={assistantText.error} text={data.error} failed={!turnSucceeded} />
-          ) : data.output !== undefined ? (
-            <OutputBlock label={assistantText.output} text={data.output} failed={failed && !turnSucceeded} truncated={data.outputTruncated || block.truncated} />
+            <OutputBlock
+              label={assistantText.error}
+              text={data.error}
+              failed={!turnSucceeded && !unknownOutcome}
+              mcpTruncatedBytes={mcpTruncatedBytes}
+            />
+          ) : showOutput ? (
+            <OutputBlock
+              label={assistantText.output}
+              text={data.output ?? ""}
+              failed={failed && !turnSucceeded && !unknownOutcome}
+              truncated={Boolean(data.outputTruncated || block.truncated || hasHeadTailTruncation)}
+              mcpTruncatedBytes={mcpTruncatedBytes}
+            />
           ) : active ? (
             <p className="text-[11px] text-muted-foreground">{assistantText.waitingForTheResult}</p>
           ) : null}
@@ -770,6 +896,21 @@ export const TurnView = memo(function TurnView({
   }, [detailBlocks, tailBlocks, running, open, pollTail, live]);
   const visible = mergedBlocks.filter((block) => !(block.type === "text" && !block.content));
 
+  const hasMCPServerTool = useMemo(
+    () =>
+      open &&
+      visible.some(
+        (block) => block.type === "tool" && mcpServerSlugOf(resolvedToolName(blockData(block))) !== undefined,
+      ),
+    [open, visible],
+  );
+  const mcpServersQueryRes = useQuery({
+    ...mcpServersQuery(),
+    enabled: hasMCPServerTool,
+    staleTime: 60_000,
+    retry: false,
+  });
+
   const liveReasoningText = useMemo(() => {
     if (live?.reasoning) return live.reasoning;
     if (!running || channelID) return "";
@@ -824,8 +965,9 @@ export const TurnView = memo(function TurnView({
           : unifiedWaitingKind === "paused"
             ? assistantText.paused
             : undefined;
-  const headlineParts = turnHeadlineParts(turn, status, payloadMeta.toolSummary, waitingLabel);
-  const headline = turnHeadline(turn, status, payloadMeta.toolSummary);
+  const unknownCount = countUnknownOutcomes(payloadMeta.callCards, visible);
+  const headlineParts = turnHeadlineParts(turn, status, payloadMeta.toolSummary, waitingLabel, unknownCount);
+  const headline = turnHeadline(turn, status, payloadMeta.toolSummary, unknownCount);
   const admitted = turnRefsOf(message.payload).runIDs;
   const visibleQuestions = useMemo(
     () =>
@@ -968,14 +1110,22 @@ export const TurnView = memo(function TurnView({
           onClick={handleToggle}
           className="-ml-2 inline-flex h-[26px] w-fit max-w-full items-center gap-1.5 rounded-[7px] px-2 text-left text-[13px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
-          {status === "succeeded" && <Check className="size-3.5 shrink-0 text-faint" aria-hidden />}
+          {status === "succeeded" && (
+            unknownCount > 0
+              ? <CircleAlert className="size-3.5 shrink-0 text-warning" aria-hidden />
+              : <Check className="size-3.5 shrink-0 text-faint" aria-hidden />
+          )}
           {canceled && <Square className="size-3 shrink-0 text-faint" aria-hidden />}
           <span className="min-w-0 truncate tabular">{headlineParts.main}</span>
           {headlineParts.suffix && (
             <span
               className={cn(
                 "shrink-0 whitespace-nowrap",
-                headlineParts.suffixTone === "failed" ? "text-destructive" : "text-faint",
+                headlineParts.suffixTone === "failed"
+                  ? "text-destructive"
+                  : headlineParts.suffixTone === "warning"
+                    ? "text-warning"
+                    : "text-faint",
               )}
             >
               · {headlineParts.suffix}
@@ -999,7 +1149,14 @@ export const TurnView = memo(function TurnView({
             <ul className="m-0 list-none space-y-1.5 p-0">
               {visible.map((block) => {
                 if (block.type === "tool") {
-                  return <TimelineToolItem key={blockKey(block)} block={block} turnSucceeded={status === "succeeded"} />;
+                  return (
+                    <TimelineToolItem
+                      key={blockKey(block)}
+                      block={block}
+                      turnSucceeded={status === "succeeded"}
+                      mcpServersData={mcpServersQueryRes.data}
+                    />
+                  );
                 }
                 if (block.type === "reasoning") {
                   return <TimelineReasoningItem key={blockKey(block)} block={block} running={running} />;

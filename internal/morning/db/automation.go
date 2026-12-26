@@ -55,12 +55,32 @@ func (s *Store) AutomationEffectiveState(ctx context.Context, row model.Automati
 	return isAutomationEffectivelyEnabledTx(s.handle.Read().WithContext(ctx), row)
 }
 
+func prepareAutomationMCPBindingsTx(tx *gorm.DB, row *model.Automation) error {
+	bindings, encoded, err := parseAndNormalizeMCPBindingsJSON(row.MCPBindings)
+	if err != nil {
+		return err
+	}
+	if len(bindings) > 0 {
+		if row.OwnerPlugin != "" {
+			return errors.ErrInvalidArgument.New("Plugin-managed automations cannot bind MCP servers.")
+		}
+		if err := lockMCPServersForBindingsTx(tx, bindings); err != nil {
+			return err
+		}
+	}
+	row.MCPBindings = encoded
+	return nil
+}
+
 // CreateAutomation saves new Automation configuration; the domain service handles defaults.
 func (s *Store) CreateAutomation(ctx context.Context, row *model.Automation) error {
 	if row.PermissionMode == "" {
 		row.PermissionMode = model.ChatPermissionStandard
 	}
 	err := s.writeTx(ctx, func(tx *gorm.DB) error {
+		if err := prepareAutomationMCPBindingsTx(tx, row); err != nil {
+			return err
+		}
 		if row.BotID != "" {
 			if err := lockBotForBindingTx(tx, row.BotID); err != nil {
 				return err
@@ -110,7 +130,34 @@ func (s *Store) UpdateAutomation(ctx context.Context, id base.TaskID, fields map
 }
 
 func updateAutomationTx(tx *gorm.DB, id base.TaskID, fields map[string]any) error {
-	if rawBotID, ok := fields["bot_id"]; ok {
+	bindings, encoded, hasBindings, err := extractMCPBindingsField(fields)
+	if err != nil {
+		return err
+	}
+	writeFields := fields
+	if hasBindings {
+		writeFields = cloneFieldsWithMCPBindings(fields, encoded)
+	}
+	if hasBindings && len(bindings) > 0 {
+		var existing struct {
+			ID          base.TaskID `gorm:"column:id"`
+			OwnerPlugin string      `gorm:"column:owner_plugin"`
+		}
+		if err := tx.Model(&model.Automation{}).Select("id", "owner_plugin").Where("id = ?", id).First(&existing).Error; err != nil {
+			return lookupError(err)
+		}
+		ownerPlugin := existing.OwnerPlugin
+		if v, ok := writeFields["owner_plugin"].(string); ok {
+			ownerPlugin = v
+		}
+		if ownerPlugin != "" {
+			return errors.ErrInvalidArgument.New("Plugin-managed automations cannot bind MCP servers.")
+		}
+		if err := lockMCPServersForBindingsTx(tx, bindings); err != nil {
+			return err
+		}
+	}
+	if rawBotID, ok := writeFields["bot_id"]; ok {
 		var bid base.BotID
 		switch v := rawBotID.(type) {
 		case base.BotID:
@@ -124,7 +171,11 @@ func updateAutomationTx(tx *gorm.DB, id base.TaskID, fields map[string]any) erro
 			}
 		}
 	}
-	r := tx.Model(&model.Automation{}).Where("id = ?", id).Updates(fields)
+	q := tx.Model(&model.Automation{}).Where("id = ?", id)
+	if hasBindings && len(bindings) > 0 {
+		q = q.Where("owner_plugin = ''")
+	}
+	r := q.Updates(writeFields)
 	if database.Classify(r.Error) == database.Unique {
 		return errors.ErrConflict.New("An Automation with this dedupKey already exists")
 	}
@@ -132,9 +183,18 @@ func updateAutomationTx(tx *gorm.DB, id base.TaskID, fields map[string]any) erro
 		return r.Error
 	}
 	if r.RowsAffected == 0 {
+		if hasBindings && len(bindings) > 0 {
+			var check struct {
+				OwnerPlugin string `gorm:"column:owner_plugin"`
+			}
+			if cErr := tx.Model(&model.Automation{}).Select("owner_plugin").Where("id = ?", id).First(&check).Error; cErr != nil {
+				return lookupError(cErr)
+			}
+			return errors.ErrInvalidArgument.New("Plugin-managed automations cannot bind MCP servers.")
+		}
 		return errors.ErrNotFound
 	}
-	if enabled, ok := fields["enabled"].(bool); ok && !enabled {
+	if enabled, ok := writeFields["enabled"].(bool); ok && !enabled {
 		return cancelLane(tx, id, "Automation disabled")
 	}
 	return nil
@@ -199,6 +259,9 @@ func (w *WorkspaceTx) CreateAutomationTx(row *model.Automation) error {
 	if row.PermissionMode == "" {
 		row.PermissionMode = model.ChatPermissionStandard
 	}
+	if err := prepareAutomationMCPBindingsTx(w.tx, row); err != nil {
+		return err
+	}
 	if row.BotID != "" {
 		if err := lockBotForBindingTx(w.tx, row.BotID); err != nil {
 			return err
@@ -241,6 +304,9 @@ func (w *WorkspaceTx) SuspendPluginAutomationsTx(ownerPlugin string, now time.Ti
 func (w *WorkspaceTx) CreatePluginAutomation(row *model.Automation) error {
 	if row.PermissionMode == "" {
 		row.PermissionMode = model.ChatPermissionStandard
+	}
+	if err := prepareAutomationMCPBindingsTx(w.tx, row); err != nil {
+		return err
 	}
 	err := w.tx.Create(row).Error
 	if database.Classify(err) == database.Unique {

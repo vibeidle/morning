@@ -297,7 +297,8 @@ func isEnabledOnlyChange(c model.AutomationChanges) bool {
 		c.EverySeconds == nil &&
 		c.Cron == nil &&
 		c.SessionRules == nil &&
-		c.MessageFilters == nil
+		c.MessageFilters == nil &&
+		c.MCPBindings == nil
 }
 
 // Create saves an Automation with a script, agent, or installed function action.
@@ -322,10 +323,15 @@ func (s *Service) createLocked(ctx context.Context, subject string, changes mode
 	if err != nil {
 		return model.Automation{}, err
 	}
+	mcpBindings, err := sqltype.EncodeJSON([]model.MCPBinding{})
+	if err != nil {
+		return model.Automation{}, err
+	}
 	row := model.Automation{
 		Events:         sqltype.StringList{},
 		Enabled:        true,
 		MessageFilters: filters,
+		MCPBindings:    mcpBindings,
 		ID:             base.NewTaskID(),
 		Subject:        subject,
 		Trigger:        "manual",
@@ -425,6 +431,9 @@ func (s *Service) Upsert(ctx context.Context, subject string, changes model.Auto
 	if _, ok := fields["permission_mode"]; ok {
 		fields["permission_mode"] = row.PermissionMode
 	}
+	if _, ok := fields["mcp_bindings"]; ok {
+		fields["mcp_bindings"] = row.MCPBindings
+	}
 	if !row.At.Equal(existing.At) {
 		row.OnceConsumedAt = nil
 	}
@@ -494,6 +503,9 @@ func (s *Service) Update(ctx context.Context, subject string, id base.TaskID, ch
 		return row, err
 	}
 	if row.OwnerPlugin != "" {
+		if changes.MCPBindings != nil {
+			return row, errors.ErrInvalidArgument.New("Plugin-managed automations cannot bind MCP servers")
+		}
 		if !isEnabledOnlyChange(changes) {
 			return row, errors.ErrPermissionDenied.New("Plugin-managed automations only allow toggling enabled")
 		}
@@ -541,6 +553,9 @@ func (s *Service) Update(ctx context.Context, subject string, id base.TaskID, ch
 	}
 	if _, ok := fields["permission_mode"]; ok {
 		fields["permission_mode"] = row.PermissionMode
+	}
+	if _, ok := fields["mcp_bindings"]; ok {
+		fields["mcp_bindings"] = row.MCPBindings
 	}
 	if scheduleChanged(changes) {
 		if changes.At != nil && !row.At.Equal(original.At) {
@@ -685,6 +700,18 @@ func apply(row *model.Automation, c model.AutomationChanges) (map[string]any, er
 		}
 		row.SessionRules = value
 		fields["session_rules"] = value
+	}
+	if c.MCPBindings != nil {
+		normalized, err := model.NormalizeMCPBindings(*c.MCPBindings)
+		if err != nil {
+			return nil, err
+		}
+		value, err := sqltype.EncodeJSON(normalized)
+		if err != nil {
+			return nil, err
+		}
+		row.MCPBindings = value
+		fields["mcp_bindings"] = value
 	}
 	return fields, nil
 }
@@ -1303,6 +1330,24 @@ func (s *Service) validateGovernanceOptions(ctx context.Context, row *model.Auto
 	row.PermissionMode = mode
 	if row.RecentMessages < 0 || row.RecentMessages > 10000 {
 		return errors.ErrInvalidArgument.New("Automation recentMessages must be between 0 and 10000")
+	}
+	if !row.MCPBindings.IsSQLNull() {
+		rawBindings, err := row.MCPBindings.Decode[[]model.MCPBinding]()
+		if err != nil {
+			return errors.ErrInvalidArgument.New("Automation mcpBindings must be an array")
+		}
+		normalized, err := model.NormalizeMCPBindings(rawBindings)
+		if err != nil {
+			return err
+		}
+		if len(normalized) > 0 && row.OwnerPlugin != "" {
+			return errors.ErrInvalidArgument.New("Plugin-managed automations cannot bind MCP servers")
+		}
+		encoded, err := sqltype.EncodeJSON(normalized)
+		if err != nil {
+			return err
+		}
+		row.MCPBindings = encoded
 	}
 	return nil
 }

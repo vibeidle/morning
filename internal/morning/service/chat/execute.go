@@ -499,7 +499,23 @@ func (a *access) Execute(ctx context.Context, selected tool.ResolvedTool, args j
 	var result string
 	var err error
 	if a.s.catalog != nil {
+		var mcpMeta *morningtool.MCPCallMeta
+		if model.IsMCPServerTool(selected.ID) ||
+			selected.ID == "mcp.resource_read" ||
+			selected.ID == "mcp.resource_list" ||
+			selected.ID == "mcp.resource_templates" ||
+			selected.ID == "call" {
+			ctx, mcpMeta = morningtool.WithMCPCallMeta(ctx)
+		}
 		result, err = a.s.catalog.Execute(ctx, selected, args)
+		if mcpMeta != nil && (mcpMeta.Outcome != "" || mcpMeta.TruncatedBytes > 0) {
+			if metaErr := agent.RecordToolMetadata(ctx, selected.ID, model.ExecutionFacts{
+				Outcome:        mcpMeta.Outcome,
+				TruncatedBytes: mcpMeta.TruncatedBytes,
+			}); metaErr != nil {
+				a.logProjection(ctx, metaErr)
+			}
+		}
 	} else {
 		if err = morningtool.CheckCall(ctx, selected.ID, selected.ReadOnly); err == nil {
 			result, err = a.s.tools.Execute(ctx, selected, args, true, false)
@@ -556,7 +572,7 @@ func toolKind(t tool.ResolvedTool) string {
 	switch {
 	case t.DefinitionID == "httptool":
 		return "web"
-	case t.DefinitionID == "channel", t.ID == "outbox.send", t.ID == "run.manage", t.ID == "model.check", t.ID == "channel.session_act":
+	case t.DefinitionID == "channel", model.IsMCPServerTool(t.ID), t.ID == "outbox.send", t.ID == "run.manage", t.ID == "model.check", t.ID == "channel.session_act":
 		return "command"
 	case !model.BuiltinToolNamespace(t.ID):
 		return "other"

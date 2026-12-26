@@ -9,6 +9,7 @@ import { DirtyLeaveDialog, useDirtyLeaveGuard } from "@/components/ui/dirty-leav
 import { client, unwrap, type Automation, type Schemas } from "@/lib/api";
 import { automationKeys } from "@/lib/automations";
 import { botKeys } from "@/lib/bots";
+import { mcpKeys } from "@/lib/mcp";
 import { automationsText } from "@/locales/automations";
 import { liveCopy } from "@/locales/operations-copy";
 import { useLocale } from "@/locales/runtime";
@@ -55,6 +56,7 @@ export default function AutomationNewPage() {
             );
             void queryClient.invalidateQueries({ queryKey: automationKeys.all() });
             void queryClient.invalidateQueries({ queryKey: botKeys.all() });
+            void queryClient.invalidateQueries({ queryKey: mcpKeys.all() });
             toast.success(liveCopy(() => automationsText.automationCreated));
             leaveGuard.allowNextNavigation();
             void navigate({

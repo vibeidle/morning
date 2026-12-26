@@ -120,6 +120,26 @@ func (s *Service) Create(ctx context.Context, changes model.BotChanges) (model.B
 	if changes.SoulPath != nil {
 		customSoulPath = strings.TrimSpace(*changes.SoulPath)
 	}
+	mcpBindings := []model.MCPBinding{}
+	if changes.MCPBindings != nil {
+		var err error
+		mcpBindings, err = model.NormalizeMCPBindings(*changes.MCPBindings)
+		if err != nil {
+			return model.Bot{}, err
+		}
+		for _, b := range mcpBindings {
+			if _, err := s.store.MCPServer(ctx, b.ServerID); err != nil {
+				if errors.Is(err, errors.ErrNotFound) {
+					return model.Bot{}, errors.ErrNotFound.Newf("MCP server %s not found.", b.ServerID)
+				}
+				return model.Bot{}, err
+			}
+		}
+	}
+	mcpBindingsJSON, err := sqltype.EncodeJSON(mcpBindings)
+	if err != nil {
+		return model.Bot{}, err
+	}
 
 	baseSlug := SlugBase(name)
 	tried := make(map[string]struct{}, maxSlugCreateAttempts)
@@ -163,7 +183,7 @@ func (s *Service) Create(ctx context.Context, changes model.BotChanges) (model.B
 		}
 		tried[slug] = struct{}{}
 
-		row, retry, err := s.createWithReservedSlug(ctx, slug, name, description, avatar, modelVal, soul, customSoulPath, hasSoul)
+		row, retry, err := s.createWithReservedSlug(ctx, slug, name, description, avatar, modelVal, soul, customSoulPath, hasSoul, mcpBindingsJSON)
 		if err != nil {
 			return model.Bot{}, err
 		}
@@ -198,6 +218,7 @@ func (s *Service) createWithReservedSlug(
 	ctx context.Context,
 	slug, name, description, avatar, modelVal, soul, customSoulPath string,
 	hasSoul bool,
+	mcpBindings sqltype.JSON,
 ) (model.Bot, bool, error) {
 	defer s.releaseSlug(slug)
 
@@ -216,6 +237,7 @@ func (s *Service) createWithReservedSlug(
 		Enabled:     true,
 		Model:       modelVal,
 		SoulPath:    soulPath,
+		MCPBindings: mcpBindings,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
@@ -303,11 +325,17 @@ func (s *Service) Update(ctx context.Context, id base.BotID, changes model.BotCh
 		return model.Bot{}, err
 	}
 	if row.OwnerPlugin != "" {
+		if changes.MCPBindings != nil {
+			return model.Bot{}, errors.ErrInvalidArgument.New("Plugin-managed bots cannot configure MCP bindings")
+		}
 		if changes.Name != nil || changes.Description != nil || changes.Avatar != nil || changes.SoulPath != nil || changes.Soul != nil {
 			return model.Bot{}, errors.ErrPermissionDenied.New("Plugin-managed Bots only allow updating model.")
 		}
 	}
-	fields := applyChanges(&row, changes)
+	fields, err := applyChanges(&row, changes)
+	if err != nil {
+		return model.Bot{}, err
+	}
 	if len(fields) == 0 {
 		return model.Bot{}, errors.ErrInvalidArgument.New("No bot fields to update.")
 	}
@@ -481,7 +509,7 @@ func (s *Service) Enable(ctx context.Context, id base.BotID) (model.BotEnableSum
 	}, nil
 }
 
-func applyChanges(row *model.Bot, c model.BotChanges) map[string]any {
+func applyChanges(row *model.Bot, c model.BotChanges) (map[string]any, error) {
 	fields := map[string]any{}
 	if c.Name != nil {
 		row.Name = strings.TrimSpace(*c.Name)
@@ -503,5 +531,17 @@ func applyChanges(row *model.Bot, c model.BotChanges) map[string]any {
 		row.SoulPath = strings.TrimSpace(*c.SoulPath)
 		fields["soul_path"] = row.SoulPath
 	}
-	return fields
+	if c.MCPBindings != nil {
+		normalized, err := model.NormalizeMCPBindings(*c.MCPBindings)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := sqltype.EncodeJSON(normalized)
+		if err != nil {
+			return nil, err
+		}
+		row.MCPBindings = encoded
+		fields["mcp_bindings"] = encoded
+	}
+	return fields, nil
 }

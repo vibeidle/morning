@@ -260,7 +260,10 @@ it("renders the 8-category settings accordion in exact order, expands Network an
   fireEvent.click(settingsNav.getByRole("button", { name: "Tools & skills" }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/ai/tools"));
   const toolLinks = settingsNav.getByRole("button", { name: "Tools & skills" }).parentElement!.querySelectorAll("a");
-  expect(Array.from(toolLinks).map(el => el.textContent)).toEqual(["Tools", "Skills"]);
+  expect(Array.from(toolLinks).map(el => el.textContent)).toEqual(["Tools", "MCP Servers", "Skills"]);
+
+  await router.navigate({ to: "/ai/mcp/$serverID", params: { serverID: "mcp_1" } });
+  await vi.waitFor(() => expect(settingsNav.getByRole("link", { name: "MCP Servers" }).getAttribute("aria-current")).toBe("page"));
 
   fireEvent.click(settingsNav.getByRole("button", { name: "Plugins" }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/settings/plugins"));

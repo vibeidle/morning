@@ -133,6 +133,11 @@ func (a *access) projectToolResult(ctx context.Context, result agent.ToolProject
 		}
 		data.ScriptReceiptID = facts.ScriptReceiptID
 		data.Targets = facts.Targets
+		data.Outcome = facts.Outcome
+		data.TruncatedBytes = facts.TruncatedBytes
+		if facts.TruncatedBytes > 0 {
+			data.OutputTruncated = true
+		}
 	}
 	if result.ToolID != "" {
 		data.Name, data.Arguments = result.ToolID, redactProjectedJSON(result.Arguments)
@@ -466,6 +471,11 @@ func (s *Service) entryRows(ctx context.Context, sessionID, messageID string, en
 				}
 				data.ScriptReceiptID = facts.ScriptReceiptID
 				data.Targets = facts.Targets
+				data.Outcome = facts.Outcome
+				data.TruncatedBytes = facts.TruncatedBytes
+				if facts.TruncatedBytes > 0 {
+					data.OutputTruncated = true
+				}
 			}
 			var accepted struct {
 				Arguments jsontext.Value `json:"arguments"`
@@ -706,7 +716,12 @@ func projectCallCard(row model.Submessage, data model.SubmessageData) (model.Pro
 	if name == "" {
 		return model.ProjectedCall{}, false
 	}
-	if data.Output == "" && data.ScriptReceiptID == "" && len(data.Targets) == 0 && !(row.Status == model.MessageStatusInterrupted && isWriteToolName(name)) {
+	isCompletedMCP := model.IsMCPServerTool(name) &&
+		row.Status != model.MessageStatusRunning &&
+		row.Status != model.MessageStatusAwaitingInput &&
+		row.Status != model.SubmessageStatusPending &&
+		row.Status != model.MessageStatusCanceled
+	if data.Output == "" && data.Outcome == "" && data.ScriptReceiptID == "" && len(data.Targets) == 0 && !(row.Status == model.MessageStatusInterrupted && isWriteToolName(name)) && !isCompletedMCP {
 		return model.ProjectedCall{}, false
 	}
 	card := model.ProjectedCall{
@@ -719,6 +734,8 @@ func projectCallCard(row model.Submessage, data model.SubmessageData) (model.Pro
 		ArgumentsTruncated: data.ArgumentsTruncated,
 		Output:             data.Output,
 		OutputTruncated:    data.OutputTruncated,
+		Outcome:            data.Outcome,
+		TruncatedBytes:     data.TruncatedBytes,
 		ScriptReceiptID:    data.ScriptReceiptID,
 		Targets:            data.Targets,
 	}
@@ -801,7 +818,7 @@ func projectCallCard(row model.Submessage, data model.SubmessageData) (model.Pro
 		if len(data.Targets) == 0 {
 			return model.ProjectedCall{}, false
 		}
-	case data.ScriptReceiptID != "", len(data.Targets) > 0, strings.Contains(name, ".") && !model.BuiltinToolNamespace(name):
+	case data.ScriptReceiptID != "", len(data.Targets) > 0, model.IsMCPServerTool(name), strings.Contains(name, ".") && !model.BuiltinToolNamespace(name):
 	default:
 		return model.ProjectedCall{}, false
 	}
@@ -820,7 +837,7 @@ func (s *Service) toolKindByName(ctx context.Context, name string) string {
 	if name == "" {
 		return ""
 	}
-	if name == "outbox.send" || name == "run.manage" || name == "model.check" || name == "channel.session_act" {
+	if name == "outbox.send" || name == "run.manage" || name == "model.check" || name == "channel.session_act" || model.IsMCPServerTool(name) {
 		return "command"
 	}
 	if s != nil && s.tools != nil {

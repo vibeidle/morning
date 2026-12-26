@@ -46,6 +46,7 @@ func TestBuiltinToolCatalogContract(t *testing.T) {
 		RemoteEntries(nil, nil),
 		WebhookEntries(nil, nil),
 		ChatEntries(nil, nil),
+		MCPEntries(nil, nil),
 		WorkspaceEntries(nil, nil),
 		SystemEntries(nil, SystemServices{}),
 		catalog.Entries(),
@@ -89,5 +90,13 @@ func TestBuiltinToolCatalogContract(t *testing.T) {
 		if !model.ReservedPackageNamespace(domain) {
 			t.Errorf("%s: domain %q is not reserved in model.ReservedPackageNamespace", def.ID, domain)
 		}
+	}
+
+	builtinMap := BuiltinCapabilityText(defs)
+	if len(builtinMap) > 1100 {
+		t.Errorf("BuiltinCapabilityText is %d bytes (want <= 1100):\n%s", len(builtinMap), builtinMap)
+	}
+	if !strings.Contains(builtinMap, "\nmcp: list* manage resource_list* resource_read* resource_templates*") {
+		t.Errorf("BuiltinCapabilityText missing mcp domain actions:\n%s", builtinMap)
 	}
 }

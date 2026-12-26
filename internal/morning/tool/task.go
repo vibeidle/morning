@@ -50,7 +50,7 @@ type Executions interface {
 }
 
 // automationSaveSchema leaves the root open; strict decoding still rejects unknown members.
-const automationSaveSchema = `{"type":"object","required":["op"],"properties":{"op":{"enum":["create","update","upsert","delete","trigger"]},"automationID":{"type":"string"},"botID":{"type":"string"},"permissionMode":{"type":"string","enum":["read_only","standard","full_access"]},"recentMessages":{"type":"integer"},"dedupKey":{"type":"string"},"debounceSeconds":{"type":"integer"},"senders":{"type":"object","description":"Who may trigger a message rule, as identity URIs morning://channels/{channelID}/(contacts|groups)/{sourceID}. Bare IDs such as usr_... are rejected by the server. For one person's private chat use sessionRules; senders is usually unnecessary.","properties":{"allow":{"type":["array","null"],"items":{"type":"string"}},"deny":{"type":["array","null"],"items":{"type":"string"}}},"additionalProperties":false},"messageFilters":{"type":"array"},"name":{"type":"string"},"action":{"type":"object"},"trigger":{"type":"string"},"events":{"type":"array"},"at":{"type":"string"},"everySeconds":{"type":"integer"},"cron":{"type":"string"},"sessionRules":{"type":"array"},"enabled":{"type":"boolean","description":"Defaults to true on create and upsert; omit unless the user wants the rule off."}}}`
+const automationSaveSchema = `{"type":"object","required":["op"],"properties":{"op":{"enum":["create","update","upsert","delete","trigger"]},"automationID":{"type":"string"},"botID":{"type":"string"},"permissionMode":{"type":"string","enum":["read_only","standard","full_access"]},"recentMessages":{"type":"integer"},"dedupKey":{"type":"string"},"debounceSeconds":{"type":"integer"},"senders":{"type":"object","description":"Who may trigger a message rule, as identity URIs morning://channels/{channelID}/(contacts|groups)/{sourceID}. Bare IDs such as usr_... are rejected by the server. For one person's private chat use sessionRules; senders is usually unnecessary.","properties":{"allow":{"type":["array","null"],"items":{"type":"string"}},"deny":{"type":["array","null"],"items":{"type":"string"}}},"additionalProperties":false},"messageFilters":{"type":"array"},"mcpBindings":{"type":"array","items":{"type":"object","properties":{"serverID":{"type":"string"},"allTools":{"type":"boolean"},"tools":{"type":"array","items":{"type":"string"}}},"required":["serverID"],"additionalProperties":false}},"name":{"type":"string"},"action":{"type":"object"},"trigger":{"type":"string"},"events":{"type":"array"},"at":{"type":"string"},"everySeconds":{"type":"integer"},"cron":{"type":"string"},"sessionRules":{"type":"array"},"enabled":{"type":"boolean","description":"Defaults to true on create and upsert; omit unless the user wants the rule off."}}}`
 
 // AutomationEntries registers Automation and Run management; all require a trusted management entry and a current admin.
 func AutomationEntries(accounts Accounts, automations Automations, executions Executions) []agenttool.Entry {
@@ -142,7 +142,12 @@ func AutomationEntries(accounts Accounts, automations Automations, executions Ex
 			}
 			return map[string]any{"items": items, "pagination": pagination}, nil
 		}),
-		withAtomicLock(entry(accounts, builtin("automation.save", "Save or start Automation", "op create saves ongoing work with name and action: {kind:\"script\", code|scriptPath, input?, coalesce?:\"latest\"|\"none\"} | {kind:\"agent\", prompt, model?, reasoning?, maxSteps?} | {kind:\"tool\", tool, input, arguments}; reference skills inline in prompt as /<skillID> (a bound Bot's SOUL may also reference skills the same way), Library nodes as @[name](workspace://path), and other Bots as @[name](morning://bots/{botID}); sources (sessionRules [{channelID, sessionIDs, self: \"\"|\"exclude\"|\"include\"|\"only\"}]), senders {allow, deny} of identity URIs morning://channels/{channelID}/(contacts|groups)/{sourceID} (not bare IDs; to target one person's private chat use sessionRules with that session instead), messageFilters, debounceSeconds (message trigger), dedupKey, and trigger (manual, message, event with events, once with at, interval with everySeconds, cron) stay independent. Permissions: permissionMode (read_only|standard|full_access, default standard) governs all background tool execution (read_only denies writes and sends; standard allows workspace writes and drafts, downgrades outbox.send to draft, queues other non-host writes for approval, denies host writes; full_access executes all non-forbidden tools). op create defaults enabled=true. op upsert finds by non-empty dedupKey (regardless of enabled), updates fields in place, defaults enabled=true unless explicitly false, and recalculates nextRunAt (or creates if absent). op update replaces supplied fields of automationID without changing accepted Runs. op delete stops future triggers without canceling started Runs. op trigger starts a background Run and returns its ID; the chat wakes when it finishes, so do not poll.", false, true, 15, automationSaveSchema, "create", "upsert", "schedule", "start", "run", "trigger", "task", "job"), func(ctx context.Context, a Access, in taskInput) (any, error) {
+		withAtomicLock(entry(accounts, builtin("automation.save", "Save or start Automation", "op create saves ongoing work with name and action: {kind:\"script\", code|scriptPath, input?, coalesce?:\"latest\"|\"none\"} | {kind:\"agent\", prompt, model?, reasoning?, maxSteps?} | {kind:\"tool\", tool, input, arguments}; reference skills inline in prompt as /<skillID> (a bound Bot's SOUL may also reference skills the same way), Library nodes as @[name](workspace://path), and other Bots as @[name](morning://bots/{botID}); sources (sessionRules [{channelID, sessionIDs, self: \"\"|\"exclude\"|\"include\"|\"only\"}]), senders {allow, deny} of identity URIs morning://channels/{channelID}/(contacts|groups)/{sourceID} (not bare IDs; to target one person's private chat use sessionRules with that session instead), messageFilters, mcpBindings, debounceSeconds (message trigger), dedupKey, and trigger (manual, message, event with events, once with at, interval with everySeconds, cron) stay independent. Permissions: permissionMode (read_only|standard|full_access, default standard) governs all background tool execution (read_only denies writes and sends; standard allows workspace writes and drafts, downgrades outbox.send to draft, queues other non-host writes for approval, denies host writes; full_access executes all non-forbidden tools). op create defaults enabled=true. op upsert finds by non-empty dedupKey (regardless of enabled), updates fields in place, defaults enabled=true unless explicitly false, and recalculates nextRunAt (or creates if absent). op update replaces supplied fields of automationID without changing accepted Runs. op delete stops future triggers without canceling started Runs. op trigger starts a background Run and returns its ID; the chat wakes when it finishes, so do not poll.", false, true, 15, automationSaveSchema, "create", "upsert", "schedule", "start", "run", "trigger", "task", "job"), func(ctx context.Context, a Access, in taskInput) (any, error) {
+			if in.MCPBindings != nil {
+				if err := CanWriteMCPBindings(ctx); err != nil {
+					return nil, err
+				}
+			}
 			if in.Op != "create" && in.Op != "upsert" && in.TaskID == "" {
 				return nil, agenttool.ArgumentFailure(in.Op + " requires automationID")
 			}
@@ -439,10 +444,12 @@ type taskInput struct {
 	Enabled *bool `json:"enabled"`
 	// MessageFilters uses OR between items and AND within each item; an empty array clears them.
 	MessageFilters *[]model.MessageFilter `json:"messageFilters"`
+	// MCPBindings replaces all MCP bindings; an empty array clears them.
+	MCPBindings *[]model.MCPBinding `json:"mcpBindings"`
 }
 
 func (in taskInput) changes() model.AutomationChanges {
-	return model.AutomationChanges{BotID: in.BotID, PermissionMode: in.PermissionMode, RecentMessages: in.RecentMessages, DedupKey: in.DedupKey, DebounceSeconds: in.DebounceSeconds, Action: in.Action, Senders: in.Senders, Name: in.Name, Trigger: in.Trigger, Events: in.Events, At: in.At, EverySeconds: in.EverySeconds, Cron: in.Cron, SessionRules: in.SessionRules, Enabled: in.Enabled, MessageFilters: in.MessageFilters}
+	return model.AutomationChanges{BotID: in.BotID, PermissionMode: in.PermissionMode, RecentMessages: in.RecentMessages, DedupKey: in.DedupKey, DebounceSeconds: in.DebounceSeconds, Action: in.Action, Senders: in.Senders, Name: in.Name, Trigger: in.Trigger, Events: in.Events, At: in.At, EverySeconds: in.EverySeconds, Cron: in.Cron, SessionRules: in.SessionRules, Enabled: in.Enabled, MessageFilters: in.MessageFilters, MCPBindings: in.MCPBindings}
 }
 
 type taskOutput struct {
@@ -492,6 +499,8 @@ type taskOutput struct {
 	Enabled bool `json:"enabled"`
 	// MessageFilters is the complete filter configuration array.
 	MessageFilters jsontext.Value `json:"messageFilters"`
+	// MCPBindings lists on_demand MCP tool bindings attached to this Automation.
+	MCPBindings []model.MCPBinding `json:"mcpBindings,omitempty"`
 
 	// CreatedAt is in service local time.
 	CreatedAt time.Time `json:"createdAt"`
@@ -508,7 +517,11 @@ func taskValue(v model.Automation) (taskOutput, error) {
 			return taskOutput{}, err
 		}
 	}
-	return taskOutput{BotID: v.BotID, OwnerPlugin: v.OwnerPlugin, PermissionMode: cmp.Or(v.PermissionMode, model.ChatPermissionStandard), RecentMessages: v.RecentMessages, DedupKey: v.DedupKey, DebounceSeconds: v.DebounceSeconds, ArgumentPaths: v.ArgumentPaths, Action: action, Senders: v.Senders.Bytes(), ID: v.ID, Subject: v.Subject, Name: v.Name, Trigger: v.Trigger, Events: []string(v.Events), At: v.At.Local(), EverySeconds: v.EverySeconds, Cron: v.Cron, NextRunAt: v.NextRunAt.Local(), OnceConsumedAt: v.OnceConsumedAt, ScheduleError: v.ScheduleError, SessionRules: v.SessionRules.Bytes(), Enabled: v.Enabled, MessageFilters: v.MessageFilters.Bytes(), CreatedAt: v.CreatedAt.Local(), UpdatedAt: v.UpdatedAt.Local()}, nil
+	bindings := v.DecodeMCPBindings()
+	if len(bindings) == 0 {
+		bindings = nil
+	}
+	return taskOutput{BotID: v.BotID, OwnerPlugin: v.OwnerPlugin, PermissionMode: cmp.Or(v.PermissionMode, model.ChatPermissionStandard), RecentMessages: v.RecentMessages, DedupKey: v.DedupKey, DebounceSeconds: v.DebounceSeconds, ArgumentPaths: v.ArgumentPaths, Action: action, Senders: v.Senders.Bytes(), ID: v.ID, Subject: v.Subject, Name: v.Name, Trigger: v.Trigger, Events: []string(v.Events), At: v.At.Local(), EverySeconds: v.EverySeconds, Cron: v.Cron, NextRunAt: v.NextRunAt.Local(), OnceConsumedAt: v.OnceConsumedAt, ScheduleError: v.ScheduleError, SessionRules: v.SessionRules.Bytes(), Enabled: v.Enabled, MessageFilters: v.MessageFilters.Bytes(), MCPBindings: bindings, CreatedAt: v.CreatedAt.Local(), UpdatedAt: v.UpdatedAt.Local()}, nil
 }
 
 // runStageOutput distinguishes failures within one stage from earlier successful work.

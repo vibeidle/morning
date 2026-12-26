@@ -177,7 +177,7 @@ func TestOpenAPIContract(t *testing.T) {
 			}
 		}
 		success := "200"
-		if route.Method == "POST" && strings.HasSuffix(route.Path, "/apikeys") {
+		if route.Method == "POST" && (strings.HasSuffix(route.Path, "/apikeys") || route.Path == "/api/v1/mcp-servers") {
 			success = "201"
 		}
 		if route.Method == "POST" && route.Path == "/api/v1/outbox" {

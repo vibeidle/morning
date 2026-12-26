@@ -385,4 +385,13 @@ func TestCallFunctionWriteTimeout(t *testing.T) {
 	if got := service.callFunctionWriteTimeout("local-sample.add", ""); got != executeCallWriteTimeout {
 		t.Fatalf("plugin tool write timeout = %v, want %v", got, executeCallWriteTimeout)
 	}
+	if got := service.callFunctionWriteTimeout("mcp.kb.slow_op", ""); got < 615*time.Second {
+		t.Fatalf("mcp tool write timeout = %v, want >= %v", got, 615*time.Second)
+	}
+	if got := service.callFunctionWriteTimeout("mcp.kb.nested.op", ""); got < 615*time.Second {
+		t.Fatalf("nested mcp tool write timeout = %v, want >= %v", got, 615*time.Second)
+	}
+	if got := service.callFunctionWriteTimeout("mcp.list", ""); got >= 615*time.Second {
+		t.Fatalf("builtin mcp.list write timeout = %v, want < %v", got, 615*time.Second)
+	}
 }

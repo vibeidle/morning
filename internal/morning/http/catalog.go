@@ -19,6 +19,7 @@ import (
 const (
 	minCallFunctionWriteTimeout = 40 * time.Second
 	executeCallWriteTimeout     = 240 * time.Second
+	mcpCallWriteTimeout         = 615 * time.Second
 )
 
 // CatalogService is the shared JSON discovery and execution boundary.
@@ -137,6 +138,8 @@ func (s *Service) callFunctionWriteTimeout(name, channel string) time.Duration {
 		}
 	case name == "plugin.install", name == "plugin.list":
 		timeout = max(timeout, pluginSourceOperationTimeout)
+	case model.IsMCPServerTool(name):
+		timeout = max(timeout, mcpCallWriteTimeout)
 	case name == "execute", model.PluginToolName(name):
 		timeout = max(timeout, executeCallWriteTimeout)
 	}

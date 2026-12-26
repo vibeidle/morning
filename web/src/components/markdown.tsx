@@ -38,6 +38,7 @@ export type MarkdownProps = {
   workspaceLinks?: WorkspaceNode["links"];
   refs?: WorkspaceRefs;
   resolveWorkspacePaths?: boolean;
+  blockRemoteImages?: boolean;
   onNavigate?: (path: string) => void;
 };
 
@@ -574,12 +575,14 @@ function proseComponents({
   workspaceLinks,
   refs,
   resolveWorkspacePaths,
+  blockRemoteImages,
   onNavigate,
 }: {
   variant: "document" | "prose";
   workspaceLinks?: WorkspaceNode["links"];
   refs?: WorkspaceRefs;
   resolveWorkspacePaths?: boolean;
+  blockRemoteImages?: boolean;
   onNavigate?: (path: string) => void;
 }): Components {
   const isDoc = variant === "document";
@@ -605,6 +608,17 @@ function proseComponents({
     },
     img: ({ node: _node, src, alt, title, ...props }) => {
       const url = typeof src === "string" ? src : "";
+      if (blockRemoteImages) {
+        const label = `[${alt || messageText.image}]`;
+        if (url && externalHref(url)) {
+          return (
+            <a href={url} target="_blank" rel="noreferrer noopener" title={title}>
+              {label}
+            </a>
+          );
+        }
+        return <span>{label}</span>;
+      }
       if (isDoc) {
         return <DocumentImage key={url} reference={url} alt={alt} title={title} />;
       }
@@ -674,6 +688,7 @@ export default function Markdown({
   workspaceLinks,
   refs: propRefs,
   resolveWorkspacePaths,
+  blockRemoteImages = false,
   onNavigate,
 }: MarkdownProps) {
   const resolvedVariant: MarkdownVariant = variant ?? (channelID !== undefined ? "im" : "prose");
@@ -696,6 +711,7 @@ export default function Markdown({
           workspaceLinks,
           refs: effectiveRefs,
           resolveWorkspacePaths,
+          blockRemoteImages,
           onNavigate,
         });
 

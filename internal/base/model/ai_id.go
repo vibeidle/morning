@@ -9,7 +9,7 @@ import (
 )
 
 // BuiltinDomains lists the built-in catalog domains in capability-map order; each built-in tool is <domain>.<action>.
-var BuiltinDomains = []string{"doc", "table", "inbox", "channel", "local_agent", "message", "identity", "directory", "person", "outbox", "file", "plugin", "bot", "automation", "run", "attention", "pending_action", "analyze", "model", "skill", "httptool", "storage", "apikey", "remote", "webhook", "system", "chat"}
+var BuiltinDomains = []string{"doc", "table", "inbox", "channel", "local_agent", "message", "identity", "directory", "person", "outbox", "file", "plugin", "bot", "automation", "run", "attention", "pending_action", "analyze", "model", "skill", "httptool", "storage", "apikey", "remote", "webhook", "system", "chat", "mcp"}
 
 // HostToolNamespace reports a script host namespace; plugin packages cannot use it.
 func HostToolNamespace(name string) bool {

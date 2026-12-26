@@ -12,7 +12,8 @@ import (
 // CurrentVersion is the schema revision expected and stamped by this build.
 // Revision 1 is the implicit v0.0.1 schema before schema_meta existed.
 // Revision 2 adds schema_meta.
-const CurrentVersion int64 = 2
+// Revision 3 adds mcp_servers and mcp_bindings columns on bots and automations.
+const CurrentVersion int64 = 3
 
 // Revision records the registered schema fingerprint for a numbered schema version.
 type Revision struct {
@@ -33,6 +34,11 @@ var revisions = []Revision{
 		Version:  2,
 		SQLite:   "50acb43c5db459cc33e24c0a1e65f6fb5080ad7567f97bb82555df6218086de7",
 		Postgres: "ec28749e2f5abf5b8307459740538f86cb6fed9126286da398e4e16ef242fbe0",
+	},
+	{
+		Version:  3,
+		SQLite:   "3348e760935e44e037572d7f1c1be05ad9591d906d7d1d23fb2f14302eb7de47",
+		Postgres: "2e63ee03e5670ff8b4e174b74d0430792bb8d8cc7f1a78cbc1db5379c2b9ba3b",
 	},
 }
 

@@ -24,6 +24,8 @@ type ExecutionTarget struct {
 type ExecutionFacts struct {
 	ScriptReceiptID string            `json:"scriptReceiptID,omitempty"`
 	Targets         []ExecutionTarget `json:"targets,omitempty"`
+	Outcome         string            `json:"outcome,omitempty"`
+	TruncatedBytes  int               `json:"truncatedBytes,omitempty"`
 }
 
 func (snapshot PluginSnapshot) ExecutionTargets(invocation *InvocationInput) []ExecutionTarget {

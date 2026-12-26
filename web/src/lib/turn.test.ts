@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { chooseLocale } from "@/locales/locale-state";
 import type { Message } from "./api";
-import { applyFrame, buildRows, formatClock, kindsSentence, runningElapsed, toolSummarySentence, turnHeadline, turnHeadlineParts, turnOf, turnToolSummaryOf } from "./turn";
+import { applyFrame, buildRows, countUnknownOutcomes, formatBinaryBytes, formatClock, kindsSentence, runningElapsed, summaryBucketOf, toolSummarySentence, turnHeadline, turnHeadlineParts, turnOf, turnPayloadOf, turnToolSummaryOf } from "./turn";
+import { builtinDomains, originalCall } from "./chat-workspace-history";
 import { formatSpan } from "./utils";
 
 function msg(id: string, time: string, over: Partial<Message> = {}): Message {
@@ -270,6 +271,131 @@ describe("wording", () => {
     const turn = { startedAt: "2026-10-16T10:00:00Z", durationMs: 1000, changedFileCount: 0 };
     expect(runningElapsed(turn, started + 23_000)).toBe(23_000);
     expect(runningElapsed({ ...turn, startedAt: undefined }, started)).toBe(1000);
+  });
+
+  it("categorizes mcp.* tools into the mcp summary bucket and formats zh-Hans and en headlines", () => {
+    expect(summaryBucketOf({ kind: "command", name: "mcp.kb.doc_write", count: 1, failed: 0 })).toBe("mcp");
+    expect(summaryBucketOf({ kind: "read", name: "mcp.list", count: 1, failed: 0 })).toBe("mcp");
+    expect(summaryBucketOf({ kind: "read", name: "mcp.resource_read", count: 1, failed: 0 })).toBe("mcp");
+
+    const oneMcp = turnToolSummaryOf({
+      toolSummary: {
+        items: [{ kind: "command", name: "mcp.kb.doc_write", count: 1, failed: 0 }],
+        totalTools: 1,
+        failedTools: 0,
+      },
+    });
+    const multiMcp = turnToolSummaryOf({
+      toolSummary: {
+        items: [
+          { kind: "command", name: "mcp.kb.doc_write", count: 1, failed: 0 },
+          { kind: "read", name: "mcp.resource_read", count: 2, failed: 0 },
+        ],
+        totalTools: 3,
+        failedTools: 0,
+      },
+    });
+
+    expect(toolSummarySentence(oneMcp)).toBe("调用 1 次 MCP 工具");
+    expect(toolSummarySentence(multiMcp)).toBe("调用 3 次 MCP 工具");
+
+    chooseLocale("en");
+    try {
+      expect(toolSummarySentence(oneMcp)).toBe("called 1 MCP tool");
+      expect(toolSummarySentence(multiMcp)).toBe("called 3 MCP tools");
+    } finally {
+      chooseLocale("zh-Hans");
+    }
+  });
+
+  it("preserves outcome and truncatedBytes in turnPayloadOf and counts unique unknown outcomes", () => {
+    const meta = turnPayloadOf({
+      projectionVersion: 2,
+      callCards: [
+        { blockID: "b1", name: "mcp.kb.flaky_write", status: "failed", outcome: "unknown" },
+        { blockID: "b2", name: "mcp.kb.big_read", status: "succeeded", output: "head...tail", outputTruncated: true, truncatedBytes: 67584 },
+      ],
+    });
+    expect(meta.callCards).toHaveLength(2);
+    expect(meta.callCards[0]).toMatchObject({ blockID: "b1", outcome: "unknown", truncatedBytes: undefined });
+    expect(meta.callCards[1]).toMatchObject({ blockID: "b2", outcome: undefined, truncatedBytes: 67584 });
+
+    expect(
+      countUnknownOutcomes(meta.callCards, [
+        { id: "b1", position: 0, type: "tool", data: { name: "mcp.kb.flaky_write", outcome: "unknown" } },
+      ]),
+    ).toBe(1);
+    expect(
+      countUnknownOutcomes(meta.callCards, [
+        { id: "b1", position: 0, type: "tool", data: { name: "mcp.kb.flaky_write", outcome: "unknown" } },
+        { id: "b3", position: 2, type: "tool", data: { name: "mcp.kb.other_write", outcome: "unknown" } },
+      ]),
+    ).toBe(2);
+
+    expect(formatBinaryBytes(512)).toBe("512 B");
+    expect(formatBinaryBytes(67584)).toBe("66 KiB");
+    expect(formatBinaryBytes(1048576)).toBe("1.0 MiB");
+  });
+
+  it("surfaces unknown outcomes in turnHeadlineParts without marking them as self-healed (U-10)", () => {
+    const base = { durationMs: 4000, changedFileCount: 0 };
+    const singleUnknown = turnToolSummaryOf({
+      toolSummary: {
+        items: [{ kind: "command", name: "mcp.kb.flaky_write", count: 1, failed: 1 }],
+        totalTools: 1,
+        failedTools: 1,
+      },
+    });
+    const mixedSummary = turnToolSummaryOf({
+      toolSummary: {
+        items: [
+          { kind: "command", name: "mcp.kb.flaky_write", count: 1, failed: 1 },
+          { kind: "edit", name: "table.upsert", count: 2, failed: 1 },
+        ],
+        totalTools: 3,
+        failedTools: 2,
+      },
+    });
+
+    expect(turnHeadlineParts(base, "succeeded", singleUnknown, undefined, 1)).toEqual({
+      main: "已处理 4 秒 · 调用 1 次 MCP 工具",
+      suffix: "1 项结果未知",
+      suffixTone: "warning",
+    });
+    expect(turnHeadline(base, "succeeded", singleUnknown, 1)).toBe("已处理 4 秒 · 调用 1 次 MCP 工具 · 1 项结果未知");
+    expect(turnHeadlineParts(base, "succeeded", mixedSummary, undefined, 1)).toEqual({
+      main: "已处理 4 秒 · 调用 1 次 MCP 工具、更新表格 2 次",
+      suffix: "1 项结果未知 · 1 项自愈",
+      suffixTone: "warning",
+    });
+
+    chooseLocale("en");
+    try {
+      expect(turnHeadlineParts(base, "succeeded", singleUnknown, undefined, 1)).toEqual({
+        main: "Processed 4 s · called 1 MCP tool",
+        suffix: "1 outcome unknown",
+        suffixTone: "warning",
+      });
+      expect(turnHeadlineParts(base, "succeeded", singleUnknown, undefined, 2)).toEqual({
+        main: "Processed 4 s · called 1 MCP tool",
+        suffix: "2 outcomes unknown",
+        suffixTone: "warning",
+      });
+      expect(turnHeadlineParts(base, "succeeded", mixedSummary, undefined, 1)).toEqual({
+        main: "Processed 4 s · called 1 MCP tool, updated tables 2 times",
+        suffix: "1 outcome unknown · 1 recovered",
+        suffixTone: "warning",
+      });
+    } finally {
+      chooseLocale("zh-Hans");
+    }
+  });
+
+  it("includes mcp in builtinDomains so mcp.* tools are never misclassified as plugin functions", () => {
+    expect(builtinDomains.has("mcp")).toBe(true);
+    expect(originalCall({ name: "mcp.kb.doc_write", output: JSON.stringify({ ok: true }) }, "succeeded")).toBeUndefined();
+    expect(originalCall({ name: "mcp.list", output: JSON.stringify({ items: [] }) }, "succeeded")).toBeUndefined();
+    expect(originalCall({ name: "custom_plugin.sync", output: JSON.stringify({ ok: true }) }, "succeeded")).toBeDefined();
   });
 });
 

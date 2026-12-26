@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   AlertCircle,
@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   Puzzle,
+  Server,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -33,10 +34,19 @@ import {
   unwrap,
   type Automation,
   type Bot,
+  type MCPServer,
+  type MCPServerDetail,
   type Run,
   type RunsResp,
 } from "@/lib/api";
 import { normalizePermissionMode, permissionModeLabel } from "@/lib/automations";
+import {
+  classifyBoundToolStatus,
+  effectiveMCPToolMode,
+  mcpServerDetailQuery,
+  mcpServersQuery,
+  serverAllowsResourceBinding,
+} from "@/lib/mcp";
 import { modShortcut } from "@/lib/platform";
 import { formatPromptPlainText } from "@/lib/prompt-mentions";
 import {
@@ -62,6 +72,7 @@ import {
   type WorkspaceNode,
 } from "@/lib/workspace";
 import { formatMessage } from "@/locales/format-message";
+import { mcpText } from "@/locales/mcp";
 import { liveCopy } from "@/locales/operations-copy";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
@@ -573,6 +584,272 @@ function BotSoulCard({
   );
 }
 
+function BotMCPSection({ bot }: { bot: Bot }) {
+  const locale = useLocale();
+  const zh = locale === "zh-Hans";
+  const bindings = bot.mcpBindings ?? [];
+
+  const serversQuery = useQuery(mcpServersQuery());
+  const servers = useMemo(() => serversQuery.data ?? [], [serversQuery.data]);
+  const serversByID = useMemo(() => new Map(servers.map((s) => [s.id, s] as const)), [servers]);
+
+  const detailServerIDs = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of bindings) {
+      if (serversByID.has(item.serverID)) ids.add(item.serverID);
+    }
+    for (const server of servers) {
+      if (server.mode === "disabled" || !server.lastSyncedAt) continue;
+      if (server.mode === "enabled" || server.toolOverrideCount > 0) {
+        ids.add(server.id);
+      }
+    }
+    return [...ids];
+  }, [bindings, servers, serversByID]);
+
+  const detailQueries = useQueries({
+    queries: detailServerIDs.map((id) => mcpServerDetailQuery(id)),
+  });
+
+  const serverDetails = useMemo(() => {
+    const map = new Map<string, MCPServerDetail>();
+    for (let i = 0; i < detailServerIDs.length; i += 1) {
+      const detail = detailQueries[i]?.data;
+      if (detail) map.set(detailServerIDs[i], detail);
+    }
+    return map;
+  }, [detailServerIDs, detailQueries]);
+
+  const globalOnServers = useMemo(() => {
+    const list: Array<{ server: MCPServer; enabledCount: number; hasResources: boolean }> = [];
+    for (const server of servers) {
+      if (server.mode === "disabled" || !server.lastSyncedAt) continue;
+      const detail = serverDetails.get(server.id);
+      let enabledCount = 0;
+      if (detail) {
+        for (const tool of detail.tools) {
+          const eff = effectiveMCPToolMode(detail.mode, tool.overrideMode || detail.toolModes?.[tool.name]);
+          if (eff === "enabled") enabledCount += 1;
+        }
+      } else if (server.mode === "enabled") {
+        enabledCount = Math.max(0, server.toolCount - server.onDemandToolCount);
+      }
+      const hasResources = server.mode === "enabled" && server.resourcesSupported;
+      if (enabledCount > 0 || hasResources) {
+        list.push({ server, enabledCount, hasResources });
+      }
+    }
+    return list;
+  }, [servers, serverDetails]);
+
+  return (
+    <section
+      aria-label={mcpText.externalToolsTitle}
+      data-bot-mcp-section=""
+      className="flex min-w-0 flex-col gap-3 rounded-lg border border-border-subtle bg-background p-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Server className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <h2 className="text-xs font-semibold text-foreground">{mcpText.externalToolsTitle}</h2>
+        </div>
+        <Button type="button" variant="outline" size="sm" asChild>
+          <Link to="/bots/$botID/mcp" params={{ botID: bot.id }}>
+            <span>{mcpText.manageBindings}</span>
+            <ChevronRight className="size-3.5" aria-hidden />
+          </Link>
+        </Button>
+      </div>
+
+      {globalOnServers.length > 0 && (
+        <div className="grid gap-1.5" data-bot-mcp-global-summary="">
+          <div className="flex items-baseline justify-between gap-2 text-xs">
+            <span className="font-medium text-foreground">
+              {zh ? "所有 Bot 可用" : "Available to all Bots"}
+            </span>
+            <span className="text-[11px] text-muted-foreground">
+              {zh ? "不需要绑定" : "No binding needed"}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {globalOnServers.map(({ server, enabledCount, hasResources }) => (
+              <Link
+                key={server.id}
+                to="/ai/mcp/$serverID"
+                params={{ serverID: server.id }}
+                className="inline-flex items-center gap-1.5 rounded-control border border-border-subtle bg-sidebar/60 px-2.5 py-1 text-xs transition-colors hover:bg-hover"
+              >
+                <span className="font-medium text-foreground">{server.name}</span>
+                <span className="text-muted-foreground tabular">
+                  {formatMessage(mcpText.toolsCount, { count: enabledCount })}
+                </span>
+                {hasResources && (
+                  <span className="text-muted-foreground">· {mcpText.summaryResourceCapableBadge}</span>
+                )}
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="grid gap-2" data-bot-mcp-bindings-summary="">
+        <span className="text-xs font-medium text-foreground">
+          {zh ? "只给这个 Bot 的按需工具" : "Only for this Bot"}
+        </span>
+
+        {bindings.length === 0 ? (
+          <p className="text-xs text-muted-foreground">{mcpText.bindingEmptyPlaceholder}</p>
+        ) : (
+          <div className="divide-y divide-border-subtle overflow-hidden rounded-control border border-border-subtle">
+            {bindings.map((bindingItem) => {
+              const server = serversByID.get(bindingItem.serverID);
+              const detail = serverDetails.get(bindingItem.serverID);
+              const isMissing = serversQuery.isSuccess && !server;
+              const isOff = Boolean(server && server.mode === "disabled");
+              const isUnsynced = Boolean(server && !server.lastSyncedAt);
+              const allowsRes = Boolean(server && serverAllowsResourceBinding(server));
+
+              let staleCount = 0;
+              let maybeStaleCount = 0;
+              let disabledCount = 0;
+              let enabledCount = 0;
+              if (!bindingItem.allTools && detail && detail.lastSyncedAt) {
+                for (const toolName of bindingItem.tools ?? []) {
+                  const st = classifyBoundToolStatus(detail, toolName);
+                  if (st === "stale") staleCount += 1;
+                  else if (st === "maybe_stale") maybeStaleCount += 1;
+                  else if (st === "disabled") disabledCount += 1;
+                  else if (st === "enabled") enabledCount += 1;
+                }
+              }
+
+              const scopeLabel = bindingItem.allTools
+                ? allowsRes
+                  ? mcpText.detailRefAllToolsAndResources
+                  : mcpText.detailRefAllTools
+                : formatMessage(mcpText.detailRefSelectedTools, { count: bindingItem.tools?.length ?? 0 });
+
+              const previewTools = bindingItem.allTools ? [] : (bindingItem.tools ?? []).slice(0, 4);
+              const extraToolCount = bindingItem.allTools
+                ? 0
+                : Math.max(0, (bindingItem.tools?.length ?? 0) - previewTools.length);
+
+              return (
+                <div
+                  key={bindingItem.serverID}
+                  data-bot-mcp-binding={bindingItem.serverID}
+                  className="grid gap-1.5 px-3 py-2.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      {server ? (
+                        <Link
+                          to="/ai/mcp/$serverID"
+                          params={{ serverID: server.id }}
+                          className="truncate font-medium text-foreground hover:text-primary hover:underline"
+                        >
+                          {server.name}
+                        </Link>
+                      ) : (
+                        <span className="truncate font-mono font-medium text-foreground">
+                          {bindingItem.serverID}
+                        </span>
+                      )}
+                      {server?.slug && (
+                        <span className="rounded-chip bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                          {server.slug}
+                        </span>
+                      )}
+                    </div>
+                    <Badge tone="neutral">{scopeLabel}</Badge>
+                  </div>
+
+                  {previewTools.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {previewTools.map((toolName) => (
+                        <code
+                          key={toolName}
+                          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+                        >
+                          {toolName}
+                        </code>
+                      ))}
+                      {extraToolCount > 0 && (
+                        <span className="text-[11px] text-muted-foreground">+{extraToolCount}</span>
+                      )}
+                    </div>
+                  )}
+
+                  {isMissing && (
+                    <div className="flex items-center gap-1.5 text-warning">
+                      <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+                      <span>{mcpText.bindingServerMissingNotice}</span>
+                    </div>
+                  )}
+
+                  {isOff && (
+                    <p className="text-muted-foreground">{mcpText.bindingServerDisabledNotice}</p>
+                  )}
+
+                  {!isMissing && isUnsynced && (
+                    <p className="text-muted-foreground">{mcpText.bindingServerUnsyncedNotice}</p>
+                  )}
+
+                  {(staleCount > 0 || maybeStaleCount > 0 || disabledCount > 0 || enabledCount > 0) && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {staleCount > 0 && (
+                        <Badge tone="warning" className="gap-1">
+                          <AlertTriangle className="size-3 shrink-0" aria-hidden />
+                          <span>
+                            {zh
+                              ? `${staleCount} 个工具${mcpText.toolStatusStale}`
+                              : `${staleCount} ${mcpText.toolStatusStale}`}
+                          </span>
+                        </Badge>
+                      )}
+                      {maybeStaleCount > 0 && (
+                        <Badge tone="warning" className="gap-1">
+                          <AlertTriangle className="size-3 shrink-0" aria-hidden />
+                          <span>
+                            {zh
+                              ? `${maybeStaleCount} 个工具${mcpText.toolStatusMaybeStale}`
+                              : `${maybeStaleCount} ${mcpText.toolStatusMaybeStale}`}
+                          </span>
+                        </Badge>
+                      )}
+                      {disabledCount > 0 && (
+                        <span className="text-muted-foreground">
+                          {zh
+                            ? `${disabledCount} 个${mcpText.toolStatusDisabledOnServer}`
+                            : `${disabledCount} ${mcpText.toolStatusDisabledOnServer}`}
+                        </span>
+                      )}
+                      {enabledCount > 0 && (
+                        <span className="text-muted-foreground">
+                          {zh
+                            ? `${enabledCount} 个已全局开启`
+                            : `${enabledCount} globally on`}
+                        </span>
+                      )}
+                      <Link
+                        to="/bots/$botID/mcp"
+                        params={{ botID: bot.id }}
+                        className="font-medium text-primary hover:underline"
+                      >
+                        {zh ? "查看" : "Review"}
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function BotLibrarySection({ bot }: { bot: Bot }) {
   useLocale();
   const dirPath = botLibraryDir(bot);
@@ -856,6 +1133,8 @@ export function BotDetailArticle({
         onDirtyChange={onSoulDirtyChange}
         onEditingChange={onSoulEditingChange}
       />
+
+      {!isPluginBot && <BotMCPSection bot={bot} />}
 
       <div className={isPluginBot ? "grid grid-cols-1 gap-4" : "grid grid-cols-1 gap-4 @min-[640px]/article:grid-cols-2"}>
         <section

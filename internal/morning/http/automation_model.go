@@ -98,6 +98,9 @@ type AutomationResp struct {
 	// MessageFilters uses OR across items and AND within each item; an empty array adds no conditions.
 	MessageFilters []MessageFilterReq `json:"messageFilters" binding:"required"`
 
+	// MCPBindings grants this Automation access to on_demand MCP tools (and resources when allTools is true).
+	MCPBindings []MCPBindingDTO `json:"mcpBindings"`
+
 	// LastRun summarizes the latest non-trial Run for this Automation, omitted when it has never run.
 	LastRun *AutomationLastRunResp `json:"lastRun,omitempty"`
 
@@ -147,6 +150,9 @@ type CreateAutomationReq struct {
 
 	// MessageFilters uses OR across items and AND within each item; an empty array clears additional conditions.
 	MessageFilters *[]MessageFilterReq `json:"messageFilters"`
+
+	// MCPBindings optionally binds on_demand MCP tools to this Automation.
+	MCPBindings *[]MCPBindingDTO `json:"mcpBindings"`
 }
 
 // UpdateAutomationReq replaces only explicitly supplied top-level fields without affecting in-flight executions.
@@ -184,6 +190,9 @@ type UpdateAutomationReq struct {
 
 	// MessageFilters uses OR across items and AND within each item; an empty array clears additional conditions.
 	MessageFilters *[]MessageFilterReq `json:"messageFilters"`
+
+	// MCPBindings replaces all MCP bindings; omission preserves them and an empty array clears them.
+	MCPBindings *[]MCPBindingDTO `json:"mcpBindings"`
 }
 
 func (r CreateAutomationReq) changes() model.AutomationChanges {
@@ -201,6 +210,7 @@ func (r CreateAutomationReq) changes() model.AutomationChanges {
 		EverySeconds:    r.EverySeconds,
 		Cron:            r.Cron,
 		Enabled:         r.Enabled,
+		MCPBindings:     mcpBindingsFromDTO(r.MCPBindings),
 	}
 	if r.BotID != nil {
 		id := base.BotID(*r.BotID)
@@ -238,6 +248,7 @@ func (r UpdateAutomationReq) changes() model.AutomationChanges {
 		EverySeconds:    r.EverySeconds,
 		Cron:            r.Cron,
 		Enabled:         r.Enabled,
+		MCPBindings:     mcpBindingsFromDTO(r.MCPBindings),
 	}
 	if r.BotID != nil {
 		id := base.BotID(*r.BotID)
@@ -352,6 +363,7 @@ func automationResp(v model.Automation) (AutomationResp, error) {
 		Enabled:         v.Enabled,
 		Suspended:       v.Suspended,
 		MessageFilters:  filters,
+		MCPBindings:     mcpBindingDTOs(v.DecodeMCPBindings()),
 		ID:              string(v.ID),
 		Subject:         string(v.Subject),
 		Name:            v.Name,

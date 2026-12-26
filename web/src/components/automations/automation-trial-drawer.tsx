@@ -24,6 +24,7 @@ import {
 import { useChannels } from "@/lib/channels";
 import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
+import { mcpText } from "@/locales/mcp";
 import { useLocale } from "@/locales/runtime";
 import { workbenchText } from "@/locales/workbench";
 
@@ -210,7 +211,12 @@ export function AutomationTrialDrawer({
           <form onSubmit={handleSubmit} className="grid content-start gap-3.5" noValidate>
             <div className="flex items-start gap-2 rounded-control border border-border bg-muted/60 px-3 py-2 text-xs text-foreground">
               <Info className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <span>{workbenchText.trialNoSideEffects}</span>
+              <div className="grid gap-1">
+                <span>{workbenchText.trialNoSideEffects}</span>
+                <span className="text-muted-foreground" data-trial-mcp-notice="">
+                  {mcpText.trialMCPNotice}
+                </span>
+              </div>
             </div>
 
             <Field label={workbenchText.trialFieldChannel} required>

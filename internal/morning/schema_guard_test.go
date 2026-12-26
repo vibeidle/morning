@@ -740,8 +740,9 @@ func TestUpgradeFromV1MatchesFreshSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read backups dir: %v", err)
 	}
-	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "schema-v1-to-v2-") {
-		t.Fatalf("backups entries = %v, want exactly one schema-v1-to-v2-* dir", entries)
+	wantPrefix := fmt.Sprintf("schema-v1-to-v%d-", schema.CurrentVersion)
+	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), wantPrefix) {
+		t.Fatalf("backups entries = %v, want exactly one %s* dir", entries, wantPrefix)
 	}
 	backupPath := filepath.Join(backupsDir, entries[0].Name())
 	bakMorning := filepath.Join(backupPath, "morning.db")
@@ -921,8 +922,9 @@ func TestA4EmptyTablesLegacyDBTreatedAsV1AndBackedUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(filepath.Join(home, "backups"))
-	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "schema-v1-to-v2-") {
-		t.Fatalf("expected 1 schema-v1-to-v2 backup for empty-table legacy DB, got entries=%v err=%v", entries, err)
+	wantPrefix := fmt.Sprintf("schema-v1-to-v%d-", schema.CurrentVersion)
+	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), wantPrefix) {
+		t.Fatalf("expected 1 %s backup for empty-table legacy DB, got entries=%v err=%v", wantPrefix, entries, err)
 	}
 }
 
@@ -1318,7 +1320,8 @@ func TestA11ConsecutiveFailedUpgradesRetainEarliestAndLatest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(extTarget, "manifest.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(extTarget, filepath.Join(backupsDir, "schema-v1-to-v2-20250101T000000.000Z")); err != nil {
+	wantPrefix := fmt.Sprintf("schema-v1-to-v%d-", schema.CurrentVersion)
+	if err := os.Symlink(extTarget, filepath.Join(backupsDir, wantPrefix+"20250101T000000.000Z")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1339,7 +1342,7 @@ func TestA11ConsecutiveFailedUpgradesRetainEarliestAndLatest(t *testing.T) {
 	}
 	var managed []string
 	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), "schema-v1-to-v2-") {
+		if !strings.HasPrefix(e.Name(), wantPrefix) {
 			continue
 		}
 		info, lErr := os.Lstat(filepath.Join(backupsDir, e.Name()))

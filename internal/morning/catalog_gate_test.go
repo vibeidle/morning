@@ -88,7 +88,7 @@ func TestBuiltinCatalogGate(t *testing.T) {
 	t.Parallel()
 	databasetest.RunConfig(t, func(t *testing.T, connection database.Config) {
 		app := startAssembledApp(t, connection)
-		want := map[string]int{"doc": 6, "table": 9, "inbox": 1, "channel": 5, "local_agent": 2, "message": 3, "identity": 6, "directory": 1, "person": 2, "outbox": 4, "file": 3, "plugin": 9, "bot": 4, "automation": 3, "run": 2, "attention": 1, "pending_action": 1, "analyze": 2, "model": 3, "skill": 2, "httptool": 2, "storage": 2, "apikey": 2, "remote": 2, "webhook": 2, "system": 3, "chat": 3}
+		want := map[string]int{"doc": 6, "table": 9, "inbox": 1, "channel": 5, "local_agent": 2, "message": 3, "identity": 6, "directory": 1, "person": 2, "outbox": 4, "file": 3, "plugin": 9, "bot": 4, "automation": 3, "run": 2, "attention": 1, "pending_action": 1, "analyze": 2, "model": 3, "skill": 2, "httptool": 2, "storage": 2, "apikey": 2, "remote": 2, "webhook": 2, "system": 3, "chat": 3, "mcp": 5}
 		got := map[string]int{}
 		var direct []string
 		byID := map[string]gateTool{}
@@ -126,8 +126,8 @@ func TestBuiltinCatalogGate(t *testing.T) {
 		for _, n := range got {
 			total += n
 		}
-		if total != 85 {
-			t.Errorf("domain tools = %d, want 85", total)
+		if total != 90 {
+			t.Errorf("domain tools = %d, want 90", total)
 		}
 		if once, ok := byID["automation.once"]; ok {
 			t.Errorf("removed legacy plugin follow-up tool automation.once must not be registered: %+v", once)
@@ -155,9 +155,14 @@ func TestBuiltinCatalogGate(t *testing.T) {
 		}
 		t.Logf("built-in map: %d bytes; largest domain schema: %s at %d bytes", len(builtinMap), largestID, largest)
 
+		conditionalMCPResources := map[string]bool{
+			"mcp.resource_list":      true,
+			"mcp.resource_templates": true,
+			"mcp.resource_read":      true,
+		}
 		var names []string
 		for id := range byID {
-			if strings.Contains(id, ".") {
+			if strings.Contains(id, ".") && !conditionalMCPResources[id] {
 				names = append(names, id)
 			}
 		}
@@ -171,6 +176,10 @@ func TestBuiltinCatalogGate(t *testing.T) {
 			if len(result.Missing) > 0 || !slices.Equal(slices.Sorted(slices.Values(found)), batch) {
 				t.Errorf("names %v returned %v, missing %v", batch, found, result.Missing)
 			}
+		}
+		resResult := searchCatalog(t, app, url.Values{"names": {"mcp.resource_list", "mcp.resource_templates", "mcp.resource_read"}})
+		if len(resResult.Items) != 0 || len(resResult.Missing) != 3 {
+			t.Errorf("mcp resource tools without resource-capable server: items=%v missing=%v, want 0 items and 3 missing", resResult.Items, resResult.Missing)
 		}
 	})
 }
@@ -333,6 +342,11 @@ func TestCatalogRecall100Intents(t *testing.T) {
 			{q: "read a write receipt", want: "system.audit"},
 			{q: "show tool call history", want: "system.audit"},
 			{q: "list built-in chat sessions", want: "chat.list"},
+			{q: "list external mcp servers", want: "mcp.list"},
+			{q: "add an external MCP server with API key", want: "mcp.manage"},
+			{q: "discover Magpie MCP servers", want: "mcp.manage"},
+			{q: "disable one tool on an MCP server", want: "mcp.manage"},
+			{q: "probe an external MCP server endpoint", want: "mcp.manage"},
 			{q: "find unanswered mentions", want: "inbox.unanswered_mentions"},
 			{q: "change chat max steps", want: "chat.config"},
 			{q: "create a new chat session", want: "chat.session"},
@@ -350,8 +364,8 @@ func TestCatalogRecall100Intents(t *testing.T) {
 			{q: "lead", want: "crm.score_lead", domain: "crm", kind: "read"},
 			{q: "sync contacts", want: "crm.sync_contacts", kind: "write"},
 		}
-		if len(intents) != 106 {
-			t.Fatalf("intent set has %d entries, want 106", len(intents))
+		if len(intents) != 111 {
+			t.Fatalf("intent set has %d entries, want 111", len(intents))
 		}
 		covered := map[string]bool{}
 		for _, intent := range intents {
@@ -393,8 +407,8 @@ func TestCatalogRecall100Intents(t *testing.T) {
 			}
 		}
 		t.Logf("catalog recall: %d/%d intents with the expected tool in the top 5", hits, len(intents))
-		if hits < 101 {
-			t.Errorf("catalog recall %d/%d, want at least 101", hits, len(intents))
+		if hits < 106 {
+			t.Errorf("catalog recall %d/%d, want at least 106", hits, len(intents))
 		}
 
 		for _, batch := range [][]string{functions, extensions} {

@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useRef } from "react
 
 export type SettingsSection = "general" | "network" | "storage" | "channels" | "models" | "tools-skills" | "plugins" | "about";
 export type NetworkLeaf = "gateway" | "apikeys" | "remotes" | "webhooks";
-export type ToolsSkillsLeaf = "tools" | "skills";
+export type ToolsSkillsLeaf = "tools" | "mcp" | "skills";
 export type PluginsLeaf = "plugins-installed" | "plugins-discover" | "plugins-settings";
 type SettingsOptions = { networkLeaf?: NetworkLeaf; toolsSkillsLeaf?: ToolsSkillsLeaf; pluginsLeaf?: PluginsLeaf };
 
@@ -41,6 +41,7 @@ export const settingsLinks = {
   channels: { to: "/channels" },
   models: { to: "/ai/models" },
   tools: { to: "/ai/tools" },
+  mcp: { to: "/ai/mcp" },
   skills: { to: "/ai/skills" },
   "plugins-installed": { to: "/settings/plugins" },
   "plugins-discover": { to: "/settings/plugins/discover" },
@@ -53,6 +54,7 @@ export type SettingsLeaf = keyof typeof settingsLinks;
 /** settingsLeaf matches management routes without classifying Channel details or plugin views as Settings. */
 export function settingsLeaf(pathname: string): SettingsLeaf | undefined {
   const path = pathname.replace(/\/$/, "");
+  if (path === "/ai/mcp" || /^\/ai\/mcp\/.+$/.test(path)) return "mcp";
   if (/^\/webhooks\/[^/]+$/.test(path)) return "webhooks";
   if (/^\/admin\/remotes\/[^/]+$/.test(path)) return "remotes";
   if (path === "/settings/plugins/discover" || path === "/settings/plugins/review") return "plugins-discover";
@@ -71,6 +73,7 @@ export function settingsSection(leaf: SettingsLeaf): SettingsSection {
     case "webhooks":
       return "network";
     case "tools":
+    case "mcp":
     case "skills":
       return "tools-skills";
     case "plugins-installed":
@@ -96,7 +99,7 @@ export function useSettingsNavigation(isAdmin: boolean, closeOverlays: () => voi
   useEffect(() => {
     if (!leaf) return;
     lastSettingsRef.current = location.href;
-    if (leaf === "tools" || leaf === "skills") lastToolsSkills.current = leaf;
+    if (leaf === "tools" || leaf === "mcp" || leaf === "skills") lastToolsSkills.current = leaf;
     else if (leaf === "gateway" || leaf === "apikeys" || leaf === "remotes" || leaf === "webhooks") lastNetwork.current = leaf;
     else if (leaf === "plugins-installed" || leaf === "plugins-discover" || leaf === "plugins-settings") lastPlugins.current = leaf;
   }, [leaf, location.href]);
@@ -130,7 +133,7 @@ export function useSettingsNavigation(isAdmin: boolean, closeOverlays: () => voi
     open: !!leaf,
     section,
     networkLeaf: section === "network" ? leaf as NetworkLeaf : undefined,
-    toolsSkillsLeaf: leaf === "tools" || leaf === "skills" ? leaf : undefined,
+    toolsSkillsLeaf: leaf === "tools" || leaf === "mcp" || leaf === "skills" ? leaf : undefined,
     pluginsLeaf: section === "plugins" ? leaf as PluginsLeaf : undefined,
   };
   return { controller: { state, openSettings }, toggleSettings };

@@ -66,11 +66,18 @@ type Automation struct {
 	Suspended bool `json:"suspended,omitempty" gorm:"column:suspended;type:boolean;not null;default:false"`
 	// MessageFilters contains []MessageFilter; entries use OR, fields within an entry use AND, and empty adds no conditions.
 	MessageFilters sqltype.JSON `json:"messageFilters" gorm:"column:message_filters;type:json;not null"`
+	// MCPBindings contains []MCPBinding granting on_demand MCP tools to this Automation.
+	MCPBindings sqltype.JSON `json:"mcpBindings" gorm:"column:mcp_bindings;type:json;not null;default:'[]'"`
 
 	// CreatedAt is the creation time in UTC.
 	CreatedAt time.Time `json:"createdAt" gorm:"column:created_at;type:time;not null"`
 	// UpdatedAt is the latest configuration modification time in UTC.
 	UpdatedAt time.Time `json:"updatedAt" gorm:"column:updated_at;type:time;not null"`
+}
+
+// DecodeMCPBindings returns the Automation's parsed MCP bindings, defaulting to an empty slice on NULL or invalid JSON.
+func (a Automation) DecodeMCPBindings() []MCPBinding {
+	return DecodeMCPBindings(a.MCPBindings)
 }
 
 // TableName fixes the table name.
@@ -112,6 +119,9 @@ type AutomationChanges struct {
 
 	// MessageFilters replaces all filters; an empty array clears additional conditions.
 	MessageFilters *[]MessageFilter
+
+	// MCPBindings replaces all MCP bindings; an empty array clears them.
+	MCPBindings *[]MCPBinding
 }
 
 // SessionRef identifies a source session in a Channel.

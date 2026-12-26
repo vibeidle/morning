@@ -305,9 +305,10 @@ func isChatApprovedExec(ctx context.Context, name string) bool {
 }
 
 // isChatApprovableLeafTool reports whether a non-read-only tool can be discovered and requested via
-// Chat 4A interactive approval in standard mode (excludes internal host/script ops and secret questions).
+// Chat 4A interactive approval in standard mode (excludes internal host/script ops, secret questions,
+// and external MCP Server tools which are governed by two-level MCP availability instead of 4A cards).
 func isChatApprovableLeafTool(name string) bool {
-	if name == "" || permissionExemptOperations[name] || standardWriteAllowlist[name] {
+	if name == "" || permissionExemptOperations[name] || standardWriteAllowlist[name] || model.IsMCPServerTool(name) {
 		return false
 	}
 	switch name {
@@ -388,6 +389,15 @@ func CheckChatPermission(mode, name string, readOnly bool) error {
 	if normalized == model.ChatPermissionFullAccess {
 		return nil
 	}
+	if model.IsMCPServerTool(name) {
+		if normalized == model.ChatPermissionReadOnly {
+			return agenttool.Deny(fmt.Sprintf(
+				"Permission mode %q blocks %q. Ask the user to switch Chat permissions to Standard or Full access if they want to run it.",
+				normalized, name,
+			))
+		}
+		return nil
+	}
 	if permissionExemptOperations[name] {
 		return nil
 	}
@@ -427,11 +437,17 @@ func BackgroundPermissionDecision(mode, toolID string, readOnly bool) Background
 		normalized = model.ChatPermissionReadOnly
 	}
 	switch toolID {
-	case "ask_user", "pending_action.act", SecretQuestionOperation:
+	case "ask_user", "pending_action.act", SecretQuestionOperation, "mcp.manage":
 		return BackgroundDecisionDeny
 	}
 	if IsPluginWriteTool(toolID) {
 		return BackgroundDecisionDeny
+	}
+	if model.IsMCPServerTool(toolID) {
+		if normalized == model.ChatPermissionReadOnly {
+			return BackgroundDecisionDeny
+		}
+		return BackgroundDecisionAllow
 	}
 	if permissionExemptOperations[toolID] {
 		return BackgroundDecisionAllow

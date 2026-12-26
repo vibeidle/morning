@@ -111,6 +111,7 @@ type ToolSearch struct {
 type CapabilityMap struct {
 	Plugins  []CapabilityPlugin  `json:"plugins"`
 	Channels []CapabilityChannel `json:"channels"`
+	MCP      []CapabilityMCP     `json:"mcp,omitempty"`
 }
 
 // CapabilityPlugin is an installed function offered as a Chat entry.
@@ -124,4 +125,13 @@ type CapabilityChannel struct {
 	ID    string   `json:"id"`
 	Name  string   `json:"name,omitempty"`
 	Tools []string `json:"tools"`
+}
+
+// CapabilityMCP summarizes a visible external MCP Server and its caller-accessible tool count.
+type CapabilityMCP struct {
+	Slug         string `json:"slug"`
+	Name         string `json:"name"`
+	ToolCount    int    `json:"toolCount"`
+	HasResources bool   `json:"hasResources,omitempty"`
+	Summary      string `json:"summary,omitempty"`
 }

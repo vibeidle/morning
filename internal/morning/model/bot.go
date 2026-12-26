@@ -9,6 +9,7 @@ import (
 
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/morning/mention"
+	"github.com/vibeidle/morning/pkg/database/sqltype"
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
@@ -152,16 +153,22 @@ type Bot struct {
 	Enabled     bool       `json:"enabled" gorm:"column:enabled;type:boolean;not null;default:true"`
 	// UserEnabled preserves the raw user-controlled enabled bit before applying !Suspended;
 	// Enabled holds the effective state (UserEnabled && !Suspended) after Store reads so all Go callers see effective state.
-	UserEnabled bool      `json:"-" gorm:"-"`
-	Suspended   bool      `json:"suspended,omitempty" gorm:"column:suspended;type:boolean;not null;default:false"`
-	OwnerPlugin string    `json:"ownerPlugin,omitempty" gorm:"column:owner_plugin;type:text;not null;default:'';uniqueIndex:idx_bots_owner_plugin_key,where:owner_plugin <> ''"`
-	OwnerKey    string    `json:"ownerKey,omitempty" gorm:"column:owner_key;type:text;not null;default:'';uniqueIndex:idx_bots_owner_plugin_key,where:owner_plugin <> ''"`
-	Soul        string    `json:"soul,omitempty" gorm:"column:soul;type:text;not null;default:''"`
-	StopEpoch   int64     `json:"-" gorm:"column:stop_epoch;type:bigint;not null;default:0"`
-	Model       string    `json:"model" gorm:"column:model;type:text;not null;default:''"`
-	SoulPath    string    `json:"soulPath" gorm:"column:soul_path;type:text;not null;default:''"`
-	CreatedAt   time.Time `json:"createdAt" gorm:"column:created_at;type:time;not null"`
-	UpdatedAt   time.Time `json:"updatedAt" gorm:"column:updated_at;type:time;not null"`
+	UserEnabled bool         `json:"-" gorm:"-"`
+	Suspended   bool         `json:"suspended,omitempty" gorm:"column:suspended;type:boolean;not null;default:false"`
+	OwnerPlugin string       `json:"ownerPlugin,omitempty" gorm:"column:owner_plugin;type:text;not null;default:'';uniqueIndex:idx_bots_owner_plugin_key,where:owner_plugin <> ''"`
+	OwnerKey    string       `json:"ownerKey,omitempty" gorm:"column:owner_key;type:text;not null;default:'';uniqueIndex:idx_bots_owner_plugin_key,where:owner_plugin <> ''"`
+	Soul        string       `json:"soul,omitempty" gorm:"column:soul;type:text;not null;default:''"`
+	StopEpoch   int64        `json:"-" gorm:"column:stop_epoch;type:bigint;not null;default:0"`
+	Model       string       `json:"model" gorm:"column:model;type:text;not null;default:''"`
+	SoulPath    string       `json:"soulPath" gorm:"column:soul_path;type:text;not null;default:''"`
+	MCPBindings sqltype.JSON `json:"mcpBindings" gorm:"column:mcp_bindings;type:json;not null;default:'[]'"`
+	CreatedAt   time.Time    `json:"createdAt" gorm:"column:created_at;type:time;not null"`
+	UpdatedAt   time.Time    `json:"updatedAt" gorm:"column:updated_at;type:time;not null"`
+}
+
+// DecodeMCPBindings returns the Bot's parsed MCP bindings, defaulting to an empty slice on NULL or invalid JSON.
+func (b Bot) DecodeMCPBindings() []MCPBinding {
+	return DecodeMCPBindings(b.MCPBindings)
 }
 
 // ApplyEffectiveState preserves the raw user-controlled enabled flag in UserEnabled
@@ -193,6 +200,7 @@ type BotChanges struct {
 	Model       *string
 	Soul        *string
 	SoulPath    *string
+	MCPBindings *[]MCPBinding
 }
 
 // BotDisableSummary reports the concrete work canceled when a Bot is disabled.
@@ -305,6 +313,11 @@ func ValidateBotChanges(c BotChanges) error {
 		}
 		if p != "" && !strings.HasPrefix(p, "/") {
 			return errors.ErrInvalidArgument.New("Bot soulPath must be an absolute Library path.")
+		}
+	}
+	if c.MCPBindings != nil {
+		if _, err := NormalizeMCPBindings(*c.MCPBindings); err != nil {
+			return err
 		}
 	}
 	return nil

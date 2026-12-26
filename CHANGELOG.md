@@ -4,6 +4,12 @@ All notable external contract and breaking changes to `morning` are documented i
 
 ## Unreleased
 
+### Streamable HTTP MCP Client
+
+- **External MCP Servers & Two-Level Scope**: Added Streamable HTTP MCP Client support (`mcp_servers` table and `bots`/`automations` `mcp_bindings`, advancing database schema revision to `CurrentVersion = 3`). Servers support three-state scope (`disabled`, `enabled`, `on_demand`) with per-tool overrides, lazy pooled connections, progress-resetting timeouts, credential masking/redaction, and explicit Bot/Automation bindings.
+- **Agent Runtime & Management Chat Integration**: Exposed external MCP tools (`mcp.<slug>.<tool>`) and built-in `mcp.list`, `mcp.resource_list`, `mcp.resource_templates`, `mcp.resource_read`, and admin-only `mcp.manage` through Morning's unified `search` / `call` / `execute` catalog with secret isolation and approval guards.
+- **Embedded Web Console**: Added `/ai/mcp` server management pages (list, overview, dedicated tools & resources subpages with inline resource preview, guided create/edit form with live probe, JSON import, and local Magpie discovery), read-only MCP filter in `/ai/tools`, and Bot/Automation MCP binding editors.
+
 ### Database Migration Safety
 
 - **Schema Versioning & Downgrade Guard**: Added `schema_meta` tracking (`CurrentVersion = 2`, with `v0.0.1` as implicit revision 1). Starting an older `morning` build against a newer database now fails closed with `schema.database_too_new` before mutating database or WAL files, and the desktop app displays the actionable diagnostic details instead of the generic offline page.

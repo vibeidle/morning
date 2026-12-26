@@ -1437,6 +1437,14 @@
                         "$ref": "#/components/schemas/http.AutomationLastRunResp",
                         "description": "LastRun summarizes the latest non-trial Run for this Automation, omitted when it has never run."
                     },
+                    "mcpBindings": {
+                        "description": "MCPBindings grants this Automation access to on_demand MCP tools (and resources when allTools is true).",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPBindingDTO"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
                     "messageFilters": {
                         "description": "MessageFilters uses OR across items and AND within each item; an empty array adds no conditions.",
                         "items": {
@@ -2026,6 +2034,14 @@
                     "id": {
                         "description": "ID is the server-generated Bot TypeID with the bot_ prefix.",
                         "type": "string"
+                    },
+                    "mcpBindings": {
+                        "description": "MCPBindings grants this Bot access to on_demand MCP tools (and resources when allTools is true).",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPBindingDTO"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     },
                     "model": {
                         "description": "Model optionally overrides the default model for this Bot.",
@@ -4014,6 +4030,14 @@
                         "minimum": 0,
                         "type": "integer"
                     },
+                    "mcpBindings": {
+                        "description": "MCPBindings optionally binds on_demand MCP tools to this Automation.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPBindingDTO"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
                     "messageFilters": {
                         "description": "MessageFilters uses OR across items and AND within each item; an empty array clears additional conditions.",
                         "items": {
@@ -4079,6 +4103,14 @@
                     "description": {
                         "description": "Description optionally describes the Bot (derived from soul when omitted).",
                         "type": "string"
+                    },
+                    "mcpBindings": {
+                        "description": "MCPBindings optionally binds on_demand MCP tools to this Bot.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPBindingDTO"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     },
                     "model": {
                         "description": "Model optionally overrides the default model.",
@@ -4172,6 +4204,63 @@
                     "category",
                     "sourceURI",
                     "targetURI"
+                ],
+                "type": "object"
+            },
+            "http.CreateMCPServerReq": {
+                "properties": {
+                    "description": {
+                        "description": "Description optionally summarizes the server's purpose.",
+                        "type": "string"
+                    },
+                    "headers": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "Headers optionally configures static HTTP headers sent with every MCP request.",
+                        "type": "object"
+                    },
+                    "mode": {
+                        "description": "Mode is the default availability mode (defaults to on_demand when omitted).",
+                        "enum": [
+                            "disabled",
+                            "enabled",
+                            "on_demand"
+                        ],
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Name is the human-readable display name.",
+                        "type": "string"
+                    },
+                    "slug": {
+                        "description": "Slug is the globally unique immutable identifier (1-32 chars: lowercase letters, digits, _, -).",
+                        "type": "string"
+                    },
+                    "sync": {
+                        "description": "Sync triggers an initial snapshot sync right after creation when true or omitted (default true).",
+                        "type": "boolean"
+                    },
+                    "timeoutSeconds": {
+                        "description": "TimeoutSeconds optionally configures the per-call idle/no-progress timeout (5-600, defaults to 60).",
+                        "type": "integer"
+                    },
+                    "toolModes": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "ToolModes optionally configures per-tool mode overrides (values: disabled, enabled, on_demand).",
+                        "type": "object"
+                    },
+                    "url": {
+                        "description": "URL is the Streamable HTTP endpoint URL (http or https without userinfo).",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "name",
+                    "slug",
+                    "url"
                 ],
                 "type": "object"
             },
@@ -5017,6 +5106,72 @@
                     "counts",
                     "labels",
                     "pinned"
+                ],
+                "type": "object"
+            },
+            "http.DiscoverMagpieReq": {
+                "properties": {
+                    "apiKey": {
+                        "description": "APIKey optionally supplies a Magpie Bearer API key when the gateway requires authentication.",
+                        "type": "string"
+                    },
+                    "baseURL": {
+                        "description": "BaseURL optionally overrides the gateway base URL (defaults to gateway.json or http://127.0.0.1:3425).",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "http.DiscoverMagpieResp": {
+                "properties": {
+                    "baseURL": {
+                        "description": "BaseURL is the resolved Magpie gateway base URL that was probed.",
+                        "type": "string"
+                    },
+                    "error": {
+                        "description": "Error contains a safe redacted error message when discovery failed or partially failed.",
+                        "type": "string"
+                    },
+                    "found": {
+                        "description": "Found reports whether a Magpie gateway responded at baseURL.",
+                        "type": "boolean"
+                    },
+                    "hub": {
+                        "$ref": "#/components/schemas/http.MagpieEndpointResp",
+                        "description": "Hub describes the Magpie MCP Hub endpoint when mcpHub is true."
+                    },
+                    "mcpHub": {
+                        "description": "MCPHub reports whether the Magpie gateway exposes the MCP Hub endpoint.",
+                        "type": "boolean"
+                    },
+                    "requiresKey": {
+                        "description": "RequiresKey reports whether /v1/magpie/mcp returned 401 and needs an API key.",
+                        "type": "boolean"
+                    },
+                    "servers": {
+                        "description": "Servers lists discovered standalone built-in MCP servers.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MagpieEndpointResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "signedIn": {
+                        "description": "SignedIn lists discovered OAuth-proxied MCP servers.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MagpieEndpointResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "version": {
+                        "description": "Version is the reported Magpie gateway version.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "baseURL",
+                    "found"
                 ],
                 "type": "object"
             },
@@ -6135,6 +6290,31 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.CallFunctionResp",
+                        "description": "Data is supplementary information for this error, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional safe English error description.",
+                        "type": "string"
+                    },
+                    "messageParams": {
+                        "additionalProperties": {},
+                        "description": "MessageParams carries safe scalar parameters (string or finite number) for UI localization.",
+                        "type": "object"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.FailureResp-http_MCPServerDeleteConflictResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is a semantic dot-separated error identifier.",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.MCPServerDeleteConflictResp",
                         "description": "Data is supplementary information for this error, omitted when absent."
                     },
                     "message": {
@@ -8195,6 +8375,650 @@
                 },
                 "required": [
                     "key"
+                ],
+                "type": "object"
+            },
+            "http.MCPBindingDTO": {
+                "properties": {
+                    "allTools": {
+                        "description": "AllTools grants access to all on_demand tools and resources on this MCP server when true.",
+                        "type": "boolean"
+                    },
+                    "serverID": {
+                        "description": "ServerID is the MCP server TypeID with the mcp_ prefix.",
+                        "type": "string"
+                    },
+                    "tools": {
+                        "description": "Tools lists exact upstream raw tool names when allTools is false.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "required": [
+                    "serverID"
+                ],
+                "type": "object"
+            },
+            "http.MCPBindingReferenceResp": {
+                "properties": {
+                    "allTools": {
+                        "description": "AllTools reports whether the binding grants access to all on_demand tools and resources on the server.",
+                        "type": "boolean"
+                    },
+                    "id": {
+                        "description": "ID is the referencing Bot or Automation ID.",
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Name is the display name of the referencing Bot or Automation.",
+                        "type": "string"
+                    },
+                    "tools": {
+                        "description": "Tools lists the explicitly bound upstream tool names when allTools is false.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "required": [
+                    "id",
+                    "name"
+                ],
+                "type": "object"
+            },
+            "http.MCPResourcePreviewItemResp": {
+                "properties": {
+                    "kind": {
+                        "description": "Kind is \"text\" for UTF-8 text items or \"binary\" for binary blobs (raw base64 is never returned).",
+                        "enum": [
+                            "text",
+                            "binary"
+                        ],
+                        "type": "string"
+                    },
+                    "mimeType": {
+                        "description": "MIMEType is the optional media type of this content item.",
+                        "type": "string"
+                    },
+                    "sizeBytes": {
+                        "description": "SizeBytes is the full byte length of the underlying text or decoded binary blob.",
+                        "type": "integer"
+                    },
+                    "text": {
+                        "description": "Text contains the bounded UTF-8 text preview when kind is \"text\".",
+                        "type": "string"
+                    },
+                    "truncated": {
+                        "description": "Truncated reports whether this text item was truncated to fit the 200 KiB total response budget.",
+                        "type": "boolean"
+                    },
+                    "truncatedBytes": {
+                        "description": "TruncatedBytes reports how many bytes were omitted from this item when truncated is true.",
+                        "type": "integer"
+                    },
+                    "uri": {
+                        "description": "URI is the content item URI returned by the upstream server.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "kind",
+                    "sizeBytes",
+                    "uri"
+                ],
+                "type": "object"
+            },
+            "http.MCPResourceResp": {
+                "properties": {
+                    "description": {
+                        "description": "Description summarizes what the resource contains.",
+                        "type": "string"
+                    },
+                    "mimeType": {
+                        "description": "MIMEType is the optional media type advertised by the MCP server.",
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Name is the machine-readable resource name.",
+                        "type": "string"
+                    },
+                    "title": {
+                        "description": "Title is an optional human-readable display title.",
+                        "type": "string"
+                    },
+                    "uri": {
+                        "description": "URI is the resource URI advertised by the MCP server.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "name",
+                    "uri"
+                ],
+                "type": "object"
+            },
+            "http.MCPResourceTemplateResp": {
+                "properties": {
+                    "description": {
+                        "description": "Description summarizes what the resource template resolves to.",
+                        "type": "string"
+                    },
+                    "mimeType": {
+                        "description": "MIMEType is the optional media type advertised by the MCP server.",
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Name is the machine-readable template name.",
+                        "type": "string"
+                    },
+                    "title": {
+                        "description": "Title is an optional human-readable display title.",
+                        "type": "string"
+                    },
+                    "uriTemplate": {
+                        "description": "URITemplate is the RFC 6570 URI template advertised by the MCP server.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "name",
+                    "uriTemplate"
+                ],
+                "type": "object"
+            },
+            "http.MCPServerDeleteConflictResp": {
+                "properties": {
+                    "automationIDs": {
+                        "description": "AutomationIDs lists referencing Automation IDs.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "automations": {
+                        "description": "Automations lists referencing Automations with names and binding scopes.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPBindingReferenceResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "botIDs": {
+                        "description": "BotIDs lists referencing Bot IDs.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "bots": {
+                        "description": "Bots lists referencing Bots with names and binding scopes.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPBindingReferenceResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "required": [
+                    "automationIDs",
+                    "automations",
+                    "botIDs",
+                    "bots"
+                ],
+                "type": "object"
+            },
+            "http.MCPServerDetailResp": {
+                "properties": {
+                    "automations": {
+                        "description": "Automations lists Automations currently referencing this MCP server.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPBindingReferenceResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "bots": {
+                        "description": "Bots lists Bots currently referencing this MCP server.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPBindingReferenceResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "configVersion": {
+                        "description": "ConfigVersion increments on every configuration mutation to guard asynchronous snapshot commits.",
+                        "type": "integer"
+                    },
+                    "createdAt": {
+                        "description": "CreatedAt is the creation time in the server's local time zone.",
+                        "format": "date-time",
+                        "type": "string"
+                    },
+                    "description": {
+                        "description": "Description summarizes the server's purpose.",
+                        "type": "string"
+                    },
+                    "headers": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "Headers contains the configured static HTTP headers with values masked.",
+                        "type": "object"
+                    },
+                    "id": {
+                        "description": "ID is the server-generated MCP server TypeID with the mcp_ prefix.",
+                        "type": "string"
+                    },
+                    "instructions": {
+                        "description": "Instructions is the server instructions string from the last successful sync (truncated to 4 KiB).",
+                        "type": "string"
+                    },
+                    "lastError": {
+                        "description": "LastError records the redacted error message from the last failed sync, cleared on successful sync.",
+                        "type": "string"
+                    },
+                    "lastSyncedAt": {
+                        "description": "LastSyncedAt is the timestamp of the last successful snapshot sync, omitted if never synced.",
+                        "format": "date-time",
+                        "type": "string"
+                    },
+                    "mode": {
+                        "description": "Mode is the server-level default availability mode; disabled overrides all per-tool overrides.",
+                        "enum": [
+                            "disabled",
+                            "enabled",
+                            "on_demand"
+                        ],
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Name is the human-readable display name.",
+                        "type": "string"
+                    },
+                    "onDemandToolCount": {
+                        "description": "OnDemandToolCount is the number of cached tools whose effective mode is currently on_demand.",
+                        "type": "integer"
+                    },
+                    "protocolVersion": {
+                        "description": "ProtocolVersion is the negotiated MCP protocol version from the last successful sync.",
+                        "type": "string"
+                    },
+                    "referenceCount": {
+                        "description": "ReferenceCount is the total number of Bots and Automations binding this server.",
+                        "type": "integer"
+                    },
+                    "resourceCount": {
+                        "description": "ResourceCount is the number of cached static resources in the last synced snapshot.",
+                        "type": "integer"
+                    },
+                    "resourceTemplateCount": {
+                        "description": "ResourceTemplateCount is the number of cached resource templates in the last synced snapshot.",
+                        "type": "integer"
+                    },
+                    "resourceTemplates": {
+                        "description": "ResourceTemplates lists all cached RFC 6570 resource templates.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPResourceTemplateResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "resources": {
+                        "description": "Resources lists all cached static resources (excluding ui:// URIs).",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPResourceResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "resourcesSupported": {
+                        "description": "ResourcesSupported reports whether the upstream server advertised MCP resources capability.",
+                        "type": "boolean"
+                    },
+                    "serverName": {
+                        "description": "ServerName is the upstream server implementation name from the last successful sync.",
+                        "type": "string"
+                    },
+                    "serverVersion": {
+                        "description": "ServerVersion is the upstream server implementation version from the last successful sync.",
+                        "type": "string"
+                    },
+                    "slug": {
+                        "description": "Slug is the unique immutable server identifier used in canonical tool names (mcp.<slug>.<tool>).",
+                        "type": "string"
+                    },
+                    "snapshotWarnings": {
+                        "description": "SnapshotWarnings lists non-fatal truncation or degradation notices recorded during the last successful sync.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "timeoutSeconds": {
+                        "description": "TimeoutSeconds is the per-call idle/no-progress timeout in seconds.",
+                        "type": "integer"
+                    },
+                    "toolCount": {
+                        "description": "ToolCount is the number of cached tools in the last synced snapshot.",
+                        "type": "integer"
+                    },
+                    "toolModes": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "ToolModes is the raw persisted per-tool mode override map (absent key means inherit from server mode).",
+                        "type": "object"
+                    },
+                    "toolOverrideCount": {
+                        "description": "ToolOverrideCount is the number of persisted per-tool mode overrides.",
+                        "type": "integer"
+                    },
+                    "tools": {
+                        "description": "Tools lists all cached upstream tools along with their effective and override modes.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPToolResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "updatedAt": {
+                        "description": "UpdatedAt is the latest modification time in the server's local time zone.",
+                        "format": "date-time",
+                        "type": "string"
+                    },
+                    "url": {
+                        "description": "URL is the Streamable HTTP endpoint URL.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "automations",
+                    "bots",
+                    "configVersion",
+                    "createdAt",
+                    "headers",
+                    "id",
+                    "mode",
+                    "name",
+                    "onDemandToolCount",
+                    "referenceCount",
+                    "resourceCount",
+                    "resourceTemplateCount",
+                    "resourceTemplates",
+                    "resources",
+                    "resourcesSupported",
+                    "slug",
+                    "timeoutSeconds",
+                    "toolCount",
+                    "toolModes",
+                    "toolOverrideCount",
+                    "tools",
+                    "updatedAt",
+                    "url"
+                ],
+                "type": "object"
+            },
+            "http.MCPServerResp": {
+                "properties": {
+                    "configVersion": {
+                        "description": "ConfigVersion increments on every configuration mutation to guard asynchronous snapshot commits.",
+                        "type": "integer"
+                    },
+                    "createdAt": {
+                        "description": "CreatedAt is the creation time in the server's local time zone.",
+                        "format": "date-time",
+                        "type": "string"
+                    },
+                    "description": {
+                        "description": "Description summarizes the server's purpose.",
+                        "type": "string"
+                    },
+                    "headers": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "Headers contains the configured static HTTP headers with values masked.",
+                        "type": "object"
+                    },
+                    "id": {
+                        "description": "ID is the server-generated MCP server TypeID with the mcp_ prefix.",
+                        "type": "string"
+                    },
+                    "lastError": {
+                        "description": "LastError records the redacted error message from the last failed sync, cleared on successful sync.",
+                        "type": "string"
+                    },
+                    "lastSyncedAt": {
+                        "description": "LastSyncedAt is the timestamp of the last successful snapshot sync, omitted if never synced.",
+                        "format": "date-time",
+                        "type": "string"
+                    },
+                    "mode": {
+                        "description": "Mode is the server-level default availability mode; disabled overrides all per-tool overrides.",
+                        "enum": [
+                            "disabled",
+                            "enabled",
+                            "on_demand"
+                        ],
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Name is the human-readable display name.",
+                        "type": "string"
+                    },
+                    "onDemandToolCount": {
+                        "description": "OnDemandToolCount is the number of cached tools whose effective mode is currently on_demand.",
+                        "type": "integer"
+                    },
+                    "protocolVersion": {
+                        "description": "ProtocolVersion is the negotiated MCP protocol version from the last successful sync.",
+                        "type": "string"
+                    },
+                    "referenceCount": {
+                        "description": "ReferenceCount is the total number of Bots and Automations binding this server.",
+                        "type": "integer"
+                    },
+                    "resourceCount": {
+                        "description": "ResourceCount is the number of cached static resources in the last synced snapshot.",
+                        "type": "integer"
+                    },
+                    "resourceTemplateCount": {
+                        "description": "ResourceTemplateCount is the number of cached resource templates in the last synced snapshot.",
+                        "type": "integer"
+                    },
+                    "resourcesSupported": {
+                        "description": "ResourcesSupported reports whether the upstream server advertised MCP resources capability.",
+                        "type": "boolean"
+                    },
+                    "serverName": {
+                        "description": "ServerName is the upstream server implementation name from the last successful sync.",
+                        "type": "string"
+                    },
+                    "serverVersion": {
+                        "description": "ServerVersion is the upstream server implementation version from the last successful sync.",
+                        "type": "string"
+                    },
+                    "slug": {
+                        "description": "Slug is the unique immutable server identifier used in canonical tool names (mcp.<slug>.<tool>).",
+                        "type": "string"
+                    },
+                    "snapshotWarnings": {
+                        "description": "SnapshotWarnings lists non-fatal truncation or degradation notices recorded during the last successful sync.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "timeoutSeconds": {
+                        "description": "TimeoutSeconds is the per-call idle/no-progress timeout in seconds.",
+                        "type": "integer"
+                    },
+                    "toolCount": {
+                        "description": "ToolCount is the number of cached tools in the last synced snapshot.",
+                        "type": "integer"
+                    },
+                    "toolOverrideCount": {
+                        "description": "ToolOverrideCount is the number of persisted per-tool mode overrides.",
+                        "type": "integer"
+                    },
+                    "updatedAt": {
+                        "description": "UpdatedAt is the latest modification time in the server's local time zone.",
+                        "format": "date-time",
+                        "type": "string"
+                    },
+                    "url": {
+                        "description": "URL is the Streamable HTTP endpoint URL.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "configVersion",
+                    "createdAt",
+                    "headers",
+                    "id",
+                    "mode",
+                    "name",
+                    "onDemandToolCount",
+                    "referenceCount",
+                    "resourceCount",
+                    "resourceTemplateCount",
+                    "resourcesSupported",
+                    "slug",
+                    "timeoutSeconds",
+                    "toolCount",
+                    "toolOverrideCount",
+                    "updatedAt",
+                    "url"
+                ],
+                "type": "object"
+            },
+            "http.MCPServersResp": {
+                "properties": {
+                    "items": {
+                        "description": "Items contains all configured MCP servers.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPServerResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "required": [
+                    "items"
+                ],
+                "type": "object"
+            },
+            "http.MCPToolResp": {
+                "properties": {
+                    "description": {
+                        "description": "Description summarizes what the upstream tool does.",
+                        "type": "string"
+                    },
+                    "effectiveMode": {
+                        "description": "EffectiveMode is the resolved availability mode after applying the server mode and any per-tool override.",
+                        "enum": [
+                            "disabled",
+                            "enabled",
+                            "on_demand"
+                        ],
+                        "type": "string"
+                    },
+                    "inputSchema": {
+                        "additionalProperties": true,
+                        "description": "InputSchema is the normalized JSON Schema object describing the tool arguments.",
+                        "type": "object"
+                    },
+                    "name": {
+                        "description": "Name is the exact upstream wire tool name.",
+                        "type": "string"
+                    },
+                    "outputSchema": {
+                        "additionalProperties": true,
+                        "description": "OutputSchema is the optional JSON Schema object describing structured tool output.",
+                        "type": "object"
+                    },
+                    "overrideMode": {
+                        "description": "OverrideMode is the explicit per-tool override when set; empty means inherited from the server mode.",
+                        "enum": [
+                            "disabled",
+                            "enabled",
+                            "on_demand"
+                        ],
+                        "type": "string"
+                    },
+                    "readOnlyHint": {
+                        "description": "ReadOnlyHint is the upstream informational read-only annotation, if declared.",
+                        "type": "boolean"
+                    },
+                    "title": {
+                        "description": "Title is an optional human-readable display title.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "name"
+                ],
+                "type": "object"
+            },
+            "http.MagpieEndpointResp": {
+                "properties": {
+                    "description": {
+                        "description": "Description summarizes the endpoint when provided by Magpie.",
+                        "type": "string"
+                    },
+                    "existingServerID": {
+                        "description": "ExistingServerID is populated when an MCP server with the same URL is already registered.",
+                        "type": "string"
+                    },
+                    "kind": {
+                        "description": "Kind classifies the discovered endpoint: standalone server, OAuth signed_in server, or hub.",
+                        "enum": [
+                            "server",
+                            "signed_in",
+                            "hub"
+                        ],
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Name is the human-readable endpoint name.",
+                        "type": "string"
+                    },
+                    "path": {
+                        "description": "Path is the endpoint path relative to the Magpie gateway base URL.",
+                        "type": "string"
+                    },
+                    "slug": {
+                        "description": "Slug is the suggested immutable MCP server slug.",
+                        "type": "string"
+                    },
+                    "suggestedMode": {
+                        "description": "SuggestedMode is the recommended initial availability mode for this endpoint.",
+                        "enum": [
+                            "disabled",
+                            "enabled",
+                            "on_demand"
+                        ],
+                        "type": "string"
+                    },
+                    "url": {
+                        "description": "URL is the full Streamable HTTP URL (without ?tools=on-demand for Hub).",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "kind",
+                    "name",
+                    "slug",
+                    "url"
                 ],
                 "type": "object"
             },
@@ -14042,6 +14866,111 @@
                 ],
                 "type": "object"
             },
+            "http.ProbeMCPServerReq": {
+                "properties": {
+                    "headers": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "Headers optionally overrides static HTTP headers (follows the same mask-preservation and URL-change rules as PUT).",
+                        "type": "object"
+                    },
+                    "id": {
+                        "description": "ID optionally selects an existing MCP server whose stored URL, headers, and timeout serve as defaults.",
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Name is accepted and ignored during stateless probing (never mutates the stored server name or snapshot).",
+                        "type": "string"
+                    },
+                    "timeoutSeconds": {
+                        "description": "TimeoutSeconds optionally overrides the timeout in seconds (5-600).",
+                        "type": "integer"
+                    },
+                    "url": {
+                        "description": "URL is the Streamable HTTP endpoint URL to probe (required when id is omitted).",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "http.ProbeMCPServerResp": {
+                "properties": {
+                    "error": {
+                        "description": "Error contains the redacted failure description when ok is false.",
+                        "type": "string"
+                    },
+                    "instructions": {
+                        "description": "Instructions is the server instructions string (truncated to 4 KiB).",
+                        "type": "string"
+                    },
+                    "latencyMs": {
+                        "description": "LatencyMs is the total probe duration in milliseconds.",
+                        "type": "integer"
+                    },
+                    "ok": {
+                        "description": "OK reports whether the MCP handshake and tool discovery succeeded.",
+                        "type": "boolean"
+                    },
+                    "protocolVersion": {
+                        "description": "ProtocolVersion is the negotiated MCP protocol version.",
+                        "type": "string"
+                    },
+                    "resourceTemplates": {
+                        "description": "ResourceTemplates lists the discovered RFC 6570 resource templates.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPResourceTemplateResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "resources": {
+                        "description": "Resources lists the discovered static resources (excluding ui:// URIs).",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPResourceResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "resourcesSupported": {
+                        "description": "ResourcesSupported reports whether the upstream server advertised MCP resources capability.",
+                        "type": "boolean"
+                    },
+                    "serverName": {
+                        "description": "ServerName is the upstream server implementation name.",
+                        "type": "string"
+                    },
+                    "serverVersion": {
+                        "description": "ServerVersion is the upstream server implementation version.",
+                        "type": "string"
+                    },
+                    "tools": {
+                        "description": "Tools lists the discovered upstream tools.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPToolResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "warnings": {
+                        "description": "Warnings lists non-fatal truncation or degradation notices collected during probing.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "required": [
+                    "latencyMs",
+                    "ok",
+                    "resourceTemplates",
+                    "resources",
+                    "resourcesSupported",
+                    "tools"
+                ],
+                "type": "object"
+            },
             "http.ProfileOverridesPatchReq": {
                 "properties": {
                     "city": {
@@ -14452,6 +15381,44 @@
                 "required": [
                     "kind",
                     "providerID"
+                ],
+                "type": "object"
+            },
+            "http.ReadMCPResourceReq": {
+                "properties": {
+                    "uri": {
+                        "description": "URI is the resource URI to read (expanded from a template when previewing a resource template; ui:// is rejected).",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "uri"
+                ],
+                "type": "object"
+            },
+            "http.ReadMCPResourceResp": {
+                "properties": {
+                    "items": {
+                        "description": "Items contains the previewed resource content items.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPResourcePreviewItemResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "latencyMs": {
+                        "description": "LatencyMs is the resource read duration in milliseconds.",
+                        "type": "integer"
+                    },
+                    "uri": {
+                        "description": "URI is the requested resource URI.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "items",
+                    "latencyMs",
+                    "uri"
                 ],
                 "type": "object"
             },
@@ -18600,6 +19567,30 @@
                 ],
                 "type": "object"
             },
+            "http.SuccessResp-http_DiscoverMagpieResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.DiscoverMagpieResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
             "http.SuccessResp-http_EntityRelationResp": {
                 "properties": {
                     "code": {
@@ -19284,6 +20275,54 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.LocalAgentsResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_MCPServerDetailResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.MCPServerDetailResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_MCPServersResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.MCPServersResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -20700,6 +21739,54 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.PrincipalResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_ProbeMCPServerResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.ProbeMCPServerResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_ReadMCPResourceResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.ReadMCPResourceResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -25584,6 +26671,14 @@
                         "minimum": 0,
                         "type": "integer"
                     },
+                    "mcpBindings": {
+                        "description": "MCPBindings replaces all MCP bindings; omission preserves them and an empty array clears them.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPBindingDTO"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
                     "messageFilters": {
                         "description": "MessageFilters uses OR across items and AND within each item; an empty array clears additional conditions.",
                         "items": {
@@ -25646,6 +26741,14 @@
                     "description": {
                         "description": "Description optionally updates the description.",
                         "type": "string"
+                    },
+                    "mcpBindings": {
+                        "description": "MCPBindings optionally replaces all MCP bindings; omission preserves them and an empty array clears them.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.MCPBindingDTO"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     },
                     "model": {
                         "description": "Model optionally updates the model override.",
@@ -25809,6 +26912,50 @@
                         "maximum": 65535,
                         "minimum": 1,
                         "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "http.UpdateMCPServerReq": {
+                "properties": {
+                    "description": {
+                        "description": "Description optionally updates the server description.",
+                        "type": "string"
+                    },
+                    "headers": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "Headers optionally replaces the complete static HTTP header map (matching masked values preserve originals unless url changed).",
+                        "type": "object"
+                    },
+                    "mode": {
+                        "description": "Mode optionally updates the default availability mode.",
+                        "enum": [
+                            "disabled",
+                            "enabled",
+                            "on_demand"
+                        ],
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Name optionally updates the human-readable display name.",
+                        "type": "string"
+                    },
+                    "timeoutSeconds": {
+                        "description": "TimeoutSeconds optionally updates the per-call idle/no-progress timeout (5-600).",
+                        "type": "integer"
+                    },
+                    "toolModes": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "ToolModes optionally replaces the complete per-tool override map (omitted keys revert to inherit).",
+                        "type": "object"
+                    },
+                    "url": {
+                        "description": "URL optionally updates the Streamable HTTP URL (clears cached snapshot and requires re-entering masked headers).",
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -30957,6 +32104,16 @@
                             }
                         },
                         "description": "Operation not permitted"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Referenced MCP server not found"
                     },
                     "409": {
                         "content": {
@@ -41798,6 +42955,927 @@
                 "summary": "Log out",
                 "tags": [
                     "Authentication"
+                ]
+            }
+        },
+        "/api/v1/mcp-servers": {
+            "get": {
+                "description": "Administrator only. List all configured external Streamable HTTP MCP servers with masked headers, capability counts, snapshot warnings, sync state, and reference counts.",
+                "operationId": "listMCPServers",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_MCPServersResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP service unavailable"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Storage or service error"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "List MCP servers",
+                "tags": [
+                    "Tool"
+                ]
+            },
+            "post": {
+                "description": "Administrator only. Create an external Streamable HTTP MCP server configuration and optionally trigger an immediate capability sync (sync defaults to true; sync failures do not roll back creation and are recorded in lastError).",
+                "operationId": "createMCPServer",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.CreateMCPServerReq",
+                                "description": "MCP server configuration",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "MCP server configuration",
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_MCPServerDetailResp"
+                                }
+                            }
+                        },
+                        "description": "Created"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid input"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Slug conflict"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP service unavailable"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Storage or service error"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Create an MCP server",
+                "tags": [
+                    "Tool"
+                ]
+            }
+        },
+        "/api/v1/mcp-servers/discover-magpie": {
+            "post": {
+                "description": "Administrator only. Probe a local or remote Magpie gateway (/v1 and /v1/magpie/mcp) and return discovered standalone servers, OAuth-proxied servers, and the Magpie MCP Hub endpoint, annotating any URLs already registered in Morning. Unreachable or non-Magpie endpoints return 200 with found=false; 401 returns 200 with found=true and requiresKey=true.",
+                "operationId": "discoverMagpieMCP",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.DiscoverMagpieReq",
+                                "description": "Optional Magpie gateway base URL and API key",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "Optional Magpie gateway base URL and API key"
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_DiscoverMagpieResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid input"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP service unavailable"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Storage or service error"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Discover Magpie MCP endpoints",
+                "tags": [
+                    "Tool"
+                ]
+            }
+        },
+        "/api/v1/mcp-servers/probe": {
+            "post": {
+                "description": "Administrator only. Perform a stateless Streamable HTTP MCP handshake and capability discovery without mutating stored configurations or the connection pool. When id is provided, stored URL, headers, and timeout serve as defaults overlaid by any supplied fields; changing the URL rejects preserved masked headers.",
+                "operationId": "probeMCPServer",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.ProbeMCPServerReq",
+                                "description": "Probe parameters",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "Probe parameters",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_ProbeMCPServerResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid input or masked header reuse on URL change"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Referenced MCP server not found"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP service unavailable"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Storage or service error"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Probe an MCP server",
+                "tags": [
+                    "Tool"
+                ]
+            }
+        },
+        "/api/v1/mcp-servers/{id}": {
+            "delete": {
+                "description": "Administrator only. Delete an MCP server and close any pooled session. When Bots or Automations still reference the server and force is not true, returns 409 Conflict with detailed Bot and Automation reference lists; force=true atomically strips bindings and deletes the server.",
+                "operationId": "deleteMCPServer",
+                "parameters": [
+                    {
+                        "description": "MCP server TypeID (mcp_ prefix)",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Atomically remove referencing Bot and Automation bindings before deleting",
+                        "in": "query",
+                        "name": "force",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid input"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP server not found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.FailureResp-http_MCPServerDeleteConflictResp"
+                                }
+                            }
+                        },
+                        "description": "MCP server is still referenced by Bots or Automations"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP service unavailable"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Storage or service error"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Delete an MCP server",
+                "tags": [
+                    "Tool"
+                ]
+            },
+            "get": {
+                "description": "Administrator only. Return one MCP server's configuration (with masked headers and raw toolModes), cached instructions, tools with effective/override modes, resources, resource templates, warnings, and referencing Bots and Automations.",
+                "operationId": "getMCPServer",
+                "parameters": [
+                    {
+                        "description": "MCP server TypeID (mcp_ prefix)",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_MCPServerDetailResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid MCP server ID"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP server not found"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP service unavailable"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Storage or service error"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Get an MCP server",
+                "tags": [
+                    "Tool"
+                ]
+            },
+            "put": {
+                "description": "Administrator only. Update an MCP server configuration; omitted top-level fields are preserved and null is rejected. Slug is immutable. When headers is supplied, missing keys are removed and masked values preserve existing secrets unless url changed, in which case masked values are rejected with 400 and cached snapshots are cleared.",
+                "operationId": "updateMCPServer",
+                "parameters": [
+                    {
+                        "description": "MCP server TypeID (mcp_ prefix)",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.UpdateMCPServerReq",
+                                "description": "Partial MCP server configuration",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "Partial MCP server configuration",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_MCPServerDetailResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid input or masked header reuse on URL change"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP server not found"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP service unavailable"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Storage or service error"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Update an MCP server",
+                "tags": [
+                    "Tool"
+                ]
+            }
+        },
+        "/api/v1/mcp-servers/{id}/resources/read": {
+            "post": {
+                "description": "Administrator only. Read a single resource URI from an enabled MCP server for detail-page preview. Rejects ui:// URIs with 400 and disabled servers with 409. Text content across items is UTF-8 head-truncated to 200 KiB total; binary blobs return sizeBytes without raw base64.",
+                "operationId": "readMCPResource",
+                "parameters": [
+                    {
+                        "description": "MCP server TypeID (mcp_ prefix)",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.ReadMCPResourceReq",
+                                "description": "Resource URI to read",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "Resource URI to read",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_ReadMCPResourceResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid MCP server ID, missing URI, or ui:// URI rejected"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP server or resource not found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP server is disabled"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP service unavailable or upstream unreachable"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Storage or upstream error"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Read an MCP resource preview",
+                "tags": [
+                    "Tool"
+                ]
+            }
+        },
+        "/api/v1/mcp-servers/{id}/sync": {
+            "post": {
+                "description": "Administrator only. Probe the MCP server and conditionally commit the refreshed snapshot if configVersion has not changed; on failure, preserve the existing cached snapshot and record the redacted error in lastError.",
+                "operationId": "syncMCPServer",
+                "parameters": [
+                    {
+                        "description": "MCP server TypeID (mcp_ prefix)",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_MCPServerDetailResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid MCP server ID"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP server not found"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "MCP service unavailable"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Storage or service error"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Sync an MCP server snapshot",
+                "tags": [
+                    "Tool"
                 ]
             }
         },

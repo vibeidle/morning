@@ -101,6 +101,7 @@ func (s *Service) handleListBots(c *gin.Context) {
 //	@Failure		400		{object}	basehttp.Response	"Invalid input"
 //	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
 //	@Failure		403		{object}	basehttp.Response	"Operation not permitted"
+//	@Failure		404		{object}	basehttp.Response	"Referenced MCP server not found"
 //	@Failure		409		{object}	basehttp.Response	"Slug allocation conflict"
 //	@Failure		default	{object}	basehttp.Response	"Storage or service error"
 //	@Security		BearerAuth

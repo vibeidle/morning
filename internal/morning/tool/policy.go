@@ -671,7 +671,7 @@ func Evaluate(ctx context.Context, policy *RunPolicy, principal *auth.Principal,
 				return PolicyDecision{}, err
 			}
 			if err := agenttool.ValidateJSON(schema, validatedArgs); err != nil {
-				return PolicyDecision{}, agenttool.PreWriteFailure(err, descriptor.InputSchema)
+				return PolicyDecision{}, agenttool.PreWriteFailure(agenttool.PreDispatchError(err), descriptor.InputSchema)
 			}
 		}
 		argsDigest, err := CanonicalArgsDigest(validatedArgs)
