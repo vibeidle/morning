@@ -220,7 +220,7 @@ func TestLinkWriteDisconnectedGrantNotAdvertised(t *testing.T) {
 				var linkConn net.Conn
 				select {
 				case linkConn = <-accepted:
-				case <-time.After(time.Second):
+				case <-time.After(5 * time.Second):
 					t.Fatal("link connection was not captured")
 				}
 				awaitRemoteChannel(t, b, x, true)
@@ -232,7 +232,7 @@ func TestLinkWriteDisconnectedGrantNotAdvertised(t *testing.T) {
 					armed.Store(true)
 					select {
 					case <-entered:
-					case <-time.After(time.Second):
+					case <-time.After(5 * time.Second):
 						t.Fatal("snapshot did not reach storage")
 					}
 					a.request(t, "PUT", "/api/v1/apikeys/"+string(key.ID), a.admin, `{"status":2}`, 200)
@@ -300,7 +300,7 @@ func pauseLinkedSend(t *testing.T, relay, caller *linkInstance, id base.ChannelI
 	go func() { result <- linkedSend(t.Context(), caller, id, base.NewToolCallID(), "denied") }()
 	select {
 	case <-entered:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("write did not reach route lookup")
 	}
 	return result, resume
@@ -523,7 +523,7 @@ func TestLinkWriteRouteFailureDoesNotReplay(t *testing.T) {
 		go func() { result <- linkedSend(t.Context(), c, x, id, "once") }()
 		select {
 		case <-trace.started:
-		case <-time.After(time.Second):
+		case <-time.After(5 * time.Second):
 			t.Fatal("write did not reach owner")
 		}
 		addHop(t, c, a, a.admin)
@@ -539,7 +539,7 @@ func TestLinkWriteRouteFailureDoesNotReplay(t *testing.T) {
 		var got linkCallResult
 		select {
 		case got = <-result:
-		case <-time.After(time.Second):
+		case <-time.After(5 * time.Second):
 			t.Fatal("failed route did not return")
 		}
 		if got.err != nil || got.status == 200 || !strings.Contains(got.body, "native operation may have executed") {

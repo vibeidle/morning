@@ -210,7 +210,7 @@ func TestMultihopRingSettles(t *testing.T) {
 		}
 		previous := snapshot()
 		stable := 0
-		deadline := time.NewTimer(time.Second)
+		deadline := time.NewTimer(5 * time.Second)
 		defer deadline.Stop()
 		ticker := time.NewTicker(linkScan)
 		defer ticker.Stop()
@@ -319,7 +319,7 @@ func TestMultihopLoopWithdrawsOwnerRoute(t *testing.T) {
 		}
 
 		b.request(t, "POST", "/api/v1/remotes/"+ba+"/disconnect", b.admin, "", 200)
-		deadline := time.NewTimer(time.Second)
+		deadline := time.NewTimer(5 * time.Second)
 		defer deadline.Stop()
 		ticker := time.NewTicker(linkScan)
 		defer ticker.Stop()

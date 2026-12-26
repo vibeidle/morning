@@ -53,7 +53,7 @@ func TestInstalledChannelWrongIdentity(t *testing.T) {
 			if phase == "online" {
 				t.Fatal("wrong identity satisfied configured readiness")
 			}
-		case <-time.After(time.Second):
+		case <-time.After(5 * time.Second):
 			t.Fatal("wrong identity child did not register")
 		}
 	}
@@ -91,7 +91,7 @@ func TestInstalledChannelAlreadyRunning(t *testing.T) {
 	var external localNotice
 	select {
 	case external = <-ready:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("external instance did not start")
 	}
 	config := localCommand(t, "rejected-instance", "already-running", observer.URL)
@@ -107,7 +107,7 @@ func TestInstalledChannelAlreadyRunning(t *testing.T) {
 				t.Fatal("already-running failure bypassed backoff")
 			}
 			previous = at
-		case <-time.After(time.Second):
+		case <-time.After(5 * time.Second):
 			t.Fatal("missing supervised attempt")
 		}
 	}

@@ -163,18 +163,6 @@ while IFS= read -r name; do
     *_API_KEY|*_BASE_URL|*_ADDR) GO_SCRUB="$GO_SCRUB -u $name" ;;
   esac
 done < <(compgen -e)
-# Optional unit packages whose tests run as SHARD_COUNT go test processes beside -p=GO_TEST_P (default 4).
-SHARDED_PACKAGES=""
-SHARD_COUNT=1
-# unsharded_targets prints targets without the sharded packages, expanding ./... with go list.
-unsharded_targets() {
-  local targets="$1" sharded="$2" package list=""
-  case " $targets " in *" ./... "*) targets="$(go list ./...)" || return 1 ;; esac
-  for package in $targets; do
-    case " $sharded " in *" $package "*) ;; *) list="${list:+$list }$package" ;; esac
-  done
-  printf '%s' "$list"
-}
 STEP=0
 : > "$WORK/summary"
 record() {
@@ -310,47 +298,16 @@ run_go() {
   printf '\n%s: go test %s %s (backend=%s)\n' "$label" "$flags" "${targets:-<no selected packages>}" "$backend"
   [ -n "$targets" ] || { printf '%s: not run (no selected packages)\n' "$label"; return; }
   if [ "$is_postgres" -eq 1 ]; then printf 'Execution: Linux test container on the testenv Compose network\n'; fi
-  local sharded="" plain="$targets" package
-  if [ "$backend" = unit ]; then
-    for package in $SHARDED_PACKAGES; do
-      case " $targets " in
-        *" ./... "*|*" $package "*)
-          sharded="${sharded:+$sharded }$package"
-          printf 'Sharded: %s as %s go test processes over disjoint tests, beside -p=%s\n' "$package" "$SHARD_COUNT" "$go_p"
-          ;;
-      esac
-    done
-  fi
   [ "$PLAN" -eq 0 ] || return 0
   STEP=$((STEP + 1))
-  local log="$WORK/$STEP-$label.jsonl" start=$SECONDS status summary_status pids="" pid shard_status
-  if [ -n "$sharded" ] && ! plain="$(unsharded_targets "$targets" "$sharded")"; then
-    printf '%s: go list failed; running unsharded\n' "$label"
-    sharded="" plain="$targets"
-  fi
-  # Each sharded package's merged stream follows the other packages' stream in the same log.
-  for package in $sharded; do
-    env $GO_SCRUB -u MORNING_TEST_POSTGRES_DSN -u MORNING_TEST_REQUIRE_POSTGRES \
-      ${host_env[@]+"${host_env[@]}"} \
-      "$RUNNER" shard -n "$SHARD_COUNT" "$package" $flags > "$log.${package##*/}" 2>&1 &
-    pids="${pids:+$pids }$!"
-  done
-  status=0
+  local log="$WORK/$STEP-$label.jsonl" start=$SECONDS status=0 summary_status
   if [ "$is_postgres" -eq 1 ]; then
     run_postgres $flags $targets > "$log" 2>&1 || status=$?
-  elif [ -n "$plain" ]; then
+  else
     env $GO_SCRUB -u MORNING_TEST_POSTGRES_DSN -u MORNING_TEST_REQUIRE_POSTGRES \
       ${host_env[@]+"${host_env[@]}"} \
-      go test $flags $plain > "$log" 2>&1 || status=$?
-  else
-    : > "$log"
+      go test $flags $targets > "$log" 2>&1 || status=$?
   fi
-  for pid in $pids; do
-    wait "$pid"
-    shard_status=$?
-    if [ "$shard_status" -ne 0 ] && [ "$status" -eq 0 ]; then status=$shard_status; fi
-  done
-  for package in $sharded; do cat "$log.${package##*/}" >> "$log"; done
   if [ "$is_postgres" -eq 1 ]; then
     "$RUNNER" skips -require-postgres -budget "$budget" -enforce-budget="$enforce_budget" "$log"
   else

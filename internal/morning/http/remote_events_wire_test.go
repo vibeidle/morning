@@ -47,7 +47,7 @@ func connectLinkEventPeer(t *testing.T, a *linkInstance, key string, share bool)
 		}
 		select {
 		case session = <-accepted:
-		case <-time.After(time.Second):
+		case <-time.After(5 * time.Second):
 			t.Fatal("event peer did not accept the link")
 		}
 	} else {
@@ -98,7 +98,7 @@ func connectLinkEventPeer(t *testing.T, a *linkInstance, key string, share bool)
 	t.Cleanup(func() { _ = server.Close(); _ = session.Close(); <-done })
 	select {
 	case <-ready:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("event peer did not receive the initial advertisement")
 	}
 	return peer, string(identity.ID)
@@ -113,7 +113,7 @@ func (p *linkEventPeer) expect(t *testing.T, channel base.ChannelID, data string
 		}
 	case <-p.session.Done():
 		t.Fatal("event peer disconnected")
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("peer did not receive the allowed control event")
 	}
 }

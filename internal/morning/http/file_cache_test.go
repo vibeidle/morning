@@ -138,7 +138,7 @@ func TestLocalPathRequiresSocket(t *testing.T) {
 		}()
 		limit := time.NewTimer(2 * time.Second)
 		defer limit.Stop()
-		tick := time.NewTicker(time.Millisecond)
+		tick := time.NewTicker(10 * time.Millisecond)
 		defer tick.Stop()
 		for source.State().Phase != sdk.PhaseOnline || !channels.IsOnline(base.ChannelID(source.ChannelID())) {
 			select {

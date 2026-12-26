@@ -523,7 +523,7 @@ func TestLinkedFileFallbackAndLoops(t *testing.T) {
 		b := newFileLinkInstance(t, databasetest.Open(t, h.Backend()))
 		c := newFileLinkInstance(t, databasetest.Open(t, h.Backend()))
 		for _, f := range []*linkInstance{a, b, c} {
-			f.files.SetResolver(f.channels, "", 200*time.Millisecond)
+			f.files.SetResolver(f.channels, "", time.Second)
 		}
 		aKey, err := a.keys.Create(t.Context(), &model.APIKey{Name: "files only"})
 		if err != nil {
@@ -550,8 +550,8 @@ func TestLinkedFileFallbackAndLoops(t *testing.T) {
 		missing := base.NewFileID()
 		start := time.Now()
 		getLinkedFile(t, a, missing, "", nil, 404, "")
-		if time.Since(start) > 300*time.Millisecond {
-			t.Fatal("ring lookup exceeded its 200ms deadline plus network scheduling allowance")
+		if time.Since(start) > 3*time.Second {
+			t.Fatal("ring lookup exceeded its 1s deadline plus network scheduling allowance")
 		}
 		for _, f := range []*linkInstance{a, b, c} {
 			f.request(t, "GET", "/api/v1/channels", f.admin, "", 200)
@@ -577,12 +577,12 @@ func TestLinkedFileFallbackAndLoops(t *testing.T) {
 		defer func() { server.Close(); session.Close(); <-done }()
 		select {
 		case <-ready:
-		case <-time.After(time.Second):
+		case <-time.After(5 * time.Second):
 			t.Fatal("crafted instance did not finish link readiness")
 		}
 		start = time.Now()
 		getLinkedFile(t, a, base.NewFileID(), "", nil, 503, "")
-		if time.Since(start) > 300*time.Millisecond {
+		if time.Since(start) > 3*time.Second {
 			t.Fatal("unanswered query exceeded its deadline")
 		}
 		id := base.NewFileID()

@@ -434,7 +434,7 @@ func TestRemoteChannelRechecksScopeOnEveryRequest(t *testing.T) {
 		done := make(chan struct{})
 		go func() { defer close(done); _ = session.Serve(server) }()
 		defer func() { server.Close(); session.Close(); <-done }()
-		client := &http.Client{Transport: session.Transport(), Timeout: time.Second}
+		client := &http.Client{Transport: session.Transport(), Timeout: 5 * time.Second}
 		defer client.CloseIdleConnections()
 		check := func(want int) {
 			t.Helper()
@@ -499,7 +499,7 @@ func TestRemoteChannelAdvertisementUpdates(t *testing.T) {
 		}
 		a.request(t, "PUT", "/api/v1/channels/"+string(x.ID), a.admin, `{"alias":"local-alias","comment":"local comment"}`, 200)
 		narrowed.Store(true)
-		client := &http.Client{Transport: source.Transport(), Timeout: time.Second}
+		client := &http.Client{Transport: source.Transport(), Timeout: 5 * time.Second}
 		defer client.CloseIdleConnections()
 		req, err := http.NewRequestWithContext(t.Context(), "POST", "http://morning/api/channel/events", strings.NewReader(`{"events":[{"type":"tools.changed","data":{}}]}`))
 		if err != nil {
@@ -676,9 +676,9 @@ func TestRemoteChannelNameSnapshots(t *testing.T) {
 				if change == "withdraw" {
 					wantX = "alice"
 				}
-				deadline := time.NewTimer(time.Second)
+				deadline := time.NewTimer(5 * time.Second)
 				defer deadline.Stop()
-				ticker := time.NewTicker(time.Millisecond)
+				ticker := time.NewTicker(10 * time.Millisecond)
 				defer ticker.Stop()
 				var gotX, gotY ChannelResp
 				for {

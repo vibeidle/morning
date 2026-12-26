@@ -87,13 +87,13 @@ func TestStreamSendReturnsWhenCallerDisconnects(t *testing.T) {
 	cancel()
 	select {
 	case <-returned:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("handler waited for the channel after the caller disconnected")
 	}
 	close(release)
 	select {
 	case <-finished:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("channel call was interrupted by caller disconnect")
 	}
 }

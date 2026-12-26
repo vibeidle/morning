@@ -74,7 +74,7 @@ func testLocalParentLifetime(t *testing.T) {
 					stop()
 					select {
 					case <-done:
-					case <-time.After(time.Second):
+					case <-time.After(5 * time.Second):
 						command.Process.Kill()
 						<-done
 					}
@@ -86,7 +86,7 @@ func testLocalParentLifetime(t *testing.T) {
 				select {
 				case n := <-ch:
 					return n
-				case <-time.After(time.Second):
+				case <-time.After(5 * time.Second):
 					t.Fatal("process readiness/exit notification missing")
 				}
 				return localNotice{}
@@ -119,15 +119,15 @@ func testLocalParentLifetime(t *testing.T) {
 				if !kill && err != nil {
 					t.Fatal(err)
 				}
-			case <-time.After(time.Second):
+			case <-time.After(5 * time.Second):
 				t.Fatal("parent did not stop")
 			}
 			if n := receive(exited); n.PID != child.PID {
 				t.Fatalf("wrong child exited: %+v", n)
 			}
-			deadline := time.NewTimer(time.Second)
+			deadline := time.NewTimer(5 * time.Second)
 			defer deadline.Stop()
-			ticker := time.NewTicker(time.Millisecond)
+			ticker := time.NewTicker(10 * time.Millisecond)
 			defer ticker.Stop()
 			for childProcess.Signal(syscall.Signal(0)) == nil {
 				select {

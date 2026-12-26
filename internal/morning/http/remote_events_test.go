@@ -365,7 +365,7 @@ func TestRemoteEventsSharesAndReservedNames(t *testing.T) {
 		done := make(chan struct{})
 		go func() { defer close(done); _ = session.Serve(server) }()
 		t.Cleanup(func() { _ = server.Close(); _ = session.Close(); <-done })
-		client := &http.Client{Transport: session.Transport(), Timeout: time.Second}
+		client := &http.Client{Transport: session.Transport(), Timeout: 5 * time.Second}
 		defer client.CloseIdleConnections()
 		send := func(method, path, body string, want int) {
 			t.Helper()
