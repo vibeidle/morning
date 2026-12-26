@@ -1,11 +1,8 @@
-# Fast clean-checkout CI guardrail on pushes/PRs to main or manual dispatch.
-# Heavy Linux -race unit and PostgreSQL 18 integration runs live in .github/workflows/full.yml and local scripts/test.sh.
+# Fast clean-checkout static CI guardrail on pull requests to main or manual dispatch.
+# Tag-time Go/Web test verification runs in .github/workflows/release.yml; heavy -race and PostgreSQL 18 runs live in .github/workflows/full.yml and local scripts/test.sh.
 name: build
 
 on:
-  push:
-    branches:
-      - main
   pull_request:
     branches:
       - main
@@ -14,15 +11,15 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded PR runs; never cancel consecutive pushes to main so release-check.sh keeps each commit's receipt.
+# Cancel superseded PR runs; never cancel manual workflow_dispatch runs.
 concurrency:
   group: build-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Backend build, static checks, release selftests, and fast non-race short tests.
-  go:
-    name: go
+  # Backend build, static checks, contract validation, and release script selftests.
+  go-static:
+    name: go-static
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -69,9 +66,6 @@ jobs:
       - name: Run release script selftests
         run: bash scripts/release-selftest.sh
 
-      - name: Run Go short unit tests
-        run: go test -short -count=1 -timeout=60s ./...
-
   # Frontend static checks and production bundle build.
   web-static:
     name: web-static
@@ -108,32 +102,3 @@ jobs:
 
       - name: Build Web bundle
         run: npx vite build
-
-  # Sharded frontend Vitest unit tests.
-  web-test:
-    name: web-test (${{ matrix.shard }}/3)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: web
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v7
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Install Web dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Run Vitest shard ${{ matrix.shard }}/3
-        run: npx vitest run --shard=${{ matrix.shard }}/3

@@ -17,7 +17,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read
     outputs:
       sha: ${{ steps.verify.outputs.sha }}
     steps:
@@ -25,18 +24,143 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify the release tag and its commit's successful build.yml run
+      - name: Verify the release tag and pin the tagged commit SHA
         id: verify
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           bash scripts/release-publish.sh verify "$GITHUB_REF_NAME"
           sha="$(git rev-parse HEAD)"
-          bash scripts/release-check.sh "$sha" "$GITHUB_REPOSITORY"
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
 
-  build:
+  verify-go:
     needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/nativecheck/go.sum
+
+      - name: Build
+        run: go build ./...
+
+      - name: Cross-build Windows (amd64)
+        run: GOOS=windows GOARCH=amd64 go build ./...
+
+      - name: vet
+        run: go vet ./...
+
+      - name: Cross-vet Windows (amd64)
+        run: GOOS=windows GOARCH=amd64 go vet ./...
+
+      - name: Check Go package boundaries, error logging and native ownership
+        env:
+          LINT_VERSION: 2.15.0
+        run: |
+          archive="golangci-lint-$LINT_VERSION-linux-amd64"
+          curl -fsSL "https://github.com/golangci/golangci-lint/releases/download/v$LINT_VERSION/$archive.tar.gz" -o "$RUNNER_TEMP/$archive.tar.gz"
+          echo "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea  $RUNNER_TEMP/$archive.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP" "$archive/golangci-lint"
+          PATH="$RUNNER_TEMP/$archive:$PATH" bash scripts/check.sh --go-lint
+
+      - name: Check static contracts (OpenAPI, Channel, Scalar, release policy)
+        run: go run ./scripts/test-runner contracts
+
+      - name: Check generated OpenAPI output
+        run: bash scripts/swagger-gen.sh --check
+
+      - name: Run release script selftests
+        run: bash scripts/release-selftest.sh
+
+      - name: Run Go short unit tests
+        run: go test -short -count=1 -timeout=60s ./...
+
+  verify-web-static:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install Web dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Check Web API types
+        run: npm run api:check
+
+      - name: Check plugin kit output
+        run: npm run check:kit
+
+      - name: Typecheck Web
+        run: npm run typecheck
+
+      - name: Lint Web and built-in plugin sources
+        run: npm run lint
+
+      - name: Build Web bundle
+        run: npx vite build
+
+  verify-web-test:
+    name: verify-web-test (${{ matrix.shard }}/3)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install Web dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run Vitest shard ${{ matrix.shard }}/3
+        run: npx vitest run --shard=${{ matrix.shard }}/3
+
+  build:
+    needs: [verify, verify-go, verify-web-static, verify-web-test]
     runs-on: macos-latest
     timeout-minutes: 60
     permissions:
@@ -155,7 +279,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [verify, build]
+    needs: [verify, verify-go, verify-web-static, verify-web-test, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -177,7 +301,7 @@ jobs:
         run: bash scripts/release-publish.sh release "$MORNING_VERSION"
 
   image:
-    needs: [verify, build]
+    needs: [verify, verify-go, verify-web-static, verify-web-test, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
