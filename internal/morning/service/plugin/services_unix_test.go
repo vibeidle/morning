@@ -2017,3 +2017,333 @@ exec /bin/cat
 		})
 	})
 }
+
+func TestManagedServiceConcurrentListServicesPackageQueryBarrierDoesNotStopUpgradedV2(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		t.Run("running_a_and_stopped_b_upgraded_to_v2", func(t *testing.T) {
+			f := setup(t, h)
+			f.service.SetAutoApprove(true)
+			const pkg = "svc-r3-pkg-a"
+			srcDir := t.TempDir()
+			bundle := serviceBundle(pkg)
+			sourceFixtureDirectory(t, srcDir, bundle)
+			if _, err := f.service.InstallSource(f.ctx, srcDir); err != nil {
+				t.Fatal(err)
+			}
+
+			workDir := t.TempDir()
+			pidA := filepath.Join(workDir, "a.pid")
+			pidB := filepath.Join(workDir, "b.pid")
+			script := execjobtest.Script(t, workDir, "svc", `
+printf '%d\n' "$$" > "$1"
+exec /bin/cat
+`)
+			if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+				"name": "a",
+				"argv": []string{script, pidA},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+				"name": "b",
+				"argv": []string{script, pidB},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return readPIDFile(pidA) > 0 && execjobtest.Alive(readPIDFile(pidA)) && readPIDFile(pidB) > 0 && execjobtest.Alive(readPIDFile(pidB))
+			}, "a and b did not start")
+			if _, err := execFunction(t, f, pkg, "stop_service", map[string]any{"name": "b"}); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return !execjobtest.Alive(readPIDFile(pidB))
+			}, "b did not stop")
+
+			f.service.SetAutoApprove(false)
+			paused := make(chan struct{})
+			release := make(chan struct{})
+			var pausedOnce atomic.Bool
+			cbName := "test:r3_pause_pkg_upgrade_a"
+			if err := h.Read().Callback().Query().After("gorm:query").Register(cbName, func(tx *gorm.DB) {
+				if tx.Statement != nil && tx.Statement.Table == (model.PluginPackage{}).TableName() {
+					if pausedOnce.CompareAndSwap(false, true) {
+						close(paused)
+						<-release
+					}
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = h.Read().Callback().Query().Remove(cbName) })
+
+			oldListErrCh := make(chan error, 1)
+			go func() {
+				_, err := f.service.ListServices(f.ctx)
+				oldListErrCh <- err
+			}()
+			<-paused
+
+			bundle.Manifest.Version = "2.0.0"
+			bundle.Files["marker"] = []byte("v2")
+			sourceFixtureDirectory(t, srcDir, bundle)
+			v2Digest := bundleDigest(bundle)
+			if err := f.service.ApplyUpdatesWithApprovals(f.ctx, []string{pkg}, map[string]string{pkg: v2Digest}); err != nil {
+				close(release)
+				t.Fatalf("approved upgrade to v2 failed: %v", err)
+			}
+			var pidA2 int
+			waitUntil(t, 5*time.Second, func() bool {
+				pidA2 = readPIDFile(pidA)
+				list, lErr := f.service.ListServices(f.ctx)
+				if pidA2 <= 0 || !execjobtest.Alive(pidA2) || lErr != nil {
+					return false
+				}
+				for _, item := range list {
+					if item.Package == pkg && item.Name == "a" {
+						return item.Phase == model.PluginServicePhaseRunning && !item.DigestMismatch
+					}
+				}
+				return false
+			}, "service a did not run on v2 before releasing stale package query")
+
+			close(release)
+			if err := <-oldListErrCh; err != nil {
+				t.Fatalf("stale ListServices err: %v", err)
+			}
+
+			afterList, err := f.service.ListServices(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range afterList {
+				if item.Package == pkg && item.Name == "a" {
+					if item.Phase != model.PluginServicePhaseRunning || item.DesiredState != model.PluginServiceDesiredRunning || item.DigestMismatch {
+						t.Fatalf("stale package query stopped upgraded v2 service a: %+v", item)
+					}
+				}
+			}
+			if !execjobtest.Alive(pidA2) {
+				t.Fatalf("v2 service a process %d died after stale package query resumed", pidA2)
+			}
+		})
+
+		t.Run("stopped_b_upgraded_and_restarted_on_v2", func(t *testing.T) {
+			f := setup(t, h)
+			f.service.SetAutoApprove(true)
+			const pkg = "svc-r3-pkg-b"
+			srcDir := t.TempDir()
+			bundle := serviceBundle(pkg)
+			sourceFixtureDirectory(t, srcDir, bundle)
+			if _, err := f.service.InstallSource(f.ctx, srcDir); err != nil {
+				t.Fatal(err)
+			}
+
+			workDir := t.TempDir()
+			pidB := filepath.Join(workDir, "b.pid")
+			script := execjobtest.Script(t, workDir, "svc", `
+printf '%d\n' "$$" > "$1"
+exec /bin/cat
+`)
+			if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+				"name": "b",
+				"argv": []string{script, pidB},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return readPIDFile(pidB) > 0 && execjobtest.Alive(readPIDFile(pidB))
+			}, "b did not start")
+			if _, err := execFunction(t, f, pkg, "stop_service", map[string]any{"name": "b"}); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return !execjobtest.Alive(readPIDFile(pidB))
+			}, "b did not stop")
+
+			f.service.SetAutoApprove(false)
+			paused := make(chan struct{})
+			release := make(chan struct{})
+			var pausedOnce atomic.Bool
+			cbName := "test:r3_pause_pkg_upgrade_b"
+			if err := h.Read().Callback().Query().After("gorm:query").Register(cbName, func(tx *gorm.DB) {
+				if tx.Statement != nil && tx.Statement.Table == (model.PluginPackage{}).TableName() {
+					if pausedOnce.CompareAndSwap(false, true) {
+						close(paused)
+						<-release
+					}
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = h.Read().Callback().Query().Remove(cbName) })
+
+			oldListErrCh := make(chan error, 1)
+			go func() {
+				_, err := f.service.ListServices(f.ctx)
+				oldListErrCh <- err
+			}()
+			<-paused
+
+			bundle.Manifest.Version = "2.0.0"
+			bundle.Files["marker"] = []byte("v2")
+			sourceFixtureDirectory(t, srcDir, bundle)
+			v2Digest := bundleDigest(bundle)
+			if err := f.service.ApplyUpdatesWithApprovals(f.ctx, []string{pkg}, map[string]string{pkg: v2Digest}); err != nil {
+				close(release)
+				t.Fatalf("approved upgrade to v2 failed: %v", err)
+			}
+			if _, err := f.service.RestartService(f.ctx, pkg, "b"); err != nil {
+				close(release)
+				t.Fatalf("RestartService(b) on v2 failed: %v", err)
+			}
+			var pidB2 int
+			waitUntil(t, 5*time.Second, func() bool {
+				pidB2 = readPIDFile(pidB)
+				return pidB2 > 0 && execjobtest.Alive(pidB2)
+			}, "restarted v2 service b did not start")
+
+			close(release)
+			if err := <-oldListErrCh; err != nil {
+				t.Fatalf("stale ListServices err: %v", err)
+			}
+
+			afterList, err := f.service.ListServices(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range afterList {
+				if item.Package == pkg && item.Name == "b" {
+					if item.Phase != model.PluginServicePhaseRunning || item.DesiredState != model.PluginServiceDesiredRunning || item.DigestMismatch {
+						t.Fatalf("stale package query stopped restarted v2 service b: %+v", item)
+					}
+				}
+			}
+			if !execjobtest.Alive(pidB2) {
+				t.Fatalf("v2 service b process %d died after stale package query resumed", pidB2)
+			}
+		})
+
+		t.Run("genuine_unapproved_installed_tamper_stops_service", func(t *testing.T) {
+			f := setup(t, h)
+			f.service.SetAutoApprove(true)
+			const pkg = "svc-r3-tamper"
+			srcDir := t.TempDir()
+			bundle := serviceBundle(pkg)
+			sourceFixtureDirectory(t, srcDir, bundle)
+			if _, err := f.service.InstallSource(f.ctx, srcDir); err != nil {
+				t.Fatal(err)
+			}
+
+			workDir := t.TempDir()
+			pidFile := filepath.Join(workDir, "daemon.pid")
+			script := execjobtest.Script(t, workDir, "svc", `
+printf '%d\n' "$$" > "$1"
+exec /bin/cat
+`)
+			if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+				"name": "daemon",
+				"argv": []string{script, pidFile},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var pid1 int
+			waitUntil(t, 5*time.Second, func() bool {
+				pid1 = readPIDFile(pidFile)
+				return pid1 > 0 && execjobtest.Alive(pid1)
+			}, "daemon did not start")
+
+			f.service.SetAutoApprove(false)
+			installedMarker := filepath.Join(f.service.directory, pkg, "marker")
+			if err := os.WriteFile(installedMarker, []byte("tampered-on-disk"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			list, err := f.service.ListServices(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var found bool
+			for _, item := range list {
+				if item.Package == pkg && item.Name == "daemon" {
+					found = true
+					if item.Phase != model.PluginServicePhaseStopped || item.DesiredState != model.PluginServiceDesiredRunning || !item.DigestMismatch {
+						t.Fatalf("unapproved installed tamper got %+v, want stopped + desiredState=running + digestMismatch=true", item)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("daemon missing from ListServices: %+v", list)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return !execjobtest.Alive(pid1)
+			}, "unapproved installed tamper did not stop running daemon")
+		})
+	})
+}
+
+func TestManagedServiceListServicesProjectionAfterUpgradeRemovesExec(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		f := setup(t, h)
+		f.service.SetAutoApprove(true)
+		const pkg = "svc-r3-drop-exec"
+		srcDir := t.TempDir()
+		bundle := serviceBundle(pkg)
+		sourceFixtureDirectory(t, srcDir, bundle)
+		if _, err := f.service.InstallSource(f.ctx, srcDir); err != nil {
+			t.Fatal(err)
+		}
+
+		workDir := t.TempDir()
+		pidFile := filepath.Join(workDir, "worker.pid")
+		script := execjobtest.Script(t, workDir, "svc", `
+printf '%d\n' "$$" > "$1"
+exec /bin/cat
+`)
+		if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+			"name": "worker",
+			"argv": []string{script, pidFile},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var pid1 int
+		waitUntil(t, 5*time.Second, func() bool {
+			pid1 = readPIDFile(pidFile)
+			return pid1 > 0 && execjobtest.Alive(pid1)
+		}, "worker did not start")
+
+		f.service.SetAutoApprove(false)
+		bundle.Manifest.Version = "2.0.0"
+		bundle.Manifest.Permissions = nil
+		sourceFixtureDirectory(t, srcDir, bundle)
+		v2Digest := bundleDigest(bundle)
+		if err := f.service.ApplyUpdatesWithApprovals(f.ctx, []string{pkg}, map[string]string{pkg: v2Digest}); err != nil {
+			t.Fatalf("approved upgrade removing exec failed: %v", err)
+		}
+		waitUntil(t, 5*time.Second, func() bool {
+			return !execjobtest.Alive(pid1)
+		}, "upgrade removing exec did not stop worker")
+
+		dbRow, err := f.store.PluginService(f.ctx, pkg, "worker")
+		if err != nil || dbRow.DesiredState != model.PluginServiceDesiredStopped {
+			t.Fatalf("DB desired_state = %q err=%v, want stopped", dbRow.DesiredState, err)
+		}
+		list, err := f.service.ListServices(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found bool
+		for _, item := range list {
+			if item.Package == pkg && item.Name == "worker" {
+				found = true
+				if item.DesiredState != model.PluginServiceDesiredStopped || item.Phase != model.PluginServicePhaseStopped || item.DigestMismatch {
+					t.Fatalf("ListServices after upgrade removing exec = %+v, want desiredState=stopped phase=stopped digestMismatch=false", item)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("worker missing from ListServices: %+v", list)
+		}
+	})
+}
