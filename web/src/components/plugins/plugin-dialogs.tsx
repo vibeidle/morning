@@ -46,12 +46,14 @@ function FactList({ facts }: { facts: string[] }) {
 export function PluginUninstallDialog({
   pkg,
   runningJobsCount = 0,
+  managedServicesCount = 0,
   onClose,
   onConfirm,
   onSwitchToDisable,
 }: {
   pkg: Pick<PluginPackage, "name" | "origin" | "devDirectory" | "hasGit" | "dirMissing" | "enabled" | "tables" | "templateBindings"> | null;
   runningJobsCount?: number;
+  managedServicesCount?: number;
   onClose: () => void;
   onConfirm: (deleteData: boolean) => Promise<void>;
   onSwitchToDisable?: () => void;
@@ -92,6 +94,9 @@ export function PluginUninstallDialog({
   const facts: string[] = [];
   if (runningJobsCount > 0) {
     facts.push(formatMessage(pt("UninstallFactJobs"), { count: runningJobsCount }));
+  }
+  if (managedServicesCount > 0) {
+    facts.push(formatMessage(pt("UninstallFactServices"), { count: managedServicesCount }));
   }
   if (inUse?.referencingRules) {
     facts.push(formatMessage(pt("UninstallFactRefRules"), { count: inUse.referencingRules }));
@@ -315,11 +320,13 @@ export function PluginApproveDialog({
 export function PluginDisableDialog({
   pkg,
   runningJobsCount = 0,
+  activeServicesCount = 0,
   onClose,
   onConfirm,
 }: {
   pkg: Pick<PluginPackage, "name" | "inUse"> | null;
   runningJobsCount?: number;
+  activeServicesCount?: number;
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }) {
@@ -339,6 +346,9 @@ export function PluginDisableDialog({
   const facts: string[] = [];
   if (runningJobsCount > 0) {
     facts.push(formatMessage(pt("DisableFactJobs"), { count: runningJobsCount }));
+  }
+  if (activeServicesCount > 0) {
+    facts.push(formatMessage(pt("DisableFactServices"), { count: activeServicesCount }));
   }
   const ownParts: string[] = [];
   if (inUse?.activeBots) ownParts.push(formatMessage(pt("ContentsBots"), { count: inUse.activeBots }));

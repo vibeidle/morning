@@ -1078,6 +1078,9 @@ func (s *Service) ApproveWithOptions(ctx context.Context, name string, opts mode
 				return recErr
 			}
 			if !enable {
+				if err := tx.StopAllPluginServices(row.Name, now); err != nil {
+					return err
+				}
 				if err := tx.CancelPluginWork(row.Name); err != nil {
 					return err
 				}
@@ -1099,6 +1102,11 @@ func (s *Service) ApproveWithOptions(ctx context.Context, name string, opts mode
 			}
 			if err := tx.SavePluginApproval(row.Name, approver, capsJSON, manifestJSON, digest, nextEpoch, enable); err != nil {
 				return err
+			}
+			if enable && b.Manifest.HasPermission(model.PluginPermExec) {
+				if err := tx.RefreshRunningPluginServicesDigest(row.Name, digest, now); err != nil {
+					return err
+				}
 			}
 			if secretsChanged {
 				if err := tx.SavePluginSecretState(row.Name, nextUserConfig, nextSecretKeys); err != nil {
@@ -1124,10 +1132,18 @@ func (s *Service) ApproveWithOptions(ctx context.Context, name string, opts mode
 		for _, done := range stopped {
 			<-done
 		}
+		if !enable {
+			s.mu.Lock()
+			s.markPackageServicesDesiredStoppedLocked(row.Name)
+			s.mu.Unlock()
+		}
 		s.finishBotStopCascade(ctx, botStops)
 	}
 
 	s.evictBundle(row.Name)
+	if enable && b.Manifest.HasPermission(model.PluginPermExec) {
+		s.resumeManagedServicesForPackage(ctx, row.Name)
+	}
 	published = &model.PluginChanged{Name: row.Name, Enabled: row.Enabled, Digest: row.Digest}
 	publishedVis = row.EffectiveVisibility(b.Manifest)
 	publishedAt = now

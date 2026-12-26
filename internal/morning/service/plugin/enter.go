@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
@@ -253,6 +254,7 @@ func (s *Service) enterPlugin(ctx context.Context, pkg string, opts enterPluginO
 		pluginCtx = context.WithValue(pluginCtx, execKey{}, execScope{
 			name:        row.Name,
 			directory:   s.packageDirectory(row),
+			digest:      cmp.Or(cached.digest, row.Digest),
 			execAllowed: execAllowed,
 		})
 	} else {
@@ -353,7 +355,7 @@ func checkPluginOperationPermission(ctx context.Context, scope *activePluginScop
 			return agenttool.Deny(fmt.Sprintf("Operation %q requires administrator privileges", op))
 		}
 		return requirePluginPerm(scope, op, model.PluginPermLLM)
-	case "exec.start", "exec.wait", "exec.kill", "exec.list":
+	case "exec.start", "exec.wait", "exec.kill", "exec.list", "exec.startService", "exec.stopService", "exec.listServices":
 		if p := auth.FromContext(ctx); p != nil && !p.IsAdmin() {
 			return agenttool.Deny(fmt.Sprintf("Operation %q requires administrator privileges", op))
 		}

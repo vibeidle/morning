@@ -1544,7 +1544,20 @@ func (s *Service) EditLocal(ctx context.Context, in PluginEditInput) (PluginEdit
 		return PluginEditResult{}, errors.ErrConflict.Newf("Plugin %q changed on disk during edit (current digest: %s); call plugin.read and retry", origRow.Name, liveDigest)
 	}
 	targetDir := s.packageDirectory(latestRow)
+	s.mu.Lock()
+	stoppedServices, svcDones := s.stopPackageServicesLocked(origRow.Name, false)
+	s.mu.Unlock()
+	for _, done := range svcDones {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return PluginEditResult{}, ctx.Err()
+		}
+	}
 	if err := s.writeBundleInPlaceAtomic(targetDir, oldBundle, candidate); err != nil {
+		if len(stoppedServices) > 0 {
+			s.restoreManagedServicesAfterRollback(context.WithoutCancel(ctx), origRow.Name, stoppedServices)
+		}
 		return PluginEditResult{}, err
 	}
 
@@ -1598,6 +1611,11 @@ func (s *Service) EditLocal(ctx context.Context, in PluginEditInput) (PluginEdit
 			if err := tx.SavePluginApproval(nextRow.Name, nextRow.ApprovedBy, nextRow.ApprovedCapabilitiesJSON, nextRow.Manifest, nextRow.Digest, nextRow.Epoch, nextRow.Enabled); err != nil {
 				return err
 			}
+			if nextRow.Enabled && candidate.Manifest.HasPermission(model.PluginPermExec) {
+				if err := tx.RefreshRunningPluginServicesDigest(nextRow.Name, nextRow.Digest, now); err != nil {
+					return err
+				}
+			}
 		}
 		if secretsChanged {
 			if err := tx.SavePluginSecretState(nextRow.Name, nextUserCfg, nextSecretKeys); err != nil {
@@ -1624,6 +1642,9 @@ func (s *Service) EditLocal(ctx context.Context, in PluginEditInput) (PluginEdit
 	}
 	if err != nil {
 		restoreDiskErr := restoreBundleOnDisk(targetDir, oldBundle, candidate)
+		if len(stoppedServices) > 0 {
+			s.restoreManagedServicesAfterRollback(context.WithoutCancel(ctx), origRow.Name, stoppedServices)
+		}
 		return PluginEditResult{}, errors.Join(err, restoreDiskErr)
 	}
 	s.finishBotStopCascade(ctx, botStops)
@@ -1636,7 +1657,13 @@ func (s *Service) EditLocal(ctx context.Context, in PluginEditInput) (PluginEdit
 	if gitErr := gitCommitChangedPaths(ctx, targetDir, candidate, changedFiles, commitMsg); gitErr != nil {
 		restoreDiskErr := restoreBundleOnDisk(targetDir, oldBundle, candidate)
 		restoreDBErr := s.restoreDBRow(origRow, oldBundle, updateApproval, reserved, prevAutomationEnabled)
+		if len(stoppedServices) > 0 {
+			s.restoreManagedServicesAfterRollback(context.WithoutCancel(ctx), origRow.Name, stoppedServices)
+		}
 		return PluginEditResult{}, errors.Join(gitErr, restoreDiskErr, restoreDBErr)
+	}
+	if row.Enabled && candidate.Manifest.HasPermission(model.PluginPermExec) && (updateApproval || len(stoppedServices) > 0) {
+		s.resumeManagedServicesForPackage(context.WithoutCancel(ctx), row.Name)
 	}
 
 	sig, sigOK := statDirectory(targetDir, s.statMeta)

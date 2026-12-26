@@ -339,6 +339,7 @@ func (s *Service) syncWatchedPackage(ctx context.Context, name string, sig dirSi
 	}
 	if err := s.checkCapabilitiesApproved(row, b, digest, serverHandlers); err != nil {
 		if errors.Is(err, ErrApprovalRequired) {
+			s.stopServicesOnDigestMismatch(ctx, row.Name)
 			s.mu.Lock()
 			if w := s.watched[name]; w != nil {
 				if sigOK {
@@ -418,7 +419,18 @@ func (s *Service) syncWatchedPackage(ctx context.Context, name string, sig dirSi
 			s.handleWatchedError(ctx, row, sig, sigOK, err)
 			return
 		}
+		s.mu.Lock()
+		stoppedServices, svcDones := s.stopPackageServicesLocked(row.Name, false)
+		s.mu.Unlock()
+		for _, done := range svcDones {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return
+			}
+		}
 		var botStops []db.BotDisableTxResult
+		autoRefresh := s.autoApproveEnabled() && b.Manifest.HasPermission(model.PluginPermExec)
 		reloadDB := func(tx *db.WorkspaceTx) error {
 			persisted, pErr := tx.PluginPackage(row.Name)
 			if pErr != nil {
@@ -434,6 +446,11 @@ func (s *Service) syncWatchedPackage(ctx context.Context, name string, sig dirSi
 			}
 			if err := tx.ReloadPlugin(row, b, digest, reserved); err != nil {
 				return err
+			}
+			if autoRefresh {
+				if err := tx.RefreshRunningPluginServicesDigest(row.Name, digest, now); err != nil {
+					return err
+				}
 			}
 			if secretsChanged {
 				if err := tx.SavePluginSecretState(row.Name, nextUserCfg, nextSecretKeys); err != nil {
@@ -459,11 +476,17 @@ func (s *Service) syncWatchedPackage(ctx context.Context, name string, sig dirSi
 			})
 		}
 		if writeErr != nil {
+			if len(stoppedServices) > 0 {
+				s.restoreManagedServicesAfterRollback(ctx, row.Name, stoppedServices)
+			}
 			s.handleWatchedError(ctx, row, sig, sigOK, writeErr)
 			return
 		}
 		s.finishBotStopCascade(ctx, botStops)
 		row.Digest = digest
+		if autoRefresh || len(stoppedServices) > 0 {
+			s.resumeManagedServicesForPackage(ctx, row.Name)
+		}
 	}
 
 	entry := buildCachedBundle(row, dir, b, digest, sig, sigOK, now)

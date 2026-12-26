@@ -224,6 +224,7 @@ func (s *Service) reconcileDiskPackages(ctx context.Context, tryLock bool) error
 		}
 		existingNames[dirName] = true
 	}
+	s.checkActiveServicesForDigestDrift(ctx)
 	return nil
 }
 

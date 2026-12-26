@@ -273,15 +273,28 @@ func (s *Service) installWithOptions(ctx context.Context, b model.PluginBundle, 
 	explicitInstall := expected == nil
 	if devDirectory != "" {
 		var finish func()
+		var stoppedServices []string
 		if isDeferIfBusy(ctx) {
 			var idle bool
-			finish, idle = s.stopForAutoUpdateIfIdle(row.Name)
+			finish, stoppedServices, idle = s.stopForAutoUpdateIfIdle(ctx, row.Name)
 			if !idle {
 				return model.PluginManifest{}, errAutoUpdateDeferred
 			}
 		} else {
-			finish, err = s.stopForUpdate(ctx, row.Name)
+			finish, stoppedServices, err = s.stopForUpdateWithServices(ctx, row.Name)
 		}
+		installSucceeded := false
+		defer func() {
+			if installSucceeded {
+				if row.Enabled && b.Manifest.HasPermission(model.PluginPermExec) && (updateApproval || len(stoppedServices) > 0) {
+					s.resumeManagedServicesForPackage(context.WithoutCancel(ctx), row.Name)
+				}
+				return
+			}
+			if len(stoppedServices) > 0 {
+				s.restoreManagedServicesAfterRollback(context.WithoutCancel(ctx), row.Name, stoppedServices)
+			}
+		}()
 		defer finish()
 		if err != nil {
 			return model.PluginManifest{}, err
@@ -294,6 +307,7 @@ func (s *Service) installWithOptions(ctx context.Context, b model.PluginBundle, 
 		if err = s.savePackageWithSideEffects(ctx, row, b, explicitInstall, updateApproval, hasOld && secretsChanged); err != nil {
 			return model.PluginManifest{}, err
 		}
+		installSucceeded = true
 		published = &model.PluginChanged{Name: row.Name, Enabled: row.Enabled, Digest: row.Digest}
 		publishedVis = row.EffectiveVisibility(b.Manifest)
 		publishedAt = row.UpdatedAt
@@ -310,15 +324,28 @@ func (s *Service) installWithOptions(ctx context.Context, b model.PluginBundle, 
 		}
 	}()
 	var finish func()
+	var stoppedServices []string
 	if isDeferIfBusy(ctx) {
 		var idle bool
-		finish, idle = s.stopForAutoUpdateIfIdle(row.Name)
+		finish, stoppedServices, idle = s.stopForAutoUpdateIfIdle(ctx, row.Name)
 		if !idle {
 			return model.PluginManifest{}, errAutoUpdateDeferred
 		}
 	} else {
-		finish, err = s.stopForUpdate(ctx, row.Name)
+		finish, stoppedServices, err = s.stopForUpdateWithServices(ctx, row.Name)
 	}
+	installSucceeded := false
+	defer func() {
+		if installSucceeded {
+			if row.Enabled && b.Manifest.HasPermission(model.PluginPermExec) && (updateApproval || len(stoppedServices) > 0) {
+				s.resumeManagedServicesForPackage(context.WithoutCancel(ctx), row.Name)
+			}
+			return
+		}
+		if len(stoppedServices) > 0 {
+			s.restoreManagedServicesAfterRollback(context.WithoutCancel(ctx), row.Name, stoppedServices)
+		}
+	}()
 	defer finish()
 	if err != nil {
 		return model.PluginManifest{}, err
@@ -337,6 +364,7 @@ func (s *Service) installWithOptions(ctx context.Context, b model.PluginBundle, 
 		cleanup = rollback == nil
 		return model.PluginManifest{}, errors.Join(err, rollback)
 	}
+	installSucceeded = true
 	published = &model.PluginChanged{Name: row.Name, Enabled: row.Enabled, Digest: row.Digest}
 	publishedVis = row.EffectiveVisibility(b.Manifest)
 	publishedAt = row.UpdatedAt
@@ -396,6 +424,9 @@ func (s *Service) lifecycle(ctx context.Context, name string, enabled *bool, opt
 		<-done
 	}
 	if enabled == nil {
+		s.mu.Lock()
+		s.clearPackageServicesLocked(name)
+		s.mu.Unlock()
 		s.codeMu.Lock()
 		delete(s.compiled, name)
 		s.codeMu.Unlock()
@@ -558,6 +589,9 @@ func (s *Service) changeLifecycle(ctx context.Context, name string, enabled *boo
 				return rErr
 			}
 			if !*enabled {
+				if err := w.StopAllPluginServices(name, now); err != nil {
+					return err
+				}
 				if err := w.CancelPluginAutomationLanes(name); err != nil {
 					return err
 				}
@@ -576,6 +610,11 @@ func (s *Service) changeLifecycle(ctx context.Context, name string, enabled *boo
 			if updateApproval {
 				if err := w.SavePluginApproval(row.Name, row.ApprovedBy, row.ApprovedCapabilitiesJSON, row.Manifest, row.Digest, row.Epoch, row.Enabled); err != nil {
 					return err
+				}
+				if row.Enabled && b.Manifest.HasPermission(model.PluginPermExec) {
+					if err := w.RefreshRunningPluginServicesDigest(row.Name, row.Digest, now); err != nil {
+						return err
+					}
 				}
 			}
 			if *enabled {
@@ -600,7 +639,15 @@ func (s *Service) changeLifecycle(ctx context.Context, name string, enabled *boo
 		notice.Digest = row.Digest
 	}
 	if enabled == nil || !*enabled {
+		if enabled != nil && !*enabled {
+			s.mu.Lock()
+			s.markPackageServicesDesiredStoppedLocked(name)
+			s.mu.Unlock()
+		}
 		return s.cancelPackageWork(name, errors.ErrUnavailable.New("Plugin was disabled or uninstalled")), notice, visibility, now, origin, nil
+	}
+	if updateApproval && b.Manifest.HasPermission(model.PluginPermExec) {
+		s.resumeManagedServicesForPackage(ctx, row.Name)
 	}
 	return nil, notice, visibility, now, origin, nil
 }
@@ -772,6 +819,15 @@ func (s *Service) savePackageWithSideEffects(ctx context.Context, row model.Plug
 		if updateApproval {
 			if err := tx.SavePluginApproval(row.Name, row.ApprovedBy, row.ApprovedCapabilitiesJSON, row.Manifest, row.Digest, row.Epoch, row.Enabled); err != nil {
 				return err
+			}
+			if row.Enabled && b.Manifest.HasPermission(model.PluginPermExec) {
+				syncAt := row.UpdatedAt
+				if syncAt.IsZero() {
+					syncAt = time.Now()
+				}
+				if err := tx.RefreshRunningPluginServicesDigest(row.Name, row.Digest, syncAt); err != nil {
+					return err
+				}
 			}
 		}
 		if lookupErr == nil && (secretsChanged || updateSecrets) {

@@ -27,7 +27,7 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-// cancelPackageWork invalidates views, cancels non-hook calls, and initiates stopping running jobs for pkg.
+// cancelPackageWork invalidates views, cancels non-hook calls, and initiates stopping running jobs and managed services for pkg.
 func (s *Service) cancelPackageWork(pkg string, cause error) []<-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -36,7 +36,9 @@ func (s *Service) cancelPackageWork(pkg string, cause error) []<-chan struct{} {
 			call.cancel(cause)
 		}
 	}
-	return s.stopJobs(pkg)
+	done := s.stopJobs(pkg)
+	_, svcDone := s.stopPackageServicesLocked(pkg, false)
+	return append(done, svcDone...)
 }
 
 // Accept validates arguments and binds declared workspace parameters before an execution is queued.

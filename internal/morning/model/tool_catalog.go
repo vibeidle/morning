@@ -17,8 +17,9 @@ func HostToolNamespace(name string) bool {
 // HostToolName reports an operation the script host serves itself rather than through the catalog.
 func HostToolName(name string) bool {
 	switch name {
-	case "llm.generate", "agent.run", "text.markdownLinks", "text.fold", "schema.validate", "table.outputSchema", "run.start", "exec.start", "exec.wait", "exec.kill", "exec.list", "views.post",
-		"http.fetch", "kv.get", "kv.list", "kv.set", "kv.patch", "kv.delete", "events.emit", "events.list":
+	case "llm.generate", "agent.run", "text.markdownLinks", "text.fold", "schema.validate", "table.outputSchema", "run.start",
+		"exec.start", "exec.wait", "exec.kill", "exec.list", "exec.startService", "exec.stopService", "exec.listServices",
+		"views.post", "http.fetch", "kv.get", "kv.list", "kv.set", "kv.patch", "kv.delete", "events.emit", "events.list":
 		return true
 	}
 	return false

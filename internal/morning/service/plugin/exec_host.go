@@ -12,6 +12,7 @@ import (
 	agenttool "github.com/vibeidle/morning/internal/agent/tool"
 	runtime "github.com/vibeidle/morning/internal/script"
 	"github.com/vibeidle/morning/pkg/errors"
+	"github.com/vibeidle/morning/pkg/id"
 )
 
 func (s *Service) ResolveExec(ctx context.Context, name string, args jsontext.Value) (runtime.Operation, error) {
@@ -22,7 +23,7 @@ func (s *Service) ResolveExec(ctx context.Context, name string, args jsontext.Va
 	if !scope.execAllowed {
 		return runtime.Operation{}, agenttool.Deny(`Plugin must declare "exec" in permissions`)
 	}
-	op := runtime.Operation{ReadOnly: name != "exec.start" && name != "exec.kill"}
+	op := runtime.Operation{ReadOnly: name != "exec.start" && name != "exec.kill" && name != "exec.startService" && name != "exec.stopService"}
 	if err := s.catalog.CheckCall(ctx, name, op.ReadOnly); err != nil {
 		return op, err
 	}
@@ -89,6 +90,49 @@ func (s *Service) ResolveExec(ctx context.Context, name string, args jsontext.Va
 		}
 		op.Invoke = func(context.Context, *runtime.State, string) (jsontext.Value, error) {
 			return json.Marshal(s.listJobs(scope.name, false))
+		}
+	case "exec.startService":
+		var in execStartServiceInput
+		if err := json.Unmarshal(args, &in, json.RejectUnknownMembers(true), json.WithUnmarshalers(json.UnmarshalFromFunc(readExecString))); err != nil || !id.ValidSemantic(in.Name) || len(in.Argv) == 0 || in.Argv[0] == "" || slices.ContainsFunc(in.Argv, hasNUL) || hasNUL(in.Cwd) {
+			return op, invalid
+		}
+		for key, value := range in.Env {
+			if key == "" || strings.Contains(key, "=") || hasNUL(key) || hasNUL(value) {
+				return op, invalid
+			}
+		}
+		op.Invoke = func(ctx context.Context, _ *runtime.State, _ string) (jsontext.Value, error) {
+			result, err := s.startService(ctx, scope, in)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(result)
+		}
+	case "exec.stopService":
+		var in struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(args, &in, json.RejectUnknownMembers(true), json.WithUnmarshalers(json.UnmarshalFromFunc(readExecString))); err != nil || !id.ValidSemantic(in.Name) {
+			return op, invalid
+		}
+		op.Invoke = func(ctx context.Context, _ *runtime.State, _ string) (jsontext.Value, error) {
+			result, err := s.stopService(ctx, scope.name, in.Name)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(result)
+		}
+	case "exec.listServices":
+		var in struct{}
+		if err := json.Unmarshal(args, &in, json.RejectUnknownMembers(true)); err != nil {
+			return op, invalid
+		}
+		op.Invoke = func(ctx context.Context, _ *runtime.State, _ string) (jsontext.Value, error) {
+			result, err := s.listServices(ctx, scope.name)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(result)
 		}
 	default:
 		return runtime.Operation{}, errors.ErrNotFound

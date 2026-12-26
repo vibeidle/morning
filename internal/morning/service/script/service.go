@@ -228,7 +228,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 		if name == "agent.run" {
 			return runtime.Operation{}, errors.ErrPermissionDenied.New("Agent hooks cannot start an Agent")
 		}
-		if name == "exec.start" || name == "exec.kill" {
+		if name == "exec.start" || name == "exec.kill" || name == "exec.startService" || name == "exec.stopService" {
 			return runtime.Operation{}, errors.ErrPermissionDenied.New("Agent hooks cannot start or kill subprocesses")
 		}
 	}
@@ -267,7 +267,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 		return runtime.Operation{Invoke: func(ctx context.Context, _ *runtime.State, _ string) (jsontext.Value, error) {
 			return s.runs.StartRun(ctx, args)
 		}}, nil
-	case "exec.start", "exec.wait", "exec.kill", "exec.list":
+	case "exec.start", "exec.wait", "exec.kill", "exec.list", "exec.startService", "exec.stopService", "exec.listServices":
 		if !auth.FromContext(ctx).IsAdmin() {
 			return op, errors.ErrPermissionDenied
 		}
@@ -277,7 +277,8 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 		if checker, ok := s.catalog.(interface {
 			CheckCall(context.Context, string, bool) error
 		}); ok {
-			if err := checker.CheckCall(ctx, name, name != "exec.start" && name != "exec.kill"); err != nil {
+			readOnly := name != "exec.start" && name != "exec.kill" && name != "exec.startService" && name != "exec.stopService"
+			if err := checker.CheckCall(ctx, name, readOnly); err != nil {
 				return op, err
 			}
 		}

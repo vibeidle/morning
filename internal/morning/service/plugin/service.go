@@ -60,70 +60,76 @@ type Publisher interface {
 
 // Service keeps lifecycle transitions and call acceptance ordered; execution holds no lifecycle lock.
 type Service struct {
-	admissions         RunAdmissions
-	publisher          Publisher
-	botStopCascade     func(context.Context, []db.BotDisableTxResult)
-	store              *db.Store
-	catalog            Catalog
-	runtime            Runtime
-	workspace          Workspace
-	mu                 sync.Mutex
-	active             map[string]map[string]*activeCall
-	jobs               map[string]map[string]*execJob
-	closed             bool
-	jobGrace           time.Duration
-	transitions        sync.Mutex
-	updating           map[string]chan struct{}
-	directory          string
-	bundles            map[string]*cachedBundle
-	cacheGen           uint64
-	statMeta           func(os.FileInfo) (int64, uint64, bool)
-	devReloadFlights   singleflight.Group
-	codeMu             sync.Mutex
-	compiled           map[string]compiledPackage
-	documents          *pluginview.Cache
-	viewBuildSem       chan struct{}
-	viewFlights        singleflight.Group
-	viewBundleFn       func(context.Context, pluginview.Snapshot) (*pluginview.PreparedDocument, error)
-	sources            sourceResolver
-	checkGate          chan struct{}
-	checkMu            sync.RWMutex
-	checks             map[string]sourceCheck
-	stopChecks         context.CancelFunc
-	checksDone         chan struct{}
-	hookStats          map[string]map[string]hookStat
-	viewPostMu         sync.Mutex
-	viewPosts          map[string][]time.Time
-	eventEmitMu        sync.Mutex
-	eventEmits         map[string][]time.Time
-	httpRecordMu       sync.Mutex
-	httpRecords        map[string]*pluginHTTPRing
-	httpFetchTransport http.RoundTripper
-	httpTransportMu    sync.Mutex
-	sharedHTTPTr       *http.Transport
-	kv                 KVService
-	now                func() time.Time
-	builtinMu          sync.Mutex
-	builtinFS          fs.FS
-	builtinLoaded      bool
-	builtinsInv        builtinInventory
-	builtinErr         error
-	quarantined        map[string]struct{}
-	autoApprove        bool
-	catalogSource      string
-	logMu              sync.Mutex
-	pluginLogs         map[string]*pluginLogRing
-	packageLocks       map[string]chan struct{}
-	lastGoodUI         map[string]lastGoodUIEntry
-	viewErrors         map[string]string
-	watched            map[string]*watchedPackage
-	stopWatch          context.CancelFunc
-	watchDone          chan struct{}
-	watchInterval      time.Duration
-	watchDebounce      time.Duration
-	reconcileEvery     time.Duration
-	warnMu             sync.Mutex
-	discoveryWarns     map[string]string
+	admissions          RunAdmissions
+	publisher           Publisher
+	botStopCascade      func(context.Context, []db.BotDisableTxResult)
+	store               *db.Store
+	catalog             Catalog
+	runtime             Runtime
+	workspace           Workspace
+	mu                  sync.Mutex
+	active              map[string]map[string]*activeCall
+	jobs                map[string]map[string]*execJob
+	services            map[string]map[string]*managedService
+	channelSocketAddr   func() string
+	serviceBackoff      time.Duration
+	serviceMaxBackoff   time.Duration
+	serviceStableWindow time.Duration
+	serviceMaxCrashes   int
+	closed              bool
+	jobGrace            time.Duration
+	transitions         sync.Mutex
+	updating            map[string]chan struct{}
+	directory           string
+	bundles             map[string]*cachedBundle
+	cacheGen            uint64
+	statMeta            func(os.FileInfo) (int64, uint64, bool)
+	devReloadFlights    singleflight.Group
+	codeMu              sync.Mutex
+	compiled            map[string]compiledPackage
+	documents           *pluginview.Cache
+	viewBuildSem        chan struct{}
+	viewFlights         singleflight.Group
+	viewBundleFn        func(context.Context, pluginview.Snapshot) (*pluginview.PreparedDocument, error)
+	sources             sourceResolver
+	checkGate           chan struct{}
+	checkMu             sync.RWMutex
+	checks              map[string]sourceCheck
+	stopChecks          context.CancelFunc
+	checksDone          chan struct{}
+	hookStats           map[string]map[string]hookStat
+	viewPostMu          sync.Mutex
+	viewPosts           map[string][]time.Time
+	eventEmitMu         sync.Mutex
+	eventEmits          map[string][]time.Time
+	httpRecordMu        sync.Mutex
+	httpRecords         map[string]*pluginHTTPRing
+	httpFetchTransport  http.RoundTripper
+	httpTransportMu     sync.Mutex
+	sharedHTTPTr        *http.Transport
+	kv                  KVService
+	now                 func() time.Time
+	builtinMu           sync.Mutex
+	builtinFS           fs.FS
+	builtinLoaded       bool
+	builtinsInv         builtinInventory
+	builtinErr          error
+	quarantined         map[string]struct{}
+	autoApprove         bool
+	catalogSource       string
+	logMu               sync.Mutex
+	pluginLogs          map[string]*pluginLogRing
+	packageLocks        map[string]chan struct{}
+	lastGoodUI          map[string]lastGoodUIEntry
+	viewErrors          map[string]string
+	watched             map[string]*watchedPackage
+	stopWatch           context.CancelFunc
+	watchDone           chan struct{}
+	watchInterval       time.Duration
+	watchDebounce       time.Duration
+	reconcileEvery      time.Duration
+	warnMu              sync.Mutex
+	discoveryWarns      map[string]string
 }
 
 func New(store *db.Store, c Catalog, r Runtime, w Workspace, directory string) *Service {
@@ -140,6 +146,7 @@ func New(store *db.Store, c Catalog, r Runtime, w Workspace, directory string) *
 		documents:      pluginview.NewCache(viewCacheEntries, viewCacheBytes),
 		viewBuildSem:   make(chan struct{}, maxConcurrentViewBuilds),
 		jobs:           map[string]map[string]*execJob{},
+		services:       map[string]map[string]*managedService{},
 		jobGrace:       5 * time.Second,
 		checkGate:      make(chan struct{}, 1),
 		viewPosts:      map[string][]time.Time{},

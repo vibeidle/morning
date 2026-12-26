@@ -66,6 +66,9 @@ var hostBackendRuntimePrimitives = []string{
 	"morning.exec.wait",
 	"morning.exec.kill",
 	"morning.exec.list",
+	"morning.exec.startService",
+	"morning.exec.stopService",
+	"morning.exec.listServices",
 	"morning.views.post",
 }
 

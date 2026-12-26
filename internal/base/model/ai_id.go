@@ -25,7 +25,7 @@ func HostToolNamespace(name string) bool {
 func ReservedPackageNamespace(name string) bool {
 	segment, _, _ := strings.Cut(name, ".")
 	switch segment {
-	case "channel", "catalog", "jobs", "settings", "plugin-settings":
+	case "channel", "catalog", "jobs", "services", "settings", "plugin-settings":
 		return true
 	}
 	return HostToolNamespace(name) || slices.Contains(BuiltinDomains, segment)
