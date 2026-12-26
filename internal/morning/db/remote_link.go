@@ -550,8 +550,6 @@ func claimCandidateDigest(
 	b.WriteByte('|')
 	b.WriteString(item.Channel.AvatarURL)
 	b.WriteByte('|')
-	b.Write(bytes.TrimSpace(item.Channel.IconJSON.Bytes()))
-	b.WriteByte('|')
 	if item.HasOwnerBackup {
 		b.WriteByte('1')
 	} else {
@@ -569,8 +567,28 @@ func claimCandidateDigest(
 	} else {
 		b.WriteByte('0')
 	}
+	if iconBytes := canonicalClaimIconBytes(item.Channel.IconJSON); len(iconBytes) > 0 {
+		b.WriteByte('|')
+		b.Write(iconBytes)
+	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:])
+}
+
+func canonicalClaimIconBytes(raw sqltype.JSON) []byte {
+	if raw.IsSQLNull() {
+		return nil
+	}
+	if icon, err := model.DecodeChannelIcon(raw); err == nil && icon != nil {
+		if encoded, err := model.EncodeChannelIcon(icon); err == nil {
+			return encoded.Bytes()
+		}
+	}
+	trimmed := bytes.TrimSpace(raw.Bytes())
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	return trimmed
 }
 
 func upsertOwnershipClaimTx(
