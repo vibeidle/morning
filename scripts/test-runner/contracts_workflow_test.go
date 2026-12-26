@@ -47,6 +47,23 @@ jobs:
       - run: bash scripts/release-check.sh "${{ needs.verify.outputs.sha }}" "$GITHUB_REPOSITORY" --wait 600
   compile:
     needs: verify
+    strategy:
+      matrix:
+        include:
+          - target: linux/amd64
+            artifact: linux-amd64
+            upload_path: dist/linux_amd64/morning
+          - target: linux/arm64
+            artifact: linux-arm64
+            upload_path: dist/linux_arm64/morning
+          - target: darwin/arm64
+            artifact: darwin-arm64
+            upload_path: dist/darwin_arm64/morning
+          - target: windows/amd64
+            artifact: windows-amd64
+            upload_path: |
+              dist/morning_windows_amd64.exe
+              dist/install.ps1
     steps:
       - uses: actions/checkout@v7
         with:
@@ -271,6 +288,86 @@ func TestValidateReleaseWorkflowRejections(t *testing.T) {
 					"KEY": "${{ secrets.MORNING_UPDATE_PRIVATE_KEY }}",
 				}
 				w.Jobs["compile"] = job
+			},
+			wantErr: "MORNING_UPDATE_PRIVATE_KEY",
+		},
+		{
+			name: "compile private key leaked lowercase in step env",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["compile"]
+				job.Steps[1].Env = map[string]string{
+					"KEY": "${{ secrets.morning_update_private_key }}",
+				}
+				w.Jobs["compile"] = job
+			},
+			wantErr: "MORNING_UPDATE_PRIVATE_KEY",
+		},
+		{
+			name: "compile private key leaked mixed-case in job env",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["compile"]
+				job.Env = map[string]string{
+					"KEY": "${{ secrets.Morning_Update_Private_Key }}",
+				}
+				w.Jobs["compile"] = job
+			},
+			wantErr: "MORNING_UPDATE_PRIVATE_KEY",
+		},
+		{
+			name: "compile private key leaked lowercase in step run",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["compile"]
+				job.Steps[1].Run = "echo \"$morning_update_private_key\""
+				w.Jobs["compile"] = job
+			},
+			wantErr: "MORNING_UPDATE_PRIVATE_KEY",
+		},
+		{
+			name: "compile private key leaked mixed-case in step with",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["compile"]
+				job.Steps[0].With["token"] = "${{ secrets.Morning_Update_Private_Key }}"
+				w.Jobs["compile"] = job
+			},
+			wantErr: "MORNING_UPDATE_PRIVATE_KEY",
+		},
+		{
+			name: "compile hardcoded single matrix artifact name",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["compile"]
+				job.Steps[2].With["name"] = "morning-target-windows-amd64"
+				w.Jobs["compile"] = job
+			},
+			wantErr: "jobs.compile",
+		},
+		{
+			name: "compile matrix missing darwin-arm64 artifact",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["compile"]
+				job.Strategy.Matrix.Include = append(job.Strategy.Matrix.Include[:2], job.Strategy.Matrix.Include[3:]...)
+				w.Jobs["compile"] = job
+			},
+			wantErr: "morning-target-darwin-arm64",
+		},
+		{
+			name: "package-macos private key leaked lowercase in step env",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["package-macos"]
+				job.Steps[2].Env = map[string]string{
+					"KEY": "${{ secrets.morning_update_private_key }}",
+				}
+				w.Jobs["package-macos"] = job
+			},
+			wantErr: "MORNING_UPDATE_PRIVATE_KEY",
+		},
+		{
+			name: "package-macos private key leaked mixed-case in job env",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["package-macos"]
+				job.Env = map[string]string{
+					"KEY": "${{ secrets.Morning_Update_Private_Key }}",
+				}
+				w.Jobs["package-macos"] = job
 			},
 			wantErr: "MORNING_UPDATE_PRIVATE_KEY",
 		},

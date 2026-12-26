@@ -5,6 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BASH_BIN="${1:-/bin/bash}"
 export RELEASE_TEST_SHASUM="$(command -v shasum)"
+export RELEASE_TEST_SLEEP="$(command -v sleep)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/release-selftest.XXXXXX")"
 mkdir -p "$ROOT/.local"
 KEYDIR="$(mktemp -d "$ROOT/.local/release-keys.XXXXXX")"
@@ -25,7 +26,13 @@ LATER=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 FAILED=0
 PASSED=0
 
-printf '#!/bin/bash\nexit 0\n' > "$T/tools/sleep"
+cat > "$T/tools/sleep" <<'TOOL'
+#!/bin/bash
+if [ "${RELEASE_TEST_REAL_SLEEP:-0}" = 1 ]; then
+  exec "$RELEASE_TEST_SLEEP" "$@"
+fi
+exit 0
+TOOL
 chmod +x "$T/tools/sleep"
 
 cat > "$T/tools/gh" <<'TOOL'
@@ -39,6 +46,9 @@ if [ -n "${RELEASE_TEST_POLL_SEQ:-}" ]; then
   fi
   idx=$((idx + 1))
   printf '%s\n' "$idx" > "$idx_file"
+  if [ -f "$RELEASE_TEST_POLL_DIR/$idx.sleep" ]; then
+    "$RELEASE_TEST_SLEEP" "$(cat "$RELEASE_TEST_POLL_DIR/$idx.sleep")"
+  fi
   if [ -f "$RELEASE_TEST_POLL_DIR/$idx.json" ]; then
     cat "$RELEASE_TEST_POLL_DIR/$idx.json"
   else
@@ -144,12 +154,42 @@ fi
 
 rm -rf "$RELEASE_TEST_POLL_DIR" && mkdir -p "$RELEASE_TEST_POLL_DIR"
 printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"queued","conclusion":null}]}]\n' "$SHA" > "$RELEASE_TEST_POLL_DIR/last.json"
-if check_case 'release-check --wait timeout' 1 --wait 10; then
+export RELEASE_TEST_REAL_SLEEP=1 RELEASE_CHECK_POLL_SECONDS=1
+if check_case 'release-check --wait timeout' 1 --wait 2; then
   if ! grep -Fq 'Timed out waiting for build.yml run on main' "$T/output"; then
     printf 'FAIL release-check --wait timeout: expected timeout message\n' >&2
     FAILED=$((FAILED + 1))
   fi
 fi
+unset RELEASE_TEST_REAL_SLEEP
+export RELEASE_CHECK_POLL_SECONDS=08
+
+rm -rf "$RELEASE_TEST_POLL_DIR" && mkdir -p "$RELEASE_TEST_POLL_DIR"
+printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"queued","conclusion":null}]}]\n' "$SHA" > "$RELEASE_TEST_POLL_DIR/1.json"
+printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"success"}]}]\n' "$SHA" > "$RELEASE_TEST_POLL_DIR/2.json"
+cp "$RELEASE_TEST_POLL_DIR/2.json" "$RELEASE_TEST_POLL_DIR/last.json"
+if check_case 'release-check --wait 08 decimal parsing' 0 --wait 08; then
+  if [ "$(wc -l < "$RELEASE_TEST_LOG" | tr -d ' ')" -ne 2 ]; then
+    printf 'FAIL release-check --wait 08 decimal parsing: expected 2 polls\n' >&2
+    FAILED=$((FAILED + 1))
+  fi
+fi
+
+rm -rf "$RELEASE_TEST_POLL_DIR" && mkdir -p "$RELEASE_TEST_POLL_DIR"
+printf '2\n' > "$RELEASE_TEST_POLL_DIR/1.sleep"
+printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"queued","conclusion":null}]}]\n' "$SHA" > "$RELEASE_TEST_POLL_DIR/1.json"
+printf '2\n' > "$RELEASE_TEST_POLL_DIR/2.sleep"
+printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"success"}]}]\n' "$SHA" > "$RELEASE_TEST_POLL_DIR/2.json"
+cp "$RELEASE_TEST_POLL_DIR/2.json" "$RELEASE_TEST_POLL_DIR/last.json"
+export RELEASE_TEST_REAL_SLEEP=1 RELEASE_CHECK_POLL_SECONDS=15
+if check_case 'release-check --wait slow query late success rejected' 1 --wait 3; then
+  if ! grep -Fq 'Timed out waiting for build.yml run on main' "$T/output"; then
+    printf 'FAIL release-check --wait slow query late success rejected: expected timeout message\n' >&2
+    FAILED=$((FAILED + 1))
+  fi
+fi
+unset RELEASE_TEST_REAL_SLEEP
+export RELEASE_CHECK_POLL_SECONDS=5
 
 rm -rf "$RELEASE_TEST_POLL_DIR" && mkdir -p "$RELEASE_TEST_POLL_DIR"
 printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"feat/other","event":"push","status":"queued","conclusion":null}]}]\n' "$SHA" > "$RELEASE_TEST_POLL_DIR/last.json"
@@ -160,6 +200,19 @@ if check_case 'release-check --wait ignores non-main pending run' 1 --wait 30; t
   fi
 fi
 unset RELEASE_TEST_POLL_SEQ RELEASE_CHECK_POLL_SECONDS
+
+for bad_poll in 0 00 -1 abc; do
+  : > "$RELEASE_TEST_LOG"
+  status=0
+  PATH="$T/tools:$PATH" RELEASE_CHECK_POLL_SECONDS="$bad_poll" "$BASH_BIN" "$ROOT/scripts/release-check.sh" "$SHA" example/morning --wait 5 > "$T/output" 2>&1 || status=$?
+  if [ "$status" -eq 2 ] && [ ! -s "$RELEASE_TEST_LOG" ]; then
+    printf 'ok   release-check invalid poll %s rejected before API call\n' "$bad_poll"
+    PASSED=$((PASSED + 1))
+  else
+    printf 'FAIL release-check invalid poll %s: exit=%s, want=2 without API call\n' "$bad_poll" "$status" >&2
+    FAILED=$((FAILED + 1))
+  fi
+done
 
 : > "$RELEASE_TEST_LOG"
 status=0
@@ -225,6 +278,10 @@ printf '%s\n' "$RELEASE_TEST_SHA"
 TOOL
 cat > "$T/tools/go" <<'TOOL'
 #!/bin/bash
+if [ "${RELEASE_TEST_FORBID_TOOL_PRIVKEY:-0}" = 1 ] && [ -n "${MORNING_UPDATE_PRIVATE_KEY+x}" ]; then
+  echo 'go inherited MORNING_UPDATE_PRIVATE_KEY' >&2
+  exit 7
+fi
 if [ "$1" = run ] && [ "$2" = ./internal/update/release ]; then
   shift 2
   printf 'release-signer %s\n' "$*" >> "$RELEASE_TEST_LOG"
@@ -322,6 +379,10 @@ cp "$ROOT/scripts/build.sh" "$ROOT/scripts/install.ps1" "$T/repo/scripts/"
 cat > "$T/tools/npm" <<'TOOL'
 #!/bin/bash
 printf 'npm %s\n' "$*" >> "$RELEASE_TEST_LOG"
+if [ -n "${MORNING_UPDATE_PRIVATE_KEY+x}" ]; then
+  echo "npm $* inherited MORNING_UPDATE_PRIVATE_KEY" >&2
+  exit 7
+fi
 if [ "${RELEASE_TEST_NPM_FAIL:-0}" = 1 ]; then exit 7; fi
 if [ "$*" = 'run build' ] && [ "${RELEASE_TEST_NO_WEB:-0}" != 1 ]; then
   mkdir -p ../internal/morning/webui/dist
@@ -331,6 +392,10 @@ TOOL
 cat > "$T/tools/npx" <<'TOOL'
 #!/bin/bash
 printf 'npx %s\n' "$*" >> "$RELEASE_TEST_LOG"
+if [ -n "${MORNING_UPDATE_PRIVATE_KEY+x}" ]; then
+  echo "npx $* inherited MORNING_UPDATE_PRIVATE_KEY" >&2
+  exit 7
+fi
 if [ "${RELEASE_TEST_NPM_FAIL:-0}" = 1 ]; then exit 7; fi
 if [ "$*" = 'vite build' ] && [ "${RELEASE_TEST_NO_WEB:-0}" != 1 ]; then
   mkdir -p ../internal/morning/webui/dist
@@ -359,6 +424,10 @@ TOOL
 cat > "$T/tools/codesign" <<'TOOL'
 #!/bin/bash
 printf 'codesign %s\n' "$*" >> "$RELEASE_TEST_LOG"
+if [ "${RELEASE_TEST_FORBID_TOOL_PRIVKEY:-0}" = 1 ] && [ -n "${MORNING_UPDATE_PRIVATE_KEY+x}" ]; then
+  echo 'codesign inherited MORNING_UPDATE_PRIVATE_KEY' >&2
+  exit 7
+fi
 exit 0
 TOOL
 cat > "$T/tools/ditto" <<'TOOL'
@@ -493,6 +562,30 @@ if build_case 'target windows/amd64 copies release assets on Linux without priva
 fi
 unset MORNING_REQUIRE_PUBLIC_KEY MORNING_UPDATE_PUBLIC_KEY RELEASE_TEST_UNAME
 
+# Private-key isolation when caller exports MORNING_UPDATE_PRIVATE_KEY=synthetic-only.
+export MORNING_UPDATE_PRIVATE_KEY=synthetic-only
+export RELEASE_TEST_FORBID_TOOL_PRIVKEY=1
+export RELEASE_TEST_UNAME=Linux
+export MORNING_BUILD_SKIP_TYPECHECK=1
+if build_case 'target linux/amd64 strips inherited private key (skip-typecheck=1)' 0 target linux/amd64; then
+  if [ ! -x "$T/repo/dist/linux_amd64/morning" ] ||
+    ! grep -Fxq 'npm ci --no-audit --no-fund' "$RELEASE_TEST_LOG" ||
+    ! grep -Fxq 'npx vite build' "$RELEASE_TEST_LOG"; then
+    printf 'FAIL target private-key isolation skip-typecheck=1: missing expected web/go outputs\n' >&2
+    FAILED=$((FAILED + 1))
+  fi
+fi
+export MORNING_BUILD_SKIP_TYPECHECK=0
+if build_case 'target linux/amd64 strips inherited private key (skip-typecheck=0)' 0 target linux/amd64; then
+  if [ ! -x "$T/repo/dist/linux_amd64/morning" ] ||
+    ! grep -Fxq 'npm ci' "$RELEASE_TEST_LOG" ||
+    ! grep -Fxq 'npm run build' "$RELEASE_TEST_LOG"; then
+    printf 'FAIL target private-key isolation skip-typecheck=0: missing expected web/go outputs\n' >&2
+    FAILED=$((FAILED + 1))
+  fi
+fi
+unset MORNING_BUILD_SKIP_TYPECHECK RELEASE_TEST_UNAME RELEASE_TEST_FORBID_TOOL_PRIVKEY MORNING_UPDATE_PRIVATE_KEY
+
 # Composable package-macos subcommand (no Go, no Node, no private key, with hdiutil retry).
 package_macos_case() {
   local name="$1" want="$2" bin_ver="$3" status=0
@@ -501,6 +594,10 @@ package_macos_case() {
   if [ -n "$bin_ver" ]; then
     cat > "$T/repo/dist/darwin_arm64/morning" <<BIN
 #!/bin/bash
+if [ "\${RELEASE_TEST_FORBID_TOOL_PRIVKEY:-0}" = 1 ] && [ -n "\${MORNING_UPDATE_PRIVATE_KEY+x}" ]; then
+  echo 'morning binary inherited MORNING_UPDATE_PRIVATE_KEY' >&2
+  exit 7
+fi
 if [ "\$1" = version ]; then
   printf '%s\n' '$bin_ver'
   exit 0
@@ -552,7 +649,15 @@ package_macos_case 'package-macos rejects version mismatch' 1 'morning version v
 package_macos_case 'package-macos rejects missing binary' 1 '' || true
 export RELEASE_TEST_UNAME=Linux
 package_macos_case 'package-macos rejects non-Darwin host' 1 'morning version v0.0.1 go1.27.0 darwin/arm64' || true
-unset RELEASE_TEST_UNAME MACOS_SIGN_IDENTITY MACOS_NOTARY_PROFILE MACOS_NOTARY_KEYCHAIN MACOS_REQUIRE_NOTARIZATION
+unset RELEASE_TEST_UNAME
+export MORNING_UPDATE_PRIVATE_KEY=synthetic-only RELEASE_TEST_FORBID_TOOL_PRIVKEY=1
+if package_macos_case 'package-macos strips inherited private key' 0 'morning version v0.0.1 go1.27.0 darwin/arm64'; then
+  if [ ! -s "$T/repo/dist/morning_darwin_arm64.dmg" ] || [ ! -s "$T/repo/dist/morning_darwin_arm64.tar.gz" ]; then
+    printf 'FAIL package-macos private-key isolation: missing dmg or tar.gz\n' >&2
+    FAILED=$((FAILED + 1))
+  fi
+fi
+unset MORNING_UPDATE_PRIVATE_KEY RELEASE_TEST_FORBID_TOOL_PRIVKEY MACOS_SIGN_IDENTITY MACOS_NOTARY_PROFILE MACOS_NOTARY_KEYCHAIN MACOS_REQUIRE_NOTARIZATION
 
 # Composable sign-release subcommand.
 export MORNING_UPDATE_PRIVATE_KEY="$saved_key"

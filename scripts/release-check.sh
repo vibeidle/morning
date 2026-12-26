@@ -12,7 +12,7 @@ fi
 
 SHA="$1"
 REPO="$2"
-WAIT=0
+WAIT_MODE=0
 TIMEOUT=600
 
 if [ "$#" -ge 3 ]; then
@@ -20,19 +20,24 @@ if [ "$#" -ge 3 ]; then
     usage
     exit 2
   fi
-  WAIT=1
+  WAIT_MODE=1
   if [ "$#" -eq 4 ]; then
     if [[ ! "$4" =~ ^[0-9]+$ ]]; then
       usage
       exit 2
     fi
-    TIMEOUT="$4"
+    TIMEOUT=$((10#$4))
   fi
 fi
 
-POLL_SECONDS="${RELEASE_CHECK_POLL_SECONDS:-15}"
-if [[ ! "$POLL_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
-  printf 'Invalid RELEASE_CHECK_POLL_SECONDS: %s\n' "$POLL_SECONDS" >&2
+RAW_POLL_SECONDS="${RELEASE_CHECK_POLL_SECONDS:-15}"
+if [[ ! "$RAW_POLL_SECONDS" =~ ^[0-9]+$ ]]; then
+  printf 'Invalid RELEASE_CHECK_POLL_SECONDS: %s\n' "$RAW_POLL_SECONDS" >&2
+  exit 2
+fi
+POLL_SECONDS=$((10#$RAW_POLL_SECONDS))
+if [ "$POLL_SECONDS" -le 0 ]; then
+  printf 'Invalid RELEASE_CHECK_POLL_SECONDS: %s\n' "$RAW_POLL_SECONDS" >&2
   exit 2
 fi
 
@@ -59,34 +64,47 @@ check_runs() {
   return 1
 }
 
-start_ts="$(date +%s)"
-deadline=$((start_ts + TIMEOUT))
-waited=0
+deadline=0
+if [ "$WAIT_MODE" -eq 1 ]; then
+  deadline=$((SECONDS + TIMEOUT))
+fi
 
+attempt=0
 while true; do
+  if [ "$WAIT_MODE" -eq 1 ] && [ "$attempt" -gt 0 ] && [ "$SECONDS" -gt "$deadline" ]; then
+    echo "Timed out waiting for build.yml run on main for $SHA in $REPO" >&2
+    exit 1
+  fi
+  attempt=$((attempt + 1))
   runs="$(gh api --method GET --paginate --slurp \
     "repos/$REPO/actions/workflows/build.yml/runs" \
     -f "head_sha=$SHA" -f per_page=100)"
+  if [ "$WAIT_MODE" -eq 1 ] && [ "$SECONDS" -gt "$deadline" ]; then
+    echo "Timed out waiting for build.yml run on main for $SHA in $REPO" >&2
+    exit 1
+  fi
   status=0
   check_runs "$runs" || status=$?
+  if [ "$WAIT_MODE" -eq 1 ] && [ "$SECONDS" -gt "$deadline" ]; then
+    echo "Timed out waiting for build.yml run on main for $SHA in $REPO" >&2
+    exit 1
+  fi
   if [ "$status" -eq 0 ]; then
     echo "Verified build.yml success for $SHA in $REPO"
     exit 0
   fi
-  if [ "$status" -ne 10 ] || [ "$WAIT" -ne 1 ]; then
+  if [ "$status" -ne 10 ] || [ "$WAIT_MODE" -ne 1 ]; then
     echo "No completed successful build.yml run on main for $SHA in $REPO" >&2
     exit 1
   fi
-  now="$(date +%s)"
-  if [ "$now" -ge "$deadline" ] || [ "$waited" -ge "$TIMEOUT" ]; then
+  remaining=$((deadline - SECONDS))
+  if [ "$remaining" -le 0 ]; then
     echo "Timed out waiting for build.yml run on main for $SHA in $REPO" >&2
     exit 1
   fi
   sleep_sec="$POLL_SECONDS"
-  remaining=$((TIMEOUT - waited))
   if [ "$remaining" -lt "$sleep_sec" ]; then
     sleep_sec="$remaining"
   fi
   sleep "$sleep_sec"
-  waited=$((waited + sleep_sec))
 done

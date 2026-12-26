@@ -238,9 +238,9 @@ prepare_windows_target() {
 
 build_web() {
   if [[ "${SKIP_TYPECHECK:-0}" == "1" ]]; then
-    (cd web && npm ci --no-audit --no-fund && npx vite build)
+    (unset MORNING_UPDATE_PRIVATE_KEY && cd web && npm ci --no-audit --no-fund && npx vite build)
   else
-    (cd web && npm ci && npm run build)
+    (unset MORNING_UPDATE_PRIVATE_KEY && cd web && npm ci && npm run build)
   fi
   if [[ ! -f internal/morning/webui/dist/index.html ]]; then
     echo "Web console build did not produce internal/morning/webui/dist/index.html" >&2
@@ -295,6 +295,7 @@ build_targets() {
 }
 
 if [[ "${1:-}" == "target" ]]; then
+  unset MORNING_UPDATE_PRIVATE_KEY
   if [[ "$#" -ne 2 ]]; then
     echo 'Usage: bash scripts/build.sh target <os/arch>' >&2
     exit 2
@@ -320,6 +321,7 @@ if [[ "${1:-}" == "target" ]]; then
 fi
 
 if [[ "${1:-}" == "package-macos" ]]; then
+  unset MORNING_UPDATE_PRIVATE_KEY
   if [[ "$#" -ne 1 ]]; then
     echo 'Usage: bash scripts/build.sh package-macos' >&2
     exit 2

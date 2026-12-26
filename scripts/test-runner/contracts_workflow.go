@@ -15,11 +15,18 @@ type releaseWorkflow struct {
 	Jobs map[string]releaseJob `yaml:"jobs"`
 }
 type releaseJob struct {
-	Needs   yaml.Node         `yaml:"needs"`
-	If      string            `yaml:"if"`
-	Outputs map[string]string `yaml:"outputs"`
-	Env     map[string]string `yaml:"env"`
-	Steps   []releaseStep     `yaml:"steps"`
+	Needs    yaml.Node         `yaml:"needs"`
+	If       string            `yaml:"if"`
+	Outputs  map[string]string `yaml:"outputs"`
+	Env      map[string]string `yaml:"env"`
+	Strategy releaseStrategy   `yaml:"strategy"`
+	Steps    []releaseStep     `yaml:"steps"`
+}
+type releaseStrategy struct {
+	Matrix releaseMatrix `yaml:"matrix"`
+}
+type releaseMatrix struct {
+	Include []map[string]string `yaml:"include"`
 }
 type releaseStep struct {
 	ID   string            `yaml:"id"`
@@ -36,11 +43,12 @@ type releaseArtifactSpec struct {
 }
 
 type releaseJobSpec struct {
-	name          string
-	requiredNeeds []string
-	uploads       []releaseArtifactSpec
-	downloads     []releaseArtifactSpec
-	forbidPrivKey bool
+	name                  string
+	requiredNeeds         []string
+	uploads               []releaseArtifactSpec
+	requiredMatrixUploads []string
+	downloads             []releaseArtifactSpec
+	forbidPrivKey         bool
 }
 
 var releasePipelineSpecs = []releaseJobSpec{
@@ -53,6 +61,12 @@ var releasePipelineSpecs = []releaseJobSpec{
 		requiredNeeds: []string{"verify"},
 		uploads: []releaseArtifactSpec{
 			{name: "morning-target-", namePrefix: true},
+		},
+		requiredMatrixUploads: []string{
+			"morning-target-linux-amd64",
+			"morning-target-linux-arm64",
+			"morning-target-darwin-arm64",
+			"morning-target-windows-amd64",
 		},
 		forbidPrivKey: true,
 	},
@@ -153,28 +167,77 @@ func decodeWorkflowNeeds(name string, node yaml.Node) ([]string, error) {
 	return needs, nil
 }
 
+var workflowMatrixExpr = regexp.MustCompile(`\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}`)
+
+func containsFold(haystack, needle string) bool {
+	return strings.Contains(strings.ToLower(haystack), needle)
+}
+
 func jobReferencesText(job releaseJob, needle string) bool {
+	needle = strings.ToLower(needle)
 	for k, v := range job.Env {
-		if strings.Contains(k, needle) || strings.Contains(v, needle) {
+		if containsFold(k, needle) || containsFold(v, needle) {
 			return true
 		}
 	}
 	for _, step := range job.Steps {
-		if strings.Contains(step.Run, needle) {
+		if containsFold(step.Run, needle) {
 			return true
 		}
 		for k, v := range step.Env {
-			if strings.Contains(k, needle) || strings.Contains(v, needle) {
+			if containsFold(k, needle) || containsFold(v, needle) {
 				return true
 			}
 		}
 		for k, v := range step.With {
-			if strings.Contains(k, needle) || strings.Contains(v, needle) {
+			if containsFold(k, needle) || containsFold(v, needle) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func expandMatrixTemplate(template string, entry map[string]string) string {
+	return workflowMatrixExpr.ReplaceAllStringFunc(template, func(match string) string {
+		parts := workflowMatrixExpr.FindStringSubmatch(match)
+		if len(parts) != 2 {
+			return match
+		}
+		return entry[parts[1]]
+	})
+}
+
+func validateMatrixUploads(spec releaseJobSpec, job releaseJob) error {
+	if len(spec.requiredMatrixUploads) == 0 {
+		return nil
+	}
+	if len(job.Strategy.Matrix.Include) == 0 {
+		return fmt.Errorf("jobs.%s.strategy.matrix.include: must define matrix targets", spec.name)
+	}
+	seen := map[string]bool{}
+	for _, step := range job.Steps {
+		if !strings.HasPrefix(step.Uses, "actions/upload-artifact@") {
+			continue
+		}
+		for _, entry := range job.Strategy.Matrix.Include {
+			name := strings.TrimSpace(expandMatrixTemplate(step.With["name"], entry))
+			path := strings.TrimSpace(expandMatrixTemplate(step.With["path"], entry))
+			if name == "" || path == "" {
+				return fmt.Errorf("jobs.%s: matrix upload-artifact expanded to empty name or path", spec.name)
+			}
+			if seen[name] {
+				return fmt.Errorf("jobs.%s: duplicate matrix artifact upload %q", spec.name, name)
+			}
+			seen[name] = true
+		}
+	}
+	for _, want := range spec.requiredMatrixUploads {
+		if !seen[want] {
+			return fmt.Errorf("jobs.%s: matrix expansion missing required artifact upload %q", spec.name, want)
+		}
+	}
+	return nil
 }
 
 func validateReleaseWorkflow(workflow releaseWorkflow) error {
@@ -253,6 +316,9 @@ func validateReleaseWorkflow(workflow releaseWorkflow) error {
 			if !matchedUploads[i] {
 				return fmt.Errorf("jobs.%s: missing required artifact upload %q", spec.name, want.name)
 			}
+		}
+		if err := validateMatrixUploads(spec, job); err != nil {
+			return err
 		}
 		for i, want := range spec.downloads {
 			if !matchedDownloads[i] {
