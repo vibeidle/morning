@@ -6,18 +6,24 @@ cd "$ROOT"
 
 # Release build: embed the Web console, then compile the server and Agent session CLI into one binary; fail on missing output rather than serving an empty page.
 # Usage:
-#   bash scripts/build.sh [OUT]              Host binary, defaults to bin/morning
-#   bash scripts/build.sh linux [ARCH...]    Cross-compile dist/linux_<arch>/morning for runtime image COPY
-#   bash scripts/build.sh windows [ARCH...]  Cross-compile dist/windows_<arch>/morning.exe with embedded morning.com and Win32 resources
-#   bash scripts/build.sh release            darwin/arm64 (.app, .dmg, .tar.gz, update JSON), windows/amd64 (.exe, install.ps1), linux/{amd64,arm64} for Docker, and dist/SHA256SUMS
-# Optional macOS signing & notarization environment variables:
-#   MACOS_SIGN_IDENTITY        Developer ID Application identity (defaults to "-" ad-hoc for local builds)
-#   MACOS_NOTARY_PROFILE       notarytool keychain profile name; enables notarization & stapling of .app and .dmg
-#   MACOS_NOTARY_KEYCHAIN      optional keychain path passed to notarytool --keychain
-#   MACOS_REQUIRE_NOTARIZATION set to 1 in CI to refuse unsigned or unnotarized macOS releases
+#   bash scripts/build.sh [OUT]                  Host binary, defaults to bin/morning
+#   bash scripts/build.sh linux [ARCH...]        Cross-compile dist/linux_<arch>/morning for runtime image COPY
+#   bash scripts/build.sh windows [ARCH...]      Cross-compile dist/windows_<arch>/morning.exe with embedded morning.com and Win32 resources
+#   bash scripts/build.sh target <os/arch>       Cross-compile one target without macOS packaging or Ed25519 private-key signing
+#   bash scripts/build.sh package-macos          Package, sign, and notarize dist/darwin_arm64/morning into .app, .tar.gz, and .dmg on macOS
+#   bash scripts/build.sh sign-release           Generate update-darwin-arm64.json, SHA256SUMS, and SHA256SUMS.sig for staged assets
+#   bash scripts/build.sh release                darwin/arm64 (.app, .dmg, .tar.gz, update JSON), windows/amd64 (.exe, install.ps1), linux/{amd64,arm64} for Docker, and dist/SHA256SUMS
+# Optional environment variables:
+#   MORNING_BUILD_SKIP_TYPECHECK set to 1 to run vite build without tsc (defaults to 1 for target, 0 otherwise)
+#   MORNING_REQUIRE_PUBLIC_KEY   set to 1 to fail target builds for darwin/arm64 or windows/amd64 when MORNING_UPDATE_PUBLIC_KEY is empty
+#   MACOS_SIGN_IDENTITY          Developer ID Application identity (defaults to "-" ad-hoc for local builds)
+#   MACOS_NOTARY_PROFILE         notarytool keychain profile name; enables notarization & stapling of .app and .dmg
+#   MACOS_NOTARY_KEYCHAIN        optional keychain path passed to notarytool --keychain
+#   MACOS_REQUIRE_NOTARIZATION   set to 1 in CI to refuse unsigned or unnotarized macOS releases
 # linux defaults to the host Docker engine architecture (no image emulation), or the host Go architecture if Docker is unavailable.
 VERSION="${MORNING_VERSION:-}"
 PUBLIC_KEY="${MORNING_UPDATE_PUBLIC_KEY:-}"
+SKIP_TYPECHECK="${MORNING_BUILD_SKIP_TYPECHECK:-0}"
 SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"
 NOTARY_PROFILE="${MACOS_NOTARY_PROFILE:-}"
 NOTARY_KEYCHAIN="${MACOS_NOTARY_KEYCHAIN:-}"
@@ -26,13 +32,8 @@ cleanup_build_artifacts() {
   rm -f cmd/morning/rsrc_windows_*.syso internal/update/launcher-*.com
 }
 trap cleanup_build_artifacts EXIT
-if [[ "${1:-}" == release && "$#" -eq 1 ]]; then
-  rm -f dist/SHA256SUMS dist/SHA256SUMS.sig dist/LINUX_SHA256SUMS dist/update-*.json dist/morning_darwin_*.dmg dist/morning_darwin_*.tar.gz
-  if [[ -z "${MORNING_UPDATE_PRIVATE_KEY:-}" ]]; then
-    echo 'MORNING_UPDATE_PRIVATE_KEY is required for a release' >&2
-    exit 1
-  fi
-  PUBLIC_KEY="$(go run ./internal/update/release public-key)"
+
+require_macos_notarization_config() {
   if [[ "$(uname -s)" != Darwin ]]; then
     echo 'Bundle release builds require macOS codesign' >&2
     exit 1
@@ -47,6 +48,16 @@ if [[ "${1:-}" == release && "$#" -eq 1 ]]; then
       exit 1
     fi
   fi
+}
+
+if [[ "${1:-}" == release && "$#" -eq 1 ]]; then
+  rm -f dist/SHA256SUMS dist/SHA256SUMS.sig dist/LINUX_SHA256SUMS dist/update-*.json dist/morning_darwin_*.dmg dist/morning_darwin_*.tar.gz
+  if [[ -z "${MORNING_UPDATE_PRIVATE_KEY:-}" ]]; then
+    echo 'MORNING_UPDATE_PRIVATE_KEY is required for a release' >&2
+    exit 1
+  fi
+  PUBLIC_KEY="$(go run ./internal/update/release public-key)"
+  require_macos_notarization_config
 fi
 LDFLAGS="-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageName=morning -X github.com/egoist/mygo.packageIdentifier=com.vibeidle.morning"
 if [[ -n "$VERSION" ]]; then
@@ -166,18 +177,27 @@ make_tarball() {
 
 make_dmg() {
   local bundle="$1" out="$2"
-  local work src
+  local work src attempt dmg_created=0
   work="$(mktemp -d "${TMPDIR:-/tmp}/morning-dmg.XXXXXX")"
   src="$work/src"
   mkdir -p "$src"
   ditto --noclone "$bundle" "$src/morning.app"
   ln -s /Applications "$src/Applications"
-  rm -f "$out"
-  if ! hdiutil create -volname morning -srcfolder "$src" -ov -format UDZO "$out"; then
-    rm -rf "$work"
+  for attempt in 1 2 3; do
+    rm -f "$out"
+    if hdiutil create -volname morning -srcfolder "$src" -ov -format UDZO "$out"; then
+      dmg_created=1
+      break
+    fi
+    if [[ "$attempt" -lt 3 ]]; then
+      sleep 5
+    fi
+  done
+  rm -rf "$work"
+  if [[ "$dmg_created" -ne 1 ]]; then
+    echo "Failed to create DMG: $out" >&2
     exit 1
   fi
-  rm -rf "$work"
   if [[ "$SIGN_IDENTITY" != "-" ]]; then
     codesign --force --timestamp --sign "$SIGN_IDENTITY" "$out"
     codesign --verify --strict "$out"
@@ -217,7 +237,11 @@ prepare_windows_target() {
 }
 
 build_web() {
-  (cd web && npm ci && npm run build)
+  if [[ "${SKIP_TYPECHECK:-0}" == "1" ]]; then
+    (unset MORNING_UPDATE_PRIVATE_KEY && cd web && npm ci --no-audit --no-fund && npx vite build)
+  else
+    (unset MORNING_UPDATE_PRIVATE_KEY && cd web && npm ci && npm run build)
+  fi
   if [[ ! -f internal/morning/webui/dist/index.html ]]; then
     echo "Web console build did not produce internal/morning/webui/dist/index.html" >&2
     exit 1
@@ -269,6 +293,91 @@ build_targets() {
     echo "Built $out"
   done
 }
+
+if [[ "${1:-}" == "target" ]]; then
+  unset MORNING_UPDATE_PRIVATE_KEY
+  if [[ "$#" -ne 2 ]]; then
+    echo 'Usage: bash scripts/build.sh target <os/arch>' >&2
+    exit 2
+  fi
+  target="$2"
+  SKIP_TYPECHECK="${MORNING_BUILD_SKIP_TYPECHECK:-1}"
+  if [[ "${MORNING_REQUIRE_PUBLIC_KEY:-0}" == "1" ]]; then
+    case "$target" in
+      darwin/arm64|windows/amd64)
+        if [[ -z "$PUBLIC_KEY" ]]; then
+          echo "MORNING_UPDATE_PUBLIC_KEY is required when MORNING_REQUIRE_PUBLIC_KEY=1 for $target" >&2
+          exit 1
+        fi
+        ;;
+    esac
+  fi
+  build_targets "$target"
+  if [[ "$target" == "windows/amd64" ]]; then
+    cp dist/windows_amd64/morning.exe dist/morning_windows_amd64.exe
+    cp scripts/install.ps1 dist/install.ps1
+  fi
+  exit 0
+fi
+
+if [[ "${1:-}" == "package-macos" ]]; then
+  unset MORNING_UPDATE_PRIVATE_KEY
+  if [[ "$#" -ne 1 ]]; then
+    echo 'Usage: bash scripts/build.sh package-macos' >&2
+    exit 2
+  fi
+  rm -f dist/morning_darwin_arm64.dmg dist/morning_darwin_arm64.tar.gz
+  require_macos_notarization_config
+  if [[ ! -x dist/darwin_arm64/morning ]]; then
+    echo 'Missing executable dist/darwin_arm64/morning' >&2
+    exit 1
+  fi
+  if [[ -n "$VERSION" ]]; then
+    actual_version="$(dist/darwin_arm64/morning version)"
+    case "$actual_version" in
+      "morning version $VERSION "*) ;;
+      *)
+        printf 'Unexpected darwin/arm64 version: %s\n' "$actual_version" >&2
+        exit 1
+        ;;
+    esac
+  fi
+  make_bundle "dist/darwin_arm64/morning" "dist/darwin_arm64/morning.app"
+  make_tarball "dist/darwin_arm64" "dist/morning_darwin_arm64.tar.gz"
+  make_dmg "dist/darwin_arm64/morning.app" "dist/morning_darwin_arm64.dmg"
+  exit 0
+fi
+
+if [[ "${1:-}" == "sign-release" ]]; then
+  if [[ "$#" -ne 1 ]]; then
+    echo 'Usage: bash scripts/build.sh sign-release' >&2
+    exit 2
+  fi
+  rm -f dist/SHA256SUMS dist/SHA256SUMS.sig dist/update-*.json
+  if [[ -z "${MORNING_UPDATE_PRIVATE_KEY:-}" ]]; then
+    echo 'MORNING_UPDATE_PRIVATE_KEY is required for sign-release' >&2
+    exit 1
+  fi
+  if [[ -z "$VERSION" ]]; then
+    echo 'MORNING_VERSION is required for sign-release' >&2
+    exit 1
+  fi
+  if [[ -n "$PUBLIC_KEY" ]]; then
+    derived_pub="$(go run ./internal/update/release public-key)"
+    if [[ "$derived_pub" != "$PUBLIC_KEY" ]]; then
+      echo 'MORNING_UPDATE_PUBLIC_KEY does not match MORNING_UPDATE_PRIVATE_KEY' >&2
+      exit 1
+    fi
+  fi
+  for asset in dist/morning_darwin_arm64.dmg dist/morning_darwin_arm64.tar.gz dist/morning_windows_amd64.exe dist/install.ps1; do
+    if [[ ! -s "$asset" ]]; then
+      echo "Missing release asset for signing: $asset" >&2
+      exit 1
+    fi
+  done
+  go run ./internal/update/release sign dist "$VERSION"
+  exit 0
+fi
 
 if [[ "${1:-}" == "linux" ]]; then
   shift
