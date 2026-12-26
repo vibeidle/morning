@@ -120,7 +120,14 @@ export function useCellWrites(tableID: string) {
   const ownDefinitionETags = useRef(new Set<string>());
   const failureTargets = useRef(new Map<string, { rowID: string; fieldID: string }>());
   const failureDetails = useRef(new Map<string, WriteFailureInfo>());
+  const rowUpdateListeners = useRef(new Set<(update: (row: Row, fields?: string[]) => Row) => void>());
   const peekRows = { queryKey: tableKeys.peekPrefix(tableID) };
+  const subscribeRowUpdates = useCallback((listener: (update: (row: Row, fields?: string[]) => Row) => void) => {
+    rowUpdateListeners.current.add(listener);
+    return () => {
+      rowUpdateListeners.current.delete(listener);
+    };
+  }, []);
   const acknowledgeDefinitionETag = useCallback((etag: string) => {
     ownDefinitionETags.current.add(etag);
   }, []);
@@ -176,6 +183,7 @@ export function useCellWrites(tableID: string) {
       }));
     }
     cache.setQueriesData<ExactDetail>(peekRows, detail => detail && ({ ...detail, row: update(detail.row) }));
+    for (const listener of rowUpdateListeners.current) listener(update);
   }
   async function applyReceipt(changes: CellChange[], receipt: Receipt) {
     const returned = new Map(receipt.items.map(item => [item.rowID, item]));
@@ -483,5 +491,5 @@ export function useCellWrites(tableID: string) {
     const item = pending[key(rowID, fieldID)];
     return item?.code === "schema_changed" ? undefined : item;
   }, [pending]);
-  return { write, get, retry, check, discard, discardAll, useCurrent, keepMine, acknowledgeDefinitionETag, isOwnDefinitionETag, failureCell, failureInfo, pending, deletion, deleteRows, recoverDeletion, quarantineDeletion, duplicate, duplicateRow, recoverDuplicate, unresolvedCount: Object.values(pending).filter(item => item.state !== "writing").length + Number(deletion?.state === "unknown") + Number(duplicate?.state === "unknown") };
+  return { write, get, retry, check, discard, discardAll, useCurrent, keepMine, acknowledgeDefinitionETag, isOwnDefinitionETag, failureCell, failureInfo, subscribeRowUpdates, pending, deletion, deleteRows, recoverDeletion, quarantineDeletion, duplicate, duplicateRow, recoverDuplicate, unresolvedCount: Object.values(pending).filter(item => item.state !== "writing").length + Number(deletion?.state === "unknown") + Number(duplicate?.state === "unknown") };
 }

@@ -304,6 +304,7 @@ test("supports multi-view table row CRUD, duplicate, peek-to-full-page, select f
   await nameEditor.press("Enter");
   const editReceipt = (await (await editNameSave).json()) as { data: { status: string } };
   expect(editReceipt.data.status).toBe("committed");
+  await expect(newNameCell).toContainText("Delta Launch");
 
   const existingCell = page.getByRole("gridcell", { name: `Name · ${fixture.taskRows[0]}`, exact: true });
   await existingCell.dblclick();

@@ -4,10 +4,11 @@ import type { PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
 import { fieldHeaders, tableFixture } from "@/test/row-fixtures";
-import type { Table, View } from "@/lib/workspace-rows";
+import type { Row, Table, View } from "@/lib/workspace-rows";
 import { useTableStore } from "./table-store";
 import { useViewSession } from "./view-session";
 import { tableKeys } from "./window";
+import { useCellWrites } from "./writes";
 
 const ok = (data: unknown) => ({ data: JSON.stringify({ code: "ok", data }), response: new Response(null) }) as never;
 
@@ -615,5 +616,226 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
     expect(result.current.density).toBe("medium");
 
     unmount();
+  });
+
+  it("unfiltered single-phase window renders immediate edit on newly added sessionRow before reload", async () => {
+    const newRow: Row = { rowID: "r_new", etag: "e1", values: {} };
+    vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
+      expect(path).toBe("/api/v1/workspace/tables/{id}/rows/window");
+      const body = (options as { body: { fields: string[] } }).body;
+      return ok({
+        tableID: tableFixture.id,
+        viewID: tableFixture.defaultView.view.id,
+        viewETag: tableFixture.defaultView.viewETag,
+        queryRev: tableFixture.defaultView.queryRev,
+        definitionETag: tableFixture.definitionETag,
+        optionsRev: 0,
+        fields: fieldHeaders(tableFixture, body.fields),
+        items: [
+          { rowID: "r1", etag: "e0", values: { name: "Alpha" } },
+          { rowID: "r_new", etag: "e1", values: {} },
+        ],
+        total: 2,
+        offset: 0,
+        hasMore: false,
+      });
+    });
+    vi.spyOn(client, "PATCH").mockResolvedValue(
+      ok({
+        status: "committed",
+        committed: true,
+        items: [{ rowID: "r_new", etag: "e2", values: { name: "Delta Launch" } }],
+      }),
+    );
+
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
+    const fields = ["name"];
+    const nameField = tableFixture.fields.find((field) => field.id === "name")!;
+    const sessionRows = [newRow];
+
+    const { result, unmount } = renderHook(
+      () => {
+        const writes = useCellWrites(tableFixture.id);
+        const store = useTableStore({
+          table: tableFixture,
+          view: tableFixture.defaultView,
+          fields,
+          start: 0,
+          end: 30,
+          sessionRows,
+          writes,
+        });
+        return { writes, store };
+      },
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.store.singlePhase).toBe(true));
+    await waitFor(() => expect(result.current.store.hydrated.has("r_new")).toBe(true));
+
+    await act(async () => {
+      const pending = result.current.writes.write(tableFixture.definitionETag, [
+        { rowID: "r_new", field: nameField, original: undefined, value: "Delta Launch", draft: "Delta Launch" },
+      ]);
+      if (pending && "completion" in pending) {
+        await pending.completion;
+      }
+    });
+
+    expect(result.current.store.hydrated.get("r_new")?.values.name).toBe("Delta Launch");
+    expect(result.current.store.rows.find((row) => row.rowID === "r_new")?.etag).toBe("e2");
+
+    unmount();
+    cache.clear();
+  });
+
+  it("filtered single-phase window renders immediate edit on newly added sessionRow excluded by filter", async () => {
+    const newRow: Row = { rowID: "r_filtered", etag: "e1", values: {} };
+    vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
+      expect(path).toBe("/api/v1/workspace/tables/{id}/rows/window");
+      const body = (options as { body: { fields: string[] } }).body;
+      return ok({
+        tableID: tableFixture.id,
+        viewID: tableFixture.defaultView.view.id,
+        viewETag: tableFixture.defaultView.viewETag,
+        queryRev: tableFixture.defaultView.queryRev,
+        definitionETag: tableFixture.definitionETag,
+        optionsRev: 0,
+        fields: fieldHeaders(tableFixture, body.fields),
+        items: [{ rowID: "r1", etag: "e0", values: { name: "Matched Only" } }],
+        total: 1,
+        offset: 0,
+        hasMore: false,
+      });
+    });
+    vi.spyOn(client, "PATCH").mockResolvedValue(
+      ok({
+        status: "committed",
+        committed: true,
+        items: [{ rowID: "r_filtered", etag: "e2", values: { name: "Delta Launch" } }],
+      }),
+    );
+
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
+    const fields = ["name"];
+    const nameField = tableFixture.fields.find((field) => field.id === "name")!;
+    const sessionRows = [newRow];
+
+    const { result, unmount } = renderHook(
+      () => {
+        const writes = useCellWrites(tableFixture.id);
+        const store = useTableStore({
+          table: tableFixture,
+          view: tableFixture.defaultView,
+          fields,
+          start: 0,
+          end: 30,
+          filter: { op: "eq", field: "name", value: "Matched Only" },
+          sessionRows,
+          writes,
+        });
+        return { writes, store };
+      },
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.store.singlePhase).toBe(true));
+    expect(result.current.store.matchedRows.some((row) => row.rowID === "r_filtered")).toBe(false);
+    expect(result.current.store.hydrated.has("r_filtered")).toBe(true);
+
+    await act(async () => {
+      const pending = result.current.writes.write(tableFixture.definitionETag, [
+        { rowID: "r_filtered", field: nameField, original: undefined, value: "Delta Launch", draft: "Delta Launch" },
+      ]);
+      if (pending && "completion" in pending) {
+        await pending.completion;
+      }
+    });
+
+    expect(result.current.store.hydrated.get("r_filtered")?.values.name).toBe("Delta Launch");
+    expect(result.current.store.rows.find((row) => row.rowID === "r_filtered")?.etag).toBe("e2");
+
+    unmount();
+    cache.clear();
+  });
+
+  it("single-phase window with >500 rows renders immediate edit on newly added sessionRow outside loaded page", async () => {
+    const newRow: Row = { rowID: "r_501", etag: "e1", values: {} };
+    const firstPageItems = Array.from({ length: 500 }, (_, index) => ({
+      rowID: `r_${index + 1}`,
+      etag: `e_${index + 1}`,
+      values: { name: `Row ${index + 1}` },
+    }));
+    vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
+      expect(path).toBe("/api/v1/workspace/tables/{id}/rows/window");
+      const body = (options as { body: { fields: string[] } }).body;
+      return ok({
+        tableID: tableFixture.id,
+        viewID: tableFixture.defaultView.view.id,
+        viewETag: tableFixture.defaultView.viewETag,
+        queryRev: tableFixture.defaultView.queryRev,
+        definitionETag: tableFixture.definitionETag,
+        optionsRev: 0,
+        fields: fieldHeaders(tableFixture, body.fields),
+        items: firstPageItems,
+        total: 501,
+        offset: 0,
+        nextOffset: 500,
+        hasMore: true,
+      });
+    });
+    vi.spyOn(client, "PATCH").mockResolvedValue(
+      ok({
+        status: "committed",
+        committed: true,
+        items: [{ rowID: "r_501", etag: "e2", values: { name: "Delta Launch" } }],
+      }),
+    );
+
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
+    const fields = ["name"];
+    const nameField = tableFixture.fields.find((field) => field.id === "name")!;
+    const sessionRows = [newRow];
+
+    const { result, unmount } = renderHook(
+      () => {
+        const writes = useCellWrites(tableFixture.id);
+        const store = useTableStore({
+          table: tableFixture,
+          view: tableFixture.defaultView,
+          fields,
+          start: 0,
+          end: 30,
+          limit: 500,
+          sessionRows,
+          writes,
+        });
+        return { writes, store };
+      },
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.store.singlePhase).toBe(true));
+    expect(result.current.store.matchedRows).toHaveLength(500);
+    expect(result.current.store.matchedRows.some((row) => row.rowID === "r_501")).toBe(false);
+    expect(result.current.store.hydrated.has("r_501")).toBe(true);
+
+    await act(async () => {
+      const pending = result.current.writes.write(tableFixture.definitionETag, [
+        { rowID: "r_501", field: nameField, original: undefined, value: "Delta Launch", draft: "Delta Launch" },
+      ]);
+      if (pending && "completion" in pending) {
+        await pending.completion;
+      }
+    });
+
+    expect(result.current.store.hydrated.get("r_501")?.values.name).toBe("Delta Launch");
+    expect(result.current.store.rows.find((row) => row.rowID === "r_501")?.etag).toBe("e2");
+
+    unmount();
+    cache.clear();
   });
 });

@@ -202,7 +202,7 @@ func (m *Service) register(ctx context.Context, info model.Channel, save func(co
 	if old != nil && m.bindings[old.info.ID] != old {
 		old = nil
 	}
-	if old != nil && (!privileged || old.info.Accessor == info.Accessor) && ((old.connecting || old.session != nil && !old.session.IsClosed()) && (old.noHeartbeatExpiry || time.Since(old.heartbeat) < HeartbeatTimeout)) {
+	if old != nil && old.ctx.Err() == nil && (!privileged || old.info.Accessor == info.Accessor) && ((old.connecting || old.session != nil && !old.session.IsClosed()) && (old.noHeartbeatExpiry || time.Since(old.heartbeat) < HeartbeatTimeout)) {
 		m.mu.Unlock()
 		return model.Registration{}, errors.ErrConflict.New("Channel already has an active connection.")
 	}

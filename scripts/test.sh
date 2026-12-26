@@ -7,12 +7,14 @@ usage() {
 Usage:
   bash scripts/test.sh unit [--plan]
   bash scripts/test.sh integration [--plan] [--race]
+  bash scripts/test.sh load [--plan] [--postgres]
   bash scripts/test.sh dev <base> [--plan] [--postgres] [--race]
   bash scripts/test.sh pr <base> [--plan] [--race]
   bash scripts/test.sh candidate <base> [--plan] [--race]
 
   unit        Repository-wide go test -short -race -timeout=60s -count=1; no databases or subprocess tests
   integration Select by test imports, -timeout=3m -count=1; SQLite then PostgreSQL
+  load        Database scale/perf benchmarks (MORNING_TEST_DATABASE_LOAD=1, no -race, -p=1); --postgres adds PostgreSQL
   dev         Selected unit + SQLite integration, Swagger/Web as needed; --postgres adds PostgreSQL
   pr          Static checks, repository-wide unit, selected SQLite/PostgreSQL integration, selected Web
   candidate   Static checks, repository-wide unit, both integration backends, selected Web/E2E
@@ -28,7 +30,7 @@ USAGE
 ROLE="${1:-}"
 case "$ROLE" in
   -h|--help) usage; exit 0 ;;
-  unit|integration) BASE=""; shift ;;
+  unit|integration|load) BASE=""; shift ;;
   dev|pr|candidate) BASE="${2:-}"; [ -n "$BASE" ] || { usage >&2; exit 2; }; shift 2 ;;
   *) usage >&2; exit 2 ;;
 esac
@@ -38,8 +40,8 @@ RACE=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --plan) PLAN=1 ;;
-    --postgres) [ "$ROLE" = dev ] || { usage >&2; exit 2; }; POSTGRES=1 ;;
-    --race) RACE=1 ;;
+    --postgres) [ "$ROLE" = dev ] || [ "$ROLE" = load ] || { usage >&2; exit 2; }; POSTGRES=1 ;;
+    --race) [ "$ROLE" != load ] || { usage >&2; exit 2; }; RACE=1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -120,9 +122,14 @@ UNIT_TARGETS="$TARGETS"
 if [ "$ROLE" = pr ]; then
   UNIT_TARGETS="./..."
 fi
+LOAD_TARGETS="./internal/morning/db ./internal/morning/http ./internal/workflow/db ./internal/morning/service/workspace"
+LOAD_SQLITE_RUN='^(TestEventLog100kTypeDiscoveryAndRareTypePerfGate|TestWave4M8HTTPFirstPageNoRedundantScanAndP11|TestProbeP11ChineseLikeSearch50kRows|TestW1A3ChunkedSetBasedConvertAndMerge10kRows)$/(sqlite|p11_50k_http_first_page_p95_sqlite)$'
+LOAD_POSTGRES_RUN='^(TestEventLog100kTypeDiscoveryAndRareTypePerfGate|TestWave4M8HTTPFirstPageNoRedundantScanAndP11|TestProbeP11ChineseLikeSearch50kRows|TestWave4M10RestrictedSchemaOwnerMigrationAndSearch|TestW1A3ChunkedSetBasedConvertAndMerge10kRows)$/(postgres|p11_50k_http_first_page_p95)$'
 INTEGRATION=""
 POSTGRES_INTEGRATION=""
-if [ "$ROLE" != unit ]; then
+if [ "$ROLE" = load ]; then
+  UNIT_TARGETS=""
+elif [ "$ROLE" != unit ]; then
   "$RUNNER" integration > "$WORK/integration" || exit 1
   while IFS= read -r package; do
     case " $TARGETS " in
@@ -136,10 +143,17 @@ if [ "$ROLE" != unit ]; then
     esac
   done < "$WORK/postgres-integration"
 fi
-printf 'Mode: %s   HEAD: %s\nunit packages: %s\nintegration packages: %s\n' "$ROLE" "$(git rev-parse --short HEAD)" "${UNIT_TARGETS:-none}" "${INTEGRATION:-none}"
-printf 'Budgets: unit >1s, SQLite/PostgreSQL integration >5s (report-only).\n'
+if [ "$ROLE" = load ]; then
+  printf 'Mode: %s   HEAD: %s\nload packages: %s\n' "$ROLE" "$(git rev-parse --short HEAD)" "$LOAD_TARGETS"
+else
+  printf 'Mode: %s   HEAD: %s\nunit packages: %s\nintegration packages: %s\n' "$ROLE" "$(git rev-parse --short HEAD)" "${UNIT_TARGETS:-none}" "${INTEGRATION:-none}"
+  printf 'Budgets: unit >1s, SQLite/PostgreSQL integration >5s (report-only).\n'
+fi
 # Do not inherit specialized-load or test-subprocess flags.
-SCRUB="-u MORNING_TEST_DATABASE_LOAD -u EVENTBUS_LOAD -u EVENTBUS_LOAD_DURATION"
+SCRUB="-u EVENTBUS_LOAD -u EVENTBUS_LOAD_DURATION"
+if [ "$ROLE" != load ]; then
+  SCRUB="-u MORNING_TEST_DATABASE_LOAD $SCRUB"
+fi
 SCRUB="$SCRUB -u EVENTBUS_CAPACITY -u EVENTBUS_CAPACITY_RESOURCES -u EVENTBUS_RESOURCES -u EVENTBUS_RESOURCE_DURATION"
 SCRUB="$SCRUB -u MORNING_DATE_TEST_CHILD -u MORNING_HTTP_TZ_CHILD -u DATABASETEST_POSTGRES_DSN_CHILD"
 SCRUB="$SCRUB -u E2E_DATABASE -u E2E_BUILD_STATE -u E2E_ARTIFACT_DIR -u SHELL_CHECKS_ARTIFACT_DIR"
@@ -214,10 +228,24 @@ check_postgres_ready() (
     exit 1
   fi
 )
+gorace_value() {
+  local value="${GORACE:-}"
+  case " $value " in
+    *" atexit_sleep_ms="*) printf '%s' "$value" ;;
+    *) printf '%s' "${value:+$value }atexit_sleep_ms=0" ;;
+  esac
+}
 # Share the workspace PostgreSQL network; mount test source read-only and reuse host Go caches.
 run_postgres() (
   local requested="${MORNING_TEST_POSTGRES_DSN:-}" exports network image cgo=0
-  if [ "$RACE" -eq 1 ]; then cgo=1; fi
+  local -a extra_env=()
+  if [ "$RACE" -eq 1 ]; then
+    cgo=1
+    extra_env+=(-e "GORACE=$(gorace_value)")
+  fi
+  if [ "$ROLE" = load ]; then
+    extra_env+=(-e MORNING_TEST_DATABASE_LOAD=1)
+  fi
   exports="$(bash scripts/testenv.sh env)" || exit 1
   eval "$exports"
   if [ "$requested" != "$MORNING_TEST_POSTGRES_DSN" ]; then
@@ -238,22 +266,50 @@ run_postgres() (
     -e HOME=/tmp -e USER="$(id -un)" -e TZ -e GOCACHE=/gocache -e GOMODCACHE=/gomodcache \
     -e CGO_ENABLED="$cgo" -e GOFLAGS=-buildvcs=false \
     -e MORNING_TEST_POSTGRES_DSN -e MORNING_TEST_REQUIRE_POSTGRES=1 \
+    ${extra_env[@]+"${extra_env[@]}"} \
     "$image" env $GO_SCRUB go test "$@"
 )
 run_go() {
   local label="$1" backend="$2" targets="$3" go_p="$GO_TEST_P_VALUE" go_parallel="$GO_TEST_PARALLEL_VALUE"
-  local flags="-count=1 -p=$go_p -parallel=$go_parallel -json" budget=5 enforce_budget=false
-  if [ "$backend" = unit ]; then
-    flags="-short -race $flags -timeout=60s"
-    budget=1
-  else
-    flags="$flags -timeout=3m"
-    if [ "$RACE" -eq 1 ]; then flags="-race $flags"; fi
+  local flags="" budget=5 enforce_budget=false use_race=0 is_postgres=0
+  local -a host_env=()
+  case "$backend" in
+    unit)
+      flags="-short -race -count=1 -p=$go_p -parallel=$go_parallel -json -timeout=60s"
+      budget=1
+      use_race=1
+      ;;
+    load-sqlite)
+      go_p=1
+      go_parallel=1
+      flags="-count=1 -p=1 -parallel=1 -json -timeout=10m -run=$LOAD_SQLITE_RUN"
+      budget=600
+      host_env+=(MORNING_TEST_DATABASE_LOAD=1)
+      ;;
+    load-postgres)
+      go_p=1
+      go_parallel=1
+      flags="-count=1 -p=1 -parallel=1 -json -timeout=10m -run=$LOAD_POSTGRES_RUN"
+      budget=600
+      is_postgres=1
+      ;;
+    postgres)
+      flags="-count=1 -p=$go_p -parallel=$go_parallel -json -timeout=3m"
+      if [ "$RACE" -eq 1 ]; then flags="-race $flags"; use_race=1; fi
+      flags="$flags -skip=/sqlite$"
+      is_postgres=1
+      ;;
+    *)
+      flags="-count=1 -p=$go_p -parallel=$go_parallel -json -timeout=3m"
+      if [ "$RACE" -eq 1 ]; then flags="-race $flags"; use_race=1; fi
+      ;;
+  esac
+  if [ "$use_race" -eq 1 ]; then
+    host_env+=("GORACE=$(gorace_value)")
   fi
-  if [ "$backend" = postgres ]; then flags="$flags -skip=/sqlite$"; fi
   printf '\n%s: go test %s %s (backend=%s)\n' "$label" "$flags" "${targets:-<no selected packages>}" "$backend"
   [ -n "$targets" ] || { printf '%s: not run (no selected packages)\n' "$label"; return; }
-  if [ "$backend" = postgres ]; then printf 'Execution: Linux test container on the testenv Compose network\n'; fi
+  if [ "$is_postgres" -eq 1 ]; then printf 'Execution: Linux test container on the testenv Compose network\n'; fi
   local sharded="" plain="$targets" package
   if [ "$backend" = unit ]; then
     for package in $SHARDED_PACKAGES; do
@@ -275,14 +331,17 @@ run_go() {
   # Each sharded package's merged stream follows the other packages' stream in the same log.
   for package in $sharded; do
     env $GO_SCRUB -u MORNING_TEST_POSTGRES_DSN -u MORNING_TEST_REQUIRE_POSTGRES \
+      ${host_env[@]+"${host_env[@]}"} \
       "$RUNNER" shard -n "$SHARD_COUNT" "$package" $flags > "$log.${package##*/}" 2>&1 &
     pids="${pids:+$pids }$!"
   done
   status=0
-  if [ "$backend" = postgres ]; then
+  if [ "$is_postgres" -eq 1 ]; then
     run_postgres $flags $targets > "$log" 2>&1 || status=$?
   elif [ -n "$plain" ]; then
-    env $GO_SCRUB -u MORNING_TEST_POSTGRES_DSN -u MORNING_TEST_REQUIRE_POSTGRES go test $flags $plain > "$log" 2>&1 || status=$?
+    env $GO_SCRUB -u MORNING_TEST_POSTGRES_DSN -u MORNING_TEST_REQUIRE_POSTGRES \
+      ${host_env[@]+"${host_env[@]}"} \
+      go test $flags $plain > "$log" 2>&1 || status=$?
   else
     : > "$log"
   fi
@@ -292,7 +351,7 @@ run_go() {
     if [ "$shard_status" -ne 0 ] && [ "$status" -eq 0 ]; then status=$shard_status; fi
   done
   for package in $sharded; do cat "$log.${package##*/}" >> "$log"; done
-  if [ "$backend" = postgres ]; then
+  if [ "$is_postgres" -eq 1 ]; then
     "$RUNNER" skips -require-postgres -budget "$budget" -enforce-budget="$enforce_budget" "$log"
   else
     "$RUNNER" skips -budget "$budget" -enforce-budget="$enforce_budget" "$log"
@@ -325,9 +384,15 @@ run_script() {
 if [ "$ROLE" = pr ] && [ "$PLAN" -eq 0 ] && [ -n "$POSTGRES_INTEGRATION" ]; then
   check_postgres_ready || exit 1
 fi
+if [ "$ROLE" = load ] && [ "$PLAN" -eq 0 ] && [ "$POSTGRES" -eq 1 ]; then
+  check_postgres_ready || exit 1
+fi
 if [ "$ROLE" = candidate ] || [ "$ROLE" = pr ]; then run_script static bash scripts/check.sh --static-only; fi
-if [ "$ROLE" != integration ]; then run_go unit unit "$UNIT_TARGETS"; fi
-if [ "$ROLE" != unit ]; then
+if [ "$ROLE" != integration ] && [ "$ROLE" != load ]; then run_go unit unit "$UNIT_TARGETS"; fi
+if [ "$ROLE" = load ]; then
+  run_go load-sqlite load-sqlite "$LOAD_TARGETS"
+  if [ "$POSTGRES" -eq 1 ]; then run_go load-postgres load-postgres "$LOAD_TARGETS"; fi
+elif [ "$ROLE" != unit ]; then
   run_go integration-sqlite sqlite "$INTEGRATION"
   if [ "$ROLE" != dev ] || [ "$POSTGRES" -eq 1 ]; then run_go integration-postgres postgres "$POSTGRES_INTEGRATION"; fi
 fi

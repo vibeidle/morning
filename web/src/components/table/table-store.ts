@@ -156,11 +156,58 @@ export function useTableStore({
     }
     return deduped;
   }, [pages]);
+  const [sessionRowEdits, setSessionRowEdits] = useState<Map<string, Row>>(() => new Map());
+  const sessionRowsRef = useRef(sessionRows);
+  sessionRowsRef.current = sessionRows;
+  const subscribeRowUpdates = writes?.subscribeRowUpdates;
+
+  useEffect(() => {
+    setSessionRowEdits((current) => (current.size === 0 ? current : new Map()));
+  }, [table.id]);
+
+  useEffect(() => {
+    setSessionRowEdits((current) => {
+      if (current.size === 0) return current;
+      const active = new Set(sessionRows.map((row) => row.rowID));
+      let changed = false;
+      const next = new Map<string, Row>();
+      for (const [rowID, row] of current) {
+        if (active.has(rowID)) next.set(rowID, row);
+        else changed = true;
+      }
+      return changed ? next : current;
+    });
+  }, [sessionRows]);
+
+  useEffect(() => {
+    if (!subscribeRowUpdates) return;
+    return subscribeRowUpdates((update) => {
+      const currentSessionRows = sessionRowsRef.current;
+      if (!currentSessionRows.length) return;
+      setSessionRowEdits((current) => {
+        let next: Map<string, Row> | undefined;
+        for (const row of currentSessionRows) {
+          const base = current.get(row.rowID) ?? row;
+          const updated = update(base);
+          if (updated !== base) {
+            next ??= new Map(current);
+            next.set(row.rowID, updated);
+          }
+        }
+        return next ?? current;
+      });
+    });
+  }, [subscribeRowUpdates]);
+
   const rows = useMemo(() => {
     if (!sessionRows.length) return matchedRows;
+    const matchedByID = new Map(matchedRows.map((row) => [row.rowID, row]));
     const pinned = new Set(sessionRows.map((row) => row.rowID));
-    return [...matchedRows.filter((row) => !pinned.has(row.rowID)), ...sessionRows];
-  }, [matchedRows, sessionRows]);
+    return [
+      ...matchedRows.filter((row) => !pinned.has(row.rowID)),
+      ...sessionRows.map((row) => matchedByID.get(row.rowID) ?? sessionRowEdits.get(row.rowID) ?? row),
+    ];
+  }, [matchedRows, sessionRows, sessionRowEdits]);
 
   const rowETags = useMemo(() => new Map(rows.map((row) => [row.rowID, row.etag])), [rows]);
   const liveRowETags = useRef(rowETags);

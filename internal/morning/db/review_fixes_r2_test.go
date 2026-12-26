@@ -112,7 +112,10 @@ func TestR2LargeRemoval(t *testing.T) {
 			return peerID, chID
 		}
 
-		const totalContacts = 32768
+		totalContacts := 32768
+		if raceDetectorEnabled {
+			totalContacts = 1200
+		}
 		peerStd, chStd := seedLargePeer(t, "large-std", totalContacts, true)
 		noteURI := fmt.Sprintf("morning://channels/%s/contacts/u000001", chStd)
 		labelURI := fmt.Sprintf("morning://channels/%s/contacts/u000002", chStd)
@@ -134,7 +137,7 @@ func TestR2LargeRemoval(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RemoteRemovalPreview(32768) failed: %v", err)
 		}
-		if len(prevStd.ExclusiveChannels) != 1 || prevStd.DirectoryCacheCount != totalContacts || prevStd.ArchivedEntitiesCount != 4 {
+		if len(prevStd.ExclusiveChannels) != 1 || prevStd.DirectoryCacheCount != int64(totalContacts) || prevStd.ArchivedEntitiesCount != 4 {
 			t.Fatalf("unexpected large preview: excl=%d cache=%d archived=%d", len(prevStd.ExclusiveChannels), prevStd.DirectoryCacheCount, prevStd.ArchivedEntitiesCount)
 		}
 		if err := store.RemoveRemoteDevice(ctx, peerStd, model.RemoteRemovalOptions{Mode: model.RemoveModeStandard, Revision: prevStd.Revision}); err != nil {

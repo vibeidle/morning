@@ -137,8 +137,9 @@ export function useRowWindow(table: Table, view: View, fields: string[], start: 
   const matchedRows = useMemo(() => skeleton.data?.pages.flatMap(page => page.items) ?? [], [skeleton.data]);
   const rows = useMemo(() => {
     if (!sessionRows.length) return matchedRows;
+    const matchedByID = new Map(matchedRows.map(row => [row.rowID, row]));
     const pinned = new Set(sessionRows.map(row => row.rowID));
-    return [...matchedRows.filter(row => !pinned.has(row.rowID)), ...sessionRows];
+    return [...matchedRows.filter(row => !pinned.has(row.rowID)), ...sessionRows.map(row => matchedByID.get(row.rowID) ?? row)];
   }, [matchedRows, sessionRows]);
   const skeletonETags = useMemo(() => new Map(rows.map(row => [row.rowID, row.etag])), [rows]);
   const liveSkeletonETags = useRef(skeletonETags);
