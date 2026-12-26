@@ -54,7 +54,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    env: { TZ: "Asia/Shanghai" },
+    env: { TZ: "Asia/Shanghai", TSESTREE_SINGLE_RUN: "false" },
     setupFiles: ["./src/test-setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     testTimeout: 15_000,

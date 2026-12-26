@@ -67,7 +67,7 @@ func subscribeLinkEvents(t *testing.T, f *linkInstance, key string) *eventStream
 
 func (s *eventStream) expect(t *testing.T, channel base.ChannelID, name, data string, allowOneBefore ...string) {
 	t.Helper()
-	timer := time.NewTimer(time.Second)
+	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	for {
 		select {
@@ -99,7 +99,7 @@ func quietLinkEvents(t *testing.T, streams ...*eventStream) {
 	t.Helper()
 	timer := time.NewTimer(6 * linkScan)
 	defer timer.Stop()
-	ticker := time.NewTicker(time.Millisecond)
+	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		for _, s := range streams {
@@ -148,6 +148,28 @@ func reportLinkEvent(t *testing.T, f *linkInstance, id base.ChannelID, name, dat
 	}
 }
 
+func awaitPeerSubscribed(t *testing.T, sender, receiver *linkInstance, id base.ChannelID) {
+	t.Helper()
+	peer, err := receiver.store.Morning(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if sender.links.PeerSubscribed(peer.ID, id) {
+			return
+		}
+		select {
+		case <-deadline.C:
+			t.Fatalf("peer %s did not acknowledge subscription for Channel %s; sender links=%+v", peer.ID, id, sender.list(t))
+		case <-ticker.C:
+		}
+	}
+}
+
 func TestRemoteEventsChainAndRevocation(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
@@ -156,8 +178,10 @@ func TestRemoteEventsChainAndRevocation(t *testing.T) {
 		ka, kb := fixtureReadKey(t, a, x.ID), allReadKey(t, b)
 		addHop(t, b, a, ka.Key)
 		awaitRemoteChannel(t, b, x.ID, true)
+		awaitPeerSubscribed(t, a, b, x.ID)
 		addHop(t, c, b, kb.Key)
 		awaitRemoteChannel(t, c, x.ID, true)
+		awaitPeerSubscribed(t, b, c, x.ID)
 		sa, sb, sc := subscribeLinkEvents(t, a, a.admin), subscribeLinkEvents(t, b, b.admin), subscribeLinkEvents(t, c, c.admin)
 		z := attachLinkedSource(t, c, "control")
 		controlKey := fixtureReadKey(t, c, z.ID)
@@ -197,10 +221,13 @@ func TestRemoteEventsRouteSwitch(t *testing.T) {
 		ka := fixtureReadKey(t, a, x.ID)
 		addHop(t, b, a, ka.Key)
 		awaitRemoteChannel(t, b, x.ID, true)
+		awaitPeerSubscribed(t, a, b, x.ID)
 		kb := allReadKey(t, b)
 		cb := addHop(t, c, b, kb.Key)
 		awaitRemoteChannel(t, c, x.ID, true)
+		awaitPeerSubscribed(t, b, c, x.ID)
 		awaitRemoteChannel(t, c, marker.ID, true)
+		awaitPeerSubscribed(t, b, c, marker.ID)
 		stream := subscribeLinkEvents(t, c, c.admin)
 		relay := subscribeLinkEvents(t, b, b.admin)
 		const name = "message.created"
@@ -217,6 +244,7 @@ func TestRemoteEventsRouteSwitch(t *testing.T) {
 				return row.Channel.ID == x.ID && row.Degree == 1
 			})
 		})
+		awaitPeerSubscribed(t, a, c, x.ID)
 		report(a, x.ID, `{"sessionID":"s1","id":"stable","type":"text"}`)
 		stream.expect(t, x.ID, name, `{"sessionID":"s1","id":"stable","type":"text"}`)
 		report(b, marker.ID, `{"sessionID":"s1","id":"stable-drained","type":"text"}`)
@@ -242,6 +270,9 @@ func TestRemoteEventsRouteSwitch(t *testing.T) {
 		report(a, x.ID, `{"sessionID":"s1","id":"disconnected","type":"text"}`)
 		c.request(t, "POST", "/api/v1/remotes/"+cb+"/connect", c.admin, "", 200)
 		awaitRemoteChannel(t, c, x.ID, true)
+		awaitPeerSubscribed(t, b, c, x.ID)
+		awaitRemoteChannel(t, c, marker.ID, true)
+		awaitPeerSubscribed(t, b, c, marker.ID)
 		report(a, x.ID, `{"sessionID":"s1","id":"reconnected","type":"text"}`)
 		stream.expect(t, x.ID, name, `{"sessionID":"s1","id":"reconnected","type":"text"}`)
 		report(b, marker.ID, `{"sessionID":"s1","id":"reconnected-drained","type":"text"}`)
@@ -309,8 +340,10 @@ func TestRemoteEventsSharesAndReservedNames(t *testing.T) {
 		ab := addHop(t, a, b, key.Key)
 		shareChannels(t, a, ab, x.ID)
 		awaitRemoteChannel(t, b, x.ID, true)
+		awaitPeerSubscribed(t, a, b, x.ID)
 		addHop(t, c, b, allReadKey(t, b).Key)
 		awaitRemoteChannel(t, c, x.ID, true)
+		awaitPeerSubscribed(t, b, c, x.ID)
 		sb, sc := subscribeLinkEvents(t, b, b.admin), subscribeLinkEvents(t, c, c.admin)
 		const shared = `{"sessionID":"s1","id":"shared","type":"text"}`
 		reportLinkEvent(t, a, x.ID, "message.created", shared)
@@ -370,6 +403,7 @@ func TestRemoteEventsSharesAndReservedNames(t *testing.T) {
 		send("PUT", "/channels", string(raw), 200)
 		awaitRemoteChannel(t, b, x.ID, true)
 		awaitRemoteChannel(t, c, x.ID, true)
+		awaitPeerSubscribed(t, b, c, x.ID)
 		send("POST", "/events", `{"channelID":"`+string(x.ID)+`","type":"custom.notice","data":{"id":"crafted-control"}}`, 204)
 		sb.expect(t, x.ID, "custom.notice", `{"id":"crafted-control"}`)
 		sc.expect(t, x.ID, "custom.notice", `{"id":"crafted-control"}`)

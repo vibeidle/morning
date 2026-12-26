@@ -84,12 +84,20 @@ var pathRules = []pathRule{
 		effect: effect{packages: []string{"plugins", "internal/morning", "internal/morning/service/plugin", "internal/morning/service/task", "internal/morning/service/chat", "internal/desktop"}, postgres: true, why: "built-in method assets and shared sources affect startup, execution, Automation and result cards"},
 	},
 	{
-		match:  isOneOf("scripts/test.sh", "scripts/candidate-lock.sh", "scripts/check.sh", "scripts/fmt.sh", "scripts/testenv.sh", "scripts/testenv.compose.yaml", "scripts/testenv.Dockerfile"),
-		effect: effect{why: "gate and middleware scripts do not select application packages"},
+		match:  isOneOf("scripts/test.sh", "scripts/candidate-lock.sh", "scripts/check.sh", "scripts/fmt.sh"),
+		effect: effect{why: "gate scripts do not select application packages"},
 	},
 	{
-		match:  isOneOf("scripts/build.sh", "scripts/web-e2e.sh"),
-		effect: effect{web: true, why: "build and E2E scripts provide the artifacts and runtime"},
+		match:  isOneOf("scripts/testenv.sh", "scripts/testenv.compose.yaml", "scripts/testenv.Dockerfile"),
+		effect: effect{all: true, why: "PostgreSQL test middleware and container image changes must run all packages including PostgreSQL integration"},
+	},
+	{
+		match:  isOneOf("scripts/build.sh", "scripts/web-e2e.sh", "scripts/shell-checks.sh"),
+		effect: effect{web: true, why: "build, E2E, and shell-checks scripts provide the artifacts and runtime"},
+	},
+	{
+		match:  isOneOf("scripts/release-check.sh", "scripts/release-selftest.sh"),
+		effect: effect{why: "release gate scripts are verified by scripts/release-selftest.sh and do not select application packages"},
 	},
 	{
 		match:  isOneOf("scripts/web-check.sh", "scripts/scalar-update.sh"),
@@ -230,5 +238,5 @@ func manualOnly(file string) bool {
 	if strings.HasPrefix(file, "docs/") {
 		return strings.HasSuffix(file, ".md")
 	}
-	return isOneOf("README.md", "README.zh-CN.md", "CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md", "LICENSE", "NOTICE")(file)
+	return isOneOf("README.md", "README.zh-CN.md", "CONTRIBUTING.md", "CHANGELOG.md", "AGENTS.md", "CLAUDE.md", "LICENSE", "NOTICE")(file)
 }

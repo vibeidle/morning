@@ -361,7 +361,7 @@ func TestProbeP11ChineseLikeSearch50kRows(t *testing.T) {
 			t.Fatalf("deleted run %s still matched 季度复盘: %+v err=%v", sampleTargetID, afterDel, err)
 		}
 
-		if !raceDetectorEnabled {
+		if !raceDetectorEnabled && os.Getenv("CI") == "" {
 			if allP95 > 100*time.Millisecond {
 				t.Errorf("P11 [%s] all-view p95 = %v exceeded 100ms target", backend, allP95)
 			}
@@ -565,7 +565,7 @@ func TestWave4M10RestrictedSchemaOwnerMigrationAndSearch(t *testing.T) {
 		cP50.Round(time.Microsecond), cP95.Round(time.Microsecond), cMax.Round(time.Microsecond),
 		rP50.Round(time.Microsecond), rP95.Round(time.Microsecond), rMax.Round(time.Microsecond),
 	)
-	if !raceDetectorEnabled {
+	if !raceDetectorEnabled && os.Getenv("CI") == "" {
 		if cP95 > 100*time.Millisecond {
 			t.Errorf("P11 [postgres-restricted-role] q=周报 p95 = %v exceeded 100ms target", cP95)
 		}

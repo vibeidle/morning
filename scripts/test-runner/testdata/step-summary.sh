@@ -38,7 +38,7 @@ check_summary() {
   if [ "$status" -ne "$1" ]; then echo "dev exited $status, want $1" >&2; return 1; fi
   grep -Eq '^unit: exit=[01] wall=[0-9]+s$' "$work/output"
   grep -Fxq 'fail: 0' "$work/output"
-  diff -u - <(sed -E 's/ wall=[0-9]+s/ wall=Ns/' "$work/summary")
+  diff -u - <(sed -E "s/ wall=[0-9]+s/ wall=Ns/; s|$work/morning-test\\.[^/]+/|<WORK>/|" "$work/summary")
 }
 
 printf '%s\n' 'fail: 0' 'over-budget: 1.250s fixture/pkg TestSlow (pass)' 'over-budget total: 1' > "$work/unit"
@@ -51,11 +51,14 @@ for report in missing partial; do
   check_summary 1 <<'EXPECTED'
 unit: exit=1 wall=Ns fail=0 over-budget=1
   over-budget: 1.250s fixture/pkg TestSlow (pass)
+  log: <WORK>/1-unit.jsonl
 integration-sqlite: exit=1 wall=Ns fail=2 over-budget=1
   fail pkg fixture/pkg TestValue: (no output)
   fail pkg fixture/pkg TestValue/nested: got 1, want 2
   over-budget: 5.750s fixture/pkg TestValue (fail)
+  log: <WORK>/2-integration-sqlite.jsonl
 integration-postgres: exit=1 wall=Ns fail=unknown over-budget=unknown
+  log: <WORK>/3-integration-postgres.jsonl
 web: exit=0 wall=Ns
 EXPECTED
 done
@@ -69,4 +72,13 @@ unit: exit=0 wall=Ns fail=0 over-budget=0
 integration-sqlite: exit=0 wall=Ns fail=0 over-budget=0
 integration-postgres: exit=0 wall=Ns fail=0 over-budget=0
 web: exit=0 wall=Ns
+EXPECTED
+
+printf '#!/usr/bin/env bash\nexit 1\n' > "$work/repo/scripts/web-check.sh"
+check_summary 1 <<'EXPECTED'
+unit: exit=0 wall=Ns fail=0 over-budget=0
+integration-sqlite: exit=0 wall=Ns fail=0 over-budget=0
+integration-postgres: exit=0 wall=Ns fail=0 over-budget=0
+web: exit=1 wall=Ns
+  log: <WORK>/4-web.log
 EXPECTED

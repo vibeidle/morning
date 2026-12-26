@@ -10,9 +10,10 @@ candidate_lock_init() {
 }
 
 candidate_lock_wait() {
-  local next_notice=0 holder pid recorded_pid worktree started live
+  local target_worktree="${1:-}" next_notice=0 holder pid recorded_pid worktree started live blocking
   while [ -d "$CANDIDATE_LOCK_DIR" ]; do
     live=0
+    blocking=0
     for holder in "$CANDIDATE_LOCK_DIR"/*; do
       [ -d "$holder" ] || continue
       pid="${holder##*/}"
@@ -28,16 +29,22 @@ candidate_lock_wait() {
         [ "${MORNING_CANDIDATE_LOCK_PID:-}" = "$pid" ]; then
         return 0
       fi
+      worktree=initializing started=unknown
+      if [ -f "$holder/owner" ]; then
+        { IFS= read -r recorded_pid; IFS= read -r worktree; IFS= read -r started; } < "$holder/owner" || true
+      fi
+      if [ -n "$target_worktree" ] && [ -n "$worktree" ] && [ "$worktree" != initializing ] &&
+        [ "$worktree" != "$target_worktree" ]; then
+        continue
+      fi
+      blocking=1
       if [ "$SECONDS" -ge "$next_notice" ]; then
-        worktree=initializing started=unknown
-        if [ -f "$holder/owner" ]; then
-          { IFS= read -r recorded_pid; IFS= read -r worktree; IFS= read -r started; } < "$holder/owner" || true
-        fi
         printf 'candidate lock: waiting for worktree=%s PID=%s started=%s\n' "$worktree" "$pid" "$started" >&2
         next_notice=$((SECONDS + 30))
       fi
     done
     if [ "$live" -eq 0 ] && rmdir "$CANDIDATE_LOCK_DIR" 2>/dev/null; then continue; fi
+    if [ -n "$target_worktree" ] && [ "$live" -eq 1 ] && [ "$blocking" -eq 0 ]; then return 0; fi
     [ -d "$CANDIDATE_LOCK_DIR" ] || break
     sleep 1
   done

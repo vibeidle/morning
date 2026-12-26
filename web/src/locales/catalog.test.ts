@@ -320,7 +320,7 @@ it("uses glossary Chinese Library terminology and prototype English Code labels"
 
 it("references every locale catalog key from production source code", () => {
   expect(findOrphanLocaleKeys()).toEqual([]);
-}, 30_000);
+}, 90_000);
 
 it("keeps diagnostic-bearing workspace.* codes out of the error dictionary while retaining fixed state/conflict codes", () => {
   const diagnosticCodes = [

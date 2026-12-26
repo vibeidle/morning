@@ -517,7 +517,6 @@ func TestSameConnectionConcurrentAndReorderedPutPatchKeepsNewest(t *testing.T) {
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		entered, release := make(chan struct{}), make(chan struct{})
 		finish := sync.OnceFunc(func() { close(release) })
-		t.Cleanup(finish)
 		var blockSave atomic.Bool
 		var once sync.Once
 		hook := "test:block_concurrent_put_patch"
@@ -533,6 +532,7 @@ func TestSameConnectionConcurrentAndReorderedPutPatchKeepsNewest(t *testing.T) {
 
 		events := &statusRecorderEvents{}
 		s, key := newTeardownService(t, h, events)
+		t.Cleanup(finish)
 
 		owner := Identity{ID: base.NewMorningID(), Name: "ordered-peer", Version: Version}
 		endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -766,7 +766,6 @@ func TestBidirectionalSyncNoDeadlockAndSerializesLocalState(t *testing.T) {
 		}
 		saveEntered, saveRelease := make(chan struct{}), make(chan struct{})
 		releaseSave := sync.OnceFunc(func() { close(saveRelease) })
-		t.Cleanup(releaseSave)
 		var blockInboundSave atomic.Bool
 		var saveOnce sync.Once
 		hook := "test:block_inbound_revoke_race"
@@ -822,6 +821,7 @@ func TestBidirectionalSyncNoDeadlockAndSerializesLocalState(t *testing.T) {
 		inClient := &http.Client{Transport: inSession.Transport(), Timeout: 5 * time.Second}
 		defer inClient.CloseIdleConnections()
 		inCh := base.NewChannelID()
+		t.Cleanup(releaseSave)
 		blockInboundSave.Store(true)
 		inPutDone := make(chan error, 1)
 		go func() {
@@ -1058,6 +1058,73 @@ func TestDirectEmptyWithdrawalBlocksLateStaleReplayAndCancelledCommit(t *testing
 		}
 		if rows := s.RemoteCatalog(); len(rows) != 1 || rows[0].Channel.ID != ch2 {
 			t.Fatalf("cancelled request overwrote cached declarations: %+v", rows)
+		}
+	})
+}
+
+func TestLinkMutexNotHeldDuringAdvertisementEnablementsRead(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		finish := sync.OnceFunc(func() { close(release) })
+		var blockEnablements atomic.Bool
+		var once sync.Once
+		hook := "test:block_advertisement_enablements"
+		if err := h.Read().Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+			if tx.Statement.Table == "channel_enablements" && blockEnablements.Load() && calledFrom("advertisementEntriesWithLocal") && blockEnablements.CompareAndSwap(true, false) {
+				once.Do(func() { close(entered) })
+				<-release
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = h.Read().Callback().Query().Remove(hook) })
+
+		s, _ := newTeardownService(t, h, nil)
+		t.Cleanup(func() {
+			blockEnablements.Store(false)
+			finish()
+		})
+
+		principal := &auth.Principal{Kind: auth.APIKey, APIKeyID: "fixture", Admin: true}
+		blockEnablements.Store(true)
+		adDone := make(chan struct{})
+		var adErr error
+		go func() {
+			defer close(adDone)
+			_, adErr = s.advertisement(t.Context(), principal, "")
+		}()
+		t.Cleanup(func() {
+			blockEnablements.Store(false)
+			finish()
+			<-adDone
+		})
+		select {
+		case <-entered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("advertisement did not query channel_enablements")
+		}
+
+		catalogDone := make(chan struct{})
+		go func() {
+			_ = s.RemoteCatalog()
+			close(catalogDone)
+		}()
+		t.Cleanup(func() {
+			blockEnablements.Store(false)
+			finish()
+			<-catalogDone
+		})
+		select {
+		case <-catalogDone:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("RemoteCatalog blocked on s.mu while advertisementEntriesWithLocal read channel_enablements")
+		}
+
+		finish()
+		<-adDone
+		if adErr != nil {
+			t.Fatalf("advertisement failed: %v", adErr)
 		}
 	})
 }

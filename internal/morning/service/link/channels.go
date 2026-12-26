@@ -139,6 +139,12 @@ func (s *Service) advertisementEntriesWithLocal(ctx context.Context, principal *
 			}
 		}
 	}
+	var enablements map[base.ChannelID]string
+	if principal.Kind != auth.InstanceLink && s.store != nil {
+		if en, err := s.store.AllChannelEnablements(ctx); err == nil {
+			enablements = en
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	localID := s.localID
@@ -160,14 +166,6 @@ func (s *Service) advertisementEntriesWithLocal(ctx context.Context, principal *
 		}
 	}
 	if principal.Kind != auth.InstanceLink {
-		var enablements map[base.ChannelID]string
-		if s.store != nil {
-			var enableErr error
-			enablements, enableErr = s.store.AllChannelEnablements(ctx)
-			if enableErr != nil {
-				enablements = nil
-			}
-		}
 		for _, c := range s.connections() {
 			if c.row.ID == neighbour || !s.live(c) {
 				continue

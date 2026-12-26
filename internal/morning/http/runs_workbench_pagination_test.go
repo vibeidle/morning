@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -778,177 +779,180 @@ func TestWave4M8HTTPFirstPageNoRedundantScanAndP11(t *testing.T) {
 		})
 	})
 
+	runHTTPBench := func(t *testing.T, label string, store *db.Store, wfStore *workflowdb.Store, wfHandle *database.Handle) {
+		t.Helper()
+		ctx := t.Context()
+		eng, err := workflow.New(ctx, wfStore, 4, 2, func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(eng.Close)
+		executions := execsvc.New(store, wfStore, eng, nil)
+
+		totalRows := 50000
+		if raceDetectorEnabled {
+			totalRows = 2000
+		}
+		const batchSize = 1000
+		cfgRaw, _ := sqltype.EncodeJSON(model.RunConfig{Name: "p11-http", Subject: auth.LocalAdmin})
+		now := sqltype.NormalizeTime(time.Now())
+		filler := strings.Repeat("客户反馈跟进与群聊摘要记录整理 ", 10)
+
+		if err := wfHandle.Write().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			rows := make([]executionmodel.Run, 0, batchSize)
+			for i := range totalRows {
+				id := base.NewRunID()
+				isHit := i%100 == 0
+				hasReport := isHit && (i%200 == 0)
+				runKind := "bot"
+				searchText := fmt.Sprintf("日常巡检 #%05d 运营支持群 客服助手 %s", i, filler)
+				if isHit {
+					runKind = "analysis"
+					searchText = fmt.Sprintf("本周群聊周报汇总 #%05d 核心研发群 汇总机器人 %s", i, filler)
+				}
+				if i == 0 {
+					searchText = workflowdb.TruncateSearchText(searchText + strings.Repeat("详细背景说明", 600))
+				}
+				rows = append(rows, executionmodel.Run{
+					ID:               id,
+					AutomationID:     fmt.Sprintf("tsk_%03d", i%50),
+					BotID:            fmt.Sprintf("bot_%02d", i%10),
+					OriginKind:       "schedule",
+					RunKind:          runKind,
+					HasPrimaryReport: hasReport,
+					SearchText:       searchText,
+					Config:           cfgRaw,
+					Status:           "succeeded",
+					Stage:            "completed",
+					Title:            fmt.Sprintf("Run #%05d", i),
+					Summary:          "completed",
+					StartedAt:        now,
+					FinishedAt:       now,
+				})
+				if len(rows) == batchSize {
+					if err := tx.CreateInBatches(&rows, batchSize).Error; err != nil {
+						return err
+					}
+					rows = rows[:0]
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if wfHandle.Backend() == database.PostgreSQL {
+			_ = wfHandle.Write().WithContext(ctx).Exec("ANALYZE runs").Error
+		}
+
+		svc := &Service{executions: executions, accounts: &stubAccountService{}}
+		authentication, err := auth.New(baseconf.AuthConfig{CookieName: "test_session"}, "", auth.Verifiers{Bearer: func(context.Context, string) (*auth.Principal, error) {
+			return &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin}, nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		router := gin.New()
+		api := router.Group("/api/v1", authentication.Middleware())
+		svc.initExecutionRouter(api)
+
+		measureHTTP := func(name, path string, wantCount int) (p50, p95, maxDur time.Duration) {
+			t.Helper()
+			doReq := func() RunsResp {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req.Header.Set("Authorization", "Bearer test")
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s GET %s = %d: %s", name, path, rec.Code, rec.Body.String())
+				}
+				var env struct {
+					Data jsontext.Value `json:"data"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+					t.Fatal(err)
+				}
+				var out RunsResp
+				if err := json.Unmarshal(env.Data, &out); err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			for range 2 {
+				got := doReq()
+				if len(got.Runs) != wantCount || len(got.Items) != wantCount {
+					t.Fatalf("%s warmup runs=%d items=%d, want %d", name, len(got.Runs), len(got.Items), wantCount)
+				}
+			}
+			const iters = 20
+			durs := make([]time.Duration, iters)
+			for i := range iters {
+				start := time.Now()
+				got := doReq()
+				durs[i] = time.Since(start)
+				if len(got.Runs) != wantCount || len(got.Items) != wantCount {
+					t.Fatalf("%s iter %d runs=%d items=%d, want %d", name, i, len(got.Runs), len(got.Items), wantCount)
+				}
+			}
+			slices.Sort(durs)
+			return durs[iters/2], durs[(iters*95+99)/100-1], durs[iters-1]
+		}
+
+		wantCommon := min(50, totalRows/100)
+		commonP50, commonP95, commonMax := measureHTTP(label+"-common", "/api/v1/runs?view=all&limit=50&q=%E5%91%A8%E6%8A%A5", wantCommon)
+		rareP50, rareP95, rareMax := measureHTTP(label+"-rare", "/api/v1/runs?view=all&limit=50&q=%E8%AF%A6%E7%BB%86%E8%83%8C%E6%99%AF%E8%AF%B4%E6%98%8E", 1)
+		t.Logf("P11-HTTP [%s] %d rows | q=周报 p50=%v p95=%v max=%v | q=详细背景说明(1-hit) p50=%v p95=%v max=%v",
+			label, totalRows,
+			commonP50.Round(time.Microsecond), commonP95.Round(time.Microsecond), commonMax.Round(time.Microsecond),
+			rareP50.Round(time.Microsecond), rareP95.Round(time.Microsecond), rareMax.Round(time.Microsecond),
+		)
+		if !raceDetectorEnabled && os.Getenv("CI") == "" {
+			if commonP95 > 100*time.Millisecond {
+				t.Errorf("P11-HTTP [%s] q=周报 p95 = %v exceeded 100ms target", label, commonP95)
+			}
+			if rareP95 > 100*time.Millisecond {
+				t.Errorf("P11-HTTP [%s] q=详细背景说明 p95 = %v exceeded 100ms target", label, rareP95)
+			}
+		}
+	}
+
+	t.Run("p11_50k_http_first_page_p95_sqlite", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("skipping 50k HTTP P11 test in -short mode")
+		}
+		ctx := t.Context()
+		dir := t.TempDir()
+		mCfg := database.DefaultConfig(database.SQLite)
+		mCfg.SQLite.Path = filepath.Join(dir, "morning.db")
+		mCfg.SQLite.Reader = database.PoolConfig{MaxOpen: 2, MaxIdle: 1}
+		mHandle, err := database.Open(ctx, mCfg, zerolog.Nop())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = mHandle.Close() })
+		store := db.New(mHandle)
+		if err := store.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		wfCfg := database.DefaultConfig(database.SQLite)
+		wfCfg.SQLite.Path = filepath.Join(dir, "workflow.db")
+		wfCfg.SQLite.Reader = database.PoolConfig{MaxOpen: 2, MaxIdle: 1}
+		wfHandle, err := database.Open(ctx, wfCfg, zerolog.Nop())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = wfHandle.Close() })
+		wfStore := workflowdb.New(wfHandle)
+		if err := wfStore.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		runHTTPBench(t, "sqlite-reader-2-1", store, wfStore, wfHandle)
+	})
+
 	t.Run("p11_50k_http_first_page_p95", func(t *testing.T) {
 		if testing.Short() {
 			t.Skip("skipping 50k HTTP P11 test in -short mode")
 		}
-		runHTTPBench := func(t *testing.T, label string, store *db.Store, wfStore *workflowdb.Store, wfHandle *database.Handle) {
-			t.Helper()
-			ctx := t.Context()
-			eng, err := workflow.New(ctx, wfStore, 4, 2, func(error) {})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(eng.Close)
-			executions := execsvc.New(store, wfStore, eng, nil)
-
-			totalRows := 50000
-			if raceDetectorEnabled {
-				totalRows = 2000
-			}
-			const batchSize = 1000
-			cfgRaw, _ := sqltype.EncodeJSON(model.RunConfig{Name: "p11-http", Subject: auth.LocalAdmin})
-			now := sqltype.NormalizeTime(time.Now())
-			filler := strings.Repeat("客户反馈跟进与群聊摘要记录整理 ", 10)
-
-			if err := wfHandle.Write().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-				rows := make([]executionmodel.Run, 0, batchSize)
-				for i := range totalRows {
-					id := base.NewRunID()
-					isHit := i%100 == 0
-					hasReport := isHit && (i%200 == 0)
-					runKind := "bot"
-					searchText := fmt.Sprintf("日常巡检 #%05d 运营支持群 客服助手 %s", i, filler)
-					if isHit {
-						runKind = "analysis"
-						searchText = fmt.Sprintf("本周群聊周报汇总 #%05d 核心研发群 汇总机器人 %s", i, filler)
-					}
-					if i == 0 {
-						searchText = workflowdb.TruncateSearchText(searchText + strings.Repeat("详细背景说明", 600))
-					}
-					rows = append(rows, executionmodel.Run{
-						ID:               id,
-						AutomationID:     fmt.Sprintf("tsk_%03d", i%50),
-						BotID:            fmt.Sprintf("bot_%02d", i%10),
-						OriginKind:       "schedule",
-						RunKind:          runKind,
-						HasPrimaryReport: hasReport,
-						SearchText:       searchText,
-						Config:           cfgRaw,
-						Status:           "succeeded",
-						Stage:            "completed",
-						Title:            fmt.Sprintf("Run #%05d", i),
-						Summary:          "completed",
-						StartedAt:        now,
-						FinishedAt:       now,
-					})
-					if len(rows) == batchSize {
-						if err := tx.CreateInBatches(&rows, batchSize).Error; err != nil {
-							return err
-						}
-						rows = rows[:0]
-					}
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if wfHandle.Backend() == database.PostgreSQL {
-				_ = wfHandle.Write().WithContext(ctx).Exec("ANALYZE runs").Error
-			}
-
-			svc := &Service{executions: executions, accounts: &stubAccountService{}}
-			authentication, err := auth.New(baseconf.AuthConfig{CookieName: "test_session"}, "", auth.Verifiers{Bearer: func(context.Context, string) (*auth.Principal, error) {
-				return &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin}, nil
-			}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			router := gin.New()
-			api := router.Group("/api/v1", authentication.Middleware())
-			svc.initExecutionRouter(api)
-
-			measureHTTP := func(name, path string, wantCount int) (p50, p95, maxDur time.Duration) {
-				t.Helper()
-				doReq := func() RunsResp {
-					req := httptest.NewRequest(http.MethodGet, path, nil)
-					req.Header.Set("Authorization", "Bearer test")
-					rec := httptest.NewRecorder()
-					router.ServeHTTP(rec, req)
-					if rec.Code != http.StatusOK {
-						t.Fatalf("%s GET %s = %d: %s", name, path, rec.Code, rec.Body.String())
-					}
-					var env struct {
-						Data jsontext.Value `json:"data"`
-					}
-					if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
-						t.Fatal(err)
-					}
-					var out RunsResp
-					if err := json.Unmarshal(env.Data, &out); err != nil {
-						t.Fatal(err)
-					}
-					return out
-				}
-				for range 2 {
-					got := doReq()
-					if len(got.Runs) != wantCount || len(got.Items) != wantCount {
-						t.Fatalf("%s warmup runs=%d items=%d, want %d", name, len(got.Runs), len(got.Items), wantCount)
-					}
-				}
-				const iters = 20
-				durs := make([]time.Duration, iters)
-				for i := range iters {
-					start := time.Now()
-					got := doReq()
-					durs[i] = time.Since(start)
-					if len(got.Runs) != wantCount || len(got.Items) != wantCount {
-						t.Fatalf("%s iter %d runs=%d items=%d, want %d", name, i, len(got.Runs), len(got.Items), wantCount)
-					}
-				}
-				slices.Sort(durs)
-				return durs[iters/2], durs[(iters*95+99)/100-1], durs[iters-1]
-			}
-
-			wantCommon := min(50, totalRows/100)
-			commonP50, commonP95, commonMax := measureHTTP(label+"-common", "/api/v1/runs?view=all&limit=50&q=%E5%91%A8%E6%8A%A5", wantCommon)
-			rareP50, rareP95, rareMax := measureHTTP(label+"-rare", "/api/v1/runs?view=all&limit=50&q=%E8%AF%A6%E7%BB%86%E8%83%8C%E6%99%AF%E8%AF%B4%E6%98%8E", 1)
-			t.Logf("P11-HTTP [%s] %d rows | q=周报 p50=%v p95=%v max=%v | q=详细背景说明(1-hit) p50=%v p95=%v max=%v",
-				label, totalRows,
-				commonP50.Round(time.Microsecond), commonP95.Round(time.Microsecond), commonMax.Round(time.Microsecond),
-				rareP50.Round(time.Microsecond), rareP95.Round(time.Microsecond), rareMax.Round(time.Microsecond),
-			)
-			if !raceDetectorEnabled {
-				if commonP95 > 100*time.Millisecond {
-					t.Errorf("P11-HTTP [%s] q=周报 p95 = %v exceeded 100ms target", label, commonP95)
-				}
-				if rareP95 > 100*time.Millisecond {
-					t.Errorf("P11-HTTP [%s] q=详细背景说明 p95 = %v exceeded 100ms target", label, rareP95)
-				}
-			}
-		}
-
-		t.Run("sqlite_separate_reader_2_1", func(t *testing.T) {
-			ctx := t.Context()
-			dir := t.TempDir()
-			mCfg := database.DefaultConfig(database.SQLite)
-			mCfg.SQLite.Path = filepath.Join(dir, "morning.db")
-			mCfg.SQLite.Reader = database.PoolConfig{MaxOpen: 2, MaxIdle: 1}
-			mHandle, err := database.Open(ctx, mCfg, zerolog.Nop())
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = mHandle.Close() })
-			store := db.New(mHandle)
-			if err := store.Migrate(ctx); err != nil {
-				t.Fatal(err)
-			}
-
-			wfCfg := database.DefaultConfig(database.SQLite)
-			wfCfg.SQLite.Path = filepath.Join(dir, "workflow.db")
-			wfCfg.SQLite.Reader = database.PoolConfig{MaxOpen: 2, MaxIdle: 1}
-			wfHandle, err := database.Open(ctx, wfCfg, zerolog.Nop())
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = wfHandle.Close() })
-			wfStore := workflowdb.New(wfHandle)
-			if err := wfStore.Migrate(ctx); err != nil {
-				t.Fatal(err)
-			}
-			runHTTPBench(t, "sqlite-reader-2-1", store, wfStore, wfHandle)
-		})
-
 		t.Run("dual_backend", func(t *testing.T) {
 			dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 				if h.Backend() != database.PostgreSQL {

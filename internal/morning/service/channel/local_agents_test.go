@@ -614,7 +614,24 @@ func TestDelayedSettingsLoadDoesNotEmitChannelOfflineForDisabledAgent(t *testing
 		t.Cleanup(res.mgr.Close)
 
 		codexCount := 0
-		deadline := time.After(400 * time.Millisecond)
+		firstTimer := time.NewTimer(3 * time.Second)
+		defer firstTimer.Stop()
+		for codexCount == 0 {
+			select {
+			case got := <-sub2.Events():
+				if got.ChannelID == string(claudeStatus.ChannelID) {
+					t.Fatalf("disabled claude emitted channel.offline after delayed settings load: %+v", got)
+				}
+				if got.ChannelID == string(codexStatus.ChannelID) {
+					codexCount++
+				}
+			case <-firstTimer.C:
+				t.Fatalf("enabled unconnected codex channel.offline count = %d, want 1", codexCount)
+			}
+		}
+
+		quietTimer := time.NewTimer(250 * time.Millisecond)
+		defer quietTimer.Stop()
 		for {
 			select {
 			case got := <-sub2.Events():
@@ -624,7 +641,7 @@ func TestDelayedSettingsLoadDoesNotEmitChannelOfflineForDisabledAgent(t *testing
 				if got.ChannelID == string(codexStatus.ChannelID) {
 					codexCount++
 				}
-			case <-deadline:
+			case <-quietTimer.C:
 				if codexCount != 1 {
 					t.Fatalf("enabled unconnected codex channel.offline count = %d, want 1", codexCount)
 				}

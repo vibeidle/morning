@@ -22,7 +22,7 @@ lint_targets=(darwin linux windows)
 lint_status=0
 for target_os in "${lint_targets[@]}"; do
   echo "Checking configured Go linters for $target_os"
-  GOOS="$target_os" golangci-lint run --show-stats="$nolint_names_ok" ./... |
+  GOOS="$target_os" golangci-lint run --allow-serial-runners --show-stats="$nolint_names_ok" ./... |
     sed -e "/from list 'pkg-errors-stdlib'/s| (depguard)$|: Keep pkg/errors standard-library only. Inject logging at the output boundary. (depguard)|" \
         -e 's| according to config (importas)$|. Fix: use the required import name (C-DEP-03 / C-NAME-01). (importas)|' || lint_status=$?
 done
@@ -31,7 +31,7 @@ for target_os in "${lint_targets[@]}"; do
   echo "Checking product initialization for $target_os"
   product_packages=$(GOOS="$target_os" go list -find -f '.{{slice .ImportPath (len .Module.Path)}}' ./cmd/... ./internal/... ./pkg/... ./plugins/... ./scripts/upgrade/... |
     grep -Ev '/internal/(testutil|morningcli/integration)(/|$)')
-  GOOS="$target_os" golangci-lint run --no-config --enable-only gochecknoinits --tests=false --max-same-issues=0 --max-issues-per-linter=0 $product_packages |
+  GOOS="$target_os" golangci-lint run --allow-serial-runners --no-config --enable-only gochecknoinits --tests=false --max-same-issues=0 --max-issues-per-linter=0 $product_packages |
     sed 's| (gochecknoinits)$|. Fix: call setup explicitly (C-DEP-06). (gochecknoinits)|' || lint_status=$?
 done
 [ "$lint_status" -eq 0 ] || exit "$lint_status"

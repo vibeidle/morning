@@ -236,7 +236,7 @@ func TestLinkWriteDisconnectedGrantNotAdvertised(t *testing.T) {
 						t.Fatal("snapshot did not reach storage")
 					}
 					a.request(t, "PUT", "/api/v1/apikeys/"+string(key.ID), a.admin, `{"status":2}`, 200)
-					if err := linkConn.Close(); err != nil {
+					if err := linkConn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 						t.Fatal(err)
 					}
 					awaitLink(t, func() bool {
