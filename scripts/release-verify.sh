@@ -291,16 +291,28 @@ if [ "$PLAN" -eq 0 ]; then
   : > "$WORK/summary"
   WORK_DISPLAY="$WORK"
   E2E_BUILD_STATE_PATH="$WORK/e2e-build"
+  if [ "${E2E_KEEP_STACK:-0}" = "1" ]; then
+    E2E_STATE_DIR="$ROOT/bin/e2e/release-verify-${WORK##*/}"
+  else
+    E2E_STATE_DIR="$WORK"
+  fi
   ARTIFACTS="$ROOT/web/e2e-artifacts/${WORK##*/}"
   SHELL_CHECKS_ARTIFACTS="$WORK/shell-checks"
+  SHELL_CHECKS_RETRY_ARTIFACTS="$WORK/shell-checks-retry1"
   printf 'Startup load: %s\n' "$(LC_ALL=C uptime)"
 else
   HEAD_SHA="$(git rev-parse HEAD)" || exit 1
   SHORT_SHA="$(git rev-parse --short HEAD)" || exit 1
   WORK_DISPLAY="<work>"
   E2E_BUILD_STATE_PATH="$WORK_DISPLAY/e2e-build"
+  if [ "${E2E_KEEP_STACK:-0}" = "1" ]; then
+    E2E_STATE_DIR="$ROOT/bin/e2e/release-verify-<run>"
+  else
+    E2E_STATE_DIR="$WORK_DISPLAY"
+  fi
   ARTIFACTS="$WORK_DISPLAY/e2e-artifacts"
   SHELL_CHECKS_ARTIFACTS="$WORK_DISPLAY/shell-checks"
+  SHELL_CHECKS_RETRY_ARTIFACTS="$WORK_DISPLAY/shell-checks-retry1"
 fi
 
 START=$SECONDS
@@ -317,8 +329,34 @@ if [ "$WITH_LOAD" -eq 1 ]; then
   TOTAL_STEPS=12
 fi
 
+e2e_state_file() {
+  local label="$1" attempt="${2:-attempt1}" suffix=""
+  if [ "$attempt" != "attempt1" ]; then
+    suffix="-$attempt"
+  fi
+  printf '%s/%s%s.env' "$E2E_STATE_DIR" "$label" "$suffix"
+}
+
+step_artifact_dir() {
+  local label="$1" attempt="${2:-attempt1}" suffix=""
+  if [ "$attempt" != "attempt1" ]; then
+    suffix="-$attempt"
+  fi
+  case "$label" in
+    e2e-sqlite) printf '%s/sqlite%s' "$ARTIFACTS" "$suffix" ;;
+    e2e-postgres) printf '%s/postgres%s' "$ARTIFACTS" "$suffix" ;;
+    shell-checks)
+      if [ "$attempt" = "attempt1" ]; then
+        printf '%s' "$SHELL_CHECKS_ARTIFACTS"
+      else
+        printf '%s' "$SHELL_CHECKS_RETRY_ARTIFACTS"
+      fi
+      ;;
+  esac
+}
+
 step_display_cmd() {
-  local label="$1"
+  local label="$1" attempt="${2:-attempt1}"
   case "$label" in
     web-build)
       printf '%s' "bash scripts/web-check.sh --build-only"
@@ -348,19 +386,19 @@ step_display_cmd() {
       printf '%s' "env MORNING_VITEST_MAX_WORKERS=${MORNING_VITEST_MAX_WORKERS:-4} bash scripts/web-check.sh --test-only"
       ;;
     shell-checks)
-      printf '%s' "env E2E_BUILD_STATE=$E2E_BUILD_STATE_PATH SHELL_CHECKS_ARTIFACT_DIR=$SHELL_CHECKS_ARTIFACTS SHELL_CHECKS_JOBS=${SHELL_CHECKS_JOBS:-4} bash scripts/shell-checks.sh"
+      printf '%s' "env E2E_BUILD_STATE=$E2E_BUILD_STATE_PATH SHELL_CHECKS_ARTIFACT_DIR=$(step_artifact_dir shell-checks "$attempt") SHELL_CHECKS_JOBS=${SHELL_CHECKS_JOBS:-4} bash scripts/shell-checks.sh"
       ;;
     e2e-sqlite)
-      printf '%s' "env E2E_DATABASE=sqlite E2E_BUILD_STATE=$E2E_BUILD_STATE_PATH E2E_STATE_FILE=$WORK_DISPLAY/e2e-sqlite.env E2E_ARTIFACT_DIR=$ARTIFACTS/sqlite bash scripts/web-e2e.sh"
+      printf '%s' "env E2E_DATABASE=sqlite E2E_BUILD_STATE=$E2E_BUILD_STATE_PATH E2E_STATE_FILE=$(e2e_state_file e2e-sqlite "$attempt") E2E_ARTIFACT_DIR=$(step_artifact_dir e2e-sqlite "$attempt") bash scripts/web-e2e.sh"
       ;;
     e2e-postgres)
-      printf '%s' "env E2E_DATABASE=postgres E2E_BUILD_STATE=$E2E_BUILD_STATE_PATH E2E_STATE_FILE=$WORK_DISPLAY/e2e-postgres.env E2E_ARTIFACT_DIR=$ARTIFACTS/postgres bash scripts/web-e2e.sh"
+      printf '%s' "env E2E_DATABASE=postgres E2E_BUILD_STATE=$E2E_BUILD_STATE_PATH E2E_STATE_FILE=$(e2e_state_file e2e-postgres "$attempt") E2E_ARTIFACT_DIR=$(step_artifact_dir e2e-postgres "$attempt") bash scripts/web-e2e.sh"
       ;;
   esac
 }
 
 exec_step_cmd() {
-  local label="$1"
+  local label="$1" attempt="${2:-attempt1}"
   case "$label" in
     web-build)
       bash scripts/web-check.sh --build-only
@@ -390,13 +428,13 @@ exec_step_cmd() {
       env MORNING_VITEST_MAX_WORKERS="${MORNING_VITEST_MAX_WORKERS:-4}" bash scripts/web-check.sh --test-only
       ;;
     shell-checks)
-      env E2E_BUILD_STATE="$E2E_BUILD_STATE_PATH" SHELL_CHECKS_ARTIFACT_DIR="$SHELL_CHECKS_ARTIFACTS" SHELL_CHECKS_JOBS="${SHELL_CHECKS_JOBS:-4}" bash scripts/shell-checks.sh
+      env E2E_BUILD_STATE="$E2E_BUILD_STATE_PATH" SHELL_CHECKS_ARTIFACT_DIR="$(step_artifact_dir shell-checks "$attempt")" SHELL_CHECKS_JOBS="${SHELL_CHECKS_JOBS:-4}" bash scripts/shell-checks.sh
       ;;
     e2e-sqlite)
-      env E2E_DATABASE=sqlite E2E_BUILD_STATE="$E2E_BUILD_STATE_PATH" E2E_STATE_FILE="$WORK/e2e-sqlite.env" E2E_ARTIFACT_DIR="$ARTIFACTS/sqlite" bash scripts/web-e2e.sh
+      env E2E_DATABASE=sqlite E2E_BUILD_STATE="$E2E_BUILD_STATE_PATH" E2E_STATE_FILE="$(e2e_state_file e2e-sqlite "$attempt")" E2E_ARTIFACT_DIR="$(step_artifact_dir e2e-sqlite "$attempt")" bash scripts/web-e2e.sh
       ;;
     e2e-postgres)
-      env E2E_DATABASE=postgres E2E_BUILD_STATE="$E2E_BUILD_STATE_PATH" E2E_STATE_FILE="$WORK/e2e-postgres.env" E2E_ARTIFACT_DIR="$ARTIFACTS/postgres" bash scripts/web-e2e.sh
+      env E2E_DATABASE=postgres E2E_BUILD_STATE="$E2E_BUILD_STATE_PATH" E2E_STATE_FILE="$(e2e_state_file e2e-postgres "$attempt")" E2E_ARTIFACT_DIR="$(step_artifact_dir e2e-postgres "$attempt")" bash scripts/web-e2e.sh
       ;;
     *)
       printf 'release-verify.sh: unknown step: %s\n' "$label" >&2
@@ -408,10 +446,31 @@ exec_step_cmd() {
 clean_step_artifacts() {
   local label="$1"
   case "$label" in
-    e2e-sqlite) rm -rf "$ARTIFACTS/sqlite" ;;
-    e2e-postgres) rm -rf "$ARTIFACTS/postgres" ;;
-    shell-checks) rm -rf "$SHELL_CHECKS_ARTIFACTS" ;;
+    e2e-sqlite|e2e-postgres|shell-checks)
+      rm -rf "$(step_artifact_dir "$label" attempt1)" "$(step_artifact_dir "$label" retry1)"
+      ;;
   esac
+}
+
+print_retained_e2e_stacks() {
+  [ "${E2E_KEEP_STACK:-0}" = "1" ] || return 0
+  local label log found=0
+  for label in e2e-sqlite e2e-postgres; do
+    for log in "$WORK/step-$label.log" "$WORK/retry-$label.log"; do
+      [ -f "$log" ] || continue
+      if grep -Fq 'web-e2e.sh: E2E_KEEP_STACK=1' "$log" || grep -Fq 'web-e2e.sh: Manual cleanup' "$log"; then
+        if [ "$found" -eq 0 ]; then
+          printf '\nRetained E2E stacks (E2E_KEEP_STACK=1):\n'
+          found=1
+        fi
+        case "$log" in
+          "$WORK/retry-"*) printf '\n[%s retry1]\n' "$label" ;;
+          *) printf '\n[%s attempt1]\n' "$label" ;;
+        esac
+        awk '/^web-e2e\.sh: E2E_KEEP_STACK=1|^web-e2e\.sh: Manual cleanup/ { keep=1 } keep { print }' "$log"
+      fi
+    done
+  done
 }
 
 printf 'Release verification   HEAD: %s (%s)\n' "$SHORT_SHA" "$HEAD_SHA"
@@ -616,12 +675,40 @@ if [ "$FAILED_COUNT" -eq 1 ] && [ "$MISSING_STEP" -eq 0 ] && [ "$ALLOW_RETRY" -e
     FAILED=1
   else
     printf '\nRetrying single failed Phase 1 step solo: %s (attempt1 exit=%s wall=%ss)\n' "$SINGLE_FAILED_LABEL" "$SINGLE_FAILED_RC" "$SINGLE_FAILED_WALL"
-    clean_step_artifacts "$SINGLE_FAILED_LABEL"
     retry_log="$WORK/retry-$SINGLE_FAILED_LABEL.log"
     retry_meta="$WORK/retry-$SINGLE_FAILED_LABEL.meta"
     retry_start=$SECONDS
     retry_rc=0
-    exec_step_cmd "$SINGLE_FAILED_LABEL" > "$retry_log" 2>&1 || retry_rc=$?
+    INTERRUPTED=0
+    trap 'INTERRUPTED=1' INT TERM
+    if [ "$INTERRUPTED" -ne 0 ]; then
+      FAILED=1
+      exit 130
+    fi
+    set -m
+    (
+      set +m
+      trap - EXIT INT TERM
+      CANDIDATE_LOCK_OWNED=0
+      exec_step_cmd "$SINGLE_FAILED_LABEL" retry1
+    ) </dev/null > "$retry_log" 2>&1 &
+    retry_pid=$!
+    set +m
+    ACTIVE_PIDS="${ACTIVE_PIDS:+$ACTIVE_PIDS }$retry_pid"
+    if [ "$INTERRUPTED" -ne 0 ]; then
+      FAILED=1
+      exit 130
+    fi
+    trap 'trap "" INT TERM; FAILED=1; stop_active_pids; exit 130' INT TERM
+    if [ "$INTERRUPTED" -ne 0 ]; then
+      trap '' INT TERM
+      FAILED=1
+      exit 130
+    fi
+    wait "$retry_pid" || retry_rc=$?
+    if [ -z "$(pgrep -g "$retry_pid" 2>/dev/null || true)" ]; then
+      remove_active_pid "$retry_pid"
+    fi
     cat "$retry_log"
     retry_wall=$((SECONDS - retry_start))
     printf '%s\n%s\n%s\n' "$retry_rc" "$retry_wall" "$retry_log" > "$retry_meta"
@@ -660,8 +747,13 @@ for label in $PHASE0_STEPS $PHASE1_STEPS; do
         "$label" "$rrc" "$total_step_wall" "$rc" "$wall" "$rrc" "$rwall" >> "$WORK/summary"
       printf '  log: %s\n' "$log" >> "$WORK/summary"
       printf '  retry_log: %s\n' "$rlog" >> "$WORK/summary"
-      if [ "$label" = shell-checks ] && [ -n "${SHELL_CHECKS_ARTIFACTS:-}" ]; then
-        printf '  artifacts: %s\n' "$SHELL_CHECKS_ARTIFACTS" >> "$WORK/summary"
+      if [ "$label" = shell-checks ]; then
+        if [ -d "$SHELL_CHECKS_ARTIFACTS" ]; then
+          printf '  artifacts: %s\n' "$SHELL_CHECKS_ARTIFACTS" >> "$WORK/summary"
+        fi
+        if [ -d "$SHELL_CHECKS_RETRY_ARTIFACTS" ]; then
+          printf '  retry_artifacts: %s\n' "$SHELL_CHECKS_RETRY_ARTIFACTS" >> "$WORK/summary"
+        fi
       fi
     fi
   else
@@ -675,9 +767,12 @@ for label in $PHASE0_STEPS $PHASE1_STEPS; do
   fi
 done
 
+print_retained_e2e_stacks
+
 rmdir "$ARTIFACTS" 2>/dev/null || true
 if [ -d "$ARTIFACTS" ]; then printf 'E2E failure artifacts: %s\n' "$ARTIFACTS"; fi
 if [ -d "$SHELL_CHECKS_ARTIFACTS" ]; then printf 'Shell-checks failure artifacts: %s\n' "$SHELL_CHECKS_ARTIFACTS"; fi
+if [ -d "$SHELL_CHECKS_RETRY_ARTIFACTS" ]; then printf 'Shell-checks retry failure artifacts: %s\n' "$SHELL_CHECKS_RETRY_ARTIFACTS"; fi
 
 if [ "$FAILED" -eq 0 ]; then
   if ! verify_commit_integrity "write receipt"; then

@@ -140,8 +140,12 @@ exit 0
 		t.Fatal(err)
 	}
 
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("/bin/\n/web/e2e-artifacts/\n/.local/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	runGit(t, repo, "init", "-q")
-	runGit(t, repo, "add", "scripts")
+	runGit(t, repo, "add", ".gitignore", "scripts")
 	runGit(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "commit A")
 	runGit(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
 
@@ -354,8 +358,8 @@ git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgSign
 	}
 
 	code, out := f.run(t, []string{"RV_MIDRUN_HOOK=" + commitHook}, "--allow-unmerged")
-	if code == 0 {
-		t.Fatalf("release-verify.sh succeeded despite HEAD drifting mid-run:\n%s", out)
+	if code != 1 {
+		t.Fatalf("release-verify.sh exit=%d, want 1 despite HEAD drifting mid-run:\n%s", code, out)
 	}
 	if !strings.Contains(out, "HEAD changed during verification") {
 		t.Fatalf("missing HEAD drift diagnostic:\n%s", out)
@@ -373,8 +377,8 @@ git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgSign
 	}
 
 	code, out = f.run(t, []string{"RV_MIDRUN_HOOK=" + dirtyHook})
-	if code == 0 {
-		t.Fatalf("release-verify.sh succeeded despite working tree becoming dirty mid-run:\n%s", out)
+	if code != 1 {
+		t.Fatalf("release-verify.sh exit=%d, want 1 despite working tree becoming dirty mid-run:\n%s", code, out)
 	}
 	if !strings.Contains(out, "working tree became dirty during verification") {
 		t.Fatalf("missing dirty-tree diagnostic:\n%s", out)
@@ -484,9 +488,18 @@ case "$step" in
 esac
 `)
 
-	code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook})
+	code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook}, "--no-retry")
 	if code != 0 {
 		t.Fatalf("parallel barrier verification exit=%d, want 0\n%s", code, out)
+	}
+	wantShort := strings.TrimSpace(runGitOutput(t, f.repo, "rev-parse", "--short", "HEAD"))
+	receiptBytes, err := os.ReadFile(filepath.Join(f.repo, ".local", "release-receipts", wantShort+".txt"))
+	if err != nil {
+		t.Fatalf("read parallel barrier receipt: %v\n%s", err, out)
+	}
+	receipt := string(receiptBytes)
+	if !strings.Contains(receipt, "retries: 0\n") || strings.Contains(receipt, "retried_step:") {
+		t.Fatalf("parallel barrier receipt must record retries: 0 without retry:\n%s", receipt)
 	}
 }
 
@@ -506,8 +519,8 @@ esac
 `)
 
 	code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook})
-	if code == 0 {
-		t.Fatalf("expected non-zero exit when Phase 0 e2e-image fails:\n%s", out)
+	if code != 1 {
+		t.Fatalf("expected exit 1 when Phase 0 e2e-image fails, got %d:\n%s", code, out)
 	}
 	if data, err := os.ReadFile(phase1Log); err == nil && len(strings.TrimSpace(string(data))) > 0 {
 		t.Fatalf("Phase 1 steps must not run after Phase 0 failure, got:\n%s", string(data))
@@ -584,8 +597,8 @@ exit 0
 `)
 
 		code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook})
-		if code == 0 {
-			t.Fatalf("expected non-zero exit when retry also fails:\n%s", out)
+		if code != 1 {
+			t.Fatalf("expected exit 1 when retry also fails, got %d:\n%s", code, out)
 		}
 		cntRaw, err := os.ReadFile(filepath.Join(f.stateDir, "count-web-test"))
 		if err != nil || strings.TrimSpace(string(cntRaw)) != "2" {
@@ -618,8 +631,8 @@ exit 0
 `)
 
 		code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook})
-		if code == 0 {
-			t.Fatalf("expected non-zero exit when two steps fail:\n%s", out)
+		if code != 1 {
+			t.Fatalf("expected exit 1 when two steps fail, got %d:\n%s", code, out)
 		}
 		for _, step := range []string{"web-test", "unit"} {
 			cntRaw, err := os.ReadFile(filepath.Join(f.stateDir, "count-"+step))
@@ -651,8 +664,8 @@ exit 0
 `)
 
 		code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook}, "--no-retry")
-		if code == 0 {
-			t.Fatalf("expected non-zero exit with --no-retry:\n%s", out)
+		if code != 1 {
+			t.Fatalf("expected exit 1 with --no-retry, got %d:\n%s", code, out)
 		}
 		cntRaw, err := os.ReadFile(filepath.Join(f.stateDir, "count-shell-checks"))
 		if err != nil || strings.TrimSpace(string(cntRaw)) != "1" {
@@ -692,8 +705,8 @@ exit 0
 `)
 
 				code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook}, "--allow-unmerged")
-				if code == 0 {
-					t.Fatalf("expected non-zero exit when %s occurs before retry:\n%s", mode, out)
+				if code != 1 {
+					t.Fatalf("expected exit 1 when %s occurs before retry, got %d:\n%s", mode, code, out)
 				}
 				cntRaw, err := os.ReadFile(filepath.Join(f.stateDir, "count-shell-checks"))
 				if err != nil || strings.TrimSpace(string(cntRaw)) != "1" {
@@ -706,6 +719,181 @@ exit 0
 			})
 		}
 	})
+}
+
+func assertInterruptKillsTrappingChildBeforeLockRelease(
+	t *testing.T,
+	f *releaseVerifyFixture,
+	hook string,
+	childPidFile, enteredFile, termFile, releaseFile, doneFile string,
+	killPG bool,
+	wantOutputContains string,
+) {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), "/bin/bash", "scripts/release-verify.sh")
+	cmd.Dir = f.repo
+	cmd.Env = append(append([]string(nil), f.baseEnv...), "RV_STEP_HOOK="+hook)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out := &lockedBuffer{}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start release-verify.sh: %v", err)
+	}
+	parentPID := cmd.Process.Pid
+
+	var childPID int
+	var contenderPID int
+	t.Cleanup(func() {
+		_ = os.WriteFile(releaseFile, []byte("cleanup\n"), 0o644)
+		_ = syscall.Kill(-parentPID, syscall.SIGKILL)
+		if childPID > 0 {
+			_ = syscall.Kill(-childPID, syscall.SIGKILL)
+			_ = syscall.Kill(childPID, syscall.SIGKILL)
+		}
+		if contenderPID > 0 {
+			_ = syscall.Kill(contenderPID, syscall.SIGKILL)
+		}
+	})
+
+	waitForFile(t, enteredFile, 10*time.Second)
+	lockDir := filepath.Join(f.repo, ".git", "morning-candidate.lock")
+	waitForFile(t, lockDir, 5*time.Second)
+
+	pidRaw, err := os.ReadFile(childPidFile)
+	if err != nil {
+		t.Fatalf("read child pid: %v", err)
+	}
+	childPID, err = strconv.Atoi(strings.TrimSpace(string(pidRaw)))
+	if err != nil {
+		t.Fatalf("parse child pid %q: %v", string(pidRaw), err)
+	}
+
+	pidAlive := func(pid int) bool {
+		if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+			return false
+		}
+		statOut, err := exec.CommandContext(t.Context(), "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+		if err != nil {
+			return false
+		}
+		stat := strings.TrimSpace(string(statOut))
+		return stat != "" && !strings.ContainsAny(stat, "Zz")
+	}
+
+	if !pidAlive(childPID) {
+		t.Fatalf("expected trapping child PID %d to be alive before SIGTERM", childPID)
+	}
+
+	contenderResult := filepath.Join(f.stateDir, "contender.result")
+	contenderScript := `set -eu
+ROOT="$PWD"
+child_pid="$1"
+release_file="$2"
+result_file="$3"
+. scripts/candidate-lock.sh
+candidate_lock_init
+trap 'candidate_lock_release' EXIT
+candidate_lock_acquire
+alive=0
+kill0_rc=1
+if kill -0 "$child_pid" 2>/dev/null; then
+  kill0_rc=0
+  stat="$(ps -o stat= -p "$child_pid" 2>/dev/null | tr -d '[:space:]' || true)"
+  case "$stat" in
+    ''|*[Zz]*) ;;
+    *) alive=1 ;;
+  esac
+fi
+: > "$release_file"
+printf 'alive=%s kill0_rc=%s\n' "$alive" "$kill0_rc" > "$result_file"
+`
+	contender := exec.CommandContext(t.Context(), "/bin/bash", "-c", contenderScript, "_", strconv.Itoa(childPID), releaseFile, contenderResult)
+	contender.Dir = f.repo
+	contender.Env = f.baseEnv
+	contenderOut := &lockedBuffer{}
+	contender.Stdout = contenderOut
+	contender.Stderr = contenderOut
+	if err := contender.Start(); err != nil {
+		t.Fatalf("start candidate-lock contender: %v", err)
+	}
+	contenderPID = contender.Process.Pid
+	contenderDone := make(chan error, 1)
+	go func() { contenderDone <- contender.Wait() }()
+
+	waitDeadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(contenderOut.String(), "candidate lock: waiting") {
+		if time.Now().After(waitDeadline) {
+			t.Fatalf("contender did not wait on candidate lock before SIGTERM:\n%s\nrelease-verify:\n%s", contenderOut.String(), out.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if killPG {
+		if err := syscall.Kill(-parentPID, syscall.SIGTERM); err != nil {
+			t.Fatalf("send SIGTERM to process group -%d: %v", parentPID, err)
+		}
+	} else {
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatalf("send SIGTERM to parent PID %d: %v", parentPID, err)
+		}
+	}
+
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- cmd.Wait() }()
+	select {
+	case waitErr := <-waitDone:
+		if waitErr == nil {
+			t.Fatalf("release-verify.sh exited 0 after SIGTERM, want exit 130:\n%s", out.String())
+		}
+		if exitErr, ok := errors.AsType[*exec.ExitError](waitErr); !ok || exitErr.ExitCode() != 130 {
+			t.Fatalf("release-verify.sh err=%v, want exit 130:\n%s", waitErr, out.String())
+		}
+	case <-time.After(10 * time.Second):
+		_ = syscall.Kill(-parentPID, syscall.SIGKILL)
+		t.Fatalf("timed out waiting for release-verify.sh after SIGTERM:\n%s", out.String())
+	}
+
+	select {
+	case contenderErr := <-contenderDone:
+		if contenderErr != nil {
+			t.Fatalf("candidate-lock contender failed: %v\n%s\nrelease-verify:\n%s", contenderErr, contenderOut.String(), out.String())
+		}
+	case <-time.After(10 * time.Second):
+		_ = syscall.Kill(contenderPID, syscall.SIGKILL)
+		t.Fatalf("timed out waiting for candidate-lock contender:\n%s\nrelease-verify:\n%s", contenderOut.String(), out.String())
+	}
+
+	if _, err := os.Stat(lockDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("candidate lock still present after contender exited: err=%v\n%s", err, out.String())
+	}
+
+	resultRaw, err := os.ReadFile(contenderResult)
+	if err != nil {
+		t.Fatalf("read contender result: %v\ncontender:\n%s", err, contenderOut.String())
+	}
+	resultText := strings.TrimSpace(string(resultRaw))
+
+	time.Sleep(250 * time.Millisecond)
+
+	childAliveAfterExit := pidAlive(childPID)
+	_, termErr := os.Stat(termFile)
+	_, doneErr := os.Stat(doneFile)
+	if !strings.HasPrefix(resultText, "alive=0 ") || childAliveAfterExit || !errors.Is(doneErr, os.ErrNotExist) {
+		t.Fatalf("SIGTERM leaked trapping child PID %d past lock release: contender=%q childAliveAfterExit=%v doneWritten=%v termTrapped=%v\n%s",
+			childPID, resultText, childAliveAfterExit, doneErr == nil, termErr == nil, out.String())
+	}
+	if termErr != nil {
+		t.Fatalf("expected trapping child to observe SIGTERM before SIGKILL escalation: %v\n%s", termErr, out.String())
+	}
+	receipts, _ := filepath.Glob(filepath.Join(f.repo, ".local", "release-receipts", "*.txt"))
+	if len(receipts) != 0 {
+		t.Fatalf("must not write receipt after SIGTERM, got: %v", receipts)
+	}
+	if wantOutputContains != "" && !strings.Contains(out.String(), wantOutputContains) {
+		t.Fatalf("output missing %q:\n%s", wantOutputContains, out.String())
+	}
 }
 
 func TestReleaseVerifyInterruptKillsTrappingLaneBeforeLockRelease(t *testing.T) {
@@ -744,100 +932,466 @@ fi
 exit 0
 `)
 
-			cmd := exec.CommandContext(t.Context(), "/bin/bash", "scripts/release-verify.sh")
-			cmd.Dir = f.repo
-			cmd.Env = append(append([]string(nil), f.baseEnv...), "RV_STEP_HOOK="+hook)
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			out := &lockedBuffer{}
-			cmd.Stdout = out
-			cmd.Stderr = out
-			if err := cmd.Start(); err != nil {
-				t.Fatalf("start release-verify.sh: %v", err)
-			}
-			parentPID := cmd.Process.Pid
+			assertInterruptKillsTrappingChildBeforeLockRelease(
+				t, f, hook, childPidFile, enteredFile, termFile, releaseFile, doneFile, tc.killPG, "",
+			)
+		})
+	}
+}
 
-			var childPID int
-			t.Cleanup(func() {
-				_ = os.WriteFile(releaseFile, []byte("cleanup\n"), 0o644)
-				_ = syscall.Kill(-parentPID, syscall.SIGKILL)
-				if childPID > 0 {
-					_ = syscall.Kill(-childPID, syscall.SIGKILL)
-					_ = syscall.Kill(childPID, syscall.SIGKILL)
-				}
-			})
+func TestReleaseVerifyInterruptKillsTrappingRetryBeforeLockRelease(t *testing.T) {
+	t.Parallel()
 
-			waitForFile(t, enteredFile, 5*time.Second)
-			lockDir := filepath.Join(f.repo, ".git", "morning-candidate.lock")
-			waitForFile(t, lockDir, 5*time.Second)
+	cases := []struct {
+		name   string
+		killPG bool
+	}{
+		{name: "parent_sigterm", killPG: false},
+		{name: "process_group_sigterm", killPG: true},
+	}
 
-			pidRaw, err := os.ReadFile(childPidFile)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := setupReleaseVerifyFixture(t)
+			childPidFile := filepath.Join(f.stateDir, "retry.pid")
+			enteredFile := filepath.Join(f.stateDir, "retry.entered")
+			termFile := filepath.Join(f.stateDir, "retry.term")
+			releaseFile := filepath.Join(f.stateDir, "retry.release")
+			doneFile := filepath.Join(f.stateDir, "retry.done")
+			countFile := filepath.Join(f.stateDir, "web-test.count")
+
+			hook := f.writeHook(t, "trap-retry-web-test.sh", `#!/usr/bin/env bash
+set -u
+if [ "$1" = "web-test" ]; then
+  cnt=0
+  if [ -f "`+countFile+`" ]; then cnt="$(cat "`+countFile+`")"; fi
+  cnt=$((cnt + 1))
+  printf '%s\n' "$cnt" > "`+countFile+`"
+  if [ "$cnt" -eq 1 ]; then
+    exit 7
+  fi
+  trap 'touch "`+termFile+`"' TERM
+  printf '%s\n' "$$" > "`+childPidFile+`"
+  : > "`+enteredFile+`"
+  while [ ! -e "`+releaseFile+`" ]; do
+    sleep 0.05 || true
+  done
+  printf 'done\n' > "`+doneFile+`"
+fi
+exit 0
+`)
+
+			assertInterruptKillsTrappingChildBeforeLockRelease(
+				t, f, hook, childPidFile, enteredFile, termFile, releaseFile, doneFile, tc.killPG,
+				"Retrying single failed Phase 1 step solo: web-test",
+			)
+		})
+	}
+}
+
+func TestReleaseVerifyE2EKeepStackRetainsStateFilesAndCleanupOutput(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name              string
+		failFirstSQLite   bool
+		wantEnvFileCount  int
+		wantRetrySuffix   bool
+		wantRetriesHeader string
+	}{
+		{
+			name:              "normal_pass",
+			failFirstSQLite:   false,
+			wantEnvFileCount:  2,
+			wantRetrySuffix:   false,
+			wantRetriesHeader: "retries: 0\n",
+		},
+		{
+			name:              "retry_pass",
+			failFirstSQLite:   true,
+			wantEnvFileCount:  3,
+			wantRetrySuffix:   true,
+			wantRetriesHeader: "retries: 1\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			repoRoot, err := filepath.Abs("../..")
 			if err != nil {
-				t.Fatalf("read child pid: %v", err)
-			}
-			childPID, err = strconv.Atoi(strings.TrimSpace(string(pidRaw)))
-			if err != nil {
-				t.Fatalf("parse child pid %q: %v", string(pidRaw), err)
-			}
-
-			pidAlive := func(pid int) bool {
-				if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
-					return false
-				}
-				statOut, err := exec.CommandContext(t.Context(), "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-				if err != nil {
-					return false
-				}
-				stat := strings.TrimSpace(string(statOut))
-				return stat != "" && !strings.ContainsAny(stat, "Zz")
-			}
-
-			if !pidAlive(childPID) {
-				t.Fatalf("expected trapping child PID %d to be alive before SIGTERM", childPID)
-			}
-
-			if tc.killPG {
-				if err := syscall.Kill(-parentPID, syscall.SIGTERM); err != nil {
-					t.Fatalf("send SIGTERM to process group -%d: %v", parentPID, err)
-				}
-			} else {
-				if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-					t.Fatalf("send SIGTERM to parent PID %d: %v", parentPID, err)
-				}
-			}
-
-			waitDone := make(chan error, 1)
-			go func() { waitDone <- cmd.Wait() }()
-			select {
-			case waitErr := <-waitDone:
-				if waitErr == nil {
-					t.Fatalf("release-verify.sh exited 0 after SIGTERM, want exit 130:\n%s", out.String())
-				}
-				if exitErr, ok := errors.AsType[*exec.ExitError](waitErr); !ok || exitErr.ExitCode() != 130 {
-					t.Fatalf("release-verify.sh err=%v, want exit 130:\n%s", waitErr, out.String())
-				}
-			case <-time.After(10 * time.Second):
-				_ = syscall.Kill(-parentPID, syscall.SIGKILL)
-				t.Fatalf("timed out waiting for release-verify.sh after SIGTERM:\n%s", out.String())
-			}
-
-			if _, err := os.Stat(lockDir); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("candidate lock still present after release-verify.sh exited: err=%v\n%s", err, out.String())
-			}
-
-			childAliveAfterExit := pidAlive(childPID)
-			if err := os.WriteFile(releaseFile, []byte("open\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(250 * time.Millisecond)
-
-			_, termErr := os.Stat(termFile)
-			_, doneErr := os.Stat(doneFile)
-			if childAliveAfterExit || !errors.Is(doneErr, os.ErrNotExist) {
-				t.Fatalf("SIGTERM leaked trapping static child PID %d past lock release: childAliveAfterExit=%v doneWritten=%v termTrapped=%v\n%s",
-					childPID, childAliveAfterExit, doneErr == nil, termErr == nil, out.String())
+			work := t.TempDir()
+			repo := filepath.Join(work, "repo")
+			scriptsDir := filepath.Join(repo, "scripts")
+			deployDir := filepath.Join(repo, "deploy")
+			fakeBin := filepath.Join(work, "bin")
+			stateDir := filepath.Join(work, "state")
+			tmpDir := filepath.Join(work, "tmp")
+			for _, dir := range []string{scriptsDir, deployDir, fakeBin, stateDir, tmpDir} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if termErr != nil {
-				t.Fatalf("expected trapping static child to observe SIGTERM before SIGKILL escalation: %v\n%s", termErr, out.String())
+
+			for _, name := range []string{"release-verify.sh", "candidate-lock.sh", "web-e2e.sh"} {
+				data, err := os.ReadFile(filepath.Join(repoRoot, "scripts", name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(scriptsDir, name), data, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte("services:\n  morning:\n    image: test\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(deployDir, ".env.example"), []byte("MORNING_ADMIN_KEY=fixture\nMORNING_PUBLIC_URL=\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("/bin/\n/web/e2e-artifacts/\n/.local/\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			testenvStub := `#!/usr/bin/env bash
+case "${1:-}" in
+  env)
+    echo "export MORNING_TEST_POSTGRES_DSN='postgres://postgres:pw@127.0.0.1:54321/morning_test?sslmode=disable'"
+    ;;
+  network)
+    echo "morning-fixture_default"
+    ;;
+  *) exit 1 ;;
+esac
+`
+			if err := os.WriteFile(filepath.Join(scriptsDir, "testenv.sh"), []byte(testenvStub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"build.sh", "check.sh", "test.sh", "web-check.sh", "shell-checks.sh", "release-selftest.sh"} {
+				if err := os.WriteFile(filepath.Join(scriptsDir, name), []byte("#!/usr/bin/env bash\nexit 0\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			dockerLog := filepath.Join(stateDir, "docker.log")
+			builtImages := filepath.Join(stateDir, "images")
+			sqliteCount := filepath.Join(stateDir, "sqlite-playwright.count")
+			failFirstFlag := "0"
+			if tc.failFirstSQLite {
+				failFirstFlag = "1"
+			}
+			fakeDocker := `#!/usr/bin/env bash
+set -eu
+printf '%s\n' "$*" >> "` + dockerLog + `"
+case "${1:-}" in
+  version)
+    echo arm64
+    ;;
+  compose)
+    if [ "${2:-}" = version ]; then
+      echo "Docker Compose version v2.0.0"
+      exit 0
+    fi
+    if printf '%s\n' "$*" | grep -Fq ' config '; then
+      url=""
+      if [ -f .env ]; then
+        url="$(sed -n 's/^MORNING_PUBLIC_URL=//p' .env | tail -n 1)"
+      fi
+      printf '{"services":{"morning":{"environment":{"MORNING_PUBLIC_URL":"%s"}}}}\n' "$url"
+      exit 0
+    fi
+    if printf '%s\n' "$*" | grep -Fq 'exec -T postgres '; then
+      echo "1"
+      exit 0
+    fi
+    if printf '%s\n' "$*" | grep -Fq 'exec -T runner npx playwright test'; then
+      if [ "` + failFirstFlag + `" = "1" ] && [ "${E2E_DATABASE:-}" = "sqlite" ]; then
+        cnt=0
+        if [ -f "` + sqliteCount + `" ]; then cnt="$(cat "` + sqliteCount + `")"; fi
+        cnt=$((cnt + 1))
+        printf '%s\n' "$cnt" > "` + sqliteCount + `"
+        if [ "$cnt" -eq 1 ]; then
+          mkdir -p "${E2E_ARTIFACT_DIR:?}"
+          printf 'attempt1-trace\n' > "$E2E_ARTIFACT_DIR/trace.txt"
+          exit 7
+        fi
+      fi
+      exit 0
+    fi
+    exit 0
+    ;;
+  build)
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = "-t" ]; then
+        shift
+        printf '%s\n' "$1" >> "` + builtImages + `"
+      fi
+      shift
+    done
+    exit 0
+    ;;
+  image)
+    if [ "${2:-}" = inspect ]; then
+      if [ -f "` + builtImages + `" ] && grep -Fxq "$3" "` + builtImages + `"; then
+        exit 0
+      fi
+      exit 1
+    fi
+    exit 0
+    ;;
+  network)
+    echo "172.17.0.1"
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+`
+			if err := os.WriteFile(filepath.Join(fakeBin, "docker"), []byte(fakeDocker), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			fakeGo := `#!/usr/bin/env bash
+set -eu
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    shift
+    mkdir -p "$(dirname "$1")"
+    printf '#!/bin/sh\nexit 0\n' > "$1"
+    chmod +x "$1"
+  fi
+  shift
+done
+exit 0
+`
+			if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(fakeGo), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			runGit(t, repo, "init", "-q")
+			runGit(t, repo, "add", ".gitignore", "scripts", "deploy")
+			runGit(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "commit A")
+			runGit(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+			lastRunEnv := filepath.Join(repo, "bin", "e2e", "last-run.env")
+			if err := os.MkdirAll(filepath.Dir(lastRunEnv), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const sentinel = "SENTINEL=untouched\n"
+			if err := os.WriteFile(lastRunEnv, []byte(sentinel), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			cmd := exec.CommandContext(t.Context(), "/bin/bash", "scripts/release-verify.sh")
+			cmd.Dir = repo
+			cmd.Env = append(append([]string(nil), os.Environ()...),
+				"PATH="+fakeBin+":"+os.Getenv("PATH"),
+				"TMPDIR="+tmpDir,
+				"MORNING_TEST_POSTGRES_DSN=postgres://postgres:pw@127.0.0.1:54321/morning_test?sslmode=disable",
+				"E2E_KEEP_STACK=1",
+			)
+			outBytes, err := cmd.CombinedOutput()
+			out := string(outBytes)
+			if err != nil {
+				t.Fatalf("E2E_KEEP_STACK=1 release-verify.sh failed: %v\n%s", err, out)
+			}
+
+			for _, want := range []string{
+				"web-e2e.sh: E2E_KEEP_STACK=1, retained stacks:",
+				"  morning: http://host.docker.internal:",
+				"  Fake model: http://host.docker.internal:",
+				"web-e2e.sh: Manual cleanup for this run",
+			} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("stdout missing %q:\n%s", want, out)
+				}
+			}
+
+			envFiles := map[string]struct{}{}
+			for line := range strings.SplitSeq(out, "\n") {
+				fields := strings.Fields(line)
+				for i := 0; i+1 < len(fields); i++ {
+					if fields[i] == "--env-file" {
+						envFiles[fields[i+1]] = struct{}{}
+					}
+				}
+			}
+			if len(envFiles) != tc.wantEnvFileCount {
+				t.Fatalf("expected %d distinct --env-file paths in stdout, got %d (%v):\n%s",
+					tc.wantEnvFileCount, len(envFiles), envFiles, out)
+			}
+
+			repoReal, err := filepath.EvalSymlinks(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			persistentPrefix := filepath.Join(repoReal, "bin", "e2e", "release-verify-")
+			hasSQLite := false
+			hasPostgres := false
+			hasRetrySQLite := false
+			for path := range envFiles {
+				if !strings.HasPrefix(path, persistentPrefix) {
+					t.Fatalf("--env-file %q is not under persistent directory prefix %q", path, persistentPrefix)
+				}
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("referenced --env-file %q is not readable after exit 0: %v", path, err)
+				}
+				content := string(raw)
+				switch filepath.Base(path) {
+				case "e2e-sqlite.env":
+					hasSQLite = true
+					if !strings.Contains(content, "E2E_DATABASE=sqlite\n") {
+						t.Fatalf("expected sqlite env content in %s, got:\n%s", path, content)
+					}
+				case "e2e-postgres.env":
+					hasPostgres = true
+					if !strings.Contains(content, "E2E_DATABASE=postgres\n") {
+						t.Fatalf("expected postgres env content in %s, got:\n%s", path, content)
+					}
+				case "e2e-sqlite-retry1.env":
+					hasRetrySQLite = true
+					if !strings.Contains(content, "E2E_DATABASE=sqlite\n") {
+						t.Fatalf("expected sqlite retry env content in %s, got:\n%s", path, content)
+					}
+				default:
+					t.Fatalf("unexpected --env-file basename: %s", path)
+				}
+			}
+			if !hasSQLite || !hasPostgres || hasRetrySQLite != tc.wantRetrySuffix {
+				t.Fatalf("unexpected env file set: sqlite=%v postgres=%v retrySQLite=%v (want retry=%v)",
+					hasSQLite, hasPostgres, hasRetrySQLite, tc.wantRetrySuffix)
+			}
+
+			gotSentinel, err := os.ReadFile(lastRunEnv)
+			if err != nil || string(gotSentinel) != sentinel {
+				t.Fatalf("bin/e2e/last-run.env was modified: got=%q err=%v", string(gotSentinel), err)
+			}
+
+			wantShort := strings.TrimSpace(runGitOutput(t, repo, "rev-parse", "--short", "HEAD"))
+			receiptBytes, err := os.ReadFile(filepath.Join(repo, ".local", "release-receipts", wantShort+".txt"))
+			if err != nil {
+				t.Fatalf("read receipt: %v\n%s", err, out)
+			}
+			if !strings.Contains(string(receiptBytes), tc.wantRetriesHeader) {
+				t.Fatalf("receipt missing %q:\n%s", tc.wantRetriesHeader, string(receiptBytes))
+			}
+
+			dockerLogBytes, err := os.ReadFile(dockerLog)
+			if err != nil {
+				t.Fatalf("read docker log: %v", err)
+			}
+			if strings.Contains(string(dockerLogBytes), " down -v") || strings.Contains(string(dockerLogBytes), "image rm") {
+				t.Fatalf("E2E_KEEP_STACK=1 must not tear down stacks or remove image:\n%s", string(dockerLogBytes))
+			}
+		})
+	}
+}
+
+func TestReleaseVerifyRetryPreservesAttempt1Artifacts(t *testing.T) {
+	t.Parallel()
+
+	steps := []struct {
+		name   string
+		envVar string
+	}{
+		{name: "e2e-sqlite", envVar: "E2E_ARTIFACT_DIR"},
+		{name: "shell-checks", envVar: "SHELL_CHECKS_ARTIFACT_DIR"},
+	}
+
+	for _, st := range steps {
+		t.Run(st.name+"_retry_fail_keeps_both", func(t *testing.T) {
+			t.Parallel()
+
+			f := setupReleaseVerifyFixture(t)
+			dirsLog := filepath.Join(f.stateDir, "artifact-dirs.log")
+			hook := f.writeHook(t, "artifacts-fail-"+st.name+".sh", `#!/usr/bin/env bash
+set -eu
+if [ "$1" = "`+st.name+`" ]; then
+  count_file="`+f.stateDir+`/count"
+  cnt=0
+  if [ -f "$count_file" ]; then cnt="$(cat "$count_file")"; fi
+  cnt=$((cnt + 1))
+  printf '%s\n' "$cnt" > "$count_file"
+  dir="${`+st.envVar+`:?}"
+  mkdir -p "$dir"
+  printf 'attempt-%s\n' "$cnt" > "$dir/artifact-$cnt.txt"
+  printf '%s\n' "$dir" >> "`+dirsLog+`"
+  exit 6
+fi
+exit 0
+`)
+
+			code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook})
+			if code != 1 {
+				t.Fatalf("expected exit 1 on persistent failure, got %d:\n%s", code, out)
+			}
+			rawDirs, err := os.ReadFile(dirsLog)
+			if err != nil {
+				t.Fatalf("read artifact dirs log: %v\n%s", err, out)
+			}
+			dirs := strings.Split(strings.TrimSpace(string(rawDirs)), "\n")
+			if len(dirs) != 2 {
+				t.Fatalf("expected 2 artifact dirs recorded, got %v", dirs)
+			}
+			if dirs[0] == dirs[1] {
+				t.Fatalf("attempt1 and retry1 must use separate artifact directories, both used %q", dirs[0])
+			}
+			if _, err := os.Stat(filepath.Join(dirs[0], "artifact-1.txt")); err != nil {
+				t.Fatalf("attempt1 artifact was not preserved at %s: %v", dirs[0], err)
+			}
+			if _, err := os.Stat(filepath.Join(dirs[1], "artifact-2.txt")); err != nil {
+				t.Fatalf("retry1 artifact was not preserved at %s: %v", dirs[1], err)
+			}
+		})
+
+		t.Run(st.name+"_retry_pass_cleans_both", func(t *testing.T) {
+			t.Parallel()
+
+			f := setupReleaseVerifyFixture(t)
+			dirsLog := filepath.Join(f.stateDir, "artifact-dirs.log")
+			hook := f.writeHook(t, "artifacts-pass-"+st.name+".sh", `#!/usr/bin/env bash
+set -eu
+if [ "$1" = "`+st.name+`" ]; then
+  count_file="`+f.stateDir+`/count"
+  cnt=0
+  if [ -f "$count_file" ]; then cnt="$(cat "$count_file")"; fi
+  cnt=$((cnt + 1))
+  printf '%s\n' "$cnt" > "$count_file"
+  dir="${`+st.envVar+`:?}"
+  mkdir -p "$dir"
+  printf 'attempt-%s\n' "$cnt" > "$dir/artifact-$cnt.txt"
+  printf '%s\n' "$dir" >> "`+dirsLog+`"
+  if [ "$cnt" -eq 1 ]; then
+    exit 6
+  fi
+fi
+exit 0
+`)
+
+			code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook})
+			if code != 0 {
+				t.Fatalf("expected exit 0 when retry passes, got %d:\n%s", code, out)
+			}
+			rawDirs, err := os.ReadFile(dirsLog)
+			if err != nil {
+				t.Fatalf("read artifact dirs log: %v\n%s", err, out)
+			}
+			dirs := strings.Split(strings.TrimSpace(string(rawDirs)), "\n")
+			if len(dirs) != 2 {
+				t.Fatalf("expected 2 artifact dirs recorded, got %v", dirs)
+			}
+			if dirs[0] == dirs[1] {
+				t.Fatalf("attempt1 and retry1 must use separate artifact directories, both used %q", dirs[0])
+			}
+			for _, dir := range dirs {
+				if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("expected artifact dir %s to be cleaned after retry succeeded, stat err=%v", dir, err)
+				}
 			}
 		})
 	}
