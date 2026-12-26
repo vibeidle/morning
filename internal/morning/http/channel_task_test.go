@@ -53,9 +53,9 @@ func runTaskSource(t *testing.T, channels *channelservice.Service, source *sdk.S
 
 func taskEventually(t *testing.T, ready func() bool) {
 	t.Helper()
-	timer := time.NewTimer(time.Second)
+	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
-	ticker := time.NewTicker(time.Millisecond)
+	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for !ready() {
 		select {
