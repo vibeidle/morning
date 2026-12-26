@@ -319,11 +319,11 @@ START=$SECONDS
 RACE_CORE_PKGS="./internal/morning/service/channel ./internal/morning/service/link ./internal/morning/service/task ./internal/morning/service/events ./internal/morning/service/chat ./internal/morning/service/pipeline ./internal/workflow/... ./pkg/channel/... ./pkg/tunnel/..."
 
 PHASE0_STEPS="web-build e2e-image"
-PHASE1_STEPS="static release-selftest unit race-core integration"
+PHASE1_STEPS="static web-test unit race-core release-selftest integration"
 if [ "$WITH_LOAD" -eq 1 ]; then
   PHASE1_STEPS="$PHASE1_STEPS load"
 fi
-PHASE1_STEPS="$PHASE1_STEPS web-test shell-checks e2e-sqlite e2e-postgres"
+PHASE1_STEPS="$PHASE1_STEPS e2e-sqlite e2e-postgres shell-checks"
 TOTAL_STEPS=11
 if [ "$WITH_LOAD" -eq 1 ]; then
   TOTAL_STEPS=12
@@ -365,10 +365,10 @@ step_display_cmd() {
       printf '%s' "env E2E_BUILD_STATE=$E2E_BUILD_STATE_PATH MORNING_BUILD_SKIP_WEB=1 bash scripts/web-e2e.sh --build-only"
       ;;
     static)
-      printf '%s' "GOMAXPROCS=${GOMAXPROCS:-3} bash scripts/check.sh --static-only"
+      printf '%s' "GOMAXPROCS=${GOMAXPROCS:-4} bash scripts/check.sh --static-only"
       ;;
     release-selftest)
-      printf '%s' "GOMAXPROCS=${GOMAXPROCS:-3} bash scripts/release-selftest.sh"
+      printf '%s' "GOMAXPROCS=${GOMAXPROCS:-4} bash scripts/release-selftest.sh"
       ;;
     unit)
       printf '%s' "GOMAXPROCS=${GOMAXPROCS:-4} env GO_TEST_P=${GO_TEST_P:-4} GO_TEST_PARALLEL=${GO_TEST_PARALLEL:-4} bash scripts/test.sh unit"
@@ -377,13 +377,13 @@ step_display_cmd() {
       printf '%s' "GOMAXPROCS=${GOMAXPROCS:-4} env -u MORNING_TEST_POSTGRES_DSN -u MORNING_TEST_REQUIRE_POSTGRES GORACE=atexit_sleep_ms=0 go test -count=1 -race -p=${GO_TEST_P:-4} -parallel=${GO_TEST_PARALLEL:-4} -timeout=3m $RACE_CORE_PKGS"
       ;;
     integration)
-      printf '%s' "GOMAXPROCS=${GOMAXPROCS:-3} env GO_TEST_P=${GO_TEST_P:-3} GO_TEST_PARALLEL=${GO_TEST_PARALLEL:-3} bash scripts/test.sh integration"
+      printf '%s' "GOMAXPROCS=${GOMAXPROCS:-4} env GO_TEST_P=${GO_TEST_P:-3} GO_TEST_PARALLEL=${GO_TEST_PARALLEL:-3} bash scripts/test.sh integration"
       ;;
     load)
-      printf '%s' "GOMAXPROCS=${GOMAXPROCS:-3} env GO_TEST_P=${GO_TEST_P:-3} GO_TEST_PARALLEL=${GO_TEST_PARALLEL:-3} bash scripts/test.sh load --postgres"
+      printf '%s' "GOMAXPROCS=${GOMAXPROCS:-4} env GO_TEST_P=${GO_TEST_P:-3} GO_TEST_PARALLEL=${GO_TEST_PARALLEL:-3} bash scripts/test.sh load --postgres"
       ;;
     web-test)
-      printf '%s' "env MORNING_VITEST_MAX_WORKERS=${MORNING_VITEST_MAX_WORKERS:-4} bash scripts/web-check.sh --test-only"
+      printf '%s' "env MORNING_VITEST_MAX_WORKERS=${MORNING_VITEST_MAX_WORKERS:-6} bash scripts/web-check.sh --test-only"
       ;;
     shell-checks)
       printf '%s' "env E2E_BUILD_STATE=$E2E_BUILD_STATE_PATH SHELL_CHECKS_ARTIFACT_DIR=$(step_artifact_dir shell-checks "$attempt") SHELL_CHECKS_JOBS=${SHELL_CHECKS_JOBS:-4} bash scripts/shell-checks.sh"
@@ -407,10 +407,10 @@ exec_step_cmd() {
       env E2E_BUILD_STATE="$E2E_BUILD_STATE_PATH" MORNING_BUILD_SKIP_WEB=1 bash scripts/web-e2e.sh --build-only
       ;;
     static)
-      GOMAXPROCS="${GOMAXPROCS:-3}" bash scripts/check.sh --static-only
+      GOMAXPROCS="${GOMAXPROCS:-4}" bash scripts/check.sh --static-only
       ;;
     release-selftest)
-      GOMAXPROCS="${GOMAXPROCS:-3}" bash scripts/release-selftest.sh
+      GOMAXPROCS="${GOMAXPROCS:-4}" bash scripts/release-selftest.sh
       ;;
     unit)
       GOMAXPROCS="${GOMAXPROCS:-4}" env GO_TEST_P="${GO_TEST_P:-4}" GO_TEST_PARALLEL="${GO_TEST_PARALLEL:-4}" bash scripts/test.sh unit
@@ -419,13 +419,13 @@ exec_step_cmd() {
       GOMAXPROCS="${GOMAXPROCS:-4}" env -u MORNING_TEST_POSTGRES_DSN -u MORNING_TEST_REQUIRE_POSTGRES GORACE=atexit_sleep_ms=0 go test -count=1 -race -p="${GO_TEST_P:-4}" -parallel="${GO_TEST_PARALLEL:-4}" -timeout=3m $RACE_CORE_PKGS
       ;;
     integration)
-      GOMAXPROCS="${GOMAXPROCS:-3}" env GO_TEST_P="${GO_TEST_P:-3}" GO_TEST_PARALLEL="${GO_TEST_PARALLEL:-3}" bash scripts/test.sh integration
+      GOMAXPROCS="${GOMAXPROCS:-4}" env GO_TEST_P="${GO_TEST_P:-3}" GO_TEST_PARALLEL="${GO_TEST_PARALLEL:-3}" bash scripts/test.sh integration
       ;;
     load)
-      GOMAXPROCS="${GOMAXPROCS:-3}" env GO_TEST_P="${GO_TEST_P:-3}" GO_TEST_PARALLEL="${GO_TEST_PARALLEL:-3}" bash scripts/test.sh load --postgres
+      GOMAXPROCS="${GOMAXPROCS:-4}" env GO_TEST_P="${GO_TEST_P:-3}" GO_TEST_PARALLEL="${GO_TEST_PARALLEL:-3}" bash scripts/test.sh load --postgres
       ;;
     web-test)
-      env MORNING_VITEST_MAX_WORKERS="${MORNING_VITEST_MAX_WORKERS:-4}" bash scripts/web-check.sh --test-only
+      env MORNING_VITEST_MAX_WORKERS="${MORNING_VITEST_MAX_WORKERS:-6}" bash scripts/web-check.sh --test-only
       ;;
     shell-checks)
       env E2E_BUILD_STATE="$E2E_BUILD_STATE_PATH" SHELL_CHECKS_ARTIFACT_DIR="$(step_artifact_dir shell-checks "$attempt")" SHELL_CHECKS_JOBS="${SHELL_CHECKS_JOBS:-4}" bash scripts/shell-checks.sh
@@ -450,6 +450,19 @@ clean_step_artifacts() {
       rm -rf "$(step_artifact_dir "$label" attempt1)" "$(step_artifact_dir "$label" retry1)"
       ;;
   esac
+}
+
+print_step_log() {
+  local label="$1" log="$2"
+  if [ "${E2E_KEEP_STACK:-0}" = "1" ]; then
+    case "$label" in
+      e2e-sqlite|e2e-postgres)
+        awk '/^web-e2e\.sh: E2E_KEEP_STACK=1|^web-e2e\.sh: Manual cleanup/ { exit } { print }' "$log"
+        return 0
+        ;;
+    esac
+  fi
+  cat "$log"
 }
 
 print_retained_e2e_stacks() {
@@ -485,24 +498,23 @@ if [ "$PLAN" -eq 1 ]; then
   printf '\nPhase 0 (serial prep):\n'
   print_plan_step web-build
   print_plan_step e2e-image
-  printf '\nPhase 1 (5 parallel lanes):\n'
-  printf '\n[lane: static]\n'
+  printf '\nPhase 1 (4 parallel lanes):\n'
+  printf '\n[lane: static-and-web]\n'
   print_plan_step static
-  print_plan_step release-selftest
+  print_plan_step web-test
   printf '\n[lane: go-unit]\n'
   print_plan_step unit
   print_plan_step race-core
+  print_plan_step release-selftest
   printf '\n[lane: go-integration]\n'
   print_plan_step integration
   if [ "$WITH_LOAD" -eq 1 ]; then
     print_plan_step load
   fi
-  printf '\n[lane: web-and-shell]\n'
-  print_plan_step web-test
-  print_plan_step shell-checks
-  printf '\n[lane: e2e]\n'
+  printf '\n[lane: browser]\n'
   print_plan_step e2e-sqlite
   print_plan_step e2e-postgres
+  print_plan_step shell-checks
   exit 0
 fi
 
@@ -510,7 +522,7 @@ run_recorded_step() {
   local label="$1" log="$WORK/step-$label.log" meta="$WORK/step-$label.meta" start=$SECONDS status=0
   printf '\n[step: %s] %s\n' "$label" "$(step_display_cmd "$label")"
   exec_step_cmd "$label" > "$log" 2>&1 || status=$?
-  cat "$log"
+  print_step_log "$label" "$log"
   local elapsed=$((SECONDS - start))
   printf '%s\n%s\n%s\n' "$status" "$elapsed" "$log" > "$meta"
   printf '%s: exit=%s wall=%ss\n' "$label" "$status" "$elapsed"
@@ -565,8 +577,8 @@ if [ "$FAILED" -ne 0 ]; then
   exit "$FAILED"
 fi
 
-# Phase 1: 5 balanced parallel lanes (read-only on web/node_modules, sharing E2E_BUILD_STATE).
-printf '\nPhase 1 (5 parallel lanes):\n'
+# Phase 1: 4 balanced parallel lanes (read-only on web/node_modules, sharing E2E_BUILD_STATE).
+printf '\nPhase 1 (4 parallel lanes):\n'
 INTERRUPTED=0
 trap 'INTERRUPTED=1' INT TERM
 
@@ -593,9 +605,9 @@ start_lane() {
   fi
 }
 
-start_lane static static release-selftest
-static_pid="$LAST_LANE_PID"
-start_lane go-unit unit race-core
+start_lane static-and-web static web-test
+static_and_web_pid="$LAST_LANE_PID"
+start_lane go-unit unit race-core release-selftest
 go_unit_pid="$LAST_LANE_PID"
 if [ "$WITH_LOAD" -eq 1 ]; then
   start_lane go-integration integration load
@@ -603,10 +615,8 @@ else
   start_lane go-integration integration
 fi
 go_integration_pid="$LAST_LANE_PID"
-start_lane web-and-shell web-test shell-checks
-web_shell_pid="$LAST_LANE_PID"
-start_lane e2e e2e-sqlite e2e-postgres
-e2e_pid="$LAST_LANE_PID"
+start_lane browser e2e-sqlite e2e-postgres shell-checks
+browser_pid="$LAST_LANE_PID"
 
 trap 'trap "" INT TERM; FAILED=1; stop_active_pids; exit 130' INT TERM
 if [ "$INTERRUPTED" -ne 0 ]; then
@@ -638,11 +648,10 @@ wait_lane() {
   fi
 }
 
-wait_lane static "$static_pid"
+wait_lane static-and-web "$static_and_web_pid"
 wait_lane go-unit "$go_unit_pid"
 wait_lane go-integration "$go_integration_pid"
-wait_lane web-and-shell "$web_shell_pid"
-wait_lane e2e "$e2e_pid"
+wait_lane browser "$browser_pid"
 
 FAILED_COUNT=0
 MISSING_STEP=0
@@ -709,7 +718,7 @@ if [ "$FAILED_COUNT" -eq 1 ] && [ "$MISSING_STEP" -eq 0 ] && [ "$ALLOW_RETRY" -e
     if [ -z "$(pgrep -g "$retry_pid" 2>/dev/null || true)" ]; then
       remove_active_pid "$retry_pid"
     fi
-    cat "$retry_log"
+    print_step_log "$SINGLE_FAILED_LABEL" "$retry_log"
     retry_wall=$((SECONDS - retry_start))
     printf '%s\n%s\n%s\n' "$retry_rc" "$retry_wall" "$retry_log" > "$retry_meta"
     RETRIED_COUNT=1

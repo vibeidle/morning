@@ -207,37 +207,87 @@ func TestReleaseVerifyPlanDoesNotTouchWorkOrDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, out := f.run(t, nil, "--plan")
+	defaultBudgetEnv := []string{
+		"GOMAXPROCS=",
+		"GO_TEST_P=",
+		"GO_TEST_PARALLEL=",
+		"MORNING_VITEST_MAX_WORKERS=",
+		"SHELL_CHECKS_JOBS=",
+	}
+
+	code, out := f.run(t, defaultBudgetEnv, "--plan")
 	if code != 0 {
 		t.Fatalf("release-verify.sh --plan exit=%d, want 0\n%s", code, out)
 	}
 	if !strings.Contains(out, "[1/11]") || !strings.Contains(out, "[11/11]") {
 		t.Fatalf("default --plan output missing 11 planned steps:\n%s", out)
 	}
-	for _, step := range []string{"web-build:", "e2e-image:", "static:", "release-selftest:", "unit:", "race-core:", "integration:", "web-test:", "shell-checks:", "e2e-sqlite:", "e2e-postgres:"} {
-		if !strings.Contains(out, step) {
-			t.Fatalf("default --plan output missing step %q:\n%s", step, out)
+	if !strings.Contains(out, "Phase 1 (4 parallel lanes):") {
+		t.Fatalf("default --plan output missing 4 parallel lanes header:\n%s", out)
+	}
+	for _, oldLane := range []string{"Phase 1 (5 parallel lanes):", "[lane: static]", "[lane: web-and-shell]", "[lane: e2e]"} {
+		if strings.Contains(out, oldLane) {
+			t.Fatalf("default --plan output must not contain old lane marker %q:\n%s", oldLane, out)
 		}
+	}
+	wantOrder := []string{
+		"[1/11] web-build: bash scripts/web-check.sh --build-only",
+		"[2/11] e2e-image: env E2E_BUILD_STATE=<work>/e2e-build MORNING_BUILD_SKIP_WEB=1 bash scripts/web-e2e.sh --build-only",
+		"[lane: static-and-web]",
+		"[3/11] static: GOMAXPROCS=4 bash scripts/check.sh --static-only",
+		"[4/11] web-test: env MORNING_VITEST_MAX_WORKERS=6 bash scripts/web-check.sh --test-only",
+		"[lane: go-unit]",
+		"[5/11] unit: GOMAXPROCS=4 env GO_TEST_P=4 GO_TEST_PARALLEL=4 bash scripts/test.sh unit",
+		"[6/11] race-core: GOMAXPROCS=4 env -u MORNING_TEST_POSTGRES_DSN -u MORNING_TEST_REQUIRE_POSTGRES",
+		"[7/11] release-selftest: GOMAXPROCS=4 bash scripts/release-selftest.sh",
+		"[lane: go-integration]",
+		"[8/11] integration: GOMAXPROCS=4 env GO_TEST_P=3 GO_TEST_PARALLEL=3 bash scripts/test.sh integration",
+		"[lane: browser]",
+		"[9/11] e2e-sqlite: env E2E_DATABASE=sqlite E2E_BUILD_STATE=<work>/e2e-build E2E_STATE_FILE=<work>/e2e-sqlite.env",
+		"[10/11] e2e-postgres: env E2E_DATABASE=postgres E2E_BUILD_STATE=<work>/e2e-build E2E_STATE_FILE=<work>/e2e-postgres.env",
+		"[11/11] shell-checks: env E2E_BUILD_STATE=<work>/e2e-build SHELL_CHECKS_ARTIFACT_DIR=<work>/shell-checks SHELL_CHECKS_JOBS=4 bash scripts/shell-checks.sh",
+	}
+	lastIdx := -1
+	for _, snippet := range wantOrder {
+		idx := strings.Index(out, snippet)
+		if idx < 0 {
+			t.Fatalf("default --plan output missing %q:\n%s", snippet, out)
+		}
+		if idx <= lastIdx {
+			t.Fatalf("default --plan output out of order at %q:\n%s", snippet, out)
+		}
+		lastIdx = idx
 	}
 	if strings.Contains(out, " load:") {
 		t.Fatalf("default --plan must exclude opt-in load step:\n%s", out)
 	}
-	if !strings.Contains(out, "E2E_BUILD_STATE=<work>/e2e-build") {
-		t.Fatalf("plan output missing placeholder E2E_BUILD_STATE:\n%s", out)
-	}
-	if !strings.Contains(out, "MORNING_BUILD_SKIP_WEB=1") || !strings.Contains(out, "--build-only") {
-		t.Fatalf("plan output missing Phase 0 e2e-image build-only command:\n%s", out)
-	}
-	if !strings.Contains(out, "E2E_STATE_FILE=<work>/e2e-sqlite.env") || !strings.Contains(out, "E2E_STATE_FILE=<work>/e2e-postgres.env") {
-		t.Fatalf("plan output missing isolated E2E_STATE_FILE paths:\n%s", out)
-	}
 
-	codeLoad, outLoad := f.run(t, nil, "--plan", "--with-load")
+	codeLoad, outLoad := f.run(t, defaultBudgetEnv, "--plan", "--with-load")
 	if codeLoad != 0 {
 		t.Fatalf("release-verify.sh --plan --with-load exit=%d, want 0\n%s", codeLoad, outLoad)
 	}
-	if !strings.Contains(outLoad, "[1/12]") || !strings.Contains(outLoad, "[12/12]") || !strings.Contains(outLoad, "load:") {
-		t.Fatalf("--plan --with-load missing 12th load step:\n%s", outLoad)
+	if !strings.Contains(outLoad, "[1/12]") || !strings.Contains(outLoad, "[12/12]") {
+		t.Fatalf("--plan --with-load missing 12 planned steps:\n%s", outLoad)
+	}
+	wantLoadOrder := []string{
+		"[lane: go-integration]",
+		"[8/12] integration: GOMAXPROCS=4 env GO_TEST_P=3 GO_TEST_PARALLEL=3 bash scripts/test.sh integration",
+		"[9/12] load: GOMAXPROCS=4 env GO_TEST_P=3 GO_TEST_PARALLEL=3 bash scripts/test.sh load --postgres",
+		"[lane: browser]",
+		"[10/12] e2e-sqlite:",
+		"[11/12] e2e-postgres:",
+		"[12/12] shell-checks:",
+	}
+	lastIdx = -1
+	for _, snippet := range wantLoadOrder {
+		idx := strings.Index(outLoad, snippet)
+		if idx < 0 {
+			t.Fatalf("--plan --with-load output missing %q:\n%s", snippet, outLoad)
+		}
+		if idx <= lastIdx {
+			t.Fatalf("--plan --with-load output out of order at %q:\n%s", snippet, outLoad)
+		}
+		lastIdx = idx
 	}
 
 	if _, err := os.Stat(canaryPath); err != nil {
@@ -443,6 +493,18 @@ func TestReleaseVerifyPhase0PrecedesParallelPhase1Lanes(t *testing.T) {
 set -eu
 step="$1"
 state="`+f.stateDir+`"
+wait_all_lanes() {
+  local i=0
+  while [ "$i" -lt 100 ]; do
+    if [ -f "$state/barrier-static" ] && [ -f "$state/barrier-unit" ] && [ -f "$state/barrier-integration" ] && [ -f "$state/barrier-e2e" ]; then
+      return 0
+    fi
+    sleep 0.05
+    i=$((i + 1))
+  done
+  echo "$step timed out waiting for all 4 parallel Phase 1 lanes" >&2
+  exit 1
+}
 case "$step" in
   web-build)
     : > "$state/web-build.done"
@@ -455,12 +517,29 @@ case "$step" in
   static)
     [ -f "$state/web-build.done" ] && [ -f "$state/e2e-image.done" ] || { echo "static started before Phase 0 finished" >&2; exit 1; }
     : > "$state/barrier-static"
-    i=0
-    while [ ! -f "$state/barrier-e2e" ] && [ "$i" -lt 100 ]; do
-      sleep 0.05
-      i=$((i + 1))
-    done
-    [ -f "$state/barrier-e2e" ] || { echo "static timed out waiting for concurrent e2e lane" >&2; exit 1; }
+    wait_all_lanes
+    : > "$state/static.done"
+    ;;
+  web-test)
+    [ -f "$state/static.done" ] || { echo "web-test started before static finished in static-and-web lane" >&2; exit 1; }
+    ;;
+  unit)
+    [ -f "$state/web-build.done" ] && [ -f "$state/e2e-image.done" ] || { echo "unit started before Phase 0 finished" >&2; exit 1; }
+    : > "$state/barrier-unit"
+    wait_all_lanes
+    : > "$state/unit.done"
+    ;;
+  race-core)
+    [ -f "$state/unit.done" ] || { echo "race-core started before unit finished in go-unit lane" >&2; exit 1; }
+    : > "$state/race-core.done"
+    ;;
+  release-selftest)
+    [ -f "$state/race-core.done" ] || { echo "release-selftest started before race-core finished in go-unit lane" >&2; exit 1; }
+    ;;
+  integration)
+    [ -f "$state/web-build.done" ] && [ -f "$state/e2e-image.done" ] || { echo "integration started before Phase 0 finished" >&2; exit 1; }
+    : > "$state/barrier-integration"
+    wait_all_lanes
     ;;
   e2e-sqlite)
     [ -f "$state/web-build.done" ] && [ -f "$state/e2e-image.done" ] || { echo "e2e-sqlite started before Phase 0 finished" >&2; exit 1; }
@@ -469,18 +548,19 @@ case "$step" in
       *) echo "e2e-sqlite missing isolated E2E_STATE_FILE: ${E2E_STATE_FILE:-}" >&2; exit 1 ;;
     esac
     : > "$state/barrier-e2e"
-    i=0
-    while [ ! -f "$state/barrier-static" ] && [ "$i" -lt 100 ]; do
-      sleep 0.05
-      i=$((i + 1))
-    done
-    [ -f "$state/barrier-static" ] || { echo "e2e-sqlite timed out waiting for concurrent static lane" >&2; exit 1; }
+    wait_all_lanes
+    : > "$state/e2e-sqlite.done"
     ;;
   e2e-postgres)
+    [ -f "$state/e2e-sqlite.done" ] || { echo "e2e-postgres started before e2e-sqlite finished in browser lane" >&2; exit 1; }
     case "${E2E_STATE_FILE:-}" in
       */e2e-postgres.env) ;;
       *) echo "e2e-postgres missing isolated E2E_STATE_FILE: ${E2E_STATE_FILE:-}" >&2; exit 1 ;;
     esac
+    : > "$state/e2e-postgres.done"
+    ;;
+  shell-checks)
+    [ -f "$state/e2e-postgres.done" ] || { echo "shell-checks started before e2e-postgres finished in browser lane" >&2; exit 1; }
     ;;
   *)
     [ -f "$state/web-build.done" ] && [ -f "$state/e2e-image.done" ] || { echo "$step started before Phase 0 finished" >&2; exit 1; }
@@ -1210,6 +1290,12 @@ exit 0
 					t.Fatalf("stdout missing %q:\n%s", want, out)
 				}
 			}
+			if got := strings.Count(out, "web-e2e.sh: E2E_KEEP_STACK=1, retained stacks:"); got != tc.wantEnvFileCount {
+				t.Fatalf("expected retained stacks header %d times (once per attempt), got %d:\n%s", tc.wantEnvFileCount, got, out)
+			}
+			if got := strings.Count(out, "web-e2e.sh: Manual cleanup for this run"); got != tc.wantEnvFileCount {
+				t.Fatalf("expected manual cleanup header %d times (once per attempt), got %d:\n%s", tc.wantEnvFileCount, got, out)
+			}
 
 			envFiles := map[string]struct{}{}
 			for line := range strings.SplitSeq(out, "\n") {
@@ -1236,6 +1322,9 @@ exit 0
 			for path := range envFiles {
 				if !strings.HasPrefix(path, persistentPrefix) {
 					t.Fatalf("--env-file %q is not under persistent directory prefix %q", path, persistentPrefix)
+				}
+				if got := strings.Count(out, "parameters saved in "+path+")"); got != 1 {
+					t.Fatalf("expected manual cleanup for %s to appear once, got %d:\n%s", path, got, out)
 				}
 				raw, err := os.ReadFile(path)
 				if err != nil {
