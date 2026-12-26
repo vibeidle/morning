@@ -18,13 +18,71 @@ type releaseJob struct {
 	Needs   yaml.Node         `yaml:"needs"`
 	If      string            `yaml:"if"`
 	Outputs map[string]string `yaml:"outputs"`
+	Env     map[string]string `yaml:"env"`
 	Steps   []releaseStep     `yaml:"steps"`
 }
 type releaseStep struct {
 	ID   string            `yaml:"id"`
 	Uses string            `yaml:"uses"`
 	Run  string            `yaml:"run"`
+	Env  map[string]string `yaml:"env"`
 	With map[string]string `yaml:"with"`
+}
+
+type releaseArtifactSpec struct {
+	name       string
+	namePrefix bool
+	path       string
+}
+
+type releaseJobSpec struct {
+	name          string
+	requiredNeeds []string
+	uploads       []releaseArtifactSpec
+	downloads     []releaseArtifactSpec
+	forbidPrivKey bool
+}
+
+var releasePipelineSpecs = []releaseJobSpec{
+	{
+		name:          "gate",
+		requiredNeeds: []string{"verify"},
+	},
+	{
+		name:          "compile",
+		requiredNeeds: []string{"verify"},
+		uploads: []releaseArtifactSpec{
+			{name: "morning-target-", namePrefix: true},
+		},
+		forbidPrivKey: true,
+	},
+	{
+		name:          "package-macos",
+		requiredNeeds: []string{"verify", "compile"},
+		downloads: []releaseArtifactSpec{
+			{name: "morning-target-darwin-arm64", path: "dist/darwin_arm64"},
+		},
+		uploads: []releaseArtifactSpec{
+			{name: "morning-macos-signed"},
+		},
+		forbidPrivKey: true,
+	},
+	{
+		name:          "image",
+		requiredNeeds: []string{"verify", "gate", "compile"},
+		downloads: []releaseArtifactSpec{
+			{name: "morning-target-linux-amd64", path: "dist/linux_amd64"},
+			{name: "morning-target-linux-arm64", path: "dist/linux_arm64"},
+		},
+	},
+	{
+		name:          "publish",
+		requiredNeeds: []string{"verify", "gate", "compile", "package-macos", "image"},
+		downloads: []releaseArtifactSpec{
+			{name: "morning-macos-signed", path: "dist"},
+			{name: "morning-target-windows-amd64", path: "dist"},
+		},
+	},
 }
 
 func readReleaseWorkflow(path string) (releaseWorkflow, error) {
@@ -38,7 +96,10 @@ func readReleaseWorkflow(path string) (releaseWorkflow, error) {
 }
 
 func releaseVerifyScript(workflow releaseWorkflow) (string, error) {
-	job := workflow.Jobs["verify"]
+	job, ok := workflow.Jobs["verify"]
+	if !ok {
+		return "", fmt.Errorf("jobs.verify: missing job")
+	}
 	for _, step := range job.Steps {
 		if step.ID != "" && workflowReference(job.Outputs["sha"], "steps."+step.ID+".outputs.sha") && step.Run != "" {
 			return step.Run, nil
@@ -78,8 +139,6 @@ func checkReleaseWorkflow(root string) error {
 	return validateReleaseWorkflow(workflow)
 }
 
-var releaseVerificationJobs = []string{"verify-go", "verify-web-static", "verify-web-test"}
-
 func decodeWorkflowNeeds(name string, node yaml.Node) ([]string, error) {
 	if node.Kind == 0 {
 		return nil, nil
@@ -94,90 +153,111 @@ func decodeWorkflowNeeds(name string, node yaml.Node) ([]string, error) {
 	return needs, nil
 }
 
+func jobReferencesText(job releaseJob, needle string) bool {
+	for k, v := range job.Env {
+		if strings.Contains(k, needle) || strings.Contains(v, needle) {
+			return true
+		}
+	}
+	for _, step := range job.Steps {
+		if strings.Contains(step.Run, needle) {
+			return true
+		}
+		for k, v := range step.Env {
+			if strings.Contains(k, needle) || strings.Contains(v, needle) {
+				return true
+			}
+		}
+		for k, v := range step.With {
+			if strings.Contains(k, needle) || strings.Contains(v, needle) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func validateReleaseWorkflow(workflow releaseWorkflow) error {
 	if _, err := releaseVerifyScript(workflow); err != nil {
 		return err
 	}
-	for _, name := range releaseVerificationJobs {
-		job, ok := workflow.Jobs[name]
-		if !ok {
-			return fmt.Errorf("jobs.%s: missing job", name)
+	verifyJob := workflow.Jobs["verify"]
+	hasPublicKeyOutput := false
+	for _, step := range verifyJob.Steps {
+		if step.ID != "" && workflowReference(verifyJob.Outputs["public_key"], "steps."+step.ID+".outputs.public_key") && step.Run != "" {
+			hasPublicKeyOutput = true
+			break
 		}
-		needs, err := decodeWorkflowNeeds(name, job.Needs)
+	}
+	if !hasPublicKeyOutput {
+		return fmt.Errorf("jobs.verify.outputs.public_key: missing public key output")
+	}
+
+	for _, spec := range releasePipelineSpecs {
+		job, ok := workflow.Jobs[spec.name]
+		if !ok {
+			return fmt.Errorf("jobs.%s: missing job", spec.name)
+		}
+		needs, err := decodeWorkflowNeeds(spec.name, job.Needs)
 		if err != nil {
 			return err
 		}
-		required := []string{"verify"}
-		for _, dependency := range required {
+		for _, dependency := range spec.requiredNeeds {
 			if !slices.Contains(needs, dependency) {
-				return fmt.Errorf("jobs.%s.needs: must directly need %s", name, dependency)
+				return fmt.Errorf("jobs.%s.needs: must directly need %s", spec.name, dependency)
 			}
 		}
-		if err := requireSuccessfulNeeds(job.If, needs, required); err != nil {
-			return fmt.Errorf("jobs.%s.if: %w", name, err)
+		if err := requireSuccessfulNeeds(job.If, needs, spec.requiredNeeds); err != nil {
+			return fmt.Errorf("jobs.%s.if: %w", spec.name, err)
+		}
+		if spec.forbidPrivKey && jobReferencesText(job, "MORNING_UPDATE_PRIVATE_KEY") {
+			return fmt.Errorf("jobs.%s: must not reference MORNING_UPDATE_PRIVATE_KEY", spec.name)
 		}
 		checkout := false
+		matchedUploads := make([]bool, len(spec.uploads))
+		matchedDownloads := make([]bool, len(spec.downloads))
 		for _, step := range job.Steps {
 			if strings.HasPrefix(step.Uses, "actions/checkout@") {
 				checkout = true
 				if !workflowReference(step.With["ref"], "needs.verify.outputs.sha") {
-					return fmt.Errorf("jobs.%s: checkout ref must use needs.verify.outputs.sha", name)
+					return fmt.Errorf("jobs.%s: checkout ref must use needs.verify.outputs.sha", spec.name)
+				}
+			}
+			if strings.HasPrefix(step.Uses, "actions/upload-artifact@") {
+				if step.With["if-no-files-found"] != "error" || strings.TrimSpace(step.With["path"]) == "" {
+					return fmt.Errorf("jobs.%s: upload-artifact must specify path and if-no-files-found: error", spec.name)
+				}
+				for i, want := range spec.uploads {
+					if want.namePrefix && strings.HasPrefix(step.With["name"], want.name) {
+						matchedUploads[i] = true
+					} else if !want.namePrefix && step.With["name"] == want.name {
+						matchedUploads[i] = true
+					}
+				}
+			}
+			if strings.HasPrefix(step.Uses, "actions/download-artifact@") {
+				if step.With["run-id"] != "" || step.With["repository"] != "" {
+					return fmt.Errorf("jobs.%s: download-artifact must consume this run's artifact without run-id or repository", spec.name)
+				}
+				for i, want := range spec.downloads {
+					if step.With["name"] == want.name && (want.path == "" || step.With["path"] == want.path) {
+						matchedDownloads[i] = true
+					}
 				}
 			}
 		}
 		if !checkout {
-			return fmt.Errorf("jobs.%s: missing verified checkout", name)
+			return fmt.Errorf("jobs.%s: missing verified checkout", spec.name)
 		}
-	}
-	for _, name := range []string{"build", "release", "image"} {
-		job, ok := workflow.Jobs[name]
-		if !ok {
-			return fmt.Errorf("jobs.%s: missing job", name)
-		}
-		needs, err := decodeWorkflowNeeds(name, job.Needs)
-		if err != nil {
-			return err
-		}
-		required := append([]string{"verify"}, releaseVerificationJobs...)
-		if name != "build" {
-			required = append(required, "build")
-		}
-		for _, dependency := range required {
-			if !slices.Contains(needs, dependency) {
-				return fmt.Errorf("jobs.%s.needs: must directly need %s", name, dependency)
+		for i, want := range spec.uploads {
+			if !matchedUploads[i] {
+				return fmt.Errorf("jobs.%s: missing required artifact upload %q", spec.name, want.name)
 			}
 		}
-		if err := requireSuccessfulNeeds(job.If, needs, required); err != nil {
-			return fmt.Errorf("jobs.%s.if: %w", name, err)
-		}
-		checkout, artifact := false, false
-		for _, step := range job.Steps {
-			if strings.HasPrefix(step.Uses, "actions/checkout@") {
-				checkout = true
-				if !workflowReference(step.With["ref"], "needs.verify.outputs.sha") {
-					return fmt.Errorf("jobs.%s: checkout ref must use needs.verify.outputs.sha", name)
-				}
+		for i, want := range spec.downloads {
+			if !matchedDownloads[i] {
+				return fmt.Errorf("jobs.%s: missing required artifact download %q into %q", spec.name, want.name, want.path)
 			}
-			action := "actions/download-artifact@"
-			if name == "build" {
-				action = "actions/upload-artifact@"
-			}
-			if strings.HasPrefix(step.Uses, action) {
-				artifact = true
-				if step.With["name"] != "morning-binaries" {
-					return fmt.Errorf("jobs.%s: must use morning-binaries artifact", name)
-				}
-				if name == "build" {
-					if step.With["path"] != "dist/morning-binaries.tar.gz" || step.With["if-no-files-found"] != "error" {
-						return fmt.Errorf("jobs.build: must upload the built archive and reject missing artifacts")
-					}
-				} else if step.With["run-id"] != "" || step.With["repository"] != "" || step.With["path"] != "dist" {
-					return fmt.Errorf("jobs.%s: must consume this run's artifact in dist", name)
-				}
-			}
-		}
-		if !checkout || !artifact {
-			return fmt.Errorf("jobs.%s: missing verified checkout or build artifact", name)
 		}
 	}
 	return nil
@@ -263,7 +343,6 @@ func workflowTruth(e *workflowExpr, results map[string]string) int {
 				value = value && result == "success"
 			}
 		case "failure", "cancelled":
-			// These can also describe ancestors or workflow cancellation, beyond direct needs.
 			return truthUnknown
 		default:
 			return truthUnknown
@@ -282,7 +361,6 @@ func workflowTruth(e *workflowExpr, results map[string]string) int {
 				}
 				return truthFalse
 			}
-			// Actions coerces mixed types; truthiness alone cannot prove their equality.
 			if !workflowBoolean(e.args[0]) || !workflowBoolean(e.args[1]) {
 				return truthUnknown
 			}

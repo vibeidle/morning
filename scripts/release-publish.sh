@@ -2,12 +2,12 @@
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
-  echo 'Usage: bash scripts/release-publish.sh <verify|release|image> <vMAJOR.MINOR.PATCH>' >&2
+  echo 'Usage: bash scripts/release-publish.sh <verify|release|image|image-stage|image-latest> <vMAJOR.MINOR.PATCH>' >&2
   exit 2
 fi
 KIND="$1"
 TAG="$2"
-case "$KIND" in verify|release|image) ;; *) exit 2 ;; esac
+case "$KIND" in verify|release|image|image-stage|image-latest) ;; *) exit 2 ;; esac
 if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
   printf 'Invalid release tag: %s; expected vMAJOR.MINOR.PATCH (digits only, no leading zeros, suffix or build metadata)\n' "$TAG" >&2
   exit 2
@@ -32,12 +32,24 @@ if [ "$KIND" = release ]; then
   exit 0
 fi
 
-for asset in dist/linux_amd64/morning dist/linux_arm64/morning dist/LINUX_SHA256SUMS; do
+IMAGE=ghcr.io/vibeidle/morning
+
+if [ "$KIND" = image-latest ]; then
+  docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$TAG"
+  exit 0
+fi
+
+for asset in dist/linux_amd64/morning dist/linux_arm64/morning; do
   if [[ ! -s "$asset" ]]; then echo "Missing image asset: $asset" >&2; exit 1; fi
 done
-(cd dist && shasum -a 256 -c LINUX_SHA256SUMS)
+if [ "$KIND" = image ]; then
+  if [[ ! -s dist/LINUX_SHA256SUMS ]]; then echo "Missing image asset: dist/LINUX_SHA256SUMS" >&2; exit 1; fi
+  (cd dist && shasum -a 256 -c LINUX_SHA256SUMS)
+elif [[ -e dist/LINUX_SHA256SUMS ]]; then
+  if [[ ! -s dist/LINUX_SHA256SUMS ]]; then echo "Empty image checksum file: dist/LINUX_SHA256SUMS" >&2; exit 1; fi
+  (cd dist && shasum -a 256 -c LINUX_SHA256SUMS)
+fi
 
-IMAGE=ghcr.io/vibeidle/morning
 # The CI Docker engine uses the containerd image store to load both platforms.
 docker buildx build --platform linux/amd64,linux/arm64 --load --tag "$IMAGE:$TAG" .
 container=""
@@ -74,5 +86,7 @@ done
 
 # Push the exact multi-platform image that passed both smoke tests; do not rebuild.
 docker push "$IMAGE:$TAG"
-docker tag "$IMAGE:$TAG" "$IMAGE:latest"
-docker push "$IMAGE:latest"
+if [ "$KIND" = image ]; then
+  docker tag "$IMAGE:$TAG" "$IMAGE:latest"
+  docker push "$IMAGE:latest"
+fi

@@ -22,6 +22,7 @@ jobs:
   verify:
     outputs:
       sha: ${{ steps.verify.outputs.sha }}
+      public_key: ${{ steps.verify.outputs.public_key }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,42 +31,36 @@ jobs:
         run: |
           bash scripts/release-publish.sh verify "$GITHUB_REF_NAME"
           sha="$(git rev-parse HEAD)"
+          pub="${MORNING_UPDATE_PUBLIC_KEY:-}"
+          if [[ -z "$pub" ]]; then
+            pub="$(go run ./internal/update/release public-key)"
+          fi
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
-  verify-go:
+          printf 'public_key=%s\n' "$pub" >> "$GITHUB_OUTPUT"
+  gate:
     needs: verify
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
-  verify-web-static:
+      - run: bash scripts/release-check.sh "${{ needs.verify.outputs.sha }}" "$GITHUB_REPOSITORY" --wait 600
+  compile:
     needs: verify
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
-  verify-web-test:
-    needs: verify
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.verify.outputs.sha }}
-          persist-credentials: false
-  build:
-    needs: [verify, verify-go, verify-web-static, verify-web-test]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.verify.outputs.sha }}
-          persist-credentials: false
+      - run: bash scripts/build.sh target "${{ matrix.target }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: morning-binaries
-          path: dist/morning-binaries.tar.gz
+          name: morning-target-${{ matrix.artifact }}
+          path: ${{ matrix.upload_path }}
           if-no-files-found: error
-  release:
-    needs: [verify, verify-go, verify-web-static, verify-web-test, build]
+          compression-level: "0"
+  package-macos:
+    needs: [verify, compile]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -73,10 +68,19 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: morning-binaries
-          path: dist
+          name: morning-target-darwin-arm64
+          path: dist/darwin_arm64
+      - run: bash scripts/build.sh package-macos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: morning-macos-signed
+          path: |
+            dist/morning_darwin_arm64.dmg
+            dist/morning_darwin_arm64.tar.gz
+          if-no-files-found: error
+          compression-level: "0"
   image:
-    needs: [verify, verify-go, verify-web-static, verify-web-test, build]
+    needs: [verify, gate, compile]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -84,8 +88,31 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: morning-binaries
+          name: morning-target-linux-amd64
+          path: dist/linux_amd64
+      - uses: actions/download-artifact@v4
+        with:
+          name: morning-target-linux-arm64
+          path: dist/linux_arm64
+      - run: bash scripts/release-publish.sh image-stage "$MORNING_VERSION"
+  publish:
+    needs: [verify, gate, compile, package-macos, image]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: morning-macos-signed
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: morning-target-windows-amd64
+          path: dist
+      - run: bash scripts/build.sh sign-release
+      - run: bash scripts/release-publish.sh release "$MORNING_VERSION"
+      - run: bash scripts/release-publish.sh image-latest "$MORNING_VERSION"
 `
 }
 
@@ -98,7 +125,7 @@ func TestCheckReleaseWorkflowRepository(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readReleaseWorkflow failed: %v", err)
 	}
-	for _, name := range []string{"verify", "verify-go", "verify-web-static", "verify-web-test", "build", "release", "image"} {
+	for _, name := range []string{"verify", "gate", "compile", "package-macos", "image", "publish"} {
 		if _, ok := workflow.Jobs[name]; !ok {
 			t.Fatalf("repository release.yml missing job %q", name)
 		}
@@ -121,151 +148,248 @@ func TestValidateReleaseWorkflowRejections(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name: "missing verify-go job",
+			name: "missing verify job",
 			mutate: func(w *releaseWorkflow) {
-				delete(w.Jobs, "verify-go")
+				delete(w.Jobs, "verify")
 			},
-			wantErr: "jobs.verify-go",
+			wantErr: "jobs.verify",
 		},
 		{
-			name: "missing verify-web-static job",
+			name: "verify missing public_key output",
 			mutate: func(w *releaseWorkflow) {
-				delete(w.Jobs, "verify-web-static")
+				job := w.Jobs["verify"]
+				delete(job.Outputs, "public_key")
+				w.Jobs["verify"] = job
 			},
-			wantErr: "jobs.verify-web-static",
+			wantErr: "jobs.verify.outputs.public_key",
 		},
 		{
-			name: "missing verify-web-test job",
+			name: "missing gate job",
 			mutate: func(w *releaseWorkflow) {
-				delete(w.Jobs, "verify-web-test")
+				delete(w.Jobs, "gate")
 			},
-			wantErr: "jobs.verify-web-test",
+			wantErr: "jobs.gate",
 		},
 		{
-			name: "verify-go missing needs verify",
+			name: "missing compile job",
 			mutate: func(w *releaseWorkflow) {
-				job := w.Jobs["verify-go"]
+				delete(w.Jobs, "compile")
+			},
+			wantErr: "jobs.compile",
+		},
+		{
+			name: "missing package-macos job",
+			mutate: func(w *releaseWorkflow) {
+				delete(w.Jobs, "package-macos")
+			},
+			wantErr: "jobs.package-macos",
+		},
+		{
+			name: "missing image job",
+			mutate: func(w *releaseWorkflow) {
+				delete(w.Jobs, "image")
+			},
+			wantErr: "jobs.image",
+		},
+		{
+			name: "missing publish job",
+			mutate: func(w *releaseWorkflow) {
+				delete(w.Jobs, "publish")
+			},
+			wantErr: "jobs.publish",
+		},
+		{
+			name: "gate missing needs verify",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["gate"]
 				job.Needs = yaml.Node{}
-				w.Jobs["verify-go"] = job
+				w.Jobs["gate"] = job
 			},
-			wantErr: "jobs.verify-go.needs",
+			wantErr: "jobs.gate.needs",
 		},
 		{
-			name: "verify-go missing checkout",
+			name: "gate unpinned checkout ref",
 			mutate: func(w *releaseWorkflow) {
-				job := w.Jobs["verify-go"]
-				job.Steps = nil
-				w.Jobs["verify-go"] = job
-			},
-			wantErr: "jobs.verify-go",
-		},
-		{
-			name: "verify-go unpinned checkout ref",
-			mutate: func(w *releaseWorkflow) {
-				job := w.Jobs["verify-go"]
+				job := w.Jobs["gate"]
 				job.Steps[0].With = map[string]string{"persist-credentials": "false"}
-				w.Jobs["verify-go"] = job
+				w.Jobs["gate"] = job
 			},
 			wantErr: "needs.verify.outputs.sha",
 		},
 		{
-			name: "verify-web-static unpinned checkout ref",
+			name: "compile unpinned checkout ref",
 			mutate: func(w *releaseWorkflow) {
-				job := w.Jobs["verify-web-static"]
+				job := w.Jobs["compile"]
 				job.Steps[0].With = map[string]string{"ref": "${{ github.sha }}"}
-				w.Jobs["verify-web-static"] = job
+				w.Jobs["compile"] = job
 			},
 			wantErr: "needs.verify.outputs.sha",
 		},
 		{
-			name: "verify-web-test unsafe if always",
+			name: "compile unsafe if always",
 			mutate: func(w *releaseWorkflow) {
-				job := w.Jobs["verify-web-test"]
+				job := w.Jobs["compile"]
 				job.If = "always()"
-				w.Jobs["verify-web-test"] = job
+				w.Jobs["compile"] = job
 			},
-			wantErr: "jobs.verify-web-test.if",
+			wantErr: "jobs.compile.if",
 		},
 		{
-			name: "build omits verify-go from needs",
+			name: "compile missing upload if-no-files-found error",
 			mutate: func(w *releaseWorkflow) {
-				job := w.Jobs["build"]
-				_ = job.Needs.Encode([]string{"verify", "verify-web-static", "verify-web-test"})
-				w.Jobs["build"] = job
+				job := w.Jobs["compile"]
+				job.Steps[2].With["if-no-files-found"] = "warn"
+				w.Jobs["compile"] = job
 			},
-			wantErr: "jobs.build.needs",
+			wantErr: "jobs.compile",
 		},
 		{
-			name: "build omits verify-web-static from needs",
+			name: "compile private key leaked in step env",
 			mutate: func(w *releaseWorkflow) {
-				job := w.Jobs["build"]
-				_ = job.Needs.Encode([]string{"verify", "verify-go", "verify-web-test"})
-				w.Jobs["build"] = job
+				job := w.Jobs["compile"]
+				job.Steps[1].Env = map[string]string{
+					"MORNING_UPDATE_PRIVATE_KEY": "${{ secrets.MORNING_UPDATE_PRIVATE_KEY }}",
+				}
+				w.Jobs["compile"] = job
 			},
-			wantErr: "jobs.build.needs",
+			wantErr: "MORNING_UPDATE_PRIVATE_KEY",
 		},
 		{
-			name: "build omits verify-web-test from needs",
+			name: "compile private key leaked in step run",
 			mutate: func(w *releaseWorkflow) {
-				job := w.Jobs["build"]
-				_ = job.Needs.Encode([]string{"verify", "verify-go", "verify-web-static"})
-				w.Jobs["build"] = job
+				job := w.Jobs["compile"]
+				job.Steps[1].Run = "echo \"$MORNING_UPDATE_PRIVATE_KEY\""
+				w.Jobs["compile"] = job
 			},
-			wantErr: "jobs.build.needs",
+			wantErr: "MORNING_UPDATE_PRIVATE_KEY",
 		},
 		{
-			name: "release omits verify-go from needs",
+			name: "compile private key leaked in job env",
 			mutate: func(w *releaseWorkflow) {
-				job := w.Jobs["release"]
-				_ = job.Needs.Encode([]string{"verify", "verify-web-static", "verify-web-test", "build"})
-				w.Jobs["release"] = job
+				job := w.Jobs["compile"]
+				job.Env = map[string]string{
+					"KEY": "${{ secrets.MORNING_UPDATE_PRIVATE_KEY }}",
+				}
+				w.Jobs["compile"] = job
 			},
-			wantErr: "jobs.release.needs",
+			wantErr: "MORNING_UPDATE_PRIVATE_KEY",
 		},
 		{
-			name: "image omits verify-web-test from needs",
+			name: "package-macos omits compile from needs",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["package-macos"]
+				_ = job.Needs.Encode([]string{"verify"})
+				w.Jobs["package-macos"] = job
+			},
+			wantErr: "jobs.package-macos.needs",
+		},
+		{
+			name: "package-macos cross-run artifact download",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["package-macos"]
+				job.Steps[1].With["run-id"] = "12345"
+				w.Jobs["package-macos"] = job
+			},
+			wantErr: "jobs.package-macos",
+		},
+		{
+			name: "package-macos missing signed upload",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["package-macos"]
+				job.Steps = job.Steps[:3]
+				w.Jobs["package-macos"] = job
+			},
+			wantErr: "jobs.package-macos",
+		},
+		{
+			name: "image omits gate from needs",
 			mutate: func(w *releaseWorkflow) {
 				job := w.Jobs["image"]
-				_ = job.Needs.Encode([]string{"verify", "verify-go", "verify-web-static", "build"})
+				_ = job.Needs.Encode([]string{"verify", "compile"})
 				w.Jobs["image"] = job
 			},
 			wantErr: "jobs.image.needs",
 		},
 		{
-			name: "build unsafe if always bypasses verification",
-			mutate: func(w *releaseWorkflow) {
-				job := w.Jobs["build"]
-				job.If = "always()"
-				w.Jobs["build"] = job
-			},
-			wantErr: "jobs.build.if",
-		},
-		{
-			name: "build unsafe if checks only verify and bypasses verify-go",
-			mutate: func(w *releaseWorkflow) {
-				job := w.Jobs["build"]
-				job.If = "${{ always() && needs.verify.result == 'success' }}"
-				w.Jobs["build"] = job
-			},
-			wantErr: "jobs.build.if",
-		},
-		{
-			name: "release unsafe if always bypasses verification",
-			mutate: func(w *releaseWorkflow) {
-				job := w.Jobs["release"]
-				job.If = "always()"
-				w.Jobs["release"] = job
-			},
-			wantErr: "jobs.release.if",
-		},
-		{
-			name: "image unsafe if always bypasses verification",
+			name: "image unsafe if always bypasses gate",
 			mutate: func(w *releaseWorkflow) {
 				job := w.Jobs["image"]
-				job.If = "${{ always() }}"
+				job.If = "${{ always() && needs.verify.result == 'success' && needs.compile.result == 'success' }}"
 				w.Jobs["image"] = job
 			},
 			wantErr: "jobs.image.if",
+		},
+		{
+			name: "image missing linux arm64 artifact download",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["image"]
+				job.Steps = append(job.Steps[:2], job.Steps[3:]...)
+				w.Jobs["image"] = job
+			},
+			wantErr: "jobs.image",
+		},
+		{
+			name: "image cross-repo artifact download",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["image"]
+				job.Steps[1].With["repository"] = "other/repo"
+				w.Jobs["image"] = job
+			},
+			wantErr: "jobs.image",
+		},
+		{
+			name: "publish omits gate from needs",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["publish"]
+				_ = job.Needs.Encode([]string{"verify", "compile", "package-macos", "image"})
+				w.Jobs["publish"] = job
+			},
+			wantErr: "jobs.publish.needs",
+		},
+		{
+			name: "publish omits package-macos from needs",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["publish"]
+				_ = job.Needs.Encode([]string{"verify", "gate", "compile", "image"})
+				w.Jobs["publish"] = job
+			},
+			wantErr: "jobs.publish.needs",
+		},
+		{
+			name: "publish omits image from needs",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["publish"]
+				_ = job.Needs.Encode([]string{"verify", "gate", "compile", "package-macos"})
+				w.Jobs["publish"] = job
+			},
+			wantErr: "jobs.publish.needs",
+		},
+		{
+			name: "publish unsafe if always bypasses gate",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["publish"]
+				job.If = "always()"
+				w.Jobs["publish"] = job
+			},
+			wantErr: "jobs.publish.if",
+		},
+		{
+			name: "publish missing windows artifact download",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["publish"]
+				job.Steps = append(job.Steps[:2], job.Steps[3:]...)
+				w.Jobs["publish"] = job
+			},
+			wantErr: "jobs.publish",
+		},
+		{
+			name: "publish cross-run artifact download",
+			mutate: func(w *releaseWorkflow) {
+				job := w.Jobs["publish"]
+				job.Steps[1].With["run-id"] = "99999"
+				w.Jobs["publish"] = job
+			},
+			wantErr: "jobs.publish",
 		},
 	}
 
