@@ -4,6 +4,10 @@ All notable external contract and breaking changes to `morning` are documented i
 
 ## Unreleased
 
+### Channel Protocol v1 (Backward-Compatible)
+
+- **Optional Channel `icon` Field**: Added backward-compatible optional `icon` (`ChannelIcon`) to Channel registration (`POST /api/channel`), `channel.info`, and `channel.updated` (`pkg/channel/model`, `docs/channel/openapi.json`, and `channels.icon_json` advancing database schema revision to `CurrentVersion = 5`). Channels may declare either a lowercase kebab-case Lucide icon name or a sanitized single-path SVG (`{path, viewBox?, mode?}`, `<= 2048` bytes, rendered with `currentColor`); omitted `icon` preserves existing built-in brand mark and fallback behavior.
+
 ### Plugin Managed Services
 
 - **Supervised Plugin Services (`morning.exec`)**: Added host-managed long-running service primitives (`morning.exec.startService`, `stopService`, `listServices`) backed by the new `plugin_services` table (advancing database schema revision to `CurrentVersion = 4`). Supervised services receive host-owned `MORNING_PLUGIN_DATA_DIR`, `MORNING_SERVICE_SUPERVISED=1`, and `MORNING_CHANNEL_ADDRESS`, shut down gracefully on stdin EOF / host exit, and preserve desired state across restarts, upgrades, rollbacks, and approval gates.

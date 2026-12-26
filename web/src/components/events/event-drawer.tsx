@@ -462,7 +462,7 @@ export function EventDrawer({
                   <div className="mb-2.5">
                     {!resolvedSession && !originMeta && !detail.isMentionSelf ? (
                       <p className="flex items-center gap-1.5 text-sm leading-snug font-medium text-foreground">
-                        {channel && <ChannelIcon type={channel.type} size={14} tone="tinted" />}
+                        {channel && <ChannelIcon type={channel.type} icon={channel.icon} size={14} tone="tinted" />}
                         <span className="min-w-0 truncate">{headingSession}</span>
                       </p>
                     ) : (
@@ -472,7 +472,7 @@ export function EventDrawer({
                         </p>
                         {(originMeta || detail.isMentionSelf || channel) && (
                           <p className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
-                            {channel && <ChannelIcon type={channel.type} size={14} tone="tinted" />}
+                            {channel && <ChannelIcon type={channel.type} icon={channel.icon} size={14} tone="tinted" />}
                             {originMeta && <span className="truncate">{originMeta}</span>}
                             {detail.isMentionSelf && (
                               <span className="inline-flex h-5 shrink-0 items-center rounded-pill bg-muted px-2 text-[11.5px] font-medium text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)]">
@@ -1063,7 +1063,7 @@ function SourceResourceCard({
         onClick={() => onFilterChannel?.(id)}
         className="mb-2.5 flex min-h-[52px] w-full items-center gap-2.5 rounded-card bg-card px-3 text-left text-[13px] shadow-[inset_0_0_0_1px_var(--border)] transition-colors hover:bg-hover"
       >
-        <ChannelIcon type={ch?.type} size={16} tone="tinted" />
+        <ChannelIcon type={ch?.type} icon={ch?.icon} size={16} tone="tinted" />
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium text-foreground">
             {ch ? channelLabel(ch) : eventsText.sourceChannelCard}

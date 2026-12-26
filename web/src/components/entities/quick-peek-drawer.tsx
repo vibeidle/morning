@@ -351,7 +351,12 @@ export function QuickPeekDrawer({
               >
                 <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                   <span className="flex min-w-0 items-center gap-1 font-medium text-foreground/85">
-                    <ChannelIcon type={msg.channelType} size={11} tone="tinted" />
+                    <ChannelIcon
+                      type={msg.channelType}
+                      icon={channels?.find((c) => c.id === msg.channelID)?.icon}
+                      size={11}
+                      tone="tinted"
+                    />
                     <span className="truncate">{msg.sessionName || msg.sessionID}</span>
                   </span>
                   <span className="shrink-0 tabular">

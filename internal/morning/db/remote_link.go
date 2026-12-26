@@ -73,6 +73,7 @@ func (s *Store) UpsertPeerChannelOffers(ctx context.Context, peerID base.Morning
 						"name":                offer.Name,
 						"display_name":        offer.DisplayName,
 						"avatar_url":          offer.AvatarURL,
+						"icon_json":           offer.IconJSON,
 						"self_id":             offer.SelfID,
 						"account_id":          offer.AccountID,
 						"payload":             offer.Payload,
@@ -433,7 +434,8 @@ func (s *Store) SaveRemoteChannelsV2(
 					continue
 				}
 				payloadChanged := !bytes.Equal(bytes.TrimSpace(existing.Payload.Bytes()), bytes.TrimSpace(row.Payload.Bytes()))
-				rowChanged := payloadChanged ||
+				iconChanged := !bytes.Equal(bytes.TrimSpace(existing.IconJSON.Bytes()), bytes.TrimSpace(row.IconJSON.Bytes()))
+				rowChanged := payloadChanged || iconChanged ||
 					existing.Name != row.Name ||
 					existing.DisplayName != row.DisplayName ||
 					existing.AvatarURL != row.AvatarURL ||
@@ -444,6 +446,7 @@ func (s *Store) SaveRemoteChannelsV2(
 					"name":             row.Name,
 					"display_name":     row.DisplayName,
 					"avatar_url":       row.AvatarURL,
+					"icon_json":        row.IconJSON,
 					"self_id":          row.SelfID,
 					"account_id":       row.AccountID,
 					"payload":          row.Payload,
@@ -455,7 +458,7 @@ func (s *Store) SaveRemoteChannelsV2(
 				if rowChanged {
 					dirtyIDs = append(dirtyIDs, row.ID)
 				}
-				if payloadChanged {
+				if payloadChanged || iconChanged {
 					result.PayloadChanged = append(result.PayloadChanged, row.ID)
 				}
 				if err := maybeAutoEnable(row.ID); err != nil {
@@ -625,6 +628,7 @@ func upsertOwnershipClaimTx(
 				"incoming_name":             item.Channel.Name,
 				"incoming_display_name":     item.Channel.DisplayName,
 				"incoming_avatar_url":       item.Channel.AvatarURL,
+				"incoming_icon_json":        item.Channel.IconJSON,
 				"incoming_payload":          item.Channel.Payload,
 				"incoming_has_owner_backup": item.HasOwnerBackup,
 				"incoming_online":           item.Online,
@@ -678,6 +682,7 @@ func upsertOwnershipClaimTx(
 		IncomingName:           item.Channel.Name,
 		IncomingDisplayName:    item.Channel.DisplayName,
 		IncomingAvatarURL:      item.Channel.AvatarURL,
+		IncomingIconJSON:       item.Channel.IconJSON,
 		IncomingPayload:        item.Channel.Payload,
 		IncomingHasOwnerBackup: item.HasOwnerBackup,
 		IncomingOnline:         item.Online,
@@ -759,6 +764,7 @@ func (s *Store) ResolveOwnershipClaim(ctx context.Context, claimID, action strin
 				"self_id":                      claim.IncomingSelfID,
 				"display_name":                 claim.IncomingDisplayName,
 				"avatar_url":                   claim.IncomingAvatarURL,
+				"icon_json":                    claim.IncomingIconJSON,
 				"payload":                      claim.IncomingPayload,
 				"has_owner_backup":             claim.IncomingHasOwnerBackup,
 				"directory_reconcile_required": true,

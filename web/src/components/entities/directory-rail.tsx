@@ -12,7 +12,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { ChannelIcon } from "@/components/channel-icon";
 import { TagPill } from "@/components/entities/entity-ui";
 import { SourceAvatar } from "@/components/source-avatar";
-import type { DirectorySummary, Schemas } from "@/lib/api";
+import type { Channel, DirectorySummary, Schemas } from "@/lib/api";
 import type { DirectoryView } from "@/lib/entities";
 import { cn } from "@/lib/utils";
 import { entitiesText } from "@/locales/entities";
@@ -58,6 +58,7 @@ function RailNavItem({
 /** DirectoryRail renders the collapsible secondary index rail for People & Groups with device-grouped channels and quiet merge count. */
 export function DirectoryRail({
   summary,
+  channelList,
   isAdmin,
   view,
   channelFilter,
@@ -71,6 +72,7 @@ export function DirectoryRail({
   onOpenEntity,
 }: {
   summary?: DirectorySummary;
+  channelList?: readonly Channel[];
   isAdmin: boolean;
   view: DirectoryView;
   channelFilter: string;
@@ -139,7 +141,12 @@ export function DirectoryRail({
             : "text-sidebar-foreground hover:bg-hover hover:text-foreground",
         )}
       >
-        <ChannelIcon type={ch.channelType} size={13} tone="tinted" />
+        <ChannelIcon
+          type={ch.channelType}
+          icon={channelList?.find((c) => c.id === ch.channelID)?.icon}
+          size={13}
+          tone="tinted"
+        />
         <span className="min-w-0 flex-1 truncate">{label}</span>
         <span
           className={cn(

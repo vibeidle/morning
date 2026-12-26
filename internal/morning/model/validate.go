@@ -19,6 +19,11 @@ func (c Channel) Validate() error {
 	if !validFields(c.Name, c.Alias, c.DisplayName, c.AvatarURL, c.Comment) || len(c.DisplayName) > 4096 {
 		return fmt.Errorf("channel info exceeds its limits")
 	}
+	if !c.IconJSON.IsSQLNull() {
+		if _, err := c.DecodeIcon(); err != nil {
+			return err
+		}
+	}
 
 	return validatePayload(c.Payload)
 }

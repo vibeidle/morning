@@ -87,6 +87,9 @@ func New(config Config) (*Service, error) {
 	if config.Info.SelfID != "" && !validKey(config.Info.SelfID) {
 		return nil, errors.ErrInvalidArgument.New("Invalid self ID.")
 	}
+	if err := config.Info.Icon.Validate(); err != nil {
+		return nil, err
+	}
 	config.MorningURL = strings.TrimRight(config.MorningURL, "/")
 	r := &Service{config: config, tools: make(map[string]registeredTool), resources: make(map[string]registeredResource), http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, state: ConnectionState{Phase: PhaseOffline}}
 	r.taskWake = make(chan struct{}, 1)
@@ -333,7 +336,7 @@ func (r *Service) runConnection(ctx context.Context) (time.Time, error) {
 	}
 	if reg.ChannelID == "" {
 		info := r.config.Info
-		req := model.RegisterReq{ProtocolVersion: 1, Finger: r.config.Finger, ChannelType: info.ChannelType, AccountID: info.AccountID, SelfID: info.SelfID, DisplayName: info.DisplayName, AvatarURL: info.AvatarURL, Payload: info.Payload, RequestedChannelID: requestedChannelID}
+		req := model.RegisterReq{ProtocolVersion: 1, Finger: r.config.Finger, ChannelType: info.ChannelType, AccountID: info.AccountID, SelfID: info.SelfID, DisplayName: info.DisplayName, AvatarURL: info.AvatarURL, Icon: info.Icon.Normalized(), Payload: info.Payload, RequestedChannelID: requestedChannelID}
 		if err := r.post(ctx, "/api/channel", req, model.Registration{}, &reg); err != nil {
 			if e, ok := stderrors.AsType[*channelhttp.StatusError](err); ok && (e.Status == 400 || e.Status == 401 || e.Status == 403) {
 				return time.Time{}, errors.ErrUnauthenticated.Wrap(err, "Channel registration rejected.")

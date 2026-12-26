@@ -493,7 +493,7 @@ export default function EventsPage() {
                 }
                 icon={
                   <span className="relative inline-flex shrink-0">
-                    <ChannelIcon type={ch.channelType} size={15} tone="tinted" />
+                    <ChannelIcon type={ch.channelType} icon={fullChannel?.icon} size={15} tone="tinted" />
                     <span
                       className={cn(
                         "absolute -right-[3px] -bottom-[2px] size-[7px] rounded-full ring-[1.5px] ring-sidebar",
@@ -861,7 +861,7 @@ export default function EventsPage() {
                           </span>
 
                           <span className="pointer-events-none relative hidden min-w-0 items-center gap-2 @[720px]:flex">
-                            <ChannelIcon type={ch?.type} size={14} tone="tinted" />
+                            <ChannelIcon type={ch?.type} icon={ch?.icon} size={14} tone="tinted" />
                             <span className="min-w-0 truncate font-medium text-foreground">{sourceName}</span>
                             {who && (
                               <span className="max-w-[112px] shrink-0 truncate text-xs text-muted-foreground">
@@ -924,7 +924,7 @@ export default function EventsPage() {
                   return (
                     <section key={`${group.chID}:${group.sessionID}:${group.day}`} className="px-6 pt-3.5 pb-1">
                       <div className="flex h-6 items-center gap-2 text-[13px] font-medium text-foreground">
-                        <ChannelIcon type={ch?.type} size={15} tone="tinted" />
+                        <ChannelIcon type={ch?.type} icon={ch?.icon} size={15} tone="tinted" />
                         <span className="min-w-0 truncate" title={groupName}>
                           {groupName}
                         </span>

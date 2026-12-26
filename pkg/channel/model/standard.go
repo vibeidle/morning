@@ -13,6 +13,8 @@ type ChannelInfo struct {
 	AvatarURL *string `json:"avatarURL,omitzero"`
 	// SelfID is the native sender identity, not the registration account ID.
 	SelfID *string `json:"selfID,omitzero"`
+	// Icon is omitted when the source has no new icon specification.
+	Icon *ChannelIcon `json:"icon,omitempty"`
 	// Payload is an optional source extension object.
 	Payload jsontext.Value `json:"payload,omitzero"`
 }

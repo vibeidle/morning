@@ -98,6 +98,17 @@ func TestEventConstructors(t *testing.T) {
 	if err != nil || string(cleared.Data) != `{"displayName":""}` {
 		t.Fatal(cleared, err)
 	}
+	withIcon, err := ChannelUpdated(model.ChannelInfo{Icon: &model.ChannelIcon{Name: "radio"}})
+	if err != nil || string(withIcon.Data) != `{"icon":"radio"}` {
+		t.Fatal(withIcon, err)
+	}
+	withSVGIcon, err := ChannelUpdated(model.ChannelInfo{Icon: &model.ChannelIcon{Path: "M4 12h16", Mode: "fill"}})
+	if err != nil || !strings.Contains(string(withSVGIcon.Data), `"viewBox":"0 0 24 24"`) || !strings.Contains(string(withSVGIcon.Data), `"mode":"fill"`) {
+		t.Fatal(withSVGIcon, err)
+	}
+	if _, err := ChannelUpdated(model.ChannelInfo{Icon: &model.ChannelIcon{Path: `M0 0"><script>alert(1)</script>`}}); !errors.Is(err, errors.ErrInvalidArgument) {
+		t.Fatalf("expected invalid icon error, got %v", err)
+	}
 	removed, err := MessageRemoved("session", "message")
 	if err != nil || !strings.Contains(string(removed.Data), `"id":"message"`) || strings.Contains(string(removed.Data), `"messageID"`) {
 		t.Fatal(removed, err)

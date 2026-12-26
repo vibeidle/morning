@@ -507,7 +507,7 @@ export function OfferedChannelsTab({
             return (
               <div key={channelID} className="flex items-start justify-between gap-3 px-4 py-3">
                 <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <ChannelIcon type={offer.type || ""} size={20} tone="tinted" className="mt-0.5 shrink-0" />
+                  <ChannelIcon type={offer.type || ""} icon={offer.icon} size={20} tone="tinted" className="mt-0.5 shrink-0" />
                   <div className="grid min-w-0 flex-1 gap-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="truncate text-sm font-medium text-foreground">{name}</span>

@@ -132,7 +132,7 @@ export function OutboxFilterRail({
                 key={ch.id}
                 label={channelLabel(ch)}
                 active={active}
-                icon={<ChannelIcon type={ch.type} size={15} tone="tinted" />}
+                icon={<ChannelIcon type={ch.type} icon={ch.icon} size={15} tone="tinted" />}
                 onClick={() => onSelectChannel(active ? "" : ch.id)}
               />
             );

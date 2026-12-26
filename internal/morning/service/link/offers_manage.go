@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/vibeidle/morning/internal/base/auth"
+	"github.com/vibeidle/morning/internal/base/channelclient"
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/pkg/database/sqltype"
@@ -35,22 +36,37 @@ type KeyManager interface {
 // channelOfferWire is one catalog offer entry exchanged over PUT/PATCH /offers.
 // Unlike route advertisements, catalog offers include ownerOffline channels and are not aged out by 60s TTL.
 type channelOfferWire struct {
-	ID             base.ChannelID   `json:"id"`
-	Permission     uint64           `json:"permission"`
-	Hops           int              `json:"hops"`
-	MorningID      base.MorningID   `json:"morningID"`
-	MorningName    string           `json:"morningName"`
-	Type           string           `json:"type"`
-	AccountID      string           `json:"accountID"`
-	SelfID         string           `json:"selfID,omitempty"`
-	Name           string           `json:"name"`
-	DisplayName    string           `json:"displayName"`
-	AvatarURL      string           `json:"avatarURL"`
-	Payload        jsontext.Value   `json:"payload,omitzero"`
-	HasOwnerBackup bool             `json:"hasOwnerBackup,omitempty"`
-	Online         bool             `json:"online"`
-	OwnerOffline   bool             `json:"ownerOffline,omitempty"`
-	Visited        []base.MorningID `json:"visited"`
+	ID             base.ChannelID             `json:"id"`
+	Permission     uint64                     `json:"permission"`
+	Hops           int                        `json:"hops"`
+	MorningID      base.MorningID             `json:"morningID"`
+	MorningName    string                     `json:"morningName"`
+	Type           string                     `json:"type"`
+	AccountID      string                     `json:"accountID"`
+	SelfID         string                     `json:"selfID,omitempty"`
+	Name           string                     `json:"name"`
+	DisplayName    string                     `json:"displayName"`
+	AvatarURL      string                     `json:"avatarURL"`
+	Icon           *channelclient.ChannelIcon `json:"icon,omitempty"`
+	Payload        jsontext.Value             `json:"payload,omitzero"`
+	HasOwnerBackup bool                       `json:"hasOwnerBackup,omitempty"`
+	Online         bool                       `json:"online"`
+	OwnerOffline   bool                       `json:"ownerOffline,omitempty"`
+	Visited        []base.MorningID           `json:"visited"`
+}
+
+func wireChannelIcon(icon *model.ChannelIcon) *channelclient.ChannelIcon {
+	if icon == nil {
+		return nil
+	}
+	return &channelclient.ChannelIcon{Name: icon.Name, Path: icon.Path, ViewBox: icon.ViewBox, Mode: icon.Mode}
+}
+
+func modelChannelIcon(icon *channelclient.ChannelIcon) *model.ChannelIcon {
+	if icon == nil {
+		return nil
+	}
+	return &model.ChannelIcon{Name: icon.Name, Path: icon.Path, ViewBox: icon.ViewBox, Mode: icon.Mode}
 }
 
 // SetDirectorySyncTrigger registers a non-blocking callback invoked when a remote Channel
@@ -217,6 +233,7 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 				continue
 			}
 		}
+		icon, _ := row.DecodeIcon()
 		byID[row.ID] = channelOfferWire{
 			ID:             row.ID,
 			Permission:     perm,
@@ -229,6 +246,7 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 			Name:           row.Name,
 			DisplayName:    row.DisplayName,
 			AvatarURL:      row.AvatarURL,
+			Icon:           wireChannelIcon(icon),
 			Payload:        row.Payload.Bytes(),
 			HasOwnerBackup: item.HasOwnerBackup,
 			Online:         item.Online,
@@ -255,6 +273,7 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 			if principal.CanWriteChannel(id) {
 				perm = permissionAll
 			}
+			icon, _ := row.DecodeIcon()
 			byID[row.ID] = channelOfferWire{
 				ID:             row.ID,
 				Permission:     perm,
@@ -267,6 +286,7 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 				Name:           row.Name,
 				DisplayName:    row.DisplayName,
 				AvatarURL:      row.AvatarURL,
+				Icon:           wireChannelIcon(icon),
 				Payload:        row.Payload.Bytes(),
 				HasOwnerBackup: row.HasOwnerBackup,
 				Online:         false,
@@ -319,6 +339,7 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 					continue
 				}
 				visited := dedupeMornings(append(slices.Clone(baseVisited), local.ID)...)
+				icon, _ := e.Channel.DecodeIcon()
 				cand := channelOfferWire{
 					ID:             e.Channel.ID,
 					Permission:     perm,
@@ -331,6 +352,7 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 					Name:           e.Channel.Name,
 					DisplayName:    e.Channel.DisplayName,
 					AvatarURL:      e.Channel.AvatarURL,
+					Icon:           wireChannelIcon(icon),
 					Payload:        e.Channel.Payload.Bytes(),
 					HasOwnerBackup: e.HasOwnerBackup,
 					Online:         e.Online,
@@ -376,6 +398,7 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 					continue
 				}
 				visited := dedupeMornings(append(slices.Clone(baseVisited), local.ID)...)
+				icon, _ := po.DecodeIcon()
 				byID[po.ChannelID] = channelOfferWire{
 					ID:             po.ChannelID,
 					Permission:     perm,
@@ -388,6 +411,7 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 					Name:           po.Name,
 					DisplayName:    po.DisplayName,
 					AvatarURL:      po.AvatarURL,
+					Icon:           wireChannelIcon(icon),
 					Payload:        po.Payload.Bytes(),
 					HasOwnerBackup: po.HasOwnerBackup,
 					Online:         false,
@@ -555,6 +579,11 @@ func (s *Service) receiveOffers(w http.ResponseWriter, r *http.Request, c *conne
 			http.Error(w, "Invalid offer payload", http.StatusBadRequest)
 			return
 		}
+		iconJSON, err := model.EncodeChannelIcon(modelChannelIcon(item.Icon))
+		if err != nil {
+			http.Error(w, "Invalid offer icon", http.StatusBadRequest)
+			return
+		}
 		if r.Method == http.MethodPatch && !changed[item.ID] || item.ID.Validate() != nil || item.MorningID.Validate() != nil || !model.ValidReferenceName(item.MorningName) || item.Hops < 0 || (item.Permission != permissionRead && item.Permission != permissionAll) || !model.ValidReferenceName(item.Name) || item.Type == "" || item.Type == "morning" {
 			http.Error(w, "Invalid catalog offer", http.StatusBadRequest)
 			return
@@ -572,6 +601,7 @@ func (s *Service) receiveOffers(w http.ResponseWriter, r *http.Request, c *conne
 			Name:              item.Name,
 			DisplayName:       item.DisplayName,
 			AvatarURL:         item.AvatarURL,
+			IconJSON:          iconJSON,
 			SelfID:            item.SelfID,
 			AccountID:         item.AccountID,
 			Payload:           payload,
@@ -723,6 +753,7 @@ func (s *Service) materializeEnabledOffer(ctx context.Context, peerID base.Morni
 			Name:           offer.Name,
 			DisplayName:    offer.DisplayName,
 			AvatarURL:      offer.AvatarURL,
+			IconJSON:       offer.IconJSON,
 			Payload:        offer.Payload,
 			HasOwnerBackup: offer.HasOwnerBackup,
 		},
@@ -760,6 +791,7 @@ func peerOffersEqual(a, b []model.PeerChannelOffer) bool {
 			x.OwnerOffline != y.OwnerOffline ||
 			x.Hops != y.Hops ||
 			!slices.Equal(x.Visited, y.Visited) ||
+			!bytes.Equal(bytes.TrimSpace(x.IconJSON.Bytes()), bytes.TrimSpace(y.IconJSON.Bytes())) ||
 			!bytes.Equal(bytes.TrimSpace(x.Payload.Bytes()), bytes.TrimSpace(y.Payload.Bytes())) {
 			return false
 		}

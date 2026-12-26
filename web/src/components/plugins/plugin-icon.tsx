@@ -88,7 +88,51 @@ function loadIconCatalog() {
   return catalogPromise;
 }
 
-function useDynamicLucideIcon(name: string | undefined): LucideIcon | null {
+export type SafeSvgIconSpec = {
+  path: string;
+  viewBox: string;
+  isFill: boolean;
+};
+
+/** Validates a single-path SVG icon object and normalizes viewBox/mode, returning null when unsafe or malformed. */
+export function parseSafeSvgIcon(
+  icon?: { name?: string; path?: string; viewBox?: string; mode?: string } | null,
+): SafeSvgIconSpec | null {
+  if (!icon || icon.name) return null;
+  if (
+    typeof icon.path !== "string" ||
+    icon.path.trim().length === 0 ||
+    icon.path.length > MAX_SVG_PATH_LENGTH ||
+    !SVG_PATH_RE.test(icon.path)
+  ) {
+    return null;
+  }
+  if (icon.viewBox && !SVG_VIEWBOX_RE.test(icon.viewBox)) {
+    return null;
+  }
+  if (icon.mode && icon.mode !== "stroke" && icon.mode !== "fill") {
+    return null;
+  }
+  return {
+    path: icon.path,
+    viewBox: icon.viewBox || "0 0 24 24",
+    isFill: icon.mode === "fill",
+  };
+}
+
+/** Extracts a valid kebab-case Lucide icon name from an icon spec, rejecting mixed name+path objects. */
+export function extractValidLucideIconName(
+  icon?: { name?: string; path?: string; viewBox?: string; mode?: string } | string | null,
+): string | undefined {
+  if (!icon) return undefined;
+  if (typeof icon === "string") {
+    return LUCIDE_ICON_NAME_RE.test(icon) ? icon : undefined;
+  }
+  if (!icon.name || icon.path || icon.viewBox || icon.mode) return undefined;
+  return LUCIDE_ICON_NAME_RE.test(icon.name) ? icon.name : undefined;
+}
+
+export function useDynamicLucideIcon(name: string | undefined): LucideIcon | null {
   const validName = name && LUCIDE_ICON_NAME_RE.test(name) ? name : undefined;
   const syncIcon = validName
     ? PLUGIN_LUCIDE_ICONS[validName] ?? (resolvedLucideCache.has(validName) ? resolvedLucideCache.get(validName) ?? null : undefined)
@@ -144,26 +188,20 @@ export function PluginIcon({
     const Icon = resolvedIcon ?? Puzzle;
     return <Icon aria-hidden className={className} />;
   }
-  if (
-    typeof icon.path === "string" &&
-    icon.path.trim().length > 0 &&
-    icon.path.length <= MAX_SVG_PATH_LENGTH &&
-    SVG_PATH_RE.test(icon.path)
-  ) {
-    const viewBox = icon.viewBox && SVG_VIEWBOX_RE.test(icon.viewBox) ? icon.viewBox : "0 0 24 24";
-    const isFill = icon.mode === "fill";
+  const svgSpec = parseSafeSvgIcon(icon);
+  if (svgSpec) {
     return (
       <svg
         aria-hidden
-        viewBox={viewBox}
-        fill={isFill ? "currentColor" : "none"}
-        stroke={isFill ? "none" : "currentColor"}
-        strokeWidth={isFill ? undefined : 2}
-        strokeLinecap={isFill ? undefined : "round"}
-        strokeLinejoin={isFill ? undefined : "round"}
+        viewBox={svgSpec.viewBox}
+        fill={svgSpec.isFill ? "currentColor" : "none"}
+        stroke={svgSpec.isFill ? "none" : "currentColor"}
+        strokeWidth={svgSpec.isFill ? undefined : 2}
+        strokeLinecap={svgSpec.isFill ? undefined : "round"}
+        strokeLinejoin={svgSpec.isFill ? undefined : "round"}
         className={className}
       >
-        <path d={icon.path} />
+        <path d={svgSpec.path} />
       </svg>
     );
   }

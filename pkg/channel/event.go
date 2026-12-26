@@ -21,6 +21,12 @@ func NewEvent(kind string, data any) (model.Event, error) {
 
 // ChannelUpdated reports mutable profile fields; omitted fields remain unchanged.
 func ChannelUpdated(info model.ChannelInfo) (model.Event, error) {
+	if err := info.Icon.Validate(); err != nil {
+		return model.Event{}, err
+	}
+	if info.Icon != nil {
+		info.Icon = info.Icon.Normalized()
+	}
 	return NewEvent("channel.updated", info)
 }
 

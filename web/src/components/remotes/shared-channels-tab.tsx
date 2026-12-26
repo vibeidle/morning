@@ -156,7 +156,7 @@ function OutboundShareSection({
             return (
               <div key={channel.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                  <ChannelIcon type={channel.type} size={18} tone="tinted" className="mt-0.5 shrink-0" />
+                  <ChannelIcon type={channel.type} icon={channel.icon} size={18} tone="tinted" className="mt-0.5 shrink-0" />
                   <div className="grid min-w-0 gap-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="truncate text-sm font-medium text-foreground">{label}</span>

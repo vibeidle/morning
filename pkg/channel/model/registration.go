@@ -53,6 +53,9 @@ type RegisterReq struct {
 	// AvatarURL is the avatar URL reported by the source.
 	AvatarURL string `json:"avatarURL"`
 
+	// Icon is an optional validated Lucide icon name or single-path SVG specification reported by the source.
+	Icon *ChannelIcon `json:"icon,omitempty"`
+
 	// Payload is a source extension JSON object.
 	Payload jsontext.Value `json:"payload,omitempty"`
 

@@ -25,27 +25,28 @@ import (
 
 // advertisement is one route in a complete connection snapshot. Aliases, comments and credentials never cross the link.
 type advertisement struct {
-	ID                 base.ChannelID           `json:"id"`
-	Permission         uint64                   `json:"permission"`
-	Degree             int                      `json:"degree"`
-	OwnerTimestamp     time.Time                `json:"ownerTimestamp"`
-	MorningName        string                   `json:"morningName"`
-	MorningID          base.MorningID           `json:"morningID"`
-	Type               string                   `json:"type"`
-	AccountID          string                   `json:"accountID"`
-	SelfID             string                   `json:"selfID,omitempty"`
-	Name               string                   `json:"name"`
-	DisplayName        string                   `json:"displayName"`
-	AvatarURL          string                   `json:"avatarURL"`
-	Payload            jsontext.Value           `json:"payload,omitzero"`
-	HasOwnerBackup     bool                     `json:"hasOwnerBackup,omitempty"`
-	Online             bool                     `json:"online"`
-	Visited            []base.MorningID         `json:"visited,omitempty"`
-	DirectoryOwnerID   base.MorningID           `json:"directoryOwnerID,omitempty"`
-	DirectorySyncEpoch int64                    `json:"directorySyncEpoch,omitempty"`
-	DirectorySeq       int64                    `json:"directorySeq,omitempty"`
-	ToolsError         string                   `json:"toolsError,omitempty"`
-	Tools              []channelclient.ToolSpec `json:"tools"`
+	ID                 base.ChannelID             `json:"id"`
+	Permission         uint64                     `json:"permission"`
+	Degree             int                        `json:"degree"`
+	OwnerTimestamp     time.Time                  `json:"ownerTimestamp"`
+	MorningName        string                     `json:"morningName"`
+	MorningID          base.MorningID             `json:"morningID"`
+	Type               string                     `json:"type"`
+	AccountID          string                     `json:"accountID"`
+	SelfID             string                     `json:"selfID,omitempty"`
+	Name               string                     `json:"name"`
+	DisplayName        string                     `json:"displayName"`
+	AvatarURL          string                     `json:"avatarURL"`
+	Icon               *channelclient.ChannelIcon `json:"icon,omitempty"`
+	Payload            jsontext.Value             `json:"payload,omitzero"`
+	HasOwnerBackup     bool                       `json:"hasOwnerBackup,omitempty"`
+	Online             bool                       `json:"online"`
+	Visited            []base.MorningID           `json:"visited,omitempty"`
+	DirectoryOwnerID   base.MorningID             `json:"directoryOwnerID,omitempty"`
+	DirectorySyncEpoch int64                      `json:"directorySyncEpoch,omitempty"`
+	DirectorySeq       int64                      `json:"directorySeq,omitempty"`
+	ToolsError         string                     `json:"toolsError,omitempty"`
+	Tools              []channelclient.ToolSpec   `json:"tools"`
 }
 
 func linkPrincipal(k *model.APIKey) (*auth.Principal, error) {
@@ -98,7 +99,8 @@ func (s *Service) advertisementWithLocal(ctx context.Context, principal *auth.Pr
 		for _, t := range item.Tools {
 			tools = append(tools, channelclient.ToolSpec{Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema, OutputSchema: t.OutputSchema, TimeoutSeconds: t.TimeoutSeconds, ReadOnly: t.ReadOnly, Stream: t.Stream})
 		}
-		items = append(items, advertisement{Permission: item.Permission, Degree: item.Degree, OwnerTimestamp: item.OwnerTimestamp, MorningName: item.MorningName, ID: row.ID, MorningID: row.MorningID, Type: row.ChannelType, AccountID: row.AccountID, SelfID: row.SelfID, Name: row.Name, DisplayName: row.DisplayName, AvatarURL: row.AvatarURL, Payload: row.Payload.Bytes(), HasOwnerBackup: item.HasOwnerBackup, Online: item.Online, Visited: item.Visited, DirectoryOwnerID: item.DirectoryOwnerID, DirectorySyncEpoch: item.DirectorySyncEpoch, DirectorySeq: item.DirectorySeq, Tools: tools, ToolsError: item.ToolsError})
+		icon, _ := row.DecodeIcon()
+		items = append(items, advertisement{Permission: item.Permission, Degree: item.Degree, OwnerTimestamp: item.OwnerTimestamp, MorningName: item.MorningName, ID: row.ID, MorningID: row.MorningID, Type: row.ChannelType, AccountID: row.AccountID, SelfID: row.SelfID, Name: row.Name, DisplayName: row.DisplayName, AvatarURL: row.AvatarURL, Icon: wireChannelIcon(icon), Payload: row.Payload.Bytes(), HasOwnerBackup: item.HasOwnerBackup, Online: item.Online, Visited: item.Visited, DirectoryOwnerID: item.DirectoryOwnerID, DirectorySyncEpoch: item.DirectorySyncEpoch, DirectorySeq: item.DirectorySeq, Tools: tools, ToolsError: item.ToolsError})
 	}
 	return json.Marshal(struct {
 		Items []advertisement `json:"items"`
@@ -290,7 +292,12 @@ func (s *Service) receiveChannels(w http.ResponseWriter, r *http.Request, c *con
 			http.Error(w, "Invalid Channel payload", http.StatusBadRequest)
 			return
 		}
-		row := model.Channel{ID: item.ID, MorningID: item.MorningID, ChannelType: item.Type, AccountID: item.AccountID, SelfID: item.SelfID, Name: item.Name, DisplayName: item.DisplayName, AvatarURL: item.AvatarURL, Payload: payload, HasOwnerBackup: item.HasOwnerBackup}
+		iconJSON, err := model.EncodeChannelIcon(modelChannelIcon(item.Icon))
+		if err != nil {
+			http.Error(w, "Invalid Channel icon", http.StatusBadRequest)
+			return
+		}
+		row := model.Channel{ID: item.ID, MorningID: item.MorningID, ChannelType: item.Type, AccountID: item.AccountID, SelfID: item.SelfID, Name: item.Name, DisplayName: item.DisplayName, AvatarURL: item.AvatarURL, IconJSON: iconJSON, Payload: payload, HasOwnerBackup: item.HasOwnerBackup}
 		if r.Method == http.MethodPatch && !changed[row.ID] || row.ID.Validate() != nil || row.MorningID.Validate() != nil || !model.ValidReferenceName(item.MorningName) || item.Degree < 0 || item.Degree == math.MaxInt || item.Degree == 0 && row.MorningID != c.row.ID || item.Permission != permissionRead && item.Permission != permissionAll || item.OwnerTimestamp.IsZero() || inbound && row.MorningID != c.row.ID || len(item.ToolsError) > 4096 || row.ChannelType == "morning" || row.Validate() != nil || !model.ValidReferenceName(row.Name) {
 			http.Error(w, "Invalid Channel advertisement", http.StatusBadRequest)
 			return
@@ -474,12 +481,14 @@ func (s *Service) receiveChannels(w http.ResponseWriter, r *http.Request, c *con
 		now := time.Now().UTC()
 		for _, chID := range saveRes.PayloadChanged {
 			if ch, chErr := s.store.Channel(r.Context(), string(chID)); chErr == nil {
+				icon, _ := ch.DecodeIcon()
 				if data, mErr := json.Marshal(struct {
-					DisplayName string         `json:"displayName"`
-					AvatarURL   string         `json:"avatarURL"`
-					SelfID      string         `json:"selfID,omitempty"`
-					Payload     jsontext.Value `json:"payload,omitzero"`
-				}{ch.DisplayName, ch.AvatarURL, ch.SelfID, ch.Payload.Bytes()}); mErr == nil {
+					DisplayName string                     `json:"displayName"`
+					AvatarURL   string                     `json:"avatarURL"`
+					SelfID      string                     `json:"selfID,omitempty"`
+					Icon        *channelclient.ChannelIcon `json:"icon,omitempty"`
+					Payload     jsontext.Value             `json:"payload,omitzero"`
+				}{ch.DisplayName, ch.AvatarURL, ch.SelfID, wireChannelIcon(icon), ch.Payload.Bytes()}); mErr == nil {
 					_, _ = evHub.Publish(context.Background(), event.Event{ChannelID: string(chID), Type: event.ChannelUpdated, Time: now, Data: data})
 				}
 			}

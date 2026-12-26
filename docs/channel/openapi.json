@@ -732,6 +732,47 @@
           "content"
         ]
       },
+      "ChannelIcon": {
+        "description": "Optional Channel icon: either a kebab-case Lucide icon name or a sanitized single-path SVG specification rendered with currentColor.",
+        "oneOf": [
+          {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,48}$",
+            "description": "Lucide icon name in lowercase kebab-case."
+          },
+          {
+            "type": "object",
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "pattern": "^[MmLlHhVvCcSsQqTtAaZz0-9.,+\\-\\s]+$",
+                "description": "Single SVG <path d=\"...\"> data string."
+              },
+              "viewBox": {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?\\s+-?\\d+(?:\\.\\d+)?\\s+\\d+(?:\\.\\d+)?\\s+\\d+(?:\\.\\d+)?$",
+                "default": "0 0 24 24",
+                "description": "SVG viewBox with four numbers; defaults to \"0 0 24 24\"."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "stroke",
+                  "fill"
+                ],
+                "default": "stroke",
+                "description": "Rendering mode using currentColor; defaults to \"stroke\"."
+              }
+            }
+          }
+        ]
+      },
       "Info": {
         "type": "object",
         "properties": {
@@ -742,6 +783,10 @@
           "avatarURL": {
             "type": "string",
             "description": "AvatarURL is the source-reported account avatar URL."
+          },
+          "icon": {
+            "$ref": "#/components/schemas/ChannelIcon",
+            "description": "Icon is an optional validated Lucide icon name or sanitized single-path SVG specification; omitted retains the current icon."
           },
           "payload": {
             "description": "Payload is a source extension JSON object; omission means absent.",

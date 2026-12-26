@@ -430,7 +430,7 @@ export function QuickOpen({ close, restoreFocus, openNode, openSearch, navigateT
                   </div>
                 ) : entry.group === "channels" ? (
                   <div {...row(index)}>
-                    <ChannelIcon type={entry.channel.type} size={16} tone="mono" className={iconTone} />
+                    <ChannelIcon type={entry.channel.type} icon={entry.channel.icon} size={16} tone="mono" className={iconTone} />
                     <span className="min-w-0 truncate"><Highlight name={entry.label} text={queryText} /></span>
                     {!entry.channel.online && <span className="ml-auto shrink-0 text-xs text-faint">{shellText("ShellOfflineShort")}</span>}
                   </div>

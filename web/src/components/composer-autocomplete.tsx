@@ -716,7 +716,8 @@ export function ComposerAutocompleteMenu({
       const displayName = item.item.name || item.item.sourceID;
       const isArchived = Boolean(item.item.orphaned);
       const isOffline = !isArchived && item.item.channelOnline === false;
-      const chType = resolvedChannels?.find((c) => c.id === item.channelID)?.type ?? item.item.channelType;
+      const matchedCh = resolvedChannels?.find((c) => c.id === item.channelID);
+      const chType = matchedCh?.type ?? item.item.channelType;
       return (
         <button
           key={item.key}
@@ -761,7 +762,7 @@ export function ComposerAutocompleteMenu({
             </span>
             {subtitle && (
               <span className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-muted-foreground">
-                <ChannelIcon type={chType} size={11} tone="tinted" className="shrink-0" />
+                <ChannelIcon type={chType} icon={matchedCh?.icon} size={11} tone="tinted" className="shrink-0" />
                 <span className="truncate">{subtitle}</span>
               </span>
             )}

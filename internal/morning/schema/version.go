@@ -14,7 +14,8 @@ import (
 // Revision 2 adds schema_meta.
 // Revision 3 adds mcp_servers and mcp_bindings columns on bots and automations.
 // Revision 4 adds plugin_services for plugin managed long-running subprocesses.
-const CurrentVersion int64 = 4
+// Revision 5 adds icon_json on channels and peer_channel_offers and incoming_icon_json on channel_ownership_claims.
+const CurrentVersion int64 = 5
 
 // Revision records the registered schema fingerprint for a numbered schema version.
 type Revision struct {
@@ -45,6 +46,11 @@ var revisions = []Revision{
 		Version:  4,
 		SQLite:   "0a0676bf222b07133d408798a0a0eba4525a23f8499218d415a87ae55d3b8f57",
 		Postgres: "0f7b2cffbba337357051ef1848acc8472bbf3ac610e43d4bea853dfc8d6ca09f",
+	},
+	{
+		Version:  5,
+		SQLite:   "3b2369eedcd099d66a110c6c51afdd82000b2894163d095b90348402a8682f24",
+		Postgres: "b141df937c76a33abd29cab089f1f63ce3d0d5bf1dff04d5c97c71fbfb38707c",
 	},
 }
 

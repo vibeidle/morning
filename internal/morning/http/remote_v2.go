@@ -269,6 +269,7 @@ type RemoteChannelOfferResp struct {
 	Name              string                     `json:"name"`
 	DisplayName       string                     `json:"displayName"`
 	AvatarURL         string                     `json:"avatarURL"`
+	Icon              *ChannelIconResp           `json:"icon,omitempty"`
 	SelfID            string                     `json:"selfID,omitempty"`
 	AccountID         string                     `json:"accountID,omitempty"`
 	Payload           jsontext.Value             `json:"payload,omitempty" swaggertype:"object"`
@@ -758,6 +759,7 @@ func (s *Service) peerChannelsResp(c *gin.Context, views []model.RemoteChannelOf
 			ds := directoryStateResp(st)
 			dirState = &ds
 		}
+		offerIcon, _ := o.DecodeIcon()
 		items = append(items, RemoteChannelOfferResp{
 			ChannelID:         string(o.ChannelID),
 			OriginMorningID:   string(o.OriginMorningID),
@@ -766,6 +768,7 @@ func (s *Service) peerChannelsResp(c *gin.Context, views []model.RemoteChannelOf
 			Name:              o.Name,
 			DisplayName:       o.DisplayName,
 			AvatarURL:         o.AvatarURL,
+			Icon:              channelIconResp(offerIcon),
 			SelfID:            o.SelfID,
 			AccountID:         o.AccountID,
 			Payload:           o.Payload.Bytes(),

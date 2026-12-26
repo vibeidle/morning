@@ -2371,6 +2371,27 @@
                 ],
                 "type": "object"
             },
+            "http.ChannelIconResp": {
+                "properties": {
+                    "mode": {
+                        "enum": [
+                            "stroke",
+                            "fill"
+                        ],
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "path": {
+                        "type": "string"
+                    },
+                    "viewBox": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
             "http.ChannelImpactCountsResp": {
                 "properties": {
                     "automationIDs": {
@@ -2547,6 +2568,9 @@
                         "description": "Finger is the stable client fingerprint, bound to registration authorization and used for recovery after restart.",
                         "type": "string"
                     },
+                    "icon": {
+                        "description": "Icon is an optional validated Lucide icon name string or sanitized single-path SVG object."
+                    },
                     "payload": {
                         "additionalProperties": true,
                         "description": "Payload is the source extension JSON object, preserving original fields.",
@@ -2627,6 +2651,10 @@
                     "historyReadable": {
                         "description": "HistoryReadable indicates whether historical messages can currently be read (live online, local backup, or reachable owner with backup).",
                         "type": "boolean"
+                    },
+                    "icon": {
+                        "$ref": "#/components/schemas/http.ChannelIconResp",
+                        "description": "Icon is an optional validated Lucide icon name or sanitized single-path SVG specification."
                     },
                     "id": {
                         "description": "ID is the local resource ID allocated by morning.",
@@ -15871,6 +15899,9 @@
                     },
                     "hops": {
                         "type": "integer"
+                    },
+                    "icon": {
+                        "$ref": "#/components/schemas/http.ChannelIconResp"
                     },
                     "lastSeenAt": {
                         "type": "string"

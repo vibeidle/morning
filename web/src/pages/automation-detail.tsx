@@ -1210,7 +1210,7 @@ export default function AutomationDetailPage() {
                                     className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border-subtle bg-background px-3 py-1.5 text-xs"
                                   >
                                     <div className="flex min-w-0 items-center gap-2">
-                                      <ChannelIcon type={acc.channelType ?? ch?.type} size={14} tone="tinted" />
+                                      <ChannelIcon type={acc.channelType ?? ch?.type} icon={ch?.icon} size={14} tone="tinted" />
                                       <span className="truncate font-medium text-foreground">{acc.name}</span>
                                     </div>
                                     <Button

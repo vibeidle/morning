@@ -372,7 +372,7 @@ export function ChannelSessionRulesPicker({
           <div key={i} className="grid gap-2 rounded-control border bg-card/50 p-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex min-w-44 flex-1 items-center gap-2">
-                {selectedChannel && <ChannelIcon type={selectedChannel.type} size={15} tone="tinted" />}
+                {selectedChannel && <ChannelIcon type={selectedChannel.type} icon={selectedChannel.icon} size={15} tone="tinted" />}
                 <NativeSelect
                   aria-label={automationsText.channel}
                   value={rule.channelID}
@@ -524,7 +524,7 @@ export function ChannelSessionTargetsPicker({
     <div className="grid gap-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex min-w-44 flex-1 items-center gap-2">
-          {selectedChannel && <ChannelIcon type={selectedChannel.type} size={15} tone="tinted" />}
+          {selectedChannel && <ChannelIcon type={selectedChannel.type} icon={selectedChannel.icon} size={15} tone="tinted" />}
           <NativeSelect
             aria-label={outboxText.channel}
             value={channelID}

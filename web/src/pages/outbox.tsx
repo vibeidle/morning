@@ -65,6 +65,7 @@ function outboxRecipientDisplay(task: OutboxTask): {
   title: string;
   meta: string;
   initial: string;
+  channelID?: string;
   channelType?: string;
   isMulti: boolean;
 } {
@@ -79,6 +80,7 @@ function outboxRecipientDisplay(task: OutboxTask): {
         : formatMessage(workbenchText.outboxTargetCountOnly, { total }),
       meta: first?.channelName || formatMessage(workbenchText.outboxTargetsCount, { total }),
       initial: String(total),
+      channelID: first?.channelID,
       channelType: first?.channelType,
       isMulti: true,
     };
@@ -89,6 +91,7 @@ function outboxRecipientDisplay(task: OutboxTask): {
     title: session,
     meta: ch,
     initial: botInitials(session),
+    channelID: first?.channelID,
     channelType: first?.channelType,
     isMulti: false,
   };
@@ -149,7 +152,8 @@ export default function OutboxPage() {
 
   const channelsQuery = useChannels();
   useChannelsLive();
-  const channels = channelsQuery.data ?? [];
+  const channels = useMemo(() => channelsQuery.data ?? [], [channelsQuery.data]);
+  const channelsByID = useMemo(() => new Map(channels.map((c) => [c.id, c] as const)), [channels]);
   const botsQuery = useBots(isAdmin);
   const bots = useMemo(() => botsQuery.data ?? [], [botsQuery.data]);
   const botsByID = useMemo(() => new Map(bots.map((b) => [b.id, b] as const)), [bots]);
@@ -303,7 +307,12 @@ export default function OutboxPage() {
           </span>
           {!recipient.isMulti && recipient.channelType && (
             <span className="absolute -right-0.5 -bottom-0.5 flex size-3.5 items-center justify-center rounded-[4px] bg-background p-0.5 shadow-xs">
-              <ChannelIcon type={recipient.channelType} size={10} tone="tinted" />
+              <ChannelIcon
+                type={recipient.channelType}
+                icon={recipient.channelID ? channelsByID.get(recipient.channelID)?.icon : undefined}
+                size={10}
+                tone="tinted"
+              />
             </span>
           )}
         </span>

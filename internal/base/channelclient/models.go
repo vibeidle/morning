@@ -40,6 +40,9 @@ type (
 	// InfoResp is a source protocol value decoded by morning at the Channel HTTP boundary, without local database ownership.
 	InfoResp = channelmodel.ChannelInfo
 
+	// ChannelIcon is a source protocol icon value decoded by morning at the Channel HTTP boundary.
+	ChannelIcon = channelmodel.ChannelIcon
+
 	// SessionResp is a source protocol value decoded by morning at the Channel HTTP boundary, without local database ownership.
 	SessionResp = channelmodel.Session
 
