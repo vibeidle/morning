@@ -321,12 +321,14 @@ export function PluginDisableDialog({
   pkg,
   runningJobsCount = 0,
   activeServicesCount = 0,
+  failedServicesCount = 0,
   onClose,
   onConfirm,
 }: {
   pkg: Pick<PluginPackage, "name" | "inUse"> | null;
   runningJobsCount?: number;
   activeServicesCount?: number;
+  failedServicesCount?: number;
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }) {
@@ -349,6 +351,9 @@ export function PluginDisableDialog({
   }
   if (activeServicesCount > 0) {
     facts.push(formatMessage(pt("DisableFactServices"), { count: activeServicesCount }));
+  }
+  if (failedServicesCount > 0) {
+    facts.push(formatMessage(pt("DisableFactFailedServices"), { count: failedServicesCount }));
   }
   const ownParts: string[] = [];
   if (inUse?.activeBots) ownParts.push(formatMessage(pt("ContentsBots"), { count: inUse.activeBots }));

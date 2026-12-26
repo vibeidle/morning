@@ -2992,6 +2992,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugin-services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List plugin managed services
+         * @description Administrator only. Return managed services across all packages ordered by package and service name without pagination. Includes argv, cwd, phase, desired state, restart count, timestamps, failure diagnostic, and digest mismatch state, without exposing environment variables.
+         */
+        get: operations["listPluginServices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plugin-settings": {
         parameters: {
             query?: never;
@@ -3130,26 +3150,6 @@ export interface paths {
          * @description Administrator host UI only. Creates a new origin=local declarative board plugin from an existing workspace_nodes(kind=dashboard) node while keeping the legacy dashboard node and morning://files/{id} links intact. Cookie writes require same origin.
          */
         post: operations["migrateLegacyDashboard"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/plugins/services": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List plugin managed services
-         * @description Administrator only. Return managed services across all packages ordered by package and service name without pagination. Includes argv, cwd, phase, desired state, restart count, timestamps, failure diagnostic, and digest mismatch state, without exposing environment variables.
-         */
-        get: operations["listPluginServices"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -29024,6 +29024,53 @@ export interface operations {
             };
         };
     };
+    listPluginServices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_PluginServicesResp"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator access required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Plugin service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
     getPluginSettings: {
         parameters: {
             query?: never;
@@ -29477,53 +29524,6 @@ export interface operations {
             };
             /** @description Target plugin already exists */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Plugin service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    listPluginServices: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_PluginServicesResp"];
-                };
-            };
-            /** @description Invalid credentials */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator access required */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };

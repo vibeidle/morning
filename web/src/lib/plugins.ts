@@ -299,7 +299,7 @@ export function pluginServicesQuery() {
   return queryOptions({
     queryKey: pluginKeys.services(),
     queryFn: async () =>
-      (await unwrap<Schemas["http.PluginServicesResp"]>(client.GET("/api/v1/plugins/services"))).items ?? [],
+      (await unwrap<Schemas["http.PluginServicesResp"]>(client.GET("/api/v1/plugin-services"))).items ?? [],
   });
 }
 

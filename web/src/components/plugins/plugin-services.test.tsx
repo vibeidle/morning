@@ -9,6 +9,7 @@ import { usePluginEvents } from "@/lib/plugins";
 import { chooseLocale } from "@/locales/locale-state";
 import { pt } from "@/locales/plugins";
 import PluginDetailPage from "@/pages/plugin-detail";
+import PluginsInstalledPage from "@/pages/plugins-installed";
 
 vi.mock("@/lib/auth", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth")>();
@@ -154,7 +155,7 @@ describe("Plugin Managed Services UI", () => {
       if (path === "/api/v1/me") return ok({ kind: "apikey", admin: true });
       if (path === "/api/v1/plugins/{name}") return ok(makeDetail(pkg));
       if (path === "/api/v1/plugins/jobs") return ok({ items: [] });
-      if (path === "/api/v1/plugins/services") {
+      if (path === "/api/v1/plugin-services") {
         servicesFetchCount += 1;
         return ok({ items: services });
       }
@@ -243,5 +244,137 @@ describe("Plugin Managed Services UI", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: pt("Uninstall") }));
     const uninstallDialog = await screen.findByRole("dialog");
     expect(within(uninstallDialog).getByText("2 managed service(s) will be stopped and removed")).toBeTruthy();
+  });
+
+  it("opens disable and uninstall confirmation dialogs on installed plugins list when a plugin only has running services", async () => {
+    const pkg: Schemas["http.PluginResp"] = {
+      name: "sample-connector",
+      digest: "d".repeat(64),
+      description: "Sample connector",
+      version: "1.0.0",
+      riskLevel: "elevated",
+      permissions: ["exec"],
+      visibility: "admin",
+      origin: "local",
+      enabled: true,
+      builtin: false,
+      documents: [],
+      tools: [],
+      inUse: {
+        activeAutomations: 0,
+        activeBots: 0,
+        referencingRules: 0,
+        referencingChats: 0,
+        pinnedPages: 0,
+        acceptedMounts: 0,
+        ownTables: 0,
+      },
+    };
+    const services: Schemas["http.PluginServiceResp"][] = [
+      {
+        package: pkg.name,
+        name: "daemon",
+        argv: ["/usr/local/bin/sample-daemon"],
+        desiredState: "running",
+        phase: "running",
+        restartCount: 0,
+        startedAt: "2026-12-27T06:00:00Z",
+        updatedAt: "2026-12-27T06:00:00Z",
+      },
+    ];
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/plugins") return ok({ items: [pkg] });
+      if (path === "/api/v1/plugins/jobs") return ok({ items: [] });
+      if (path === "/api/v1/plugin-services") return ok({ items: services });
+      if (path === "/api/v1/plugins/{name}/in-use") return ok(pkg.inUse);
+      return ok({});
+    }) as never);
+
+    const postCalls: string[] = [];
+    vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
+      postCalls.push(path);
+      return ok({});
+    }) as never);
+
+    const root = createRootRoute({ component: () => <Outlet /> });
+    const installedRoute = createRoute({
+      getParentRoute: () => root,
+      path: "/settings/plugins",
+      component: PluginsInstalledPage,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([installedRoute]),
+      history: createMemoryHistory({ initialEntries: ["/settings/plugins"] }),
+    });
+
+    const qc = makeQC();
+    qc.setQueryData(["me"], { kind: "apikey", admin: true });
+    render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    const enableSwitch = await screen.findByRole("switch", { name: `Enable ${pkg.name}` });
+    await waitFor(() => expect(qc.getQueryData(["plugin-services"])).toEqual(services));
+    fireEvent.click(enableSwitch);
+
+    const disableDialog = await screen.findByRole("dialog");
+    expect(within(disableDialog).getByText("1 active managed service(s) will be stopped")).toBeTruthy();
+    expect(postCalls).toEqual([]);
+    fireEvent.click(within(disableDialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.keyDown(screen.getByRole("button", { name: `More actions for ${pkg.name}` }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: pt("Uninstall") }));
+    const uninstallDialog = await screen.findByRole("dialog");
+    expect(within(uninstallDialog).getByText("1 managed service(s) will be stopped and removed")).toBeTruthy();
+  });
+
+  it("opens disable confirmation dialog on plugin detail when only a failed desired-running service exists", async () => {
+    const pkg = "failed-svc-plugin";
+    const services: Schemas["http.PluginServiceResp"][] = [
+      {
+        package: pkg,
+        name: "daemon",
+        argv: ["/usr/local/bin/failing-daemon"],
+        desiredState: "running",
+        phase: "failed",
+        failure: "E_CRASH: crashed 5 times",
+        restartCount: 5,
+        updatedAt: "2026-12-27T06:00:00Z",
+        digestMismatch: false,
+      },
+    ];
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/me") return ok({ kind: "apikey", admin: true });
+      if (path === "/api/v1/plugins/{name}") return ok(makeDetail(pkg));
+      if (path === "/api/v1/plugins/jobs") return ok({ items: [] });
+      if (path === "/api/v1/plugin-services") return ok({ items: services });
+      if (path === "/api/v1/plugins/{name}/logs") return ok({ name: pkg, items: [] });
+      if (path === "/api/v1/plugins/{name}/runtime") return ok({ events: [], http: [], kv: [] });
+      if (path === "/api/v1/plugins/{name}/in-use") return ok(makeDetail(pkg).inUse);
+      return ok({});
+    }) as never);
+
+    const postCalls: string[] = [];
+    vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
+      postCalls.push(path);
+      return ok({});
+    }) as never);
+
+    const qc = makeQC();
+    qc.setQueryData(["me"], { kind: "apikey", admin: true });
+    renderDetail(qc, `/settings/plugins/installed/${pkg}?tab=activity&view=services`);
+
+    expect(await screen.findByText("daemon")).toBeTruthy();
+    const toggle = screen.getByRole("switch", { name: `Enable ${pkg}` });
+    fireEvent.click(toggle);
+
+    const disableDialog = await screen.findByRole("dialog");
+    expect(within(disableDialog).getByText("1 failed managed service(s) will be set to stopped")).toBeTruthy();
+    expect(postCalls).toEqual([]);
   });
 });

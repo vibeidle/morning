@@ -47671,6 +47671,66 @@
                 ]
             }
         },
+        "/api/v1/plugin-services": {
+            "get": {
+                "description": "Administrator only. Return managed services across all packages ordered by package and service name without pagination. Includes argv, cwd, phase, desired state, restart count, timestamps, failure diagnostic, and digest mismatch state, without exposing environment variables.",
+                "operationId": "listPluginServices",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_PluginServicesResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Plugin service unavailable"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "List plugin managed services",
+                "tags": [
+                    "Tool"
+                ]
+            }
+        },
         "/api/v1/plugin-settings": {
             "get": {
                 "description": "Administrator only. Returns global plugin host preferences stored in settings[\"plugin.settings\"].",
@@ -48279,66 +48339,6 @@
                     }
                 ],
                 "summary": "Migrate legacy dashboard to local plugin",
-                "tags": [
-                    "Tool"
-                ]
-            }
-        },
-        "/api/v1/plugins/services": {
-            "get": {
-                "description": "Administrator only. Return managed services across all packages ordered by package and service name without pagination. Includes argv, cwd, phase, desired state, restart count, timestamps, failure diagnostic, and digest mismatch state, without exposing environment variables.",
-                "operationId": "listPluginServices",
-                "responses": {
-                    "200": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/http.SuccessResp-http_PluginServicesResp"
-                                }
-                            }
-                        },
-                        "description": "OK"
-                    },
-                    "401": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/http.Response"
-                                }
-                            }
-                        },
-                        "description": "Invalid credentials"
-                    },
-                    "403": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/http.Response"
-                                }
-                            }
-                        },
-                        "description": "Administrator access required"
-                    },
-                    "503": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/http.Response"
-                                }
-                            }
-                        },
-                        "description": "Plugin service unavailable"
-                    }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    },
-                    {
-                        "CookieAuth": []
-                    }
-                ],
-                "summary": "List plugin managed services",
                 "tags": [
                     "Tool"
                 ]

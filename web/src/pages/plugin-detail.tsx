@@ -209,6 +209,10 @@ export default function PluginDetailPage() {
     () => pluginServices.filter((s) => s.phase === "failed").length,
     [pluginServices],
   );
+  const failedDesiredRunningServicesCount = useMemo(
+    () => pluginServices.filter((s) => s.phase === "failed" && s.desiredState === "running").length,
+    [pluginServices],
+  );
   const mismatchServicesCount = useMemo(
     () => pluginServices.filter((s) => s.digestMismatch).length,
     [pluginServices],
@@ -296,6 +300,7 @@ export default function PluginDetailPage() {
       const hasImpact =
         runningJobsCount > 0 ||
         activeServicesCount > 0 ||
+        failedDesiredRunningServicesCount > 0 ||
         (detail.inUse?.activeBots ?? 0) > 0 ||
         (detail.inUse?.activeAutomations ?? 0) > 0 ||
         (detail.inUse?.referencingRules ?? 0) > 0 ||
@@ -942,6 +947,7 @@ export default function PluginDetailPage() {
         pkg={disableOpen ? detail : null}
         runningJobsCount={runningJobsCount}
         activeServicesCount={activeServicesCount}
+        failedServicesCount={failedDesiredRunningServicesCount}
         onClose={() => setDisableOpen(false)}
         onConfirm={async () => {
           await unwrap(

@@ -1308,6 +1308,10 @@ func restoreBundleOnDisk(targetDir string, oldBundle, appliedBundle model.Plugin
 }
 
 func (s *Service) restoreDBRow(origRow model.PluginPackage, oldBundle model.PluginBundle, restoreApproval bool, reserved map[string]struct{}, prevAutomationEnabled map[string]bool) error {
+	return s.restoreDBRowWithServices(origRow, oldBundle, restoreApproval, reserved, prevAutomationEnabled, nil)
+}
+
+func (s *Service) restoreDBRowWithServices(origRow model.PluginPackage, oldBundle model.PluginBundle, restoreApproval bool, reserved map[string]struct{}, prevAutomationEnabled map[string]bool, prevServices []model.PluginService) error {
 	rbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return s.store.WorkspaceWrite(rbCtx, func(tx *db.WorkspaceTx) error {
@@ -1321,6 +1325,11 @@ func (s *Service) restoreDBRow(origRow model.PluginPackage, oldBundle model.Plug
 		}
 		if err := tx.SavePluginSecretState(origRow.Name, origRow.UserConfig, origRow.SecretKeysJSON); err != nil {
 			return err
+		}
+		for _, svcRow := range prevServices {
+			if err := tx.SavePluginService(svcRow); err != nil {
+				return err
+			}
 		}
 		now := sqltype.NormalizeTime(time.Now())
 		if _, err := syncPluginAutomationBundleTx(tx, origRow.Name, oldBundle, now, s.isPackageEffectivelyActive(origRow, oldBundle), false); err != nil {
@@ -1564,6 +1573,7 @@ func (s *Service) EditLocal(ctx context.Context, in PluginEditInput) (PluginEdit
 	now := sqltype.NormalizeTime(time.Now())
 	var savedRow model.PluginPackage
 	var prevAutomationEnabled map[string]bool
+	var prevServices []model.PluginService
 	var botStops []db.BotDisableTxResult
 
 	writeDB := func(tx *db.WorkspaceTx) error {
@@ -1577,6 +1587,11 @@ func (s *Service) EditLocal(ctx context.Context, in PluginEditInput) (PluginEdit
 		if morningtool.IsAutoZeroPrivilegePluginApproval(ctx) && !isZeroPrivilegeAuthoring(&persisted, &oldBundle, candidate, assessment) {
 			return errors.ErrConflict.Newf("Plugin %q permissions or capabilities changed since approval assessment; reload and retry", origRow.Name)
 		}
+		existingServices, svcErr := tx.PluginServices(origRow.Name)
+		if svcErr != nil {
+			return svcErr
+		}
+		prevServices = existingServices
 		existingAutos, aErr := tx.PluginAutomations(origRow.Name)
 		if aErr != nil {
 			return aErr
@@ -1617,6 +1632,11 @@ func (s *Service) EditLocal(ctx context.Context, in PluginEditInput) (PluginEdit
 				}
 			}
 		}
+		if !candidate.Manifest.HasPermission(model.PluginPermExec) {
+			if err := tx.StopAllPluginServices(nextRow.Name, now); err != nil {
+				return err
+			}
+		}
 		if secretsChanged {
 			if err := tx.SavePluginSecretState(nextRow.Name, nextUserCfg, nextSecretKeys); err != nil {
 				return err
@@ -1642,6 +1662,7 @@ func (s *Service) EditLocal(ctx context.Context, in PluginEditInput) (PluginEdit
 	}
 	if err != nil {
 		restoreDiskErr := restoreBundleOnDisk(targetDir, oldBundle, candidate)
+		s.evictBundle(origRow.Name)
 		if len(stoppedServices) > 0 {
 			s.restoreManagedServicesAfterRollback(context.WithoutCancel(ctx), origRow.Name, stoppedServices)
 		}
@@ -1656,13 +1677,18 @@ func (s *Service) EditLocal(ctx context.Context, in PluginEditInput) (PluginEdit
 	}
 	if gitErr := gitCommitChangedPaths(ctx, targetDir, candidate, changedFiles, commitMsg); gitErr != nil {
 		restoreDiskErr := restoreBundleOnDisk(targetDir, oldBundle, candidate)
-		restoreDBErr := s.restoreDBRow(origRow, oldBundle, updateApproval, reserved, prevAutomationEnabled)
+		restoreDBErr := s.restoreDBRowWithServices(origRow, oldBundle, updateApproval, reserved, prevAutomationEnabled, prevServices)
+		s.evictBundle(origRow.Name)
 		if len(stoppedServices) > 0 {
 			s.restoreManagedServicesAfterRollback(context.WithoutCancel(ctx), origRow.Name, stoppedServices)
 		}
 		return PluginEditResult{}, errors.Join(gitErr, restoreDiskErr, restoreDBErr)
 	}
-	if row.Enabled && candidate.Manifest.HasPermission(model.PluginPermExec) && (updateApproval || len(stoppedServices) > 0) {
+	if !candidate.Manifest.HasPermission(model.PluginPermExec) {
+		s.mu.Lock()
+		s.markPackageServicesDesiredStoppedLocked(row.Name)
+		s.mu.Unlock()
+	} else if row.Enabled && (updateApproval || len(stoppedServices) > 0) {
 		s.resumeManagedServicesForPackage(context.WithoutCancel(ctx), row.Name)
 	}
 
@@ -2054,17 +2080,39 @@ func (s *Service) UndoLocal(ctx context.Context, name string) (model.PluginUndoR
 		return model.PluginUndoResult{}, errors.ErrConflict.Newf("Plugin %q changed on disk during undo; retry", origRow.Name)
 	}
 
+	s.mu.Lock()
+	stoppedServices, svcDones := s.stopPackageServicesLocked(origRow.Name, false)
+	s.mu.Unlock()
+	for _, done := range svcDones {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return model.PluginUndoResult{}, ctx.Err()
+		}
+	}
+
 	if err := s.writeBundleInPlaceAtomic(targetDir, oldBundle, prevBundle); err != nil {
+		if len(stoppedServices) > 0 {
+			s.restoreManagedServicesAfterRollback(context.WithoutCancel(ctx), origRow.Name, stoppedServices)
+		}
 		return model.PluginUndoResult{}, err
 	}
 	if _, err := runGit(ctx, gitBin, targetDir, "reset", "--soft", "HEAD~1"); err != nil {
 		restoreDiskErr := restoreBundleOnDisk(targetDir, oldBundle, prevBundle)
+		s.evictBundle(origRow.Name)
+		if len(stoppedServices) > 0 {
+			s.restoreManagedServicesAfterRollback(context.WithoutCancel(ctx), origRow.Name, stoppedServices)
+		}
 		return model.PluginUndoResult{}, errors.Join(err, restoreDiskErr)
 	}
 	resetArgs := append([]string{"reset", "HEAD", "--"}, touchedPaths...)
 	if _, err := runGitLiteral(ctx, gitBin, targetDir, resetArgs...); err != nil {
 		_, restoreHeadErr := runGit(context.Background(), gitBin, targetDir, "reset", "--soft", origHead)
 		restoreDiskErr := restoreBundleOnDisk(targetDir, oldBundle, prevBundle)
+		s.evictBundle(origRow.Name)
+		if len(stoppedServices) > 0 {
+			s.restoreManagedServicesAfterRollback(context.WithoutCancel(ctx), origRow.Name, stoppedServices)
+		}
 		return model.PluginUndoResult{}, errors.Join(err, restoreHeadErr, restoreDiskErr)
 	}
 
@@ -2094,6 +2142,15 @@ func (s *Service) UndoLocal(ctx context.Context, name string) (model.PluginUndoR
 		if err := tx.SavePlugin(nextRow, prevBundle, reserved); err != nil {
 			return err
 		}
+		if !nextRow.Enabled || !prevBundle.Manifest.HasPermission(model.PluginPermExec) {
+			if err := tx.StopAllPluginServices(nextRow.Name, now); err != nil {
+				return err
+			}
+		} else {
+			if err := tx.RefreshRunningPluginServicesDigest(nextRow.Name, prevDigest, now); err != nil {
+				return err
+			}
+		}
 		if secretsChanged {
 			if err := tx.SavePluginSecretState(nextRow.Name, nextUserCfg, nextSecretKeys); err != nil {
 				return err
@@ -2113,6 +2170,10 @@ func (s *Service) UndoLocal(ctx context.Context, name string) (model.PluginUndoR
 		restoreDiskErr := restoreBundleOnDisk(targetDir, oldBundle, prevBundle)
 		_, restoreHeadErr := runGit(context.Background(), gitBin, targetDir, "reset", "--soft", origHead)
 		_, restoreIdxErr := runGitLiteral(context.Background(), gitBin, targetDir, resetArgs...)
+		s.evictBundle(origRow.Name)
+		if len(stoppedServices) > 0 {
+			s.restoreManagedServicesAfterRollback(context.WithoutCancel(ctx), origRow.Name, stoppedServices)
+		}
 		return model.PluginUndoResult{}, errors.Join(err, restoreDiskErr, restoreHeadErr, restoreIdxErr)
 	}
 	s.finishBotStopCascade(ctx, botStops)
@@ -2126,7 +2187,13 @@ func (s *Service) UndoLocal(ctx context.Context, name string) (model.PluginUndoR
 	}
 	s.bundles[row.Name] = entry
 	s.cacheGen++
+	if !row.Enabled || !prevBundle.Manifest.HasPermission(model.PluginPermExec) {
+		s.markPackageServicesDesiredStoppedLocked(row.Name)
+	}
 	s.mu.Unlock()
+	if row.Enabled && prevBundle.Manifest.HasPermission(model.PluginPermExec) {
+		s.resumeManagedServicesForPackage(context.WithoutCancel(ctx), row.Name)
+	}
 	if uiSnap.digest != "" {
 		s.recordLastGoodUI(row.Name, prevBundle, uiSnap, builtDocs)
 	}

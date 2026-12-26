@@ -4,6 +4,8 @@ package plugin
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/http/httptest"
@@ -13,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -268,7 +271,7 @@ printf 'eof\n' > "$3"
 
 		server := newServicesHTTPServer(t, f)
 		var httpList api.PluginServicesResp
-		body := httpJSONRequest(t, server, "", "GET", "/api/v1/plugins/services", 200, &httpList)
+		body := httpJSONRequest(t, server, "", "GET", "/api/v1/plugin-services", 200, &httpList)
 		if len(httpList.Items) != 1 || httpList.Items[0].Package != pkg || httpList.Items[0].Name != "worker" || httpList.Items[0].Phase != model.PluginServicePhaseRunning {
 			t.Fatalf("HTTP listServices = %+v", httpList)
 		}
@@ -276,7 +279,7 @@ printf 'eof\n' > "$3"
 			t.Fatalf("HTTP listServices leaked env: %s", body)
 		}
 
-		httpJSONRequest(t, server, "viewer-token", "GET", "/api/v1/plugins/services", 403, nil)
+		httpJSONRequest(t, server, "viewer-token", "GET", "/api/v1/plugin-services", 403, nil)
 		httpJSONRequest(t, server, "viewer-token", "POST", "/api/v1/plugins/"+pkg+"/services/worker/stop", 403, nil)
 		httpJSONRequest(t, server, "viewer-token", "POST", "/api/v1/plugins/"+pkg+"/services/worker/restart", 403, nil)
 
@@ -661,60 +664,37 @@ printf 'eof\n' > "$3"
 			return pid2 > 0 && pid2 != pid1 && execjobtest.Alive(pid2) && lErr == nil && len(list) == 1 && list[0].Phase == model.PluginServicePhaseRunning
 		}, "StartManagedServices did not restore daemon after cold restart")
 
-		orphanDir := t.TempDir()
-		orphanPID := filepath.Join(orphanDir, "orphan.pid")
-		orphanLock := filepath.Join(orphanDir, "orphan.lock")
-		orphanEOF := filepath.Join(orphanDir, "orphan.eof")
-		helperCmd := exec.Command("/bin/sh", "-c", `
-exec 3>&1
-(
-  sleep 60
-) | MORNING_SERVICE_SUPERVISED=1 "$1" "$2" "$3" "$4" &
-wait
-`, "sh", svcScript, orphanPID, orphanLock, orphanEOF)
-		helperCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		if err := helperCmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		var childPID int
-		waitUntil(t, 5*time.Second, func() bool {
-			childPID = readPIDFile(orphanPID)
-			return childPID > 0 && execjobtest.Alive(childPID)
-		}, "orphan simulation child did not start")
-		_ = syscall.Kill(helperCmd.Process.Pid, syscall.SIGKILL)
-		_ = helperCmd.Wait()
-		rPipe, wPipe, err := os.Pipe()
+		crashDir := t.TempDir()
+		crashPID := filepath.Join(crashDir, "crash.pid")
+		crashLock := filepath.Join(crashDir, "crash.lock")
+		crashEOF := filepath.Join(crashDir, "crash.eof")
+		exe, err := os.Executable()
 		if err != nil {
 			t.Fatal(err)
 		}
-		directDir := t.TempDir()
-		directPID := filepath.Join(directDir, "direct.pid")
-		directLock := filepath.Join(directDir, "direct.lock")
-		directEOF := filepath.Join(directDir, "direct.eof")
-		directCmd := exec.Command(svcScript, directPID, directLock, directEOF)
-		directCmd.Env = append(os.Environ(), "MORNING_SERVICE_SUPERVISED=1")
-		directCmd.Stdin = rPipe
-		if err := directCmd.Start(); err != nil {
-			_ = rPipe.Close()
-			_ = wPipe.Close()
+		hostCmd := exec.Command(exe, "-test.run=^TestManagedServiceCrashHostHelper$")
+		hostCmd.Env = append(os.Environ(),
+			"MORNING_TEST_CRASH_HOST=1",
+			"MORNING_TEST_CRASH_SCRIPT="+svcScript,
+			"MORNING_TEST_CRASH_PID="+crashPID,
+			"MORNING_TEST_CRASH_LOCK="+crashLock,
+			"MORNING_TEST_CRASH_EOF="+crashEOF,
+		)
+		if err := hostCmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		_ = rPipe.Close()
-		var dPID int
+		var childPID int
+		waitUntil(t, 10*time.Second, func() bool {
+			childPID = readPIDFile(crashPID)
+			return childPID > 0 && execjobtest.Alive(childPID)
+		}, "real crash host did not start supervised service")
+		_ = syscall.Kill(hostCmd.Process.Pid, syscall.SIGKILL)
+		_ = hostCmd.Wait()
 		waitUntil(t, 5*time.Second, func() bool {
-			dPID = readPIDFile(directPID)
-			return dPID > 0 && execjobtest.Alive(dPID)
-		}, "direct stdin-eof child did not start")
-		_ = wPipe.Close()
-		waitUntil(t, 5*time.Second, func() bool {
-			_, eErr := os.Stat(directEOF)
-			_, lErr := os.Stat(directLock)
-			return eErr == nil && os.IsNotExist(lErr)
-		}, "closing stdin write end did not trigger clean EOF exit and lock release")
-		_ = directCmd.Wait()
-		if execjobtest.Alive(childPID) {
-			_ = syscall.Kill(-helperCmd.Process.Pid, syscall.SIGKILL)
-		}
+			_, eErr := os.Stat(crashEOF)
+			_, lErr := os.Stat(crashLock)
+			return !execjobtest.Alive(childPID) && eErr == nil && os.IsNotExist(lErr)
+		}, "SIGKILL of host did not trigger kernel stdin EOF exit and lock release")
 
 		bundle.Manifest.Version = "2.0.0"
 		bundle.Files["marker"] = []byte("v2")
@@ -900,6 +880,655 @@ wait
 			if item.Package == devPkg {
 				t.Fatalf("in-memory service remained after uninstall: %+v", item)
 			}
+		}
+	})
+}
+
+func TestManagedServiceCrashHostHelper(t *testing.T) {
+	if os.Getenv("MORNING_TEST_CRASH_HOST") != "1" {
+		return
+	}
+	script := os.Getenv("MORNING_TEST_CRASH_SCRIPT")
+	pidPath := os.Getenv("MORNING_TEST_CRASH_PID")
+	lockPath := os.Getenv("MORNING_TEST_CRASH_LOCK")
+	eofPath := os.Getenv("MORNING_TEST_CRASH_EOF")
+	databasetest.RunSQLite(t, func(t *testing.T, h *database.Handle) {
+		f := setup(t, h)
+		f.service.SetAutoApprove(true)
+		const pkg = "crash-host-pkg"
+		install(t, f, serviceBundle(pkg))
+		if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+			"name": "daemon",
+			"argv": []string{script, pidPath, lockPath, eofPath},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		select {}
+	})
+}
+
+func TestManagedServiceRetryRechecksDigestAndApproval(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		f := setup(t, h)
+		f.service.SetAutoApprove(false)
+		f.service.serviceBackoff = 150 * time.Millisecond
+		f.service.serviceMaxBackoff = 300 * time.Millisecond
+
+		const pkg = "svc-retry-drift"
+		devDir := t.TempDir()
+		bundle := serviceBundle(pkg)
+		sourceFixtureDirectory(t, devDir, bundle)
+		digest1 := bundleDigest(bundle)
+		if _, err := f.service.InstallSourceWithOptions(f.ctx, devDir, model.PluginInstallSourceOptions{
+			Mode:           "dev",
+			ApprovedDigest: digest1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		workDir := t.TempDir()
+		logFile := filepath.Join(workDir, "runs.log")
+		script := execjobtest.Script(t, workDir, "retry-marker", `
+cat marker >> "$1"
+printf '\n' >> "$1"
+exit 1
+`)
+
+		if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+			"name": "worker",
+			"argv": []string{script, logFile},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, 5*time.Second, func() bool {
+			raw, err := os.ReadFile(logFile)
+			return err == nil && strings.Contains(string(raw), "package directory\n")
+		}, "first attempt did not run")
+
+		if err := os.WriteFile(filepath.Join(devDir, "marker"), []byte("second-content"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		waitUntil(t, 5*time.Second, func() bool {
+			f.service.mu.Lock()
+			svc := f.service.services[pkg]["worker"]
+			stopped := svc != nil && svc.phase == model.PluginServicePhaseStopped && svc.digestMismatch
+			f.service.mu.Unlock()
+			return stopped
+		}, "retry loop did not halt on unapproved disk drift")
+
+		rawLog, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(rawLog) != "package directory\n" {
+			t.Fatalf("retry executed mutated package before approval: log=%q", string(rawLog))
+		}
+	})
+}
+
+func TestManagedServiceConcurrentRestartAndDisableSerialization(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		f := setup(t, h)
+		f.service.SetAutoApprove(true)
+		const pkg = "svc-race-disable"
+		install(t, f, serviceBundle(pkg))
+
+		workDir := t.TempDir()
+		pidFile := filepath.Join(workDir, "cat.pid")
+		script := execjobtest.Script(t, workDir, "cat-svc", `
+printf '%d\n' "$$" > "$1"
+exec /bin/cat
+`)
+		if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+			"name": "daemon",
+			"argv": []string{script, pidFile},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var pid1 int
+		waitUntil(t, 5*time.Second, func() bool {
+			pid1 = readPIDFile(pidFile)
+			return pid1 > 0 && execjobtest.Alive(pid1)
+		}, "initial daemon did not start")
+
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		var pauseOnce sync.Once
+		cbName := "test:pause_restart_service_query"
+		if err := h.Read().Callback().Query().After("gorm:query").Register(cbName, func(tx *gorm.DB) {
+			if tx.Statement != nil && tx.Statement.Table == (model.PluginService{}).TableName() {
+				pauseOnce.Do(func() {
+					close(paused)
+					<-release
+				})
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = h.Read().Callback().Query().Remove(cbName)
+		})
+
+		restartErrCh := make(chan error, 1)
+		go func() {
+			_, err := f.service.RestartService(f.ctx, pkg, "daemon")
+			restartErrCh <- err
+		}()
+		<-paused
+
+		if err := f.service.SetEnabled(f.ctx, pkg, false); err != nil {
+			close(release)
+			t.Fatalf("SetEnabled(false) failed: %v", err)
+		}
+		close(release)
+		restartErr := <-restartErrCh
+		if !errors.Is(restartErr, errors.ErrUnavailable) {
+			t.Fatalf("concurrent RestartService after disable err = %v, want ErrUnavailable", restartErr)
+		}
+
+		pkgRow, err := f.service.packageRow(f.ctx, pkg)
+		if err != nil || pkgRow.Enabled {
+			t.Fatalf("package row enabled = %v err=%v, want false", pkgRow.Enabled, err)
+		}
+		svcRow, err := f.store.PluginService(f.ctx, pkg, "daemon")
+		if err != nil || svcRow.DesiredState != model.PluginServiceDesiredStopped {
+			t.Fatalf("service desired_state = %q err=%v, want stopped", svcRow.DesiredState, err)
+		}
+		list, err := f.service.ListServices(f.ctx)
+		if err != nil || len(list) != 1 || list[0].Phase != model.PluginServicePhaseStopped || list[0].DesiredState != model.PluginServiceDesiredStopped {
+			t.Fatalf("ListServices after disable = %+v err=%v", list, err)
+		}
+		waitUntil(t, 5*time.Second, func() bool {
+			return !execjobtest.Alive(pid1) && !execjobtest.Alive(readPIDFile(pidFile))
+		}, "disabled plugin still has a running service process")
+	})
+}
+
+func TestManagedServiceUndoLocalAndApproveRemoveExec(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		f := setup(t, h)
+		workDir := t.TempDir()
+		script := execjobtest.Script(t, workDir, "svc", `
+printf '%d\n' "$$" > "$1"
+while IFS= read -r _; do :; done
+`)
+
+		t.Run("undo_removes_exec", func(t *testing.T) {
+			f.service.SetAutoApprove(true)
+			const pkg = "local-undo-drop-exec"
+			created, err := f.service.CreateLocal(f.ctx, PluginCreateInput{
+				Name:        pkg,
+				Title:       "Undo Drop Exec",
+				Description: "Starts without exec",
+				Tools: map[string]model.PluginTool{
+					"ping": {
+						Description:  "ping",
+						Script:       "ping.js",
+						ReadOnly:     true,
+						InputSchema:  jsontext.Value(`{"type":"object"}`),
+						OutputSchema: jsontext.Value(`{"type":"object"}`),
+					},
+				},
+				Files: map[string]string{
+					"ping.js": "export default () => ({ ok: true })",
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.service.EditLocal(f.ctx, PluginEditInput{
+				Name:          pkg,
+				IfMatchDigest: created.Digest,
+				Summary:       "add exec and start_service",
+				Ops: []PluginEditOp{
+					{Op: "putFile", Path: "start_service.js", Content: "export default input => morning.exec.startService(input)"},
+					{
+						Op: "patchManifest",
+						Patch: jsontext.Value(`{
+							"permissions": ["exec"],
+							"tools": {
+								"ping": {"description": "ping", "script": "ping.js", "readOnly": true, "inputSchema": {"type": "object"}, "outputSchema": {"type": "object"}},
+								"start_service": {"description": "start", "script": "start_service.js", "inputSchema": {"type": "object"}, "outputSchema": {"type": "object"}}
+							}
+						}`),
+					},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pidFile := filepath.Join(workDir, "undo-drop.pid")
+			if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+				"name": "worker",
+				"argv": []string{script, pidFile},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var pid1 int
+			waitUntil(t, 5*time.Second, func() bool {
+				pid1 = readPIDFile(pidFile)
+				return pid1 > 0 && execjobtest.Alive(pid1)
+			}, "worker did not start before UndoLocal")
+
+			if _, err := f.service.UndoLocal(f.ctx, pkg); err != nil {
+				t.Fatalf("UndoLocal failed: %v", err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return !execjobtest.Alive(pid1)
+			}, "UndoLocal removing exec did not stop running worker")
+
+			row, err := f.store.PluginService(f.ctx, pkg, "worker")
+			if err != nil || row.DesiredState != model.PluginServiceDesiredStopped {
+				t.Fatalf("service row after UndoLocal drop exec = %+v err=%v", row, err)
+			}
+			list, err := f.service.ListServices(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range list {
+				if item.Package == pkg && item.Name == "worker" && (item.Phase != model.PluginServicePhaseStopped || item.DesiredState != model.PluginServiceDesiredStopped) {
+					t.Fatalf("service status after UndoLocal drop exec = %+v, want stopped", item)
+				}
+			}
+		})
+
+		t.Run("undo_keeps_exec_resumes_with_restored_digest", func(t *testing.T) {
+			f.service.SetAutoApprove(true)
+			const pkg = "local-undo-keep-exec"
+			created, err := f.service.CreateLocal(f.ctx, PluginCreateInput{
+				Name:        pkg,
+				Title:       "Undo Keep Exec",
+				Description: "Keeps exec across undo",
+				Permissions: []string{model.PluginPermExec},
+				Tools: map[string]model.PluginTool{
+					"start_service": {
+						Description:  "start",
+						Script:       "start_service.js",
+						InputSchema:  jsontext.Value(`{"type":"object"}`),
+						OutputSchema: jsontext.Value(`{"type":"object"}`),
+					},
+				},
+				Files: map[string]string{
+					"start_service.js": "export default input => morning.exec.startService(input)",
+					"marker":           "v1",
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			edited, err := f.service.EditLocal(f.ctx, PluginEditInput{
+				Name:          pkg,
+				IfMatchDigest: created.Digest,
+				Summary:       "bump marker to v2",
+				Ops:           []PluginEditOp{{Op: "putFile", Path: "marker", Content: "v2"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if edited.Digest == created.Digest {
+				t.Fatal("expected distinct digest after edit")
+			}
+			pidFile := filepath.Join(workDir, "undo-keep.pid")
+			if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+				"name": "worker",
+				"argv": []string{script, pidFile},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var pid1 int
+			waitUntil(t, 5*time.Second, func() bool {
+				pid1 = readPIDFile(pidFile)
+				return pid1 > 0 && execjobtest.Alive(pid1)
+			}, "worker did not start on v2")
+
+			undone, err := f.service.UndoLocal(f.ctx, pkg)
+			if err != nil {
+				t.Fatalf("UndoLocal failed: %v", err)
+			}
+			if undone.Digest != created.Digest {
+				t.Fatalf("undone digest = %q, want %q", undone.Digest, created.Digest)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				pid2 := readPIDFile(pidFile)
+				list, lErr := f.service.ListServices(f.ctx)
+				if pid2 <= 0 || pid2 == pid1 || !execjobtest.Alive(pid2) || execjobtest.Alive(pid1) || lErr != nil {
+					return false
+				}
+				for _, item := range list {
+					if item.Package == pkg && item.Name == "worker" {
+						return item.Phase == model.PluginServicePhaseRunning && !item.DigestMismatch
+					}
+				}
+				return false
+			}, "UndoLocal keeping exec did not resume worker with restored digest")
+
+			row, err := f.store.PluginService(f.ctx, pkg, "worker")
+			if err != nil || row.ApprovedDigest != created.Digest || row.DesiredState != model.PluginServiceDesiredRunning {
+				t.Fatalf("service row after UndoLocal keep exec = %+v err=%v, want digest %q", row, err, created.Digest)
+			}
+		})
+
+		t.Run("approve_removes_exec_stops_service", func(t *testing.T) {
+			f.service.SetAutoApprove(false)
+			const devPkg = "dev-approve-drop-exec"
+			devDir := t.TempDir()
+			bundle := serviceBundle(devPkg)
+			sourceFixtureDirectory(t, devDir, bundle)
+			digest1 := bundleDigest(bundle)
+			if _, err := f.service.InstallSourceWithOptions(f.ctx, devDir, model.PluginInstallSourceOptions{
+				Mode:           "dev",
+				ApprovedDigest: digest1,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			pidFile := filepath.Join(workDir, "approve-drop.pid")
+			if _, err := execFunction(t, f, devPkg, "start_service", map[string]any{
+				"name": "worker",
+				"argv": []string{script, pidFile},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var pid1 int
+			waitUntil(t, 5*time.Second, func() bool {
+				pid1 = readPIDFile(pidFile)
+				return pid1 > 0 && execjobtest.Alive(pid1)
+			}, "dev worker did not start")
+
+			bundle.Manifest.Permissions = nil
+			sourceFixtureDirectory(t, devDir, bundle)
+			digest2 := bundleDigest(bundle)
+			if _, err := f.service.Approve(f.ctx, devPkg, digest2, true); err != nil {
+				t.Fatalf("Approve removing exec failed: %v", err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return !execjobtest.Alive(pid1)
+			}, "Approve removing exec did not stop running worker")
+
+			row, err := f.store.PluginService(f.ctx, devPkg, "worker")
+			if err != nil || row.DesiredState != model.PluginServiceDesiredStopped {
+				t.Fatalf("service row after Approve drop exec = %+v err=%v", row, err)
+			}
+			list, err := f.service.ListServices(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range list {
+				if item.Package == devPkg && item.Name == "worker" && (item.Phase != model.PluginServicePhaseStopped || item.DesiredState != model.PluginServiceDesiredStopped) {
+					t.Fatalf("service status after Approve drop exec = %+v, want stopped", item)
+				}
+			}
+		})
+	})
+}
+
+func TestManagedServiceListServicesMixedStoppedAndRunningAfterUpgrade(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		f := setup(t, h)
+		f.service.SetAutoApprove(true)
+		const pkg = "svc-mixed-upgrade"
+		srcDir := t.TempDir()
+		bundle := serviceBundle(pkg)
+		sourceFixtureDirectory(t, srcDir, bundle)
+		if _, err := f.service.InstallSource(f.ctx, srcDir); err != nil {
+			t.Fatal(err)
+		}
+
+		workDir := t.TempDir()
+		pidA := filepath.Join(workDir, "a.pid")
+		pidB := filepath.Join(workDir, "b.pid")
+		script := execjobtest.Script(t, workDir, "svc", `
+printf '%d\n' "$$" > "$1"
+while IFS= read -r _; do :; done
+`)
+		if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+			"name": "a",
+			"argv": []string{script, pidA},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+			"name": "b",
+			"argv": []string{script, pidB},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, 5*time.Second, func() bool {
+			return readPIDFile(pidA) > 0 && execjobtest.Alive(readPIDFile(pidA)) && readPIDFile(pidB) > 0 && execjobtest.Alive(readPIDFile(pidB))
+		}, "services a and b did not start")
+
+		if _, err := execFunction(t, f, pkg, "stop_service", map[string]any{"name": "b"}); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, 5*time.Second, func() bool {
+			return !execjobtest.Alive(readPIDFile(pidB))
+		}, "service b did not stop")
+
+		f.service.SetAutoApprove(false)
+		bundle.Manifest.Version = "2.0.0"
+		bundle.Files["marker"] = []byte("v2")
+		sourceFixtureDirectory(t, srcDir, bundle)
+		v2Digest := bundleDigest(bundle)
+		if err := f.service.ApplyUpdatesWithApprovals(f.ctx, []string{pkg}, map[string]string{pkg: v2Digest}); err != nil {
+			t.Fatalf("approved upgrade to v2 failed: %v", err)
+		}
+
+		var pidA2 int
+		waitUntil(t, 5*time.Second, func() bool {
+			pidA2 = readPIDFile(pidA)
+			return pidA2 > 0 && execjobtest.Alive(pidA2)
+		}, "service a did not resume on v2")
+
+		rowA, err := f.store.PluginService(f.ctx, pkg, "a")
+		if err != nil || rowA.ApprovedDigest != v2Digest {
+			t.Fatalf("service a approved_digest = %q, want %q", rowA.ApprovedDigest, v2Digest)
+		}
+
+		type svcList struct {
+			Services []model.PluginServiceStatus `json:"services"`
+		}
+		listed, listRes := execResult[svcList](t, f, pkg, "list_services", map[string]any{})
+		if listRes.WriteAttempted {
+			t.Fatal("read-only list_services marked WriteAttempted")
+		}
+		var seenA, seenB bool
+		for _, item := range listed.Services {
+			switch item.Name {
+			case "a":
+				seenA = true
+				if item.Phase != model.PluginServicePhaseRunning || item.DesiredState != model.PluginServiceDesiredRunning || item.DigestMismatch {
+					t.Fatalf("JS listServices stopped or flagged running service a: %+v", item)
+				}
+			case "b":
+				seenB = true
+				if item.Phase != model.PluginServicePhaseStopped || item.DesiredState != model.PluginServiceDesiredStopped || item.DigestMismatch {
+					t.Fatalf("JS listServices unexpected stopped service b: %+v", item)
+				}
+			}
+		}
+		if !seenA || !seenB {
+			t.Fatalf("JS listServices missing a/b: %+v", listed.Services)
+		}
+
+		server := newServicesHTTPServer(t, f)
+		var httpList api.PluginServicesResp
+		httpJSONRequest(t, server, "", "GET", "/api/v1/plugin-services", 200, &httpList)
+		for _, item := range httpList.Items {
+			if item.Package == pkg && item.Name == "a" {
+				if item.Phase != model.PluginServicePhaseRunning || item.DigestMismatch {
+					t.Fatalf("HTTP listServices stopped or flagged running service a: %+v", item)
+				}
+			}
+		}
+		if !execjobtest.Alive(pidA2) {
+			t.Fatalf("service a process %d died after read-only listServices", pidA2)
+		}
+	})
+}
+
+func TestManagedServiceEditLocalGitFailureRollbackRestoresService(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		f := setup(t, h)
+		f.service.SetAutoApprove(true)
+		const pkg = "local-edit-git-fail"
+		created, err := f.service.CreateLocal(f.ctx, PluginCreateInput{
+			Name:        pkg,
+			Title:       "Edit Rollback",
+			Description: "Tests EditLocal git failure rollback",
+			Permissions: []string{model.PluginPermExec},
+			Tools: map[string]model.PluginTool{
+				"start_service": {
+					Description:  "start",
+					Script:       "start_service.js",
+					InputSchema:  jsontext.Value(`{"type":"object"}`),
+					OutputSchema: jsontext.Value(`{"type":"object"}`),
+				},
+			},
+			Files: map[string]string{
+				"start_service.js": "export default input => morning.exec.startService(input)",
+				"marker":           "v1",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		workDir := t.TempDir()
+		pidFile := filepath.Join(workDir, "worker.pid")
+		script := execjobtest.Script(t, workDir, "svc", `
+printf '%d\n' "$$" > "$1"
+while IFS= read -r _; do :; done
+`)
+		if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+			"name": "worker",
+			"argv": []string{script, pidFile},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var pid1 int
+		waitUntil(t, 5*time.Second, func() bool {
+			pid1 = readPIDFile(pidFile)
+			return pid1 > 0 && execjobtest.Alive(pid1)
+		}, "worker did not start before EditLocal")
+
+		f.service.SetAutoApprove(false)
+		lockPath := filepath.Join(created.DirPath, ".git", "index.lock")
+		if err := os.WriteFile(lockPath, []byte("locked"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Remove(lockPath) })
+
+		oldRow, err := f.service.packageRow(f.ctx, pkg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldBundle, err := f.service.readBundleRaw(oldRow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidate, _, err := applyEditOpsInMemory(oldBundle, []PluginEditOp{
+			{Op: "putFile", Path: "marker", Content: "v2"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		candDigest := bundleDigest(candidate)
+		approvedCtx, err := attachApprovedDigest(f.ctx, candidate, candDigest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.service.EditLocal(approvedCtx, PluginEditInput{
+			Name:          pkg,
+			IfMatchDigest: created.Digest,
+			Summary:       "should fail git commit",
+			Ops:           []PluginEditOp{{Op: "putFile", Path: "marker", Content: "v2"}},
+		}); err == nil {
+			t.Fatal("expected EditLocal to fail when .git/index.lock is held")
+		}
+
+		pkgAfter, err := f.service.packageRow(f.ctx, pkg)
+		if err != nil || pkgAfter.Digest != created.Digest {
+			t.Fatalf("package digest after rollback = %q err=%v, want %q", pkgAfter.Digest, err, created.Digest)
+		}
+		svcRow, err := f.store.PluginService(f.ctx, pkg, "worker")
+		if err != nil || svcRow.ApprovedDigest != created.Digest || svcRow.DesiredState != model.PluginServiceDesiredRunning {
+			t.Fatalf("service row after rollback = %+v err=%v, want approved_digest %q", svcRow, err, created.Digest)
+		}
+		waitUntil(t, 5*time.Second, func() bool {
+			pid2 := readPIDFile(pidFile)
+			list, lErr := f.service.ListServices(f.ctx)
+			return pid2 > 0 && pid2 != pid1 && execjobtest.Alive(pid2) &&
+				lErr == nil && len(list) == 1 && list[0].Phase == model.PluginServicePhaseRunning && !list[0].DigestMismatch
+		}, "EditLocal git rollback did not restore running worker")
+	})
+}
+
+func TestManagedServicePackageNamedServicesAndHTTPRoute(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		bundle := serviceBundle("services")
+		if err := Validate(bundle); err != nil {
+			t.Fatalf("Validate(services) failed: %v", err)
+		}
+		sum := sha256.Sum256([]byte("archive-bytes"))
+		sri := "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
+		manifestJSON := `{
+			"schemaVersion": 1,
+			"name": "services",
+			"channels": {"stable": "1.0.0"},
+			"versions": [
+				{
+					"version": "1.0.0",
+					"archive": {
+						"url": "https://cdn.example.com/plugins/services-1.0.0.tar.gz",
+						"integrity": "` + sri + `"
+					},
+					"publishedAt": "2026-12-27T00:00:00Z"
+				}
+			]
+		}`
+		parsed, err := ParseReleaseManifestV1([]byte(manifestJSON), "https://cdn.example.com/plugins/manifest.json")
+		if err != nil || parsed.Name != "services" {
+			t.Fatalf("ParseReleaseManifestV1(services) = %+v err=%v", parsed, err)
+		}
+
+		f := setup(t, h)
+		f.service.SetAutoApprove(true)
+		install(t, f, bundle)
+
+		workDir := t.TempDir()
+		pidFile := filepath.Join(workDir, "services.pid")
+		script := execjobtest.Script(t, workDir, "svc", `
+printf '%d\n' "$$" > "$1"
+while IFS= read -r _; do :; done
+`)
+		if _, err := execFunction(t, f, "services", "start_service", map[string]any{
+			"name": "worker",
+			"argv": []string{script, pidFile},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, 5*time.Second, func() bool {
+			p := readPIDFile(pidFile)
+			return p > 0 && execjobtest.Alive(p)
+		}, "services package worker did not start")
+
+		server := newServicesHTTPServer(t, f)
+		var detail api.PluginDetailResp
+		httpJSONRequest(t, server, "", "GET", "/api/v1/plugins/services", 200, &detail)
+		if detail.Name != "services" {
+			t.Fatalf("GET /api/v1/plugins/services returned detail.Name = %q, want services", detail.Name)
+		}
+
+		var httpList api.PluginServicesResp
+		httpJSONRequest(t, server, "", "GET", "/api/v1/plugin-services", 200, &httpList)
+		if len(httpList.Items) != 1 || httpList.Items[0].Package != "services" || httpList.Items[0].Name != "worker" || httpList.Items[0].Phase != model.PluginServicePhaseRunning {
+			t.Fatalf("GET /api/v1/plugin-services = %+v", httpList)
 		}
 	})
 }

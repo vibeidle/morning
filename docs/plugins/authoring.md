@@ -12,7 +12,7 @@ morning decodes `plugin.json` strictly (`RejectUnknownMembers` / `additionalProp
 
 | Field | Required | Type / Format | Notes |
 | --- | --- | --- | --- |
-| `name` | Yes | Lowercase package name (`1..64` chars) | Cannot use reserved namespaces (`channel`, `catalog`, `jobs`, `services`, `settings`, `plugin-settings`, host tool namespaces, or built-in domains). |
+| `name` | Yes | Lowercase package name (`1..64` chars) | Cannot use reserved namespaces (`channel`, `catalog`, `jobs`, `settings`, `plugin-settings`, host tool namespaces, or built-in domains). |
 | `description` | Yes | Non-empty UTF-8 string | Shown in management lists, previews, and search documents. |
 | `version` | Local: No<br>Remote / `pack`: Yes | SemVer (`MAJOR.MINOR.PATCH[-pre][+build]`) | Optional for local directories under `$MORNING_HOME/plugins/` and `dev` mounts; non-empty values must be valid SemVer. Required when resolving remote sources or running `morning plugin pack`. |
 | `title` | No | String | Display label; falls back to `name`. |
@@ -457,7 +457,7 @@ These three host primitives are exposed on global `morning.*` **only inside inst
     1. `MORNING_PLUGIN_DATA_DIR`: stable per-package data directory (`<MORNING_HOME>/data/plugins/<package>`).
     2. `MORNING_SERVICE_SUPERVISED=1`: signals that the process is supervised by morning.
     3. `MORNING_CHANNEL_ADDRESS`: active local Channel socket address when available (omitted when the socket is unavailable without blocking startup).
-  - For every managed service attempt, the host attaches the read end of a dedicated `os.Pipe()` to `stdin` and holds the write end open without writing to it. On normal shutdown or stop, the host closes the write end first and then waits through the graceful shutdown period (`5s`) after `SIGTERM`. If morning crashes or is terminated with `SIGKILL`, the OS kernel immediately closes the write end. **Managed service executables should watch `stdin` for EOF when `MORNING_SERVICE_SUPERVISED=1` and exit cleanly**, releasing file locks and sockets so a restarted morning instance can bring up a fresh process immediately.
+  - For every managed service attempt, the host attaches the read end of a dedicated `os.Pipe()` to `stdin` and holds the write end open without writing to it. On normal shutdown or stop, the default total stop budget on Unix is `5s`: the host closes the write end first and waits up to half the budget (`2.5s`) for a clean EOF exit, then sends `SIGTERM` and waits the remaining half (`2.5s`) before escalating to `SIGKILL` (on Windows, the host closes the write end and terminates the process tree via its Job Object). If morning crashes or is terminated with `SIGKILL`, the OS kernel immediately closes the write end. **Managed service executables should watch `stdin` for EOF when `MORNING_SERVICE_SUPERVISED=1` and exit cleanly**, releasing file locks and sockets so a restarted morning instance can bring up a fresh process immediately.
 - **Supervision, backoff, and diagnostics**:
   - `phase` transitions to `"running"` as soon as the process spawns successfully.
   - On unexpected exit, if the process stayed up for `>= 1m`, the consecutive crash counter resets and backoff returns to `1s`; otherwise backoff doubles (`1s → 2s → 4s → 8s → 16s → 30s`) and trips to `"failed"` after `5` consecutive failures.

@@ -115,7 +115,7 @@ func (s *Service) initAPIRouter() {
 	api.POST("/plugins/update", s.handleApplyPluginUpdates)
 	api.GET("/plugins/jobs", s.requestTimeout, s.handleListPluginJobs)
 	api.POST("/plugins/:name/jobs/:jobID/kill", s.handleKillPluginJob)
-	api.GET("/plugins/services", s.requestTimeout, s.handleListPluginServices)
+	api.GET("/plugin-services", s.requestTimeout, s.handleListPluginServices)
 	api.POST("/plugins/:name/services/:service/stop", s.handleStopPluginService)
 	api.POST("/plugins/:name/services/:service/restart", s.handleRestartPluginService)
 	api.GET("/toolcatalog", s.handleSearchTools)

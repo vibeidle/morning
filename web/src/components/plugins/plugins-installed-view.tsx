@@ -64,6 +64,7 @@ import {
   pluginJobsQuery,
   pluginKeys,
   pluginListQuery,
+  pluginServicesQuery,
 } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
@@ -109,9 +110,11 @@ export default function PluginsInstalledPage() {
 
   const listQuery = useQuery(pluginListQuery(true));
   const jobsQuery = useQuery(pluginJobsQuery());
+  const servicesQuery = useQuery(pluginServicesQuery());
 
   const allPackages = listQuery.data ?? [];
   const allJobs = jobsQuery.data ?? [];
+  const allServices = servicesQuery.data ?? [];
 
   const runningJobsByPlugin = useMemo(() => {
     const map = new Map<string, number>();
@@ -123,10 +126,26 @@ export default function PluginsInstalledPage() {
     return map;
   }, [allJobs]);
 
+  const serviceCountsByPlugin = useMemo(() => {
+    const active = new Map<string, number>();
+    const failedDesiredRunning = new Map<string, number>();
+    const total = new Map<string, number>();
+    for (const svc of allServices) {
+      total.set(svc.package, (total.get(svc.package) ?? 0) + 1);
+      if (svc.phase === "running" || svc.phase === "starting" || svc.phase === "restarting") {
+        active.set(svc.package, (active.get(svc.package) ?? 0) + 1);
+      } else if (svc.phase === "failed" && svc.desiredState === "running") {
+        failedDesiredRunning.set(svc.package, (failedDesiredRunning.get(svc.package) ?? 0) + 1);
+      }
+    }
+    return { active, failedDesiredRunning, total };
+  }, [allServices]);
+
   const invalidateAll = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: pluginKeys.all() }),
       queryClient.invalidateQueries({ queryKey: pluginKeys.jobs() }),
+      queryClient.invalidateQueries({ queryKey: pluginKeys.services() }),
       queryClient.invalidateQueries({ queryKey: pluginKeys.settings() }),
       queryClient.invalidateQueries({ queryKey: pluginKeys.filesAll() }),
     ]);
@@ -231,9 +250,13 @@ export default function PluginsInstalledPage() {
     }
     if (pkg.enabled) {
       const running = runningJobsByPlugin.get(pkg.name) ?? 0;
+      const activeServices = serviceCountsByPlugin.active.get(pkg.name) ?? 0;
+      const failedServices = serviceCountsByPlugin.failedDesiredRunning.get(pkg.name) ?? 0;
       const inUse = pkg.inUse;
       const hasImpact =
         running > 0 ||
+        activeServices > 0 ||
+        failedServices > 0 ||
         (inUse?.activeBots ?? 0) > 0 ||
         (inUse?.activeAutomations ?? 0) > 0 ||
         (inUse?.referencingRules ?? 0) > 0 ||
@@ -802,6 +825,8 @@ export default function PluginsInstalledPage() {
       <PluginDisableDialog
         pkg={disableTarget}
         runningJobsCount={disableTarget ? runningJobsByPlugin.get(disableTarget.name) ?? 0 : 0}
+        activeServicesCount={disableTarget ? serviceCountsByPlugin.active.get(disableTarget.name) ?? 0 : 0}
+        failedServicesCount={disableTarget ? serviceCountsByPlugin.failedDesiredRunning.get(disableTarget.name) ?? 0 : 0}
         onClose={() => setDisableTarget(null)}
         onConfirm={async () => {
           if (!disableTarget) return;
@@ -818,6 +843,7 @@ export default function PluginsInstalledPage() {
       <PluginUninstallDialog
         pkg={uninstallTarget}
         runningJobsCount={uninstallTarget ? runningJobsByPlugin.get(uninstallTarget.name) ?? 0 : 0}
+        managedServicesCount={uninstallTarget ? serviceCountsByPlugin.total.get(uninstallTarget.name) ?? 0 : 0}
         onClose={() => setUninstallTarget(null)}
         onSwitchToDisable={
           uninstallTarget

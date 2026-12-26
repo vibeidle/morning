@@ -607,7 +607,7 @@ func pluginServiceResp(svc model.PluginServiceStatus) PluginServiceResp {
 //	@Failure		503	{object}	basehttp.Response	"Plugin service unavailable"
 //	@Security		BearerAuth
 //	@Security		CookieAuth
-//	@Router			/api/v1/plugins/services [get]
+//	@Router			/api/v1/plugin-services [get]
 func (s *Service) handleListPluginServices(c *gin.Context) {
 	if s.plugins == nil {
 		basehttp.Fail(c, errors.ErrUnavailable)

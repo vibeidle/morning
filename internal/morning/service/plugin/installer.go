@@ -286,7 +286,13 @@ func (s *Service) installWithOptions(ctx context.Context, b model.PluginBundle, 
 		installSucceeded := false
 		defer func() {
 			if installSucceeded {
-				if row.Enabled && b.Manifest.HasPermission(model.PluginPermExec) && (updateApproval || len(stoppedServices) > 0) {
+				if !b.Manifest.HasPermission(model.PluginPermExec) {
+					s.mu.Lock()
+					s.markPackageServicesDesiredStoppedLocked(row.Name)
+					s.mu.Unlock()
+					return
+				}
+				if row.Enabled && (updateApproval || len(stoppedServices) > 0) {
 					s.resumeManagedServicesForPackage(context.WithoutCancel(ctx), row.Name)
 				}
 				return
@@ -828,6 +834,15 @@ func (s *Service) savePackageWithSideEffects(ctx context.Context, row model.Plug
 				if err := tx.RefreshRunningPluginServicesDigest(row.Name, row.Digest, syncAt); err != nil {
 					return err
 				}
+			}
+		}
+		if !b.Manifest.HasPermission(model.PluginPermExec) {
+			syncAt := row.UpdatedAt
+			if syncAt.IsZero() {
+				syncAt = time.Now()
+			}
+			if err := tx.StopAllPluginServices(row.Name, syncAt); err != nil {
+				return err
 			}
 		}
 		if lookupErr == nil && (secretsChanged || updateSecrets) {
