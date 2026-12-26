@@ -697,6 +697,270 @@ esac
 	}
 }
 
+func TestPrInterruptDuringLaneRegistrationKillsTrappingChildBeforeLockRelease(t *testing.T) {
+	t.Parallel()
+
+	repoRoot, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	testShData, err := os.ReadFile(filepath.Join(repoRoot, "scripts", "test.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockShData, err := os.ReadFile(filepath.Join(repoRoot, "scripts", "candidate-lock.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pauseLine := 0
+	testShLines := strings.Split(string(testShData), "\n")
+	for i, line := range testShLines {
+		if strings.TrimSpace(line) == "static_pid=$!" && i+1 < len(testShLines) && strings.TrimSpace(testShLines[i+1]) == "set +m" {
+			pauseLine = i + 2
+			break
+		}
+	}
+	if pauseLine == 0 {
+		t.Fatalf("failed to locate static_pid=$! followed by set +m in scripts/test.sh")
+	}
+
+	cases := []struct {
+		name   string
+		killPG bool
+	}{
+		{name: "parent_sigterm", killPG: false},
+		{name: "process_group_sigterm", killPG: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			work := t.TempDir()
+			repo := filepath.Join(work, "repo")
+			scriptsDir := filepath.Join(repo, "scripts")
+			fakeBin := filepath.Join(work, "bin")
+			stateDir := filepath.Join(work, "state")
+			tmpDir := filepath.Join(work, "tmp")
+			for _, dir := range []string{scriptsDir, fakeBin, stateDir, tmpDir} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := os.WriteFile(filepath.Join(scriptsDir, "test.sh"), testShData, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(scriptsDir, "candidate-lock.sh"), lockShData, 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			blockFirstRoundFile := filepath.Join(stateDir, "block-round-1")
+			childPidFile := filepath.Join(stateDir, "static.pid")
+			enteredFile := filepath.Join(stateDir, "static.entered")
+			termFile := filepath.Join(stateDir, "term")
+			releaseFile := filepath.Join(stateDir, "static.release")
+			doneFile := filepath.Join(stateDir, "done")
+			pausedFile := filepath.Join(stateDir, "paused")
+			goFile := filepath.Join(stateDir, "go")
+			bashEnvFile := filepath.Join(stateDir, "bash-env.sh")
+
+			if err := os.WriteFile(blockFirstRoundFile, []byte("1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			bashEnv := "unset BASH_ENV\n" +
+				"PS4='+$LINENO ${static_pid:+$(if [ \"$LINENO\" = " + strconv.Itoa(pauseLine) + " ]; then touch \"$STATE/paused\"; while [ ! -e \"$STATE/go\" ]; do sleep .05; done; fi)} '\n" +
+				"set -x\n"
+			if err := os.WriteFile(bashEnvFile, []byte(bashEnv), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			checkStub := `#!/usr/bin/env bash
+set -u
+if [ -e "` + blockFirstRoundFile + `" ]; then
+  rm -f "` + blockFirstRoundFile + `"
+  trap 'touch "` + termFile + `"' TERM
+  printf '%s\n' "$$" > "` + childPidFile + `"
+  : > "` + enteredFile + `"
+  while [ ! -e "` + releaseFile + `" ]; do
+    sleep 0.05 || true
+  done
+  printf 'done\n' > "` + doneFile + `"
+fi
+`
+			if err := os.WriteFile(filepath.Join(scriptsDir, "check.sh"), []byte(checkStub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			fakeGo := `#!/usr/bin/env bash
+set -eu
+case "${1:-}" in
+  build) cp "$0" "$3" ;;
+  plan|integration|test) exit 0 ;;
+  skips) printf 'fail: 0\nover-budget total: 0\nhard-over-budget total: 0\n' ;;
+  *) exit 2 ;;
+esac
+`
+			if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(fakeGo), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			runGit(t, repo, "init", "-q")
+			runGit(t, repo, "add", "scripts")
+			runGit(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "fixture")
+
+			baseEnv := append(os.Environ(),
+				"PATH="+fakeBin+":"+os.Getenv("PATH"),
+				"TMPDIR="+tmpDir,
+				"CI=",
+			)
+			round1Env := append(append([]string{}, baseEnv...),
+				"BASH_ENV="+bashEnvFile,
+				"STATE="+stateDir,
+			)
+
+			cmd := exec.CommandContext(t.Context(), "/bin/bash", "scripts/test.sh", "pr", "HEAD")
+			cmd.Dir = repo
+			cmd.Env = round1Env
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			out := &lockedBuffer{}
+			cmd.Stdout = out
+			cmd.Stderr = out
+			if err := cmd.Start(); err != nil {
+				t.Fatalf("start round 1 test.sh pr: %v", err)
+			}
+			parentPID := cmd.Process.Pid
+
+			var childPID int
+			t.Cleanup(func() {
+				_ = os.WriteFile(goFile, []byte("cleanup\n"), 0o644)
+				_ = os.WriteFile(releaseFile, []byte("cleanup\n"), 0o644)
+				_ = syscall.Kill(-parentPID, syscall.SIGKILL)
+				if childPID > 0 {
+					_ = syscall.Kill(-childPID, syscall.SIGKILL)
+					_ = syscall.Kill(childPID, syscall.SIGKILL)
+				}
+			})
+
+			waitForFile(t, pausedFile, 5*time.Second)
+			waitForFile(t, enteredFile, 5*time.Second)
+			lockDir := filepath.Join(repo, ".git", "morning-candidate.lock")
+			waitForFile(t, lockDir, 5*time.Second)
+
+			pidRaw, err := os.ReadFile(childPidFile)
+			if err != nil {
+				t.Fatalf("read child pid: %v", err)
+			}
+			childPID, err = strconv.Atoi(strings.TrimSpace(string(pidRaw)))
+			if err != nil {
+				t.Fatalf("parse child pid %q: %v", string(pidRaw), err)
+			}
+
+			pidAlive := func(pid int) bool {
+				if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+					return false
+				}
+				statOut, err := exec.CommandContext(t.Context(), "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+				if err != nil {
+					return false
+				}
+				stat := strings.TrimSpace(string(statOut))
+				return stat != "" && !strings.ContainsAny(stat, "Zz")
+			}
+
+			if !pidAlive(childPID) {
+				t.Fatalf("expected child PID %d to be alive while parent paused before ACTIVE_PIDS registration", childPID)
+			}
+
+			round2 := exec.CommandContext(t.Context(), "/bin/bash", "scripts/test.sh", "pr", "HEAD")
+			round2.Dir = repo
+			round2.Env = baseEnv
+			round2Out := &lockedBuffer{}
+			round2.Stdout = round2Out
+			round2.Stderr = round2Out
+			if err := round2.Start(); err != nil {
+				t.Fatalf("start round 2 test.sh pr: %v", err)
+			}
+			round2Done := make(chan error, 1)
+			go func() { round2Done <- round2.Wait() }()
+			t.Cleanup(func() {
+				if round2.Process != nil {
+					_ = round2.Process.Kill()
+				}
+			})
+
+			lockWaitDeadline := time.Now().Add(5 * time.Second)
+			for !strings.Contains(round2Out.String(), "candidate lock: waiting for") {
+				if time.Now().After(lockWaitDeadline) {
+					t.Fatalf("timed out waiting for round 2 lock wait message:\nround2:\n%s\nround1:\n%s", round2Out.String(), out.String())
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+
+			if tc.killPG {
+				if err := syscall.Kill(-parentPID, syscall.SIGTERM); err != nil {
+					t.Fatalf("send SIGTERM to process group -%d: %v", parentPID, err)
+				}
+			} else {
+				if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+					t.Fatalf("send SIGTERM to parent PID %d: %v", parentPID, err)
+				}
+			}
+			if err := os.WriteFile(goFile, []byte("go\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			round1Done := make(chan error, 1)
+			go func() { round1Done <- cmd.Wait() }()
+			select {
+			case waitErr := <-round1Done:
+				if waitErr == nil {
+					t.Fatalf("round 1 exited 0 after SIGTERM, want exit 130:\n%s", out.String())
+				}
+				if exitErr, ok := errors.AsType[*exec.ExitError](waitErr); !ok || exitErr.ExitCode() != 130 {
+					t.Fatalf("round 1 err=%v, want exit 130:\n%s", waitErr, out.String())
+				}
+			case <-time.After(10 * time.Second):
+				_ = syscall.Kill(-parentPID, syscall.SIGKILL)
+				t.Fatalf("timed out waiting for round 1 after SIGTERM:\n%s", out.String())
+			}
+
+			childAliveAfterRound1 := pidAlive(childPID)
+
+			select {
+			case round2Err := <-round2Done:
+				if round2Err != nil {
+					t.Fatalf("round 2 failed after round 1 released lock: %v\n%s", round2Err, round2Out.String())
+				}
+			case <-time.After(10 * time.Second):
+				_ = round2.Process.Kill()
+				t.Fatalf("timed out waiting for round 2:\n%s", round2Out.String())
+			}
+
+			if _, err := os.Stat(lockDir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("candidate lock still present after round 2 exited: err=%v", err)
+			}
+
+			if err := os.WriteFile(releaseFile, []byte("open\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(250 * time.Millisecond)
+
+			_, termErr := os.Stat(termFile)
+			_, doneErr := os.Stat(doneFile)
+			if childAliveAfterRound1 || !errors.Is(doneErr, os.ErrNotExist) {
+				t.Fatalf("SIGTERM during lane registration leaked trapping static child PID %d past lock release: childAliveAfterRound1=%v doneWritten=%v termTrapped=%v\nround1:\n%s",
+					childPID, childAliveAfterRound1, doneErr == nil, termErr == nil, out.String())
+			}
+			if termErr != nil {
+				t.Fatalf("expected static child to observe SIGTERM before SIGKILL escalation: %v\nround1:\n%s", termErr, out.String())
+			}
+		})
+	}
+}
+
 func TestQuickNestedModuleAndNonASCIIPaths(t *testing.T) {
 	t.Parallel()
 

@@ -760,6 +760,12 @@ if [ "$ROLE" = pr ]; then
     go_pid=""
     postgres_pid=""
     web_test_pid=""
+    INTERRUPTED=0
+    trap 'INTERRUPTED=1' INT TERM
+    if [ "$INTERRUPTED" -ne 0 ]; then
+      FAILED=1
+      exit 130
+    fi
     set -m
     (
       set +m
@@ -777,6 +783,10 @@ if [ "$ROLE" = pr ]; then
     static_pid=$!
     set +m
     ACTIVE_PIDS="$ACTIVE_PIDS $static_pid"
+    if [ "$INTERRUPTED" -ne 0 ]; then
+      FAILED=1
+      exit 130
+    fi
     set -m
     (
       set +m
@@ -797,7 +807,15 @@ if [ "$ROLE" = pr ]; then
     go_pid=$!
     set +m
     ACTIVE_PIDS="$ACTIVE_PIDS $go_pid"
+    if [ "$INTERRUPTED" -ne 0 ]; then
+      FAILED=1
+      exit 130
+    fi
     if [ -n "$POSTGRES_INTEGRATION" ]; then
+      if [ "$INTERRUPTED" -ne 0 ]; then
+        FAILED=1
+        exit 130
+      fi
       set -m
       (
         set +m
@@ -819,10 +837,18 @@ if [ "$ROLE" = pr ]; then
       postgres_pid=$!
       set +m
       ACTIVE_PIDS="$ACTIVE_PIDS $postgres_pid"
+      if [ "$INTERRUPTED" -ne 0 ]; then
+        FAILED=1
+        exit 130
+      fi
     else
       printf '\nintegration-postgres: not run (no selected packages)\n'
     fi
     if [ "$WEB" -eq 1 ]; then
+      if [ "$INTERRUPTED" -ne 0 ]; then
+        FAILED=1
+        exit 130
+      fi
       set -m
       (
         set +m
@@ -842,6 +868,16 @@ if [ "$ROLE" = pr ]; then
       web_test_pid=$!
       set +m
       ACTIVE_PIDS="$ACTIVE_PIDS $web_test_pid"
+      if [ "$INTERRUPTED" -ne 0 ]; then
+        FAILED=1
+        exit 130
+      fi
+    fi
+    trap 'trap "" INT TERM; FAILED=1; stop_active_pids; exit 130' INT TERM
+    if [ "$INTERRUPTED" -ne 0 ]; then
+      trap '' INT TERM
+      FAILED=1
+      exit 130
     fi
     wait_pr_lane static "$static_pid"
     wait_pr_lane go "$go_pid"
