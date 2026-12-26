@@ -2,7 +2,7 @@
 
 All notable external contract and breaking changes to `morning` are documented in this file.
 
-## Unreleased
+## v0.0.2
 
 ### Streamable HTTP MCP Client
 
