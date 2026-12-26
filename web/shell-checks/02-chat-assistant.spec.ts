@@ -7,9 +7,11 @@ const ALPHA_MODEL_ID = "loopback/alpha";
 const BETA_MODEL_ID = "loopback/beta";
 const SKILL_ID = "journey-weekly-summary";
 
-let fakeModel: FakeModelServer;
-let originalSettings: Record<string, unknown>;
-let originalChatConfig: Record<string, unknown>;
+let fakeModel: FakeModelServer | undefined;
+let originalSettings: Record<string, unknown> | undefined;
+let originalChatConfig: Record<string, unknown> | undefined;
+let providerCreated = false;
+let skillCreated = false;
 
 test.beforeAll(async ({ request }) => {
   originalSettings = await apiJSON<Record<string, unknown>>(request, "settings");
@@ -50,6 +52,7 @@ test.beforeAll(async ({ request }) => {
       ],
     },
   });
+  providerCreated = true;
   await apiJSON(request, "settings", { method: "PUT", data: { defaultModelID: ALPHA_MODEL_ID } });
   await apiJSON(request, "chat/config", {
     method: "PUT",
@@ -64,14 +67,36 @@ test.beforeAll(async ({ request }) => {
       content: "按项目汇总本周进展。",
     },
   });
+  skillCreated = true;
 });
 
 test.afterAll(async ({ request }) => {
-  await apiJSON(request, "chat/config", { method: "PUT", data: originalChatConfig }).catch(() => undefined);
-  await apiJSON(request, "settings", { method: "PUT", data: originalSettings }).catch(() => undefined);
-  await apiJSON(request, `modelproviders/${PROVIDER_ID}`, { method: "DELETE" }).catch(() => undefined);
-  await apiJSON(request, `skills/${SKILL_ID}`, { method: "DELETE" }).catch(() => undefined);
-  await fakeModel?.close();
+  const errors: string[] = [];
+  try {
+    const cleanups: Array<[string, () => Promise<unknown>]> = [];
+    if (originalChatConfig) {
+      cleanups.push(["restore chat/config", () => apiJSON(request, "chat/config", { method: "PUT", data: originalChatConfig })]);
+    }
+    if (originalSettings) {
+      cleanups.push(["restore settings", () => apiJSON(request, "settings", { method: "PUT", data: originalSettings })]);
+    }
+    if (providerCreated) {
+      cleanups.push(["delete provider", () => apiJSON(request, `modelproviders/${PROVIDER_ID}`, { method: "DELETE" })]);
+    }
+    if (skillCreated) {
+      cleanups.push(["delete skill", () => apiJSON(request, `skills/${SKILL_ID}`, { method: "DELETE" })]);
+    }
+    for (const [label, run] of cleanups) {
+      try {
+        await run();
+      } catch (error) {
+        errors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  } finally {
+    await fakeModel?.close();
+  }
+  expect(errors, errors.join("\n")).toEqual([]);
 });
 
 test("creates a conversation, verifies reload persistence, and renames, searches, and deletes it in history", async ({ page }) => {
@@ -115,21 +140,52 @@ test("creates a conversation, verifies reload persistence, and renames, searches
   await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toContainText("Renamed Milestone Thread");
 
   const searchInput = history.getByPlaceholder(assistantLabels.searchConversations);
+  const matchedSearch = page.waitForResponse(res => {
+    const url = new URL(res.url());
+    return url.pathname === "/api/v1/chat/sessions"
+      && res.request().method() === "GET"
+      && url.searchParams.get("keyword") === "Renamed Milestone"
+      && res.status() === 200;
+  });
   await searchInput.fill("Renamed Milestone");
+  await matchedSearch;
   await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toBeVisible();
+  await expect(history.getByText(assistantLabels.noMatchingConversations, { exact: true })).toHaveCount(0);
+
+  const unmatchedSearch = page.waitForResponse(res => {
+    const url = new URL(res.url());
+    return url.pathname === "/api/v1/chat/sessions"
+      && res.request().method() === "GET"
+      && url.searchParams.get("keyword") === "NoSuchThreadXYZ"
+      && res.status() === 200;
+  });
   await searchInput.fill("NoSuchThreadXYZ");
+  await unmatchedSearch;
+  await expect(history.getByText(assistantLabels.noMatchingConversations, { exact: true })).toBeVisible();
   await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toHaveCount(0);
+
   await searchInput.fill("");
-  await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toBeVisible();
+  await expect(history.getByText(assistantLabels.noMatchingConversations, { exact: true })).toHaveCount(0);
+  await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toContainText("Renamed Milestone Thread");
 
   const updatedRow = history.locator(`a[href="/assistant/${sessionID}"]`).locator("..");
   await updatedRow.hover();
   await updatedRow.getByRole("button", { name: assistantLabels.sessionActions, exact: true }).click();
   await page.getByRole("menuitem", { name: assistantLabels.delete, exact: true }).click();
   await page.getByRole("button", { name: assistantLabels.deleteConversationAction, exact: true }).click();
+  await expect(history.getByText(assistantLabels.noConversationsYet, { exact: true })).toBeVisible();
   await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toHaveCount(0);
 
+  const generalListReload = page.waitForResponse(res => {
+    const url = new URL(res.url());
+    return url.pathname === "/api/v1/chat/sessions"
+      && res.request().method() === "GET"
+      && url.searchParams.get("general") === "true"
+      && res.status() === 200;
+  });
   await page.reload();
+  await generalListReload;
+  await expect(history.getByText(assistantLabels.noConversationsYet, { exact: true })).toBeVisible();
   await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toHaveCount(0);
 });
 
@@ -179,4 +235,14 @@ test("persists Composer model switch via chat/config across reload, applies perm
   await editor.press("Enter");
   expect((await sendReq).postDataJSON()).toMatchObject({ permissionMode: "full_access" });
   await expect(page).toHaveURL(/\/assistant\/session_[^/]+$/);
+
+  await page.reload();
+  await expect(page.locator("[data-assistant-composer] [data-composer-permission]")).toHaveAttribute(
+    "data-value",
+    "standard",
+  );
+  await expect(page.locator("[data-assistant-composer] [data-composer-model]")).toContainText("Loopback Beta");
+  const afterReloadConfig = await apiJSON<{ modelID: string; permissionMode: string }>(page.request, "chat/config");
+  expect(afterReloadConfig.modelID).toBe(BETA_MODEL_ID);
+  expect(afterReloadConfig.permissionMode).toBe("standard");
 });

@@ -198,20 +198,60 @@ test("lists inbound event in events log and delivers, displays, and toggles loop
   request,
 }) => {
   await loginAsAdmin(page);
-  await page.goto("/events");
+
+  const eventMarker = `event-log-${requestID().slice(-8)}`;
+  const eventMessage = {
+    id: `msg-ev-${requestID().slice(-8)}`,
+    sessionID: "room/ops",
+    senderID: "ops_carol",
+    senderName: "Ops Carol",
+    type: "text",
+    content: eventMarker,
+    time: new Date().toISOString(),
+  };
+  onlineChannel!.addMessage(eventMessage);
+
+  const emitEventRes = await request.post("/api/channel/events", {
+    headers: {
+      Authorization: `Bearer ${ADMIN_KEY}`,
+      "X-Channel-ID": channelID,
+      "X-Finger": finger,
+    },
+    data: { events: [{ type: "message.created", data: eventMessage }] },
+  });
+  expect(emitEventRes.ok(), await emitEventRes.text()).toBe(true);
+
+  let targetEventID = "";
+  await expect.poll(async () => {
+    const log = await apiJSON<{ items: Array<{ eventID: string; messageID?: string }> }>(request, "events/log", {
+      params: { outcome: "acted", messageID: eventMessage.id },
+    });
+    const match = log.items.find(item => item.messageID === eventMessage.id);
+    if (match) targetEventID = match.eventID;
+    return targetEventID;
+  }).toBeTruthy();
+
+  await page.goto(`/events?messageID=${encodeURIComponent(eventMessage.id)}`);
 
   const workspace = page.locator("[data-events-workspace]");
   await expect(workspace).toBeVisible();
 
-  const firstEventRow = workspace.locator("[data-ev]").first();
-  await expect(firstEventRow).toBeVisible();
-  const firstEventID = await firstEventRow.getAttribute("data-ev");
-  expect(firstEventID).toBeTruthy();
+  const targetEventRow = workspace.locator(`[data-ev="${targetEventID}"]`);
+  await expect(targetEventRow).toBeVisible();
 
-  await firstEventRow.getByRole("button").first().click();
-  const drawer = page.locator(`[data-event-drawer="${firstEventID}"]`);
+  await targetEventRow.getByRole("button").first().click();
+  const drawer = page.locator(`[data-event-drawer="${targetEventID}"]`);
   await expect(drawer).toBeVisible();
+  await expect(drawer).toContainText(targetEventID);
+  await expect(drawer).toContainText(/room\/ops|Ops Room/);
+  await expect(drawer).toContainText("Ops Carol");
+  await expect(drawer.getByRole("link", { name: eventsLabels.viewOriginalMessage, exact: true })).toHaveAttribute(
+    "href",
+    new RegExp(`message=${eventMessage.id}(?:&|$)`),
+  );
   await expect(drawer).toContainText(eventsLabels.sectionAutomation);
+  await expect(drawer).toContainText("Ops Echo Rule");
+  await expect(drawer.locator('a[href^="/runs/"]')).toBeVisible();
   await drawer.getByRole("button", { name: eventsLabels.closeDrawer, exact: true }).click();
   await expect(drawer).toHaveCount(0);
 
@@ -220,22 +260,30 @@ test("lists inbound event in events log and delivers, displays, and toggles loop
 
   const formDrawer = page.locator("[data-webhook-form-drawer]");
   await expect(formDrawer).toBeVisible();
-  await formDrawer.getByLabel(webhooksLabels.targetUrl, { exact: true }).fill(webhookReceiver!.url);
+  const targetUrlInput = formDrawer.getByLabel(webhooksLabels.targetUrl, { exact: true });
+  await expect(targetUrlInput).toBeFocused();
+  await targetUrlInput.fill(webhookReceiver!.url);
+  await expect(targetUrlInput).toHaveValue(webhookReceiver!.url);
   await formDrawer.getByLabel(webhooksLabels.nameLabel, { exact: true }).fill("Ops Loopback Hook");
 
+  const createHookBtn = formDrawer.getByRole("button", { name: webhooksLabels.createBtn, exact: true });
+  await expect(createHookBtn).toBeEnabled();
   const createHookResponse = page.waitForResponse(
     res => new URL(res.url()).pathname === "/api/v1/webhooks" && res.request().method() === "POST",
   );
-  await formDrawer.getByRole("button", { name: webhooksLabels.createBtn, exact: true }).click();
-  expect((await createHookResponse).status()).toBe(200);
-  await expect(page).toHaveURL(/\/webhooks\/[^/]+$/);
+  await createHookBtn.click();
+  const createHookRes = await createHookResponse;
+  expect(createHookRes.status()).toBe(200);
+  const createdHook = (await createHookRes.json()) as { data?: { id?: string } };
+  const webhookID = createdHook.data?.id ?? "";
+  expect(webhookID).toBeTruthy();
+  await expect(page).toHaveURL(new RegExp(`/webhooks/${webhookID}(\\?|$)`));
 
   const webhookDetailURL = page.url();
   await page.reload();
   await expect(page).toHaveURL(webhookDetailURL);
   await expect(page.getByText(webhookReceiver!.url)).toBeVisible();
 
-  const deliveriesBefore = webhookReceiver!.deliveries.length;
   const hookMarker = `webhook-ping-${requestID().slice(-8)}`;
   const secondMessage = {
     id: `msg-hook-${requestID().slice(-8)}`,
@@ -258,13 +306,35 @@ test("lists inbound event in events log and delivers, displays, and toggles loop
   });
   expect(eventRes.ok(), await eventRes.text()).toBe(true);
 
-  await expect.poll(() => webhookReceiver!.deliveries.length).toBeGreaterThan(deliveriesBefore);
-  const delivered = webhookReceiver!.deliveries.find(item => item.rawBody.includes(hookMarker));
-  expect(delivered?.method).toBe("POST");
+  let webhookEventID = "";
+  await expect.poll(() => {
+    const delivered = webhookReceiver!.deliveries.find(item => item.rawBody.includes(hookMarker));
+    if (!delivered || delivered.method !== "POST") return "";
+    const headerID = delivered.headers["webhook-id"];
+    webhookEventID = Array.isArray(headerID) ? (headerID[0] ?? "") : (headerID ?? "");
+    return webhookEventID;
+  }).toBeTruthy();
 
+  await expect.poll(async () => {
+    const calls = await apiJSON<{ items: Array<{ eventID?: string; status?: string; statusCode?: number }> }>(
+      request,
+      `webhooks/${webhookID}/calls`,
+    );
+    const match = calls.items.find(item => item.eventID === webhookEventID);
+    return match ? `${match.status}:${match.statusCode}` : "";
+  }).toBe("succeeded:200");
+
+  const callsReload = page.waitForResponse(
+    res => new URL(res.url()).pathname === `/api/v1/webhooks/${webhookID}/calls`
+      && res.request().method() === "GET"
+      && res.status() === 200,
+  );
   await page.reload();
+  await callsReload;
   await expect(page.getByRole("heading", { name: webhooksLabels.deliveriesHeading, exact: true })).toBeVisible();
-  await expect(page.getByText("200").first()).toBeVisible();
+  const deliveryLink = page.locator(`a[href*="eventID=${webhookEventID}"]`);
+  await expect(deliveryLink).toBeVisible();
+  await expect(deliveryLink.locator("xpath=ancestor::div[contains(@class,'grid')][1]")).toContainText("200");
 
   const enabledSwitch = page.getByRole("switch", { name: webhooksLabels.enabledLabel, exact: true });
   await expect(enabledSwitch).toHaveAttribute("aria-checked", "true");
@@ -319,8 +389,25 @@ test("creates outbox draft and scheduled send for room/ops, verifies reload pers
   await discardBar.getByRole("button", { name: outboxLabels.confirmDiscardInline, exact: true }).click();
   expect((await discardResponse).status()).toBe(200);
 
+  const discardedDraft = await apiJSON<{ status: string }>(request, `outbox/${draft.id}`);
+  expect(discardedDraft.status).toBe("canceled");
+
   await page.goto("/outbox");
+  const draftGroupReload = page.waitForResponse(res => {
+    const url = new URL(res.url());
+    return url.pathname === "/api/v1/outbox"
+      && res.request().method() === "GET"
+      && url.searchParams.get("status") === "draft"
+      && res.status() === 200;
+  });
   await page.reload();
+  await draftGroupReload;
+  const canceledBarAfterDiscard = page.locator('[data-collapsible-group="outbox-canceled"]');
+  await expect(canceledBarAfterDiscard).toBeVisible();
+  if ((await canceledBarAfterDiscard.getAttribute("aria-expanded")) !== "true") {
+    await canceledBarAfterDiscard.click();
+  }
+  await expect(page.locator(`[data-outbox-group="canceled"] [data-outbox-row="${draft.id}"]`)).toBeVisible();
   await expect(page.locator(`[data-outbox-group="draft"] [data-outbox-row="${draft.id}"]`)).toHaveCount(0);
 
   await page.goto("/outbox/new");
@@ -361,7 +448,24 @@ test("creates outbox draft and scheduled send for room/ops, verifies reload pers
   await cancelBar.getByRole("button", { name: outboxLabels.confirmCancelInline, exact: true }).click();
   expect((await cancelResponse).status()).toBe(200);
 
+  const canceledScheduled = await apiJSON<{ status: string }>(request, `outbox/${scheduledID}`);
+  expect(canceledScheduled.status).toBe("canceled");
+
   await page.goto("/outbox");
+  const activeGroupReload = page.waitForResponse(res => {
+    const url = new URL(res.url());
+    return url.pathname === "/api/v1/outbox"
+      && res.request().method() === "GET"
+      && url.searchParams.get("status") === "scheduled,pending,running"
+      && res.status() === 200;
+  });
   await page.reload();
+  await activeGroupReload;
+  const canceledBarAfterCancel = page.locator('[data-collapsible-group="outbox-canceled"]');
+  await expect(canceledBarAfterCancel).toBeVisible();
+  if ((await canceledBarAfterCancel.getAttribute("aria-expanded")) !== "true") {
+    await canceledBarAfterCancel.click();
+  }
+  await expect(page.locator(`[data-outbox-group="canceled"] [data-outbox-row="${scheduledID}"]`)).toBeVisible();
   await expect(page.locator(`[data-outbox-group="active"] [data-outbox-row="${scheduledID}"]`)).toHaveCount(0);
 });

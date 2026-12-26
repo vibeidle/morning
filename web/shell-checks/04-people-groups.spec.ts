@@ -129,9 +129,12 @@ test("opens entity detail, switches tabs, saves note across reload, and returns 
   const tablist = page.getByRole("tablist", { name: entitiesLabels.detailTabsAria });
   await tablist.getByRole("tab", { name: new RegExp(`^${entitiesLabels.tabMessages}`) }).click();
   await expect(page).toHaveURL(/\/entities\?.*tab=messages/);
+  await expect(page.getByRole("tabpanel").getByText(entitiesLabels.noRecentMessages, { exact: true })).toBeVisible();
 
   await tablist.getByRole("tab", { name: new RegExp(`^${entitiesLabels.tabRelations}`) }).click();
   await expect(page).toHaveURL(/\/entities\?.*tab=relations/);
+  await expect(page.locator("[data-shared-groups-section]").getByRole("button", { name: /Design Room/ })).toBeVisible();
+  await expect(page.locator("[data-entity-relations-section]").getByText(entitiesLabels.noRelationsYet, { exact: true })).toBeVisible();
 
   await tablist.getByRole("tab", { name: new RegExp(`^${entitiesLabels.tabOverview}`) }).click();
   await expect(page).not.toHaveURL(/tab=/);

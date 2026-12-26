@@ -123,9 +123,30 @@ test("manages installed plugin, pins sidebar view, renders sandboxed iframe acro
   expect((await uninstallResponse).status()).toBe(200);
 
   await expect(page).toHaveURL(/\/settings\/plugins$/);
+  const pluginsListReload = page.waitForResponse(res => {
+    const url = new URL(res.url());
+    return url.pathname === "/api/v1/plugins"
+      && res.request().method() === "GET"
+      && url.searchParams.get("management") === "true"
+      && res.status() === 200;
+  });
   await page.reload();
+  await pluginsListReload;
+  await expect(
+    page.locator("table tbody tr").first().or(page.getByText(pluginsLabels.NoMatchingPlugins, { exact: true })),
+  ).toBeVisible();
   await expect(page.locator("tbody tr").filter({ hasText: PLUGIN_NAME })).toHaveCount(0);
 
+  const sidebarCatalogLoad = page.waitForResponse(res => {
+    const url = new URL(res.url());
+    return url.pathname === "/api/v1/plugins"
+      && res.request().method() === "GET"
+      && url.searchParams.get("management") === "true"
+      && res.status() === 200;
+  });
   await page.goto("/assistant");
+  await sidebarCatalogLoad;
+  await expect(page.locator("[data-assistant-empty]")).toBeVisible();
+  await expect(page.getByRole("link", { name: workspaceLabels.ShellChat, exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: PAGE_TITLE, exact: true })).toHaveCount(0);
 });

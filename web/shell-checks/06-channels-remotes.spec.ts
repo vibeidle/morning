@@ -192,10 +192,17 @@ test("connects real peer Morning instance, persists alias and detail tabs across
   const offeredTab = tablist.getByRole("tab", { name: new RegExp(remotesLabels.tabOffered) });
   const sharedTab = tablist.getByRole("tab", { name: new RegExp(remotesLabels.tabShared) });
   await expect(offeredTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText(remotesLabels.newChannelPolicyLabel, { exact: true })).toBeVisible();
+  await expect(page.getByText(remotesLabels.noMatchingChannels, { exact: true })).toBeVisible();
+
   await sharedTab.click();
   await expect(sharedTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText(remotesLabels.outboundShareIntro, { exact: true })).toBeVisible();
+  await expect(page.locator("code", { hasText: channelID })).toBeVisible();
+
   await offeredTab.click();
   await expect(offeredTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText(remotesLabels.noMatchingChannels, { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: remotesLabels.removeDevice, exact: true }).click();
   const removeDialog = page.getByRole("dialog");

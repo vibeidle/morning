@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { formatMessage } from "../src/locales/format-message";
 import { workspaceEnglish as labels } from "../src/locales/workspace";
 import { ADMIN_KEY, apiJSON, loginAsAdmin } from "./helpers";
 import { requestID } from "./request-id";
@@ -16,6 +17,7 @@ type WorkspaceFixture = {
   peopleTableID: string;
   tasksTableID: string;
   tasksViewID: string;
+  highPriorityOptionID: string;
   taskFields: Record<string, string>;
   taskRows: string[];
 };
@@ -127,6 +129,7 @@ async function seedWorkspace(request: APIRequestContext): Promise<WorkspaceFixtu
     peopleTableID,
     tasksTableID,
     tasksViewID: tasksDef.defaultView.view.id,
+    highPriorityOptionID: optionID("High"),
     taskFields,
     taskRows: inserted.items.map(item => item.rowID),
   };
@@ -203,12 +206,17 @@ test("manages Library tree nodes with create, F2 rename, drag-move, relation del
 
   await row("People").focus();
   await page.keyboard.press("Shift+F10");
-  await page.getByRole("menuitem", { name: "Delete…" }).click();
-  const blockedDialog = page.getByRole("dialog", { name: "Delete “People”?" });
-  await expect(blockedDialog.getByText("“People” can’t be deleted: Tasks › Assignee links to it.", { exact: false })).toBeVisible();
+  await page.getByRole("menuitem", { name: labels.DeleteEllipsis }).click();
+  const blockedDialog = page.getByRole("dialog", { name: formatMessage(labels.DeleteItemTitle, { name: "People" }) });
+  await expect(
+    blockedDialog.getByText(
+      formatMessage(labels.CannotDeleteLinked, { name: "People", reference: "Tasks › Assignee" }),
+      { exact: false },
+    ),
+  ).toBeVisible();
   await expect(blockedDialog.getByRole("button", { name: labels.DeleteTable })).toHaveCount(0);
   expect(writes).toHaveLength(0);
-  await blockedDialog.getByRole("button", { name: "Cancel" }).click();
+  await blockedDialog.getByRole("button", { name: labels.Cancel }).click();
   await expect(blockedDialog).toBeHidden();
 
   await row("Design handbook").focus();
@@ -216,7 +224,7 @@ test("manages Library tree nodes with create, F2 rename, drag-move, relation del
   await expect(page.getByRole("heading", { name: "Design handbook", exact: true })).toBeVisible();
   await row("Design handbook").focus();
   await page.keyboard.press("Delete");
-  const deleteDialog = page.getByRole("dialog", { name: "Delete “Design handbook”?" });
+  const deleteDialog = page.getByRole("dialog", { name: formatMessage(labels.DeleteItemTitle, { name: "Design handbook" }) });
   await deleteDialog.getByRole("button", { name: labels.DeleteDocument }).click();
   await expect(deleteDialog).toBeHidden();
   await expect(row("Design handbook")).toHaveCount(0);
@@ -309,24 +317,60 @@ test("supports multi-view table row CRUD, duplicate, peek-to-full-page, select f
   expect(((await (await existingSave).json()) as { data: { status: string } }).data.status).toBe("committed");
   await expect(existingCell).toContainText("Alpha Spec Revised");
 
+  const estimateCell = page.getByRole("gridcell", { name: `Estimate · ${fixture.taskRows[0]}`, exact: true });
+  await estimateCell.dblclick();
+  const estimateEditor = page.getByRole("textbox", { name: "Estimate", exact: true });
+  const estimateSave = page.waitForResponse(
+    res => new URL(res.url()).pathname === rowsEndpoint && res.request().method() === "PATCH",
+  );
+  await estimateEditor.press("ControlOrMeta+a");
+  await estimateEditor.fill("9");
+  await estimateEditor.press("Enter");
+  expect(((await (await estimateSave).json()) as { data: { status: string } }).data.status).toBe("committed");
+  await expect(estimateCell).toContainText("9");
+
   await page.reload();
   await expect(grid).toBeVisible();
   await expect(page.getByRole("gridcell", { name: `Name · ${addedRowID}`, exact: true })).toContainText("Delta Launch");
   await expect(page.getByRole("gridcell", { name: `Name · ${fixture.taskRows[0]}`, exact: true })).toContainText("Alpha Spec Revised");
+  await expect(page.getByRole("gridcell", { name: `Estimate · ${fixture.taskRows[0]}`, exact: true })).toContainText("9");
 
   const dupResponse = page.waitForResponse(
     res => new URL(res.url()).pathname === rowsEndpoint && res.request().method() === "POST",
   );
   await page.getByRole("button", { name: `${labels.RowMenu} ${fixture.taskRows[0]}`, exact: true }).click();
   await page.getByRole("menuitem", { name: labels.Duplicate, exact: true }).click();
-  expect((await (await dupResponse).json()).data.status).toBe("committed");
+  const dupBody = (await (await dupResponse).json()) as { data: { status: string; items: Array<{ rowID: string }> } };
+  expect(dupBody.data.status).toBe("committed");
+  const duplicatedRowID = dupBody.data.items[0]?.rowID ?? "";
+  expect(duplicatedRowID).toBeTruthy();
+  expect(duplicatedRowID).not.toBe(fixture.taskRows[0]);
 
-  await page.getByRole("button", { name: `${labels.RowMenu} ${fixture.taskRows[0]}`, exact: true }).click();
+  await expect(page.getByRole("gridcell", { name: `Name · ${duplicatedRowID}`, exact: true })).toContainText("Alpha Spec Revised");
+  await expect(page.getByRole("gridcell", { name: `Priority · ${duplicatedRowID}`, exact: true })).toContainText("High");
+  await expect(page.getByRole("gridcell", { name: `Estimate · ${duplicatedRowID}`, exact: true })).toContainText("9");
+
+  const queriedRows = await apiJSON<{ items: Array<{ rowID: string; values: Record<string, unknown> }> }>(
+    request,
+    `workspace/tables/${fixture.tasksTableID}/rows/query`,
+    {
+      method: "POST",
+      data: { fields: [fixture.taskFields.Name, fixture.taskFields.Priority, fixture.taskFields.Estimate] },
+    },
+  );
+  const duplicatedRow = queriedRows.items.find(item => item.rowID === duplicatedRowID);
+  expect(duplicatedRow?.values).toEqual({
+    [fixture.taskFields.Name]: "Alpha Spec Revised",
+    [fixture.taskFields.Priority]: fixture.highPriorityOptionID,
+    [fixture.taskFields.Estimate]: 9,
+  });
+
+  await page.getByRole("button", { name: `${labels.RowMenu} ${duplicatedRowID}`, exact: true }).click();
   await page.getByRole("menuitem", { name: "Row details", exact: true }).click();
   const peek = page.getByRole("region", { name: "Details" });
   await expect(peek).toBeVisible();
   await peek.getByRole("button", { name: labels.FullPage, exact: true }).click();
-  await expect(page).toHaveURL(/[?&]row=/);
+  await expect(page).toHaveURL(new RegExp(`[?&]row=${duplicatedRowID}(?:&|$)`));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Alpha Spec Revised");
 
   await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: /^Tasks(\.data)?$/ }).click();
@@ -343,9 +387,11 @@ test("supports multi-view table row CRUD, duplicate, peek-to-full-page, select f
   await expect(highPriorityTab).toHaveAttribute("aria-selected", "true");
 
   await addSelectFilter(page, "Priority", "High");
-  await expect(grid.getByText("Alpha Spec Revised", { exact: true }).first()).toBeVisible();
-  await expect(grid.getByText("Beta Polish", { exact: true })).toBeVisible();
+  await expect(grid.getByRole("gridcell", { name: `Name · ${fixture.taskRows[0]}`, exact: true })).toContainText("Alpha Spec Revised");
+  await expect(grid.getByRole("gridcell", { name: `Name · ${duplicatedRowID}`, exact: true })).toContainText("Alpha Spec Revised");
+  await expect(grid.getByRole("gridcell", { name: `Name · ${fixture.taskRows[1]}`, exact: true })).toContainText("Beta Polish");
   await expect(grid.getByText("Gamma Fix", { exact: true })).toHaveCount(0);
+  await expect(grid.getByText("Delta Launch", { exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Sort", exact: true }).click();
   const sortPicker = page.getByRole("combobox", { name: "Add sort" });
@@ -354,12 +400,23 @@ test("supports multi-view table row CRUD, duplicate, peek-to-full-page, select f
   await page.keyboard.press("Escape");
 
   const visibleNames = async () => grid.getByRole("gridcell", { name: /^Name · / }).locator("[data-cell-value]").allTextContents();
-  await expect.poll(async () => (await visibleNames())[0]).toBe("Beta Polish");
+  const visibleEstimates = async () => grid.getByRole("gridcell", { name: /^Estimate · / }).locator("[data-cell-value]").allTextContents();
+  const assertHighPrioritySortedView = async () => {
+    await expect(grid.getByRole("gridcell", { name: /^Name · / })).toHaveCount(3);
+    await expect.poll(visibleNames).toEqual(["Beta Polish", "Alpha Spec Revised", "Alpha Spec Revised"]);
+    await expect.poll(visibleEstimates).toEqual(["30", "9", "9"]);
+    await expect(grid.getByRole("gridcell", { name: `Name · ${fixture.taskRows[0]}`, exact: true })).toContainText("Alpha Spec Revised");
+    await expect(grid.getByRole("gridcell", { name: `Name · ${duplicatedRowID}`, exact: true })).toContainText("Alpha Spec Revised");
+    await expect(grid.getByText("Gamma Fix", { exact: true })).toHaveCount(0);
+    await expect(grid.getByText("Delta Launch", { exact: true })).toHaveCount(0);
+  };
+
+  await assertHighPrioritySortedView();
 
   await page.reload();
   await expect(page.getByRole("tab", { name: "High Priority", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(grid.getByText("Gamma Fix", { exact: true })).toHaveCount(0);
-  await expect.poll(async () => (await visibleNames())[0]).toBe("Beta Polish");
+  await expect(grid).toBeVisible();
+  await assertHighPrioritySortedView();
 });
 
 test("supports Library full-text search and blocks browser Back on an unsaved table-cell draft", async ({ page, request }) => {
