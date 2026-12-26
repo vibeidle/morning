@@ -33,6 +33,7 @@ func TestPrParallelLanesAndOrdering(t *testing.T) {
 	scriptsDir := filepath.Join(repo, "scripts")
 	fakeBin := filepath.Join(work, "bin")
 	eventsLog := filepath.Join(work, "events.log")
+	skipsArgsLog := filepath.Join(work, "skips-args.log")
 	for _, dir := range []string{scriptsDir, fakeBin} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -106,8 +107,9 @@ case "${1:-}" in
     ;;
   skips)
     label="$(cat "${!#}")"
+    printf '%s:%s\n' "$label" "$*" >> "` + skipsArgsLog + `"
     if [ "$label" = "unit" ] && [ -e "` + filepath.Join(work, "fail-hard-budget") + `" ]; then
-      printf 'fail: 0\nover-budget total: 1\nhard-over-budget: 18.500s fixture/pkg TestSlow (pass)\nhard-over-budget total: 1\n'
+      printf 'fail: 0\nover-budget total: 1\nhard-over-budget: 26.500s fixture/pkg TestSlow (pass)\nhard-over-budget total: 1\n'
       exit 1
     fi
     printf 'fail: 0\nover-budget total: 0\nhard-over-budget total: 0\n'
@@ -141,6 +143,7 @@ esac
 
 	runPr := func() (int, string) {
 		_ = os.Remove(eventsLog)
+		_ = os.Remove(skipsArgsLog)
 		cmd := exec.CommandContext(t.Context(), "bash", "scripts/test.sh", "pr", "HEAD")
 		cmd.Dir = repo
 		cmd.Env = append(os.Environ(),
@@ -178,6 +181,21 @@ esac
 	}
 	if !strings.Contains(string(eventsRaw), "web:--test-only\n") {
 		t.Fatalf("missing web:--test-only in events: %s", string(eventsRaw))
+	}
+
+	skipsArgsRaw, err := os.ReadFile(skipsArgsLog)
+	if err != nil {
+		t.Fatalf("read skips args log: %v", err)
+	}
+	skipsArgs := string(skipsArgsRaw)
+	for _, want := range []string{
+		"unit:skips -budget 1 -enforce-budget=false -hard-budget 25 ",
+		"integration-sqlite:skips -budget 5 -enforce-budget=false -hard-budget 30 ",
+		"integration-postgres:skips -require-postgres -budget 5 -enforce-budget=false -hard-budget 30 ",
+	} {
+		if !strings.Contains(skipsArgs, want) {
+			t.Fatalf("skips args missing %q:\n%s", want, skipsArgs)
+		}
 	}
 
 	summaryIdx := strings.Index(out, "Step summary (skip means uncovered, not passed):\n")
@@ -220,7 +238,7 @@ esac
 			trigger:    "fail-hard-budget",
 			wantStep:   "unit: exit=1",
 			wantLog:    "lane-go-1-unit.jsonl",
-			wantDetail: "  hard-over-budget: 18.500s fixture/pkg TestSlow (pass)\n",
+			wantDetail: "  hard-over-budget: 26.500s fixture/pkg TestSlow (pass)\n",
 		},
 		{
 			name:     "go-unit",

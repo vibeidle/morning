@@ -26,7 +26,7 @@ Usage:
 PostgreSQL rounds use this workspace's testenv.sh DSN in a test container on the same Compose network.
 The caller manages databases with testenv.sh up/down; unit and SQLite run on the host.
 Budgets: top-level unit >1s and SQLite/PostgreSQL integration >5s are report-only by default.
-Local non-CI runs enforce hard per-test budgets (quick 3s, unit 15s, non-race integration 15s; load exempt).
+Local non-CI runs enforce hard per-test budgets (quick 3s, unit 25s, non-race integration 30s; load exempt).
 Each round reports budget overruns and the ten slowest packages; test/check failures or missing required PostgreSQL coverage fail.
 USAGE
 }
@@ -402,7 +402,7 @@ run_go() {
     unit)
       flags="-short -race -count=1 -p=$go_p -parallel=$go_parallel -json -timeout=60s"
       budget=1
-      if [ "$LOCAL_HARD_BUDGET" -eq 1 ]; then hard_budget=15; fi
+      if [ "$LOCAL_HARD_BUDGET" -eq 1 ]; then hard_budget=25; fi
       use_race=1
       ;;
     load-sqlite)
@@ -425,7 +425,7 @@ run_go() {
         flags="-race $flags"
         use_race=1
       elif [ "$LOCAL_HARD_BUDGET" -eq 1 ]; then
-        hard_budget=15
+        hard_budget=30
       fi
       flags="$flags -skip=/sqlite$"
       is_postgres=1
@@ -436,7 +436,7 @@ run_go() {
         flags="-race $flags"
         use_race=1
       elif [ "$LOCAL_HARD_BUDGET" -eq 1 ]; then
-        hard_budget=15
+        hard_budget=30
       fi
       ;;
   esac

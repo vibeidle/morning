@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
@@ -427,7 +427,7 @@ it("shows a localized message without raw codes for an oversize paste and update
   expect(screen.getByRole("alert").textContent).not.toMatch(/limit_exceeded/i);
 });
 
-it("hydrates unhydrated cross-chunk rows before fillDown and sends complete atomic updates", async () => {
+it("rejects fillDown over more than 100 rows with a limit alert and zero writes", async () => {
   const user = userEvent.setup();
   const initial: Row[] = Array.from({ length: 110 }, (_, index) => ({
     rowID: `r${index + 1}`,
@@ -449,21 +449,24 @@ it("hydrates unhydrated cross-chunk rows before fillDown and sends complete atom
   await user.keyboard("{Control>}d{/Control}");
   expect((await screen.findByRole("alert")).textContent).toContain("100");
   expect(writes).toHaveLength(0);
+});
 
-  const narrowInitial: Row[] = Array.from({ length: 105 }, (_, index) => ({
+it("hydrates unhydrated cross-chunk rows before fillDown and sends complete atomic updates", async () => {
+  const user = userEvent.setup();
+  const initial: Row[] = Array.from({ length: 105 }, (_, index) => ({
     rowID: `r${index + 1}`,
     etag: `e${index + 1}`,
     values: { name: `Row ${index + 1}`, amount: index + 1 },
   }));
-  cleanup();
-  exactCalls.length = 0;
-  const second = setup(narrowInitial, false, undefined, undefined, false, undefined, undefined, undefined, true);
-  const post2 = mockPost().getMockImplementation()!;
+  const exactCalls: string[][] = [];
+  const { writes } = setup(initial, false, undefined, undefined, false, undefined, undefined, undefined, true);
+  const post = mockPost().getMockImplementation()!;
   mockPost().mockImplementation(async (path, options) => {
     const body = (options as { body?: { rows?: string[] } }).body;
     if (Array.isArray(body?.rows) && typeof body.rows[0] === "string") exactCalls.push(body.rows);
-    return post2(path, options);
+    return post(path, options);
   });
+
   await screen.findByText("Row 1");
   await user.click(screen.getByRole("gridcell", { name: "Name · r1" }));
   await user.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
@@ -473,10 +476,10 @@ it("hydrates unhydrated cross-chunk rows before fillDown and sends complete atom
     await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
   }
   await user.keyboard("{Control>}d{/Control}");
-  await waitFor(() => expect(second.writes).toHaveLength(1));
+  await waitFor(() => expect(writes).toHaveLength(1));
   expect(exactCalls.some(ids => ids.includes("r101"))).toBe(true);
-  expect(second.writes[0].updates).toHaveLength(100);
-  expect(second.writes[0].updates?.find(update => update.row === "r101")).toMatchObject({
+  expect(writes[0].updates).toHaveLength(100);
+  expect(writes[0].updates?.find(update => update.row === "r101")).toMatchObject({
     row: "r101",
     set: { name: "Row 1" },
     expect: { name: "Row 101" },
