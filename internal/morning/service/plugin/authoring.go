@@ -1556,12 +1556,8 @@ func (s *Service) EditLocal(ctx context.Context, in PluginEditInput) (PluginEdit
 	s.mu.Lock()
 	stoppedServices, svcDones := s.stopPackageServicesLocked(origRow.Name, false)
 	s.mu.Unlock()
-	for _, done := range svcDones {
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return PluginEditResult{}, ctx.Err()
-		}
+	if err := s.waitStoppedServicesOrRestore(ctx, origRow.Name, stoppedServices, svcDones); err != nil {
+		return PluginEditResult{}, err
 	}
 	if err := s.writeBundleInPlaceAtomic(targetDir, oldBundle, candidate); err != nil {
 		if len(stoppedServices) > 0 {
@@ -2083,12 +2079,8 @@ func (s *Service) UndoLocal(ctx context.Context, name string) (model.PluginUndoR
 	s.mu.Lock()
 	stoppedServices, svcDones := s.stopPackageServicesLocked(origRow.Name, false)
 	s.mu.Unlock()
-	for _, done := range svcDones {
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return model.PluginUndoResult{}, ctx.Err()
-		}
+	if err := s.waitStoppedServicesOrRestore(ctx, origRow.Name, stoppedServices, svcDones); err != nil {
+		return model.PluginUndoResult{}, err
 	}
 
 	if err := s.writeBundleInPlaceAtomic(targetDir, oldBundle, prevBundle); err != nil {

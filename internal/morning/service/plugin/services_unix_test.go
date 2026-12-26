@@ -1532,3 +1532,488 @@ while IFS= read -r _; do :; done
 		}
 	})
 }
+
+func TestManagedServiceRestartRejectsReenableAndUsesLatestConfig(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		t.Run("cross_disable_reenable_rejected", func(t *testing.T) {
+			f := setup(t, h)
+			f.service.SetAutoApprove(true)
+			const pkg = "svc-r2-reenable"
+			install(t, f, serviceBundle(pkg))
+
+			workDir := t.TempDir()
+			pidFile := filepath.Join(workDir, "daemon.pid")
+			script := execjobtest.Script(t, workDir, "svc", `
+printf '%d\n' "$$" > "$1"
+exec /bin/cat
+`)
+			if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+				"name": "daemon",
+				"argv": []string{script, pidFile},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var pid1 int
+			waitUntil(t, 5*time.Second, func() bool {
+				pid1 = readPIDFile(pidFile)
+				return pid1 > 0 && execjobtest.Alive(pid1)
+			}, "daemon did not start")
+
+			paused := make(chan struct{})
+			release := make(chan struct{})
+			var pausedOnce atomic.Bool
+			cbName := "test:r2_pause_restart_reenable"
+			if err := h.Read().Callback().Query().After("gorm:query").Register(cbName, func(tx *gorm.DB) {
+				if tx.Statement != nil && tx.Statement.Table == (model.PluginService{}).TableName() {
+					if pausedOnce.CompareAndSwap(false, true) {
+						close(paused)
+						<-release
+					}
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = h.Read().Callback().Query().Remove(cbName) })
+
+			errCh := make(chan error, 1)
+			go func() {
+				_, err := f.service.RestartService(f.ctx, pkg, "daemon")
+				errCh <- err
+			}()
+			<-paused
+
+			if err := f.service.SetEnabled(f.ctx, pkg, false); err != nil {
+				close(release)
+				t.Fatalf("SetEnabled(false): %v", err)
+			}
+			if err := f.service.SetEnabled(f.ctx, pkg, true); err != nil {
+				close(release)
+				t.Fatalf("SetEnabled(true): %v", err)
+			}
+			close(release)
+
+			restartErr := <-errCh
+			if !errors.Is(restartErr, errors.ErrConflict) {
+				t.Fatalf("stale RestartService across disable->enable err = %v, want ErrConflict", restartErr)
+			}
+			row, err := f.store.PluginService(f.ctx, pkg, "daemon")
+			if err != nil || row.DesiredState != model.PluginServiceDesiredStopped {
+				t.Fatalf("service row after stale restart = %+v err=%v, want stopped", row, err)
+			}
+			list, err := f.service.ListServices(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range list {
+				if item.Package == pkg && item.Name == "daemon" && (item.Phase != model.PluginServicePhaseStopped || item.DesiredState != model.PluginServiceDesiredStopped) {
+					t.Fatalf("ListServices after stale restart = %+v, want stopped", item)
+				}
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return !execjobtest.Alive(pid1) && !execjobtest.Alive(readPIDFile(pidFile))
+			}, "stale restart resurrected process")
+		})
+
+		t.Run("concurrent_hot_update_uses_latest_argv", func(t *testing.T) {
+			f := setup(t, h)
+			f.service.SetAutoApprove(true)
+			const pkg = "svc-r2-hotconfig"
+			install(t, f, serviceBundle(pkg))
+
+			workDir := t.TempDir()
+			logFile := filepath.Join(workDir, "argv.log")
+			pidFile := filepath.Join(workDir, "daemon.pid")
+			script := execjobtest.Script(t, workDir, "svc-log", `
+printf '%s\n' "$1" >> "$2"
+printf '%d\n' "$$" > "$3"
+exec /bin/cat
+`)
+			if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+				"name": "daemon",
+				"argv": []string{script, "old", logFile, pidFile},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				raw, err := os.ReadFile(logFile)
+				return err == nil && strings.Contains(string(raw), "old\n")
+			}, "initial old service did not log")
+
+			paused := make(chan struct{})
+			release := make(chan struct{})
+			var pausedOnce atomic.Bool
+			cbName := "test:r2_pause_restart_config"
+			if err := h.Read().Callback().Query().After("gorm:query").Register(cbName, func(tx *gorm.DB) {
+				if tx.Statement != nil && tx.Statement.Table == (model.PluginService{}).TableName() {
+					if pausedOnce.CompareAndSwap(false, true) {
+						close(paused)
+						<-release
+					}
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = h.Read().Callback().Query().Remove(cbName) })
+
+			errCh := make(chan error, 1)
+			go func() {
+				_, err := f.service.RestartService(f.ctx, pkg, "daemon")
+				errCh <- err
+			}()
+			<-paused
+
+			if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+				"name": "daemon",
+				"argv": []string{script, "new", logFile, pidFile},
+			}); err != nil {
+				close(release)
+				t.Fatalf("hot-update start_service failed: %v", err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				raw, err := os.ReadFile(logFile)
+				return err == nil && strings.Contains(string(raw), "new\n")
+			}, "hot-updated new service did not log")
+
+			close(release)
+			if err := <-errCh; err != nil {
+				t.Fatalf("RestartService after hot-update failed: %v", err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				raw, err := os.ReadFile(logFile)
+				return err == nil && strings.Count(string(raw), "new\n") >= 2
+			}, "restarted service did not launch with new argv")
+
+			rawLog, err := os.ReadFile(logFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasSuffix(strings.TrimSpace(string(rawLog)), "old") || strings.Count(string(rawLog), "old\n") != 1 {
+				t.Fatalf("concurrent RestartService reverted process back to old argv: log=%q", string(rawLog))
+			}
+			list, err := f.service.ListServices(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range list {
+				if item.Package == pkg && item.Name == "daemon" {
+					if item.Phase != model.PluginServicePhaseRunning || !slices.Contains(item.Argv, "new") {
+						t.Fatalf("unexpected service status after restart: %+v", item)
+					}
+				}
+			}
+		})
+	})
+}
+
+func TestManagedServiceUndoLocalCancelRestoresRunningService(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		f := setup(t, h)
+		f.service.SetAutoApprove(true)
+		f.service.jobGrace = 600 * time.Millisecond
+
+		const pkg = "local-undo-cancel"
+		created, err := f.service.CreateLocal(f.ctx, PluginCreateInput{
+			Name:        pkg,
+			Title:       "Undo Cancel Restore",
+			Description: "Tests UndoLocal cancel restores running service",
+			Permissions: []string{model.PluginPermExec},
+			Tools: map[string]model.PluginTool{
+				"start_service": {
+					Description:  "start",
+					Script:       "start_service.js",
+					InputSchema:  jsontext.Value(`{"type":"object"}`),
+					OutputSchema: jsontext.Value(`{"type":"object"}`),
+				},
+			},
+			Files: map[string]string{
+				"start_service.js": "export default input => morning.exec.startService(input)",
+				"marker":           "v1",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		edited, err := f.service.EditLocal(f.ctx, PluginEditInput{
+			Name:          pkg,
+			IfMatchDigest: created.Digest,
+			Summary:       "update marker to v2",
+			Ops:           []PluginEditOp{{Op: "putFile", Path: "marker", Content: "v2"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		workDir := t.TempDir()
+		pidFile := filepath.Join(workDir, "worker.pid")
+		eofFile := filepath.Join(workDir, "worker.eof")
+		releaseFile := filepath.Join(workDir, "worker.release")
+		script := execjobtest.Script(t, workDir, "slow-eof", `
+printf '%d\n' "$$" > "$1"
+while IFS= read -r _; do :; done
+printf 'eof\n' > "$2"
+while [ ! -f "$3" ]; do sleep 0.05; done
+`)
+		if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+			"name": "worker",
+			"argv": []string{script, pidFile, eofFile, releaseFile},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var pid1 int
+		waitUntil(t, 5*time.Second, func() bool {
+			pid1 = readPIDFile(pidFile)
+			return pid1 > 0 && execjobtest.Alive(pid1)
+		}, "worker did not start before UndoLocal")
+
+		undoCtx, cancelUndo := context.WithCancel(f.ctx)
+		undoErrCh := make(chan error, 1)
+		go func() {
+			_, err := f.service.UndoLocal(undoCtx, pkg)
+			undoErrCh <- err
+		}()
+		waitUntil(t, 5*time.Second, func() bool {
+			_, err := os.Stat(eofFile)
+			return err == nil
+		}, "UndoLocal did not close service stdin for stop")
+
+		cancelUndo()
+		undoErr := <-undoErrCh
+		_ = os.WriteFile(releaseFile, []byte("go"), 0o644)
+		if !errors.Is(undoErr, context.Canceled) {
+			t.Fatalf("canceled UndoLocal err = %v, want context.Canceled", undoErr)
+		}
+
+		pkgAfter, err := f.service.packageRow(f.ctx, pkg)
+		if err != nil || pkgAfter.Digest != edited.Digest {
+			t.Fatalf("package digest after canceled UndoLocal = %q err=%v, want %q", pkgAfter.Digest, err, edited.Digest)
+		}
+		svcRow, err := f.store.PluginService(f.ctx, pkg, "worker")
+		if err != nil || svcRow.ApprovedDigest != edited.Digest || svcRow.DesiredState != model.PluginServiceDesiredRunning {
+			t.Fatalf("service row after canceled UndoLocal = %+v err=%v", svcRow, err)
+		}
+		waitUntil(t, 5*time.Second, func() bool {
+			pid2 := readPIDFile(pidFile)
+			list, lErr := f.service.ListServices(f.ctx)
+			if pid2 <= 0 || pid2 == pid1 || !execjobtest.Alive(pid2) || lErr != nil {
+				return false
+			}
+			for _, item := range list {
+				if item.Package == pkg && item.Name == "worker" {
+					return item.Phase == model.PluginServicePhaseRunning && item.DesiredState == model.PluginServiceDesiredRunning && !item.DigestMismatch
+				}
+			}
+			return false
+		}, "canceled UndoLocal did not restore running worker")
+	})
+}
+
+func TestManagedServiceConcurrentListServicesDoesNotStopUpgradedV2(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		t.Run("running_a_and_stopped_b_upgraded_to_v2", func(t *testing.T) {
+			f := setup(t, h)
+			f.service.SetAutoApprove(true)
+			const pkg = "svc-r2-list-a"
+			srcDir := t.TempDir()
+			bundle := serviceBundle(pkg)
+			sourceFixtureDirectory(t, srcDir, bundle)
+			if _, err := f.service.InstallSource(f.ctx, srcDir); err != nil {
+				t.Fatal(err)
+			}
+
+			workDir := t.TempDir()
+			pidA := filepath.Join(workDir, "a.pid")
+			pidB := filepath.Join(workDir, "b.pid")
+			script := execjobtest.Script(t, workDir, "svc", `
+printf '%d\n' "$$" > "$1"
+exec /bin/cat
+`)
+			if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+				"name": "a",
+				"argv": []string{script, pidA},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+				"name": "b",
+				"argv": []string{script, pidB},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return readPIDFile(pidA) > 0 && execjobtest.Alive(readPIDFile(pidA)) && readPIDFile(pidB) > 0 && execjobtest.Alive(readPIDFile(pidB))
+			}, "a and b did not start")
+			if _, err := execFunction(t, f, pkg, "stop_service", map[string]any{"name": "b"}); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return !execjobtest.Alive(readPIDFile(pidB))
+			}, "b did not stop")
+
+			f.service.SetAutoApprove(false)
+			paused := make(chan struct{})
+			release := make(chan struct{})
+			var pausedOnce atomic.Bool
+			cbName := "test:r2_pause_list_upgrade_a"
+			if err := h.Read().Callback().Query().After("gorm:query").Register(cbName, func(tx *gorm.DB) {
+				if tx.Statement != nil && tx.Statement.Table == (model.PluginService{}).TableName() {
+					if pausedOnce.CompareAndSwap(false, true) {
+						close(paused)
+						<-release
+					}
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = h.Read().Callback().Query().Remove(cbName) })
+
+			oldListErrCh := make(chan error, 1)
+			go func() {
+				_, err := f.service.ListServices(f.ctx)
+				oldListErrCh <- err
+			}()
+			<-paused
+
+			bundle.Manifest.Version = "2.0.0"
+			bundle.Files["marker"] = []byte("v2")
+			sourceFixtureDirectory(t, srcDir, bundle)
+			v2Digest := bundleDigest(bundle)
+			if err := f.service.ApplyUpdatesWithApprovals(f.ctx, []string{pkg}, map[string]string{pkg: v2Digest}); err != nil {
+				close(release)
+				t.Fatalf("approved upgrade to v2 failed: %v", err)
+			}
+			var pidA2 int
+			waitUntil(t, 5*time.Second, func() bool {
+				pidA2 = readPIDFile(pidA)
+				list, lErr := f.service.ListServices(f.ctx)
+				if pidA2 <= 0 || !execjobtest.Alive(pidA2) || lErr != nil {
+					return false
+				}
+				for _, item := range list {
+					if item.Package == pkg && item.Name == "a" {
+						return item.Phase == model.PluginServicePhaseRunning && !item.DigestMismatch
+					}
+				}
+				return false
+			}, "service a did not run on v2 before releasing stale list")
+
+			close(release)
+			if err := <-oldListErrCh; err != nil {
+				t.Fatalf("stale ListServices err: %v", err)
+			}
+
+			afterList, err := f.service.ListServices(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range afterList {
+				if item.Package == pkg && item.Name == "a" {
+					if item.Phase != model.PluginServicePhaseRunning || item.DigestMismatch {
+						t.Fatalf("stale ListServices stopped upgraded v2 service a: %+v", item)
+					}
+				}
+			}
+			if !execjobtest.Alive(pidA2) {
+				t.Fatalf("v2 service a process %d died after stale ListServices resumed", pidA2)
+			}
+		})
+
+		t.Run("stopped_b_upgraded_and_restarted_on_v2", func(t *testing.T) {
+			f := setup(t, h)
+			f.service.SetAutoApprove(true)
+			const pkg = "svc-r2-list-b"
+			srcDir := t.TempDir()
+			bundle := serviceBundle(pkg)
+			sourceFixtureDirectory(t, srcDir, bundle)
+			if _, err := f.service.InstallSource(f.ctx, srcDir); err != nil {
+				t.Fatal(err)
+			}
+
+			workDir := t.TempDir()
+			pidB := filepath.Join(workDir, "b.pid")
+			script := execjobtest.Script(t, workDir, "svc", `
+printf '%d\n' "$$" > "$1"
+exec /bin/cat
+`)
+			if _, err := execFunction(t, f, pkg, "start_service", map[string]any{
+				"name": "b",
+				"argv": []string{script, pidB},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return readPIDFile(pidB) > 0 && execjobtest.Alive(readPIDFile(pidB))
+			}, "b did not start")
+			if _, err := execFunction(t, f, pkg, "stop_service", map[string]any{"name": "b"}); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return !execjobtest.Alive(readPIDFile(pidB))
+			}, "b did not stop")
+
+			f.service.SetAutoApprove(false)
+			paused := make(chan struct{})
+			release := make(chan struct{})
+			var pausedOnce atomic.Bool
+			cbName := "test:r2_pause_list_upgrade_b"
+			if err := h.Read().Callback().Query().After("gorm:query").Register(cbName, func(tx *gorm.DB) {
+				if tx.Statement != nil && tx.Statement.Table == (model.PluginService{}).TableName() {
+					if pausedOnce.CompareAndSwap(false, true) {
+						close(paused)
+						<-release
+					}
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = h.Read().Callback().Query().Remove(cbName) })
+
+			oldListErrCh := make(chan error, 1)
+			go func() {
+				_, err := f.service.ListServices(f.ctx)
+				oldListErrCh <- err
+			}()
+			<-paused
+
+			bundle.Manifest.Version = "2.0.0"
+			bundle.Files["marker"] = []byte("v2")
+			sourceFixtureDirectory(t, srcDir, bundle)
+			v2Digest := bundleDigest(bundle)
+			if err := f.service.ApplyUpdatesWithApprovals(f.ctx, []string{pkg}, map[string]string{pkg: v2Digest}); err != nil {
+				close(release)
+				t.Fatalf("approved upgrade to v2 failed: %v", err)
+			}
+			if _, err := f.service.RestartService(f.ctx, pkg, "b"); err != nil {
+				close(release)
+				t.Fatalf("RestartService(b) on v2 failed: %v", err)
+			}
+			var pidB2 int
+			waitUntil(t, 5*time.Second, func() bool {
+				pidB2 = readPIDFile(pidB)
+				return pidB2 > 0 && execjobtest.Alive(pidB2)
+			}, "restarted v2 service b did not start")
+
+			close(release)
+			if err := <-oldListErrCh; err != nil {
+				t.Fatalf("stale ListServices err: %v", err)
+			}
+
+			afterList, err := f.service.ListServices(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range afterList {
+				if item.Package == pkg && item.Name == "b" {
+					if item.Phase != model.PluginServicePhaseRunning || item.DesiredState != model.PluginServiceDesiredRunning || item.DigestMismatch {
+						t.Fatalf("stale ListServices stopped restarted v2 service b: %+v", item)
+					}
+				}
+			}
+			if !execjobtest.Alive(pidB2) {
+				t.Fatalf("v2 service b process %d died after stale ListServices resumed", pidB2)
+			}
+		})
+	})
+}

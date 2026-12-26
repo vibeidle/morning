@@ -297,6 +297,7 @@ export default function PluginDetailPage() {
       return;
     }
     if (detail.enabled) {
+      if (servicesQuery.isPending) return;
       const hasImpact =
         runningJobsCount > 0 ||
         activeServicesCount > 0 ||
@@ -615,7 +616,7 @@ export default function PluginDetailPage() {
             <div className="mr-2 flex items-center">
               <Switch
                 checked={detail.enabled}
-                disabled={Boolean(detail.loadError) || busyAction}
+                disabled={Boolean(detail.loadError) || busyAction || (detail.enabled && servicesQuery.isPending)}
                 aria-label={formatMessage(pt("EnablePluginLabel"), { name: detail.name })}
                 onCheckedChange={() => void handleToggleEnable()}
               />

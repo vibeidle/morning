@@ -377,4 +377,154 @@ describe("Plugin Managed Services UI", () => {
     expect(within(disableDialog).getByText("1 failed managed service(s) will be set to stopped")).toBeTruthy();
     expect(postCalls).toEqual([]);
   });
+
+  it("blocks silent disable on installed plugins list while plugin-services query is pending", async () => {
+    const pkg: Schemas["http.PluginResp"] = {
+      name: "pending-connector",
+      digest: "d".repeat(64),
+      description: "Pending service check",
+      version: "1.0.0",
+      riskLevel: "elevated",
+      permissions: ["exec"],
+      visibility: "admin",
+      origin: "local",
+      enabled: true,
+      builtin: false,
+      documents: [],
+      tools: [],
+      inUse: {
+        activeAutomations: 0,
+        activeBots: 0,
+        referencingRules: 0,
+        referencingChats: 0,
+        pinnedPages: 0,
+        acceptedMounts: 0,
+        ownTables: 0,
+      },
+    };
+    const services: Schemas["http.PluginServiceResp"][] = [
+      {
+        package: pkg.name,
+        name: "daemon",
+        argv: ["/usr/local/bin/sample-daemon"],
+        desiredState: "running",
+        phase: "running",
+        restartCount: 0,
+        startedAt: "2026-12-27T06:00:00Z",
+        updatedAt: "2026-12-27T06:00:00Z",
+      },
+    ];
+
+    let releaseServices!: () => void;
+    const servicesPromise = new Promise<ReturnType<typeof ok<{ items: Schemas["http.PluginServiceResp"][] }>>>((resolve) => {
+      releaseServices = () => resolve(ok({ items: services }));
+    });
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/plugins") return ok({ items: [pkg] });
+      if (path === "/api/v1/plugins/jobs") return ok({ items: [] });
+      if (path === "/api/v1/plugin-services") return servicesPromise;
+      return ok({});
+    }) as never);
+
+    const postCalls: string[] = [];
+    vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
+      postCalls.push(path);
+      return ok({});
+    }) as never);
+
+    const root = createRootRoute({ component: () => <Outlet /> });
+    const installedRoute = createRoute({
+      getParentRoute: () => root,
+      path: "/settings/plugins",
+      component: PluginsInstalledPage,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([installedRoute]),
+      history: createMemoryHistory({ initialEntries: ["/settings/plugins"] }),
+    });
+
+    const qc = makeQC();
+    qc.setQueryData(["me"], { kind: "apikey", admin: true });
+    render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    const enableSwitch = await screen.findByRole("switch", { name: `Enable ${pkg.name}` });
+    expect((enableSwitch as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(enableSwitch);
+    expect(postCalls).toEqual([]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    act(() => {
+      releaseServices();
+    });
+    await waitFor(() => expect((enableSwitch as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(enableSwitch);
+    const disableDialog = await screen.findByRole("dialog");
+    expect(within(disableDialog).getByText("1 active managed service(s) will be stopped")).toBeTruthy();
+    expect(postCalls).toEqual([]);
+  });
+
+  it("blocks silent disable on plugin detail while plugin-services query is pending", async () => {
+    const pkg = "pending-detail-plugin";
+    const services: Schemas["http.PluginServiceResp"][] = [
+      {
+        package: pkg,
+        name: "daemon",
+        argv: ["/usr/local/bin/failing-daemon"],
+        desiredState: "running",
+        phase: "failed",
+        failure: "E_CRASH: crashed 5 times",
+        restartCount: 5,
+        updatedAt: "2026-12-27T06:00:00Z",
+        digestMismatch: false,
+      },
+    ];
+
+    let releaseServices!: () => void;
+    const servicesPromise = new Promise<ReturnType<typeof ok<{ items: Schemas["http.PluginServiceResp"][] }>>>((resolve) => {
+      releaseServices = () => resolve(ok({ items: services }));
+    });
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/me") return ok({ kind: "apikey", admin: true });
+      if (path === "/api/v1/plugins/{name}") return ok(makeDetail(pkg));
+      if (path === "/api/v1/plugins/jobs") return ok({ items: [] });
+      if (path === "/api/v1/plugin-services") return servicesPromise;
+      if (path === "/api/v1/plugins/{name}/logs") return ok({ name: pkg, items: [] });
+      if (path === "/api/v1/plugins/{name}/runtime") return ok({ events: [], http: [], kv: [] });
+      if (path === "/api/v1/plugins/{name}/in-use") return ok(makeDetail(pkg).inUse);
+      return ok({});
+    }) as never);
+
+    const postCalls: string[] = [];
+    vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
+      postCalls.push(path);
+      return ok({});
+    }) as never);
+
+    const qc = makeQC();
+    qc.setQueryData(["me"], { kind: "apikey", admin: true });
+    renderDetail(qc, `/settings/plugins/installed/${pkg}`);
+
+    const toggle = await screen.findByRole("switch", { name: `Enable ${pkg}` });
+    expect((toggle as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(toggle);
+    expect(postCalls).toEqual([]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    act(() => {
+      releaseServices();
+    });
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(toggle);
+    const disableDialog = await screen.findByRole("dialog");
+    expect(within(disableDialog).getByText("1 failed managed service(s) will be set to stopped")).toBeTruthy();
+    expect(postCalls).toEqual([]);
+  });
 });

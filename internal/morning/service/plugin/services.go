@@ -881,12 +881,17 @@ func (s *Service) RestartService(ctx context.Context, pkg, name string) (model.P
 	if !id.ValidPackageName(pkg) || !id.ValidSemantic(name) {
 		return model.PluginServiceStatus{}, errors.ErrInvalidArgument.New("Invalid plugin service name")
 	}
-	svcRow, err := s.store.PluginService(ctx, pkg, name)
+	initialPkg, err := s.packageRow(ctx, pkg)
 	if err != nil {
 		return model.PluginServiceStatus{}, err
 	}
-	argv, env, err := decodeServiceRow(svcRow)
-	if err != nil {
+	if initialPkg.Builtin {
+		return model.PluginServiceStatus{}, errors.ErrPermissionDenied.New("Built-in plugins cannot run managed services")
+	}
+	if !initialPkg.Enabled {
+		return model.PluginServiceStatus{}, errors.ErrUnavailable.New("Plugin is disabled")
+	}
+	if _, err := s.store.PluginService(ctx, pkg, name); err != nil {
 		return model.PluginServiceStatus{}, err
 	}
 	if _, err := s.pluginDataDir(pkg); err != nil {
@@ -919,6 +924,9 @@ func (s *Service) RestartService(ctx context.Context, pkg, name string) (model.P
 	if !pkgRow.Enabled {
 		return model.PluginServiceStatus{}, errors.ErrUnavailable.New("Plugin is disabled")
 	}
+	if pkgRow.Epoch != initialPkg.Epoch {
+		return model.PluginServiceStatus{}, errors.ErrConflict.New("Plugin lifecycle changed during restart")
+	}
 	b, diskDigest, err := s.readBundleWithDigest(pkgRow)
 	if err != nil {
 		return model.PluginServiceStatus{}, err
@@ -937,6 +945,9 @@ func (s *Service) RestartService(ctx context.Context, pkg, name string) (model.P
 	}
 
 	now := sqltype.NormalizeTime(s.nowTime().UTC())
+	var latestSvc model.PluginService
+	var argv []string
+	var env map[string]string
 	if err := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
 		persisted, pErr := tx.PluginPackage(pkg)
 		if pErr != nil {
@@ -948,6 +959,17 @@ func (s *Service) RestartService(ctx context.Context, pkg, name string) (model.P
 		if !persisted.Enabled {
 			return errors.ErrUnavailable.New("Plugin is disabled")
 		}
+		if persisted.Epoch != initialPkg.Epoch {
+			return errors.ErrConflict.New("Plugin lifecycle changed during restart")
+		}
+		row, rErr := tx.PluginService(pkg, name)
+		if rErr != nil {
+			return rErr
+		}
+		decArgv, decEnv, decErr := decodeServiceRow(row)
+		if decErr != nil {
+			return decErr
+		}
 		found, err := tx.SetPluginServiceDesiredState(pkg, name, model.PluginServiceDesiredRunning, diskDigest, now)
 		if err != nil {
 			return err
@@ -955,12 +977,15 @@ func (s *Service) RestartService(ctx context.Context, pkg, name string) (model.P
 		if !found {
 			return errors.ErrNotFound.New("Plugin service not found")
 		}
+		latestSvc = row
+		argv = decArgv
+		env = decEnv
 		return nil
 	}); err != nil {
 		return model.PluginServiceStatus{}, err
 	}
 
-	svc, err := s.launchManagedService(ctx, pkg, s.packageDirectory(pkgRow), name, argv, env, svcRow.Cwd, diskDigest, now)
+	svc, err := s.launchManagedService(ctx, pkg, s.packageDirectory(pkgRow), name, argv, env, latestSvc.Cwd, diskDigest, now)
 	if err != nil {
 		return model.PluginServiceStatus{}, err
 	}
@@ -1008,8 +1033,14 @@ func (s *Service) listServices(ctx context.Context, pkg string) ([]model.PluginS
 	}
 	digestChecks := map[string]packageDigestCheck{}
 	autoOK := s.autoApproveEnabled()
-	type serviceKey struct{ pkg, name string }
-	var drifted []serviceKey
+	type driftedService struct {
+		pkg           string
+		name          string
+		target        *managedService
+		diskDigest    string
+		pkgMismatched bool
+	}
+	var drifted []driftedService
 
 	for _, row := range rows {
 		check, seen := digestChecks[row.Package]
@@ -1017,18 +1048,26 @@ func (s *Service) listServices(ctx context.Context, pkg string) ([]model.PluginS
 			check = s.inspectPackageDigestForServices(ctx, row.Package)
 			digestChecks[row.Package] = check
 		}
+		if autoOK || !check.checked {
+			continue
+		}
 		s.mu.Lock()
 		svc := s.services[row.Package][row.Name]
-		active := svc != nil && svc.isActivePhaseLocked()
-		s.mu.Unlock()
-		if !autoOK && (row.DesiredState == model.PluginServiceDesiredRunning || active) {
-			if check.mismatched || (check.diskDigest != "" && row.ApprovedDigest != "" && check.diskDigest != row.ApprovedDigest) {
-				drifted = append(drifted, serviceKey{pkg: row.Package, name: row.Name})
+		if svc != nil && svc.isActivePhaseLocked() {
+			if check.mismatched || (check.diskDigest != "" && svc.approvedDigest != "" && svc.approvedDigest != check.diskDigest) {
+				drifted = append(drifted, driftedService{
+					pkg:           row.Package,
+					name:          row.Name,
+					target:        svc,
+					diskDigest:    check.diskDigest,
+					pkgMismatched: check.mismatched,
+				})
 			}
 		}
+		s.mu.Unlock()
 	}
 	for _, item := range drifted {
-		s.stopServiceOnDigestMismatch(ctx, item.pkg, item.name)
+		s.stopServiceIfDrifted(ctx, item.pkg, item.name, item.target, item.diskDigest, item.pkgMismatched)
 	}
 
 	s.mu.Lock()
@@ -1042,19 +1081,33 @@ func (s *Service) listServices(ctx context.Context, pkg string) ([]model.PluginS
 		check := digestChecks[row.Package]
 		svc := s.services[row.Package][row.Name]
 		active := svc != nil && svc.isActivePhaseLocked()
-		desiredOrActive := row.DesiredState == model.PluginServiceDesiredRunning || active
-		rowMismatch := !autoOK && desiredOrActive && (check.mismatched || (check.diskDigest != "" && row.ApprovedDigest != "" && check.diskDigest != row.ApprovedDigest))
+		effectiveDesired := row.DesiredState
+		effectiveApprovedDigest := row.ApprovedDigest
+		if svc != nil {
+			if svc.desiredState != "" {
+				effectiveDesired = svc.desiredState
+			}
+			if svc.approvedDigest != "" {
+				effectiveApprovedDigest = svc.approvedDigest
+			}
+		}
+		desiredOrActive := effectiveDesired == model.PluginServiceDesiredRunning || active
+		rowMismatch := !autoOK && desiredOrActive && (check.mismatched || (check.diskDigest != "" && effectiveApprovedDigest != "" && check.diskDigest != effectiveApprovedDigest))
 		status := model.PluginServiceStatus{
 			Package:        row.Package,
 			Name:           row.Name,
 			Argv:           argv,
 			Cwd:            row.Cwd,
-			DesiredState:   row.DesiredState,
+			DesiredState:   effectiveDesired,
 			Phase:          model.PluginServicePhaseStopped,
 			UpdatedAt:      row.UpdatedAt,
 			DigestMismatch: rowMismatch,
 		}
 		if svc != nil {
+			if len(svc.argv) > 0 {
+				status.Argv = slices.Clone(svc.argv)
+			}
+			status.Cwd = svc.cwd
 			status.Phase = svc.phase
 			status.Failure = svc.failure
 			status.RestartCount = svc.restartCount
@@ -1307,21 +1360,26 @@ func (s *Service) clearPackageServicesLocked(pkg string) {
 	delete(s.services, pkg)
 }
 
-func (s *Service) stopServiceOnDigestMismatch(ctx context.Context, pkg, name string) {
+func (s *Service) stopServiceIfDrifted(ctx context.Context, pkg, name string, target *managedService, diskDigest string, pkgMismatched bool) {
 	s.mu.Lock()
 	svc := s.services[pkg][name]
-	var wasRunning bool
-	var done <-chan struct{}
-	if svc != nil {
-		wasRunning = svc.isActivePhaseLocked()
-		if wasRunning || svc.desiredState == model.PluginServiceDesiredRunning {
-			svc.digestMismatch = true
-		}
-		if svc.cancel != nil {
-			svc.cancel()
-		}
-		done = svc.done
+	if svc == nil || (target != nil && svc != target) {
+		s.mu.Unlock()
+		return
 	}
+	stillDrifted := pkgMismatched || (diskDigest != "" && svc.approvedDigest != "" && svc.approvedDigest != diskDigest)
+	if !stillDrifted {
+		s.mu.Unlock()
+		return
+	}
+	wasRunning := svc.isActivePhaseLocked()
+	if wasRunning || svc.desiredState == model.PluginServiceDesiredRunning {
+		svc.digestMismatch = true
+	}
+	if svc.cancel != nil {
+		svc.cancel()
+	}
+	done := svc.done
 	s.mu.Unlock()
 	if done != nil {
 		select {
@@ -1333,6 +1391,28 @@ func (s *Service) stopServiceOnDigestMismatch(ctx context.Context, pkg, name str
 	if wasRunning {
 		s.publishServiceChanged(ctx, pkg)
 	}
+}
+
+func (s *Service) waitStoppedServicesOrRestore(ctx context.Context, pkg string, stoppedServices []string, svcDones []<-chan struct{}) error {
+	for i, done := range svcDones {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			if len(stoppedServices) > 0 {
+				recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.jobGrace+jobOutputDrain+2*time.Second)
+				defer cancel()
+				for _, rem := range svcDones[i:] {
+					select {
+					case <-rem:
+					case <-recoverCtx.Done():
+					}
+				}
+				s.restoreManagedServicesAfterRollback(recoverCtx, pkg, stoppedServices)
+			}
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 // stopServicesOnDigestMismatch gracefully stops running managed services for pkg when an unapproved
@@ -1386,16 +1466,20 @@ func (s *Service) checkActiveServicesForDigestDrift(ctx context.Context) {
 		if check.diskDigest == "" {
 			continue
 		}
-		var driftedNames []string
+		type driftedEntry struct {
+			name   string
+			target *managedService
+		}
+		var drifted []driftedEntry
 		s.mu.Lock()
 		for _, svc := range s.services[pkg] {
 			if svc != nil && svc.isActivePhaseLocked() && svc.approvedDigest != "" && svc.approvedDigest != check.diskDigest {
-				driftedNames = append(driftedNames, svc.name)
+				drifted = append(drifted, driftedEntry{name: svc.name, target: svc})
 			}
 		}
 		s.mu.Unlock()
-		for _, name := range driftedNames {
-			s.stopServiceOnDigestMismatch(ctx, pkg, name)
+		for _, entry := range drifted {
+			s.stopServiceIfDrifted(ctx, pkg, entry.name, entry.target, check.diskDigest, false)
 		}
 	}
 }

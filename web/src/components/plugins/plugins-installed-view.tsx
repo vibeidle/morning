@@ -249,6 +249,7 @@ export default function PluginsInstalledPage() {
       return;
     }
     if (pkg.enabled) {
+      if (servicesQuery.isPending) return;
       const running = runningJobsByPlugin.get(pkg.name) ?? 0;
       const activeServices = serviceCountsByPlugin.active.get(pkg.name) ?? 0;
       const failedServices = serviceCountsByPlugin.failedDesiredRunning.get(pkg.name) ?? 0;
@@ -689,7 +690,7 @@ export default function PluginsInstalledPage() {
                       <td className="border-b border-border-subtle px-2.5 py-3 align-middle">
                         <Switch
                           checked={pkg.enabled}
-                          disabled={Boolean(pkg.loadError) || busyPlugin === pkg.name}
+                          disabled={Boolean(pkg.loadError) || busyPlugin === pkg.name || (pkg.enabled && servicesQuery.isPending)}
                           aria-label={formatMessage(pt("EnablePluginLabel"), { name: pkg.name })}
                           onCheckedChange={() => void handleToggleEnable(pkg)}
                         />
