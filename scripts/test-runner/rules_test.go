@@ -12,6 +12,7 @@ func TestTemplateOnlyPlan(t *testing.T) {
 		".github/ISSUE_TEMPLATE.md",
 		".github/ISSUE_TEMPLATE/task.md",
 		".github/ISSUE_TEMPLATE/bug.yml",
+		"CHANGELOG.md",
 		"CLAUDE.md",
 		"README.zh-CN.md",
 	} {
@@ -45,5 +46,42 @@ func TestBuiltinAssetPlans(t *testing.T) {
 				t.Fatalf("%s omits %s: %+v", path, pkg, p)
 			}
 		}
+	}
+}
+
+func TestTestenvAndGateScriptRules(t *testing.T) {
+	t.Parallel()
+	g := &graph{module: "example.test/project"}
+
+	for _, file := range []string{
+		"scripts/testenv.sh",
+		"scripts/testenv.compose.yaml",
+		"scripts/testenv.Dockerfile",
+	} {
+		t.Run("testenv/"+file, func(t *testing.T) {
+			p := selectPlan(g, changeSet{paths: []string{file}}, "main", "base")
+			if !p.all || p.incomplete {
+				t.Fatalf("%s must select a complete all-package plan: %+v", file, p)
+			}
+		})
+	}
+
+	t.Run("shell-checks", func(t *testing.T) {
+		p := selectPlan(g, changeSet{paths: []string{"scripts/shell-checks.sh"}}, "main", "base")
+		if p.incomplete || p.all || !p.web || len(p.packages) != 0 {
+			t.Fatalf("scripts/shell-checks.sh should select web without incomplete fallback: %+v", p)
+		}
+	})
+
+	for _, file := range []string{
+		"scripts/release-check.sh",
+		"scripts/release-selftest.sh",
+	} {
+		t.Run("release/"+file, func(t *testing.T) {
+			p := selectPlan(g, changeSet{paths: []string{file}}, "main", "base")
+			if p.incomplete || p.all || p.web || p.swagger || p.integration || len(p.packages) != 0 {
+				t.Fatalf("%s should match an explicit non-package rule without incomplete fallback: %+v", file, p)
+			}
+		})
 	}
 }

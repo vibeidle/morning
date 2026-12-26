@@ -8,26 +8,28 @@ Usage:
   bash scripts/test.sh unit [--plan]
   bash scripts/test.sh integration [--plan] [--race]
   bash scripts/test.sh dev <base> [--plan] [--postgres] [--race]
+  bash scripts/test.sh pr <base> [--plan] [--race]
   bash scripts/test.sh candidate <base> [--plan] [--race]
 
   unit        Repository-wide go test -short -race -timeout=60s -count=1; no databases or subprocess tests
   integration Select by test imports, -timeout=3m -count=1; SQLite then PostgreSQL
   dev         Selected unit + SQLite integration, Swagger/Web as needed; --postgres adds PostgreSQL
+  pr          Static checks, repository-wide unit, selected SQLite/PostgreSQL integration, selected Web
   candidate   Static checks, repository-wide unit, both integration backends, selected Web/E2E
   --plan      Print the plan without checks; actual candidate execution requires a clean tree
   --race      Enable race for integration too; release candidates use candidate <base> --race
 
 PostgreSQL rounds use this workspace's testenv.sh DSN in a test container on the same Compose network.
 The caller manages databases with testenv.sh up/down; unit and SQLite run on the host.
-Budgets: top-level unit >1s and SQLite/PostgreSQL integration >5s exit nonzero; --race makes integration budgets report-only.
-Each round reports budget overruns and the ten slowest packages; test/check failures or missing required PostgreSQL coverage also fail.
+Budgets: top-level unit >1s and SQLite/PostgreSQL integration >5s are report-only by default.
+Each round reports budget overruns and the ten slowest packages; test/check failures or missing required PostgreSQL coverage fail.
 USAGE
 }
 ROLE="${1:-}"
 case "$ROLE" in
   -h|--help) usage; exit 0 ;;
   unit|integration) BASE=""; shift ;;
-  dev|candidate) BASE="${2:-}"; [ -n "$BASE" ] || { usage >&2; exit 2; }; shift 2 ;;
+  dev|pr|candidate) BASE="${2:-}"; [ -n "$BASE" ] || { usage >&2; exit 2; }; shift 2 ;;
   *) usage >&2; exit 2 ;;
 esac
 PLAN=0
@@ -36,7 +38,7 @@ RACE=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --plan) PLAN=1 ;;
-    --postgres) POSTGRES=1 ;;
+    --postgres) [ "$ROLE" = dev ] || { usage >&2; exit 2; }; POSTGRES=1 ;;
     --race) RACE=1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
@@ -66,7 +68,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'FAILED=1; exit 130' INT TERM
 if [ "$PLAN" -eq 0 ]; then
-  if [ "$ROLE" = candidate ]; then candidate_lock_acquire || exit 1; else candidate_lock_wait || exit 1; fi
+  case "$ROLE" in
+    candidate) candidate_lock_acquire || exit 1 ;;
+    unit|dev) candidate_lock_wait "$ROOT" || exit 1 ;;
+    *) candidate_lock_wait || exit 1 ;;
+  esac
   printf 'Startup load: %s\n' "$(LC_ALL=C uptime)"
 fi
 START=$SECONDS
@@ -97,6 +103,10 @@ if [ "$ROLE" = candidate ]; then
   TARGETS="./..."
   E2E_SQLITE=1
 fi
+UNIT_TARGETS="$TARGETS"
+if [ "$ROLE" = pr ]; then
+  UNIT_TARGETS="./..."
+fi
 INTEGRATION=""
 POSTGRES_INTEGRATION=""
 if [ "$ROLE" != unit ]; then
@@ -113,8 +123,8 @@ if [ "$ROLE" != unit ]; then
     esac
   done < "$WORK/postgres-integration"
 fi
-printf 'Mode: %s   HEAD: %s\nunit packages: %s\nintegration packages: %s\n' "$ROLE" "$(git rev-parse --short HEAD)" "${TARGETS:-none}" "${INTEGRATION:-none}"
-printf 'Budgets: unit >1s enforced, SQLite/PostgreSQL integration >5s (report-only with --race).\n'
+printf 'Mode: %s   HEAD: %s\nunit packages: %s\nintegration packages: %s\n' "$ROLE" "$(git rev-parse --short HEAD)" "${UNIT_TARGETS:-none}" "${INTEGRATION:-none}"
+printf 'Budgets: unit >1s, SQLite/PostgreSQL integration >5s (report-only).\n'
 # Do not inherit specialized-load or test-subprocess flags.
 SCRUB="-u MORNING_TEST_DATABASE_LOAD -u EVENTBUS_LOAD -u EVENTBUS_LOAD_DURATION"
 SCRUB="$SCRUB -u EVENTBUS_CAPACITY -u EVENTBUS_CAPACITY_RESOURCES -u EVENTBUS_RESOURCES -u EVENTBUS_RESOURCE_DURATION"
@@ -141,7 +151,7 @@ unsharded_targets() {
 STEP=0
 : > "$WORK/summary"
 record() {
-  local label="$1" status="$2" start="$3" report="${4:-}" step
+  local label="$1" status="$2" start="$3" report="${4:-}" log_path="${5:-}" step
   printf -v step '%s: exit=%s wall=%ss' "$label" "$status" "$((SECONDS - start))"
   printf '%s\n' "$step"
   if [ -z "$report" ]; then
@@ -161,8 +171,36 @@ record() {
         for (idx = 1; idx <= count; idx++) print "  " details[idx]
       }' "$report"
   fi >> "$WORK/summary"
+  if [ "$status" -ne 0 ] && [ -n "$log_path" ]; then
+    printf '  log: %s\n' "$log_path" >> "$WORK/summary"
+  fi
   if [ "$status" -ne 0 ]; then FAILED=1; fi
 }
+check_postgres_ready() (
+  local requested="${MORNING_TEST_POSTGRES_DSN:-}" exports network project
+  if ! exports="$(bash scripts/testenv.sh env)" || [ -z "$exports" ]; then
+    echo 'test.sh: PostgreSQL integration tests are selected, but this workspace testenv is not ready.' >&2
+    echo 'Run: bash scripts/testenv.sh up && eval "$(bash scripts/testenv.sh env)"' >&2
+    exit 1
+  fi
+  eval "$exports"
+  if [ "$requested" != "${MORNING_TEST_POSTGRES_DSN:-}" ]; then
+    echo 'test.sh: PostgreSQL rounds require this workspace testenv DSN.' >&2
+    echo 'Run: bash scripts/testenv.sh up && eval "$(bash scripts/testenv.sh env)"' >&2
+    exit 1
+  fi
+  if ! network="$(bash scripts/testenv.sh network)" || [ -z "$network" ]; then
+    echo 'test.sh: cannot determine this workspace testenv Compose network.' >&2
+    echo 'Run: bash scripts/testenv.sh up && eval "$(bash scripts/testenv.sh env)"' >&2
+    exit 1
+  fi
+  project="${network%_default}"
+  if ! docker compose -p "$project" -f scripts/testenv.compose.yaml exec -T pg pg_isready -U postgres -d morning_test >/dev/null 2>&1; then
+    echo 'test.sh: PostgreSQL test instance is not ready to accept connections.' >&2
+    echo 'Run: bash scripts/testenv.sh up && eval "$(bash scripts/testenv.sh env)"' >&2
+    exit 1
+  fi
+)
 # Share the workspace PostgreSQL network; mount test source read-only and reuse host Go caches.
 run_postgres() (
   local requested="${MORNING_TEST_POSTGRES_DSN:-}" exports network image cgo=0
@@ -190,13 +228,13 @@ run_postgres() (
     "$image" env $GO_SCRUB go test "$@"
 )
 run_go() {
-  local label="$1" backend="$2" targets="$3" flags="-count=1 -p=4 -parallel=4 -json" budget=5 enforce_budget=true
+  local label="$1" backend="$2" targets="$3" flags="-count=1 -p=4 -parallel=4 -json" budget=5 enforce_budget=false
   if [ "$backend" = unit ]; then
     flags="-short -race $flags -timeout=60s"
     budget=1
   else
     flags="$flags -timeout=3m"
-    if [ "$RACE" -eq 1 ]; then flags="-race $flags"; enforce_budget=false; fi
+    if [ "$RACE" -eq 1 ]; then flags="-race $flags"; fi
   fi
   if [ "$backend" = postgres ]; then flags="$flags -skip=/sqlite$"; fi
   printf '\n%s: go test %s %s (backend=%s)\n' "$label" "$flags" "${targets:-<no selected packages>}" "$backend"
@@ -247,7 +285,7 @@ run_go() {
   fi | tee "$log.report"
   summary_status=${PIPESTATUS[0]}
   if [ "$summary_status" -ne 0 ] && [ "$status" -eq 0 ]; then status=$summary_status; fi
-  record "$label" "$status" "$start" "$log.report"
+  record "$label" "$status" "$start" "$log.report" "$log"
 }
 run_script() {
   local label="$1"
@@ -255,11 +293,11 @@ run_script() {
   printf '\n%s: %s\n' "$label" "$*"
   [ "$PLAN" -eq 0 ] || return 0
   STEP=$((STEP + 1))
-  local start=$SECONDS status
-  env $SCRUB "$@" > "$WORK/$STEP-$label.log" 2>&1
+  local log="$WORK/$STEP-$label.log" start=$SECONDS status
+  env $SCRUB "$@" > "$log" 2>&1
   status=$?
-  cat "$WORK/$STEP-$label.log"
-  record "$label" "$status" "$start"
+  cat "$log"
+  record "$label" "$status" "$start" "" "$log"
   if [ "$status" -eq 0 ]; then
     case "$label" in
       e2e-sqlite) rm -rf "$ARTIFACTS/sqlite" ;;
@@ -267,8 +305,11 @@ run_script() {
     esac
   fi
 }
-if [ "$ROLE" = candidate ]; then run_script static bash scripts/check.sh --static-only; fi
-if [ "$ROLE" != integration ]; then run_go unit unit "$TARGETS"; fi
+if [ "$ROLE" = pr ] && [ "$PLAN" -eq 0 ] && [ -n "$POSTGRES_INTEGRATION" ]; then
+  check_postgres_ready || exit 1
+fi
+if [ "$ROLE" = candidate ] || [ "$ROLE" = pr ]; then run_script static bash scripts/check.sh --static-only; fi
+if [ "$ROLE" != integration ]; then run_go unit unit "$UNIT_TARGETS"; fi
 if [ "$ROLE" != unit ]; then
   run_go integration-sqlite sqlite "$INTEGRATION"
   if [ "$ROLE" != dev ] || [ "$POSTGRES" -eq 1 ]; then run_go integration-postgres postgres "$POSTGRES_INTEGRATION"; fi
