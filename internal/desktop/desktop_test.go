@@ -2,6 +2,9 @@ package desktop
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -347,5 +350,132 @@ func TestWebErrorFallbackShowsDiagnosticForSchemaErrors(t *testing.T) {
 	genericHTML := webErrorFallbackHTML("en", errors.Describe(errors.ErrUnavailable.New("backend offline")))
 	if !strings.Contains(genericHTML, `data-morning-fallback="offline"`) {
 		t.Fatalf("non-schema error should still render offline fallback page: %s", genericHTML)
+	}
+}
+
+func TestWebSchemePreservesSchemaErrorAcrossReload(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("/tmp", "w2-schema-reload-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	locale := "en"
+	var state webSchemaErrorState
+	startupDone := make(chan struct{})
+	close(startupDone)
+	handler := wrapWebSchemeSchemaFallback(
+		webSchemeProxyWithStartup(socketClient(dir), func() string { return locale }, startupDone, 0),
+		func() string { return locale },
+		state.current,
+	)
+
+	schemaErr := errors.Define(
+		"schema.database_too_new",
+		errors.Conflict,
+		"Database schema is newer than this morning build supports",
+		"Install the morning version that last migrated this database, or a later one.",
+	).New("morning.db is at schema version 99 (last migrated by morning v9.9.9); this build (v0.0.2) supports up to version 2. No database changes were made.")
+	state.record(describeDesktopError(schemaErr))
+
+	for attempt := range 2 {
+		req := httptest.NewRequest(http.MethodGet, webPreviewOrigin+"/", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		body := rec.Body.String()
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("reload attempt %d status = %d, want 502", attempt+1, rec.Code)
+		}
+		if !strings.Contains(body, `data-morning-fallback="diagnostic"`) {
+			t.Fatalf("reload attempt %d replaced schema diagnostic with non-diagnostic page: %s", attempt+1, body)
+		}
+		for _, want := range []string{"schema.database_too_new", "morning.db is at schema version 99", "v9.9.9", "Install the morning version"} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("reload attempt %d diagnostic missing %q: %s", attempt+1, want, body)
+			}
+		}
+	}
+
+	locale = "zh-Hans"
+	zhReq := httptest.NewRequest(http.MethodGet, webPreviewOrigin+"/", nil)
+	zhRec := httptest.NewRecorder()
+	handler.ServeHTTP(zhRec, zhReq)
+	if !strings.Contains(zhRec.Body.String(), `lang="zh-Hans"`) || !strings.Contains(zhRec.Body.String(), "schema.database_too_new") {
+		t.Fatalf("zh-Hans reload did not preserve localized schema diagnostic: %s", zhRec.Body.String())
+	}
+
+	locale = "en"
+	state.record(describeDesktopError(errors.ErrUnavailable.New("backend offline")))
+	offlineReq := httptest.NewRequest(http.MethodGet, webPreviewOrigin+"/", nil)
+	offlineRec := httptest.NewRecorder()
+	handler.ServeHTTP(offlineRec, offlineReq)
+	if offlineRec.Code != http.StatusBadGateway || !strings.Contains(offlineRec.Body.String(), `data-morning-fallback="offline"`) {
+		t.Fatalf("non-schema error reload = %d %s, want generic offline fallback", offlineRec.Code, offlineRec.Body.String())
+	}
+
+	state.record(describeDesktopError(schemaErr))
+	okHandler := wrapWebSchemeSchemaFallback(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "<html><body>morning app</body></html>")
+		}),
+		func() string { return "en" },
+		state.current,
+	)
+	okRec := httptest.NewRecorder()
+	okHandler.ServeHTTP(okRec, httptest.NewRequest(http.MethodGet, webPreviewOrigin+"/", nil))
+	if okRec.Code != http.StatusOK || !strings.Contains(okRec.Body.String(), "morning app") {
+		t.Fatalf("healthy upstream response = %d %s, want 200 morning app", okRec.Code, okRec.Body.String())
+	}
+
+	raw502Handler := wrapWebSchemeSchemaFallback(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, "upstream gateway error")
+		}),
+		func() string { return "en" },
+		state.current,
+	)
+	raw502Rec := httptest.NewRecorder()
+	raw502Handler.ServeHTTP(raw502Rec, httptest.NewRequest(http.MethodGet, webPreviewOrigin+"/", nil))
+	if raw502Rec.Code != http.StatusBadGateway || raw502Rec.Body.String() != "upstream gateway error" {
+		t.Fatalf("non-offline 502 response = %d %q, want untouched upstream gateway error", raw502Rec.Code, raw502Rec.Body.String())
+	}
+}
+
+func TestPreservedSchemaFallbackHTML(t *testing.T) {
+	t.Parallel()
+	schemaReport := errors.Describe(errors.Define(
+		"schema.backup_failed",
+		errors.Internal,
+		"Pre-migration database backup failed",
+		"Check disk space.",
+	).New("disk full"))
+	otherReport := errors.Describe(errors.ErrUnavailable.New("offline"))
+
+	html, ok := preservedSchemaFallbackHTML("offline", false, "en", schemaReport)
+	if !ok || !strings.Contains(html, `data-morning-fallback="diagnostic"`) || !strings.Contains(html, "schema.backup_failed") {
+		t.Fatalf("offline fallback with schema error = (%q, %v), want diagnostic HTML", html, ok)
+	}
+	for _, tc := range []struct {
+		name      string
+		kind      string
+		connected bool
+		report    *errors.Report
+	}{
+		{"already diagnostic", "diagnostic", false, schemaReport},
+		{"app loaded", "", false, schemaReport},
+		{"service reconnected", "offline", true, schemaReport},
+		{"non-schema error", "offline", false, otherReport},
+		{"nil error", "offline", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, ok := preservedSchemaFallbackHTML(tc.kind, tc.connected, "en", tc.report); ok || got != "" {
+				t.Fatalf("preservedSchemaFallbackHTML(%q, %v, %v) = (%q, %v), want empty/false", tc.kind, tc.connected, tc.report, got, ok)
+			}
+		})
 	}
 }

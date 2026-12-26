@@ -32,7 +32,11 @@ type State struct {
 
 // openSQLiteRO opens an existing SQLite file in read-only mode without immutable=1 or query_only(ON)
 // so uncommitted WAL frames remain visible and VACUUM INTO can run on the same connection.
+// Scalar functions must be registered before sql.Open because modernc.org/sqlite loads them at connect time.
 func openSQLiteRO(path string) (*sql.DB, error) {
+	if err := sqlite.RegisterScalarFunctions(); err != nil {
+		return nil, err
+	}
 	q := url.Values{}
 	q.Set("mode", "ro")
 	q.Add("_pragma", "busy_timeout(5000)")

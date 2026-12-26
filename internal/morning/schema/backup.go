@@ -17,7 +17,6 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/vibeidle/morning/pkg/database/sqlite"
 	"github.com/vibeidle/morning/pkg/xlog"
 )
 
@@ -36,6 +35,9 @@ var vacuumSQLite = func(ctx context.Context, conn *sql.DB, destPath string) erro
 	_, err := conn.ExecContext(ctx, "VACUUM INTO ?", destPath)
 	return err
 }
+
+// syncBackupDir fsyncs the backups parent directory; tests may override it to simulate sync failures.
+var syncBackupDir = syncDir
 
 // Manifest describes a pre-migration SQLite backup directory.
 type Manifest struct {
@@ -139,9 +141,6 @@ func backupSQLite(
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
-	if err := sqlite.RegisterScalarFunctions(); err != nil {
-		return fail(err)
-	}
 	if err := os.MkdirAll(backupsDir, 0o755); err != nil {
 		return fail(err)
 	}
@@ -230,8 +229,8 @@ func backupSQLite(
 	}
 	committed = true
 	if runtime.GOOS != "windows" {
-		if err := syncDir(backupsDir); err != nil {
-			xlog.WithError(logger.Warn(), err).Str("path", backupsDir).Msg("Failed to sync backups directory after pre-migration backup")
+		if err := syncBackupDir(backupsDir); err != nil {
+			return fail(err)
 		}
 	}
 	if err := pruneBackups(backupsDir, finalName); err != nil {

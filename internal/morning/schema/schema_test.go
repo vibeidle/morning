@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -483,5 +485,134 @@ func TestPostgresPrepareWarnsWithoutDSNAndMonotonicStamp(t *testing.T) {
 	}
 	if err := Stamp(t.Context(), h, 1, "v0.0.1", "old"); !errors.Is(err, ErrVersionRegression) {
 		t.Fatalf("PG regression Stamp(1) err = %v, want ErrVersionRegression", err)
+	}
+}
+
+func TestPrepareSQLiteExpressionIndexFreshProcess(t *testing.T) {
+	const sentinelEnv = "MORNING_TEST_PREPARE_SQLITE_EXPRESSION_INDEX"
+	if os.Getenv(sentinelEnv) == "1" {
+		home := os.Getenv("MORNING_TEST_HOME")
+		dbPath := os.Getenv("MORNING_TEST_DB")
+		res, err := PrepareSQLite(
+			t.Context(),
+			home,
+			[]SQLiteTarget{{Name: "morning.db", Path: dbPath}},
+			CurrentVersion,
+			"v0.0.2",
+			CurrentHash(database.SQLite),
+			zerolog.Nop(),
+		)
+		if err != nil {
+			t.Fatalf("PrepareSQLite() in fresh process failed: %v", err)
+		}
+		if !res.Created || res.Path == "" {
+			t.Fatalf("PrepareSQLite() = %+v, want Created=true with backup path", res)
+		}
+		if _, err := os.Stat(filepath.Join(res.Path, "morning.db")); err != nil {
+			t.Fatalf("backup morning.db missing: %v", err)
+		}
+		return
+	}
+
+	t.Parallel()
+	home := t.TempDir()
+	dbPath := filepath.Join(home, "db", "morning.db")
+	conn := openRawTestSQLite(t, dbPath, false)
+	if _, err := conn.ExecContext(t.Context(), `
+		CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+		CREATE INDEX idx_items_name_lower ON items(unicode_lower(name));
+		INSERT INTO items (id, name) VALUES ('1', 'Alice');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestPrepareSQLiteExpressionIndexFreshProcess$", "-test.v")
+	cmd.Env = append(
+		os.Environ(),
+		sentinelEnv+"=1",
+		"MORNING_TEST_HOME="+home,
+		"MORNING_TEST_DB="+dbPath,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("fresh-process PrepareSQLite failed: %v\n%s", err, out)
+	}
+
+	entries, err := os.ReadDir(filepath.Join(home, "backups"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 backup directory, got %d", len(entries))
+	}
+	backupDBPath := filepath.Join(home, "backups", entries[0].Name(), "morning.db")
+	backupConn, err := openSQLiteRO(backupDBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backupConn.Close()
+	var name string
+	if err := backupConn.QueryRowContext(t.Context(), "SELECT name FROM items WHERE unicode_lower(name) = 'alice'").Scan(&name); err != nil {
+		t.Fatalf("querying backed-up expression index failed: %v", err)
+	}
+	if name != "Alice" {
+		t.Fatalf("backed-up name = %q, want Alice", name)
+	}
+}
+
+func TestBackupFailureOnSyncDirFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "db", "morning.db")
+	c := openRawTestSQLite(t, dbPath, false)
+	if _, err := c.ExecContext(t.Context(), "CREATE TABLE items (id TEXT PRIMARY KEY);"); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+
+	prev := syncBackupDir
+	t.Cleanup(func() { syncBackupDir = prev })
+	syncBackupDir = func(string) error {
+		return fmt.Errorf("simulated parent directory fsync I/O error")
+	}
+
+	if runtime.GOOS == "windows" {
+		res, err := PrepareSQLite(
+			t.Context(),
+			dir,
+			[]SQLiteTarget{{Name: "morning.db", Path: dbPath}},
+			CurrentVersion,
+			"v0.0.2",
+			CurrentHash(database.SQLite),
+			zerolog.Nop(),
+		)
+		if err != nil || !res.Created {
+			t.Fatalf("windows PrepareSQLite() = (%+v, %v), want Created=true without parent dir fsync", res, err)
+		}
+		return
+	}
+
+	_, err := PrepareSQLite(
+		t.Context(),
+		dir,
+		[]SQLiteTarget{{Name: "morning.db", Path: dbPath}},
+		CurrentVersion,
+		"v0.0.2",
+		CurrentHash(database.SQLite),
+		zerolog.Nop(),
+	)
+	if !errors.Is(err, ErrBackupFailed) {
+		t.Fatalf("PrepareSQLite() error = %v, want ErrBackupFailed", err)
+	}
+	report := errors.Describe(err)
+	backupsDir := filepath.Join(dir, "backups")
+	for _, want := range []string{backupsDir, "simulated parent directory fsync I/O error", "No database changes were made."} {
+		if !strings.Contains(report.Detail, want) {
+			t.Fatalf("detail = %q, want %q", report.Detail, want)
+		}
 	}
 }
