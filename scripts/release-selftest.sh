@@ -175,16 +175,47 @@ if check_case 'release-check --wait 08 decimal parsing' 0 --wait 08; then
   fi
 fi
 
+wait_fresh_second() {
+  local s0
+  s0="$(date +%s)"
+  while [ "$(date +%s)" = "$s0" ]; do
+    "$RELEASE_TEST_SLEEP" 0.05
+  done
+}
+
 rm -rf "$RELEASE_TEST_POLL_DIR" && mkdir -p "$RELEASE_TEST_POLL_DIR"
 printf '2\n' > "$RELEASE_TEST_POLL_DIR/1.sleep"
 printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"queued","conclusion":null}]}]\n' "$SHA" > "$RELEASE_TEST_POLL_DIR/1.json"
-printf '2\n' > "$RELEASE_TEST_POLL_DIR/2.sleep"
 printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"success"}]}]\n' "$SHA" > "$RELEASE_TEST_POLL_DIR/2.json"
 cp "$RELEASE_TEST_POLL_DIR/2.json" "$RELEASE_TEST_POLL_DIR/last.json"
 export RELEASE_TEST_REAL_SLEEP=1 RELEASE_CHECK_POLL_SECONDS=15
-if check_case 'release-check --wait slow query late success rejected' 1 --wait 3; then
+wait_fresh_second
+if check_case 'release-check --wait deadline reached before retry stops polling' 1 --wait 3; then
   if ! grep -Fq 'Timed out waiting for build.yml run on main' "$T/output"; then
-    printf 'FAIL release-check --wait slow query late success rejected: expected timeout message\n' >&2
+    printf 'FAIL release-check --wait deadline reached before retry stops polling: expected timeout message\n' >&2
+    FAILED=$((FAILED + 1))
+  fi
+  if [ "$(wc -l < "$RELEASE_TEST_LOG" | tr -d ' ')" -ne 1 ]; then
+    printf 'FAIL release-check --wait deadline reached before retry stops polling: expected 1 poll, got %s\n' "$(wc -l < "$RELEASE_TEST_LOG" | tr -d ' ')" >&2
+    FAILED=$((FAILED + 1))
+  fi
+fi
+
+rm -rf "$RELEASE_TEST_POLL_DIR" && mkdir -p "$RELEASE_TEST_POLL_DIR"
+printf '1\n' > "$RELEASE_TEST_POLL_DIR/1.sleep"
+printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"queued","conclusion":null}]}]\n' "$SHA" > "$RELEASE_TEST_POLL_DIR/1.json"
+printf '1\n' > "$RELEASE_TEST_POLL_DIR/2.sleep"
+printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"success"}]}]\n' "$SHA" > "$RELEASE_TEST_POLL_DIR/2.json"
+cp "$RELEASE_TEST_POLL_DIR/2.json" "$RELEASE_TEST_POLL_DIR/last.json"
+export RELEASE_TEST_REAL_SLEEP=1 RELEASE_CHECK_POLL_SECONDS=1
+wait_fresh_second
+if check_case 'release-check --wait in-flight late success at deadline rejected' 1 --wait 3; then
+  if ! grep -Fq 'Timed out waiting for build.yml run on main' "$T/output"; then
+    printf 'FAIL release-check --wait in-flight late success at deadline rejected: expected timeout message\n' >&2
+    FAILED=$((FAILED + 1))
+  fi
+  if [ "$(wc -l < "$RELEASE_TEST_LOG" | tr -d ' ')" -ne 2 ]; then
+    printf 'FAIL release-check --wait in-flight late success at deadline rejected: expected 2 polls, got %s\n' "$(wc -l < "$RELEASE_TEST_LOG" | tr -d ' ')" >&2
     FAILED=$((FAILED + 1))
   fi
 fi
@@ -210,6 +241,19 @@ for bad_poll in 0 00 -1 abc; do
     PASSED=$((PASSED + 1))
   else
     printf 'FAIL release-check invalid poll %s: exit=%s, want=2 without API call\n' "$bad_poll" "$status" >&2
+    FAILED=$((FAILED + 1))
+  fi
+done
+
+for bad_wait in 0 00 -1 abc; do
+  : > "$RELEASE_TEST_LOG"
+  status=0
+  PATH="$T/tools:$PATH" "$BASH_BIN" "$ROOT/scripts/release-check.sh" "$SHA" example/morning --wait "$bad_wait" > "$T/output" 2>&1 || status=$?
+  if [ "$status" -eq 2 ] && [ ! -s "$RELEASE_TEST_LOG" ] && grep -Fq 'Usage: bash scripts/release-check.sh' "$T/output"; then
+    printf 'ok   release-check invalid --wait %s rejected before API call\n' "$bad_wait"
+    PASSED=$((PASSED + 1))
+  else
+    printf 'FAIL release-check invalid --wait %s: exit=%s, want=2 with usage and no API call\n' "$bad_wait" "$status" >&2
     FAILED=$((FAILED + 1))
   fi
 done

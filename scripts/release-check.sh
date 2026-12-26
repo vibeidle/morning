@@ -27,6 +27,10 @@ if [ "$#" -ge 3 ]; then
       exit 2
     fi
     TIMEOUT=$((10#$4))
+    if [ "$TIMEOUT" -le 0 ]; then
+      usage
+      exit 2
+    fi
   fi
 fi
 
@@ -71,7 +75,7 @@ fi
 
 attempt=0
 while true; do
-  if [ "$WAIT_MODE" -eq 1 ] && [ "$attempt" -gt 0 ] && [ "$SECONDS" -gt "$deadline" ]; then
+  if [ "$WAIT_MODE" -eq 1 ] && [ "$attempt" -gt 0 ] && [ "$SECONDS" -ge "$deadline" ]; then
     echo "Timed out waiting for build.yml run on main for $SHA in $REPO" >&2
     exit 1
   fi
@@ -79,13 +83,13 @@ while true; do
   runs="$(gh api --method GET --paginate --slurp \
     "repos/$REPO/actions/workflows/build.yml/runs" \
     -f "head_sha=$SHA" -f per_page=100)"
-  if [ "$WAIT_MODE" -eq 1 ] && [ "$SECONDS" -gt "$deadline" ]; then
+  if [ "$WAIT_MODE" -eq 1 ] && [ "$SECONDS" -ge "$deadline" ]; then
     echo "Timed out waiting for build.yml run on main for $SHA in $REPO" >&2
     exit 1
   fi
   status=0
   check_runs "$runs" || status=$?
-  if [ "$WAIT_MODE" -eq 1 ] && [ "$SECONDS" -gt "$deadline" ]; then
+  if [ "$WAIT_MODE" -eq 1 ] && [ "$SECONDS" -ge "$deadline" ]; then
     echo "Timed out waiting for build.yml run on main for $SHA in $REPO" >&2
     exit 1
   fi
