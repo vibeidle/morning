@@ -231,7 +231,7 @@ func newRootCommand(out io.Writer, started *bool, rawArgs []string) *cobra.Comma
 		if err != nil {
 			return err
 		}
-		status, _, err := daemon.StartProcess(cmd.Context(), home, cfg.Home, childArgs...)
+		status, _, err := daemon.StartProcess(cmd.Context(), home, cfg.Home, daemon.ServiceStartReadyTimeout, childArgs...)
 		if err != nil {
 			return err
 		}

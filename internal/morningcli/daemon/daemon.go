@@ -60,6 +60,10 @@ const (
 
 	// startupLogScanBytes limits the log tail searched for startup failure records.
 	startupLogScanBytes = 64 << 10
+
+	// ServiceStartReadyTimeout bounds how long `morning server start` waits for readiness,
+	// accommodating pre-migration backups and migrations on large databases.
+	ServiceStartReadyTimeout = 10 * time.Minute
 )
 
 // startReadyTimeout, stopWaitTimeout, scanStopGrace, and verifyStopGrace are package defaults;
@@ -413,20 +417,24 @@ func Start(ctx context.Context, cfg config.Config) (*ipc.Status, bool, error) {
 	if _, err := config.ValidateHome(cfg.Home); err != nil {
 		return nil, false, err
 	}
-	return StartProcess(ctx, cfg.Home, cfg.Root, "agent-session", InternalCommand, "--agent", cfg.Agent)
+	return StartProcess(ctx, cfg.Home, cfg.Root, startReadyTimeout, "agent-session", InternalCommand, "--agent", cfg.Agent)
 }
 
 // StartProcess launches this executable and uses the data directory's control socket to await readiness.
-// One 25-second deadline covers readiness probes and status reads. If another instance becomes ready first,
-// StartProcess returns its status with started=false. Pass no credentials in args: the collector reloads .env
-// and the inherited environment, replacing stale HOME and nonce values. The child opens its own rotating JSON log
-// rather than inheriting a log descriptor; the parent reads a safe startup failure summary there.
-func StartProcess(ctx context.Context, home, root string, args ...string) (*ipc.Status, bool, error) {
+// readyTimeout covers readiness probes and status reads (defaulting to startReadyTimeout when non-positive).
+// If another instance becomes ready first, StartProcess returns its status with started=false.
+// Pass no credentials in args: the child reloads .env and the inherited environment, replacing stale HOME
+// and nonce values. The child opens its own rotating JSON log rather than inheriting a log descriptor;
+// the parent reads a safe startup failure summary there.
+func StartProcess(ctx context.Context, home, root string, readyTimeout time.Duration, args ...string) (*ipc.Status, bool, error) {
 	home, err := filepath.EvalSymlinks(home)
 	if err != nil {
 		return nil, false, err
 	}
-	readyCtx, cancel := context.WithTimeout(ctx, startReadyTimeout)
+	if readyTimeout <= 0 {
+		readyTimeout = startReadyTimeout
+	}
+	readyCtx, cancel := context.WithTimeout(ctx, readyTimeout)
 	defer cancel()
 	status, err := Status(readyCtx, home)
 	if err == nil {
@@ -488,7 +496,7 @@ func StartProcess(ctx context.Context, home, root string, args ...string) (*ipc.
 			if ctx.Err() != nil {
 				return nil, false, ctx.Err()
 			}
-			return nil, false, errors.ErrDeadlineExceeded.Newf("The daemon did not become ready within %s and was signaled to stop", startReadyTimeout)
+			return nil, false, errors.ErrDeadlineExceeded.Newf("The daemon did not become ready within %s and was signaled to stop", readyTimeout)
 		case <-done:
 			if status, err := Status(readyCtx, home); err == nil {
 				return status, false, nil

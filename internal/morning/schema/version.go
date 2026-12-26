@@ -1,0 +1,105 @@
+// Package schema manages database schema versioning, pre-migration backups, and downgrade guards.
+package schema
+
+import (
+	"slices"
+	"time"
+
+	"github.com/vibeidle/morning/pkg/database"
+	"github.com/vibeidle/morning/pkg/errors"
+)
+
+// CurrentVersion is the schema revision expected and stamped by this build.
+// Revision 1 is the implicit v0.0.1 schema before schema_meta existed.
+// Revision 2 adds schema_meta.
+const CurrentVersion int64 = 2
+
+// Revision records the registered schema fingerprint for a numbered schema version.
+type Revision struct {
+	Version        int64
+	SQLite         string
+	Postgres       string
+	DataOnlyReason string
+}
+
+// revisions is append-only. Never edit a line that has reached main.
+var revisions = []Revision{
+	{
+		Version:  1,
+		SQLite:   "6233b6edd21a5b3a05e239586e333e05bb751182d666ba620fda74e1696c1b6d",
+		Postgres: "d2b95cf62035c547019089447951a6dc89ce8176afb8772fb10ff2562d8d1b32",
+	},
+	{
+		Version:  2,
+		SQLite:   "50acb43c5db459cc33e24c0a1e65f6fb5080ad7567f97bb82555df6218086de7",
+		Postgres: "ec28749e2f5abf5b8307459740538f86cb6fed9126286da398e4e16ef242fbe0",
+	},
+}
+
+// Schema guard and backup error definitions.
+var (
+	// ErrDatabaseTooNew indicates a database was migrated by a newer morning schema version.
+	ErrDatabaseTooNew = errors.Define(
+		"schema.database_too_new",
+		errors.Conflict,
+		"Database schema is newer than this morning build supports",
+		"Install the morning version that last migrated this database, or a later one. To stay on this version, restore a matching pre-migration backup from MORNING_HOME/backups.",
+	)
+	// ErrBackupFailed indicates pre-migration SQLite backup failed before any database writes occurred.
+	ErrBackupFailed = errors.Define(
+		"schema.backup_failed",
+		errors.Internal,
+		"Pre-migration database backup failed",
+		"Check disk space and permissions for MORNING_HOME/backups, then start morning again.",
+	)
+	// ErrInvalidSchemaState indicates corrupted, unreadable, or invalid schema metadata.
+	ErrInvalidSchemaState = errors.Define(
+		"schema.invalid_state",
+		errors.Conflict,
+		"Database schema metadata is invalid or unreadable",
+		"Verify that the configured database files are valid SQLite or PostgreSQL databases, or restore a matching backup.",
+	)
+	// ErrVersionRegression indicates stamping refused to overwrite a newer recorded schema version.
+	ErrVersionRegression = errors.Define(
+		"schema.version_regression",
+		errors.Conflict,
+		"Database schema version cannot move backward",
+		"Install the morning version that last migrated this database, or restore a matching pre-migration backup.",
+	)
+)
+
+// Meta stores the completed schema revision for a SQLite file or PostgreSQL schema.
+type Meta struct {
+	ID         int64     `json:"id" gorm:"column:id;type:bigint;primaryKey;autoIncrement:false"`
+	Version    int64     `json:"version" gorm:"column:version;type:bigint;not null"`
+	AppVersion string    `json:"appVersion" gorm:"column:app_version;type:text;not null"`
+	SchemaHash string    `json:"schemaHash" gorm:"column:schema_hash;type:text;not null"`
+	UpdatedAt  time.Time `json:"updatedAt" gorm:"column:updated_at;type:time;not null"`
+}
+
+// TableName returns the physical table name for schema metadata.
+func (Meta) TableName() string { return "schema_meta" }
+
+// Revisions returns a copy of the append-only schema revision table.
+func Revisions() []Revision {
+	return slices.Clone(revisions)
+}
+
+// RegisteredHash returns the registered fingerprint for version and backend, or empty if absent.
+func RegisteredHash(version int64, backend database.Backend) string {
+	for _, rev := range revisions {
+		if rev.Version != version {
+			continue
+		}
+		if backend == database.PostgreSQL {
+			return rev.Postgres
+		}
+		return rev.SQLite
+	}
+	return ""
+}
+
+// CurrentHash returns the registered fingerprint for CurrentVersion and backend.
+func CurrentHash(backend database.Backend) string {
+	return RegisteredHash(CurrentVersion, backend)
+}

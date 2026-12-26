@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,6 +59,13 @@ func shouldLoadWebOfflinePage(hasWindow, appLoaded bool) bool {
 
 func shouldAutoReloadFallback(kind string, serviceConnected bool) bool {
 	return kind == "offline" && serviceConnected
+}
+
+func webErrorFallbackHTML(locale string, description *errors.Report) string {
+	if description != nil && strings.HasPrefix(description.Code, "schema.") {
+		return webDiagnosticPage(locale, description.Text())
+	}
+	return localizedWebOfflinePage(locale)
 }
 
 // TestWebActionsWindowProbe records shell actions without opening external apps.
@@ -328,7 +336,7 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 		logger.Error().Str("code", description.Code).Str("detail", description.Detail).Msg(description.Message)
 		if shouldLoadWebOfflinePage(webWindow != nil, webAppLoaded) {
 			webFallbackLoaded = true
-			webWindow.Page().LoadHTML(localizedWebOfflinePage(mygo.App.Locale()), webFallbackBaseURL)
+			webWindow.Page().LoadHTML(webErrorFallbackHTML(mygo.App.Locale(), description), webFallbackBaseURL)
 		}
 	}
 	openWebWindow := func() {

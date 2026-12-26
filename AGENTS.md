@@ -26,3 +26,4 @@ Repository guide for contributors and coding agents working on `github.com/vibei
 - Keep private notes in `.local/`; never commit credentials, private hosts, or real chat content.
 - Add AGPLv3-compatible dependencies only on first real use.
 - Never push, tag a release, deploy, or touch real data without explicit authorization.
+- Any change to persisted tables, columns, or indexes, or any startup step that rewrites or deletes existing rows, must bump `schema.CurrentVersion` and append a revision; never edit a revision already on `main`.

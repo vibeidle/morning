@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/vibeidle/morning/internal/testutil"
+	"github.com/vibeidle/morning/pkg/errors"
 )
 
 // TestSSH runs serially because it changes SSH_CONNECTION.
@@ -322,4 +323,29 @@ func TestHandleBeforeQuitSessionEnding(t *testing.T) {
 			t.Fatalf("quitting=%v asyncCalled=%v prevented=%v", quitting, asyncCalled, event.DefaultPrevented())
 		}
 	})
+}
+
+func TestWebErrorFallbackShowsDiagnosticForSchemaErrors(t *testing.T) {
+	t.Parallel()
+	schemaErr := errors.Define(
+		"schema.database_too_new",
+		errors.Conflict,
+		"Database schema is newer than this morning build supports",
+		"Install the morning version that last migrated this database, or a later one.",
+	).New("morning.db is at schema version 99 (last migrated by morning v9.9.9); this build (v0.0.2) supports up to version 2. No database changes were made.")
+
+	html := webErrorFallbackHTML("en", errors.Describe(schemaErr))
+	if !strings.Contains(html, `data-morning-fallback="diagnostic"`) {
+		t.Fatalf("schema error fallback did not render diagnostic page: %s", html)
+	}
+	for _, want := range []string{"schema.database_too_new", "morning.db is at schema version 99", "v9.9.9", "Install the morning version"} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("diagnostic page missing %q: %s", want, html)
+		}
+	}
+
+	genericHTML := webErrorFallbackHTML("en", errors.Describe(errors.ErrUnavailable.New("backend offline")))
+	if !strings.Contains(genericHTML, `data-morning-fallback="offline"`) {
+		t.Fatalf("non-schema error should still render offline fallback page: %s", genericHTML)
+	}
 }

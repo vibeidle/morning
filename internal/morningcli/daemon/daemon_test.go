@@ -893,3 +893,106 @@ func TestRunReadOnlyRunDirReturnsInternalSocketError(t *testing.T) {
 		t.Fatalf("Run() error detail = %q, want %q", got, "Cannot listen on the daemon socket")
 	}
 }
+
+// TestStartProcessHelper serves as a test subprocess for TestStartProcessReadyTimeoutContract.
+func TestStartProcessHelper(t *testing.T) {
+	mode := os.Getenv("MORNING_TEST_START_PROCESS_HELPER")
+	if mode == "" {
+		return
+	}
+	home := os.Getenv("MORNING_HOME")
+	nonce := os.Getenv(nonceEnv)
+	switch mode {
+	case "slow_ready":
+		time.Sleep(350 * time.Millisecond)
+		if err := os.MkdirAll(filepath.Join(home, "run"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		served := make(chan struct{})
+		markServed := sync.OnceFunc(func() { close(served) })
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+			writeFakeEnvelope(t, w, ipc.Health{PID: os.Getpid(), Nonce: nonce})
+		})
+		mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
+			writeFakeEnvelope(t, w, ipc.Status{
+				Daemon: ipc.DaemonStatus{State: ipc.DaemonRunning, PID: os.Getpid(), Home: home},
+			})
+			markServed()
+		})
+		listener, cleanup, err := listenUnixSocket(SocketPath(home), func(err error) error { return err })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cleanup()
+		srv := &http.Server{Handler: protocolHandler(mux)}
+		go func() { _ = srv.Serve(listener) }()
+		select {
+		case <-served:
+			time.Sleep(50 * time.Millisecond)
+		case <-time.After(5 * time.Second):
+		}
+		_ = srv.Close()
+	case "early_exit":
+		LogStartupFailure(home, errors.ErrConflict.New("simulated startup failure"))
+		os.Exit(1)
+	}
+}
+
+// TestStartProcessReadyTimeoutContract runs serially because it modifies startReadyTimeout and sets helper env vars.
+func TestStartProcessReadyTimeoutContract(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: subprocess")
+	}
+	if startReadyTimeout != 25*time.Second {
+		t.Fatalf("collector startReadyTimeout = %s, want 25s", startReadyTimeout)
+	}
+	if ServiceStartReadyTimeout != 10*time.Minute {
+		t.Fatalf("ServiceStartReadyTimeout = %s, want 10m", ServiceStartReadyTimeout)
+	}
+
+	t.Run("waits_beyond_collector_deadline_for_server_start", func(t *testing.T) {
+		_, home := testConfig(t)
+		previous := startReadyTimeout
+		startReadyTimeout = 150 * time.Millisecond
+		t.Cleanup(func() { startReadyTimeout = previous })
+
+		t.Setenv("MORNING_TEST_START_PROCESS_HELPER", "slow_ready")
+		status, started, err := StartProcess(
+			t.Context(),
+			home,
+			home,
+			2*time.Second,
+			"-test.run=^TestStartProcessHelper$",
+		)
+		if err != nil {
+			t.Fatalf("StartProcess() with longer server deadline failed: %v", err)
+		}
+		if !started || status == nil || status.Daemon.State != ipc.DaemonRunning {
+			t.Fatalf("StartProcess() = status=%+v started=%v, want started running daemon", status, started)
+		}
+	})
+
+	t.Run("fails_immediately_when_child_exits_early", func(t *testing.T) {
+		_, home := testConfig(t)
+		t.Setenv("MORNING_TEST_START_PROCESS_HELPER", "early_exit")
+		startedAt := time.Now()
+		_, _, err := StartProcess(
+			t.Context(),
+			home,
+			home,
+			ServiceStartReadyTimeout,
+			"-test.run=^TestStartProcessHelper$",
+		)
+		elapsed := time.Since(startedAt)
+		if !errors.Is(err, errStart) {
+			t.Fatalf("StartProcess() error = %v, want errStart", err)
+		}
+		if !strings.Contains(errors.Describe(err).Detail, "simulated startup failure") {
+			t.Fatalf("StartProcess() detail = %q, want simulated startup failure", errors.Describe(err).Detail)
+		}
+		if elapsed > 5*time.Second {
+			t.Fatalf("StartProcess() waited %s after early child exit, want immediate return", elapsed)
+		}
+	})
+}
