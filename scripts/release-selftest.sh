@@ -14,99 +14,17 @@ go build -o "$T/release-signer" ./internal/update/release
 export MORNING_UPDATE_PRIVATE_KEY="$(cat "$KEYDIR/update.key")"
 export RELEASE_TEST_SIGNER="$T/release-signer"
 mkdir -p "$T/tools" "$T/repo/scripts" "$T/repo/web"
-export RELEASE_TEST_LOG="$T/commands" RELEASE_TEST_RESPONSE="$T/response.json"
+export RELEASE_TEST_LOG="$T/commands"
 SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-LATER=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 FAILED=0
 PASSED=0
 
 cat > "$T/tools/gh" <<'TOOL'
 #!/bin/bash
-printf '%s\n' "$*" >> "$RELEASE_TEST_LOG"
-cat "$RELEASE_TEST_RESPONSE"
-exit "${RELEASE_TEST_API_EXIT:-0}"
+printf 'gh %s\n' "$*" >> "$RELEASE_TEST_LOG"
+exit 1
 TOOL
 chmod +x "$T/tools/gh"
-
-check_case() {
-  local name="$1" want="$2" status=0
-  : > "$RELEASE_TEST_LOG"
-  PATH="$T/tools:$PATH" "$BASH_BIN" "$ROOT/scripts/release-check.sh" "$SHA" example/morning > "$T/output" 2>&1 || status=$?
-  if [ "$status" -ne "$want" ]; then
-    printf 'FAIL %s: exit=%s, want=%s\n' "$name" "$status" "$want" >&2
-    cat "$T/output" >&2
-    FAILED=$((FAILED + 1))
-    return
-  fi
-  if ! grep -Fxq "api --method GET --paginate --slurp repos/example/morning/actions/workflows/build.yml/runs -f head_sha=$SHA -f per_page=100" "$RELEASE_TEST_LOG"; then
-    printf 'FAIL %s: query must target build.yml and the full SHA, including pagination\n' "$name" >&2
-    FAILED=$((FAILED + 1))
-    return
-  fi
-  if [ "$want" -eq 0 ]; then
-    if ! grep -Fq "Verified build.yml success for $SHA" "$T/output"; then
-      printf 'FAIL %s: missing success receipt\n' "$name" >&2
-      FAILED=$((FAILED + 1))
-      return
-    fi
-  elif grep -Fq 'Verified build.yml success' "$T/output"; then
-    printf 'FAIL %s: rejected commit reported success\n' "$name" >&2
-    FAILED=$((FAILED + 1))
-    return
-  fi
-  printf 'ok   %s\n' "$name"
-  PASSED=$((PASSED + 1))
-}
-
-printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"success"}]}]\n' "$SHA" > "$RELEASE_TEST_RESPONSE"
-check_case 'exact green SHA' 0
-printf '[{"workflow_runs":[{"head_sha":"%s","event":"workflow_dispatch","status":"completed","conclusion":"success"}]}]\n' "$SHA" > "$RELEASE_TEST_RESPONSE"
-check_case 'lone workflow_dispatch success' 0
-printf '[{"workflow_runs":[{"head_sha":"%s","event":"pull_request","status":"completed","conclusion":"success"}]}]\n' "$SHA" > "$RELEASE_TEST_RESPONSE"
-check_case 'pull_request success alone cannot pass' 1
-printf '[{"workflow_runs":[{"head_sha":"%s","event":"pull_request","status":"completed","conclusion":"success"},{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"success"}]}]\n' "$SHA" "$SHA" > "$RELEASE_TEST_RESPONSE"
-check_case 'pull_request success with push success' 0
-for conclusion in failure cancelled timed_out skipped neutral action_required stale; do
-  printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"%s"}]}]\n' "$SHA" "$conclusion" > "$RELEASE_TEST_RESPONSE"
-  check_case "$conclusion SHA" 1
-done
-for status in queued in_progress; do
-  printf '[{"workflow_runs":[{"head_sha":"%s","event":"push","status":"%s","conclusion":null}]}]\n' "$SHA" "$status" > "$RELEASE_TEST_RESPONSE"
-  check_case "$status SHA" 1
-done
-printf '[{"workflow_runs":[]}]\n' > "$RELEASE_TEST_RESPONSE"
-check_case 'no run for SHA' 1
-printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"success"}]}]\n' "$LATER" > "$RELEASE_TEST_RESPONSE"
-check_case 'only a later commit is green' 1
-printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"success"},{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"cancelled"}]}]\n' "$LATER" "$SHA" > "$RELEASE_TEST_RESPONSE"
-check_case 'cancelled SHA with later green main' 1
-printf '[{"workflow_runs":[{"head_sha":"%s","event":"push","status":"completed","conclusion":"cancelled"},{"head_sha":"%s","event":"workflow_dispatch","status":"completed","conclusion":"success"}]}]\n' "$SHA" "$SHA" > "$RELEASE_TEST_RESPONSE"
-check_case 'same page cancelled push then dispatch success' 0
-printf '[{"workflow_runs":[{"head_sha":"%s","event":"workflow_dispatch","status":"completed","conclusion":"success"},{"head_sha":"%s","event":"push","status":"completed","conclusion":"cancelled"}]}]\n' "$SHA" "$SHA" > "$RELEASE_TEST_RESPONSE"
-check_case 'same page dispatch success then cancelled push' 0
-printf '[{"workflow_runs":[{"head_sha":"%s","event":"push","status":"completed","conclusion":"failure"},{"head_sha":"%s","event":"push","status":"completed","conclusion":"success"}]}]\n' "$SHA" "$SHA" > "$RELEASE_TEST_RESPONSE"
-check_case 'same page failed push then push success' 0
-printf '[{"workflow_runs":[{"head_sha":"%s","event":"push","status":"completed","conclusion":"failure"}]},{"workflow_runs":[{"head_sha":"%s","event":"push","status":"completed","conclusion":"success"}]}]\n' "$SHA" "$SHA" > "$RELEASE_TEST_RESPONSE"
-check_case 'one exact success on an older page is sufficient' 0
-printf '[{"workflow_runs":[{"head_sha":"%s","event":"push","status":"in_progress","conclusion":"success"}]}]\n' "$SHA" > "$RELEASE_TEST_RESPONSE"
-check_case 'incomplete run cannot pass even with a success conclusion' 1
-printf '[{"workflow_runs":[{"head_sha":"%s","event":"push","status":"completed","conclusion":"success"}]}]\n' "$SHA" > "$RELEASE_TEST_RESPONSE"
-export RELEASE_TEST_API_EXIT=17
-check_case 'GitHub API failure' 17
-unset RELEASE_TEST_API_EXIT
-printf 'not JSON\n' > "$RELEASE_TEST_RESPONSE"
-check_case 'malformed API response' 1
-
-: > "$RELEASE_TEST_LOG"
-status=0
-PATH="$T/tools:$PATH" "$BASH_BIN" "$ROOT/scripts/release-check.sh" abc123 example/morning > "$T/output" 2>&1 || status=$?
-if [ "$status" -eq 2 ] && [ ! -s "$RELEASE_TEST_LOG" ]; then
-  printf 'ok   short SHA rejected before API call\n'
-  PASSED=$((PASSED + 1))
-else
-  printf 'FAIL short SHA: exit=%s, want=2 without API call\n' "$status" >&2
-  FAILED=$((FAILED + 1))
-fi
 
 cp "$ROOT/scripts/release-publish.sh" "$T/repo/scripts/"
 verify_tag_case() {
@@ -130,29 +48,31 @@ done
 
 (cd "$ROOT" && go run ./scripts/test-runner contracts -verify-script) > "$T/workflow-verify.sh"
 
-cp "$ROOT/scripts/release-check.sh" "$T/repo/scripts/"
 export RELEASE_TEST_SHA="$SHA"
 cat > "$T/tools/git" <<'TOOL'
 #!/bin/bash
 printf 'git %s\n' "$*" >> "$RELEASE_TEST_LOG"
 if [ "$*" != 'rev-parse HEAD' ]; then exit 2; fi
+if [ "${RELEASE_TEST_GIT_EXIT:-0}" -ne 0 ]; then
+  echo 'fatal: not a git repository' >&2
+  exit "$RELEASE_TEST_GIT_EXIT"
+fi
 printf '%s\n' "$RELEASE_TEST_SHA"
 TOOL
 chmod +x "$T/tools/git"
-printf '[{"workflow_runs":[{"head_sha":"%s","status":"completed","conclusion":"success"}]}]\n' "$SHA" > "$RELEASE_TEST_RESPONSE"
 printf 'sha=%s\n' "$SHA" > "$T/want-workflow-output"
 
 workflow_verify_case() {
-  local tag="$1" want="$2" status=0
+  local name="$1" tag="$2" want="$3" status=0
   : > "$RELEASE_TEST_LOG"
   : > "$T/workflow-output"
   (
     cd "$T/repo" || exit 1
-    PATH="$T/tools:$PATH" GITHUB_REF_NAME="$tag" GITHUB_REPOSITORY=example/morning \
+    PATH="$T/tools:$PATH" GITHUB_REF_NAME="$tag" \
       GITHUB_OUTPUT="$T/workflow-output" "$BASH_BIN" -e "$T/workflow-verify.sh"
   ) > "$T/output" 2>&1 || status=$?
   if [ "$status" -ne "$want" ]; then
-    printf 'FAIL workflow verify %s: exit=%s, want=%s\n' "$tag" "$status" "$want" >&2
+    printf 'FAIL workflow verify %s: exit=%s, want=%s\n' "$name" "$status" "$want" >&2
     cat "$T/output" >&2
     FAILED=$((FAILED + 1))
     return
@@ -160,29 +80,28 @@ workflow_verify_case() {
   if [ "$want" -eq 0 ]; then
     if ! diff -u "$T/want-workflow-output" "$T/workflow-output" ||
       ! grep -Fxq 'git rev-parse HEAD' "$RELEASE_TEST_LOG" ||
-      ! grep -Fxq "api --method GET --paginate --slurp repos/example/morning/actions/workflows/build.yml/runs -f head_sha=$SHA -f per_page=100" "$RELEASE_TEST_LOG"; then
-      printf 'FAIL workflow verify %s: expected checked SHA output and query\n' "$tag" >&2
+      grep -Fq 'gh ' "$RELEASE_TEST_LOG"; then
+      printf 'FAIL workflow verify %s: expected pinned SHA output from git without gh calls\n' "$name" >&2
       FAILED=$((FAILED + 1))
       return
     fi
   elif [ "$want" -eq 2 ]; then
     if [ -s "$RELEASE_TEST_LOG" ] || [ -s "$T/workflow-output" ] ||
       ! grep -Fq 'Invalid release tag:' "$T/output"; then
-      printf 'FAIL workflow verify %s: must reject before SHA query or output\n' "$tag" >&2
+      printf 'FAIL workflow verify %s: must reject before git call or output\n' "$name" >&2
       FAILED=$((FAILED + 1)); return
     fi
-  elif [ -s "$T/workflow-output" ] || ! grep -Fq 'No completed successful build.yml run' "$T/output"; then
-    printf 'FAIL workflow verify %s: failed verification exposed a publishable SHA\n' "$tag" >&2
+  elif [ -s "$T/workflow-output" ] || ! grep -Fxq 'git rev-parse HEAD' "$RELEASE_TEST_LOG"; then
+    printf 'FAIL workflow verify %s: git failure must fail without writing SHA output\n' "$name" >&2
     FAILED=$((FAILED + 1)); return
   fi
-  printf 'ok   workflow verify %s\n' "$tag"
+  printf 'ok   workflow verify %s\n' "$name"
   PASSED=$((PASSED + 1))
 }
 
-workflow_verify_case v0.0.1 0
-workflow_verify_case v0.0.1-rc.1 2
-printf '[{"workflow_runs":[]}]\n' > "$RELEASE_TEST_RESPONSE"
-workflow_verify_case v0.0.1 1
+workflow_verify_case 'valid tag' v0.0.1 0
+workflow_verify_case 'invalid tag' v0.0.1-rc.1 2
+RELEASE_TEST_GIT_EXIT=128 workflow_verify_case 'git rev-parse failure' v0.0.1 128
 rm "$T/tools/git"
 
 cp "$ROOT/scripts/build.sh" "$ROOT/scripts/install.ps1" "$T/repo/scripts/"

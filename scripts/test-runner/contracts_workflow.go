@@ -78,22 +78,67 @@ func checkReleaseWorkflow(root string) error {
 	return validateReleaseWorkflow(workflow)
 }
 
+var releaseVerificationJobs = []string{"verify-go", "verify-web-static", "verify-web-test"}
+
+func decodeWorkflowNeeds(name string, node yaml.Node) ([]string, error) {
+	if node.Kind == 0 {
+		return nil, nil
+	}
+	if node.Kind == yaml.ScalarNode {
+		return []string{node.Value}, nil
+	}
+	var needs []string
+	if err := node.Decode(&needs); err != nil {
+		return nil, fmt.Errorf("jobs.%s.needs: %w", name, err)
+	}
+	return needs, nil
+}
+
 func validateReleaseWorkflow(workflow releaseWorkflow) error {
 	if _, err := releaseVerifyScript(workflow); err != nil {
 		return err
+	}
+	for _, name := range releaseVerificationJobs {
+		job, ok := workflow.Jobs[name]
+		if !ok {
+			return fmt.Errorf("jobs.%s: missing job", name)
+		}
+		needs, err := decodeWorkflowNeeds(name, job.Needs)
+		if err != nil {
+			return err
+		}
+		required := []string{"verify"}
+		for _, dependency := range required {
+			if !slices.Contains(needs, dependency) {
+				return fmt.Errorf("jobs.%s.needs: must directly need %s", name, dependency)
+			}
+		}
+		if err := requireSuccessfulNeeds(job.If, needs, required); err != nil {
+			return fmt.Errorf("jobs.%s.if: %w", name, err)
+		}
+		checkout := false
+		for _, step := range job.Steps {
+			if strings.HasPrefix(step.Uses, "actions/checkout@") {
+				checkout = true
+				if !workflowReference(step.With["ref"], "needs.verify.outputs.sha") {
+					return fmt.Errorf("jobs.%s: checkout ref must use needs.verify.outputs.sha", name)
+				}
+			}
+		}
+		if !checkout {
+			return fmt.Errorf("jobs.%s: missing verified checkout", name)
+		}
 	}
 	for _, name := range []string{"build", "release", "image"} {
 		job, ok := workflow.Jobs[name]
 		if !ok {
 			return fmt.Errorf("jobs.%s: missing job", name)
 		}
-		var needs []string
-		if job.Needs.Kind == yaml.ScalarNode {
-			needs = []string{job.Needs.Value}
-		} else if err := job.Needs.Decode(&needs); err != nil {
-			return fmt.Errorf("jobs.%s.needs: %w", name, err)
+		needs, err := decodeWorkflowNeeds(name, job.Needs)
+		if err != nil {
+			return err
 		}
-		required := []string{"verify"}
+		required := append([]string{"verify"}, releaseVerificationJobs...)
 		if name != "build" {
 			required = append(required, "build")
 		}

@@ -96,7 +96,7 @@ var pathRules = []pathRule{
 		effect: effect{web: true, why: "build, E2E, and shell-checks scripts provide the artifacts and runtime"},
 	},
 	{
-		match:  isOneOf("scripts/release-check.sh", "scripts/release-selftest.sh"),
+		match:  isOneOf("scripts/release-selftest.sh"),
 		effect: effect{why: "release gate scripts are verified by scripts/release-selftest.sh and do not select application packages"},
 	},
 	{

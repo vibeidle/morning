@@ -75,7 +75,6 @@ func TestTestenvAndGateScriptRules(t *testing.T) {
 	})
 
 	for _, file := range []string{
-		"scripts/release-check.sh",
 		"scripts/release-selftest.sh",
 		"scripts/release-verify.sh",
 	} {
