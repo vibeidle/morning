@@ -1,3 +1,5 @@
+//go:build unix
+
 package main
 
 import (
@@ -518,6 +520,180 @@ esac
 	time.Sleep(150 * time.Millisecond)
 	if _, err := os.Stat(completedFile); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("terminated static lane child still wrote completion marker after barrier opened")
+	}
+}
+
+func TestPrInterruptWholeProcessGroupKillsTrappingChildBeforeLockRelease(t *testing.T) {
+	t.Parallel()
+
+	repoRoot, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	repo := filepath.Join(work, "repo")
+	scriptsDir := filepath.Join(repo, "scripts")
+	fakeBin := filepath.Join(work, "bin")
+	stateDir := filepath.Join(work, "state")
+	tmpDir := filepath.Join(work, "tmp")
+	for _, dir := range []string{scriptsDir, fakeBin, stateDir, tmpDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, name := range []string{"test.sh", "candidate-lock.sh"} {
+		data, err := os.ReadFile(filepath.Join(repoRoot, "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(scriptsDir, name), data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	blockFirstRoundFile := filepath.Join(stateDir, "block-round-1")
+	childPidFile := filepath.Join(stateDir, "static.pid")
+	enteredFile := filepath.Join(stateDir, "static.entered")
+	termFile := filepath.Join(stateDir, "term")
+	releaseFile := filepath.Join(stateDir, "static.release")
+	doneFile := filepath.Join(stateDir, "done")
+	if err := os.WriteFile(blockFirstRoundFile, []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	checkStub := `#!/usr/bin/env bash
+set -u
+if [ -e "` + blockFirstRoundFile + `" ]; then
+  rm -f "` + blockFirstRoundFile + `"
+  trap 'touch "` + termFile + `"' TERM
+  printf '%s\n' "$$" > "` + childPidFile + `"
+  : > "` + enteredFile + `"
+  while [ ! -e "` + releaseFile + `" ]; do
+    sleep 0.05 || true
+  done
+  printf 'done\n' > "` + doneFile + `"
+fi
+`
+	if err := os.WriteFile(filepath.Join(scriptsDir, "check.sh"), []byte(checkStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeGo := `#!/usr/bin/env bash
+set -eu
+case "${1:-}" in
+  build) cp "$0" "$3" ;;
+  plan|integration|test) exit 0 ;;
+  skips) printf 'fail: 0\nover-budget total: 0\nhard-over-budget total: 0\n' ;;
+  *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(fakeGo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	runGit(t, repo, "init", "-q")
+	runGit(t, repo, "add", "scripts")
+	runGit(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "fixture")
+
+	cmdEnv := append(os.Environ(),
+		"PATH="+fakeBin+":"+os.Getenv("PATH"),
+		"TMPDIR="+tmpDir,
+		"CI=",
+	)
+	cmd := exec.CommandContext(t.Context(), "/bin/bash", "scripts/test.sh", "pr", "HEAD")
+	cmd.Dir = repo
+	cmd.Env = cmdEnv
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out := &lockedBuffer{}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start test.sh pr: %v", err)
+	}
+	parentPID := cmd.Process.Pid
+
+	waitForFile(t, enteredFile, 5*time.Second)
+
+	pidRaw, err := os.ReadFile(childPidFile)
+	if err != nil {
+		t.Fatalf("read child pid: %v", err)
+	}
+	childPID, err := strconv.Atoi(strings.TrimSpace(string(pidRaw)))
+	if err != nil {
+		t.Fatalf("parse child pid %q: %v", string(pidRaw), err)
+	}
+	t.Cleanup(func() {
+		_ = os.WriteFile(releaseFile, []byte("cleanup\n"), 0o644)
+		_ = syscall.Kill(-parentPID, syscall.SIGKILL)
+		_ = syscall.Kill(childPID, syscall.SIGKILL)
+	})
+
+	lockDir := filepath.Join(repo, ".git", "morning-candidate.lock")
+	waitForFile(t, lockDir, 5*time.Second)
+
+	pidAlive := func(pid int) bool {
+		if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+			return false
+		}
+		statOut, err := exec.CommandContext(t.Context(), "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+		if err != nil {
+			return false
+		}
+		stat := strings.TrimSpace(string(statOut))
+		return stat != "" && !strings.ContainsAny(stat, "Zz")
+	}
+
+	if !pidAlive(childPID) {
+		t.Fatalf("expected child PID %d to be alive before SIGTERM", childPID)
+	}
+
+	if err := syscall.Kill(-parentPID, syscall.SIGTERM); err != nil {
+		t.Fatalf("send SIGTERM to test.sh process group -%d: %v", parentPID, err)
+	}
+
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- cmd.Wait() }()
+	select {
+	case waitErr := <-waitDone:
+		if waitErr == nil {
+			t.Fatalf("test.sh pr exited 0 after process-group SIGTERM, want exit 130:\n%s", out.String())
+		}
+		if exitErr, ok := errors.AsType[*exec.ExitError](waitErr); !ok || exitErr.ExitCode() != 130 {
+			t.Fatalf("test.sh pr err=%v, want exit 130:\n%s", waitErr, out.String())
+		}
+	case <-time.After(10 * time.Second):
+		_ = syscall.Kill(-parentPID, syscall.SIGKILL)
+		t.Fatalf("timed out waiting for test.sh pr after process-group SIGTERM:\n%s", out.String())
+	}
+
+	if _, err := os.Stat(lockDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("candidate lock still present after test.sh exited: err=%v\n%s", err, out.String())
+	}
+
+	childAliveAfterExit := pidAlive(childPID)
+
+	round2 := exec.CommandContext(t.Context(), "/bin/bash", "scripts/test.sh", "pr", "HEAD")
+	round2.Dir = repo
+	round2.Env = cmdEnv
+	round2Out, round2Err := round2.CombinedOutput()
+	if round2Err != nil {
+		t.Fatalf("second test.sh pr round failed: %v\n%s", round2Err, round2Out)
+	}
+
+	if err := os.WriteFile(releaseFile, []byte("open\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(250 * time.Millisecond)
+
+	_, termErr := os.Stat(termFile)
+	_, doneErr := os.Stat(doneFile)
+	if childAliveAfterExit || !errors.Is(doneErr, os.ErrNotExist) {
+		t.Fatalf("whole-process-group SIGTERM leaked trapping static child PID %d past lock release: childAliveAfterExit=%v doneWritten=%v termTrapped=%v\n%s",
+			childPID, childAliveAfterExit, doneErr == nil, termErr == nil, out.String())
+	}
+	if termErr != nil {
+		t.Fatalf("expected static child to observe SIGTERM before SIGKILL escalation: %v\n%s", termErr, out.String())
 	}
 }
 

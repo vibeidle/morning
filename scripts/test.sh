@@ -89,102 +89,152 @@ fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/morning-test.XXXXXX")" || exit 1
 FAILED=0
 ACTIVE_PIDS=""
-pid_is_alive() {
-  local stat
-  stat="$(ps -o stat= -p "$1" 2>/dev/null || true)"
-  case "$stat" in
-    ''|*[Zz]*) return 1 ;;
-    *) return 0 ;;
-  esac
-}
-list_descendants() {
-  local pid="$1" child
-  for child in $(pgrep -P "$pid" 2>/dev/null || true); do
-    printf '%s\n' "$child"
-    list_descendants "$child"
+filter_live_pids() {
+  local csv="" out="" p pid stat
+  for p in "$@"; do
+    [ -n "$p" ] || continue
+    csv="${csv:+$csv,}$p"
   done
-}
-collect_tree_pids() {
-  local seed pid found="" out="" p
-  for seed in "$@"; do
-    [ -n "$seed" ] || continue
-    found="$found $seed"
-    for pid in $(list_descendants "$seed"); do
-      found="$found $pid"
-    done
-  done
-  for p in $found; do
-    case " $out " in
-      *" $p "*) ;;
-      *) out="${out:+$out }$p" ;;
+  [ -n "$csv" ] || return 0
+  while read -r pid stat; do
+    [ -n "$pid" ] || continue
+    case "$stat" in
+      ''|*[Zz]*) ;;
+      *) out="${out:+$out }$pid" ;;
     esac
-  done
+  done < <(ps -o pid=,stat= -p "$csv" 2>/dev/null || true)
   printf '%s' "$out"
 }
-kill_descendants() {
-  local sig="$1" pid="$2" child
-  for child in $(pgrep -P "$pid" 2>/dev/null || true); do
-    kill_descendants "$sig" "$child"
+collect_live_active_pids() {
+  local self_pgid="$1" pgids="$2" seeds="$3"
+  local pgid p child queue="" visited="" pgid_csv="" next_queue="" parent_csv=""
+  for pgid in $pgids; do
+    [ -n "$pgid" ] || continue
+    [ "$pgid" = "$$" ] && continue
+    case " $visited " in
+      *" $pgid "*) ;;
+      *)
+        visited="${visited:+$visited }$pgid"
+        queue="${queue:+$queue }$pgid"
+        ;;
+    esac
+    if [ "$pgid" != "$self_pgid" ]; then
+      pgid_csv="${pgid_csv:+$pgid_csv,}$pgid"
+    fi
   done
-  kill "-$sig" "$pid" 2>/dev/null || true
+  if [ -n "$pgid_csv" ]; then
+    for p in $(pgrep -g "$pgid_csv" 2>/dev/null || true); do
+      [ "$p" = "$$" ] && continue
+      case " $visited " in
+        *" $p "*) ;;
+        *)
+          visited="${visited:+$visited }$p"
+          queue="${queue:+$queue }$p"
+          ;;
+      esac
+    done
+  fi
+  for p in $seeds; do
+    [ -n "$p" ] || continue
+    [ "$p" = "$$" ] && continue
+    case " $visited " in
+      *" $p "*) ;;
+      *)
+        visited="${visited:+$visited }$p"
+        queue="${queue:+$queue }$p"
+        ;;
+    esac
+  done
+  while [ -n "$queue" ]; do
+    next_queue=""
+    parent_csv=""
+    for p in $queue; do
+      parent_csv="${parent_csv:+$parent_csv,}$p"
+    done
+    for child in $(pgrep -P "$parent_csv" 2>/dev/null || true); do
+      [ "$child" = "$$" ] && continue
+      case " $visited " in
+        *" $child "*) ;;
+        *)
+          visited="${visited:+$visited }$child"
+          next_queue="${next_queue:+$next_queue }$child"
+          ;;
+      esac
+    done
+    queue="$next_queue"
+  done
+  filter_live_pids $visited
+}
+signal_lane_groups() {
+  local sig="$1" self_pgid="$2" pgids="$3" pgid
+  for pgid in $pgids; do
+    if [ -n "$pgid" ] && [ "$pgid" != "$self_pgid" ]; then
+      kill "-$sig" -- "-$pgid" 2>/dev/null || true
+    fi
+  done
+}
+remove_active_pid() {
+  local target="$1" kept="" p
+  for p in $ACTIVE_PIDS; do
+    if [ "$p" != "$target" ]; then
+      kept="${kept:+$kept }$p"
+    fi
+  done
+  ACTIVE_PIDS="$kept"
 }
 stop_active_pids() {
   [ -n "$ACTIVE_PIDS" ] || return 0
-  local pids="$ACTIVE_PIDS" tree_pids new_pids p alive i=0
+  trap '' INT TERM
+  set +m
+  local pids="$ACTIVE_PIDS" self_pgid live_pids seen_pids="" p i=0 term_deadline=$((SECONDS + 3))
   ACTIVE_PIDS=""
-  tree_pids="$(collect_tree_pids $pids)"
-  for p in $tree_pids; do
+  self_pgid="$(ps -o pgid= -p "$$" 2>/dev/null || true)"
+  self_pgid="${self_pgid//[!0-9]/}"
+  live_pids="$(collect_live_active_pids "$self_pgid" "$pids" "$pids")"
+  signal_lane_groups TERM "$self_pgid" "$pids"
+  for p in $live_pids; do
+    seen_pids="${seen_pids:+$seen_pids }$p"
     kill -TERM "$p" 2>/dev/null || true
   done
-  for p in $pids; do
-    kill_descendants TERM "$p"
-  done
-  while [ "$i" -lt 25 ]; do
-    new_pids="$(collect_tree_pids $tree_pids)"
-    for p in $new_pids; do
-      case " $tree_pids " in
+  while [ "$i" -lt 25 ] && [ "$SECONDS" -lt "$term_deadline" ]; do
+    live_pids="$(collect_live_active_pids "$self_pgid" "$pids" "$live_pids")"
+    [ -n "$live_pids" ] || break
+    for p in $live_pids; do
+      case " $seen_pids " in
         *" $p "*) ;;
         *)
-          tree_pids="$tree_pids $p"
+          seen_pids="${seen_pids:+$seen_pids }$p"
           kill -TERM "$p" 2>/dev/null || true
           ;;
       esac
     done
-    alive=0
-    for p in $tree_pids; do
-      if pid_is_alive "$p"; then
-        alive=1
-        break
-      fi
-    done
-    [ "$alive" -eq 0 ] && break
     sleep 0.1
     i=$((i + 1))
   done
-  tree_pids="$(collect_tree_pids $tree_pids)"
-  for p in $tree_pids; do
-    if pid_is_alive "$p"; then
+  live_pids="$(collect_live_active_pids "$self_pgid" "$pids" "$live_pids")"
+  if [ -n "$live_pids" ]; then
+    signal_lane_groups KILL "$self_pgid" "$pids"
+    for p in $live_pids; do
       kill -KILL "$p" 2>/dev/null || true
-    fi
-  done
-  i=0
-  while [ "$i" -lt 20 ]; do
-    alive=0
-    for p in $tree_pids; do
-      if pid_is_alive "$p"; then
-        alive=1
-        break
-      fi
     done
-    [ "$alive" -eq 0 ] && break
-    sleep 0.05
-    i=$((i + 1))
-  done
+    i=0
+    while [ "$i" -lt 40 ]; do
+      live_pids="$(collect_live_active_pids "$self_pgid" "$pids" "$live_pids")"
+      [ -n "$live_pids" ] || break
+      signal_lane_groups KILL "$self_pgid" "$pids"
+      for p in $live_pids; do
+        kill -KILL "$p" 2>/dev/null || true
+      done
+      sleep 0.05
+      i=$((i + 1))
+    done
+  fi
   for p in $pids; do
     wait "$p" 2>/dev/null || true
   done
 }
 cleanup() {
+  trap '' INT TERM
   stop_active_pids
   if [ -f "$WORK/e2e-build" ] && [ "${E2E_KEEP_STACK:-0}" != 1 ]; then
     local image
@@ -195,7 +245,7 @@ cleanup() {
   candidate_lock_release
 }
 trap cleanup EXIT
-trap 'FAILED=1; stop_active_pids; exit 130' INT TERM
+trap 'trap "" INT TERM; FAILED=1; stop_active_pids; exit 130' INT TERM
 if [ "$PLAN" -eq 0 ]; then
   case "$ROLE" in
     candidate|pr) candidate_lock_acquire || exit 1 ;;
@@ -444,6 +494,9 @@ run_script() {
 wait_pr_lane() {
   local lane="$1" pid="$2" status=0
   wait "$pid" || status=$?
+  if [ -z "$(pgrep -g "$pid" 2>/dev/null || true)" ]; then
+    remove_active_pid "$pid"
+  fi
   if [ "$status" -ne 0 ]; then
     FAILED=1
   fi
@@ -707,7 +760,9 @@ if [ "$ROLE" = pr ]; then
     go_pid=""
     postgres_pid=""
     web_test_pid=""
+    set -m
     (
+      set +m
       trap - EXIT INT TERM
       CANDIDATE_LOCK_OWNED=0
       FAILED=0
@@ -718,10 +773,13 @@ if [ "$ROLE" = pr ]; then
       if [ "$pr_lanes" -ge 3 ] && [ -z "${GOMAXPROCS:-}" ]; then export GOMAXPROCS=4; fi
       run_script static bash scripts/check.sh --static-only
       exit "$FAILED"
-    ) > "$WORK/lane-static.out" 2>&1 &
+    ) </dev/null > "$WORK/lane-static.out" 2>&1 &
     static_pid=$!
+    set +m
     ACTIVE_PIDS="$ACTIVE_PIDS $static_pid"
+    set -m
     (
+      set +m
       trap - EXIT INT TERM
       CANDIDATE_LOCK_OWNED=0
       FAILED=0
@@ -735,11 +793,14 @@ if [ "$ROLE" = pr ]; then
       run_go unit unit "$UNIT_TARGETS"
       run_go integration-sqlite sqlite "$INTEGRATION"
       exit "$FAILED"
-    ) > "$WORK/lane-go.out" 2>&1 &
+    ) </dev/null > "$WORK/lane-go.out" 2>&1 &
     go_pid=$!
+    set +m
     ACTIVE_PIDS="$ACTIVE_PIDS $go_pid"
     if [ -n "$POSTGRES_INTEGRATION" ]; then
+      set -m
       (
+        set +m
         trap - EXIT INT TERM
         CANDIDATE_LOCK_OWNED=0
         FAILED=0
@@ -754,14 +815,17 @@ if [ "$ROLE" = pr ]; then
         fi
         run_go integration-postgres postgres "$POSTGRES_INTEGRATION"
         exit "$FAILED"
-      ) > "$WORK/lane-postgres.out" 2>&1 &
+      ) </dev/null > "$WORK/lane-postgres.out" 2>&1 &
       postgres_pid=$!
+      set +m
       ACTIVE_PIDS="$ACTIVE_PIDS $postgres_pid"
     else
       printf '\nintegration-postgres: not run (no selected packages)\n'
     fi
     if [ "$WEB" -eq 1 ]; then
+      set -m
       (
+        set +m
         trap - EXIT INT TERM
         CANDIDATE_LOCK_OWNED=0
         FAILED=0
@@ -774,8 +838,9 @@ if [ "$ROLE" = pr ]; then
         fi
         run_script web-test bash scripts/web-check.sh --test-only
         exit "$FAILED"
-      ) > "$WORK/lane-web-test.out" 2>&1 &
+      ) </dev/null > "$WORK/lane-web-test.out" 2>&1 &
       web_test_pid=$!
+      set +m
       ACTIVE_PIDS="$ACTIVE_PIDS $web_test_pid"
     fi
     wait_pr_lane static "$static_pid"
@@ -786,7 +851,6 @@ if [ "$ROLE" = pr ]; then
     if [ -n "$web_test_pid" ]; then
       wait_pr_lane web-test "$web_test_pid"
     fi
-    ACTIVE_PIDS=""
     if [ "$WEB" -eq 1 ]; then
       run_script web-build bash scripts/web-check.sh --build-only
     fi
