@@ -149,7 +149,7 @@ exit 0
 	runGit(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "commit A")
 	runGit(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
 
-	baseEnv := append(os.Environ(),
+	baseEnv := isolatedGitEnv(
 		"PATH="+fakeBin+":"+os.Getenv("PATH"),
 		"TMPDIR="+tmpDir,
 		"MORNING_TEST_POSTGRES_DSN=postgres://postgres:pw@127.0.0.1:54321/morning_test?sslmode=disable",
@@ -1295,7 +1295,7 @@ exit 0
 
 			cmd := exec.CommandContext(t.Context(), "/bin/bash", "scripts/release-verify.sh")
 			cmd.Dir = repo
-			cmd.Env = append(append([]string(nil), os.Environ()...),
+			cmd.Env = isolatedGitEnv(
 				"PATH="+fakeBin+":"+os.Getenv("PATH"),
 				"TMPDIR="+tmpDir,
 				"MORNING_TEST_POSTGRES_DSN=postgres://postgres:pw@127.0.0.1:54321/morning_test?sslmode=disable",
@@ -1520,6 +1520,7 @@ func runGitOutput(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "git", args...)
 	cmd.Dir = dir
+	cmd.Env = isolatedGitEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -1667,7 +1668,7 @@ exit 0
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "/bin/bash", append([]string{"scripts/web-e2e.sh"}, args...)...)
 		cmd.Dir = repo
-		cmd.Env = append(append([]string(nil), os.Environ()...),
+		cmd.Env = isolatedGitEnv(
 			"PATH="+fakeBin+":"+os.Getenv("PATH"),
 			"TMPDIR="+work,
 		)

@@ -30,12 +30,66 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
+func isolatedGitEnv(extra ...string) []string {
+	env := make([]string, 0, len(os.Environ())+2+len(extra))
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "GIT_CONFIG_GLOBAL=") || strings.HasPrefix(entry, "GIT_CONFIG_NOSYSTEM=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	env = append(env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+	return append(env, extra...)
+}
+
 func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "git", args...)
 	cmd.Dir = dir
+	cmd.Env = isolatedGitEnv()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+}
+
+func TestGitConfigIsolation(t *testing.T) {
+	tmp := t.TempDir()
+	globalCfg := filepath.Join(tmp, "gitconfig")
+	const cfgContent = "[core]\n\tfsmonitor = true\n\tuntrackedCache = true\n[init]\n\tdefaultBranch = host-global-branch\n"
+	if err := os.WriteFile(globalCfg, []byte(cfgContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", globalCfg)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "init", "-q")
+
+	headBytes, err := os.ReadFile(filepath.Join(repo, ".git", "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(headBytes), "host-global-branch") {
+		t.Fatalf("runGit leaked global init.defaultBranch into temp repo HEAD: %q", strings.TrimSpace(string(headBytes)))
+	}
+
+	gotFSMonitor, err := gitOutput(repo, "config", "--get", "core.fsmonitor")
+	if err != nil {
+		t.Fatalf("gitOutput config core.fsmonitor: %v", err)
+	}
+	if strings.TrimSpace(string(gotFSMonitor)) != "false" {
+		t.Fatalf("gitOutput core.fsmonitor = %q, want false", strings.TrimSpace(string(gotFSMonitor)))
+	}
+
+	gotUntracked, err := gitOutput(repo, "config", "--get", "core.untrackedcache")
+	if err != nil {
+		t.Fatalf("gitOutput config core.untrackedcache: %v", err)
+	}
+	if strings.TrimSpace(string(gotUntracked)) != "false" {
+		t.Fatalf("gitOutput core.untrackedcache = %q, want false", strings.TrimSpace(string(gotUntracked)))
 	}
 }
 
@@ -71,6 +125,7 @@ func TestCandidateLockWorktreeScope(t *testing.T) {
 		read -r _
 	`, "_", wtA, lockScript)
 	holder.Dir = wtA
+	holder.Env = isolatedGitEnv()
 	holderIn, err := holder.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +158,7 @@ func TestCandidateLockWorktreeScope(t *testing.T) {
 		candidate_lock_wait "$ROOT"
 	`, "_", wtB, lockScript)
 	cross.Dir = wtB
+	cross.Env = isolatedGitEnv()
 	if out, err := cross.CombinedOutput(); err != nil {
 		t.Fatalf("cross-worktree scoped wait failed: %v\n%s", err, out)
 	}
@@ -113,6 +169,7 @@ func TestCandidateLockWorktreeScope(t *testing.T) {
 	startWaiter := func(dir, script string) (*exec.Cmd, *bytes.Buffer, <-chan error) {
 		cmd := exec.CommandContext(t.Context(), "bash", "-c", script, "_", dir, lockScript)
 		cmd.Dir = dir
+		cmd.Env = isolatedGitEnv()
 		var buf bytes.Buffer
 		cmd.Stdout = &buf
 		cmd.Stderr = &buf
@@ -220,7 +277,7 @@ esac
 	runTestSh := func(extraEnv []string, args ...string) (int, string) {
 		cmd := exec.CommandContext(t.Context(), "bash", append([]string{"scripts/test.sh"}, args...)...)
 		cmd.Dir = repo
-		cmd.Env = append(os.Environ(), "PATH="+work+":"+os.Getenv("PATH"), "TMPDIR="+work)
+		cmd.Env = isolatedGitEnv("PATH="+work+":"+os.Getenv("PATH"), "TMPDIR="+work)
 		cmd.Env = append(cmd.Env, extraEnv...)
 		out, err := cmd.CombinedOutput()
 		if err == nil {
@@ -342,7 +399,7 @@ esac
 	runGit(t, wtA, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "fixture")
 	runGit(t, wtA, "worktree", "add", "-q", "-b", "wt-b", wtB)
 
-	baseEnv := append(os.Environ(), "PATH="+fakeBin+":"+os.Getenv("PATH"), "TMPDIR="+tmpDir)
+	baseEnv := isolatedGitEnv("PATH="+fakeBin+":"+os.Getenv("PATH"), "TMPDIR="+tmpDir)
 	startTestSh := func(dir string, extraEnv []string, args ...string) (*lockedBuffer, <-chan struct{}, func() error) {
 		cmd := exec.CommandContext(t.Context(), "bash", append([]string{"scripts/test.sh"}, args...)...)
 		cmd.Dir = dir
