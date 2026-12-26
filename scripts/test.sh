@@ -45,6 +45,19 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+validate_positive_int() {
+  local name="$1" value="$2"
+  case "$value" in
+    ''|0*|*[!0-9]*)
+      printf "test.sh: %s must be a positive integer (got '%s')\n" "$name" "$value" >&2
+      exit 2
+      ;;
+  esac
+}
+GO_TEST_P_VALUE="${GO_TEST_P-4}"
+GO_TEST_PARALLEL_VALUE="${GO_TEST_PARALLEL-4}"
+validate_positive_int GO_TEST_P "$GO_TEST_P_VALUE"
+validate_positive_int GO_TEST_PARALLEL "$GO_TEST_PARALLEL_VALUE"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
 cd "$ROOT" || exit 1
 . scripts/candidate-lock.sh || exit 1
@@ -136,7 +149,7 @@ while IFS= read -r name; do
     *_API_KEY|*_BASE_URL|*_ADDR) GO_SCRUB="$GO_SCRUB -u $name" ;;
   esac
 done < <(compgen -e)
-# Optional unit packages whose tests run as SHARD_COUNT go test processes beside -p=4.
+# Optional unit packages whose tests run as SHARD_COUNT go test processes beside -p=GO_TEST_P (default 4).
 SHARDED_PACKAGES=""
 SHARD_COUNT=1
 # unsharded_targets prints targets without the sharded packages, expanding ./... with go list.
@@ -228,7 +241,8 @@ run_postgres() (
     "$image" env $GO_SCRUB go test "$@"
 )
 run_go() {
-  local label="$1" backend="$2" targets="$3" flags="-count=1 -p=4 -parallel=4 -json" budget=5 enforce_budget=false
+  local label="$1" backend="$2" targets="$3" go_p="$GO_TEST_P_VALUE" go_parallel="$GO_TEST_PARALLEL_VALUE"
+  local flags="-count=1 -p=$go_p -parallel=$go_parallel -json" budget=5 enforce_budget=false
   if [ "$backend" = unit ]; then
     flags="-short -race $flags -timeout=60s"
     budget=1
@@ -246,7 +260,7 @@ run_go() {
       case " $targets " in
         *" ./... "*|*" $package "*)
           sharded="${sharded:+$sharded }$package"
-          printf 'Sharded: %s as %s go test processes over disjoint tests, beside -p=4\n' "$package" "$SHARD_COUNT"
+          printf 'Sharded: %s as %s go test processes over disjoint tests, beside -p=%s\n' "$package" "$SHARD_COUNT" "$go_p"
           ;;
       esac
     done

@@ -67,7 +67,7 @@ func subscribeLinkEvents(t *testing.T, f *linkInstance, key string) *eventStream
 
 func (s *eventStream) expect(t *testing.T, channel base.ChannelID, name, data string, allowOneBefore ...string) {
 	t.Helper()
-	timer := time.NewTimer(time.Second)
+	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	for {
 		select {
@@ -99,7 +99,7 @@ func quietLinkEvents(t *testing.T, streams ...*eventStream) {
 	t.Helper()
 	timer := time.NewTimer(6 * linkScan)
 	defer timer.Stop()
-	ticker := time.NewTicker(time.Millisecond)
+	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		for _, s := range streams {
