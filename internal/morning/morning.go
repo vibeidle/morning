@@ -25,6 +25,7 @@ import (
 	morninghttp "github.com/vibeidle/morning/internal/morning/http"
 	"github.com/vibeidle/morning/internal/morning/lexical"
 	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/internal/morning/schema"
 	"github.com/vibeidle/morning/internal/morning/service/admin"
 	"github.com/vibeidle/morning/internal/morning/service/agentmedia"
 	aiservice "github.com/vibeidle/morning/internal/morning/service/ai"
@@ -160,9 +161,40 @@ func newService(ctx context.Context, cfg conf.Config, logs *xlog.Loggers, verifi
 	return s, nil
 }
 
+type migratedStores struct {
+	business *db.Store
+	agent    *agentdb.Store
+	workflow *workflowdb.Store
+	script   *scriptdb.Store
+}
+
+// migrateStores is the single authoritative schema migration list shared by startup and drift tests.
+func migrateStores(ctx context.Context, business, execution *database.Handle) (migratedStores, error) {
+	stores := migratedStores{
+		business: db.New(business),
+		agent:    agentdb.New(execution),
+		workflow: workflowdb.New(execution),
+		script:   scriptdb.New(execution),
+	}
+	if err := stores.business.Migrate(ctx); err != nil {
+		return migratedStores{}, err
+	}
+	if err := stores.agent.Migrate(ctx); err != nil {
+		return migratedStores{}, err
+	}
+	if err := stores.workflow.Migrate(ctx); err != nil {
+		return migratedStores{}, err
+	}
+	if err := stores.script.Migrate(ctx); err != nil {
+		return migratedStores{}, err
+	}
+	return stores, nil
+}
+
 // initDatabases opens and migrates business and execution databases and reconciles interrupted work.
 func (s *Service) initDatabases(ctx context.Context, cfg conf.Config, logs *xlog.Loggers, a *assembly) (err error) {
 	connection := database.DefaultConfig(database.Backend(cfg.Database.Backend))
+	var workflowPath string
 	if connection.Backend == database.SQLite {
 		path := cfg.Database.SQLitePath
 		if path == "" {
@@ -170,7 +202,8 @@ func (s *Service) initDatabases(ctx context.Context, cfg conf.Config, logs *xlog
 		} else if !filepath.IsAbs(path) {
 			path = filepath.Join(cfg.Home, path)
 		}
-		if filepath.Clean(path) == filepath.Join(cfg.Home, "db", "workflow.db") {
+		workflowPath = filepath.Join(cfg.Home, "db", "workflow.db")
+		if filepath.Clean(path) == workflowPath {
 			return errors.ErrInvalidArgument.New("Business SQLite path must differ from workflow.db")
 		}
 		connection.SQLite.Path = path
@@ -181,40 +214,99 @@ func (s *Service) initDatabases(ctx context.Context, cfg conf.Config, logs *xlog
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return errors.Wrap(err, "prepare database directory")
 		}
+		if err := os.MkdirAll(filepath.Dir(workflowPath), 0o755); err != nil {
+			return errors.Wrap(err, "prepare execution database directory")
+		}
+		targets := []schema.SQLiteTarget{
+			{Name: "morning.db", Path: path},
+			{Name: "workflow.db", Path: workflowPath},
+		}
+		if _, err := schema.PrepareSQLite(
+			ctx,
+			cfg.Home,
+			targets,
+			schema.CurrentVersion,
+			version.Current(),
+			schema.CurrentHash(database.SQLite),
+			logs.Service,
+		); err != nil {
+			return err
+		}
 	} else {
 		connection.Postgres.DSN = cfg.Database.PostgresDSN
 	}
+
 	s.database, err = database.Open(ctx, connection, logs.Service)
 	if err != nil {
-		return err
-	}
-	a.store = db.New(s.database)
-	if err := a.store.Migrate(ctx); err != nil {
 		return err
 	}
 	workflowConnection := s.database
 	if connection.Backend == database.SQLite {
 		executionConfig := database.DefaultConfig(database.SQLite)
-		executionConfig.SQLite.Path = filepath.Join(cfg.Home, "db", "workflow.db")
+		executionConfig.SQLite.Path = workflowPath
 		executionConfig.SQLite.Reader = database.PoolConfig{MaxOpen: 2, MaxIdle: 1}
-		if err := os.MkdirAll(filepath.Dir(executionConfig.SQLite.Path), 0o755); err != nil {
-			return errors.Wrap(err, "prepare execution database directory")
-		}
 		s.workflowDatabase, err = database.Open(ctx, executionConfig, logs.Service)
 		if err != nil {
 			return err
 		}
 		workflowConnection = s.workflowDatabase
 	}
-	a.agentStore = agentdb.New(workflowConnection)
-	if err := a.agentStore.Migrate(ctx); err != nil {
+
+	var releasePGLock func() error
+	if connection.Backend == database.PostgreSQL {
+		_, releasePGLock, err = schema.PreparePostgres(
+			ctx,
+			s.database,
+			schema.CurrentVersion,
+			version.Current(),
+			schema.CurrentHash(database.PostgreSQL),
+			logs.Service,
+		)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if releasePGLock != nil {
+				if relErr := releasePGLock(); relErr != nil {
+					xlog.WithError(logs.Service.Warn(), relErr).Msg("Failed to release PostgreSQL schema advisory lock")
+				}
+			}
+		}()
+	}
+
+	stores, err := migrateStores(ctx, s.database, workflowConnection)
+	if err != nil {
 		return err
 	}
+	a.store = stores.business
+	a.agentStore = stores.agent
+	s.runStore = stores.workflow
+	a.scriptStore = stores.script
+
+	appVersion := version.Current()
+	if connection.Backend == database.SQLite {
+		hash := schema.CurrentHash(database.SQLite)
+		if err := schema.Stamp(ctx, s.workflowDatabase, schema.CurrentVersion, appVersion, hash); err != nil {
+			return err
+		}
+		if err := schema.Stamp(ctx, s.database, schema.CurrentVersion, appVersion, hash); err != nil {
+			return err
+		}
+	} else {
+		hash := schema.CurrentHash(database.PostgreSQL)
+		if err := schema.Stamp(ctx, s.database, schema.CurrentVersion, appVersion, hash); err != nil {
+			return err
+		}
+		if releasePGLock != nil {
+			rel := releasePGLock
+			releasePGLock = nil
+			if err := rel(); err != nil {
+				return err
+			}
+		}
+	}
+
 	s.agents = agent.NewService(a.agentStore)
-	s.runStore = workflowdb.New(workflowConnection)
-	if err := s.runStore.Migrate(ctx); err != nil {
-		return err
-	}
 	if err := taskservice.ReconcileClaims(ctx, a.store, s.runStore); err != nil {
 		return err
 	}
@@ -228,10 +320,6 @@ func (s *Service) initDatabases(ctx context.Context, cfg conf.Config, logs *xlog
 		xlog.WithError(logs.Service.Error(), err).Msg("Execution finalization failed")
 	})
 	if err != nil {
-		return err
-	}
-	a.scriptStore = scriptdb.New(workflowConnection)
-	if err := a.scriptStore.Migrate(ctx); err != nil {
 		return err
 	}
 	return a.scriptStore.InterruptRunning(ctx)

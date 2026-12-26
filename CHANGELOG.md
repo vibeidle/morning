@@ -2,6 +2,15 @@
 
 All notable external contract and breaking changes to `morning` are documented in this file.
 
+## Unreleased
+
+### Database Migration Safety
+
+- **Schema Versioning & Downgrade Guard**: Added `schema_meta` tracking (`CurrentVersion = 2`, with `v0.0.1` as implicit revision 1). Starting an older `morning` build against a newer database now fails closed with `schema.database_too_new` before mutating database or WAL files, and the desktop app displays the actionable diagnostic details instead of the generic offline page.
+- **Pre-Migration SQLite Auto-Backup**: Upgrading an existing SQLite database now creates an atomic `VACUUM INTO` snapshot in `MORNING_HOME/backups/schema-v<from>-to-v<to>-<timestamp>/` (with `morning.db`, `workflow.db`, and `manifest.json`) before any schema DDL runs, retaining the earliest and latest snapshot per upgrade group across the 3 newest groups.
+- **PostgreSQL Advisory Lock & Upgrade Warning**: PostgreSQL startup now serializes schema inspection, migration, and stamping per `current_schema()` with a session advisory lock and logs an upgrade warning (without credentials/DSN) recommending `pg_dump` or `scripts/upgrade`.
+- **Extended Server Start Readiness Deadline**: `morning server start` now waits up to 10 minutes for startup readiness (including large-database backups and migrations) while keeping the 25-second deadline for local agent-session collectors.
+
 ## v0.0.1
 
 ### Initial Public Release

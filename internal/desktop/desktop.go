@@ -2,16 +2,19 @@
 package desktop
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
 	stderrors "errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,6 +61,132 @@ func shouldLoadWebOfflinePage(hasWindow, appLoaded bool) bool {
 
 func shouldAutoReloadFallback(kind string, serviceConnected bool) bool {
 	return kind == "offline" && serviceConnected
+}
+
+func isSchemaErrorReport(description *errors.Report) bool {
+	return description != nil && strings.HasPrefix(description.Code, "schema.")
+}
+
+func describeDesktopError(err error) *errors.Report {
+	if e, ok := errors.AsType[uiError](err); ok {
+		return errors.Describe(errors.ErrUnavailable.New(e(locales.In("en"))))
+	}
+	return errors.Describe(err)
+}
+
+func webErrorFallbackHTML(locale string, description *errors.Report) string {
+	if isSchemaErrorReport(description) {
+		return webDiagnosticPage(locale, description.Text())
+	}
+	return localizedWebOfflinePage(locale)
+}
+
+type webSchemaErrorState struct {
+	mu   sync.RWMutex
+	last *errors.Report
+}
+
+func (s *webSchemaErrorState) record(description *errors.Report) {
+	s.mu.Lock()
+	if isSchemaErrorReport(description) {
+		s.last = description
+	} else {
+		s.last = nil
+	}
+	s.mu.Unlock()
+}
+
+func (s *webSchemaErrorState) clear() {
+	s.mu.Lock()
+	s.last = nil
+	s.mu.Unlock()
+}
+
+func (s *webSchemaErrorState) current() *errors.Report {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.last
+}
+
+func preservedSchemaFallbackHTML(kind string, serviceConnected bool, locale string, description *errors.Report) (string, bool) {
+	if kind != "offline" || serviceConnected || !isSchemaErrorReport(description) {
+		return "", false
+	}
+	return webErrorFallbackHTML(locale, description), true
+}
+
+func wrapWebSchemeSchemaFallback(next http.Handler, locale func() string, schemaError func() *errors.Report) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || schemaError == nil || (!isWebSPAPage(request.URL.Path) && request.URL.Path != "/docs" && request.URL.Path != "/docs/") {
+			next.ServeHTTP(w, request)
+			return
+		}
+		rw := &schemaFallbackResponseWriter{
+			ResponseWriter: w,
+			locale:         locale,
+			schemaError:    schemaError,
+		}
+		next.ServeHTTP(rw, request)
+		rw.finish()
+	})
+}
+
+type schemaFallbackResponseWriter struct {
+	http.ResponseWriter
+	locale        func() string
+	schemaError   func() *errors.Report
+	wroteHeader   bool
+	intercept     bool
+	pendingReport *errors.Report
+	buf           bytes.Buffer
+}
+
+func (w *schemaFallbackResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func (w *schemaFallbackResponseWriter) WriteHeader(statusCode int) {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	if statusCode == http.StatusBadGateway {
+		if report := w.schemaError(); isSchemaErrorReport(report) {
+			w.intercept = true
+			w.pendingReport = report
+			return
+		}
+	}
+	w.ResponseWriter.WriteHeader(statusCode)
+}
+
+func (w *schemaFallbackResponseWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.intercept {
+		return w.buf.Write(p)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *schemaFallbackResponseWriter) finish() {
+	if !w.intercept {
+		return
+	}
+	if strings.Contains(w.buf.String(), `data-morning-fallback="offline"`) {
+		lang := "en"
+		if w.locale != nil {
+			lang = w.locale()
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Del("Content-Length")
+		w.ResponseWriter.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w.ResponseWriter, webErrorFallbackHTML(lang, w.pendingReport))
+		return
+	}
+	w.ResponseWriter.WriteHeader(http.StatusBadGateway)
+	_, _ = w.ResponseWriter.Write(w.buf.Bytes())
 }
 
 // TestWebActionsWindowProbe records shell actions without opening external apps.
@@ -218,7 +347,13 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 	startupDone := make(chan struct{})
 	finishStartup := sync.OnceFunc(func() { close(startupDone) })
 	defer finishStartup()
-	if err := mygo.Protocol.Handle("mygo", webSchemeProxyWithStartup(client, mygo.App.Locale, startupDone, webStartupGrace)); err != nil {
+	var schemaErrors webSchemaErrorState
+	webSchemeHandler := wrapWebSchemeSchemaFallback(
+		webSchemeProxyWithStartup(client, mygo.App.Locale, startupDone, webStartupGrace),
+		mygo.App.Locale,
+		schemaErrors.current,
+	)
+	if err := mygo.Protocol.Handle("mygo", webSchemeHandler); err != nil {
 		return err
 	}
 	updater := newLiveDesktopUpdateController(func(err error) {
@@ -321,14 +456,12 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 		if quitting {
 			return
 		}
-		description := errors.Describe(err)
-		if e, ok := errors.AsType[uiError](err); ok {
-			description = errors.Describe(errors.ErrUnavailable.New(e(locales.In("en"))))
-		}
+		description := describeDesktopError(err)
+		schemaErrors.record(description)
 		logger.Error().Str("code", description.Code).Str("detail", description.Detail).Msg(description.Message)
 		if shouldLoadWebOfflinePage(webWindow != nil, webAppLoaded) {
 			webFallbackLoaded = true
-			webWindow.Page().LoadHTML(localizedWebOfflinePage(mygo.App.Locale()), webFallbackBaseURL)
+			webWindow.Page().LoadHTML(webErrorFallbackHTML(mygo.App.Locale(), description), webFallbackBaseURL)
 		}
 	}
 	openWebWindow := func() {
@@ -422,10 +555,13 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 						webFallbackLoaded = kind != ""
 						if !webFallbackLoaded {
 							webAppLoaded = true
+							schemaErrors.clear()
 						} else if shouldAutoReloadFallback(kind, serviceConnected) {
 							if err := webWindow.Page().LoadURL(webPreviewOrigin + "/"); err != nil {
 								reportError(err)
 							}
+						} else if html, ok := preservedSchemaFallbackHTML(kind, serviceConnected, mygo.App.Locale(), schemaErrors.current()); ok {
+							webWindow.Page().LoadHTML(html, webFallbackBaseURL)
 						}
 					}
 					watchdog.Ready()
@@ -602,6 +738,7 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 
 			setError := func(err error) {
 				connected = false
+				schemaErrors.record(describeDesktopError(err))
 				mygo.App.WhenReady(func() {
 					serviceConnected = false
 					trayState.agent, trayState.sharing = trayUnavailable, trayUnavailable
@@ -649,6 +786,7 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 				if err := socketJSON(lifetime, &control, "GET", "/api/v1/chat/config", nil, nil); err != nil {
 					return err
 				}
+				schemaErrors.clear()
 				finishStartup()
 				mygo.App.WhenReady(func() {
 					serviceConnected = true
@@ -663,8 +801,8 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 				return nil
 			}
 			if err := connect(); err != nil {
-				finishStartup()
 				setError(err)
+				finishStartup()
 			}
 			tick := time.NewTicker(time.Second)
 			defer tick.Stop()
