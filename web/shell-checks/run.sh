@@ -127,23 +127,16 @@ run_single_spec() {
   PID="$INSTANCE_PID"
   SHELL_BASE_URL="$(instance_origin "$HOME_DIR" "$PID" 2>>"$SPEC_LOG")"
   export MORNING_HOME="$HOME_DIR" SHELL_BASE_URL E2E_ADMIN_KEY="$KEY"
-  unset SHELL_PEER_URL E2E_PEER_ADMIN_KEY ASSISTANT_FIXTURE_OUT
+  unset SHELL_PEER_URL E2E_PEER_ADMIN_KEY
 
-  if [ "$name" = admin-language.spec.ts ]; then
+  if [ "$name" = 06-channels-remotes.spec.ts ]; then
     PEER_DIR="$(mktemp -d /tmp/morning-shell-checks-peer.XXXXXX)"
     start_instance "$PEER_DIR" "$PEER_KEY"
     PEER_PID="$INSTANCE_PID"
     SHELL_PEER_URL="$(instance_origin "$PEER_DIR" "$PEER_PID" 2>>"$SPEC_LOG")"
     export SHELL_PEER_URL E2E_PEER_ADMIN_KEY="$PEER_KEY"
   fi
-  if [ "$name" = assistant.spec.ts ]; then
-    export ASSISTANT_FIXTURE_OUT="$HOME_DIR/assistant-fixture.json"
-  fi
 
-  node web/shell-checks/setup.mjs "$name" >>"$SPEC_LOG" 2>&1
-  if [ "$name" = plain-library.spec.ts ] || [ "$name" = navigation-history.spec.ts ]; then
-    python3 scripts/testdata/plain_library.py >>"$SPEC_LOG" 2>&1
-  fi
   (cd web && ./node_modules/.bin/playwright test -c shell-checks/playwright.config.ts "shell-checks/$name") >>"$SPEC_LOG" 2>&1
 
   SPEC_PASSED=1

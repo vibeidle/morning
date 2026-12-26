@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import net from "node:net";
 
-type OnlineMessage = {
+export type OnlineMessage = {
   id: string;
   sessionID: string;
   senderID: string;
@@ -11,11 +11,81 @@ type OnlineMessage = {
   time: string;
 };
 
-type OnlineChannel = {
+export type OnlineSession = {
+  id: string;
+  name: string;
+  contactID?: string;
+  groupID?: string;
+  lastMessageTime?: string;
+  content?: string;
+};
+
+export type OnlineContact = {
+  id: string;
+  name: string;
+  displayName?: string;
+  sortName?: string;
+  remark?: string;
+  avatarURL?: string;
+  phones?: string[];
+  emails?: string[];
+  company?: string;
+  department?: string;
+  job?: string;
+  signature?: string;
+  country?: string;
+  province?: string;
+  city?: string;
+  isContact?: boolean;
+  labels?: string[];
+};
+
+export type OnlineGroupMember = {
+  contactID: string;
+  name?: string;
+  displayName?: string;
+  sortName?: string;
+  remark?: string;
+  nickName?: string;
+};
+
+export type OnlineGroup = {
+  id: string;
+  name: string;
+  displayName?: string;
+  sortName?: string;
+  remark?: string;
+  avatarURL?: string;
+  announcement?: string;
+  ownerID?: string;
+  members?: OnlineGroupMember[];
+};
+
+export type SentMessageRecord = {
+  sessionID: string;
+  contents: Array<{ type: string; content: string }>;
+  messages: OnlineMessage[];
+};
+
+export type OnlineChannelOptions = {
+  selfID?: string;
+  selfName?: string;
+  contacts?: OnlineContact[];
+  groups?: OnlineGroup[];
+  sessions?: OnlineSession[];
+  messages?: OnlineMessage[];
+  syncSeq?: number;
+};
+
+export type OnlineChannel = {
   channelID: string;
   finger: string;
   readonly listCalls: number;
+  readonly syncCalls: number;
+  readonly sentMessages: SentMessageRecord[];
   addMessage: (message: OnlineMessage) => void;
+  addSession: (session: OnlineSession) => void;
+  setDirectory: (snapshot: { seq?: number; contacts?: OnlineContact[]; groups?: OnlineGroup[] }) => void;
   close: () => Promise<void>;
 };
 
@@ -94,11 +164,92 @@ function buildJSONHTTPResponse(status: number, reason: string, body: unknown): B
   return Buffer.concat([Buffer.from(head, "utf8"), json]);
 }
 
-/** Connects a minimal RFC 6455 + yamux v0 online Channel answering GET /tools and message.list calls. */
-export async function connectOnlineChannel(origin: string, adminKey: string, channelID: string, finger: string): Promise<OnlineChannel> {
+function buildSSEHTTPResponse(frames: Array<{ event: string; data: unknown }>): Buffer {
+  const chunks = frames.map((frame, index) => `id: ${index + 1}\nevent: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`);
+  const payload = Buffer.from(chunks.join(""), "utf8");
+  const head = `HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nContent-Length: ${payload.length}\r\nConnection: close\r\n\r\n`;
+  return Buffer.concat([Buffer.from(head, "utf8"), payload]);
+}
+
+function normalizeContact(contact: OnlineContact): Record<string, unknown> {
+  const displayName = contact.displayName ?? contact.name;
+  return {
+    id: contact.id,
+    name: contact.name,
+    displayName,
+    sortName: contact.sortName ?? displayName,
+    remark: contact.remark ?? "",
+    avatarURL: contact.avatarURL ?? "",
+    phones: contact.phones ?? [],
+    emails: contact.emails ?? [],
+    company: contact.company ?? "",
+    department: contact.department ?? "",
+    job: contact.job ?? "",
+    signature: contact.signature ?? "",
+    country: contact.country ?? "",
+    province: contact.province ?? "",
+    city: contact.city ?? "",
+    isContact: contact.isContact ?? true,
+    labels: contact.labels ?? [],
+  };
+}
+
+function normalizeGroup(group: OnlineGroup): Record<string, unknown> {
+  const displayName = group.displayName ?? group.name;
+  return {
+    id: group.id,
+    name: group.name,
+    displayName,
+    sortName: group.sortName ?? displayName,
+    remark: group.remark ?? "",
+    avatarURL: group.avatarURL ?? "",
+    announcement: group.announcement ?? "",
+    ownerID: group.ownerID ?? "",
+    members: (group.members ?? []).map(member => {
+      const memberDisplay = member.displayName ?? member.name ?? member.contactID;
+      return {
+        contactID: member.contactID,
+        name: member.name ?? memberDisplay,
+        displayName: memberDisplay,
+        sortName: member.sortName ?? memberDisplay,
+        remark: member.remark ?? "",
+        nickName: member.nickName ?? "",
+      };
+    }),
+  };
+}
+
+function normalizeSession(session: OnlineSession): Record<string, unknown> {
+  return {
+    id: session.id,
+    name: session.name,
+    contactID: session.contactID ?? "",
+    groupID: session.groupID ?? "",
+    content: session.content ?? "",
+    ...(session.lastMessageTime ? { lastMessageTime: session.lastMessageTime } : {}),
+  };
+}
+
+/** Connects a zero-network RFC 6455 + yamux v0 online Channel supporting t3 directory sync, sessions, and messages. */
+export async function connectOnlineChannel(
+  origin: string,
+  adminKey: string,
+  channelID: string,
+  finger: string,
+  options: OnlineChannelOptions = {},
+): Promise<OnlineChannel> {
   const target = new URL(origin);
-  const messages: OnlineMessage[] = [];
+  const selfID = options.selfID ?? "self";
+  const selfName = options.selfName ?? "Self";
+  let contacts: OnlineContact[] = [...(options.contacts ?? [])];
+  let groups: OnlineGroup[] = [...(options.groups ?? [])];
+  const sessions: OnlineSession[] = [...(options.sessions ?? [])];
+  const messages: OnlineMessage[] = [...(options.messages ?? [])];
+  const sentMessages: SentMessageRecord[] = [];
+  let syncSeq = options.syncSeq ?? 1;
   let listCalls = 0;
+  let syncCalls = 0;
+  let sendSeq = 0;
   const socket = net.connect({ host: target.hostname, port: Number(target.port) });
   let upgraded = false;
   let rawBuffer = Buffer.alloc(0);
@@ -117,14 +268,81 @@ export async function connectOnlineChannel(origin: string, adminKey: string, cha
         code: "ok",
         data: {
           items: [
+            { name: "sync.pull", readOnly: true, stream: true },
+            { name: "contact.get", readOnly: true },
+            { name: "group.get", readOnly: true },
+            { name: "session.list", readOnly: true },
+            { name: "session.get", readOnly: true },
             { name: "message.list", readOnly: true },
             { name: "message.get", readOnly: true },
+            { name: "message.send", readOnly: false, stream: true },
           ],
         },
       });
     } else if (request.method === "POST" && request.path === "/call") {
-      const call = JSON.parse(request.body) as { name?: string; arguments?: { sessionID?: string; messageID?: string } };
-      if (call.name === "message.list") {
+      const call = JSON.parse(request.body) as {
+        name?: string;
+        stream?: boolean;
+        arguments?: {
+          sessionID?: string;
+          messageID?: string;
+          contactID?: string;
+          groupID?: string;
+          filter?: { contactID?: string; groupID?: string };
+          contents?: Array<{ type: string; content: string }>;
+        };
+      };
+      if (call.name === "sync.pull") {
+        syncCalls += 1;
+        const memberRefs = groups.reduce((sum, group) => sum + (group.members?.length ?? 0), 0);
+        const frames: Array<{ event: string; data: unknown }> = [{ event: "sync.header", data: { seq: syncSeq } }];
+        for (const contact of contacts) {
+          frames.push({ event: "sync.contact", data: normalizeContact(contact) });
+        }
+        for (const group of groups) {
+          frames.push({ event: "sync.group", data: normalizeGroup(group) });
+        }
+        frames.push({
+          event: "sync.trailer",
+          data: {
+            seq: syncSeq,
+            contacts: contacts.length,
+            groups: groups.length,
+            memberRefs,
+          },
+        });
+        frames.push({ event: "done", data: {} });
+        response = buildSSEHTTPResponse(frames);
+      } else if (call.name === "contact.get") {
+        const found = contacts.find(item => item.id === call.arguments?.contactID);
+        response = found
+          ? buildJSONHTTPResponse(200, "OK", { code: "ok", data: normalizeContact(found) })
+          : buildJSONHTTPResponse(404, "Not Found", { code: "common.not_found", message: "contact not found" });
+      } else if (call.name === "group.get") {
+        const found = groups.find(item => item.id === call.arguments?.groupID);
+        response = found
+          ? buildJSONHTTPResponse(200, "OK", { code: "ok", data: normalizeGroup(found) })
+          : buildJSONHTTPResponse(404, "Not Found", { code: "common.not_found", message: "group not found" });
+      } else if (call.name === "session.list") {
+        const filter = call.arguments?.filter;
+        const matched = sessions.filter(item => {
+          if (filter?.contactID && item.contactID !== filter.contactID) return false;
+          if (filter?.groupID && item.groupID !== filter.groupID) return false;
+          return true;
+        });
+        response = buildJSONHTTPResponse(200, "OK", {
+          code: "ok",
+          data: {
+            items: matched.map(normalizeSession),
+            pagination: { has_more_before: false, has_more_after: false },
+          },
+        });
+      } else if (call.name === "session.get") {
+        const found = sessions.find(item => item.id === call.arguments?.sessionID);
+        response = found
+          ? buildJSONHTTPResponse(200, "OK", { code: "ok", data: normalizeSession(found) })
+          : buildJSONHTTPResponse(404, "Not Found", { code: "common.not_found", message: "session not found" });
+      } else if (call.name === "message.list") {
         listCalls += 1;
         const sessionID = call.arguments?.sessionID;
         const matched = sessionID ? messages.filter(item => item.sessionID === sessionID) : messages;
@@ -137,6 +355,32 @@ export async function connectOnlineChannel(origin: string, adminKey: string, cha
         response = found
           ? buildJSONHTTPResponse(200, "OK", { code: "ok", data: found })
           : buildJSONHTTPResponse(404, "Not Found", { code: "common.not_found", message: "message not found" });
+      } else if (call.name === "message.send") {
+        const sessionID = call.arguments?.sessionID ?? "";
+        const contents = call.arguments?.contents ?? [];
+        const created: OnlineMessage[] = contents.map(item => {
+          sendSeq += 1;
+          return {
+            id: `sent_${sendSeq}`,
+            sessionID,
+            senderID: selfID,
+            senderName: selfName,
+            type: item.type || "text",
+            content: item.content ?? "",
+            time: new Date().toISOString(),
+          };
+        });
+        for (const msg of created) {
+          messages.push(msg);
+        }
+        sentMessages.push({ sessionID, contents, messages: created });
+        const resultData = { messages: created };
+        response = call.stream
+          ? buildSSEHTTPResponse([
+            { event: "sent", data: resultData },
+            { event: "done", data: resultData },
+          ])
+          : buildJSONHTTPResponse(200, "OK", { code: "ok", data: resultData });
       } else {
         response = buildJSONHTTPResponse(404, "Not Found", { code: "channel.tool_not_found", message: "unsupported tool" });
       }
@@ -268,8 +512,22 @@ export async function connectOnlineChannel(origin: string, adminKey: string, cha
     get listCalls() {
       return listCalls;
     },
+    get syncCalls() {
+      return syncCalls;
+    },
+    get sentMessages() {
+      return sentMessages;
+    },
     addMessage(message: OnlineMessage) {
       messages.push(message);
+    },
+    addSession(session: OnlineSession) {
+      sessions.push(session);
+    },
+    setDirectory(snapshot: { seq?: number; contacts?: OnlineContact[]; groups?: OnlineGroup[] }) {
+      if (snapshot.seq !== undefined) syncSeq = snapshot.seq;
+      if (snapshot.contacts !== undefined) contacts = [...snapshot.contacts];
+      if (snapshot.groups !== undefined) groups = [...snapshot.groups];
     },
     async close() {
       if (socket.destroyed) return;
