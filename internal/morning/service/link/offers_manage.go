@@ -141,6 +141,21 @@ func (s *Service) applyPeerSubscribed(c *connection, gen uint64, channels []base
 	s.mu.Unlock()
 }
 
+// PeerSubscribed reports whether any live connection to peerID has acknowledged a subscription for channelID.
+func (s *Service) PeerSubscribed(peerID base.MorningID, channelID base.ChannelID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	for _, c := range []*connection{s.outbound[peerID], s.inbound[peerID]} {
+		if c.connected() && c.peerSubscribedKnown && c.peerSubscribed[channelID] {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) isChannelCurrentlyOnline(id base.ChannelID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
