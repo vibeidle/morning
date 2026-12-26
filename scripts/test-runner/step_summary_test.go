@@ -5,8 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestStepSummary(test *testing.T) {
@@ -49,7 +52,12 @@ func TestPrParallelLanesAndOrdering(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	webStub := "#!/usr/bin/env bash\nset -eu\nprintf 'web:%s\\n' \"$*\" >> \"" + eventsLog + "\"\nif [ \"${1:-}\" = \"--test-only\" ] && [ -e \"" + filepath.Join(work, "fail-web-test") + "\" ]; then exit 1; fi\n"
+	webStub := `#!/usr/bin/env bash
+set -eu
+printf 'web:%s\n' "$*" >> "` + eventsLog + `"
+if [ "${1:-}" = "--test-only" ] && [ -e "` + filepath.Join(work, "fail-web-test") + `" ]; then exit 1; fi
+if [ "${1:-}" = "--build-only" ] && [ -e "` + filepath.Join(work, "fail-web-build") + `" ]; then exit 1; fi
+`
 	if err := os.WriteFile(filepath.Join(scriptsDir, "web-check.sh"), []byte(webStub), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -87,9 +95,11 @@ case "${1:-}" in
     if [[ " $* " == *' -short '* ]]; then
       printf 'go-unit\n' >> "` + eventsLog + `"
       echo "unit"
+      if [ -e "` + filepath.Join(work, "fail-go-unit") + `" ]; then exit 1; fi
     else
       printf 'go-sqlite\n' >> "` + eventsLog + `"
       echo "integration-sqlite"
+      if [ -e "` + filepath.Join(work, "fail-go-sqlite") + `" ]; then exit 1; fi
     fi
     ;;
   skips)
@@ -114,6 +124,7 @@ case "${1:-}" in
   run)
     printf 'go-postgres\n' >> "` + eventsLog + `"
     echo "integration-postgres"
+    if [ -e "` + filepath.Join(work, "fail-postgres") + `" ]; then exit 7; fi
     ;;
   *) exit 0 ;;
 esac
@@ -189,30 +200,85 @@ esac
 		lastPos = pos
 	}
 
-	if err := os.WriteFile(filepath.Join(work, "fail-hard-budget"), []byte("1"), 0o644); err != nil {
-		t.Fatal(err)
+	failureCases := []struct {
+		name       string
+		trigger    string
+		wantStep   string
+		wantLog    string
+		wantDetail string
+	}{
+		{
+			name:     "static",
+			trigger:  "fail-static",
+			wantStep: "static: exit=1",
+			wantLog:  "lane-static-1-static.log",
+		},
+		{
+			name:       "go-hard-budget",
+			trigger:    "fail-hard-budget",
+			wantStep:   "unit: exit=1",
+			wantLog:    "lane-go-1-unit.jsonl",
+			wantDetail: "  hard-over-budget: 18.500s fixture/pkg TestSlow (pass)\n",
+		},
+		{
+			name:     "go-unit",
+			trigger:  "fail-go-unit",
+			wantStep: "unit: exit=1",
+			wantLog:  "lane-go-1-unit.jsonl",
+		},
+		{
+			name:     "go-sqlite",
+			trigger:  "fail-go-sqlite",
+			wantStep: "integration-sqlite: exit=1",
+			wantLog:  "lane-go-2-integration-sqlite.jsonl",
+		},
+		{
+			name:     "integration-postgres",
+			trigger:  "fail-postgres",
+			wantStep: "integration-postgres: exit=7",
+			wantLog:  "lane-postgres-1-integration-postgres.jsonl",
+		},
+		{
+			name:     "web-test",
+			trigger:  "fail-web-test",
+			wantStep: "web-test: exit=1",
+			wantLog:  "lane-web-test-1-web-test.log",
+		},
+		{
+			name:     "web-build",
+			trigger:  "fail-web-build",
+			wantStep: "web-build: exit=1",
+			wantLog:  "-web-build.log",
+		},
 	}
-	code, out = runPr()
-	if code != 1 {
-		t.Fatalf("pr hard-budget failure exit=%d, want 1\n%s", code, out)
-	}
-	if !strings.Contains(out, "  hard-over-budget: 18.500s fixture/pkg TestSlow (pass)\n") {
-		t.Fatalf("Step summary missing hard-over-budget detail:\n%s", out)
-	}
-	if !strings.Contains(out, "Raw failure logs:") {
-		t.Fatalf("missing Raw failure logs on failure:\n%s", out)
-	}
-	_ = os.Remove(filepath.Join(work, "fail-hard-budget"))
 
-	if err := os.WriteFile(filepath.Join(work, "fail-web-test"), []byte("1"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	code, out = runPr()
-	if code != 1 {
-		t.Fatalf("pr web-test failure exit=%d, want 1\n%s", code, out)
-	}
-	if !strings.Contains(out, "web-test: exit=1") {
-		t.Fatalf("Step summary missing web-test failure:\n%s", out)
+	for _, tc := range failureCases {
+		triggerPath := filepath.Join(work, tc.trigger)
+		if err := os.WriteFile(triggerPath, []byte("1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		code, out = runPr()
+		_ = os.Remove(triggerPath)
+		if code != 1 {
+			t.Fatalf("%s failure exit=%d, want 1\n%s", tc.name, code, out)
+		}
+		summaryPos := strings.Index(out, "Step summary (skip means uncovered, not passed):\n")
+		if summaryPos < 0 {
+			t.Fatalf("%s missing Step summary:\n%s", tc.name, out)
+		}
+		failSummary := out[summaryPos:]
+		if !strings.Contains(failSummary, tc.wantStep) {
+			t.Fatalf("%s Step summary missing %q:\n%s", tc.name, tc.wantStep, failSummary)
+		}
+		if !strings.Contains(failSummary, "  log: ") || !strings.Contains(failSummary, tc.wantLog) {
+			t.Fatalf("%s Step summary missing log path containing %q:\n%s", tc.name, tc.wantLog, failSummary)
+		}
+		if tc.wantDetail != "" && !strings.Contains(failSummary, tc.wantDetail) {
+			t.Fatalf("%s Step summary missing detail %q:\n%s", tc.name, tc.wantDetail, failSummary)
+		}
+		if !strings.Contains(out, "Raw failure logs:") {
+			t.Fatalf("%s missing Raw failure logs:\n%s", tc.name, out)
+		}
 	}
 }
 
@@ -314,5 +380,287 @@ esac
 	}
 	if !strings.Contains(argsText, "skips -budget 1 -enforce-budget=false -hard-budget 3") {
 		t.Fatalf("quick did not enforce local -hard-budget 3:\n%s", argsText)
+	}
+}
+
+func TestPrInterruptKillsDescendantsBeforeLockRelease(t *testing.T) {
+	t.Parallel()
+
+	repoRoot, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	repo := filepath.Join(work, "repo")
+	scriptsDir := filepath.Join(repo, "scripts")
+	fakeBin := filepath.Join(work, "bin")
+	stateDir := filepath.Join(work, "state")
+	tmpDir := filepath.Join(work, "tmp")
+	for _, dir := range []string{scriptsDir, fakeBin, stateDir, tmpDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, name := range []string{"test.sh", "candidate-lock.sh"} {
+		data, err := os.ReadFile(filepath.Join(repoRoot, "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(scriptsDir, name), data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	childPidFile := filepath.Join(stateDir, "static.pid")
+	enteredFile := filepath.Join(stateDir, "static.entered")
+	releaseFile := filepath.Join(stateDir, "static.release")
+	completedFile := filepath.Join(stateDir, "static.completed")
+
+	checkStub := `#!/usr/bin/env bash
+set -eu
+printf '%s\n' "$$" > "` + childPidFile + `"
+: > "` + enteredFile + `"
+while [ ! -e "` + releaseFile + `" ]; do
+  sleep 0.05
+done
+printf 'completed\n' > "` + completedFile + `"
+`
+	if err := os.WriteFile(filepath.Join(scriptsDir, "check.sh"), []byte(checkStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeGo := `#!/usr/bin/env bash
+set -eu
+case "${1:-}" in
+  build) cp "$0" "$3" ;;
+  plan|integration|test) exit 0 ;;
+  skips) printf 'fail: 0\nover-budget total: 0\nhard-over-budget total: 0\n' ;;
+  *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(fakeGo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	runGit(t, repo, "init", "-q")
+	runGit(t, repo, "add", "scripts")
+	runGit(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "fixture")
+
+	cmd := exec.CommandContext(t.Context(), "/bin/bash", "scripts/test.sh", "pr", "HEAD")
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(),
+		"PATH="+fakeBin+":"+os.Getenv("PATH"),
+		"TMPDIR="+tmpDir,
+		"CI=",
+	)
+	out := &lockedBuffer{}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start test.sh pr: %v", err)
+	}
+
+	waitForFile(t, enteredFile, 5*time.Second)
+
+	pidRaw, err := os.ReadFile(childPidFile)
+	if err != nil {
+		t.Fatalf("read child pid: %v", err)
+	}
+	childPID, err := strconv.Atoi(strings.TrimSpace(string(pidRaw)))
+	if err != nil {
+		t.Fatalf("parse child pid %q: %v", string(pidRaw), err)
+	}
+	t.Cleanup(func() {
+		_ = os.WriteFile(releaseFile, []byte("cleanup\n"), 0o644)
+		if proc, err := os.FindProcess(childPID); err == nil {
+			_ = proc.Kill()
+		}
+	})
+
+	lockDir := filepath.Join(repo, ".git", "morning-candidate.lock")
+	waitForFile(t, lockDir, 5*time.Second)
+
+	pidAlive := func(pid int) bool {
+		return exec.CommandContext(t.Context(), "/bin/bash", "-c", `kill -0 "$1" 2>/dev/null`, "_", strconv.Itoa(pid)).Run() == nil
+	}
+
+	if !pidAlive(childPID) {
+		t.Fatalf("expected child PID %d to be alive before SIGTERM", childPID)
+	}
+
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("send SIGTERM to test.sh: %v", err)
+	}
+
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- cmd.Wait() }()
+	select {
+	case waitErr := <-waitDone:
+		if waitErr == nil {
+			t.Fatalf("test.sh pr exited 0 after SIGTERM, want non-zero:\n%s", out.String())
+		}
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatalf("timed out waiting for test.sh pr after SIGTERM:\n%s", out.String())
+	}
+
+	if _, err := os.Stat(lockDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("candidate lock still present after test.sh exited: err=%v\n%s", err, out.String())
+	}
+	if pidAlive(childPID) {
+		t.Fatalf("static lane child PID %d is still alive after test.sh exited and released lock:\n%s", childPID, out.String())
+	}
+
+	if err := os.WriteFile(releaseFile, []byte("open\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if _, err := os.Stat(completedFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("terminated static lane child still wrote completion marker after barrier opened")
+	}
+}
+
+func TestQuickNestedModuleAndNonASCIIPaths(t *testing.T) {
+	t.Parallel()
+
+	repoRoot, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("look up go binary: %v", err)
+	}
+
+	work := t.TempDir()
+	repo := filepath.Join(work, "repo")
+	scriptsDir := filepath.Join(repo, "scripts")
+	fakeBin := filepath.Join(work, "bin")
+	realRunner := filepath.Join(work, "real-test-runner")
+	for _, dir := range []string{scriptsDir, fakeBin} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	buildRunner := exec.CommandContext(t.Context(), realGo, "build", "-o", realRunner, "./scripts/test-runner")
+	buildRunner.Dir = repoRoot
+	if out, err := buildRunner.CombinedOutput(); err != nil {
+		t.Fatalf("build real test-runner: %v\n%s", err, out)
+	}
+
+	for _, name := range []string{"test.sh", "candidate-lock.sh"} {
+		data, err := os.ReadFile(filepath.Join(repoRoot, "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(scriptsDir, name), data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	nestedDst := filepath.Join(repo, "tools", "nativecheck")
+	if err := os.CopyFS(nestedDst, os.DirFS(filepath.Join(repoRoot, "tools", "nativecheck"))); err != nil {
+		t.Fatalf("copy tools/nativecheck: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.test/fixture\n\ngo 1.27.3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "web", "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# fixture\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	goWrapper := `#!/usr/bin/env bash
+set -eu
+if [ "${1:-}" = "build" ] && [ "${2:-}" = "-o" ] && [ "${4:-}" = "./scripts/test-runner" ]; then
+  cp "` + realRunner + `" "$3"
+  exit 0
+fi
+exec "` + realGo + `" "$@"
+`
+	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(goWrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	runGit(t, repo, "init", "-q")
+	runGit(t, repo, "config", "core.quotepath", "true")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "fixture")
+
+	runQuick := func(args ...string) (int, string) {
+		cmd := exec.CommandContext(t.Context(), "/bin/bash", append([]string{"scripts/test.sh", "quick"}, args...)...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "PATH="+fakeBin+":"+os.Getenv("PATH"), "TMPDIR="+work, "CI=")
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return 0, string(out)
+		}
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			return exitErr.ExitCode(), string(out)
+		}
+		t.Fatalf("run test.sh quick %v: %v", args, err)
+		return -1, ""
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# fixture updated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out := runQuick()
+	if code != 0 || !strings.Contains(out, "no directly touched Go or Web files; nothing to run") {
+		t.Fatalf("docs-only quick exit=%d, want 0 no-op:\n%s", code, out)
+	}
+	runGit(t, repo, "checkout", "--", "README.md")
+
+	nativeTestPath := filepath.Join(nestedDst, "main_test.go")
+	origNativeTest, err := os.ReadFile(nativeTestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failingNativeTest := strings.Replace(
+		string(origNativeTest),
+		"func TestNativeOwners(t *testing.T) {\n",
+		"func TestNativeOwners(t *testing.T) {\n\tt.Fatal(\"review canary\")\n",
+		1,
+	)
+	if failingNativeTest == string(origNativeTest) {
+		t.Fatalf("failed to inject canary into tools/nativecheck/main_test.go")
+	}
+	if err := os.WriteFile(nativeTestPath, []byte(failingNativeTest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out = runQuick()
+	if code == 0 {
+		t.Fatalf("quick with failing tools/nativecheck canary exited 0, want non-zero:\n%s", out)
+	}
+	if !strings.Contains(out, "tools/nativecheck") || !strings.Contains(out, "TestNativeOwners") {
+		t.Fatalf("quick output did not run nested module TestNativeOwners:\n%s", out)
+	}
+	if err := os.WriteFile(nativeTestPath, origNativeTest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	nonASCIIWeb := filepath.Join(repo, "web", "src", "表格.test.tsx")
+	nonASCIIGo := filepath.Join(repo, "演示_test.go")
+	if err := os.WriteFile(nonASCIIWeb, []byte("export {};\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nonASCIIGo, []byte("package fixture\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out = runQuick("--plan")
+	if code != 0 {
+		t.Fatalf("quick --plan with non-ASCII files exit=%d, want 0:\n%s", code, out)
+	}
+	if !strings.Contains(out, "quick Go packages: .") {
+		t.Fatalf("quick --plan missed non-ASCII root Go file:\n%s", out)
+	}
+	if !strings.Contains(out, "web/src/表格.test.tsx") {
+		t.Fatalf("quick --plan missed non-ASCII Web file:\n%s", out)
 	}
 }

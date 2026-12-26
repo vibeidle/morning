@@ -89,10 +89,99 @@ fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/morning-test.XXXXXX")" || exit 1
 FAILED=0
 ACTIVE_PIDS=""
+pid_is_alive() {
+  local stat
+  stat="$(ps -o stat= -p "$1" 2>/dev/null || true)"
+  case "$stat" in
+    ''|*[Zz]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+list_descendants() {
+  local pid="$1" child
+  for child in $(pgrep -P "$pid" 2>/dev/null || true); do
+    printf '%s\n' "$child"
+    list_descendants "$child"
+  done
+}
+collect_tree_pids() {
+  local seed pid found="" out="" p
+  for seed in "$@"; do
+    [ -n "$seed" ] || continue
+    found="$found $seed"
+    for pid in $(list_descendants "$seed"); do
+      found="$found $pid"
+    done
+  done
+  for p in $found; do
+    case " $out " in
+      *" $p "*) ;;
+      *) out="${out:+$out }$p" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+kill_descendants() {
+  local sig="$1" pid="$2" child
+  for child in $(pgrep -P "$pid" 2>/dev/null || true); do
+    kill_descendants "$sig" "$child"
+  done
+  kill "-$sig" "$pid" 2>/dev/null || true
+}
 stop_active_pids() {
-  local pid
-  for pid in $ACTIVE_PIDS; do
-    kill "$pid" 2>/dev/null || true
+  [ -n "$ACTIVE_PIDS" ] || return 0
+  local pids="$ACTIVE_PIDS" tree_pids new_pids p alive i=0
+  ACTIVE_PIDS=""
+  tree_pids="$(collect_tree_pids $pids)"
+  for p in $tree_pids; do
+    kill -TERM "$p" 2>/dev/null || true
+  done
+  for p in $pids; do
+    kill_descendants TERM "$p"
+  done
+  while [ "$i" -lt 25 ]; do
+    new_pids="$(collect_tree_pids $tree_pids)"
+    for p in $new_pids; do
+      case " $tree_pids " in
+        *" $p "*) ;;
+        *)
+          tree_pids="$tree_pids $p"
+          kill -TERM "$p" 2>/dev/null || true
+          ;;
+      esac
+    done
+    alive=0
+    for p in $tree_pids; do
+      if pid_is_alive "$p"; then
+        alive=1
+        break
+      fi
+    done
+    [ "$alive" -eq 0 ] && break
+    sleep 0.1
+    i=$((i + 1))
+  done
+  tree_pids="$(collect_tree_pids $tree_pids)"
+  for p in $tree_pids; do
+    if pid_is_alive "$p"; then
+      kill -KILL "$p" 2>/dev/null || true
+    fi
+  done
+  i=0
+  while [ "$i" -lt 20 ]; do
+    alive=0
+    for p in $tree_pids; do
+      if pid_is_alive "$p"; then
+        alive=1
+        break
+      fi
+    done
+    [ "$alive" -eq 0 ] && break
+    sleep 0.05
+    i=$((i + 1))
+  done
+  for p in $pids; do
+    wait "$p" 2>/dev/null || true
   done
 }
 cleanup() {
@@ -248,9 +337,12 @@ step_log_path() {
   fi
 }
 run_go() {
-  local label="$1" backend="$2" targets="$3" go_p="$GO_TEST_P_VALUE" go_parallel="$GO_TEST_PARALLEL_VALUE"
+  local label="$1" backend="$2" targets="$3" mod_root="${4:-.}" go_p="$GO_TEST_P_VALUE" go_parallel="$GO_TEST_PARALLEL_VALUE"
   local flags="" budget=5 enforce_budget=false hard_budget=0 use_race=0 is_postgres=0
-  local -a host_env=()
+  local -a host_env=() go_cmd=(go)
+  if [ -n "$mod_root" ] && [ "$mod_root" != "." ]; then
+    go_cmd=(go -C "$mod_root")
+  fi
   case "$backend" in
     quick)
       flags="-short -count=1 -p=$go_p -parallel=$go_parallel -json -timeout=30s"
@@ -301,7 +393,7 @@ run_go() {
   if [ "$use_race" -eq 1 ]; then
     host_env+=("GORACE=$(gorace_value)")
   fi
-  printf '\n%s: go test %s %s (backend=%s)\n' "$label" "$flags" "${targets:-<no selected packages>}" "$backend"
+  printf '\n%s: %s test %s %s (backend=%s)\n' "$label" "${go_cmd[*]}" "$flags" "${targets:-<no selected packages>}" "$backend"
   [ -n "$targets" ] || { printf '%s: not run (no selected packages)\n' "$label"; return; }
   if [ "$is_postgres" -eq 1 ]; then printf 'Execution: Linux test container on the testenv Compose network\n'; fi
   [ "$PLAN" -eq 0 ] || return 0
@@ -313,7 +405,7 @@ run_go() {
   else
     env $GO_SCRUB -u MORNING_TEST_POSTGRES_DSN -u MORNING_TEST_REQUIRE_POSTGRES \
       ${host_env[@]+"${host_env[@]}"} \
-      go test $flags $targets > "$log" 2>&1 || status=$?
+      "${go_cmd[@]}" test $flags $targets > "$log" 2>&1 || status=$?
   fi
   local -a skips_args=(-budget "$budget" -enforce-budget="$enforce_budget")
   if [ "$is_postgres" -eq 1 ]; then
@@ -373,15 +465,16 @@ wait_pr_lane() {
     fi
   fi
 }
-has_nested_go_mod() {
+find_go_module_root() {
   local dir="$1"
   while [ -n "$dir" ] && [ "$dir" != "." ] && [ "$dir" != "/" ]; do
     if [ -f "$ROOT/$dir/go.mod" ]; then
+      printf '%s' "$dir"
       return 0
     fi
     dir="$(dirname "$dir")"
   done
-  return 1
+  printf '.'
 }
 dir_has_go_files() {
   local dir="$1" f
@@ -410,60 +503,113 @@ if [ "$ROLE" = quick ]; then
     exit 2
   }
   {
-    git diff --name-only "$quick_merge_base"
-    git ls-files --others --exclude-standard
-  } | sort -u > "$WORK/quick-changed"
-  : > "$WORK/quick-go-dirs"
+    git -c core.quotepath=false diff -z --name-only "$quick_merge_base"
+    git -c core.quotepath=false ls-files -z --others --exclude-standard
+  } > "$WORK/quick-changed.nul"
+  : > "$WORK/quick-go-entries"
   QUICK_WEB_VITEST_PATHS=()
   QUICK_WEB_ESLINT_PATHS=()
-  while IFS= read -r file; do
+  while IFS= read -r -d '' file; do
     [ -n "$file" ] || continue
     case "$file" in
       *.go)
         dir="$(dirname "$file")"
-        if dir_has_go_files "$dir" && ! has_nested_go_mod "$dir"; then
-          if [ "$dir" = "." ]; then
-            printf '.\n' >> "$WORK/quick-go-dirs"
+        if dir_has_go_files "$dir"; then
+          mod_root="$(find_go_module_root "$dir")"
+          if [ "$mod_root" = "." ]; then
+            if [ "$dir" = "." ]; then
+              pkg_rel="."
+            else
+              pkg_rel="./$dir"
+            fi
+          elif [ "$dir" = "$mod_root" ]; then
+            pkg_rel="."
           else
-            printf './%s\n' "$dir" >> "$WORK/quick-go-dirs"
+            pkg_rel="./${dir#"$mod_root"/}"
           fi
+          printf '%s\t%s\n' "$mod_root" "$pkg_rel" >> "$WORK/quick-go-entries"
         fi
         ;;
       web/src/*.ts|web/src/*.tsx|web/src/*.js|web/src/*.jsx)
         if [ -f "$ROOT/$file" ]; then
-          QUICK_WEB_ESLINT_PATHS+=("$file")
-          QUICK_WEB_VITEST_PATHS+=("${file#web/}")
+          dup=0
+          if [ "${#QUICK_WEB_ESLINT_PATHS[@]}" -gt 0 ]; then
+            for existing in "${QUICK_WEB_ESLINT_PATHS[@]}"; do
+              if [ "$existing" = "$file" ]; then dup=1; break; fi
+            done
+          fi
+          if [ "$dup" -eq 0 ]; then
+            QUICK_WEB_ESLINT_PATHS+=("$file")
+            QUICK_WEB_VITEST_PATHS+=("${file#web/}")
+          fi
         fi
         ;;
       plugins/*.ts|plugins/*.tsx|plugins/*.js|plugins/*.jsx)
         if [ -f "$ROOT/$file" ]; then
-          QUICK_WEB_ESLINT_PATHS+=("$file")
-          QUICK_WEB_VITEST_PATHS+=("../$file")
+          dup=0
+          if [ "${#QUICK_WEB_ESLINT_PATHS[@]}" -gt 0 ]; then
+            for existing in "${QUICK_WEB_ESLINT_PATHS[@]}"; do
+              if [ "$existing" = "$file" ]; then dup=1; break; fi
+            done
+          fi
+          if [ "$dup" -eq 0 ]; then
+            QUICK_WEB_ESLINT_PATHS+=("$file")
+            QUICK_WEB_VITEST_PATHS+=("../$file")
+          fi
         fi
         ;;
     esac
-  done < "$WORK/quick-changed"
-  QUICK_GO_TARGETS=""
-  while IFS= read -r pkg; do
-    [ -n "$pkg" ] || continue
-    QUICK_GO_TARGETS="${QUICK_GO_TARGETS:+$QUICK_GO_TARGETS }$pkg"
-  done < <(sort -u "$WORK/quick-go-dirs")
+  done < "$WORK/quick-changed.nul"
+  LC_ALL=C sort -u "$WORK/quick-go-entries" > "$WORK/quick-go-entries.sorted"
+  QUICK_GO_DISPLAY=""
+  while IFS=$'\t' read -r mod_root pkg_rel; do
+    [ -n "$mod_root" ] || continue
+    if [ "$mod_root" = "." ]; then
+      disp="$pkg_rel"
+    elif [ "$pkg_rel" = "." ]; then
+      disp="./$mod_root"
+    else
+      disp="./$mod_root/${pkg_rel#./}"
+    fi
+    QUICK_GO_DISPLAY="${QUICK_GO_DISPLAY:+$QUICK_GO_DISPLAY }$disp"
+  done < "$WORK/quick-go-entries.sorted"
   printf 'Mode: quick   HEAD: %s   base: %s\n' "$(git rev-parse --short HEAD)" "$BASE"
-  printf 'quick Go packages: %s\n' "${QUICK_GO_TARGETS:-none}"
+  printf 'quick Go packages: %s\n' "${QUICK_GO_DISPLAY:-none}"
   if [ "${#QUICK_WEB_ESLINT_PATHS[@]}" -gt 0 ]; then
     printf 'quick Web files: %s\n' "${QUICK_WEB_ESLINT_PATHS[*]}"
   else
     printf 'quick Web files: none\n'
   fi
-  if [ -z "$QUICK_GO_TARGETS" ] && [ "${#QUICK_WEB_ESLINT_PATHS[@]}" -eq 0 ]; then
+  if [ -z "$QUICK_GO_DISPLAY" ] && [ "${#QUICK_WEB_ESLINT_PATHS[@]}" -eq 0 ]; then
     printf 'quick: no directly touched Go or Web files; nothing to run\n'
     exit 0
   fi
-  if [ -n "$QUICK_GO_TARGETS" ]; then
+  if [ -s "$WORK/quick-go-entries.sorted" ]; then
     if [ "$PLAN" -eq 0 ]; then
       go build -o "$RUNNER" ./scripts/test-runner || exit 1
     fi
-    run_go quick quick "$QUICK_GO_TARGETS"
+    cur_mod=""
+    cur_pkgs=""
+    while IFS=$'\t' read -r mod_root pkg_rel; do
+      [ -n "$mod_root" ] || continue
+      if [ -n "$cur_mod" ] && [ "$mod_root" != "$cur_mod" ]; then
+        if [ "$cur_mod" = "." ]; then
+          run_go quick quick "$cur_pkgs" "."
+        else
+          run_go "quick-${cur_mod//\//-}" quick "$cur_pkgs" "$cur_mod"
+        fi
+        cur_pkgs=""
+      fi
+      cur_mod="$mod_root"
+      cur_pkgs="${cur_pkgs:+$cur_pkgs }$pkg_rel"
+    done < "$WORK/quick-go-entries.sorted"
+    if [ -n "$cur_mod" ]; then
+      if [ "$cur_mod" = "." ]; then
+        run_go quick quick "$cur_pkgs" "."
+      else
+        run_go "quick-${cur_mod//\//-}" quick "$cur_pkgs" "$cur_mod"
+      fi
+    fi
   fi
   if [ "${#QUICK_WEB_ESLINT_PATHS[@]}" -gt 0 ]; then
     if [ "$PLAN" -eq 0 ]; then

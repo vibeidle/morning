@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -82,6 +83,18 @@ func TestTestenvAndGateScriptRules(t *testing.T) {
 			p := selectPlan(g, changeSet{paths: []string{file}}, "main", "base")
 			if p.incomplete || p.all || p.web || p.swagger || p.integration || len(p.packages) != 0 {
 				t.Fatalf("%s should match an explicit non-package rule without incomplete fallback: %+v", file, p)
+			}
+			if file == "scripts/release-verify.sh" {
+				if len(p.reasons) == 0 || slices.ContainsFunc(p.reasons, func(r reason) bool {
+					return strings.Contains(r.text, "release-selftest.sh")
+				}) {
+					t.Fatalf("scripts/release-verify.sh reason must not claim release-selftest.sh verifies it: %+v", p.reasons)
+				}
+				if !slices.ContainsFunc(p.reasons, func(r reason) bool {
+					return strings.Contains(r.text, "scripts/test-runner")
+				}) {
+					t.Fatalf("scripts/release-verify.sh reason should reference scripts/test-runner: %+v", p.reasons)
+				}
 			}
 		})
 	}

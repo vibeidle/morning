@@ -29,9 +29,6 @@ cd "$ROOT" || exit 1
 . scripts/candidate-lock.sh || exit 1
 candidate_lock_init || exit 1
 
-HEAD_SHA="$(git rev-parse HEAD)" || exit 1
-SHORT_SHA="$(git rev-parse --short HEAD)" || exit 1
-
 check_postgres_ready() (
   local requested="${MORNING_TEST_POSTGRES_DSN:-}" exports network project
   if ! exports="$(bash scripts/testenv.sh env)" || [ -z "$exports" ]; then
@@ -61,12 +58,12 @@ check_postgres_ready() (
 WORK=""
 FAILED=0
 cleanup() {
-  if [ -n "$WORK" ] && [ -f "$WORK/e2e-build" ] && [ "${E2E_KEEP_STACK:-0}" != 1 ]; then
-    local image
-    IFS= read -r image < "$WORK/e2e-build"
-    docker image rm -f "$image" >/dev/null 2>&1 || true
-  fi
-  if [ -n "$WORK" ]; then
+  if [ -n "$WORK" ] && [ -d "$WORK" ]; then
+    if [ -f "$WORK/e2e-build" ] && [ "${E2E_KEEP_STACK:-0}" != 1 ]; then
+      local image
+      IFS= read -r image < "$WORK/e2e-build"
+      docker image rm -f "$image" >/dev/null 2>&1 || true
+    fi
     if [ "$FAILED" -eq 0 ]; then
       rm -rf "$WORK"
     else
@@ -79,32 +76,38 @@ trap cleanup EXIT
 trap 'FAILED=1; exit 130' INT TERM
 
 if [ "$PLAN" -eq 0 ]; then
+  candidate_lock_acquire || exit 1
   TREE_STATUS="$(git status --porcelain --untracked-files=all)" || exit 1
   if [ -n "$TREE_STATUS" ]; then
     echo 'release-verify.sh: clean working tree is required; commit or clean changes first' >&2
     exit 1
   fi
+  HEAD_SHA="$(git rev-parse HEAD)" || exit 1
+  SHORT_SHA="$(git rev-parse --short HEAD)" || exit 1
   if [ "$ALLOW_UNMERGED" -eq 0 ]; then
     if ! git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
       echo 'release-verify.sh: origin/main ref not found; fetch origin/main or pass --allow-unmerged' >&2
       exit 1
     fi
-    if ! git merge-base --is-ancestor HEAD origin/main; then
+    if ! git merge-base --is-ancestor "$HEAD_SHA" origin/main; then
       echo 'release-verify.sh: HEAD is not an ancestor of origin/main; merge to main first or pass --allow-unmerged' >&2
       exit 1
     fi
   fi
   check_postgres_ready || exit 1
-  candidate_lock_acquire || exit 1
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/morning-release-verify.XXXXXX")" || exit 1
   : > "$WORK/summary"
+  E2E_BUILD_STATE_PATH="$WORK/e2e-build"
   ARTIFACTS="$ROOT/web/e2e-artifacts/${WORK##*/}"
   SHELL_CHECKS_ARTIFACTS="$WORK/shell-checks"
   printf 'Startup load: %s\n' "$(LC_ALL=C uptime)"
 else
-  WORK="<work>"
-  ARTIFACTS="<work>/e2e-artifacts"
-  SHELL_CHECKS_ARTIFACTS="<work>/shell-checks"
+  HEAD_SHA="$(git rev-parse HEAD)" || exit 1
+  SHORT_SHA="$(git rev-parse --short HEAD)" || exit 1
+  DISPLAY_WORK="<work>"
+  E2E_BUILD_STATE_PATH="$DISPLAY_WORK/e2e-build"
+  ARTIFACTS="$DISPLAY_WORK/e2e-artifacts"
+  SHELL_CHECKS_ARTIFACTS="$DISPLAY_WORK/shell-checks"
 fi
 
 START=$SECONDS
@@ -146,9 +149,9 @@ run_step integration bash scripts/test.sh integration
 run_step race-core env -u MORNING_TEST_POSTGRES_DSN -u MORNING_TEST_REQUIRE_POSTGRES GORACE=atexit_sleep_ms=0 go test -count=1 -race -p=4 -parallel=4 -timeout=3m $RACE_CORE_PKGS
 run_step load bash scripts/test.sh load --postgres
 run_step web bash -c 'bash scripts/web-check.sh --test-only && bash scripts/web-check.sh --build-only'
-run_step e2e-sqlite env E2E_DATABASE=sqlite E2E_BUILD_STATE="$WORK/e2e-build" E2E_ARTIFACT_DIR="$ARTIFACTS/sqlite" bash scripts/web-e2e.sh
-run_step e2e-postgres env E2E_DATABASE=postgres E2E_BUILD_STATE="$WORK/e2e-build" E2E_ARTIFACT_DIR="$ARTIFACTS/postgres" bash scripts/web-e2e.sh
-run_step shell-checks env E2E_BUILD_STATE="$WORK/e2e-build" SHELL_CHECKS_ARTIFACT_DIR="$SHELL_CHECKS_ARTIFACTS" bash scripts/shell-checks.sh
+run_step e2e-sqlite env E2E_DATABASE=sqlite E2E_BUILD_STATE="$E2E_BUILD_STATE_PATH" E2E_ARTIFACT_DIR="$ARTIFACTS/sqlite" bash scripts/web-e2e.sh
+run_step e2e-postgres env E2E_DATABASE=postgres E2E_BUILD_STATE="$E2E_BUILD_STATE_PATH" E2E_ARTIFACT_DIR="$ARTIFACTS/postgres" bash scripts/web-e2e.sh
+run_step shell-checks env E2E_BUILD_STATE="$E2E_BUILD_STATE_PATH" SHELL_CHECKS_ARTIFACT_DIR="$SHELL_CHECKS_ARTIFACTS" bash scripts/shell-checks.sh
 run_step release-selftest bash scripts/release-selftest.sh
 
 if [ "$PLAN" -eq 1 ]; then
@@ -158,6 +161,25 @@ fi
 rmdir "$ARTIFACTS" 2>/dev/null || true
 if [ -d "$ARTIFACTS" ]; then printf 'E2E failure artifacts: %s\n' "$ARTIFACTS"; fi
 if [ -d "$SHELL_CHECKS_ARTIFACTS" ]; then printf 'Shell-checks failure artifacts: %s\n' "$SHELL_CHECKS_ARTIFACTS"; fi
+
+if [ "$FAILED" -eq 0 ]; then
+  CURRENT_HEAD_SHA="$(git rev-parse HEAD)" || exit 1
+  if [ "$CURRENT_HEAD_SHA" != "$HEAD_SHA" ]; then
+    printf 'release-verify.sh: HEAD changed during verification (started at %s, now %s); refusing to write receipt\n' "$HEAD_SHA" "$CURRENT_HEAD_SHA" >&2
+    FAILED=1
+  fi
+  CURRENT_TREE_STATUS="$(git status --porcelain --untracked-files=all)" || exit 1
+  if [ -n "$CURRENT_TREE_STATUS" ]; then
+    echo 'release-verify.sh: working tree became dirty during verification; refusing to write receipt' >&2
+    FAILED=1
+  fi
+  if [ "$FAILED" -eq 0 ] && [ "$ALLOW_UNMERGED" -eq 0 ]; then
+    if ! git rev-parse --verify --quiet origin/main >/dev/null 2>&1 || ! git merge-base --is-ancestor "$HEAD_SHA" origin/main; then
+      echo 'release-verify.sh: HEAD is no longer an ancestor of origin/main; refusing to write receipt' >&2
+      FAILED=1
+    fi
+  fi
+fi
 
 TOTAL_WALL=$((SECONDS - START))
 printf '\nStep summary:\n'

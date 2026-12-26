@@ -77,6 +77,9 @@ jobs:
     name: web-static
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -89,28 +92,31 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Install Web dependencies
-        run: npm --prefix web ci --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Check Web API types
-        run: npm --prefix web run api:check
+        run: npm run api:check
 
       - name: Check plugin kit output
-        run: npm --prefix web run check:kit
+        run: npm run check:kit
 
       - name: Typecheck Web
-        run: npm --prefix web run typecheck
+        run: npm run typecheck
 
       - name: Lint Web and built-in plugin sources
-        run: npm --prefix web run lint
+        run: npm run lint
 
       - name: Build Web bundle
-        run: npm --prefix web exec vite build
+        run: npx vite build
 
   # Sharded frontend Vitest unit tests.
   web-test:
     name: web-test (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
     strategy:
       fail-fast: false
       matrix:
@@ -127,7 +133,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Install Web dependencies
-        run: npm --prefix web ci --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Run Vitest shard ${{ matrix.shard }}/3
-        run: npm --prefix web exec -- vitest run --shard=${{ matrix.shard }}/3
+        run: npx vitest run --shard=${{ matrix.shard }}/3
