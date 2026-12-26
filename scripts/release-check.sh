@@ -11,9 +11,9 @@ REPO="$2"
 runs="$(gh api --method GET --paginate --slurp \
   "repos/$REPO/actions/workflows/build.yml/runs" \
   -f "head_sha=$SHA" -f per_page=100)"
-# Check the response too: neither branch state nor another commit proves this SHA.
+# Check the response too: neither branch state, PR merge previews, nor another commit proves this SHA.
 if ! jq -e --arg sha "$SHA" 'any(.[] | .workflow_runs[];
-  .head_sha == $sha and .status == "completed" and .conclusion == "success")' \
+  .head_sha == $sha and .event != "pull_request" and .status == "completed" and .conclusion == "success")' \
   <<< "$runs" > /dev/null; then
   echo "No completed successful build.yml run for $SHA in $REPO" >&2
   exit 1

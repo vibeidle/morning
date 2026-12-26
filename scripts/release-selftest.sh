@@ -62,6 +62,10 @@ printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push",
 check_case 'exact green SHA' 0
 printf '[{"workflow_runs":[{"head_sha":"%s","event":"workflow_dispatch","status":"completed","conclusion":"success"}]}]\n' "$SHA" > "$RELEASE_TEST_RESPONSE"
 check_case 'lone workflow_dispatch success' 0
+printf '[{"workflow_runs":[{"head_sha":"%s","event":"pull_request","status":"completed","conclusion":"success"}]}]\n' "$SHA" > "$RELEASE_TEST_RESPONSE"
+check_case 'pull_request success alone cannot pass' 1
+printf '[{"workflow_runs":[{"head_sha":"%s","event":"pull_request","status":"completed","conclusion":"success"},{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"success"}]}]\n' "$SHA" "$SHA" > "$RELEASE_TEST_RESPONSE"
+check_case 'pull_request success with push success' 0
 for conclusion in failure cancelled timed_out skipped neutral action_required stale; do
   printf '[{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"%s"}]}]\n' "$SHA" "$conclusion" > "$RELEASE_TEST_RESPONSE"
   check_case "$conclusion SHA" 1
