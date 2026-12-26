@@ -15,6 +15,9 @@ import (
 )
 
 func TestStepSummary(test *testing.T) {
+	if testing.Short() {
+		test.Skip("integration test: database or subprocess")
+	}
 	output, err := exec.CommandContext(test.Context(), "bash", "testdata/step-summary.sh").CombinedOutput()
 	if err != nil {
 		test.Fatalf("step summary: %v\n%s", err, output)
@@ -22,6 +25,9 @@ func TestStepSummary(test *testing.T) {
 }
 
 func TestPrParallelLanesAndOrdering(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
@@ -303,6 +309,9 @@ esac
 }
 
 func TestQuickInnerLoopAndWebCheckFlags(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
@@ -404,6 +413,9 @@ esac
 }
 
 func TestPrInterruptKillsDescendantsBeforeLockRelease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
@@ -542,6 +554,9 @@ esac
 }
 
 func TestPrInterruptWholeProcessGroupKillsTrappingChildBeforeLockRelease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
@@ -716,6 +731,9 @@ esac
 }
 
 func TestPrInterruptDuringLaneRegistrationKillsTrappingChildBeforeLockRelease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
@@ -980,6 +998,9 @@ esac
 }
 
 func TestQuickNestedModuleAndNonASCIIPaths(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")

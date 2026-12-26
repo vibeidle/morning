@@ -191,6 +191,9 @@ func (f *releaseVerifyFixture) run(t *testing.T, extraEnv []string, args ...stri
 }
 
 func TestReleaseVerifyPlanDoesNotTouchWorkOrDocker(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	f := setupReleaseVerifyFixture(t)
@@ -302,6 +305,9 @@ func TestReleaseVerifyPlanDoesNotTouchWorkOrDocker(t *testing.T) {
 }
 
 func TestReleaseVerifyReverifiesAfterLockWait(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	f := setupReleaseVerifyFixture(t)
@@ -392,6 +398,9 @@ done
 }
 
 func TestReleaseVerifyRejectsHeadDriftAndDirtyTreeMidRun(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	f := setupReleaseVerifyFixture(t)
@@ -486,6 +495,9 @@ git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgSign
 }
 
 func TestReleaseVerifyPhase0PrecedesParallelPhase1Lanes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	f := setupReleaseVerifyFixture(t)
@@ -584,6 +596,9 @@ esac
 }
 
 func TestReleaseVerifyPhase0FailureAbortsBeforePhase1(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	f := setupReleaseVerifyFixture(t)
@@ -612,6 +627,9 @@ esac
 }
 
 func TestReleaseVerifyD3SingleStepRetry(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	t.Run("single_failure_passes_on_solo_retry", func(t *testing.T) {
@@ -977,6 +995,9 @@ printf 'alive=%s kill0_rc=%s\n' "$alive" "$kill0_rc" > "$result_file"
 }
 
 func TestReleaseVerifyInterruptKillsTrappingLaneBeforeLockRelease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	cases := []struct {
@@ -1020,6 +1041,9 @@ exit 0
 }
 
 func TestReleaseVerifyInterruptKillsTrappingRetryBeforeLockRelease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	cases := []struct {
@@ -1072,6 +1096,9 @@ exit 0
 }
 
 func TestReleaseVerifyE2EKeepStackRetainsStateFilesAndCleanupOutput(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	cases := []struct {
@@ -1382,6 +1409,9 @@ exit 0
 }
 
 func TestReleaseVerifyRetryPreservesAttempt1Artifacts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	steps := []struct {
@@ -1512,6 +1542,9 @@ func waitForFile(t *testing.T, path string, timeout time.Duration) {
 }
 
 func TestWebE2EBuildOnlyAndStateFile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")

@@ -40,6 +40,9 @@ func runGit(t *testing.T, dir string, args ...string) {
 }
 
 func TestCandidateLockWorktreeScope(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	lockScript, err := filepath.Abs("../candidate-lock.sh")
@@ -169,6 +172,9 @@ func TestCandidateLockWorktreeScope(t *testing.T) {
 }
 
 func TestPrPostgresPrecheckAndFlags(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
@@ -267,6 +273,9 @@ esac
 }
 
 func TestPrHoldsGlobalLockAgainstCandidate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
