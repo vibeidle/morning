@@ -144,8 +144,8 @@ test("adds custom model provider with slash/colon model ID, persists default mod
   await page.reload();
   await expect(main.locator('[data-section="add-provider"]')).toBeVisible();
   await expect(main.locator('[data-section="providers"]')).toHaveCount(0);
-  const afterDeleteSettings = await apiJSON<{ defaultModelID?: string }>(request, "settings");
-  expect(afterDeleteSettings.defaultModelID ?? "").toBe("");
+  const afterDeleteSettings = await apiJSON<{ defaultModelID: string }>(request, "settings");
+  expect(afterDeleteSettings.defaultModelID).toBe("");
 });
 
 test("creates API key, verifies live auth, masks in list across reload, and revokes access on delete", async ({

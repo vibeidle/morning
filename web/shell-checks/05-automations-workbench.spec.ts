@@ -408,6 +408,7 @@ test("creates outbox draft and scheduled send for room/ops, verifies reload pers
     await canceledBarAfterDiscard.click();
   }
   await expect(page.locator(`[data-outbox-group="canceled"] [data-outbox-row="${draft.id}"]`)).toBeVisible();
+  await expect(page.locator('[data-outbox-group="draft"]')).toHaveCount(0);
   await expect(page.locator(`[data-outbox-group="draft"] [data-outbox-row="${draft.id}"]`)).toHaveCount(0);
 
   await page.goto("/outbox/new");
@@ -467,5 +468,6 @@ test("creates outbox draft and scheduled send for room/ops, verifies reload pers
     await canceledBarAfterCancel.click();
   }
   await expect(page.locator(`[data-outbox-group="canceled"] [data-outbox-row="${scheduledID}"]`)).toBeVisible();
+  await expect(page.locator('[data-outbox-group="active"]')).toHaveCount(0);
   await expect(page.locator(`[data-outbox-group="active"] [data-outbox-row="${scheduledID}"]`)).toHaveCount(0);
 });

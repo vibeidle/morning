@@ -2,17 +2,22 @@ import { expect, test } from "@playwright/test";
 import { formatMessage } from "../src/locales/format-message";
 import { pluginsChinese as pluginsLabels } from "../src/locales/plugins";
 import { workspaceChinese as workspaceLabels } from "../src/locales/workspace";
-import { ADMIN_KEY, installInlinePlugin, loginAsAdmin } from "./helpers";
+import { ADMIN_KEY, apiJSON, installInlinePlugin, loginAsAdmin } from "./helpers";
 
 const PLUGIN_NAME = "e2e-board";
 const PAGE_TITLE = "Demo Board";
 const VIEW_MARKER = "E2E Sandboxed Board Content";
+const ANCHOR_PLUGIN_NAME = "e2e-anchor";
+const ANCHOR_PAGE_TITLE = "Anchor Board";
+let anchorInstalled = false;
 
 test.beforeAll(async ({ request }) => {
-  await request.post("/api/v1/call", {
-    headers: { Authorization: `Bearer ${ADMIN_KEY}` },
-    data: { name: "plugin.control", args: { op: "uninstall", name: PLUGIN_NAME } },
-  });
+  for (const name of [PLUGIN_NAME, ANCHOR_PLUGIN_NAME]) {
+    await request.post("/api/v1/call", {
+      headers: { Authorization: `Bearer ${ADMIN_KEY}` },
+      data: { name: "plugin.control", args: { op: "uninstall", name } },
+    });
+  }
 
   await installInlinePlugin(request, {
     manifest: {
@@ -35,8 +40,16 @@ test.beforeAll(async ({ request }) => {
   });
 });
 
+test.afterAll(async ({ request }) => {
+  if (anchorInstalled) {
+    await apiJSON(request, `plugins/${ANCHOR_PLUGIN_NAME}`, { method: "DELETE" });
+    anchorInstalled = false;
+  }
+});
+
 test("manages installed plugin, pins sidebar view, renders sandboxed iframe across reload, and uninstalls cleanly", async ({
   page,
+  request,
 }) => {
   await loginAsAdmin(page);
 
@@ -110,6 +123,31 @@ test("manages installed plugin, pins sidebar view, renders sandboxed iframe acro
     VIEW_MARKER,
   );
 
+  await installInlinePlugin(request, {
+    manifest: {
+      name: ANCHOR_PLUGIN_NAME,
+      version: "1.0.0",
+      description: "Control plugin to verify sidebar hydration after uninstall",
+      ui: {
+        pages: [
+          {
+            id: "main",
+            title: ANCHOR_PAGE_TITLE,
+            entry: "view.html",
+          },
+        ],
+      },
+    },
+    files: {
+      "view.html": `<!doctype html><html><head><meta charset="utf-8"><title>${ANCHOR_PAGE_TITLE}</title></head><body><main><h1>${ANCHOR_PAGE_TITLE}</h1></main></body></html>`,
+    },
+  });
+  anchorInstalled = true;
+  await apiJSON(request, `plugins/${ANCHOR_PLUGIN_NAME}/pin`, {
+    method: "PUT",
+    data: { pinnedPages: ["main"] },
+  });
+
   await page.goto(`/settings/plugins/installed/${PLUGIN_NAME}`);
   await page.getByRole("button", { name: pluginsLabels.MoreActions, exact: true }).click();
   await page.getByRole("menuitem", { name: pluginsLabels.Uninstall, exact: true }).click();
@@ -132,9 +170,7 @@ test("manages installed plugin, pins sidebar view, renders sandboxed iframe acro
   });
   await page.reload();
   await pluginsListReload;
-  await expect(
-    page.locator("table tbody tr").first().or(page.getByText(pluginsLabels.NoMatchingPlugins, { exact: true })),
-  ).toBeVisible();
+  await expect(page.locator("tbody tr").filter({ hasText: ANCHOR_PLUGIN_NAME })).toBeVisible();
   await expect(page.locator("tbody tr").filter({ hasText: PLUGIN_NAME })).toHaveCount(0);
 
   const sidebarCatalogLoad = page.waitForResponse(res => {
@@ -148,5 +184,9 @@ test("manages installed plugin, pins sidebar view, renders sandboxed iframe acro
   await sidebarCatalogLoad;
   await expect(page.locator("[data-assistant-empty]")).toBeVisible();
   await expect(page.getByRole("link", { name: workspaceLabels.ShellChat, exact: true })).toBeVisible();
+  const hydratedExtensionsGroup = page.getByRole("group", { name: workspaceLabels.ShellExtensions });
+  await expect(hydratedExtensionsGroup).toBeVisible();
+  await expect(hydratedExtensionsGroup.getByRole("link", { name: ANCHOR_PAGE_TITLE, exact: true })).toBeVisible();
+  await expect(hydratedExtensionsGroup.getByRole("link", { name: PAGE_TITLE, exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: PAGE_TITLE, exact: true })).toHaveCount(0);
 });
