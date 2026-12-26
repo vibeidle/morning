@@ -653,6 +653,19 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   const editNewPeek = useRef<Cell>(undefined);
   const fieldIDs = useMemo(() => fields.map(field => field.id), [fields]);
   const [sessionRows, setSessionRows] = useState<Row[]>([]);
+  const subscribeRowUpdates = writes.subscribeRowUpdates;
+  useEffect(() => subscribeRowUpdates(update => {
+    setSessionRows(current => {
+      if (!current.length) return current;
+      let changed = false;
+      const next = current.map(row => {
+        const updated = update(row);
+        if (updated !== row) changed = true;
+        return updated;
+      });
+      return changed ? next : current;
+    });
+  }), [subscribeRowUpdates]);
   const isAdmin = useOptionalAdmin();
   const principal = useCachedMePrincipal();
   const canViewPluginTable = canAccessPluginViews(principal, isAdmin);

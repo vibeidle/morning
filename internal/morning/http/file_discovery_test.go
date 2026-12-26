@@ -99,7 +99,7 @@ func TestFirstGETDiscoversOwner(t *testing.T) {
 		}()
 		timeout := time.NewTimer(2 * time.Second)
 		defer timeout.Stop()
-		tick := time.NewTicker(time.Millisecond)
+		tick := time.NewTicker(10 * time.Millisecond)
 		defer tick.Stop()
 		for !channels.IsOnline(base.ChannelID(source.ChannelID())) {
 			select {

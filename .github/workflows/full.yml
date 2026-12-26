@@ -1,0 +1,66 @@
+# Nightly and manual Linux -race unit and SQLite/PostgreSQL 18 integration safety net.
+name: full
+
+on:
+  schedule:
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go-unit-race:
+    name: go-unit-race
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/nativecheck/go.sum
+
+      - name: Run Go unit tests with race detector
+        env:
+          GO_TEST_P: '2'
+          GO_TEST_PARALLEL: '2'
+        run: bash scripts/test.sh unit
+
+  go-integration:
+    name: go-integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/nativecheck/go.sum
+
+      - name: Start PostgreSQL 18 test environment
+        run: bash scripts/testenv.sh up
+
+      - name: Run Go integration tests (SQLite and PostgreSQL 18)
+        env:
+          GO_TEST_P: '2'
+          GO_TEST_PARALLEL: '2'
+        run: |
+          eval "$(bash scripts/testenv.sh env)"
+          bash scripts/test.sh integration
+
+      - name: Stop PostgreSQL 18 test environment
+        if: always()
+        run: bash scripts/testenv.sh down

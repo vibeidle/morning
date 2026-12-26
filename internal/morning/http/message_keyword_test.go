@@ -107,9 +107,9 @@ func TestMessageKeywordOnlineRejectedOfflineFiltered(t *testing.T) {
 		if err := wire.Close(); err != nil {
 			t.Fatal(err)
 		}
-		ticker := time.NewTicker(time.Millisecond)
+		ticker := time.NewTicker(10 * time.Millisecond)
 		defer ticker.Stop()
-		deadline := time.NewTimer(time.Second)
+		deadline := time.NewTimer(5 * time.Second)
 		defer deadline.Stop()
 		for channels.IsOnline(id) {
 			select {

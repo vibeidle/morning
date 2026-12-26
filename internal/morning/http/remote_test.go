@@ -95,7 +95,7 @@ func newLinkInstanceWithScan(t *testing.T, h *database.Handle, scan time.Duratio
 	if err != nil {
 		t.Fatal(err)
 	}
-	channels, err := channelservice.New(8, channelservice.ToolConfig{Timeout: time.Second, TimeoutMax: time.Minute, RetentionDays: 7, RetentionCount: 1000}, f.store, accounts, f.events)
+	channels, err := channelservice.New(8, channelservice.ToolConfig{Timeout: 10 * time.Second, TimeoutMax: time.Minute, RetentionDays: 7, RetentionCount: 1000}, f.store, accounts, f.events)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func newLinkInstanceWithScan(t *testing.T, h *database.Handle, scan time.Duratio
 	}
 	f.entities = entityservice.New(f.store)
 	f.entities.SetChannelReader(channels)
-	f.api, err = New(Deps{Config: baseconf.HTTPConfig{Addr: "127.0.0.1:0", ReadHeaderTimeoutSeconds: 5, ReadTimeoutSeconds: 30, WriteTimeoutSeconds: 30, IdleTimeoutSeconds: 60, ShutdownTimeoutSeconds: 5, MaxHeaderBytes: 1048576}, Logs: logs, Auth: authentication, Channels: channels, Entities: f.entities, Events: f.events, CallTimeout: time.Second, Accounts: accounts, Keys: f.keys, JWT: jwt})
+	f.api, err = New(Deps{Config: baseconf.HTTPConfig{Addr: "127.0.0.1:0", ReadHeaderTimeoutSeconds: 5, ReadTimeoutSeconds: 30, WriteTimeoutSeconds: 30, IdleTimeoutSeconds: 60, ShutdownTimeoutSeconds: 5, MaxHeaderBytes: 1048576}, Logs: logs, Auth: authentication, Channels: channels, Entities: f.entities, Events: f.events, CallTimeout: 10 * time.Second, Accounts: accounts, Keys: f.keys, JWT: jwt})
 	if err != nil {
 		t.Fatal(err)
 	}

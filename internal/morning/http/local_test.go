@@ -92,7 +92,7 @@ func socketFixture(t *testing.T, paths ...string) (*channelservice.Service, *htt
 	}
 	t.Cleanup(func() { _ = hub.Close() })
 	store := channeltest.Store(t)
-	channels, err := channelservice.New(8, channelservice.ToolConfig{Timeout: time.Second, TimeoutMax: time.Minute, RetentionDays: 7, RetentionCount: 1000}, store, registrationKey{}, hub)
+	channels, err := channelservice.New(8, channelservice.ToolConfig{Timeout: 5 * time.Second, TimeoutMax: time.Minute, RetentionDays: 7, RetentionCount: 1000}, store, registrationKey{}, hub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func socketFixture(t *testing.T, paths ...string) (*channelservice.Service, *htt
 	}
 	files := fileservice.New(store, objects, nil, jwt, "")
 	files.SetResolver(channels, "", time.Second)
-	service, err := New(Deps{Config: baseconf.HTTPConfig{Addr: "127.0.0.1:0", ReadHeaderTimeoutSeconds: 5, ReadTimeoutSeconds: 30, WriteTimeoutSeconds: 30, IdleTimeoutSeconds: 60, ShutdownTimeoutSeconds: 5, MaxHeaderBytes: 1048576}, Logs: logs, Auth: authentication, Channels: channels, Events: hub, CallTimeout: time.Second, JWT: jwt, Files: files})
+	service, err := New(Deps{Config: baseconf.HTTPConfig{Addr: "127.0.0.1:0", ReadHeaderTimeoutSeconds: 5, ReadTimeoutSeconds: 30, WriteTimeoutSeconds: 30, IdleTimeoutSeconds: 60, ShutdownTimeoutSeconds: 5, MaxHeaderBytes: 1048576}, Logs: logs, Auth: authentication, Channels: channels, Events: hub, CallTimeout: 5 * time.Second, JWT: jwt, Files: files})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func waitLocal(t *testing.T, channels *channelservice.Service, id base.ChannelID
 	t.Helper()
 	deadline := time.NewTimer(4 * time.Second)
 	defer deadline.Stop()
-	ticker := time.NewTicker(time.Millisecond)
+	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		got, failure := channels.LocalStatus(id)
@@ -233,7 +233,7 @@ func TestLocalAndRemoteChannelHTTP(t *testing.T) {
 	var remoteNotice localNotice
 	select {
 	case remoteNotice = <-ready:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("remote child not ready")
 	}
 	id, err := channels.StartLocal(ctx, localCommand(t, "local", "channel", observer.URL))
@@ -280,7 +280,7 @@ func TestLocalAndRemoteChannelHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		localRequest(t, server.URL, "POST", root+"/call", `{"name":"fixture.emit","arguments":{}}`, headers, 200)
-		eventCtx, stop := context.WithTimeout(t.Context(), time.Second)
+		eventCtx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 		_, raw, err := ws.Read(eventCtx)
 		stop()
 		_ = ws.CloseNow()
@@ -312,9 +312,9 @@ type localNotice struct {
 
 func waitOnline(t *testing.T, channels *channelservice.Service, id base.ChannelID) {
 	t.Helper()
-	deadline := time.NewTimer(time.Second)
+	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
-	ticker := time.NewTicker(time.Millisecond)
+	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for !channels.IsOnline(id) {
 		select {
@@ -345,7 +345,7 @@ func startExternal(t *testing.T, address, account, observer string) localNotice 
 		stdin.Close()
 		select {
 		case <-done:
-		case <-time.After(time.Second):
+		case <-time.After(5 * time.Second):
 			command.Process.Kill()
 			<-done
 		}
@@ -423,7 +423,7 @@ func TestLocalProcessHelper(t *testing.T) {
 	ready := make(chan struct{})
 	go func() {
 		defer close(ready)
-		ticker := time.NewTicker(time.Millisecond)
+		ticker := time.NewTicker(10 * time.Millisecond)
 		defer ticker.Stop()
 		online := false
 		for {

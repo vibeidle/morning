@@ -8,7 +8,6 @@
 //	go run ./scripts/test-runner contracts
 //	go run ./scripts/test-runner body-comments [directory...]
 //	golangci-lint linters --json | go run ./scripts/test-runner nolint-names
-//	go run ./scripts/test-runner shard -n <count> <package> <go test flag>...
 //
 // Human-readable plans go to stdout with reasons for every package and extra check; -z emits NUL-delimited
 // kind\tvalue records, where kind is pkg, swagger, web, integration, e2e, all, or reason.
@@ -17,7 +16,6 @@
 // The skips subcommand only reads logs; it neither runs tests nor changes plan selection.
 // It returns 3 when PostgreSQL skips remain under -require-postgres, so callers mark the step incomplete
 // rather than successful.
-// The shard subcommand runs one package's tests as several go test processes and writes one -json stream for skips.
 package main
 
 import (
@@ -37,7 +35,7 @@ const (
 	exitIncomplete = 3
 )
 
-const usage = "usage: test-runner plan [-z] <base>\n       test-runner skips [-require-postgres] [-budget seconds] [-enforce-budget] <go test -json log>\n       test-runner integration [-postgres]\n       test-runner contracts [-root directory] [-verify-script]\n       test-runner body-comments [directory...]\n       test-runner nolint-names\n       test-runner shard -n count <package> <go test flag>..."
+const usage = "usage: test-runner plan [-z] <base>\n       test-runner skips [-require-postgres] [-budget seconds] [-enforce-budget] [-hard-budget seconds] <go test -json log>\n       test-runner integration [-postgres]\n       test-runner contracts [-root directory] [-verify-script]\n       test-runner body-comments [directory...]\n       test-runner nolint-names"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -74,8 +72,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return exitFailure
 		}
 		return exitOK
-	case "shard":
-		return runShard(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, usage)
 		return exitUsage

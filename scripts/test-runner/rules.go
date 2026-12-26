@@ -100,6 +100,10 @@ var pathRules = []pathRule{
 		effect: effect{why: "release gate scripts are verified by scripts/release-selftest.sh and do not select application packages"},
 	},
 	{
+		match:  isOneOf("scripts/release-verify.sh"),
+		effect: effect{why: "release verification script is tested by scripts/test-runner and does not select application packages"},
+	},
+	{
 		match:  isOneOf("scripts/web-check.sh", "scripts/scalar-update.sh"),
 		effect: effect{web: true, why: "these scripts build or check console assets"},
 	},

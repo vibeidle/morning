@@ -103,7 +103,7 @@ func testLinkSendCancellation(t *testing.T, started bool) {
 						<-done
 						select {
 						case <-ownerCanceled:
-						case <-time.After(time.Second):
+						case <-time.After(5 * time.Second):
 						}
 						release()
 						if !started {

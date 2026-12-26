@@ -1,6 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+MODE="all"
+case "${1:-}" in
+  "")
+    [ "$#" -eq 0 ] || { echo "Usage: bash scripts/web-check.sh [--test-only|--build-only]" >&2; exit 2; }
+    ;;
+  --test-only)
+    [ "$#" -eq 1 ] || { echo "Usage: bash scripts/web-check.sh [--test-only|--build-only]" >&2; exit 2; }
+    MODE="test-only"
+    ;;
+  --build-only)
+    [ "$#" -eq 1 ] || { echo "Usage: bash scripts/web-check.sh [--test-only|--build-only]" >&2; exit 2; }
+    MODE="build-only"
+    ;;
+  -h|--help)
+    echo "Usage: bash scripts/web-check.sh [--test-only|--build-only]"
+    exit 0
+    ;;
+  *)
+    echo "Usage: bash scripts/web-check.sh [--test-only|--build-only]" >&2
+    exit 2
+    ;;
+esac
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT/web"
 
@@ -11,6 +34,21 @@ if [ ! -x node_modules/.bin/tsc ] || ! cmp -s package-lock.json node_modules/.ch
   npm ci --no-audit --no-fund
   cp package-lock.json node_modules/.check-package-lock.json
 fi
-npm run api:check
-npm test
-npm run build
+
+case "$MODE" in
+  all)
+    npm run api:check
+    npm test
+    npm run build
+    ;;
+  test-only)
+    if [ -n "${MORNING_VITEST_MAX_WORKERS:-}" ]; then
+      npm test -- --maxWorkers="$MORNING_VITEST_MAX_WORKERS"
+    else
+      npm test
+    fi
+    ;;
+  build-only)
+    npx vite build
+    ;;
+esac

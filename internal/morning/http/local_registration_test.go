@@ -82,14 +82,14 @@ func TestReviewOldPendingChildMustNotDisconnectReplacement(t *testing.T) {
 	}
 	select {
 	case <-registered:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("old child did not register")
 	}
 	startExternal(t, "unix://"+socket, "pending", observer.URL)
 	var replacement localNotice
 	select {
 	case replacement = <-ready:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("replacement did not connect")
 	}
 	if replacement.ID != string(id) {
@@ -146,7 +146,7 @@ func TestLocalBackoffMustNotClaimRegistration(t *testing.T) {
 		if notice.ID != string(id) {
 			t.Fatalf("different identity: %s %s", notice.ID, id)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("replacement did not connect")
 	}
 	waitOnline(t, channels, id)

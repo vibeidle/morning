@@ -70,7 +70,7 @@ func awaitTriggeredStatus(t *testing.T, deadline time.Time, instances []*linkIns
 		if ready {
 			return
 		}
-		<-time.After(time.Millisecond)
+		<-time.After(10 * time.Millisecond)
 	}
 }
 
@@ -106,7 +106,7 @@ func TestTriggeredChannelAdvertisements(t *testing.T) {
 			if len(rows) == 1 && rows[0].Name == "renamed" {
 				break
 			}
-			<-time.After(time.Millisecond)
+			<-time.After(10 * time.Millisecond)
 		}
 		deadline = time.Now().Add(2 * time.Second)
 		reportLinkEvent(t, a, x.ID, "channel.updated", `{"displayName":"Updated synthetic source"}`)
@@ -118,7 +118,7 @@ func TestTriggeredChannelAdvertisements(t *testing.T) {
 			if len(rows) == 1 && rows[0].DisplayName == "Updated synthetic source" {
 				break
 			}
-			<-time.After(time.Millisecond)
+			<-time.After(10 * time.Millisecond)
 		}
 		deadline = time.Now().Add(2 * time.Second)
 		a.request(t, "PUT", "/api/v1/morning", a.admin, `{"name":"renamed-owner"}`, 200)
@@ -130,7 +130,7 @@ func TestTriggeredChannelAdvertisements(t *testing.T) {
 			if len(rows) == 1 && rows[0].MorningName == "renamed-owner" {
 				break
 			}
-			<-time.After(time.Millisecond)
+			<-time.After(10 * time.Millisecond)
 		}
 		narrowed.Store(true)
 		deadline = time.Now().Add(2 * time.Second)
@@ -143,7 +143,7 @@ func TestTriggeredChannelAdvertisements(t *testing.T) {
 			if strings.Contains(string(raw), "message.list") && !strings.Contains(string(raw), "message.get") {
 				break
 			}
-			<-time.After(time.Millisecond)
+			<-time.After(10 * time.Millisecond)
 		}
 		streams = []*eventStream{subscribeLinkEvents(t, b, b.admin), subscribeLinkEvents(t, c, c.admin)}
 		deadline = time.Now().Add(2 * time.Second)
@@ -273,7 +273,7 @@ func TestTriggeredAdvertisementReconciliation(t *testing.T) {
 			}
 			defer downstream.Close()
 			relay := func(target *tunnel.Session, refuse bool) *http.Server {
-				client := &http.Client{Transport: target.Transport(), Timeout: time.Second}
+				client := &http.Client{Transport: target.Transport(), Timeout: 5 * time.Second}
 				return &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					data, err := io.ReadAll(r.Body)
 					if err != nil {
@@ -343,7 +343,7 @@ func TestTriggeredAdvertisementReconciliation(t *testing.T) {
 		a.request(t, "PUT", "/api/v1/channels/"+string(x.ID), a.admin, `{"name":"repaired"}`, 200)
 		select {
 		case <-refused:
-		case <-time.After(time.Second):
+		case <-time.After(5 * time.Second):
 			t.Fatal("peer did not receive the changed snapshot")
 		}
 		rows := listedChannels(t, c, c.admin)

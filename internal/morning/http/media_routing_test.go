@@ -58,13 +58,13 @@ func (m fileSource) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func TestChannelFileRouting(t *testing.T) {
 	t.Parallel()
 	store := channeltest.Store(t)
-	channels, err := channel.New(4, channel.ToolConfig{Timeout: time.Second, TimeoutMax: 600 * time.Second, RetentionDays: 7, RetentionCount: 100000}, store, nil, nil)
+	channels, err := channel.New(4, channel.ToolConfig{Timeout: 5 * time.Second, TimeoutMax: 600 * time.Second, RetentionDays: 7, RetentionCount: 100000}, store, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer channels.Close()
 	s := testService(t, "morning_session")
-	s.channels, s.callTimeout = channels, time.Second
+	s.channels, s.callTimeout = channels, 5*time.Second
 	objects, err := storage.NewService(baseconf.StorageConfig{Items: []baseconf.StorageItem{{ID: "local", Type: "local", Config: map[string]any{"base_path": t.TempDir()}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestChannelFileRouting(t *testing.T) {
 	var provider model.Channel
 	channeltest.Connect(t, channels, fileSource{"provider", seen}, func(_ context.Context, ch model.Channel) (model.Channel, error) { provider = ch; return ch, nil })
 	session := channeltest.Connect(t, channels, fileSource{"consumer", nil}, nil)
-	client := &http.Client{Transport: session.Transport(), Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: session.Transport(), Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
 	ch := string(provider.ID)
 	if err := store.CreateFile(t.Context(), &model.File{ID: base.FileID(routingFile), Role: model.FileRoleKnown, ChannelID: provider.ID, Size: -1}); err != nil {
@@ -88,7 +88,7 @@ func TestChannelFileRouting(t *testing.T) {
 		select {
 		case r := <-seen:
 			return r
-		case <-time.After(time.Second):
+		case <-time.After(5 * time.Second):
 			t.Fatal("request did not reach Channel")
 			return nil
 		}

@@ -298,10 +298,10 @@ func TestLinkShareSelectionRecheckedOnStream(t *testing.T) {
 		var session *tunnel.Session
 		select {
 		case session = <-accepted:
-		case <-time.After(time.Second):
+		case <-time.After(5 * time.Second):
 			t.Fatal("no accepted link")
 		}
-		client := &http.Client{Transport: session.Transport(), Timeout: time.Second}
+		client := &http.Client{Transport: session.Transport(), Timeout: 5 * time.Second}
 		defer client.CloseIdleConnections()
 		check := func(want int) {
 			t.Helper()

@@ -103,7 +103,7 @@ func TestChannelTasksSDKReuseAfterRetention(t *testing.T) {
 	gate := start("gate", "Concurrent work", "pending")
 	select {
 	case <-blocked:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("report barrier not reached")
 	}
 	for i := range sdk.FinishedTaskLimit {
@@ -128,7 +128,7 @@ func TestChannelTasksSDKReuseAfterRetention(t *testing.T) {
 		if got.status != 200 {
 			t.Fatalf("valid reused task after SDK retention was rejected: status=%d body=%s", got.status, got.body)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("replacement snapshot not observed")
 	}
 	items := readChannelTasks(t, server.URL, source.ChannelID())

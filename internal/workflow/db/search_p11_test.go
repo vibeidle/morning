@@ -194,184 +194,198 @@ func TestRunSearchAndFiltersWave4(t *testing.T) {
 	})
 }
 
+func runChineseLikeSearchProbe(t *testing.T, handle *database.Handle, totalRows int, assertLatency bool) {
+	t.Helper()
+	ctx := t.Context()
+	store := newStore(t, handle)
+	backend := handle.Read().Dialector.Name()
+
+	const batchSize = 1000
+	cfgJSON, err := sqltype.EncodeJSON(map[string]any{"name": "p11"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := sqltype.NormalizeTime(time.Now())
+	filler := strings.Repeat("客户反馈跟进与群聊摘要记录整理 ", 10)
+
+	seedStart := time.Now()
+	var sampleTargetID base.RunID
+	if err := handle.Write().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		rows := make([]model.Run, 0, min(batchSize, totalRows))
+		for i := range totalRows {
+			id := base.NewRunID()
+			isHit := i%100 == 0
+			hasReport := isHit && (i%200 == 0)
+			runKind := "bot"
+			searchText := fmt.Sprintf("日常巡检 #%05d 运营支持群 客服助手 %s", i, filler)
+			if isHit {
+				runKind = "analysis"
+				searchText = fmt.Sprintf("本周群聊周报汇总 #%05d 核心研发群 汇总机器人 %s", i, filler)
+				sampleTargetID = id
+			}
+			if i == 0 {
+				searchText = TruncateSearchText(searchText + strings.Repeat("详细背景说明", 600))
+			}
+			rows = append(rows, model.Run{
+				ID:               id,
+				AutomationID:     fmt.Sprintf("tsk_%03d", i%50),
+				BotID:            fmt.Sprintf("bot_%02d", i%10),
+				OriginKind:       "schedule",
+				RunKind:          runKind,
+				HasPrimaryReport: hasReport,
+				SearchText:       searchText,
+				Config:           cfgJSON,
+				Status:           "succeeded",
+				Stage:            "completed",
+				Title:            fmt.Sprintf("Run #%05d", i),
+				Summary:          "completed",
+				StartedAt:        now,
+				FinishedAt:       now,
+			})
+			if len(rows) == batchSize || i == totalRows-1 {
+				if err := tx.CreateInBatches(&rows, batchSize).Error; err != nil {
+					return fmt.Errorf("seed batch failed at %d: %w", i, err)
+				}
+				rows = rows[:0]
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seedDur := time.Since(seedStart)
+	if backend == "postgres" {
+		_ = handle.Write().WithContext(ctx).Exec("ANALYZE runs").Error
+	}
+
+	wantPageSize := min(50, totalRows/100)
+	measure := func(label string, filter model.RunFilter, wantCount int, wantSubstr string) (p50, p95, maxDur time.Duration) {
+		t.Helper()
+		reqLimit := 51
+		if wantCount == wantPageSize && wantCount > 1 {
+			reqLimit = wantPageSize + 1
+		}
+		for range 2 {
+			warm, err := store.RunsDesc(ctx, filter, "", reqLimit)
+			if err != nil {
+				t.Fatalf("%s warmup failed: %v", label, err)
+			}
+			if wantCount == wantPageSize {
+				if len(warm) < wantPageSize {
+					t.Fatalf("%s warmup returned %d rows, want >= %d", label, len(warm), wantPageSize)
+				}
+			} else if len(warm) != wantCount {
+				t.Fatalf("%s warmup returned %d rows, want %d", label, len(warm), wantCount)
+			}
+			for _, r := range warm {
+				if !strings.Contains(r.SearchText, wantSubstr) {
+					t.Fatalf("%s returned non-matching row %s", label, r.ID)
+				}
+			}
+		}
+		iters := 20
+		if !assertLatency {
+			iters = 1
+		}
+		durs := make([]time.Duration, iters)
+		for i := range iters {
+			start := time.Now()
+			got, err := store.RunsDesc(ctx, filter, "", reqLimit)
+			durs[i] = time.Since(start)
+			if err != nil {
+				t.Fatalf("%s iter %d failed: err=%v", label, i, err)
+			}
+			if wantCount == wantPageSize {
+				if len(got) < wantPageSize {
+					t.Fatalf("%s iter %d returned %d rows, want >= %d", label, i, len(got), wantPageSize)
+				}
+			} else if len(got) != wantCount {
+				t.Fatalf("%s iter %d returned %d rows, want %d", label, i, len(got), wantCount)
+			}
+		}
+		slices.Sort(durs)
+		return durs[iters/2], durs[(iters*95+99)/100-1], durs[iters-1]
+	}
+
+	allP50, allP95, allMax := measure("all-view", model.RunFilter{
+		Query:           "周报",
+		ExcludeRunKinds: []string{"trial"},
+	}, wantPageSize, "周报")
+	repP50, repP95, repMax := measure("reports-view", model.RunFilter{
+		HasPrimaryReportOnly:  true,
+		PrimaryReportRunKinds: []string{"analysis"},
+		Query:                 "周报",
+		ExcludeRunKinds:       []string{"trial"},
+	}, wantPageSize, "周报")
+	rareP50, rareP95, rareMax := measure("all-view-low-selectivity", model.RunFilter{
+		Query:           "详细背景说明",
+		ExcludeRunKinds: []string{"trial"},
+	}, 1, "详细背景说明")
+
+	t.Logf("P11 [%s] %d rows seeded in %v | all-view(q=周报) p50=%v p95=%v max=%v | reports-view(q=周报) p50=%v p95=%v max=%v | rare(q=详细背景说明,1-hit) p50=%v p95=%v max=%v",
+		backend, totalRows, seedDur.Round(time.Millisecond),
+		allP50.Round(time.Microsecond), allP95.Round(time.Microsecond), allMax.Round(time.Microsecond),
+		repP50.Round(time.Microsecond), repP95.Round(time.Microsecond), repMax.Round(time.Microsecond),
+		rareP50.Round(time.Microsecond), rareP95.Round(time.Microsecond), rareMax.Round(time.Microsecond),
+	)
+
+	if err := handle.Write().WithContext(ctx).Model(&model.Run{}).
+		Where("id = ?", sampleTargetID).
+		Update("search_text", "本周群聊季度复盘 已切换关键词").Error; err != nil {
+		t.Fatal(err)
+	}
+	recheck, err := store.RunsDesc(ctx, model.RunFilter{Query: "周报"}, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recheck {
+		if r.ID == sampleTargetID {
+			t.Fatalf("updated run %s still matched old keyword 周报", sampleTargetID)
+		}
+	}
+	switched, err := store.RunsDesc(ctx, model.RunFilter{Query: "季度复盘"}, "", 10)
+	if err != nil || len(switched) != 1 || switched[0].ID != sampleTargetID {
+		t.Fatalf("updated run %s did not match new keyword 季度复盘: %+v err=%v", sampleTargetID, switched, err)
+	}
+	if err := store.DeleteRun(ctx, sampleTargetID); err != nil {
+		t.Fatal(err)
+	}
+	afterDel, err := store.RunsDesc(ctx, model.RunFilter{Query: "季度复盘"}, "", 10)
+	if err != nil || len(afterDel) != 0 {
+		t.Fatalf("deleted run %s still matched 季度复盘: %+v err=%v", sampleTargetID, afterDel, err)
+	}
+
+	if assertLatency && !raceDetectorEnabled {
+		if allP95 > 100*time.Millisecond {
+			t.Errorf("P11 [%s] all-view p95 = %v exceeded 100ms target", backend, allP95)
+		}
+		if repP95 > 100*time.Millisecond {
+			t.Errorf("P11 [%s] reports-view p95 = %v exceeded 100ms target", backend, repP95)
+		}
+		if rareP95 > 100*time.Millisecond {
+			t.Errorf("P11 [%s] all-view-low-selectivity p95 = %v exceeded 100ms target", backend, rareP95)
+		}
+	}
+}
+
+// TestChineseLikeSearchSmallDataset verifies Chinese LIKE search correctness and update/delete index sync in default integration.
+func TestChineseLikeSearchSmallDataset(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
+		runChineseLikeSearchProbe(t, handle, 200, false)
+	})
+}
+
 func TestProbeP11ChineseLikeSearch50kRows(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping 50k-row P11 probe in -short mode")
+	if os.Getenv("MORNING_TEST_DATABASE_LOAD") != "1" {
+		t.Skip("set MORNING_TEST_DATABASE_LOAD=1 for the 50k-row P11 Chinese LIKE search benchmark")
 	}
 	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
-		ctx := t.Context()
-		store := newStore(t, handle)
-		backend := handle.Read().Dialector.Name()
-
 		totalRows := 50000
 		if raceDetectorEnabled {
 			totalRows = 2000
 		}
-		const batchSize = 1000
-		cfgJSON, err := sqltype.EncodeJSON(map[string]any{"name": "p11"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		now := sqltype.NormalizeTime(time.Now())
-		filler := strings.Repeat("客户反馈跟进与群聊摘要记录整理 ", 10)
-
-		seedStart := time.Now()
-		var sampleTargetID base.RunID
-		if err := handle.Write().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			rows := make([]model.Run, 0, batchSize)
-			for i := range totalRows {
-				id := base.NewRunID()
-				isHit := i%100 == 0
-				hasReport := isHit && (i%200 == 0)
-				runKind := "bot"
-				searchText := fmt.Sprintf("日常巡检 #%05d 运营支持群 客服助手 %s", i, filler)
-				if isHit {
-					runKind = "analysis"
-					searchText = fmt.Sprintf("本周群聊周报汇总 #%05d 核心研发群 汇总机器人 %s", i, filler)
-					sampleTargetID = id
-				}
-				if i == 0 {
-					searchText = TruncateSearchText(searchText + strings.Repeat("详细背景说明", 600))
-				}
-				rows = append(rows, model.Run{
-					ID:               id,
-					AutomationID:     fmt.Sprintf("tsk_%03d", i%50),
-					BotID:            fmt.Sprintf("bot_%02d", i%10),
-					OriginKind:       "schedule",
-					RunKind:          runKind,
-					HasPrimaryReport: hasReport,
-					SearchText:       searchText,
-					Config:           cfgJSON,
-					Status:           "succeeded",
-					Stage:            "completed",
-					Title:            fmt.Sprintf("Run #%05d", i),
-					Summary:          "completed",
-					StartedAt:        now,
-					FinishedAt:       now,
-				})
-				if len(rows) == batchSize {
-					if err := tx.CreateInBatches(&rows, batchSize).Error; err != nil {
-						return fmt.Errorf("seed batch failed at %d: %w", i, err)
-					}
-					rows = rows[:0]
-				}
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		seedDur := time.Since(seedStart)
-		if backend == "postgres" {
-			_ = handle.Write().WithContext(ctx).Exec("ANALYZE runs").Error
-		}
-
-		wantPageSize := min(50, totalRows/100)
-		measure := func(label string, filter model.RunFilter, wantCount int, wantSubstr string) (p50, p95, maxDur time.Duration) {
-			t.Helper()
-			reqLimit := wantCount
-			if wantCount == wantPageSize {
-				reqLimit = wantPageSize + 1
-			} else {
-				reqLimit = 51
-			}
-			for range 2 {
-				warm, err := store.RunsDesc(ctx, filter, "", reqLimit)
-				if err != nil {
-					t.Fatalf("%s warmup failed: %v", label, err)
-				}
-				if wantCount == wantPageSize {
-					if len(warm) < wantPageSize {
-						t.Fatalf("%s warmup returned %d rows, want >= %d", label, len(warm), wantPageSize)
-					}
-				} else if len(warm) != wantCount {
-					t.Fatalf("%s warmup returned %d rows, want %d", label, len(warm), wantCount)
-				}
-				for _, r := range warm {
-					if !strings.Contains(r.SearchText, wantSubstr) {
-						t.Fatalf("%s returned non-matching row %s", label, r.ID)
-					}
-				}
-			}
-			const iters = 20
-			durs := make([]time.Duration, iters)
-			for i := range iters {
-				start := time.Now()
-				got, err := store.RunsDesc(ctx, filter, "", reqLimit)
-				durs[i] = time.Since(start)
-				if err != nil {
-					t.Fatalf("%s iter %d failed: err=%v", label, i, err)
-				}
-				if wantCount == wantPageSize {
-					if len(got) < wantPageSize {
-						t.Fatalf("%s iter %d returned %d rows, want >= %d", label, i, len(got), wantPageSize)
-					}
-				} else if len(got) != wantCount {
-					t.Fatalf("%s iter %d returned %d rows, want %d", label, i, len(got), wantCount)
-				}
-			}
-			slices.Sort(durs)
-			return durs[iters/2], durs[(iters*95+99)/100-1], durs[iters-1]
-		}
-
-		allP50, allP95, allMax := measure("all-view", model.RunFilter{
-			Query:           "周报",
-			ExcludeRunKinds: []string{"trial"},
-		}, wantPageSize, "周报")
-		repP50, repP95, repMax := measure("reports-view", model.RunFilter{
-			HasPrimaryReportOnly:  true,
-			PrimaryReportRunKinds: []string{"analysis"},
-			Query:                 "周报",
-			ExcludeRunKinds:       []string{"trial"},
-		}, wantPageSize, "周报")
-		rareP50, rareP95, rareMax := measure("all-view-low-selectivity", model.RunFilter{
-			Query:           "详细背景说明",
-			ExcludeRunKinds: []string{"trial"},
-		}, 1, "详细背景说明")
-
-		t.Logf("P11 [%s] %d rows seeded in %v | all-view(q=周报) p50=%v p95=%v max=%v | reports-view(q=周报) p50=%v p95=%v max=%v | rare(q=详细背景说明,1-hit) p50=%v p95=%v max=%v",
-			backend, totalRows, seedDur.Round(time.Millisecond),
-			allP50.Round(time.Microsecond), allP95.Round(time.Microsecond), allMax.Round(time.Microsecond),
-			repP50.Round(time.Microsecond), repP95.Round(time.Microsecond), repMax.Round(time.Microsecond),
-			rareP50.Round(time.Microsecond), rareP95.Round(time.Microsecond), rareMax.Round(time.Microsecond),
-		)
-
-		if err := handle.Write().WithContext(ctx).Model(&model.Run{}).
-			Where("id = ?", sampleTargetID).
-			Update("search_text", "本周群聊季度复盘 已切换关键词").Error; err != nil {
-			t.Fatal(err)
-		}
-		recheck, err := store.RunsDesc(ctx, model.RunFilter{Query: "周报"}, "", 50)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, r := range recheck {
-			if r.ID == sampleTargetID {
-				t.Fatalf("updated run %s still matched old keyword 周报", sampleTargetID)
-			}
-		}
-		switched, err := store.RunsDesc(ctx, model.RunFilter{Query: "季度复盘"}, "", 10)
-		if err != nil || len(switched) != 1 || switched[0].ID != sampleTargetID {
-			t.Fatalf("updated run %s did not match new keyword 季度复盘: %+v err=%v", sampleTargetID, switched, err)
-		}
-		if err := store.DeleteRun(ctx, sampleTargetID); err != nil {
-			t.Fatal(err)
-		}
-		afterDel, err := store.RunsDesc(ctx, model.RunFilter{Query: "季度复盘"}, "", 10)
-		if err != nil || len(afterDel) != 0 {
-			t.Fatalf("deleted run %s still matched 季度复盘: %+v err=%v", sampleTargetID, afterDel, err)
-		}
-
-		if !raceDetectorEnabled && os.Getenv("CI") == "" {
-			if allP95 > 100*time.Millisecond {
-				t.Errorf("P11 [%s] all-view p95 = %v exceeded 100ms target", backend, allP95)
-			}
-			if repP95 > 100*time.Millisecond {
-				t.Errorf("P11 [%s] reports-view p95 = %v exceeded 100ms target", backend, repP95)
-			}
-			if rareP95 > 100*time.Millisecond {
-				t.Errorf("P11 [%s] all-view-low-selectivity p95 = %v exceeded 100ms target", backend, rareP95)
-			}
-		}
+		runChineseLikeSearchProbe(t, handle, totalRows, true)
 	})
 }
 
@@ -482,9 +496,13 @@ func TestWave4M10RestrictedSchemaOwnerMigrationAndSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	totalRows := 50000
-	if raceDetectorEnabled {
-		totalRows = 2000
+	isLoad := os.Getenv("MORNING_TEST_DATABASE_LOAD") == "1"
+	totalRows := 200
+	if isLoad {
+		totalRows = 50000
+		if raceDetectorEnabled {
+			totalRows = 2000
+		}
 	}
 	const batchSize = 1000
 	cfgJSON, _ := sqltype.EncodeJSON(map[string]any{"name": "m10-p11"})
@@ -492,7 +510,7 @@ func TestWave4M10RestrictedSchemaOwnerMigrationAndSearch(t *testing.T) {
 	filler := strings.Repeat("客户反馈跟进与群聊摘要记录整理 ", 10)
 
 	if err := restrictedHandle.Write().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		rows := make([]model.Run, 0, batchSize)
+		rows := make([]model.Run, 0, min(batchSize, totalRows))
 		for i := range totalRows {
 			id := base.NewRunID()
 			isHit := i%100 == 0
@@ -521,7 +539,7 @@ func TestWave4M10RestrictedSchemaOwnerMigrationAndSearch(t *testing.T) {
 				StartedAt:        now,
 				FinishedAt:       now,
 			})
-			if len(rows) == batchSize {
+			if len(rows) == batchSize || i == totalRows-1 {
 				if err := tx.CreateInBatches(&rows, batchSize).Error; err != nil {
 					return err
 				}
@@ -544,7 +562,10 @@ func TestWave4M10RestrictedSchemaOwnerMigrationAndSearch(t *testing.T) {
 				t.Fatalf("%s warmup got %d (err=%v), want >= %d", label, len(warm), err, wantCount)
 			}
 		}
-		const iters = 20
+		iters := 20
+		if !isLoad {
+			iters = 1
+		}
 		durs := make([]time.Duration, iters)
 		for i := range iters {
 			start := time.Now()
@@ -565,7 +586,7 @@ func TestWave4M10RestrictedSchemaOwnerMigrationAndSearch(t *testing.T) {
 		cP50.Round(time.Microsecond), cP95.Round(time.Microsecond), cMax.Round(time.Microsecond),
 		rP50.Round(time.Microsecond), rP95.Round(time.Microsecond), rMax.Round(time.Microsecond),
 	)
-	if !raceDetectorEnabled && os.Getenv("CI") == "" {
+	if isLoad && !raceDetectorEnabled {
 		if cP95 > 100*time.Millisecond {
 			t.Errorf("P11 [postgres-restricted-role] q=周报 p95 = %v exceeded 100ms target", cP95)
 		}

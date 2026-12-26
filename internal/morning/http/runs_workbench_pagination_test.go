@@ -905,7 +905,7 @@ func TestWave4M8HTTPFirstPageNoRedundantScanAndP11(t *testing.T) {
 			commonP50.Round(time.Microsecond), commonP95.Round(time.Microsecond), commonMax.Round(time.Microsecond),
 			rareP50.Round(time.Microsecond), rareP95.Round(time.Microsecond), rareMax.Round(time.Microsecond),
 		)
-		if !raceDetectorEnabled && os.Getenv("CI") == "" {
+		if !raceDetectorEnabled {
 			if commonP95 > 100*time.Millisecond {
 				t.Errorf("P11-HTTP [%s] q=周报 p95 = %v exceeded 100ms target", label, commonP95)
 			}
@@ -916,8 +916,8 @@ func TestWave4M8HTTPFirstPageNoRedundantScanAndP11(t *testing.T) {
 	}
 
 	t.Run("p11_50k_http_first_page_p95_sqlite", func(t *testing.T) {
-		if testing.Short() {
-			t.Skip("skipping 50k HTTP P11 test in -short mode")
+		if os.Getenv("MORNING_TEST_DATABASE_LOAD") != "1" {
+			t.Skip("set MORNING_TEST_DATABASE_LOAD=1 for the 50k-row HTTP P11 latency benchmark")
 		}
 		ctx := t.Context()
 		dir := t.TempDir()
@@ -950,8 +950,8 @@ func TestWave4M8HTTPFirstPageNoRedundantScanAndP11(t *testing.T) {
 	})
 
 	t.Run("p11_50k_http_first_page_p95", func(t *testing.T) {
-		if testing.Short() {
-			t.Skip("skipping 50k HTTP P11 test in -short mode")
+		if os.Getenv("MORNING_TEST_DATABASE_LOAD") != "1" {
+			t.Skip("set MORNING_TEST_DATABASE_LOAD=1 for the 50k-row HTTP P11 latency benchmark")
 		}
 		t.Run("dual_backend", func(t *testing.T) {
 			dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {

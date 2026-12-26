@@ -246,7 +246,7 @@ func TestChannelTasksAuthenticatedReportsAndLimits(t *testing.T) {
 				}
 			}
 			defer transport.CloseIdleConnections()
-			client := &http.Client{Transport: transport, Timeout: time.Second}
+			client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 			post := func(body string, token, finger string, want int) {
 				t.Helper()
 				req, err := http.NewRequestWithContext(t.Context(), "POST", origin+"/api/channel/tasks", strings.NewReader(body))

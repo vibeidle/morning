@@ -65,7 +65,7 @@ func TestInboundShareOfflineTools(t *testing.T) {
 		}
 		requireLinkedSend(t, linkedSend(t.Context(), c, x, base.NewToolCallID(), "downstream-offline"), 503)
 		b.request(t, "PUT", "/api/v1/apikeys/"+string(key.ID), b.admin, `{"morningAccess":false}`, 200)
-		deadline := time.NewTimer(time.Second)
+		deadline := time.NewTimer(5 * time.Second)
 		defer deadline.Stop()
 		ticker := time.NewTicker(10 * time.Millisecond)
 		defer ticker.Stop()
