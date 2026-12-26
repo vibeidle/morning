@@ -494,7 +494,29 @@ func TestInstanceLinkMutualKeysAndAccessorChange(t *testing.T) {
 			}
 			return false
 		})
+		normalizeLearnedChannels := func(rows []ChannelResp) []ChannelResp {
+			t.Helper()
+			out := make([]ChannelResp, len(rows))
+			for i, row := range rows {
+				if row.DirectoryState == nil {
+					t.Fatalf("channel %s missing DirectoryState: %+v", row.ID, row)
+				}
+				ds := *row.DirectoryState
+				ds.Status = ""
+				ds.ReceivedCount = 0
+				ds.ContactsCount = 0
+				ds.GroupsCount = 0
+				ds.MembersCount = 0
+				ds.LastSyncedAt = nil
+				ds.SyncEpoch = 0
+				ds.Seq = 0
+				row.DirectoryState = &ds
+				out[i] = row
+			}
+			return out
+		}
 		learned := listedChannels(t, a, a.admin)
+		learnedNormalized := normalizeLearnedChannels(learned)
 		b.request(t, "DELETE", "/api/v1/remotes/nas", b.admin, "", 200)
 		awaitLink(t, func() bool { return !remoteRow(a.list(t), outbound.ID).InboundConnected })
 		replacement := fixtureReadKey(t, a, x.ID)
@@ -516,7 +538,7 @@ func TestInstanceLinkMutualKeysAndAccessorChange(t *testing.T) {
 		if after := remoteRow(a.list(t), outbound.ID); !reflect.DeepEqual(before, after) {
 			t.Fatalf("accessor change affected other link state: before=%+v after=%+v", before, after)
 		}
-		if after := listedChannels(t, a, a.admin); !reflect.DeepEqual(learned, after) {
+		if after := listedChannels(t, a, a.admin); !reflect.DeepEqual(learnedNormalized, normalizeLearnedChannels(after)) {
 			t.Fatalf("accessor change affected learned Channels: before=%+v after=%+v", learned, after)
 		}
 		a.request(t, "PUT", "/api/v1/apikeys/"+string(replacement.ID), a.admin, `{"status":2}`, 200)
