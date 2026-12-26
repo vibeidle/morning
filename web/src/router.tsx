@@ -471,6 +471,10 @@ const botDetailRoute = createRoute({
   validateSearch: botsListSearch,
   component: lazyRouteComponent(() => import("@/pages/bot-detail")),
 });
+const botMCPRoute = createRoute({
+  ...child("/bots/$botID/mcp"),
+  component: lazyRouteComponent(() => import("@/pages/bot-mcp")),
+});
 function eventsListSearch(s: Record<string, unknown>): {
   view?: "acted" | "any" | "live";
   channelID?: string;
@@ -769,6 +773,22 @@ const pluginViewRoute = createRoute({
   remountDeps: ({ params }) => `${params.pluginName}/${params.pageID}`,
 });
 const toolsRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, path: "/ai/tools", component: lazyRouteComponent(() => import("@/pages/tools")) });
+const mcpServersRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/ai/mcp", component: lazyRouteComponent(() => import("@/pages/mcp-servers")) });
+const mcpServerNewRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/ai/mcp/new", component: lazyRouteComponent(() => import("@/pages/mcp-server-form"), "MCPServerNewPage") });
+const mcpImportRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/ai/mcp/import", component: lazyRouteComponent(() => import("@/pages/mcp-import")) });
+const mcpServerDetailRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/ai/mcp/$serverID", component: lazyRouteComponent(() => import("@/pages/mcp-server-detail")) });
+const mcpServerToolsRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/ai/mcp/$serverID/tools",
+  validateSearch: (s: Record<string, unknown>): { tool?: string } => ({ tool: str(s.tool) }),
+  component: lazyRouteComponent(() => import("@/pages/mcp-server-detail"), "MCPServerToolsPage"),
+});
+const mcpServerResourcesRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/ai/mcp/$serverID/resources",
+  component: lazyRouteComponent(() => import("@/pages/mcp-server-detail"), "MCPServerResourcesPage"),
+});
+const mcpServerEditRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/ai/mcp/$serverID/edit", component: lazyRouteComponent(() => import("@/pages/mcp-server-form"), "MCPServerEditPage") });
 const channelsSettingsRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, path: "/channels", component: lazyRouteComponent(() => import("@/pages/channels")) });
 const remotesRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/admin/remotes", component: lazyRouteComponent(() => import("@/pages/remotes")) });
 const remoteDetailRoute = createRoute({
@@ -807,6 +827,7 @@ const routeTree = rootRoute.addChildren([
     botsRoute,
     botNewRoute,
     botDetailRoute,
+    botMCPRoute,
     runsRoute,
     runRoute,
     eventsRoute,
@@ -820,6 +841,13 @@ const routeTree = rootRoute.addChildren([
     settingsLayoutRoute.addChildren([
       channelsSettingsRoute, webhooksRoute, webhookRoute, modelsRoute, skillsRoute, toolsRoute, pluginsRoute,
       settingsAdminRoute.addChildren([
+        mcpServersRoute,
+        mcpServerNewRoute,
+        mcpImportRoute,
+        mcpServerDetailRoute,
+        mcpServerToolsRoute,
+        mcpServerResourcesRoute,
+        mcpServerEditRoute,
         remotesRoute,
         remoteDetailRoute,
         adminKeysRoute,

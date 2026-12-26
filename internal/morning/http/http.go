@@ -57,6 +57,7 @@ type Service struct {
 	settings      SettingService
 	storages      StorageService
 	catalog       CatalogService
+	mcp           MCPService
 	workspace     WorkspaceService
 	plugins       PluginService
 	pluginViews   PluginViewService
@@ -106,6 +107,7 @@ type Deps struct {
 	Settings       SettingService
 	Storages       StorageService
 	Catalog        CatalogService
+	MCP            MCPService
 	Workspace      WorkspaceService
 	Plugins        PluginService
 	PluginViews    PluginViewService
@@ -154,6 +156,7 @@ func New(deps Deps) (*Service, error) {
 		settings:       deps.Settings,
 		storages:       deps.Storages,
 		catalog:        deps.Catalog,
+		mcp:            deps.MCP,
 		workspace:      deps.Workspace,
 		plugins:        deps.Plugins,
 		pluginViews:    deps.PluginViews,

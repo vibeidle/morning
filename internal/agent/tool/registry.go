@@ -22,6 +22,9 @@ type Entry struct {
 	Resolve func(id, name, description string, config jsontext.Value) (ResolvedTool, error)
 	// ParseInput validates raw text without side effects; custom registrations must supply it.
 	ParseInput func(string) error
+	// ValidateArgs optionally performs stateless semantic argument validation after JSON Schema checks
+	// and before approval card creation or execution.
+	ValidateArgs func(jsontext.Value) error
 	// Execute runs a resolved tool; business implementations must recheck actual authorization using the call context.
 	Execute func(context.Context, ResolvedTool, jsontext.Value) (string, error)
 	// WithAtomicLock, when set, acquires any service mutex or semaphore that must precede an outer
@@ -174,9 +177,17 @@ func (r *Registry) Execute(ctx context.Context, t ResolvedTool, args jsontext.Va
 			}
 			if err := ValidateJSON(schema, args); err != nil {
 				if !resolved.ReadOnly {
-					return "", PreWriteFailure(err, resolved.InputSchema)
+					return "", PreWriteFailure(PreDispatchError(err), resolved.InputSchema)
 				}
 				return "", err
+			}
+			if entry.ValidateArgs != nil {
+				if err := entry.ValidateArgs(args); err != nil {
+					if !resolved.ReadOnly {
+						return "", PreWriteFailure(PreDispatchError(err), resolved.InputSchema)
+					}
+					return "", err
+				}
 			}
 		}
 		callCtx, cancel := context.WithTimeout(ctx, time.Duration(resolved.TimeoutSeconds)*time.Second)
@@ -222,6 +233,18 @@ func (r *Registry) IsAtomic(definitionID string, args jsontext.Value) bool {
 		}
 	}
 	return false
+}
+
+// ValidateArgs runs any stateless semantic argument validator registered on definitionID.
+func (r *Registry) ValidateArgs(definitionID string, args jsontext.Value) error {
+	if r != nil {
+		for _, e := range r.entries {
+			if e.Definition.ID == definitionID && e.ValidateArgs != nil {
+				return e.ValidateArgs(args)
+			}
+		}
+	}
+	return nil
 }
 
 func cloneDefinition(d ToolDefinition) ToolDefinition {

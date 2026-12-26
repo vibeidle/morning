@@ -116,6 +116,21 @@ func (s *Service) RunHook(ctx context.Context, req runtime.Request, writes runti
 	return s.engine.RunHook(ctx, req, s, writes)
 }
 
+// RedactInput implements runtime.InputRedactor for built-in catalog tool arguments on all script receipt write paths.
+func (s *Service) RedactInput(name string, raw jsontext.Value) jsontext.Value {
+	if name != "execute" && !model.BuiltinToolNamespace(name) {
+		return nil
+	}
+	trimmed := jsontext.Value(strings.TrimSpace(string(raw)))
+	if len(trimmed) == 0 {
+		return raw
+	}
+	if trimmed.IsValid() {
+		return morningtool.RedactSensitiveJSON(trimmed)
+	}
+	return jsontext.Value(`"[REDACTED]"`)
+}
+
 // requestSchema stays structural for the frozen first-turn wire; runtime.Request decoding and Engine.Run own the limits.
 const requestSchema = `{"type":"object","required":["code"],"properties":{"code":{"type":"string"},"input":{}}}`
 
@@ -732,12 +747,19 @@ func onlyModelTimeout(err error) bool {
 }
 
 func (h *agentHost) Execute(ctx context.Context, t agenttool.ResolvedTool, args jsontext.Value) (string, error) {
+	ctx = morningtool.WithModelToolCallMode(ctx)
 	op, err := h.service.catalogOperation(ctx, t, args)
 	if err != nil {
 		return "", err
 	}
 	op.AgentTool = true
 	value, err := h.state.Perform(ctx, h.parent, t.ID, args, op)
+	if err == nil && (model.IsMCPServerTool(t.ID) || t.ID == "mcp.resource_read" || t.ID == "mcp.resource_list" || t.ID == "mcp.resource_templates") && value.Kind() == '"' {
+		var text string
+		if json.Unmarshal(value, &text) == nil {
+			return text, nil
+		}
+	}
 	return string(value), err
 }
 

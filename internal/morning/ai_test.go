@@ -284,7 +284,7 @@ func TestAIResourceHTTP(t *testing.T) {
 		seenTools := map[string]bool{}
 		direct := []string{}
 		domains := map[string]int{}
-		nameStyle := regexp.MustCompile(`^(Aggregate|Apply|Approve|Ask|Call|Cancel|Change|Check|Configure|Create|Delete|Describe|Draft|Enable|Estimate|Execute|Find|Insert|Inspect|Install|List|Maintain|Manage|Move|Preview|Query|Read|Resolve|Save|Schedule|Search|Send|Start|Update)(?:, [a-z]+)*(?: or [a-z]+)?(?: (?:[a-z][a-z-]*|API|Assistant|Chat|Automation|Automations|Run|Skill|Skills))+$`)
+		nameStyle := regexp.MustCompile(`^(Aggregate|Apply|Approve|Ask|Call|Cancel|Change|Check|Configure|Create|Delete|Describe|Draft|Enable|Estimate|Execute|Find|Insert|Inspect|Install|List|Maintain|Manage|Move|Preview|Query|Read|Resolve|Save|Schedule|Search|Send|Start|Update)(?:, [a-z]+)*(?: or [a-z]+)?(?: (?:[a-z][a-z-]*|API|MCP|Assistant|Chat|Automation|Automations|Run|Skill|Skills))+$`)
 		allowedDomains := append(slices.Clone(model.BuiltinDomains), "discovery", "assistant")
 		after := ""
 		for {

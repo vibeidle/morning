@@ -11,6 +11,7 @@ import { remotesChinese, remotesEnglish } from "./remotes";
 import { sharedChinese, sharedEnglish } from "./shared";
 import { pluginsEnglish, pluginsChinese } from "./plugins";
 import { workspaceChinese, workspaceEnglish } from "./workspace";
+import { mcpChinese, mcpEnglish } from "./mcp";
 import { modelsChinese, modelsEnglish } from "./models";
 import { skillsChinese, skillsEnglish } from "./skills";
 import { toolsChinese, toolsEnglish } from "./tools";
@@ -281,6 +282,7 @@ const catalogs = [
   ["admin storage", adminStorageEnglish, adminStorageChinese],
   ["remotes", remotesEnglish, remotesChinese],
   ["models", modelsEnglish, modelsChinese],
+  ["mcp", mcpEnglish, mcpChinese],
   ["skills", skillsEnglish, skillsChinese],
   ["tools", toolsEnglish, toolsChinese],
   ["agent sessions", agentSessionEnglish, agentSessionChinese],

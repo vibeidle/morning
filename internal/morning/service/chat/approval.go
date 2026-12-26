@@ -254,7 +254,7 @@ func (s *Service) DecideApproval(ctx context.Context, subject, sessionID string,
 	}
 	if in.Decision == agentmodel.DeferredDecisionApproveSession && (d.DisableSessionAllow || approvalIn.DisableSessionAllow) {
 		s.mu.Unlock()
-		return model.ChatApproval{}, errors.ErrInvalidArgument.New("Session-wide approval is disabled for privileged plugin changes; use approve_once or reject")
+		return model.ChatApproval{}, errors.ErrInvalidArgument.New("Session-wide approval is disabled for this operation; use approve_once or reject")
 	}
 	frozenArgs, knownSecrets, secErr := s.catalog.HydrateApprovalArgs(ctx, approvalIn.Args, approvalIn.SecretRef)
 	if secErr != nil {

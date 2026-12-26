@@ -17,6 +17,8 @@ export type CallBlock = {
   scriptReceiptID?: string;
   targets?: Target[];
   outputTruncated?: boolean;
+  outcome?: string;
+  truncatedBytes?: number;
 };
 type PatchSource = { step: string; callID: string; name: string };
 export type OutboxReceipt = { outboxID: string; status: string; holdReason?: string };
@@ -78,10 +80,10 @@ const writeTools = new Set([
   "table.batch",
 ]);
 // builtinDomains mirrors model.BuiltinDomains: dotted names in these domains are host catalog tools, not plugin functions.
-const builtinDomains = new Set([
+export const builtinDomains: ReadonlySet<string> = new Set([
   "doc", "table", "inbox", "channel", "local_agent", "message", "identity", "directory", "person", "outbox", "file", "plugin",
   "bot", "automation", "run", "attention", "pending_action", "analyze", "model", "skill", "httptool", "storage", "apikey",
-  "remote", "webhook", "system", "chat",
+  "remote", "webhook", "system", "chat", "mcp",
 ]);
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 

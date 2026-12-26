@@ -12,6 +12,7 @@ import { LoadError, Skeleton } from "@/components/ui/display";
 import { client, errorMessage, unwrap, type Automation, type Schemas } from "@/lib/api";
 import { automationDetailQuery, automationKeys } from "@/lib/automations";
 import { botKeys } from "@/lib/bots";
+import { mcpKeys } from "@/lib/mcp";
 import { automationsText } from "@/locales/automations";
 import { formatMessage } from "@/locales/format-message";
 import { liveCopy } from "@/locales/operations-copy";
@@ -109,6 +110,7 @@ export default function AutomationEditPage() {
               queryClient.setQueryData(automationKeys.detail(automationID), saved);
               void queryClient.invalidateQueries({ queryKey: automationKeys.all() });
               void queryClient.invalidateQueries({ queryKey: botKeys.all() });
+              void queryClient.invalidateQueries({ queryKey: mcpKeys.all() });
               toast.success(liveCopy(() => automationsText.saved));
               leaveGuard.allowNextNavigation();
               void navigate({

@@ -37,7 +37,8 @@ const botSaveSchema = `{` +
 	`"name":{"type":"string"},` +
 	`"description":{"type":"string"},` +
 	`"model":{"type":"string"},` +
-	`"soul":{"type":"string"}` +
+	`"soul":{"type":"string"},` +
+	`"mcpBindings":{"type":"array","items":{"type":"object","properties":{"serverID":{"type":"string"},"allTools":{"type":"boolean"},"tools":{"type":"array","items":{"type":"string"}}},"required":["serverID"],"additionalProperties":false}}` +
 	`},` +
 	`"required":["op"],` +
 	`"additionalProperties":false,` +
@@ -101,7 +102,12 @@ func BotEntries(accounts Accounts, bots Bots) []agenttool.Entry {
 			}
 			return map[string]any{"items": items}, nil
 		}),
-		entry(accounts, builtin("bot.save", "Create, update or delete bot", "op create creates an enabled Bot (requires name; optional description, model, soul; slug is generated server-side and immutable). A Bot does nothing until an automation binds it with automation.save botID. op update partially updates botID (name, description, model); op delete removes an unreferenced botID (returns referencing automationIDs and chatSessionIDs on 409 conflict). Read or edit the Bot's SOUL document via doc.read, doc.write, or doc.edit at its soulPath (default /bots/<dir>/SOUL). Skills are set inline as /<skillID>, either in a Bot's SOUL (loaded whenever the Bot runs, chats or is consulted) or in the prompt field of an Automation's agent action.", false, true, 15, botSaveSchema, "bot", "create", "update", "delete", "persona", "soul"), func(ctx context.Context, _ Access, in botInput) (any, error) {
+		entry(accounts, builtin("bot.save", "Create, update or delete bot", "op create creates an enabled Bot (requires name; optional description, model, soul, mcpBindings; slug is generated server-side and immutable). A Bot does nothing until an automation binds it with automation.save botID. op update partially updates botID (name, description, model, mcpBindings); op delete removes an unreferenced botID (returns referencing automationIDs and chatSessionIDs on 409 conflict). Read or edit the Bot's SOUL document via doc.read, doc.write, or doc.edit at its soulPath (default /bots/<dir>/SOUL). Skills are set inline as /<skillID>, either in a Bot's SOUL (loaded whenever the Bot runs, chats or is consulted) or in the prompt field of an Automation's agent action.", false, true, 15, botSaveSchema, "bot", "create", "update", "delete", "persona", "soul"), func(ctx context.Context, _ Access, in botInput) (any, error) {
+			if in.MCPBindings != nil {
+				if err := CanWriteMCPBindings(ctx); err != nil {
+					return nil, err
+				}
+			}
 			if bots == nil {
 				return nil, errors.ErrUnavailable.New("Bot service is unavailable.")
 			}
@@ -208,13 +214,14 @@ type botAskInput struct {
 }
 
 type botInput struct {
-	Op          string     `json:"op"`
-	BotID       base.BotID `json:"botID"`
-	Enabled     *bool      `json:"enabled"`
-	Name        *string    `json:"name"`
-	Description *string    `json:"description"`
-	Model       *string    `json:"model"`
-	Soul        *string    `json:"soul"`
+	Op          string              `json:"op"`
+	BotID       base.BotID          `json:"botID"`
+	Enabled     *bool               `json:"enabled"`
+	Name        *string             `json:"name"`
+	Description *string             `json:"description"`
+	Model       *string             `json:"model"`
+	Soul        *string             `json:"soul"`
+	MCPBindings *[]model.MCPBinding `json:"mcpBindings"`
 }
 
 func (in botInput) changes() model.BotChanges {
@@ -223,21 +230,23 @@ func (in botInput) changes() model.BotChanges {
 		Description: in.Description,
 		Model:       in.Model,
 		Soul:        in.Soul,
+		MCPBindings: in.MCPBindings,
 	}
 }
 
 type botOutput struct {
-	ID              base.BotID `json:"id"`
-	Slug            string     `json:"slug"`
-	Name            string     `json:"name"`
-	Description     string     `json:"description,omitempty"`
-	Avatar          string     `json:"avatar,omitempty"`
-	Model           string     `json:"model,omitempty"`
-	SoulPath        string     `json:"soulPath"`
-	Enabled         bool       `json:"enabled"`
-	AutomationCount int64      `json:"automationCount"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	UpdatedAt       time.Time  `json:"updatedAt"`
+	ID              base.BotID         `json:"id"`
+	Slug            string             `json:"slug"`
+	Name            string             `json:"name"`
+	Description     string             `json:"description,omitempty"`
+	Avatar          string             `json:"avatar,omitempty"`
+	Model           string             `json:"model,omitempty"`
+	SoulPath        string             `json:"soulPath"`
+	Enabled         bool               `json:"enabled"`
+	AutomationCount int64              `json:"automationCount"`
+	MCPBindings     []model.MCPBinding `json:"mcpBindings,omitempty"`
+	CreatedAt       time.Time          `json:"createdAt"`
+	UpdatedAt       time.Time          `json:"updatedAt"`
 }
 
 type botDetailOutput struct {
@@ -262,6 +271,10 @@ type botEnableOutput struct {
 }
 
 func botValue(row model.Bot, automationCount int64) botOutput {
+	bindings := row.DecodeMCPBindings()
+	if len(bindings) == 0 {
+		bindings = nil
+	}
 	return botOutput{
 		ID:              row.ID,
 		Slug:            row.Slug,
@@ -272,6 +285,7 @@ func botValue(row model.Bot, automationCount int64) botOutput {
 		SoulPath:        row.SoulPath,
 		Enabled:         row.Enabled,
 		AutomationCount: automationCount,
+		MCPBindings:     bindings,
 		CreatedAt:       row.CreatedAt.Local(),
 		UpdatedAt:       row.UpdatedAt.Local(),
 	}

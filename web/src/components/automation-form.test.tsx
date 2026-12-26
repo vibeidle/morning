@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { automationsText } from "@/locales/automations";
+import { mcpText } from "@/locales/mcp";
 import { operationsControlsText } from "@/locales/operations-controls";
 import { shared } from "@/locales/shared";
+import { workbenchText } from "@/locales/workbench";
 import { chooseLocale } from "@/locales/locale-state";
 import { act, cleanup, fireEvent, isInaccessible, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -1108,4 +1110,222 @@ it("Wave 2B: displays message.created-only notice when selecting a remote channe
   fireEvent.change(select, { target: { value: "ch_remote" } });
 
   expect(await screen.findByText(automationsText.remoteChannelEventHint)).toBeTruthy();
+});
+
+it("updates MCP permission notices live without clearing bindings, merges global On + Bot bindings, updates when Bot changes, and hides MCP for actionKind=tool", async () => {
+  const bitableServer = {
+    id: "mcp_bitable",
+    slug: "bitable",
+    name: "飞书多维表格",
+    description: "多维表格读写",
+    url: "https://bitable.example.com/mcp",
+    mode: "enabled",
+    toolCount: 3,
+    onDemandToolCount: 2,
+    toolOverrideCount: 2,
+    resourcesSupported: true,
+    resourceCount: 1,
+    resourceTemplateCount: 0,
+    referenceCount: 1,
+    timeoutSeconds: 60,
+    configVersion: 1,
+    lastSyncedAt: "2026-12-25T10:00:00Z",
+    createdAt: "2026-12-20T00:00:00Z",
+    updatedAt: "2026-12-25T10:00:00Z",
+  };
+  const bitableDetail = {
+    ...bitableServer,
+    toolModes: { append_record: "on_demand", update_record: "on_demand" },
+    tools: [
+      { name: "list_records", effectiveMode: "enabled", readOnlyHint: true },
+      { name: "append_record", effectiveMode: "on_demand", overrideMode: "on_demand" },
+      { name: "update_record", effectiveMode: "on_demand", overrideMode: "on_demand" },
+    ],
+    resources: [],
+    resourceTemplates: [],
+    bots: [],
+    automations: [],
+  };
+  const ticketsServer = {
+    id: "mcp_tickets",
+    slug: "tickets",
+    name: "客户工单系统",
+    description: "工单系统",
+    url: "https://tickets.example.com/mcp",
+    mode: "on_demand",
+    toolCount: 2,
+    onDemandToolCount: 2,
+    toolOverrideCount: 0,
+    resourcesSupported: true,
+    resourceCount: 1,
+    resourceTemplateCount: 0,
+    referenceCount: 1,
+    timeoutSeconds: 60,
+    configVersion: 1,
+    lastSyncedAt: "2026-12-25T10:00:00Z",
+    createdAt: "2026-12-20T00:00:00Z",
+    updatedAt: "2026-12-25T10:00:00Z",
+  };
+  const ticketsDetail = {
+    ...ticketsServer,
+    toolModes: {},
+    tools: [
+      { name: "ticket_search", effectiveMode: "on_demand", readOnlyHint: true },
+      { name: "ticket_create", effectiveMode: "on_demand" },
+    ],
+    resources: [],
+    resourceTemplates: [],
+    bots: [],
+    automations: [],
+  };
+
+  vi.spyOn(client, "GET").mockImplementation((async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+    if (path === "/api/v1/plugins") return ok({ items: [fixturePackage] });
+    if (path === "/api/v1/channels") return page([{ id: "ch_ext", type: "morning-cli", name: "工作通知渠道", online: true }]);
+    if (path === "/api/v1/bots") {
+      return ok({
+        items: [
+          {
+            id: "bot_cs",
+            slug: "customer-support",
+            name: "客户支持",
+            enabled: true,
+            mcpBindings: [
+              { serverID: "mcp_bitable", allTools: false, tools: ["append_record"] },
+              { serverID: "mcp_tickets", allTools: true },
+            ],
+          },
+        ],
+      });
+    }
+    if (path === "/api/v1/mcp-servers") return ok({ items: [bitableServer, ticketsServer] });
+    if (path === "/api/v1/mcp-servers/{id}") {
+      return ok(init?.params?.path?.id === "mcp_bitable" ? bitableDetail : ticketsDetail);
+    }
+    return ok({ items: [] });
+  }) as never);
+
+  const onSubmit = vi.fn(async () => undefined);
+  renderForm(
+    taskFixture({
+      name: "客户群自动跟进",
+      botID: "bot_cs",
+      trigger: "message",
+      sessionRules: [{ channelID: "ch_ext", sessionIDs: [] }],
+      permissionMode: "standard",
+      action: { kind: "agent", prompt: "回复客户问题" },
+      mcpBindings: [{ serverID: "mcp_bitable", allTools: false, tools: ["update_record"] }],
+    }),
+    onSubmit,
+  );
+
+  const mcpSection = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>("[data-automation-mcp-section]");
+    expect(el).not.toBeNull();
+    return el!;
+  });
+
+  expect(document.querySelector('[data-mcp-perm-notice="standard"]')?.textContent).toContain(
+    mcpText.summaryStandardDirectNote,
+  );
+  expect(workbenchText.permStandardAllow).toContain("MCP");
+  expect(workbenchText.permReadOnlyAllow).toContain("MCP");
+  expect(workbenchText.permReadOnlyBlock).toContain("MCP");
+
+  const inheritedList = document.querySelector<HTMLElement>("[data-mcp-inherited-list]")!;
+  await waitFor(() => expect(inheritedList.textContent).toContain("开启 + 客户支持"));
+  expect(inheritedList.textContent).toContain("客户工单系统");
+  expect(within(inheritedList).getByRole("link", { name: /在 Bot 中修改/ })).toBeTruthy();
+
+  const bitableCard = document.querySelector<HTMLElement>('[data-mcp-binding-card="mcp_bitable"]')!;
+  await waitFor(() => expect(bitableCard.textContent).toContain(mcpText.botBoundBadge));
+  expect(document.querySelector("[data-mcp-reactive-hint]")).not.toBeNull();
+
+  fireEvent.click(screen.getByRole("radio", { name: /只读/ }));
+  expect(document.querySelector('[data-mcp-perm-notice="read_only"]')?.textContent).toContain(
+    mcpText.summaryReadOnlyBlockedNote,
+  );
+  expect(inheritedList.className).toContain("opacity-60");
+  expect(document.querySelector('[data-mcp-binding-card="mcp_bitable"]')).not.toBeNull();
+
+  fireEvent.click(screen.getByRole("radio", { name: /完全访问/ }));
+  expect(document.querySelector('[data-mcp-perm-notice="full_access"]')?.textContent).toContain(
+    mcpText.summaryFullAccessDirectNote,
+  );
+
+  fireEvent.click(screen.getByRole("radio", { name: /标准/ }));
+  expect(document.querySelector('[data-mcp-perm-notice="standard"]')).not.toBeNull();
+  expect(document.querySelector('[data-mcp-binding-card="mcp_bitable"]')).not.toBeNull();
+
+  fireEvent.change(screen.getByLabelText(automationsText.owningBotLabel), { target: { value: "" } });
+  await waitFor(() => expect(inheritedList.textContent).not.toContain("客户工单系统"));
+  expect(inheritedList.textContent).toContain("飞书多维表格");
+  expect(inheritedList.textContent).not.toContain("开启 + 客户支持");
+  expect(within(inheritedList).queryByRole("link", { name: /在 Bot 中修改/ })).toBeNull();
+
+  fireEvent.click(within(bitableCard).getByRole("button", { name: new RegExp(mcpText.bindingRemoveServer) }));
+  fireEvent.click(screen.getByRole("button", { name: automationsText.save }));
+
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+  expect(onSubmit).toHaveBeenCalledWith({
+    botID: "",
+    mcpBindings: [],
+  });
+
+  fireEvent.click(screen.getByRole("radio", { name: automationsText.actionKindFunction }));
+  expect(document.querySelector("[data-automation-mcp-section]")).toBeNull();
+  expect(mcpSection.isConnected).toBe(false);
+});
+
+it("M8: hides MCP section and omits mcpBindings on submit for plugin-managed Agent and Script automations", async () => {
+  const requestedPaths: string[] = [];
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    requestedPaths.push(path);
+    if (path === "/api/v1/plugins") return ok({ items: [fixturePackage] });
+    if (path === "/api/v1/channels") return page([{ id: "ch_ext", type: "morning-cli", name: "工作通知渠道", online: true }]);
+    if (path === "/api/v1/bots") return ok({ items: [] });
+    return ok({ items: [] });
+  }) as never);
+
+  const onSubmitAgent = vi.fn(async (_body: unknown) => undefined);
+  renderForm(
+    taskFixture({
+      name: "插件巡检规则",
+      ownerPlugin: "pkg-demo",
+      trigger: "manual",
+      action: { kind: "agent", prompt: "检查状态" },
+      mcpBindings: [{ serverID: "mcp_demo", allTools: true }],
+    }),
+    onSubmitAgent,
+  );
+
+  expect(document.querySelector("[data-automation-mcp-section]")).toBeNull();
+  expect(document.querySelector("[data-guided-preview]")?.textContent).not.toContain("MCP");
+  expect(requestedPaths).not.toContain("/api/v1/mcp-servers");
+
+  fireEvent.change(screen.getByLabelText(new RegExp(automationsText.name)), { target: { value: "插件巡检规则-改名" } });
+  fireEvent.click(screen.getByRole("button", { name: automationsText.save }));
+  await waitFor(() => expect(onSubmitAgent).toHaveBeenCalledOnce());
+  expect(onSubmitAgent).toHaveBeenCalledWith({ name: "插件巡检规则-改名" });
+  expect(onSubmitAgent.mock.calls[0][0]).not.toHaveProperty("mcpBindings");
+
+  cleanup();
+  const onSubmitScript = vi.fn(async (_body: unknown) => undefined);
+  renderForm(
+    taskFixture({
+      name: "插件脚本规则",
+      ownerPlugin: "pkg-demo",
+      trigger: "manual",
+      action: { kind: "script", code: "export default async function () { return { ok: true }; }" },
+    }),
+    onSubmitScript,
+  );
+
+  expect(document.querySelector("[data-automation-mcp-section]")).toBeNull();
+  expect(document.querySelector("[data-guided-preview]")?.textContent).not.toContain("MCP");
+  fireEvent.change(screen.getByLabelText(new RegExp(automationsText.name)), { target: { value: "插件脚本规则-改名" } });
+  fireEvent.click(screen.getByRole("button", { name: automationsText.save }));
+  await waitFor(() => expect(onSubmitScript).toHaveBeenCalledOnce());
+  expect(onSubmitScript).toHaveBeenCalledWith({ name: "插件脚本规则-改名" });
+  expect(onSubmitScript.mock.calls[0][0]).not.toHaveProperty("mcpBindings");
 });

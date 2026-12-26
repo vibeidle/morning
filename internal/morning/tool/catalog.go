@@ -19,6 +19,7 @@ import (
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/llm"
 	"github.com/vibeidle/morning/internal/morning/lexical"
+	"github.com/vibeidle/morning/internal/morning/mcpclient"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/pkg/database/sqltype"
 	"github.com/vibeidle/morning/pkg/errors"
@@ -147,14 +148,46 @@ type Catalog struct {
 	resources       CatalogResources
 	registry        *agenttool.Registry
 	channels        ChannelTools
+	mcp             MCPProvider
 	outbox          OutboxReader
 	bots            BotChecker
 	pendingActions  PendingActionEnqueuer
 	sessionGrants   ChatSessionGrantChecker
 	secrets         ApprovalSecretStore
 	pluginApproval  PluginApprovalAssessor
+	preValidators   map[string]func(jsontext.Value) error
 	consumedCallMu  sync.Mutex
 	consumedCallIDs map[base.ToolCallID]struct{}
+}
+
+// RegisterPreValidator installs a stateless semantic argument validator for toolID that runs
+// after JSON Schema validation and before approval card creation or execution.
+func (c *Catalog) RegisterPreValidator(toolID string, fn func(jsontext.Value) error) {
+	if c == nil || toolID == "" || fn == nil {
+		return
+	}
+	if c.preValidators == nil {
+		c.preValidators = make(map[string]func(jsontext.Value) error)
+	}
+	c.preValidators[toolID] = fn
+}
+
+func (c *Catalog) validatePreDispatchArgs(desc agenttool.ResolvedTool, args jsontext.Value) error {
+	if c == nil {
+		return nil
+	}
+	if fn := c.preValidators[desc.ID]; fn != nil {
+		if err := fn(args); err != nil {
+			return err
+		}
+	}
+	if c.registry != nil {
+		defID := cmp.Or(desc.DefinitionID, desc.ID)
+		if err := c.registry.ValidateArgs(defID, args); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // NewCatalog uses existing registrations and Channel declarations; it owns no second registry or audit store.
@@ -196,6 +229,11 @@ func (c *Catalog) SetChatSessionGrantChecker(checker ChatSessionGrantChecker) {
 // SetApprovalSecretStore injects the controlled secret store used to isolate sensitive arguments away from Deferred payloads.
 func (c *Catalog) SetApprovalSecretStore(store ApprovalSecretStore) {
 	c.secrets = store
+}
+
+// SetMCP injects the external MCP provider for catalog discovery, resolution, and execution.
+func (c *Catalog) SetMCP(provider MCPProvider) {
+	c.mcp = provider
 }
 
 // DescriptorDigest returns the live tool descriptor digest and channel account fingerprint for a resolved tool.
@@ -307,6 +345,13 @@ func (c *Catalog) visible(ctx context.Context) ([]model.CatalogTool, error) {
 	if err != nil {
 		return nil, err
 	}
+	var mcpScope MCPScope
+	if c.mcp != nil {
+		mcpScope, err = ResolveMCPScope(ctx, a, c.mcp)
+		if err != nil {
+			return nil, err
+		}
+	}
 	definitions := map[string]agenttool.ToolDefinition{}
 	if c.registry != nil {
 		for _, d := range c.registry.Definitions() {
@@ -321,6 +366,12 @@ func (c *Catalog) visible(ctx context.Context) ([]model.CatalogTool, error) {
 		}
 		for _, row := range rows {
 			t := agenttool.ResolvedTool{ID: string(row.Tool.ID), ManagementOnly: row.ManagementOnly}
+			if isMCPResourceBuiltin(t.ID) && !mcpScope.HasResourceAccess {
+				continue
+			}
+			if t.ID == "mcp.manage" && (CanManageMCP(ctx) != nil || isRuntimeContext(ctx)) {
+				continue
+			}
 			kind := "json"
 			if row.Kind == llm.ToolCustom {
 				kind = "raw"
@@ -344,6 +395,30 @@ func (c *Catalog) visible(ctx context.Context) ([]model.CatalogTool, error) {
 		return result, err
 	}
 	result = append(result, installed...)
+	for _, srv := range mcpScope.Servers {
+		tags := []string{srv.Server.Slug, srv.Server.Name, "mcp"}
+		for _, tm := range srv.Tools {
+			fullName := "mcp." + srv.Server.Slug + "." + tm.Name
+			if c.CheckCall(ctx, fullName, false) != nil {
+				continue
+			}
+			desc := strings.TrimSpace(tm.Description)
+			if tm.Title != "" && !strings.Contains(desc, tm.Title) {
+				desc = strings.TrimSpace(tm.Title + " " + desc)
+			}
+			result = append(result, model.CatalogTool{
+				Source:       "mcp:" + srv.Server.Slug,
+				Domain:       "mcp",
+				Name:         fullName,
+				Description:  desc,
+				Tags:         tags,
+				InputKind:    "json",
+				InputSchema:  tm.InputSchema,
+				ReadOnly:     false,
+				OutputSchema: tm.OutputSchema,
+			})
+		}
+	}
 	extensions, err := c.channelExtensions(ctx, a, "")
 	return append(result, extensions...), err
 }
@@ -414,6 +489,30 @@ func (c *Catalog) CapabilityMap(ctx context.Context) (model.CapabilityMap, error
 		slices.Sort(out.Channels[index].Tools)
 	}
 	slices.SortFunc(out.Channels, func(left, right model.CapabilityChannel) int { return cmp.Compare(left.ID, right.ID) })
+	if c.mcp != nil {
+		scope, err := ResolveMCPScope(ctx, a, c.mcp)
+		if err != nil {
+			return out, err
+		}
+		for _, srv := range scope.Servers {
+			toolCount := 0
+			for _, tm := range srv.Tools {
+				if c.CheckCall(ctx, "mcp."+srv.Server.Slug+"."+tm.Name, false) == nil {
+					toolCount++
+				}
+			}
+			if toolCount == 0 && !srv.CanReadResources {
+				continue
+			}
+			out.MCP = append(out.MCP, model.CapabilityMCP{
+				Slug:         srv.Server.Slug,
+				Name:         srv.Server.Name,
+				ToolCount:    toolCount,
+				HasResources: srv.CanReadResources,
+				Summary:      mcpServerSummary(srv.Server.Description, srv.Snapshot.Instructions),
+			})
+		}
+	}
 	return out, nil
 }
 
@@ -665,6 +764,9 @@ func (c *Catalog) resolveInner(ctx context.Context, name string) (agenttool.Reso
 	if viewerRestricted && model.ViewScopeFromContext(ctx) == nil {
 		return agenttool.ResolvedTool{}, errors.ErrPermissionDenied
 	}
+	if slug, rawName, ok := model.ParseMCPServerTool(name); ok {
+		return c.resolveMCPTool(ctx, a, slug, rawName)
+	}
 	if c.registry != nil && model.BuiltinToolNamespace(name) && c.registry.Contains(name) {
 		return c.resolveBuiltin(ctx, a, name)
 	}
@@ -715,6 +817,14 @@ func (c *Catalog) resolveBuiltin(ctx context.Context, a Access, name string) (ag
 	if a.viewerCallable && !a.principal.IsAdmin() {
 		if !t.ReadOnly || t.ManagementOnly || !viewerCallableReadBuiltins[t.ID] {
 			return t, errors.ErrPermissionDenied
+		}
+	}
+	if name == "mcp.manage" {
+		if err := CanManageMCP(ctx); err != nil {
+			return t, err
+		}
+		if isRuntimeContext(ctx) {
+			return t, mcpManageRuntimeDeny()
 		}
 	}
 	return t, c.CheckCall(ctx, name, t.ReadOnly)
@@ -779,6 +889,92 @@ func (c *Catalog) resolveChannel(ctx context.Context, a Access, ref string) (mod
 		return row, agenttool.Correctable(agenttool.WithData(err, map[string]any{"hint": "Several Channels match; call again with one of these Channel IDs: " + candidates}))
 	}
 	return row, catalogFailure(err)
+}
+
+func (c *Catalog) resolveMCPTool(ctx context.Context, a Access, slug, rawName string) (agenttool.ResolvedTool, error) {
+	if c.mcp == nil {
+		return agenttool.ResolvedTool{}, base.ErrToolNotFound
+	}
+	if a.viewerCallable || !a.principal.IsAdmin() {
+		return agenttool.ResolvedTool{}, errors.ErrPermissionDenied
+	}
+	scope, err := ResolveMCPScope(ctx, a, c.mcp)
+	if err != nil {
+		return agenttool.ResolvedTool{}, err
+	}
+	srv, ok := scope.BySlug[slug]
+	if !ok {
+		return agenttool.ResolvedTool{}, base.ErrToolNotFound
+	}
+	tm, ok := srv.ToolByName[rawName]
+	if !ok {
+		return agenttool.ResolvedTool{}, base.ErrToolNotFound
+	}
+	fullName := "mcp." + slug + "." + rawName
+	if err := c.CheckCall(ctx, fullName, false); err != nil {
+		return agenttool.ResolvedTool{}, err
+	}
+	schema := tm.InputSchema
+	if len(schema) == 0 {
+		schema = jsontext.Value(`{"type":"object"}`)
+	}
+	return agenttool.ResolvedTool{
+		ID:             fullName,
+		DefinitionID:   "mcp",
+		Name:           cmp.Or(tm.Title, tm.Name),
+		Description:    tm.Description,
+		InputSchema:    schema,
+		ReadOnly:       false,
+		TimeoutSeconds: MCPResolvedToolTimeoutSeconds,
+	}, nil
+}
+
+func (c *Catalog) executeMCPTool(ctx context.Context, t agenttool.ResolvedTool, args jsontext.Value) (string, error) {
+	if c.mcp == nil {
+		return "", agenttool.PreDispatchError(catalogFailure(base.ErrToolNotFound))
+	}
+	a, err := c.authorizeRuntime(ctx)
+	if err != nil {
+		return "", err
+	}
+	slug, rawName, ok := model.ParseMCPServerTool(t.ID)
+	if !ok {
+		return "", agenttool.PreDispatchError(catalogFailure(base.ErrToolNotFound))
+	}
+	scope, err := ResolveMCPScope(ctx, a, c.mcp)
+	if err != nil {
+		return "", err
+	}
+	srv, ok := scope.BySlug[slug]
+	if !ok {
+		return "", agenttool.PreDispatchError(catalogFailure(base.ErrToolNotFound))
+	}
+	if _, ok := srv.ToolByName[rawName]; !ok {
+		return "", agenttool.PreDispatchError(catalogFailure(base.ErrToolNotFound))
+	}
+	mode := MCPCallModeFrom(ctx)
+	res, err := c.mcp.CallTool(ctx, srv.Server.ID, srv.Server.ConfigVersion, rawName, args, mode)
+	if res.TruncatedBytes > 0 {
+		recordMCPCallMeta(ctx, "", res.TruncatedBytes)
+	}
+	if err != nil {
+		if agenttool.IsPreDispatchError(err) {
+			return "", err
+		}
+		if mcpclient.IsPreDispatch(err) {
+			return "", agenttool.PreDispatchError(agenttool.Unavailable(err))
+		}
+		if errors.Is(err, errors.ErrNotFound) || errors.Is(err, errors.ErrPermissionDenied) || errors.Is(err, errors.ErrInvalidArgument) || errors.Is(err, errors.ErrConflict) {
+			return "", catalogFailure(agenttool.PreDispatchError(err))
+		}
+		agenttool.MarkWriteStarted(ctx)
+		if mcpclient.IsUnknownOutcome(err) || res.UnknownOutcome {
+			recordMCPCallMeta(ctx, "unknown", res.TruncatedBytes)
+		}
+		return "", err
+	}
+	agenttool.MarkWriteStarted(ctx)
+	return res.Output, nil
 }
 
 // resolveChannelTool admits only online, non-standard extension tools the caller may call.
@@ -978,8 +1174,14 @@ func (c *Catalog) execute(ctx context.Context, selected agenttool.ResolvedTool, 
 			return "", err
 		}
 		if err := agenttool.ValidateJSON(schema, args); err != nil {
-			return "", agenttool.PreWriteFailure(err, t.InputSchema)
+			return "", agenttool.PreWriteFailure(agenttool.PreDispatchError(err), t.InputSchema)
 		}
+		if err := c.validatePreDispatchArgs(t, args); err != nil {
+			return "", agenttool.PreWriteFailure(agenttool.PreDispatchError(err), t.InputSchema)
+		}
+	}
+	if t.DefinitionID == "mcp" {
+		return c.executeMCPTool(ctx, t, args)
 	}
 	if t.DefinitionID != "channel" {
 		a, err := c.authorizeRuntime(ctx)
@@ -1059,8 +1261,27 @@ func (c *Catalog) evaluateExecute(ctx context.Context, selected agenttool.Resolv
 	if authErr != nil && (policy != nil || approvedOnce) {
 		return ctx, PolicyDecision{}, "", authErr
 	}
+	if (selected.ID == "bot.save" || selected.ID == "automation.save") && hasMCPBindingsArg(args) {
+		if err := CanWriteMCPBindings(ctx); err != nil {
+			return ctx, PolicyDecision{}, "", err
+		}
+	}
+	if selected.ID == "mcp.manage" {
+		if err := CanManageMCP(ctx); err != nil {
+			return ctx, PolicyDecision{}, "", err
+		}
+		if isRuntimeContext(ctx) {
+			return ctx, PolicyDecision{}, "", mcpManageRuntimeDeny()
+		}
+	} else if selected.ID == "mcp.list" && hasIncludeAllArg(args) {
+		if err := CanManageMCP(ctx); err != nil {
+			return ctx, PolicyDecision{}, "", err
+		}
+	}
 	desc := selected
-	if desc.DefinitionID == "plugin" && c.installed != nil {
+	if desc.DefinitionID == "mcp" || model.IsMCPServerTool(desc.ID) {
+		desc.ReadOnly = false
+	} else if desc.DefinitionID == "plugin" && c.installed != nil {
 		if resolved, rErr := c.installed.Resolve(withDiscoveryPhase(ctx), desc.ID); rErr == nil {
 			desc.ReadOnly = resolved.ReadOnly
 			if len(desc.InputSchema) == 0 {
@@ -1160,11 +1381,15 @@ func (c *Catalog) evaluateExecute(ctx context.Context, selected agenttool.Resolv
 					return ctx, PolicyDecision{}, "", sErr
 				}
 				if vErr := agenttool.ValidateJSON(schema, args); vErr != nil {
-					return ctx, PolicyDecision{}, "", agenttool.PreWriteFailure(vErr, desc.InputSchema)
+					return ctx, PolicyDecision{}, "", agenttool.PreWriteFailure(agenttool.PreDispatchError(vErr), desc.InputSchema)
+				}
+				if vErr := c.validatePreDispatchArgs(desc, args); vErr != nil {
+					return ctx, PolicyDecision{}, "", agenttool.PreWriteFailure(agenttool.PreDispatchError(vErr), desc.InputSchema)
 				}
 			}
 			liveDescDigest, accountFP := c.DescriptorDigestForArgs(ctx, desc, args)
 			op := ExtractToolOp(args)
+			disableSessionAllow := pluginAssess.DisableSessionAllow || (desc.ID == "mcp.manage" && op != "sync")
 			var botID base.BotID
 			var botStopEpoch int64
 			if policy != nil {
@@ -1182,7 +1407,7 @@ func (c *Catalog) evaluateExecute(ctx context.Context, selected agenttool.Resolv
 					}
 				}
 			}
-			if !pluginAssess.DisableSessionAllow && c.sessionGrants != nil && a.ExecutionID != "" {
+			if !disableSessionAllow && c.sessionGrants != nil && a.ExecutionID != "" {
 				granted, gErr := c.sessionGrants.HasSessionGrant(ctx, ChatSessionGrantQuery{
 					AgentSessionID:     base.AgentSessionID(a.ExecutionID),
 					Principal:          a.Subject,
@@ -1248,7 +1473,7 @@ func (c *Catalog) evaluateExecute(ctx context.Context, selected agenttool.Resolv
 				AccountFingerprint:  accountFP,
 				BotID:               botID,
 				BotStopEpoch:        botStopEpoch,
-				DisableSessionAllow: pluginAssess.DisableSessionAllow,
+				DisableSessionAllow: disableSessionAllow,
 				ExecWarning:         pluginAssess.ExecWarning,
 				Capabilities:        pluginAssess.Capabilities,
 				Findings:            pluginAssess.Findings,
@@ -1272,7 +1497,7 @@ func (c *Catalog) evaluateExecute(ctx context.Context, selected agenttool.Resolv
 				ArgsDigest:          argsDigest,
 				BotID:               botID,
 				BotStopEpoch:        botStopEpoch,
-				DisableSessionAllow: pluginAssess.DisableSessionAllow,
+				DisableSessionAllow: disableSessionAllow,
 			}
 		}
 	}

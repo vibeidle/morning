@@ -24,6 +24,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db"
 	morninghttp "github.com/vibeidle/morning/internal/morning/http"
 	"github.com/vibeidle/morning/internal/morning/lexical"
+	"github.com/vibeidle/morning/internal/morning/mcpclient"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/schema"
 	"github.com/vibeidle/morning/internal/morning/service/admin"
@@ -40,6 +41,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/execution"
 	fileservice "github.com/vibeidle/morning/internal/morning/service/file"
 	linkservice "github.com/vibeidle/morning/internal/morning/service/link"
+	mcpservice "github.com/vibeidle/morning/internal/morning/service/mcp"
 	"github.com/vibeidle/morning/internal/morning/service/network"
 	"github.com/vibeidle/morning/internal/morning/service/outbox"
 	pendingactionservice "github.com/vibeidle/morning/internal/morning/service/pendingaction"
@@ -80,6 +82,7 @@ type Service struct {
 	agents           *agent.Service
 	scripts          *scriptservice.Service
 	plugins          *pluginservice.Service
+	mcp              *mcpservice.Service
 	links            *linkservice.Service
 	channels         *channelservice.Service
 	events           *events.Hub
@@ -446,6 +449,7 @@ func (s *Service) initToolingAndExtensions(ctx context.Context, cfg conf.Config,
 	s.pipeline.SetSessionTargets(a.sessionTargets)
 	s.chat = chatservice.New(a.store, s.settings, a.accounts, a.ai, s.channels, a.modelClient, a.registry, s.agents, s.events)
 	s.attention = attentionservice.New(a.store, a.accounts, s.outbox, s.chat)
+	s.mcp = mcpservice.New(a.store, mcpservice.Options{Version: version.Current()})
 	for _, entries := range [][]tool.Entry{
 		morningtool.ChannelEntries(toolAccounts, s.channels, a.localAgents),
 		morningtool.InboxEntries(toolAccounts, s.channels),
@@ -466,12 +470,14 @@ func (s *Service) initToolingAndExtensions(ctx context.Context, cfg conf.Config,
 		morningtool.RemoteEntries(toolAccounts, a.remotes),
 		morningtool.WebhookEntries(toolAccounts, s.pipeline),
 		morningtool.ChatEntries(toolAccounts, s.chat),
+		morningtool.MCPEntries(toolAccounts, s.mcp),
 	} {
 		if err := a.registry.Register(entries...); err != nil {
 			return err
 		}
 	}
 	a.catalog = morningtool.NewCatalog(toolAccounts, a.ai, a.registry, s.channels)
+	a.catalog.SetMCP(s.mcp)
 	a.catalog.SetOutboxReader(s.outbox)
 	a.catalog.SetBotChecker(a.store)
 	a.catalog.SetPendingActionEnqueuer(s.pendingActions)
@@ -601,6 +607,7 @@ func (s *Service) initTransportAndStart(ctx context.Context, cfg conf.Config, lo
 	if err != nil {
 		return err
 	}
+	s.http.SetMCP(newMCPHTTPAdapter(s.mcp))
 	s.network.SetListener(s.http)
 	s.links.SetChannels(s.channels, s.http.LinkHandler())
 	s.links.SetEvents(s.events)
@@ -769,6 +776,9 @@ func (s *Service) Close() error {
 		if s.plugins != nil {
 			s.plugins.Close()
 		}
+		if s.mcp != nil {
+			s.closeErr = stderrors.Join(s.closeErr, s.mcp.Close())
+		}
 		if s.outbox != nil {
 			s.closeErr = stderrors.Join(s.closeErr, s.outbox.Close())
 		}
@@ -898,4 +908,217 @@ func (v systemAudits) AdmissionGaps(ctx context.Context, principal *auth.Princip
 		return nil, err
 	}
 	return v.store.ListEventGaps(ctx, page)
+}
+
+type mcpHTTPAdapter struct {
+	svc *mcpservice.Service
+}
+
+func newMCPHTTPAdapter(svc *mcpservice.Service) morninghttp.MCPService {
+	if svc == nil {
+		return nil
+	}
+	return mcpHTTPAdapter{svc: svc}
+}
+
+func mcpServerRespFromView(v mcpservice.MCPServerView) morninghttp.MCPServerResp {
+	headers := v.Headers
+	if headers == nil {
+		headers = map[string]string{}
+	}
+	var lastSyncedAt time.Time
+	if !v.LastSyncedAt.IsZero() {
+		lastSyncedAt = v.LastSyncedAt.Local()
+	}
+	return morninghttp.MCPServerResp{
+		ID:                    string(v.ID),
+		Slug:                  v.Slug,
+		Name:                  v.Name,
+		Description:           v.Description,
+		URL:                   v.URL,
+		Mode:                  v.Mode,
+		Headers:               headers,
+		TimeoutSeconds:        v.TimeoutSeconds,
+		ConfigVersion:         v.ConfigVersion,
+		ProtocolVersion:       v.ProtocolVersion,
+		ServerName:            v.ServerName,
+		ServerVersion:         v.ServerVersion,
+		ToolCount:             v.ToolCount,
+		OnDemandToolCount:     v.OnDemandToolCount,
+		ToolOverrideCount:     v.ToolOverrideCount,
+		ResourceCount:         v.ResourceCount,
+		ResourceTemplateCount: v.ResourceTemplateCount,
+		ResourcesSupported:    v.ResourcesSupported,
+		ReferenceCount:        v.ReferenceCount,
+		SnapshotWarnings:      slices.Clone(v.SnapshotWarnings),
+		LastError:             v.LastError,
+		LastSyncedAt:          lastSyncedAt,
+		CreatedAt:             v.CreatedAt.Local(),
+		UpdatedAt:             v.UpdatedAt.Local(),
+	}
+}
+
+func mcpBindingRefsToHTTP(refs []model.MCPBindingReference) []morninghttp.MCPBindingReferenceResp {
+	out := make([]morninghttp.MCPBindingReferenceResp, 0, len(refs))
+	for _, r := range refs {
+		var tools []string
+		if len(r.Tools) > 0 {
+			tools = slices.Clone(r.Tools)
+		}
+		out = append(out, morninghttp.MCPBindingReferenceResp{
+			ID:       r.ID,
+			Name:     r.Name,
+			AllTools: r.AllTools,
+			Tools:    tools,
+		})
+	}
+	return out
+}
+
+func mcpServerDetailRespFromService(d mcpservice.MCPServerDetail) morninghttp.MCPServerDetailResp {
+	base := mcpServerRespFromView(d.MCPServerView)
+	toolModes := d.ToolModes
+	if toolModes == nil {
+		toolModes = map[string]string{}
+	}
+	tools := make([]morninghttp.MCPToolResp, 0, len(d.Tools))
+	for _, t := range d.Tools {
+		tools = append(tools, morninghttp.MCPToolResp{
+			Name:          t.Name,
+			Title:         t.Title,
+			Description:   t.Description,
+			InputSchema:   t.InputSchema,
+			OutputSchema:  t.OutputSchema,
+			ReadOnlyHint:  t.ReadOnlyHint,
+			EffectiveMode: t.EffectiveMode,
+			OverrideMode:  t.OverrideMode,
+		})
+	}
+	resources := make([]morninghttp.MCPResourceResp, 0, len(d.Resources))
+	for _, r := range d.Resources {
+		resources = append(resources, morninghttp.MCPResourceResp{
+			URI:         r.URI,
+			Name:        r.Name,
+			Title:       r.Title,
+			Description: r.Description,
+			MIMEType:    r.MIMEType,
+		})
+	}
+	templates := make([]morninghttp.MCPResourceTemplateResp, 0, len(d.ResourceTemplates))
+	for _, rt := range d.ResourceTemplates {
+		templates = append(templates, morninghttp.MCPResourceTemplateResp{
+			URITemplate: rt.URITemplate,
+			Name:        rt.Name,
+			Title:       rt.Title,
+			Description: rt.Description,
+			MIMEType:    rt.MIMEType,
+		})
+	}
+	return morninghttp.MCPServerDetailResp{
+		ID:                    base.ID,
+		Slug:                  base.Slug,
+		Name:                  base.Name,
+		Description:           base.Description,
+		URL:                   base.URL,
+		Mode:                  base.Mode,
+		Headers:               base.Headers,
+		TimeoutSeconds:        base.TimeoutSeconds,
+		ConfigVersion:         base.ConfigVersion,
+		ProtocolVersion:       base.ProtocolVersion,
+		ServerName:            base.ServerName,
+		ServerVersion:         base.ServerVersion,
+		ToolCount:             base.ToolCount,
+		OnDemandToolCount:     base.OnDemandToolCount,
+		ToolOverrideCount:     base.ToolOverrideCount,
+		ResourceCount:         base.ResourceCount,
+		ResourceTemplateCount: base.ResourceTemplateCount,
+		ResourcesSupported:    base.ResourcesSupported,
+		ReferenceCount:        base.ReferenceCount,
+		SnapshotWarnings:      base.SnapshotWarnings,
+		LastError:             base.LastError,
+		LastSyncedAt:          base.LastSyncedAt,
+		CreatedAt:             base.CreatedAt,
+		UpdatedAt:             base.UpdatedAt,
+		ToolModes:             toolModes,
+		Instructions:          d.Instructions,
+		Tools:                 tools,
+		Resources:             resources,
+		ResourceTemplates:     templates,
+		Bots:                  mcpBindingRefsToHTTP(d.Bots),
+		Automations:           mcpBindingRefsToHTTP(d.Automations),
+	}
+}
+
+func (a mcpHTTPAdapter) List(ctx context.Context) ([]morninghttp.MCPServerResp, error) {
+	items, err := a.svc.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]morninghttp.MCPServerResp, 0, len(items))
+	for _, item := range items {
+		out = append(out, mcpServerRespFromView(item))
+	}
+	return out, nil
+}
+
+func (a mcpHTTPAdapter) Get(ctx context.Context, id base.MCPServerID) (morninghttp.MCPServerDetailResp, error) {
+	detail, err := a.svc.Get(ctx, id)
+	if err != nil {
+		return morninghttp.MCPServerDetailResp{}, err
+	}
+	return mcpServerDetailRespFromService(detail), nil
+}
+
+func (a mcpHTTPAdapter) Create(ctx context.Context, in morninghttp.MCPCreateInput, syncNow bool) (morninghttp.MCPServerDetailResp, error) {
+	detail, err := a.svc.Create(ctx, mcpservice.CreateInput{
+		Slug:           in.Slug,
+		Name:           in.Name,
+		Description:    in.Description,
+		URL:            in.URL,
+		Mode:           in.Mode,
+		ToolModes:      in.ToolModes,
+		Headers:        in.Headers,
+		TimeoutSeconds: in.TimeoutSeconds,
+	}, syncNow)
+	if err != nil {
+		return morninghttp.MCPServerDetailResp{}, err
+	}
+	return mcpServerDetailRespFromService(detail), nil
+}
+
+func (a mcpHTTPAdapter) Update(ctx context.Context, id base.MCPServerID, changes model.MCPServerChanges) (morninghttp.MCPServerDetailResp, error) {
+	detail, err := a.svc.Update(ctx, id, changes)
+	if err != nil {
+		return morninghttp.MCPServerDetailResp{}, err
+	}
+	return mcpServerDetailRespFromService(detail), nil
+}
+
+func (a mcpHTTPAdapter) Delete(ctx context.Context, id base.MCPServerID, force bool) ([]model.MCPBindingReference, []model.MCPBindingReference, error) {
+	return a.svc.Delete(ctx, id, force)
+}
+
+func (a mcpHTTPAdapter) Probe(ctx context.Context, in morninghttp.MCPProbeInput) (mcpclient.ProbeResult, error) {
+	return a.svc.Probe(ctx, mcpservice.ProbeInput{
+		ID:             in.ID,
+		URL:            in.URL,
+		Headers:        in.Headers,
+		TimeoutSeconds: in.TimeoutSeconds,
+	})
+}
+
+func (a mcpHTTPAdapter) Sync(ctx context.Context, id base.MCPServerID) (morninghttp.MCPServerDetailResp, error) {
+	detail, err := a.svc.Sync(ctx, id)
+	if err != nil {
+		return morninghttp.MCPServerDetailResp{}, err
+	}
+	return mcpServerDetailRespFromService(detail), nil
+}
+
+func (a mcpHTTPAdapter) PreviewResource(ctx context.Context, id base.MCPServerID, uri string) (mcpclient.ResourcePreviewResult, error) {
+	return a.svc.PreviewResource(ctx, id, uri)
+}
+
+func (a mcpHTTPAdapter) DiscoverMagpie(ctx context.Context, baseURL, apiKey string) (mcpclient.MagpieDiscoverResult, error) {
+	return a.svc.DiscoverMagpie(ctx, baseURL, apiKey)
 }

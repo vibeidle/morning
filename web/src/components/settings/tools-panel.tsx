@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "@tanstack/react-router";
-import { ChevronRight, Pencil, Plus, Puzzle, Trash2, Wrench } from "lucide-react";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useRouter } from "@tanstack/react-router";
+import { ChevronRight, Pencil, Plus, Puzzle, Server, Trash2, Wrench } from "lucide-react";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { SearchInput, Table, TableSkeleton, Td, TechInfo } from "@/components/common";
@@ -12,8 +12,9 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/
 import { Badge, Code, EmptyState, LoadError, Spinner } from "@/components/ui/display";
 import { Field, Input, NativeSelect, Textarea } from "@/components/ui/form";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/menu";
-import { client, errorMessage, jsonObject, parseJSONObject, unwrap, type JSONObject, type Schemas, type Tool } from "@/lib/api";
+import { client, errorMessage, jsonObject, parseJSONObject, unwrap, type JSONObject, type MCPServer, type MCPServerDetail, type MCPTool, type Schemas, type Tool } from "@/lib/api";
 import { channelLabel, useChannels } from "@/lib/channels";
+import { effectiveMCPToolMode, isMCPMode, mcpServerDetailQuery, mcpServersQuery, type MCPMode } from "@/lib/mcp";
 import { pluginListQuery } from "@/lib/plugins";
 import { channelExtensionToolsQuery, toolKeys, toolsListQuery, toolTemplatesQuery, type ChannelToolSummary } from "@/lib/tools-query";
 import { cn, prettyJSON } from "@/lib/utils";
@@ -44,6 +45,7 @@ const domainKeys: Record<string, keyof typeof toolsEnglish> = {
   analyze: "domainAnalyze",
   model: "domainModel",
   skill: "domainSkill",
+  mcp: "domainMcp",
   httptool: "domainHttptool",
   storage: "domainStorage",
   apikey: "domainApikey",
@@ -62,7 +64,7 @@ const validationMessages = {
   "template-required": "toolTypeRequired",
 } as const;
 type ToolFormError = { code: keyof typeof validationMessages } | { code: "server"; params: { message: string } };
-type ToolSourceFilter = "all" | "builtin" | "channel" | "plugin" | "custom";
+type ToolSourceFilter = "all" | "builtin" | "channel" | "plugin" | "mcp" | "custom";
 
 type PluginToolEntry = {
   key: string;
@@ -78,7 +80,22 @@ type BuiltinRow = { kind: "builtin"; key: string; tool: Tool };
 type CustomRow = { kind: "custom"; key: string; tool: Tool };
 type ChannelRow = { kind: "channel"; key: string; tool: ChannelToolSummary; channelName: string };
 type PluginRow = { kind: "plugin"; key: string; fn: PluginToolEntry };
-type UnifiedRow = BuiltinRow | CustomRow | ChannelRow | PluginRow;
+type MCPRow = {
+  kind: "mcp";
+  key: string;
+  server: MCPServer;
+  tool: MCPTool;
+  canonicalName: string;
+  effectiveMode: MCPMode;
+  isOverridden: boolean;
+};
+type UnifiedRow = BuiltinRow | CustomRow | ChannelRow | PluginRow | MCPRow;
+
+function mcpScopeBadgeProps(mode: MCPMode, text: typeof toolsEnglish): { label: string; tone: "success" | "neutral" | "outline" } {
+  if (mode === "enabled") return { label: text.mcpScopeOn, tone: "success" };
+  if (mode === "disabled") return { label: text.mcpScopeOff, tone: "outline" };
+  return { label: text.mcpScopeOnDemand, tone: "neutral" };
+}
 
 function useTemplates() {
   return useQuery(toolTemplatesQuery());
@@ -277,6 +294,37 @@ function ToolDetail({
     );
   }
 
+  if (item.kind === "mcp") {
+    const scope = mcpScopeBadgeProps(item.effectiveMode, text);
+    return (
+      <Dialog open onOpenChange={(v) => !v && onClose()}>
+        <DialogContent wide>
+          <DialogHeader title={item.canonicalName} description={item.tool.description || undefined} />
+          <div className="flex flex-wrap gap-1.5">
+            <Badge tone={scope.tone}>{scope.label}</Badge>
+            {item.isOverridden && <Badge tone="outline">{text.mcpScopeOverride}</Badge>}
+            {item.tool.readOnlyHint && <Badge tone="outline">{text.readOnly}</Badge>}
+          </div>
+          <div className="grid gap-1.5">
+            <h3 className="text-sm font-medium">{text.inputFormat}</h3>
+            <Code>{prettyJSON(item.tool.inputSchema ?? {})}</Code>
+          </div>
+          <TechInfo items={[[text.idLabel, item.canonicalName]]} />
+          <DialogFooter>
+            <Button variant="outline" onClick={onClose}>
+              {text.cancel}
+            </Button>
+            <Button asChild onClick={onClose}>
+              <Link to="/ai/mcp/$serverID" params={{ serverID: item.server.id }}>
+                {text.manageServer}
+              </Link>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
   const tool = item.tool;
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
@@ -398,6 +446,47 @@ function ToolRowsTable({
                         </button>
                       )}
                       {fn.readOnly ? <Badge tone="outline">{text.readOnly}</Badge> : <Badge tone="neutral">{text.writable}</Badge>}
+                    </span>
+                  </Td>
+                  {hasActions && <Td className="w-10 py-2 text-right whitespace-nowrap" />}
+                </MenuRow>
+              );
+            }
+
+            if (row.kind === "mcp") {
+              const scope = mcpScopeBadgeProps(row.effectiveMode, text);
+              return (
+                <MenuRow key={row.key} menu={false} className="cursor-pointer" onClick={(e) => handleRowClick(e, row)}>
+                  <Td className="py-2">
+                    <div data-row-title>
+                      <button type="button" onClick={() => onInspect(row)} className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-left hover:underline">
+                        <span className="font-mono font-medium">{row.canonicalName}</span>
+                        {row.tool.title && row.tool.title !== row.tool.name && (
+                          <span className="text-xs text-muted-foreground">{row.tool.title}</span>
+                        )}
+                      </button>
+                    </div>
+                    {row.tool.description && <p className="mt-0.5 line-clamp-1 max-w-2xl text-xs text-muted-foreground">{row.tool.description}</p>}
+                  </Td>
+                  <Td className="py-2 text-right whitespace-nowrap">
+                    <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                      {showContext && (
+                        <Link
+                          to="/ai/mcp/$serverID"
+                          params={{ serverID: row.server.id }}
+                          onClick={(e) => e.stopPropagation()}
+                          className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                        >
+                          {row.server.name}
+                        </Link>
+                      )}
+                      <Badge tone={scope.tone}>{scope.label}</Badge>
+                      {row.isOverridden && <Badge tone="outline">{text.mcpScopeOverride}</Badge>}
+                      {row.tool.readOnlyHint && (
+                        <Badge tone="outline">
+                          {text.readOnly}
+                        </Badge>
+                      )}
                     </span>
                   </Td>
                   {hasActions && <Td className="w-10 py-2 text-right whitespace-nowrap" />}
@@ -528,6 +617,14 @@ export function ToolsPanel() {
   const channelsQuery = useChannels();
   const channelToolsList = useQuery(channelExtensionToolsQuery(""));
   const pluginsList = useQuery(pluginListQuery(true));
+  const mcpServersList = useQuery({ ...mcpServersQuery(), retry: false });
+  const mcpServers = useMemo(() => mcpServersList.data ?? [], [mcpServersList.data]);
+  const mcpDetailQueries = useQueries({
+    queries: mcpServers.map((server) => ({
+      ...mcpServerDetailQuery(server.id),
+      retry: false,
+    })),
+  });
 
   const setDialog = (open: boolean) => {
     if (!open) setEditing(undefined);
@@ -608,6 +705,30 @@ export function ToolsPanel() {
     return out;
   }, [pluginsList.data]);
 
+  const mcpRows = useMemo<MCPRow[]>(() => {
+    const out: MCPRow[] = [];
+    for (let i = 0; i < mcpServers.length; i += 1) {
+      const server = mcpServers[i];
+      const detail = mcpDetailQueries[i]?.data as MCPServerDetail | undefined;
+      if (!detail?.tools?.length) continue;
+      for (const tool of detail.tools) {
+        const rawOverride = detail.toolModes?.[tool.name] ?? tool.overrideMode;
+        const overrideMode = isMCPMode(rawOverride) ? rawOverride : undefined;
+        const effectiveMode = effectiveMCPToolMode(detail.mode, overrideMode);
+        out.push({
+          kind: "mcp",
+          key: `mcp:${server.id}:${tool.name}`,
+          server,
+          tool,
+          canonicalName: `mcp.${server.slug}.${tool.name}`,
+          effectiveMode,
+          isOverridden: overrideMode !== undefined,
+        });
+      }
+    }
+    return out;
+  }, [mcpServers, mcpDetailQueries]);
+
   const domainLabel = (domain?: string) => (domain && domainKeys[domain] ? text[domainKeys[domain]] : text.builtin);
 
   const normalized = query.trim().toLowerCase();
@@ -643,8 +764,18 @@ export function ToolsPanel() {
     );
   }, [pluginRows, normalized]);
 
+  const matchedMCP = useMemo(() => {
+    if (!normalized) return mcpRows;
+    return mcpRows.filter((row) =>
+      [row.canonicalName, row.tool.name, row.tool.title ?? "", row.tool.description ?? "", row.server.name, row.server.slug].some((v) =>
+        v.toLowerCase().includes(normalized),
+      ),
+    );
+  }, [mcpRows, normalized]);
+
   const totalChannelGroupCount = useMemo(() => new Set(channelRows.map((r) => r.tool.channelID ?? "")).size, [channelRows]);
   const totalPluginGroupCount = useMemo(() => new Set(pluginRows.map((r) => r.fn.pluginName)).size, [pluginRows]);
+  const totalMCPGroupCount = useMemo(() => new Set(mcpRows.map((r) => r.server.id)).size, [mcpRows]);
 
   const builtinDomainGroups = useMemo(() => {
     const buckets = new Map<string, BuiltinRow[]>();
@@ -694,6 +825,16 @@ export function ToolsPanel() {
     return [...map.values()];
   }, [matchedPlugin]);
 
+  const mcpGroups = useMemo(() => {
+    const map = new Map<string, { server: MCPServer; rows: MCPRow[] }>();
+    for (const row of matchedMCP) {
+      const existing = map.get(row.server.id);
+      if (existing) existing.rows.push(row);
+      else map.set(row.server.id, { server: row.server, rows: [row] });
+    }
+    return [...map.values()];
+  }, [matchedMCP]);
+
   const isGroupOpen = (groupKey: string, defaultOpen: boolean) => {
     if (isSearching) {
       return !(searchCollapsed.query === normalized && searchCollapsed.map[groupKey]);
@@ -713,24 +854,28 @@ export function ToolsPanel() {
   };
 
   const filters: { key: ToolSourceFilter; label: string; count: number }[] = [
-    { key: "all", label: text.all, count: matchedBuiltin.length + matchedChannel.length + matchedPlugin.length + matchedCustom.length },
+    { key: "all", label: text.all, count: matchedBuiltin.length + matchedChannel.length + matchedPlugin.length + matchedMCP.length + matchedCustom.length },
     { key: "builtin", label: text.builtin, count: matchedBuiltin.length },
     { key: "channel", label: text.channel, count: matchedChannel.length },
     { key: "plugin", label: text.plugin, count: matchedPlugin.length },
+    { key: "mcp", label: text.mcp, count: matchedMCP.length },
     { key: "custom", label: text.customHttp, count: matchedCustom.length },
   ];
 
   const activeError =
     filter === "channel" ? channelToolsList.error :
     filter === "plugin" ? pluginsList.error :
+    filter === "mcp" ? mcpServersList.error :
     list.error;
   const activePending =
     filter === "channel" ? channelToolsList.isPending :
     filter === "plugin" ? pluginsList.isPending :
+    filter === "mcp" ? (mcpServersList.isPending || mcpDetailQueries.some((q) => q.isPending)) :
     list.isPending;
   const retryActive = () => {
     if (filter === "channel") void channelToolsList.refetch();
     else if (filter === "plugin") void pluginsList.refetch();
+    else if (filter === "mcp") void mcpServersList.refetch();
     else void list.refetch();
   };
 
@@ -743,6 +888,7 @@ export function ToolsPanel() {
     if (filter === "all") {
       const sourceGroups: { key: string; title: string; rows: UnifiedRow[]; defaultOpen: boolean }[] = [
         { key: "all:custom", title: text.customHttp, rows: matchedCustom, defaultOpen: true },
+        { key: "all:mcp", title: text.mcp, rows: matchedMCP, defaultOpen: true },
         { key: "all:channel", title: text.channel, rows: matchedChannel, defaultOpen: true },
         { key: "all:plugin", title: text.plugin, rows: matchedPlugin, defaultOpen: true },
         { key: "all:builtin", title: text.builtin, rows: matchedBuiltin, defaultOpen: false },
@@ -885,6 +1031,68 @@ export function ToolsPanel() {
                   </button>
                 }
                 mono
+                exemptTitle
+              >
+                <ToolRowsTable
+                  rows={group.rows}
+                  text={text}
+                  showContext={false}
+                  domainLabel={domainLabel}
+                  onInspect={setViewing}
+                  onEdit={openEdit}
+                  onDelete={remove}
+                  onOpenPluginTools={openPluginTools}
+                />
+              </ToolGroupCard>
+            );
+          })}
+        </div>
+      );
+    }
+
+    if (filter === "mcp") {
+      if (mcpGroups.length === 0) {
+        return (
+          <div className="rounded-card border bg-card">
+            <EmptyState
+              icon={<Server />}
+              title={text.empty}
+              action={
+                <Button variant="outline" size="sm" asChild>
+                  <Link to="/ai/mcp">{text.manageServer}</Link>
+                </Button>
+              }
+            />
+          </div>
+        );
+      }
+      const defaultOpen = totalMCPGroupCount <= 5;
+      return (
+        <div className="grid gap-3">
+          {mcpGroups.map((group) => {
+            const key = `mcp:${group.server.id}`;
+            const serverScope = mcpScopeBadgeProps(
+              isMCPMode(group.server.mode) ? group.server.mode : "on_demand",
+              text,
+            );
+            return (
+              <ToolGroupCard
+                key={key}
+                title={group.server.name}
+                count={group.rows.length}
+                open={isGroupOpen(key, defaultOpen)}
+                onToggle={() => toggleGroup(key, defaultOpen)}
+                leading={<Server className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+                badge={<Badge tone={serverScope.tone}>{serverScope.label}</Badge>}
+                action={
+                  <Link
+                    to="/ai/mcp/$serverID"
+                    params={{ serverID: group.server.id }}
+                    className="shrink-0 text-xs text-primary hover:underline outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {text.manageServer}
+                  </Link>
+                }
                 exemptTitle
               >
                 <ToolRowsTable

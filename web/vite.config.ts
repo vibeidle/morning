@@ -51,6 +51,17 @@ export default defineConfig({
     assetsDir: "assets",
     sourcemap: false,
     chunkSizeWarningLimit: 600,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "vendor-react", test: /node_modules\/(react|react-dom|scheduler)\//, priority: 30 },
+            { name: "vendor-tanstack", test: /node_modules\/@tanstack\//, priority: 20 },
+            { name: "vendor-radix", test: /node_modules\/(@radix-ui|radix-ui)\//, priority: 15 },
+          ],
+        },
+      },
+    },
   },
   test: {
     environment: "jsdom",

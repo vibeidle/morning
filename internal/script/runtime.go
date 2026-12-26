@@ -110,7 +110,7 @@ func redactHeaderMap(rawHeaders jsontext.Value) (jsontext.Value, bool) {
 	return jsontext.Value(`"` + redactedAuditValue + `"`), true
 }
 
-func redactAuditInput(name string, raw, override jsontext.Value) string {
+func redactAuditInput(name string, raw, override jsontext.Value, hostRedactor func(string, jsontext.Value) jsontext.Value) string {
 	if len(override) > 0 {
 		return string(override)
 	}
@@ -158,6 +158,7 @@ func redactAuditInput(name string, raw, override jsontext.Value) string {
 		} else if strings.Contains(string(raw), "redactStdin") || strings.Contains(string(raw), "redactEnv") {
 			return redactedAuditValue
 		}
+		return string(raw)
 	case "http.fetch":
 		var fields map[string]jsontext.Value
 		if json.Unmarshal(raw, &fields) == nil {
@@ -208,6 +209,12 @@ func redactAuditInput(name string, raw, override jsontext.Value) string {
 				return redactedAuditValue
 			}
 		}
+		return string(raw)
+	}
+	if hostRedactor != nil {
+		if redacted := hostRedactor(name, raw); len(redacted) > 0 {
+			return string(redacted)
+		}
 	}
 	return string(raw)
 }
@@ -237,12 +244,17 @@ func redactFetchBodyField(fields map[string]jsontext.Value) bool {
 	return true
 }
 
-func auditRequestInput(req Request) (string, error) {
+func auditRequestInput(req Request, host Host) (string, error) {
 	if req.RedactInput {
 		return redactedAuditValue, nil
 	}
 	if len(req.AuditEnvironment) > 0 {
 		req.Environment = req.AuditEnvironment
+	}
+	if ir, ok := host.(InputRedactor); ok && ir != nil && len(req.Input) > 0 {
+		if redacted := ir.RedactInput("execute", req.Input); len(redacted) > 0 {
+			req.Input = redacted
+		}
 	}
 	raw, err := json.Marshal(req)
 	return string(raw), err
@@ -259,6 +271,12 @@ func (op Operation) invoke(ctx context.Context, state *State, id string) (jsonte
 type Host interface {
 	Resolve(context.Context, string, jsontext.Value) (Operation, error)
 }
+
+// InputRedactor is optionally implemented by Host to redact nested call arguments before saving script receipts.
+type InputRedactor interface {
+	RedactInput(name string, raw jsontext.Value) jsontext.Value
+}
+
 type Records interface {
 	Save(context.Context, model.Record) error
 }
@@ -298,6 +316,11 @@ type State struct {
 	releases              []func()
 	secretsMu             sync.RWMutex
 	secrets               []string
+	redactInput           func(string, jsontext.Value) jsontext.Value
+}
+
+func (s *State) formatAuditInput(name string, raw, override jsontext.Value) string {
+	return redactAuditInput(name, raw, override, s.redactInput)
 }
 
 func (s *State) registerSecrets(values []string) {
@@ -467,7 +490,7 @@ func (s *State) perform(ctx context.Context, parent, name string, args jsontext.
 		return nil, s.rejected(ctx, parent, name, args, agenttool.Correctable(err))
 	}
 	op, resolveErr := resolve(safe)
-	r := model.Record{ID: string(base.NewToolCallID()), RootID: s.root, ParentID: parent, Owner: s.owner, Name: name, Input: redactAuditInput(name, safe, op.AuditInput), Definition: string(op.Definition), Status: "running", StartedAt: sqltype.NormalizeTime(time.Now())}
+	r := model.Record{ID: string(base.NewToolCallID()), RootID: s.root, ParentID: parent, Owner: s.owner, Name: name, Input: s.formatAuditInput(name, safe, op.AuditInput), Definition: string(op.Definition), Status: "running", StartedAt: sqltype.NormalizeTime(time.Now())}
 	if err := s.save(ctx, r); err != nil {
 		return nil, err
 	}
@@ -520,7 +543,7 @@ func (s *State) perform(ctx context.Context, parent, name string, args jsontext.
 						}
 					}()
 				}
-				if !s.hook && r.WriteAttempted && ctx.Err() == nil && (agenttool.IsCorrectable(err) || (err == nil && op.ClearWriteAttempted != nil && op.ClearWriteAttempted())) {
+				if !s.hook && r.WriteAttempted && ctx.Err() == nil && (agenttool.IsCorrectable(err) || agenttool.IsPreDispatchError(err) || (err == nil && op.ClearWriteAttempted != nil && op.ClearWriteAttempted())) {
 					s.writes.Add(-1)
 					r.WriteAttempted = false
 				}
@@ -595,7 +618,7 @@ func (s *State) perform(ctx context.Context, parent, name string, args jsontext.
 // rejected retains admission failures without invoking a target or inventing a write attempt.
 func (s *State) rejected(ctx context.Context, parent, name string, args jsontext.Value, err error) error {
 	now := sqltype.NormalizeTime(time.Now())
-	row := model.Record{ID: string(base.NewToolCallID()), RootID: s.root, ParentID: parent, Owner: s.owner, Name: name, Input: redactAuditInput(name, args, nil), Status: "failed", Error: errors.Describe(err).Message, StartedAt: now, FinishedAt: now}
+	row := model.Record{ID: string(base.NewToolCallID()), RootID: s.root, ParentID: parent, Owner: s.owner, Name: name, Input: s.formatAuditInput(name, args, nil), Status: "failed", Error: errors.Describe(err).Message, StartedAt: now, FinishedAt: now}
 	if errors.Describe(err).Kind == errors.Canceled {
 		row.Status = "canceled"
 	}
@@ -675,7 +698,11 @@ func (e *Engine) run(ctx context.Context, req Request, owner string, host Host, 
 	if rootID == "" {
 		rootID = string(base.NewToolCallID())
 	}
-	s := &State{host: host, records: records, owner: owner, limits: limits, rootCtx: ctx, cancel: cancel, root: rootID, hook: hook}
+	var redactor func(string, jsontext.Value) jsontext.Value
+	if ir, ok := host.(InputRedactor); ok && ir != nil {
+		redactor = ir.RedactInput
+	}
+	s := &State{host: host, records: records, owner: owner, limits: limits, rootCtx: ctx, cancel: cancel, root: rootID, hook: hook, redactInput: redactor}
 	s.registerSecrets(req.SecretValues)
 	if req.RunOwned && !hook {
 		s.worker = &modelQueue{serial: make(chan struct{}, 1)}
@@ -699,7 +726,7 @@ func (e *Engine) run(ctx context.Context, req Request, owner string, host Host, 
 		output, err := e.Evaluate(ctx, s, s.root, req)
 		return Result{Output: output, WriteAttempted: s.WriteAttempted()}, err
 	}
-	rawInput, err := auditRequestInput(req)
+	rawInput, err := auditRequestInput(req, host)
 	if err != nil {
 		return Result{}, err
 	}
@@ -1139,7 +1166,7 @@ func ValidateServerSource(ctx context.Context, filename, code string) ([]string,
 
 // runInstalled retains the actual bundled code when a plugin runs inside another script.
 func (e *Engine) runInstalled(ctx context.Context, nested *stateCall, req Request) (Result, error) {
-	rawInput, err := auditRequestInput(req)
+	rawInput, err := auditRequestInput(req, nested.state.host)
 	if err != nil {
 		return Result{}, err
 	}

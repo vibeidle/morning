@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -44,6 +45,9 @@ type ApprovedResult struct {
 	Outcome      ApprovedOutcome
 	ResultJSON   sqltype.JSON
 	ErrorMessage string
+	ErrorDetail  string
+	ErrorReason  string
+	ErrorHint    string
 	Err          error
 	Panicked     bool
 }
@@ -54,12 +58,20 @@ func (r ApprovedResult) ChatReceiptJSON() jsontext.Value {
 	if r.Outcome == ApprovedOutcomeSucceeded {
 		return jsontext.Value(r.ResultJSON.Bytes())
 	}
-	var raw []byte
+	errText := cmp.Or(r.ErrorDetail, r.ErrorMessage)
+	var payload map[string]any
 	if r.Outcome == ApprovedOutcomeFailedNoEffect {
-		raw, _ = json.Marshal(map[string]any{"status": "error", "error": r.ErrorMessage})
+		payload = map[string]any{"status": "error", "error": errText}
 	} else {
-		raw, _ = json.Marshal(map[string]any{"status": "uncertain", "message": r.ErrorMessage})
+		payload = map[string]any{"status": "uncertain", "message": errText}
 	}
+	if r.ErrorReason != "" {
+		payload["reason"] = r.ErrorReason
+	}
+	if r.ErrorHint != "" {
+		payload["hint"] = r.ErrorHint
+	}
+	raw, _ := json.Marshal(payload)
 	return RedactSensitiveJSON(jsontext.Value(raw))
 }
 
@@ -140,6 +152,24 @@ func (c *Catalog) ExecuteApproved(ctx context.Context, req ApprovedRequest) Appr
 			RedactKnownSecretsInText(desc.Detail, req.KnownSecrets...),
 		)
 	}
+	rawDetail := cmp.Or(strings.TrimSpace(desc.Detail), desc.Message)
+	errDetail := RedactSensitiveText(rawDetail, req.KnownSecrets...)
+	var errReason, errHint string
+	if hinted, ok := stderrors.AsType[interface {
+		error
+		Data() map[string]any
+	}](execErr); ok && hinted != nil {
+		data := hinted.Data()
+		if s, ok := data["reason"].(string); ok && strings.TrimSpace(s) != "" {
+			errReason = RedactSensitiveText(strings.TrimSpace(s), req.KnownSecrets...)
+		}
+		if s, ok := data["hint"].(string); ok && strings.TrimSpace(s) != "" {
+			errHint = RedactSensitiveText(strings.TrimSpace(s), req.KnownSecrets...)
+		}
+	}
+	if errHint == "" && strings.TrimSpace(desc.Hint) != "" {
+		errHint = RedactSensitiveText(strings.TrimSpace(desc.Hint), req.KnownSecrets...)
+	}
 
 	outcome := ApprovedOutcomeUncertain
 	if !panicked && isApprovalNoEffectFailure(execErr, writeCursor, effects) {
@@ -148,6 +178,9 @@ func (c *Catalog) ExecuteApproved(ctx context.Context, req ApprovedRequest) Appr
 	return ApprovedResult{
 		Outcome:      outcome,
 		ErrorMessage: errMsg,
+		ErrorDetail:  errDetail,
+		ErrorReason:  errReason,
+		ErrorHint:    errHint,
 		Err:          retErr,
 		Panicked:     panicked,
 	}

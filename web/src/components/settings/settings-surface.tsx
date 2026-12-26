@@ -38,6 +38,7 @@ const labels: Record<SettingsLeaf, () => string> = {
   storage: () => shellText("ShellStorage"),
   models: () => shellText("ShellModels"),
   tools: () => shellText("ShellTools"),
+  mcp: () => shellText("ShellMCPServers"),
   skills: () => shellText("ShellSkills"),
   "plugins-installed": () => pt("NavInstalled"),
   "plugins-discover": () => pt("NavDiscover"),
@@ -53,7 +54,7 @@ const entries: Entry[] = [
   { leaf: "channels", icon: Cable },
   { leaf: "storage", icon: HardDrive },
   { leaf: "models", icon: Boxes },
-  { id: "tools-skills", label: () => shellText("ShellToolsSkills"), icon: Wrench, children: ["tools", "skills"] },
+  { id: "tools-skills", label: () => shellText("ShellToolsSkills"), icon: Wrench, children: ["tools", "mcp", "skills"] },
   { id: "plugins", label: () => pt("Title"), icon: Puzzle, children: ["plugins-installed", "plugins-discover", "plugins-settings"] },
   { leaf: "about", icon: Info },
 ];

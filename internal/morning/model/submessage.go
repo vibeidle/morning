@@ -164,6 +164,10 @@ type SubmessageData struct {
 	ArgumentsTruncated bool `json:"argumentsTruncated,omitempty"`
 	// OutputTruncated means output was truncated.
 	OutputTruncated bool `json:"outputTruncated,omitempty"`
+	// Outcome carries structured execution outcome metadata (for example "unknown" when a dispatched MCP call failed with uncertain remote effect).
+	Outcome string `json:"outcome,omitempty"`
+	// TruncatedBytes records how many bytes were omitted when model-facing tool output was head+tail truncated (for example the 20 KiB MCP limit).
+	TruncatedBytes int `json:"truncatedBytes,omitempty"`
 	// DurationMs is the actual elapsed execution time in milliseconds for a finished tool block.
 	DurationMs int64 `json:"durationMs,omitempty"`
 	// Usage is usage on the first block of this step; compaction usage is attached to the compaction block.

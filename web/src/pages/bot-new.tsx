@@ -1,7 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, FileText, Folder, Plus, Sparkles, Zap } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { AutomationWorkbenchLayout } from "@/components/automations/automation-shell";
 import {
@@ -14,22 +14,25 @@ import {
 } from "@/components/automations/guided-form";
 import { DetailBackBreadcrumb } from "@/components/automations/workbench-ui";
 import { BotAvatar } from "@/components/bots/bot-avatar";
+import { MCPBindingEditor } from "@/components/mcp/binding-editor";
 import { PromptInput } from "@/components/prompt-input";
 import { Button } from "@/components/ui/button";
 import { DirtyLeaveDialog, useDirtyLeaveGuard } from "@/components/ui/dirty-leave-guard";
-import { Field, Input } from "@/components/ui/form";
-import { client, errorMessage, unwrap, type Bot } from "@/lib/api";
+import { Field, FormAdvancedSection, Input } from "@/components/ui/form";
+import { client, errorMessage, unwrap, type Bot, type MCPBinding } from "@/lib/api";
 import {
   MAX_BOT_NAME_RUNES,
   botKeys,
   botSoulPath,
   formatBotSoulDisplayPath,
 } from "@/lib/bots";
+import { isBindableMCPServer, mcpKeys, mcpServersQuery } from "@/lib/mcp";
 import { formatPromptPlainText } from "@/lib/prompt-mentions";
 import { modShortcut } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { botsText } from "@/locales/bots";
 import { formatMessage } from "@/locales/format-message";
+import { mcpText } from "@/locales/mcp";
 import { liveCopy } from "@/locales/operations-copy";
 import { useLocale } from "@/locales/runtime";
 import { shared } from "@/locales/shared";
@@ -74,16 +77,25 @@ function buildSoulMarkdown(name: string, intro: string, rules: readonly string[]
 }
 
 export default function BotNewPage() {
-  useLocale();
+  const locale = useLocale();
+  const zh = locale === "zh-Hans";
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [name, setName] = useState("");
   const [intro, setIntro] = useState("");
+  const [mcpBindings, setMcpBindings] = useState<MCPBinding[]>([]);
+  const [mcpValidationTriggered, setMcpValidationTriggered] = useState(false);
+  const [mcpSectionOpen, setMcpSectionOpen] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [submitError, setSubmitError] = useState<unknown>(null);
   const [createdBot, setCreatedBot] = useState<Bot | null>(null);
   const submitErrorRef = useRef<HTMLParagraphElement>(null);
+
+  const mcpServers = useQuery(mcpServersQuery());
+  const servers = useMemo(() => mcpServers.data ?? [], [mcpServers.data]);
+  const bindableServers = useMemo(() => servers.filter((s) => isBindableMCPServer(s)), [servers]);
+  const hasBindableServers = bindableServers.length > 0;
 
   const trimmedName = name.trim();
   const trimmedIntro = intro.trim();
@@ -94,17 +106,33 @@ export default function BotNewPage() {
     ? matchedRole.rules()
     : [botsText.soulDefaultRule1, botsText.soulDefaultRule2, botsText.soulDefaultRule3];
 
-  const dirty = !createdBot && Boolean(trimmedName || trimmedIntro);
+  const dirty = !createdBot && Boolean(trimmedName || trimmedIntro || mcpBindings.length > 0);
   const leaveGuard = useDirtyLeaveGuard(dirty);
+
+  const mcpErrorByServerID = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of mcpBindings) {
+      if (!item.allTools && (item.tools?.length ?? 0) === 0) {
+        map.set(item.serverID, mcpText.bindingSelectAtLeastOneTool);
+      }
+    }
+    return map;
+  }, [mcpBindings, locale]);
 
   const createMutation = useMutation({
     mutationFn: () => {
       const soul = buildSoulMarkdown(trimmedName, trimmedIntro, workingRules);
+      const normalizedBindings = mcpBindings.map((item) =>
+        item.allTools
+          ? { serverID: item.serverID, allTools: true }
+          : { serverID: item.serverID, allTools: false, tools: Array.from(new Set(item.tools ?? [])) },
+      );
       return unwrap<Bot>(
         client.POST("/api/v1/bots", {
           body: {
             name: trimmedName,
             soul,
+            ...(normalizedBindings.length > 0 ? { mcpBindings: normalizedBindings } : {}),
           },
         }),
       );
@@ -113,6 +141,7 @@ export default function BotNewPage() {
       setCreatedBot(created);
       setSubmitError(null);
       void queryClient.invalidateQueries({ queryKey: botKeys.all() });
+      void queryClient.invalidateQueries({ queryKey: mcpKeys.all() });
       toast.success(liveCopy(() => formatMessage(botsText.botCreatedToast, { name: created.name })));
     },
     onError: (err) => {
@@ -141,6 +170,11 @@ export default function BotNewPage() {
     setErrors(found);
     if (Object.keys(found).length > 0) {
       scheduleFirstInvalidFieldFocus(event.currentTarget, Object.keys(found));
+      return;
+    }
+    if (mcpErrorByServerID.size > 0) {
+      setMcpValidationTriggered(true);
+      setMcpSectionOpen(true);
       return;
     }
     createMutation.mutate();
@@ -410,6 +444,37 @@ export default function BotNewPage() {
                 </p>
               )}
             </GuidedStep>
+
+            {hasBindableServers && (
+              <div className="mt-4" data-bot-new-mcp="">
+                <FormAdvancedSection
+                  title={zh ? "外部 MCP 工具（可选）" : "External MCP tools (optional)"}
+                  summary={
+                    mcpBindings.length > 0
+                      ? zh
+                        ? `已绑定 ${mcpBindings.length} 个服务器`
+                        : `${mcpBindings.length} ${mcpBindings.length === 1 ? "server" : "servers"} bound`
+                      : zh
+                        ? "未配置"
+                        : "Not configured"
+                  }
+                  open={mcpSectionOpen}
+                  onOpenChange={setMcpSectionOpen}
+                >
+                  <MCPBindingEditor
+                    value={mcpBindings}
+                    onChange={(next) => {
+                      setMcpBindings(next);
+                      setSubmitError(null);
+                    }}
+                    servers={servers}
+                    disabled={createMutation.isPending}
+                    errorByServerID={mcpValidationTriggered ? mcpErrorByServerID : undefined}
+                    onManageServersHref="/ai/mcp"
+                  />
+                </FormAdvancedSection>
+              </div>
+            )}
           </GuidedFormLayout>
         )}
       </AutomationWorkbenchLayout>

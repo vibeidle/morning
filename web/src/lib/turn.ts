@@ -118,6 +118,7 @@ export function turnPayloadOf(payload: unknown): TurnPayloadMeta {
       const card = object(item);
       const name = str(card?.name);
       if (!card || !name) continue;
+      const truncatedBytes = num(card.truncatedBytes);
       callCards.push({
         blockID: str(card.blockID) ?? name,
         step: str(card.step),
@@ -128,6 +129,8 @@ export function turnPayloadOf(payload: unknown): TurnPayloadMeta {
         argumentsTruncated: card.argumentsTruncated === true,
         output: typeof card.output === "string" ? card.output : undefined,
         outputTruncated: card.outputTruncated === true,
+        outcome: str(card.outcome),
+        truncatedBytes: truncatedBytes > 0 ? truncatedBytes : undefined,
         scriptReceiptID: str(card.scriptReceiptID),
         targets: Array.isArray(card.targets) ? (card.targets as CallBlock["targets"]) : undefined,
       });
@@ -327,7 +330,7 @@ const kindPhrases: Record<ToolKind, (n: number) => string> = {
   other: (n) => formatMessage(assistantText.otherToolCount, { count: n }),
 };
 
-type SummaryBucket =
+export type SummaryBucket =
   | "search_chats"
   | "read_tables"
   | "update_tables"
@@ -343,10 +346,12 @@ type SummaryBucket =
   | "analysis"
   | "scripts"
   | "runs"
+  | "mcp"
   | ToolKind;
 
-function summaryBucketOf(item: TurnToolSummaryItem): SummaryBucket {
+export function summaryBucketOf(item: TurnToolSummaryItem): SummaryBucket {
   const name = item.name.toLowerCase();
+  if (name.startsWith("mcp.")) return "mcp";
   if (name === "channel.history" || name === "channel.search" || name === "channel.sessions" || name === "message.search" || name === "messages.search" || name === "message.list" || name === "messages.list" || name === "cache.history" || name.startsWith("channel.read") || name.startsWith("channel.list")) {
     return "search_chats";
   }
@@ -402,6 +407,8 @@ function formatSummaryBucket(bucket: SummaryBucket, count: number): string {
       return one ? assistantText.summaryScriptsOne : formatMessage(assistantText.summaryScripts, { count });
     case "runs":
       return one ? assistantText.summaryRunsOne : formatMessage(assistantText.summaryRuns, { count });
+    case "mcp":
+      return one ? assistantText.summaryMcpOne : formatMessage(assistantText.summaryMcp, { count });
     default:
       return kindPhrases[bucket](count);
   }
@@ -459,50 +466,96 @@ const verbs: Record<Exclude<RunStatus, "running">, string> = {
 export type TurnHeadlineParts = {
   main: string;
   suffix?: string;
-  suffixTone?: "healed" | "failed";
+  suffixTone?: "healed" | "failed" | "warning";
 };
+
+/** countUnknownOutcomes counts unique tool calls with outcome === "unknown" across projected callCards and loaded blocks. */
+export function countUnknownOutcomes(
+  callCards?: readonly ProjectedCall[],
+  blocks?: readonly { id?: string; position?: number; type?: string; data?: unknown }[],
+): number {
+  const seen = new Set<string>();
+  let fallbackIndex = 0;
+  for (const card of callCards ?? []) {
+    if (card.outcome === "unknown") {
+      seen.add(card.blockID || `card-${fallbackIndex++}`);
+    }
+  }
+  for (const block of blocks ?? []) {
+    if (block.type !== "tool") continue;
+    const data = object(block.data);
+    if (data?.outcome === "unknown") {
+      seen.add(block.id || (block.position !== undefined ? `tool-${block.position}` : `block-${fallbackIndex++}`));
+    }
+  }
+  return seen.size;
+}
+
+/** formatBinaryBytes formats byte counts with binary units (B / KiB / MiB). */
+export function formatBinaryBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kib = bytes / 1024;
+  if (kib < 1024) return `${kib < 10 ? Number(kib.toFixed(1)) : Math.round(kib)} KiB`;
+  const mib = kib / 1024;
+  return `${mib < 10 ? mib.toFixed(1) : Math.round(mib)} MiB`;
+}
 
 /**
  * turnHeadlineParts splits the collapsed summary line into the truncatable main summary
- * and the non-shrinking healed/failed tail badge.
+ * and the non-shrinking healed/failed/warning tail badge.
  */
 export function turnHeadlineParts(
   turn: Turn,
   status: string,
   toolSummary?: TurnToolSummary,
   waitingLabel?: string,
+  unknownCount = 0,
 ): TurnHeadlineParts {
   if (status === "awaiting_input") return { main: waitingLabel ?? assistantText.waitingForYourAnswer };
   if (status === "running") return { main: assistantText.working };
   if (!(status in verbs)) return { main: "" };
   const parts = [`${verbs[status as Exclude<RunStatus, "running">]} ${formatSpan(turn.durationMs)}`];
   let suffix: string | undefined;
-  let suffixTone: "healed" | "failed" | undefined;
+  let suffixTone: "healed" | "failed" | "warning" | undefined;
+  let rawFailedTools = 0;
 
   if (toolSummary && toolSummary.totalTools > 0) {
     const sentence = toolSummarySentence(toolSummary) || formatMessage(assistantText.toolCalls, { count: toolSummary.totalTools });
     parts.push(sentence);
-    if (toolSummary.failedTools > 0) {
-      if (status === "succeeded") {
-        suffix = formatMessage(assistantText.healedSuffix, { count: toolSummary.failedTools });
-        suffixTone = "healed";
-      } else {
-        suffix = formatMessage(assistantText.failedSuffix, { count: toolSummary.failedTools });
-        suffixTone = "failed";
-      }
-    }
+    rawFailedTools = toolSummary.failedTools;
   } else if (!toolSummary && turn.stats && turn.stats.tools > 0) {
     const sentence = kindsSentence(turn.stats.kinds) || formatMessage(assistantText.toolCalls, { count: turn.stats.tools });
     parts.push(sentence);
-    if (turn.stats.failedTools > 0) {
-      if (status === "succeeded") {
-        suffix = formatMessage(assistantText.healedSuffix, { count: turn.stats.failedTools });
-        suffixTone = "healed";
-      } else {
-        suffix = formatMessage(assistantText.failedSuffix, { count: turn.stats.failedTools });
-        suffixTone = "failed";
-      }
+    rawFailedTools = turn.stats.failedTools;
+  }
+
+  const nonUnknownFailed = Math.max(0, rawFailedTools - unknownCount);
+  const suffixParts: string[] = [];
+  if (unknownCount > 0) {
+    suffixParts.push(
+      unknownCount === 1
+        ? assistantText.unknownOutcomeSuffixOne
+        : formatMessage(assistantText.unknownOutcomeSuffix, { count: unknownCount }),
+    );
+  }
+  if (nonUnknownFailed > 0) {
+    if (status === "succeeded") {
+      suffixParts.push(formatMessage(assistantText.healedSuffix, { count: nonUnknownFailed }));
+    } else {
+      suffixParts.push(formatMessage(assistantText.failedSuffix, { count: nonUnknownFailed }));
     }
+  }
+  if (suffixParts.length > 0) {
+    suffix = suffixParts.join(" · ");
+    suffixTone =
+      unknownCount > 0
+        ? nonUnknownFailed > 0 && status !== "succeeded"
+          ? "failed"
+          : "warning"
+        : status === "succeeded"
+          ? "healed"
+          : "failed";
   }
 
   if (turn.changedFileCount > 0) parts.push(formatMessage(assistantText.changedFiles, { count: turn.changedFileCount }));
@@ -511,10 +564,10 @@ export function turnHeadlineParts(
 
 /**
  * turnHeadline is the collapsed line of a finished reply segment, combining elapsed time
- * with ordered tool summary (or fallback tool-kind counts) and healed/failed tail.
+ * with ordered tool summary (or fallback tool-kind counts) and healed/failed/warning tail.
  */
-export function turnHeadline(turn: Turn, status: string, toolSummary?: TurnToolSummary): string {
-  const { main, suffix } = turnHeadlineParts(turn, status, toolSummary);
+export function turnHeadline(turn: Turn, status: string, toolSummary?: TurnToolSummary, unknownCount = 0): string {
+  const { main, suffix } = turnHeadlineParts(turn, status, toolSummary, undefined, unknownCount);
   return suffix ? `${main} · ${suffix}` : main;
 }
 

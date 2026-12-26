@@ -1499,3 +1499,556 @@ it("renders Stopping anchor when stopping, live thinking viewport with caret and
   expect(durations[0]).toContain("1");
   expect(durations[1]).toContain("2");
 });
+
+it.each([
+  ["zh-Hans", "1 项结果未知", "结果未知", "调用已发出，但没有收到结果。请先在目标系统核对是否已生效，再决定是否重试。", "项自愈", "尝试"],
+  ["en", "1 outcome unknown", "Outcome unknown", "The call was sent, but no result came back. Check the target system before trying again.", "recovered", "Tried"],
+] as const)("renders U-10 MCP unknown outcome in collapsed headline and expanded step without retry button (%s)", async (locale, collapsedSuffix, badgeLabel, warningNote, healedWord, attemptedWord) => {
+  chooseLocale(locale);
+  const get = vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/chat/sessions/{sessionID}/messages/{messageID}/submessages") {
+      return {
+        data: {
+          code: "ok",
+          data: {
+            items: [
+              {
+                id: "b_unknown",
+                position: 0,
+                type: "tool",
+                status: "failed",
+                data: {
+                  name: "mcp.feishu.create_record",
+                  title: "mcp.feishu.create_record",
+                  kind: "command",
+                  outcome: "unknown",
+                  arguments: { table: "orders" },
+                  error: "upstream timeout",
+                  durationMs: 60000,
+                },
+              },
+            ],
+            pagination: {},
+          },
+        },
+        response: new Response(null),
+      };
+    }
+    throw Error(`Unexpected GET ${path}`);
+  }) as never);
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  query.setQueryData(["mcp-servers", "list"], {
+    items: [{ id: "mcp_1", slug: "feishu", name: "飞书多维表格" }],
+  });
+
+  const row: Extract<Row, { type: "turn" }> = {
+    type: "turn",
+    id: "m_mcp_unknown",
+    message: {
+      id: "m_mcp_unknown",
+      sessionID: "s1",
+      type: "text",
+      status: "succeeded",
+      content: "写入结果待确认。",
+      isSelf: false,
+      payload: {
+        projectionVersion: 2,
+        callCards: [
+          {
+            blockID: "b_unknown",
+            name: "mcp.feishu.create_record",
+            status: "failed",
+            outcome: "unknown",
+          },
+        ],
+        toolSummary: {
+          items: [{ kind: "command", name: "mcp.feishu.create_record", count: 1, failed: 1 }],
+          totalTools: 1,
+          failedTools: 1,
+        },
+      },
+    },
+    turn: { durationMs: 61000, changedFileCount: 0 },
+    steers: [],
+  };
+
+  render(
+    <QueryClientProvider client={query}>
+      <TurnView row={row} last />
+    </QueryClientProvider>,
+  );
+
+  const toggle = screen.getByRole("button", { name: new RegExp(assistantText.expand) });
+  expect(toggle.textContent).toContain(collapsedSuffix);
+  expect(toggle.textContent).not.toContain(healedWord);
+  expect(get).not.toHaveBeenCalled();
+
+  fireEvent.click(toggle);
+  expect(await screen.findByText(badgeLabel)).toBeTruthy();
+  expect(screen.getByText(warningNote)).toBeTruthy();
+  expect(screen.getByText("飞书多维表格")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /重试|retry/i })).toBeNull();
+
+  const stepBtn = screen.getByRole("button", { name: new RegExp(`mcp\\.feishu\\.create_record.*${badgeLabel}`) });
+  expect(stepBtn.textContent).not.toContain(attemptedWord);
+
+  expect(toggle.textContent).toContain(collapsedSuffix);
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["zh-Hans", "省略 66 KiB", "完整结果约 66 KiB（省略 66 KiB）；Agent 仅读取了开头和结尾各约 10 KiB。"],
+  ["en", "Omitted 66 KiB", "Total output 66 KiB (66 KiB omitted); the Agent only read about 10 KiB from the beginning and 10 KiB from the end."],
+] as const)("renders MCP head+tail truncation badge and note when truncatedBytes > 0 (%s)", async (locale, badgeText, noteText) => {
+  chooseLocale(locale);
+  vi.spyOn(client, "GET").mockResolvedValue({
+    data: {
+      code: "ok",
+      data: {
+        items: [
+          {
+            id: "b_trunc",
+            position: 0,
+            type: "tool",
+            status: "succeeded",
+            data: {
+              name: "mcp.kb.big_read",
+              title: "mcp.kb.big_read",
+              kind: "command",
+              output: "head content ... tail content",
+              outputTruncated: true,
+              truncatedBytes: 67584,
+              durationMs: 1200,
+            },
+          },
+        ],
+        pagination: {},
+      },
+    },
+    response: new Response(null),
+  } as never);
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const row: Extract<Row, { type: "turn" }> = {
+    type: "turn",
+    id: "m_mcp_trunc",
+    message: {
+      id: "m_mcp_trunc",
+      sessionID: "s1",
+      type: "text",
+      status: "succeeded",
+      content: "已读取结果。",
+      isSelf: false,
+      payload: {
+        projectionVersion: 2,
+        callCards: [
+          {
+            blockID: "b_trunc",
+            name: "mcp.kb.big_read",
+            status: "succeeded",
+            output: "head content ... tail content",
+            outputTruncated: true,
+            truncatedBytes: 67584,
+          },
+        ],
+        toolSummary: {
+          items: [{ kind: "command", name: "mcp.kb.big_read", count: 1, failed: 0 }],
+          totalTools: 1,
+          failedTools: 0,
+        },
+      },
+    },
+    turn: { durationMs: 2000, changedFileCount: 0 },
+    steers: [],
+  };
+
+  render(
+    <QueryClientProvider client={query}>
+      <TurnView row={row} last />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(assistantText.expand) }));
+  expect(await screen.findByText(badgeText)).toBeTruthy();
+
+  const stepBtn = screen.getByRole("button", { name: /mcp\.kb\.big_read/ });
+  fireEvent.click(stepBtn);
+  expect(await screen.findByText(noteText)).toBeTruthy();
+  expect(screen.queryByText(assistantText.truncatedOnlyTheBeginningIsKept)).toBeNull();
+});
+
+it("renders succeeded MCP calls with empty output cleanly and omits deleted server names", async () => {
+  chooseLocale("en");
+  const get = vi.spyOn(client, "GET").mockResolvedValue({
+    data: {
+      code: "ok",
+      data: {
+        items: [
+          {
+            id: "b_empty",
+            position: 0,
+            type: "tool",
+            status: "succeeded",
+            data: {
+              name: "mcp.deleted_srv.ping",
+              title: "mcp.deleted_srv.ping",
+              kind: "command",
+              output: "",
+              durationMs: 300,
+            },
+          },
+        ],
+        pagination: {},
+      },
+    },
+    response: new Response(null),
+  } as never);
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  query.setQueryData(["mcp-servers", "list"], {
+    items: [{ id: "mcp_other", slug: "other", name: "Other Server" }],
+  });
+
+  const row: Extract<Row, { type: "turn" }> = {
+    type: "turn",
+    id: "m_mcp_empty",
+    message: {
+      id: "m_mcp_empty",
+      sessionID: "s1",
+      type: "text",
+      status: "succeeded",
+      content: "Done.",
+      isSelf: false,
+      payload: {
+        projectionVersion: 2,
+        callCards: [
+          {
+            blockID: "b_empty",
+            name: "mcp.deleted_srv.ping",
+            status: "succeeded",
+            output: "",
+          },
+        ],
+        toolSummary: {
+          items: [{ kind: "command", name: "mcp.deleted_srv.ping", count: 1, failed: 0 }],
+          totalTools: 1,
+          failedTools: 0,
+        },
+      },
+    },
+    turn: { durationMs: 1000, changedFileCount: 0 },
+    steers: [],
+  };
+
+  const { container } = render(
+    <QueryClientProvider client={query}>
+      <TurnView row={row} last />
+    </QueryClientProvider>,
+  );
+
+  const toggle = screen.getByRole("button", { name: new RegExp(assistantText.expand) });
+  expect(toggle.textContent).toContain("called 1 MCP tool");
+  expect(container.querySelector("[data-product-card]")).toBeNull();
+
+  fireEvent.click(toggle);
+  const stepBtn = await screen.findByRole("button", { name: /mcp\.deleted_srv\.ping/ });
+  expect(container.querySelector("[data-mcp-server-name]")).toBeNull();
+
+  fireEvent.click(stepBtn);
+  expect(await screen.findByText("(empty)")).toBeTruthy();
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+it("M12: cold-start fetches MCP server display name for external MCP calls and cleanly omits deleted servers", async () => {
+  chooseLocale("en");
+  const getPaths: string[] = [];
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    getPaths.push(path);
+    if (path === "/api/v1/chat/sessions/{sessionID}/messages/{messageID}/submessages") {
+      return {
+        data: {
+          code: "ok",
+          data: {
+            items: [
+              {
+                id: "b_kb",
+                position: 0,
+                type: "tool",
+                status: "succeeded",
+                data: { name: "mcp.kb.search", title: "mcp.kb.search", kind: "command", output: "ok" },
+              },
+              {
+                id: "b_deleted",
+                position: 1,
+                type: "tool",
+                status: "succeeded",
+                data: { name: "mcp.removed.ping", title: "mcp.removed.ping", kind: "command", output: "ok" },
+              },
+            ],
+            pagination: {},
+          },
+        },
+        response: new Response(null),
+      };
+    }
+    if (path === "/api/v1/mcp-servers") {
+      return {
+        data: {
+          code: "ok",
+          data: {
+            items: [{ id: "mcp_kb", slug: "kb", name: "Knowledge Base" }],
+          },
+        },
+        response: new Response(null),
+      };
+    }
+    throw Error(`Unexpected GET ${path}`);
+  }) as never);
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const row: Extract<Row, { type: "turn" }> = {
+    type: "turn",
+    id: "m_cold_mcp",
+    message: {
+      id: "m_cold_mcp",
+      sessionID: "s_cold",
+      type: "text",
+      status: "succeeded",
+      content: "Done.",
+      isSelf: false,
+      payload: {
+        projectionVersion: 2,
+        callCards: [],
+        toolSummary: {
+          items: [
+            { kind: "command", name: "mcp.kb.search", count: 1, failed: 0 },
+            { kind: "command", name: "mcp.removed.ping", count: 1, failed: 0 },
+          ],
+          totalTools: 2,
+          failedTools: 0,
+        },
+      },
+    },
+    turn: { durationMs: 900, changedFileCount: 0 },
+    steers: [],
+  };
+
+  const { container } = render(
+    <QueryClientProvider client={query}>
+      <TurnView row={row} last />
+    </QueryClientProvider>,
+  );
+
+  expect(getPaths).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(assistantText.expand) }));
+
+  expect(await screen.findByText("Knowledge Base")).toBeTruthy();
+  const serverLabels = Array.from(container.querySelectorAll<HTMLElement>("[data-mcp-server-name]")).map(
+    (el) => el.textContent,
+  );
+  expect(serverLabels).toEqual(["Knowledge Base"]);
+  expect(screen.getByRole("button", { name: /mcp\.removed\.ping/ })).toBeTruthy();
+  expect(getPaths.filter((p) => p === "/api/v1/mcp-servers")).toHaveLength(1);
+});
+
+it("M12: skips MCP server lookup for non-MCP turns and falls back cleanly when MCP server list fails", async () => {
+  chooseLocale("en");
+  const getPaths: string[] = [];
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    getPaths.push(path);
+    if (path === "/api/v1/chat/sessions/{sessionID}/messages/{messageID}/submessages") {
+      return {
+        data: {
+          code: "ok",
+          data: {
+            items: [
+              {
+                id: "b_builtin",
+                position: 0,
+                type: "tool",
+                status: "succeeded",
+                data: { name: "doc.read", title: "doc.read", kind: "read", output: "ok" },
+              },
+            ],
+            pagination: {},
+          },
+        },
+        response: new Response(null),
+      };
+    }
+    throw Error(`Unexpected GET ${path}`);
+  }) as never);
+
+  const nonMcpRow: Extract<Row, { type: "turn" }> = {
+    type: "turn",
+    id: "m_non_mcp",
+    message: {
+      id: "m_non_mcp",
+      sessionID: "s_non_mcp",
+      type: "text",
+      status: "succeeded",
+      content: "Done.",
+      isSelf: false,
+      payload: { projectionVersion: 2, callCards: [] },
+    },
+    turn: { durationMs: 500, changedFileCount: 0 },
+    steers: [],
+  };
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <TurnView row={nonMcpRow} last />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(assistantText.expand) }));
+  await screen.findByRole("button", { name: /doc\.read/ });
+  expect(getPaths).not.toContain("/api/v1/mcp-servers");
+
+  cleanup();
+  vi.restoreAllMocks();
+  const mcpFailPaths: string[] = [];
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    mcpFailPaths.push(path);
+    if (path === "/api/v1/chat/sessions/{sessionID}/messages/{messageID}/submessages") {
+      return {
+        data: {
+          code: "ok",
+          data: {
+            items: [
+              {
+                id: "b_kb_err",
+                position: 0,
+                type: "tool",
+                status: "succeeded",
+                data: { name: "mcp.kb.search", title: "mcp.kb.search", kind: "command", output: "ok" },
+              },
+            ],
+            pagination: {},
+          },
+        },
+        response: new Response(null),
+      };
+    }
+    if (path === "/api/v1/mcp-servers") {
+      return { error: { code: "forbidden", message: "Forbidden" }, response: new Response(null, { status: 403 }) };
+    }
+    throw Error(`Unexpected GET ${path}`);
+  }) as never);
+
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <TurnView row={{ ...nonMcpRow, id: "m_mcp_403", message: { ...nonMcpRow.message, id: "m_mcp_403" } }} last />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(assistantText.expand) }));
+  await screen.findByRole("button", { name: /mcp\.kb\.search/ });
+  await waitFor(() => expect(mcpFailPaths).toContain("/api/v1/mcp-servers"));
+  expect(container.querySelector("[data-mcp-server-name]")).toBeNull();
+  expect(screen.queryByText("Forbidden")).toBeNull();
+});
+
+it.each([
+  ["zh-Hans", "省略 66 KiB", "完整结果约 86 KiB（省略 66 KiB）；Agent 仅读取了开头和结尾各约 10 KiB。"],
+  ["en", "Omitted 66 KiB", "Total output 86 KiB (66 KiB omitted); the Agent only read about 10 KiB from the beginning and 10 KiB from the end."],
+] as const)("M12: renders total size, omitted bytes, and head+tail note for both truncated IsError and truncated succeeded MCP calls (%s)", async (locale, badgeText, noteText) => {
+  chooseLocale(locale);
+  const twentyKiB = "x".repeat(20480);
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/chat/sessions/{sessionID}/messages/{messageID}/submessages") {
+      return {
+        data: {
+          code: "ok",
+          data: {
+            items: [
+              {
+                id: "b_err_trunc",
+                position: 0,
+                type: "tool",
+                status: "failed",
+                data: {
+                  name: "mcp.kb.fail_big",
+                  title: "mcp.kb.fail_big",
+                  kind: "command",
+                  error: twentyKiB,
+                  outputTruncated: true,
+                  truncatedBytes: 67584,
+                  durationMs: 800,
+                },
+              },
+              {
+                id: "b_ok_trunc",
+                position: 1,
+                type: "tool",
+                status: "succeeded",
+                data: {
+                  name: "mcp.kb.ok_big",
+                  title: "mcp.kb.ok_big",
+                  kind: "command",
+                  output: twentyKiB,
+                  outputTruncated: true,
+                  truncatedBytes: 67584,
+                  durationMs: 900,
+                },
+              },
+            ],
+            pagination: {},
+          },
+        },
+        response: new Response(null),
+      };
+    }
+    if (path === "/api/v1/mcp-servers") {
+      return {
+        data: { code: "ok", data: { items: [{ id: "mcp_kb", slug: "kb", name: "KB" }] } },
+        response: new Response(null),
+      };
+    }
+    throw Error(`Unexpected GET ${path}`);
+  }) as never);
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const row: Extract<Row, { type: "turn" }> = {
+    type: "turn",
+    id: "m_mcp_err_ok_trunc",
+    message: {
+      id: "m_mcp_err_ok_trunc",
+      sessionID: "s_trunc",
+      type: "text",
+      status: "succeeded",
+      content: "Done.",
+      isSelf: false,
+      payload: {
+        projectionVersion: 2,
+        callCards: [],
+        toolSummary: {
+          items: [
+            { kind: "command", name: "mcp.kb.fail_big", count: 1, failed: 1 },
+            { kind: "command", name: "mcp.kb.ok_big", count: 1, failed: 0 },
+          ],
+          totalTools: 2,
+          failedTools: 1,
+        },
+      },
+    },
+    turn: { durationMs: 2000, changedFileCount: 0 },
+    steers: [],
+  };
+
+  render(
+    <QueryClientProvider client={query}>
+      <TurnView row={row} last />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(assistantText.expand) }));
+  await waitFor(() => expect(screen.getAllByText(badgeText)).toHaveLength(2));
+
+  fireEvent.click(screen.getByRole("button", { name: /mcp\.kb\.fail_big/ }));
+  fireEvent.click(screen.getByRole("button", { name: /mcp\.kb\.ok_big/ }));
+
+  await waitFor(() => expect(screen.getAllByText(noteText)).toHaveLength(2));
+  expect(screen.queryByText(assistantText.truncatedOnlyTheBeginningIsKept)).toBeNull();
+});

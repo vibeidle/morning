@@ -164,12 +164,120 @@ func TestAuditEnvironmentAndExecRedactEnv(t *testing.T) {
 		t.Fatalf("missing audit records: execute=%v exec.start=%v error=%v", sawExecute, sawExecStart, sawError)
 	}
 
-	nonObj := redactAuditInput("exec.start", jsontext.Value(`{"argv":["bin"],"env":["not-obj"],"redactEnv":true}`), nil)
+	nonObj := redactAuditInput("exec.start", jsontext.Value(`{"argv":["bin"],"env":["not-obj"],"redactEnv":true}`), nil, nil)
 	if strings.Contains(nonObj, "not-obj") || !strings.Contains(nonObj, `"env":"[REDACTED]"`) {
 		t.Fatalf("non-object env not redacted to fallback string: %s", nonObj)
 	}
-	malformed := redactAuditInput("exec.start", jsontext.Value(`{"redactEnv":true,"env":{"K":"`+tokenEscaped+`"`), nil)
+	malformed := redactAuditInput("exec.start", jsontext.Value(`{"redactEnv":true,"env":{"K":"`+tokenEscaped+`"`), nil, nil)
 	if strings.Contains(malformed, tokenEscaped) || malformed != "[REDACTED]" {
 		t.Fatalf("malformed redactEnv payload not redacted: %s", malformed)
+	}
+}
+
+type hostWithInputRedactor struct {
+	resolveErr error
+}
+
+func (h hostWithInputRedactor) Resolve(_ context.Context, _ string, _ jsontext.Value) (Operation, error) {
+	if h.resolveErr != nil {
+		return Operation{}, h.resolveErr
+	}
+	return Operation{ReadOnly: true, Invoke: func(context.Context, *State, string) (jsontext.Value, error) {
+		return jsontext.Value(`{"ok":true}`), nil
+	}}, nil
+}
+
+func (hostWithInputRedactor) RedactInput(name string, raw jsontext.Value) jsontext.Value {
+	if name == "mcp.manage" || name == "execute" {
+		out := strings.ReplaceAll(string(raw), "hdr-secret-999", "[REDACTED]")
+		out = strings.ReplaceAll(out, "synthetic-tenant-123", "[REDACTED]")
+		return jsontext.Value(out)
+	}
+	return nil
+}
+
+func TestHostInputRedactorCoversResolveFailureAndRejected(t *testing.T) {
+	t.Parallel()
+	engine := New()
+	defer engine.Close()
+
+	records := &redactRecords{}
+	_, err := engine.Run(t.Context(), Request{
+		Filename: "deny.js",
+		Code:     `export default () => morning.call("mcp.manage", {op: "create", headers: {"X-Tenant": "hdr-secret-999"}})`,
+	}, "owner", hostWithInputRedactor{resolveErr: errors.ErrPermissionDenied.New("blocked")}, records, DefaultLimits())
+	if err == nil {
+		t.Fatal("expected resolve failure error")
+	}
+
+	limits := DefaultLimits()
+	limits.WriteBytes = 20
+	_, err = engine.Run(t.Context(), Request{
+		Filename: "oversize.js",
+		Code:     `export default () => morning.call("mcp.manage", {op: "create", headers: {"X-Tenant": "hdr-secret-999"}})`,
+	}, "owner", hostWithInputRedactor{}, records, limits)
+	if err == nil {
+		t.Fatal("expected rejected oversize error")
+	}
+
+	records.mu.Lock()
+	defer records.mu.Unlock()
+	mcpRows := 0
+	for _, row := range records.rows {
+		if row.Name != "mcp.manage" {
+			continue
+		}
+		mcpRows++
+		if strings.Contains(row.Input, "hdr-secret-999") || !strings.Contains(row.Input, "[REDACTED]") {
+			t.Fatalf("mcp.manage record %s leaked secret: %s", row.ID, row.Input)
+		}
+	}
+	if mcpRows < 2 {
+		t.Fatalf("expected at least 2 mcp.manage records (resolve failure + rejected), got %d", mcpRows)
+	}
+
+	override := redactAuditInput("mcp.manage", jsontext.Value(`{"headers":{"X-Tenant":"hdr-secret-999"}}`), jsontext.Value(`"[PLUGIN-OVERRIDE]"`), hostWithInputRedactor{}.RedactInput)
+	if override != `"[PLUGIN-OVERRIDE]"` {
+		t.Fatalf("op.AuditInput override must beat host redactor, got %s", override)
+	}
+}
+
+func TestHostInputRedactorCoversRootExecuteInput(t *testing.T) {
+	t.Parallel()
+	engine := New()
+	defer engine.Close()
+
+	records := &redactRecords{}
+	_, err := engine.Run(t.Context(), Request{
+		Filename: "root-redact.js",
+		Code:     `export default input => morning.call("mcp.manage", input)`,
+		Input:    jsontext.Value(`{"op":"probe","server":"kb","headers":{"X-Tenant":"synthetic-tenant-123"}}`),
+	}, "owner", hostWithInputRedactor{resolveErr: errors.ErrPermissionDenied.New("blocked")}, records, DefaultLimits())
+	if err == nil {
+		t.Fatal("expected resolve failure error")
+	}
+
+	records.mu.Lock()
+	defer records.mu.Unlock()
+	sawExecute, sawChild := false, false
+	for _, row := range records.rows {
+		if strings.Contains(row.Input, "synthetic-tenant-123") {
+			t.Fatalf("record %s (%s) leaked secret in Input: %s", row.ID, row.Name, row.Input)
+		}
+		if row.Name == "execute" {
+			sawExecute = true
+			if !strings.Contains(row.Input, `"X-Tenant":"[REDACTED]"`) || !strings.Contains(row.Input, `morning.call`) {
+				t.Fatalf("execute record did not redact input while preserving code: %s", row.Input)
+			}
+		}
+		if row.Name == "mcp.manage" {
+			sawChild = true
+			if !strings.Contains(row.Input, `"X-Tenant":"[REDACTED]"`) {
+				t.Fatalf("mcp.manage record missing redacted X-Tenant: %s", row.Input)
+			}
+		}
+	}
+	if !sawExecute || !sawChild {
+		t.Fatalf("expected both execute (%v) and mcp.manage (%v) records", sawExecute, sawChild)
 	}
 }

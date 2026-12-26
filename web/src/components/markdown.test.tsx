@@ -386,6 +386,35 @@ describe("Markdown without channelID (model and report output)", () => {
     expect(container.textContent).not.toContain("workspace://");
     expect(container.textContent).not.toContain("@");
   });
+
+  it("blocks remote images and strips raw script/svg HTML when blockRemoteImages is true", () => {
+    const { container } = render(
+      <Markdown
+        blockRemoteImages
+        text={[
+          "![diagram](https://evil.example/pixel.png)",
+          "",
+          "![inline-bad](javascript:alert(1))",
+          "",
+          "<script>window.__xss = true</script>",
+          "",
+          '<svg onload="alert(1)"><circle cx="5" cy="5" r="5" /></svg>',
+        ].join("\n")}
+      />,
+    );
+
+    expect(container.querySelectorAll("img")).toHaveLength(0);
+    expect(container.querySelectorAll("script")).toHaveLength(0);
+    expect(container.querySelectorAll("svg")).toHaveLength(0);
+
+    const imgLink = screen.getByRole("link", { name: "[diagram]" });
+    expect(imgLink.getAttribute("href")).toBe("https://evil.example/pixel.png");
+    expect(imgLink.getAttribute("target")).toBe("_blank");
+    expect(imgLink.getAttribute("rel")).toBe("noreferrer noopener");
+
+    expect(screen.getByText("[inline-bad]")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "[inline-bad]" })).toBeNull();
+  });
 });
 
 function withinLinkHref(el: HTMLElement | null): string | null {

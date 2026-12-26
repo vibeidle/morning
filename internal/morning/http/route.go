@@ -119,6 +119,7 @@ func (s *Service) initAPIRouter() {
 	api.POST("/call", s.handleCallFunction)
 	api.GET("/toolcalls", s.handleToolCalls)
 	api.GET("/toolcalls/:callID", s.handleToolCall)
+	s.initMCPRouter(api)
 	resources := api.Group("/channels/:channelID")
 	resources.GET("/access", s.requestTimeout, s.handleChannelAccess)
 	resources.GET("/directory", s.requestTimeout, s.handleChannelDirectoryState)

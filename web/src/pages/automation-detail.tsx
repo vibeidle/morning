@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -15,6 +15,7 @@ import {
   Puzzle,
   Radio,
   Repeat,
+  Server,
   Timer,
   Trash2,
   UserPlus,
@@ -56,6 +57,9 @@ import {
   errorMessage,
   unwrap,
   type Automation,
+  type MCPBinding,
+  type MCPServer,
+  type MCPServerDetail,
   type Page as ListPage,
   type Principal,
   type Schemas,
@@ -91,15 +95,18 @@ import { useChannels } from "@/lib/channels";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { useEvents } from "@/lib/events";
 import { refreshLive } from "@/lib/live-cache";
+import { effectiveMCPToolMode, mcpServerDetailQuery, mcpServersQuery } from "@/lib/mcp";
 import { tokenizeCodeLines, type CodeTokenKind } from "@/lib/plugin-helpers";
 import { pluginDetailQuery, pluginFilesQuery, pluginKeys } from "@/lib/plugins";
 import { compact, useCursorList } from "@/lib/query";
 import { formatSchedule } from "@/lib/schedule";
 import { useTransientFlag } from "@/lib/use-transient-flag";
 import { formatDateTime, formatRelative, prettyJSON } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { automationsText } from "@/locales/automations";
 import { eventsText } from "@/locales/events";
 import { formatMessage } from "@/locales/format-message";
+import { mcpText } from "@/locales/mcp";
 import { liveCopy } from "@/locales/operations-copy";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
@@ -236,7 +243,8 @@ function triggerMeta(trigger: Automation["trigger"]) {
 }
 
 export default function AutomationDetailPage() {
-  useLocale();
+  const locale = useLocale();
+  const zh = locale === "zh-Hans";
   const { automationID } = automationDetailRoute.useParams();
   const routeSearch = automationDetailRoute.useSearch();
   const queryClient = useQueryClient();
@@ -510,6 +518,180 @@ export default function AutomationDetailPage() {
   const isReactive = t ? isReactiveTrigger(t.trigger) : false;
   const title = t?.name || automationsText.automation;
   const sourceGap = t ? eventSourceUnavailableText(t) : "";
+  const showMCPSummary = Boolean(t) && !isPluginManaged && actionKind !== "tool";
+
+  const mcpServersRes = useQuery({
+    ...mcpServersQuery(),
+    enabled: showMCPSummary,
+  });
+  const mcpServers = useMemo(() => mcpServersRes.data ?? [], [mcpServersRes.data]);
+  const mcpServersByID = useMemo(() => new Map(mcpServers.map((s) => [s.id, s] as const)), [mcpServers]);
+
+  const mcpDetailIDs = useMemo(() => {
+    if (!showMCPSummary) return [];
+    const ids = new Set<string>();
+    for (const item of t?.mcpBindings ?? []) {
+      if (mcpServersByID.has(item.serverID)) ids.add(item.serverID);
+    }
+    for (const item of boundBot?.mcpBindings ?? []) {
+      if (mcpServersByID.has(item.serverID)) ids.add(item.serverID);
+    }
+    for (const srv of mcpServers) {
+      if (srv.mode === "disabled" || !srv.lastSyncedAt) continue;
+      if (srv.mode === "enabled" || srv.toolOverrideCount > 0) ids.add(srv.id);
+    }
+    return [...ids];
+  }, [showMCPSummary, t?.mcpBindings, boundBot?.mcpBindings, mcpServers, mcpServersByID]);
+
+  const mcpDetailQueries = useQueries({
+    queries: mcpDetailIDs.map((id) => ({
+      ...mcpServerDetailQuery(id),
+      enabled: showMCPSummary,
+    })),
+  });
+
+  const mcpServerDetails = useMemo(() => {
+    const map = new Map<string, MCPServerDetail>();
+    for (let i = 0; i < mcpDetailIDs.length; i += 1) {
+      const detail = mcpDetailQueries[i]?.data;
+      if (detail) map.set(mcpDetailIDs[i], detail);
+    }
+    return map;
+  }, [mcpDetailIDs, mcpDetailQueries]);
+
+  const effectiveMCPSummary = useMemo(() => {
+    if (!showMCPSummary) {
+      return {
+        rows: [] as Array<{
+          server: MCPServer;
+          toolCount: number;
+          toolNames: string[];
+          canReadResources: boolean;
+          fromGlobalOn: boolean;
+          fromBot: boolean;
+          fromRule: boolean;
+        }>,
+        totalTools: 0,
+      };
+    }
+    const botByServer = new Map<string, MCPBinding>();
+    for (const b of boundBot?.mcpBindings ?? []) botByServer.set(b.serverID, b);
+    const ruleByServer = new Map<string, MCPBinding>();
+    for (const b of t?.mcpBindings ?? []) ruleByServer.set(b.serverID, b);
+
+    const rows: Array<{
+      server: MCPServer;
+      toolCount: number;
+      toolNames: string[];
+      canReadResources: boolean;
+      fromGlobalOn: boolean;
+      fromBot: boolean;
+      fromRule: boolean;
+    }> = [];
+    let totalTools = 0;
+
+    for (const server of mcpServers) {
+      if (server.mode === "disabled" || !server.lastSyncedAt) continue;
+      const detail = mcpServerDetails.get(server.id);
+      const botB = botByServer.get(server.id);
+      const ruleB = ruleByServer.get(server.id);
+
+      let toolCount = 0;
+      let toolNames: string[] = [];
+      let fromGlobalOn = false;
+      let fromBot = false;
+      let fromRule = false;
+
+      if (detail) {
+        const globalOn = new Set<string>();
+        const onDemand = new Set<string>();
+        for (const tool of detail.tools) {
+          const eff = effectiveMCPToolMode(detail.mode, tool.overrideMode || detail.toolModes?.[tool.name]);
+          if (eff === "enabled") globalOn.add(tool.name);
+          else if (eff === "on_demand") onDemand.add(tool.name);
+        }
+        const effective = new Set<string>(globalOn);
+        if (globalOn.size > 0) fromGlobalOn = true;
+        if (botB && onDemand.size > 0) {
+          if (botB.allTools) {
+            for (const name of onDemand) effective.add(name);
+            fromBot = true;
+          } else {
+            for (const name of botB.tools ?? []) {
+              if (onDemand.has(name)) {
+                effective.add(name);
+                fromBot = true;
+              }
+            }
+          }
+        }
+        if (ruleB && onDemand.size > 0) {
+          if (ruleB.allTools) {
+            for (const name of onDemand) effective.add(name);
+            fromRule = true;
+          } else {
+            for (const name of ruleB.tools ?? []) {
+              if (onDemand.has(name)) {
+                effective.add(name);
+                fromRule = true;
+              }
+            }
+          }
+        }
+        toolNames = [...effective];
+        toolCount = toolNames.length;
+      } else {
+        const globalOnEst =
+          server.mode === "enabled" ? Math.max(0, server.toolCount - server.onDemandToolCount) : 0;
+        if (globalOnEst > 0) {
+          toolCount += globalOnEst;
+          fromGlobalOn = true;
+        }
+        if (server.onDemandToolCount > 0) {
+          if (botB?.allTools || ruleB?.allTools) {
+            toolCount += server.onDemandToolCount;
+            if (botB?.allTools) fromBot = true;
+            if (ruleB?.allTools) fromRule = true;
+          } else {
+            const combined = new Set<string>();
+            if (botB?.tools?.length) {
+              for (const name of botB.tools) combined.add(name);
+              fromBot = true;
+            }
+            if (ruleB?.tools?.length) {
+              for (const name of ruleB.tools) combined.add(name);
+              fromRule = true;
+            }
+            toolCount += Math.min(combined.size, server.onDemandToolCount);
+            toolNames = [...combined];
+          }
+        }
+      }
+
+      const canReadResources = Boolean(
+        server.resourcesSupported && (server.mode === "enabled" || botB?.allTools || ruleB?.allTools),
+      );
+      if (canReadResources) {
+        if (server.mode === "enabled") fromGlobalOn = true;
+        if (botB?.allTools) fromBot = true;
+        if (ruleB?.allTools) fromRule = true;
+      }
+
+      if (toolCount === 0 && !canReadResources) continue;
+      totalTools += toolCount;
+      rows.push({
+        server,
+        toolCount,
+        toolNames,
+        canReadResources,
+        fromGlobalOn,
+        fromBot,
+        fromRule,
+      });
+    }
+
+    return { rows, totalTools };
+  }, [showMCPSummary, mcpServers, mcpServerDetails, boundBot?.mcpBindings, t?.mcpBindings]);
 
   const matchedPluginGroup = useMemo(() => {
     if (!t?.botID || !pluginDetail) return undefined;
@@ -1192,6 +1374,133 @@ export default function AutomationDetailPage() {
                   }}
                 />
               </section>
+
+              {showMCPSummary && (
+                <section
+                  aria-label={mcpText.externalToolsTitle}
+                  data-automation-mcp-summary=""
+                  className="flex flex-col gap-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-xs font-semibold text-foreground">{mcpText.externalToolsTitle}</h2>
+                      <span className="font-mono text-xs text-muted-foreground tabular">
+                        {formatMessage(mcpText.summaryTotalCount, { count: effectiveMCPSummary.totalTools })}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      {boundBot && !boundBot.ownerPlugin && (
+                        <Link
+                          to="/bots/$botID/mcp"
+                          params={{ botID: boundBot.id }}
+                          className="inline-flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          <span>{zh ? "在 Bot 中修改" : "Edit in Bot"}</span>
+                          <ChevronRight className="size-3.5" aria-hidden />
+                        </Link>
+                      )}
+                      <Link
+                        to="/automations/$automationID/edit"
+                        params={{ automationID }}
+                        className="inline-flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
+                      >
+                        <span>{zh ? "修改绑定" : "Edit bindings"}</span>
+                        <ChevronRight className="size-3.5" aria-hidden />
+                      </Link>
+                    </div>
+                  </div>
+
+                  {effectivePerm === "read_only" && (
+                    <div
+                      data-automation-mcp-readonly=""
+                      className="flex items-start gap-2 rounded-control border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning"
+                    >
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                      <span>{mcpText.summaryReadOnlyBlockedNote}</span>
+                    </div>
+                  )}
+
+                  {effectiveMCPSummary.rows.length === 0 ? (
+                    <div className="rounded-lg border border-border-subtle bg-sidebar/60 px-3 py-3 text-xs text-muted-foreground">
+                      {mcpText.summaryNoActiveAccess}
+                    </div>
+                  ) : (
+                    <div
+                      className={cn(
+                        "divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle bg-background transition-opacity",
+                        effectivePerm === "read_only" && "opacity-60",
+                      )}
+                    >
+                      {effectiveMCPSummary.rows.map((row) => {
+                        const sources: string[] = [];
+                        if (row.fromGlobalOn) sources.push(mcpText.summarySourceOn);
+                        if (row.fromBot) sources.push(boundBot?.name || mcpText.summarySourceBot);
+                        if (row.fromRule) sources.push(mcpText.summarySourceRule);
+                        const previewTools = row.toolNames.slice(0, 6);
+                        const extraCount = Math.max(0, row.toolNames.length - previewTools.length);
+                        return (
+                          <div
+                            key={row.server.id}
+                            data-automation-mcp-server={row.server.id}
+                            className="grid gap-1.5 px-3.5 py-2.5 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <Server className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                                <Link
+                                  to="/ai/mcp/$serverID"
+                                  params={{ serverID: row.server.id }}
+                                  className="truncate font-medium text-foreground hover:text-primary hover:underline"
+                                >
+                                  {row.server.name}
+                                </Link>
+                                <span className="rounded-chip bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                                  {row.server.slug}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-muted-foreground tabular">
+                                  {formatMessage(mcpText.toolsCount, { count: row.toolCount })}
+                                </span>
+                                {row.canReadResources && (
+                                  <Badge tone="outline">{mcpText.summaryResourceCapableBadge}</Badge>
+                                )}
+                                {sources.length > 0 && (
+                                  <Badge tone="neutral">{sources.join(" + ")}</Badge>
+                                )}
+                              </div>
+                            </div>
+
+                            {previewTools.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                {previewTools.map((toolName) => (
+                                  <code
+                                    key={toolName}
+                                    className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+                                  >
+                                    {toolName}
+                                  </code>
+                                ))}
+                                {extraCount > 0 && (
+                                  <span className="text-[11px] text-muted-foreground">+{extraCount}</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {effectivePerm !== "read_only" && (
+                    <p className="text-xs text-muted-foreground">
+                      {effectivePerm === "full_access"
+                        ? mcpText.summaryFullAccessDirectNote
+                        : mcpText.summaryStandardDirectNote}
+                    </p>
+                  )}
+                </section>
+              )}
             </article>
           )}
         </section>

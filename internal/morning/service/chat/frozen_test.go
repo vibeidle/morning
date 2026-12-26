@@ -33,6 +33,20 @@ func TestCapabilitySectionStaysWithinBudget(t *testing.T) {
 	if empty := capabilityText(model.CapabilityMap{}); !strings.Contains(empty, "- none\n") || !strings.Contains(empty, "prefer one execute script") {
 		t.Fatalf("empty capability section:\n%s", empty)
 	}
+	withMCP := capabilityText(model.CapabilityMap{
+		MCP: []model.CapabilityMCP{
+			{Slug: "kb", Name: "Knowledge Base", ToolCount: 3, HasResources: true, Summary: "Company docs"},
+			{Slug: "notes", Name: "Notes", ToolCount: 1},
+		},
+	})
+	for _, want := range []string{
+		"- MCP Knowledge Base (mcp.kb.*, 3 tools, resources): Company docs\n",
+		"- MCP Notes (mcp.notes.*, 1 tools)\n",
+	} {
+		if !strings.Contains(withMCP, want) {
+			t.Fatalf("capability section missing %q:\n%s", want, withMCP)
+		}
+	}
 }
 
 func TestTurnContextIsTheDifferenceFromTheFrozenMap(t *testing.T) {
@@ -41,6 +55,11 @@ func TestTurnContextIsTheDifferenceFromTheFrozenMap(t *testing.T) {
 	frozen := model.ChatFrozenContext{Capabilities: model.CapabilityMap{
 		Plugins:  []model.CapabilityPlugin{{Name: "kept.run", Purpose: "kept"}, {Name: "gone.run", Purpose: "gone"}},
 		Channels: []model.CapabilityChannel{{ID: "ch_same", Tools: []string{"x.list"}}, {ID: "ch_left", Tools: []string{"y.list"}}, {ID: "ch_changed", Tools: []string{"z.list"}}},
+		MCP: []model.CapabilityMCP{
+			{Slug: "same", Name: "Same", ToolCount: 2, Summary: "Unchanged"},
+			{Slug: "gone", Name: "Gone", ToolCount: 1},
+			{Slug: "changed", Name: "Changed", ToolCount: 1, HasResources: false, Summary: "Old"},
+		},
 	}}
 	if got, want := turnContext(now, frozen, frozen.Capabilities, ""), "[morning host context]\nLocal date: "+now.Format("2006-01-02 (MST, -07:00)"); got != want {
 		t.Fatalf("unchanged context = %q, want %q", got, want)
@@ -48,14 +67,29 @@ func TestTurnContextIsTheDifferenceFromTheFrozenMap(t *testing.T) {
 	current := model.CapabilityMap{
 		Plugins:  []model.CapabilityPlugin{{Name: "kept.run", Purpose: "kept"}, {Name: "new.run", Purpose: "fresh"}},
 		Channels: []model.CapabilityChannel{{ID: "ch_same", Tools: []string{"x.list"}}, {ID: "ch_changed", Tools: []string{"z.list", "z.get"}}, {ID: "ch_new", Name: "Work", Tools: []string{"w.list"}}},
+		MCP: []model.CapabilityMCP{
+			{Slug: "same", Name: "Same", ToolCount: 2, Summary: "Unchanged"},
+			{Slug: "changed", Name: "Changed", ToolCount: 3, HasResources: true, Summary: "Updated"},
+			{Slug: "added", Name: "Added", ToolCount: 2, HasResources: true, Summary: "New server"},
+		},
 	}
 	got := turnContext(now, frozen, current, "Skill body")
-	for _, want := range []string{"Channel ch_changed tools are now: z.list, z.get", "Channel Work (ch_new) is now online with: w.list", "Channel ch_left is offline", "Plugin entry added: new.run: fresh", "Plugin entry removed: gone.run", "[invoked skills for this turn]\nSkill body"} {
+	for _, want := range []string{
+		"Channel ch_changed tools are now: z.list, z.get",
+		"Channel Work (ch_new) is now online with: w.list",
+		"Channel ch_left is offline",
+		"Plugin entry added: new.run: fresh",
+		"Plugin entry removed: gone.run",
+		"MCP server updated: Changed (mcp.changed.*, 3 tools, resources): Updated",
+		"MCP server added: Added (mcp.added.*, 2 tools, resources): New server",
+		"MCP server removed: Gone (mcp.gone.*)",
+		"[invoked skills for this turn]\nSkill body",
+	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("delta lacks %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "ch_same") || strings.Contains(got, "kept.run") {
+	if strings.Contains(got, "ch_same") || strings.Contains(got, "kept.run") || strings.Contains(got, "mcp.same.*") {
 		t.Fatalf("delta repeats unchanged capabilities:\n%s", got)
 	}
 }
@@ -110,16 +144,16 @@ func TestFrozenContextRefreshesOnVersionMismatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(persisted.FrozenContext, "knowledge.query") || !strings.Contains(persisted.FrozenContext, `"instructionsVersion":7`) {
+		if strings.Contains(persisted.FrozenContext, "knowledge.query") || !strings.Contains(persisted.FrozenContext, `"instructionsVersion":9`) {
 			t.Fatalf("refreshed frozen_context was not persisted to DB: %s", persisted.FrozenContext)
 		}
-		sentinel := `{"instructionsVersion":7,"instructions":"persisted v7 sentinel","capabilities":{"plugins":[],"channels":[]}}`
+		sentinel := `{"instructionsVersion":9,"instructions":"persisted v9 sentinel","capabilities":{"plugins":[],"channels":[]}}`
 		if err := store.SaveChatSessionFrozenContext(t.Context(), f.ref.SessionID, sentinel); err != nil {
 			t.Fatal(err)
 		}
 		f.wait(t, f.send(t, "second"))
-		if len(seenInstructions) != 2 || !strings.HasPrefix(seenInstructions[1], "persisted v7 sentinel") {
-			t.Fatalf("expected second turn to use persisted v7 frozen context without recomputing, got: %q", seenInstructions[1])
+		if len(seenInstructions) != 2 || !strings.HasPrefix(seenInstructions[1], "persisted v9 sentinel") {
+			t.Fatalf("expected second turn to use persisted v9 frozen context without recomputing, got: %q", seenInstructions[1])
 		}
 
 		v5JSON := `{"instructionsVersion":5,"instructions":"legacy v5 prompt: (always keep the .md suffix, default /bots/<slug>/SOUL.md)","capabilities":{"plugins":[],"channels":[]}}`
@@ -131,35 +165,32 @@ func TestFrozenContextRefreshesOnVersionMismatch(t *testing.T) {
 			t.Fatalf("expected 3 model requests, got %d", len(seenInstructions))
 		}
 		if strings.Contains(seenInstructions[2], "keep the .md suffix") || !strings.Contains(seenInstructions[2], "default /bots/<dir>/SOUL") {
-			t.Fatalf("v5 frozen context was not upgraded to v7: %s", seenInstructions[2])
+			t.Fatalf("v5 frozen context was not upgraded to v9: %s", seenInstructions[2])
 		}
 
-		v6JSON := `{"instructionsVersion":6,"instructions":"legacy v6 prompt with skillIDs? and no bot.ask","capabilities":{"plugins":[],"channels":[]}}`
-		if err := store.SaveChatSessionFrozenContext(t.Context(), f.ref.SessionID, v6JSON); err != nil {
+		v8JSON := `{"instructionsVersion":8,"instructions":"legacy v8 prompt without mcp.manage guidance","capabilities":{"plugins":[],"channels":[]}}`
+		if err := store.SaveChatSessionFrozenContext(t.Context(), f.ref.SessionID, v8JSON); err != nil {
 			t.Fatal(err)
 		}
-		f.wait(t, f.send(t, "upgrade-v6"))
+		f.wait(t, f.send(t, "upgrade-v8"))
 		if len(seenInstructions) != 4 {
 			t.Fatalf("expected 4 model requests, got %d", len(seenInstructions))
 		}
-		if strings.Contains(seenInstructions[3], "skillIDs?") {
-			t.Fatalf("v6 frozen context still contains skillIDs?: %s", seenInstructions[3])
-		}
-		for _, want := range []string{"bot.ask({botID, prompt})", "morning://bots/{botID}", "writing /<skillID> in its SOUL", "the prompt field of an Automation's agent action"} {
+		for _, want := range []string{"bot.ask({botID, prompt})", "morning://bots/{botID}", "writing /<skillID> in its SOUL", "the prompt field of an Automation's agent action", "mcp.<slug>.<tool>", "mcp.list({includeAll:true})", "mcp.manage", "MCP credentials are the exception to the secret-question rule"} {
 			if !strings.Contains(seenInstructions[3], want) {
-				t.Fatalf("v6→v7 upgraded instructions missing %q: %s", want, seenInstructions[3])
+				t.Fatalf("v8→v9 upgraded instructions missing %q: %s", want, seenInstructions[3])
 			}
 		}
-		persistedV7, err := store.ChatSession(t.Context(), f.ref.SessionID)
+		persistedV9, err := store.ChatSession(t.Context(), f.ref.SessionID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(persistedV7.FrozenContext, `"instructionsVersion":7`) || strings.Contains(persistedV7.FrozenContext, "skillIDs?") {
-			t.Fatalf("v7 frozen_context was not persisted after v6 upgrade: %s", persistedV7.FrozenContext)
+		if !strings.Contains(persistedV9.FrozenContext, `"instructionsVersion":9`) {
+			t.Fatalf("v9 frozen_context was not persisted after v8 upgrade: %s", persistedV9.FrozenContext)
 		}
-		f.wait(t, f.send(t, "reuse-v7"))
+		f.wait(t, f.send(t, "reuse-v9"))
 		if len(seenInstructions) != 5 || seenInstructions[4] != seenInstructions[3] {
-			t.Fatalf("expected fifth turn to reuse persisted v7 instructions without recomputing")
+			t.Fatalf("expected fifth turn to reuse persisted v9 instructions without recomputing")
 		}
 	})
 }
@@ -236,6 +267,7 @@ func TestChatPromptToolReferencesExistInBuiltins(t *testing.T) {
 		morningtool.ModelEntries(nil, nil),
 		morningtool.SkillEntries(nil, nil),
 		morningtool.HTTPToolEntries(nil, nil),
+		morningtool.MCPEntries(nil, nil),
 		morningtool.StorageEntries(nil, nil),
 		morningtool.APIKeyEntries(nil, nil),
 		morningtool.RemoteEntries(nil, nil),

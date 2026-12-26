@@ -17,6 +17,8 @@ const (
 	BotPrefix id.Prefix = "bot"
 	// PendingActionPrefix identifies a background Run pending write action awaiting approval.
 	PendingActionPrefix id.Prefix = "act"
+	// MCPServerPrefix identifies a configured external MCP Server.
+	MCPServerPrefix id.Prefix = "mcp"
 )
 
 // PendingActionID is the TypeID of a background Run pending action.
@@ -43,6 +45,20 @@ func NewBotID() BotID { return BotID(id.NewTypeID(BotPrefix)) }
 func (v BotID) Validate() error {
 	if !id.ValidTypeID(string(v), BotPrefix) {
 		return errors.ErrInvalidArgument.New("Invalid bot ID.")
+	}
+	return nil
+}
+
+// MCPServerID is the TypeID of an external MCP Server.
+type MCPServerID string
+
+// NewMCPServerID generates a UUIDv7 MCPServer TypeID.
+func NewMCPServerID() MCPServerID { return MCPServerID(id.NewTypeID(MCPServerPrefix)) }
+
+// Validate checks the MCPServer ID prefix, canonical encoding, and UUIDv7 bits.
+func (v MCPServerID) Validate() error {
+	if !id.ValidTypeID(string(v), MCPServerPrefix) {
+		return errors.ErrInvalidArgument.New("Invalid MCP server ID.")
 	}
 	return nil
 }

@@ -3,8 +3,19 @@ package http
 import (
 	"time"
 
+	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/morning/model"
 )
+
+// MCPBindingDTO binds on_demand MCP tools (and resources when allTools is true) from one MCP server.
+type MCPBindingDTO struct {
+	// ServerID is the MCP server TypeID with the mcp_ prefix.
+	ServerID string `json:"serverID" binding:"required"`
+	// AllTools grants access to all on_demand tools and resources on this MCP server when true.
+	AllTools bool `json:"allTools,omitempty"`
+	// Tools lists exact upstream raw tool names when allTools is false.
+	Tools []string `json:"tools,omitempty"`
+}
 
 // BotResp represents a Bot identity aggregate and its lifecycle state.
 type BotResp struct {
@@ -34,6 +45,8 @@ type BotResp struct {
 	Soul string `json:"soul,omitempty"`
 	// AutomationCount is the number of Automations currently bound to this Bot.
 	AutomationCount int64 `json:"automationCount"`
+	// MCPBindings grants this Bot access to on_demand MCP tools (and resources when allTools is true).
+	MCPBindings []MCPBindingDTO `json:"mcpBindings"`
 	// CreatedAt is the creation time in the server timezone.
 	CreatedAt time.Time `json:"createdAt" binding:"required" format:"date-time"`
 	// UpdatedAt is the latest modification time in the server timezone.
@@ -72,6 +85,8 @@ type CreateBotReq struct {
 	Soul *string `json:"soul"`
 	// SoulPath optionally overrides the default /bots/<dir>/SOUL path.
 	SoulPath *string `json:"soulPath"`
+	// MCPBindings optionally binds on_demand MCP tools to this Bot.
+	MCPBindings *[]MCPBindingDTO `json:"mcpBindings"`
 }
 
 // UpdateBotReq partially updates a Bot; omitted fields are preserved and slug is immutable.
@@ -86,6 +101,8 @@ type UpdateBotReq struct {
 	Model *string `json:"model"`
 	// SoulPath optionally updates the Library SOUL path.
 	SoulPath *string `json:"soulPath"`
+	// MCPBindings optionally replaces all MCP bindings; omission preserves them and an empty array clears them.
+	MCPBindings *[]MCPBindingDTO `json:"mcpBindings"`
 }
 
 // BotDisableResp reports the disabled Bot and counts of canceled work.
@@ -132,6 +149,41 @@ type BotDetachResp struct {
 	PluginDependencies       []string         `json:"pluginDependencies,omitempty"`
 }
 
+func mcpBindingDTOs(bindings []model.MCPBinding) []MCPBindingDTO {
+	out := make([]MCPBindingDTO, 0, len(bindings))
+	for _, b := range bindings {
+		var tools []string
+		if len(b.Tools) > 0 {
+			tools = append([]string(nil), b.Tools...)
+		}
+		out = append(out, MCPBindingDTO{
+			ServerID: string(b.ServerID),
+			AllTools: b.AllTools,
+			Tools:    tools,
+		})
+	}
+	return out
+}
+
+func mcpBindingsFromDTO(in *[]MCPBindingDTO) *[]model.MCPBinding {
+	if in == nil {
+		return nil
+	}
+	out := make([]model.MCPBinding, 0, len(*in))
+	for _, b := range *in {
+		var tools []string
+		if len(b.Tools) > 0 {
+			tools = append([]string(nil), b.Tools...)
+		}
+		out = append(out, model.MCPBinding{
+			ServerID: base.MCPServerID(b.ServerID),
+			AllTools: b.AllTools,
+			Tools:    tools,
+		})
+	}
+	return &out
+}
+
 func botResp(v model.Bot, automationCount int64) BotResp {
 	return BotResp{
 		ID:              string(v.ID),
@@ -147,6 +199,7 @@ func botResp(v model.Bot, automationCount int64) BotResp {
 		SoulPath:        v.SoulPath,
 		Soul:            v.Soul,
 		AutomationCount: automationCount,
+		MCPBindings:     mcpBindingDTOs(v.DecodeMCPBindings()),
 		CreatedAt:       v.CreatedAt.Local(),
 		UpdatedAt:       v.UpdatedAt.Local(),
 	}
@@ -160,6 +213,7 @@ func (r CreateBotReq) changes() model.BotChanges {
 		Model:       r.Model,
 		Soul:        r.Soul,
 		SoulPath:    r.SoulPath,
+		MCPBindings: mcpBindingsFromDTO(r.MCPBindings),
 	}
 }
 
@@ -170,5 +224,6 @@ func (r UpdateBotReq) changes() model.BotChanges {
 		Avatar:      r.Avatar,
 		Model:       r.Model,
 		SoulPath:    r.SoulPath,
+		MCPBindings: mcpBindingsFromDTO(r.MCPBindings),
 	}
 }

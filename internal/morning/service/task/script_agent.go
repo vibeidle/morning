@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -417,6 +418,13 @@ func (s *Service) executeAgent(ctx context.Context, run execution.Run, flow *wor
 	if err != nil {
 		return workflow.Outcome{}, err
 	}
+	if capReader, ok := s.catalog.(interface {
+		CapabilityMap(context.Context) (model.CapabilityMap, error)
+	}); ok {
+		if caps, capErr := capReader.CapabilityMap(ctx); capErr == nil && len(caps.MCP) > 0 {
+			instructions += formatAgentMCPSection(caps.MCP)
+		}
+	}
 
 	// Expose the standard discovery/call/execute tool surface; 3-tier background permission guards govern every target.
 	var selected []agenttool.ResolvedTool
@@ -556,4 +564,27 @@ func (s *Service) executeAgent(ctx context.Context, run execution.Run, flow *wor
 		return workflow.Outcome{}, encodeErr
 	}
 	return workflow.Outcome{Status: "succeeded", Result: raw, InsertedRows: insertedRows, Usage: totalUsage, Facts: facts}, nil
+}
+
+func formatAgentMCPSection(servers []model.CapabilityMCP) string {
+	if len(servers) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n[available MCP servers]\n")
+	b.WriteString("Discover tools with search({domain:\"mcp\"}) or mcp.list, invoke with call or execute (mcp.<slug>.<tool>), and read resources with mcp.resource_list, mcp.resource_templates, or mcp.resource_read when supported.\n")
+	for _, srv := range servers {
+		label := cmp.Or(srv.Name, srv.Slug)
+		fmt.Fprintf(&b, "- MCP %s (mcp.%s.*, %d tools", label, srv.Slug, srv.ToolCount)
+		if srv.HasResources {
+			b.WriteString(", resources")
+		}
+		b.WriteByte(')')
+		if srv.Summary != "" {
+			b.WriteString(": ")
+			b.WriteString(srv.Summary)
+		}
+		b.WriteByte('\n')
+	}
+	return strings.TrimRight(b.String(), "\n")
 }

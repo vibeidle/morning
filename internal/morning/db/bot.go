@@ -46,11 +46,27 @@ type BotEnableTxResult struct {
 
 // CreateBot inserts a new Bot row and rejects duplicate slugs with ErrConflict.
 func (s *Store) CreateBot(ctx context.Context, row *model.Bot) error {
-	return createBotTx(s.handle.Write().WithContext(ctx), row)
+	return s.writeTx(ctx, func(tx *gorm.DB) error {
+		return createBotTx(tx, row)
+	})
 }
 
 func createBotTx(tx *gorm.DB, row *model.Bot) error {
-	err := tx.Create(row).Error
+	bindings, encoded, err := parseAndNormalizeMCPBindingsJSON(row.MCPBindings)
+	if err != nil {
+		return err
+	}
+	if len(bindings) > 0 {
+		if row.OwnerPlugin != "" {
+			return errors.ErrInvalidArgument.New("Plugin-managed bots cannot bind MCP servers.")
+		}
+		if err := lockMCPServersForBindingsTx(tx, bindings); err != nil {
+			return err
+		}
+	}
+	row.MCPBindings = encoded
+
+	err = tx.Create(row).Error
 	if database.Classify(err) == database.Unique {
 		return errors.ErrConflict.New("A Bot with this slug already exists.")
 	}
@@ -101,7 +117,16 @@ func (w *WorkspaceTx) PluginBotsTx(ownerPlugin string) ([]model.Bot, error) {
 
 // UpdatePluginBotTx updates supplied columns of a plugin-owned Bot inside an active workspace transaction.
 func (w *WorkspaceTx) UpdatePluginBotTx(id base.BotID, fields map[string]any) error {
-	return w.tx.Model(&model.Bot{}).Where("id = ?", id).Updates(fields).Error
+	writeFields := fields
+	if bindings, encoded, hasBindings, err := extractMCPBindingsField(fields); err != nil {
+		return err
+	} else if hasBindings {
+		if len(bindings) > 0 {
+			return errors.ErrInvalidArgument.New("Plugin-managed bots cannot bind MCP servers.")
+		}
+		writeFields = cloneFieldsWithMCPBindings(fields, encoded)
+	}
+	return w.tx.Model(&model.Bot{}).Where("id = ?", id).Updates(writeFields).Error
 }
 
 // BotRaw reads a single Bot by ID without applying !Suspended onto Enabled (for plugin sync / detach checks).
@@ -272,9 +297,54 @@ func (s *Store) BotReferences(ctx context.Context, id base.BotID) (model.BotRefe
 
 // UpdateBot writes supplied columns and returns the refreshed Bot row with effective availability applied.
 func (s *Store) UpdateBot(ctx context.Context, id base.BotID, fields map[string]any) (model.Bot, error) {
+	bindings, encoded, hasBindings, err := extractMCPBindingsField(fields)
+	if err != nil {
+		return model.Bot{}, err
+	}
+	writeFields := fields
+	if hasBindings {
+		writeFields = cloneFieldsWithMCPBindings(fields, encoded)
+	}
 	var updated model.Bot
-	err := s.handle.Write().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&model.Bot{}).Where("id = ?", id).Updates(fields)
+	err = s.handle.Write().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if hasBindings && len(bindings) > 0 {
+			var existing struct {
+				ID          base.BotID `gorm:"column:id"`
+				OwnerPlugin string     `gorm:"column:owner_plugin"`
+			}
+			if err := tx.Model(&model.Bot{}).Select("id", "owner_plugin").Where("id = ?", id).First(&existing).Error; err != nil {
+				return lookupError(err)
+			}
+			ownerPlugin := existing.OwnerPlugin
+			if v, ok := writeFields["owner_plugin"].(string); ok {
+				ownerPlugin = v
+			}
+			if ownerPlugin != "" {
+				return errors.ErrInvalidArgument.New("Plugin-managed bots cannot bind MCP servers.")
+			}
+			if err := lockMCPServersForBindingsTx(tx, bindings); err != nil {
+				return err
+			}
+			res := tx.Model(&model.Bot{}).Where("id = ? AND owner_plugin = ''", id).Updates(writeFields)
+			if database.Classify(res.Error) == database.Unique {
+				return errors.ErrConflict.New("A Bot with this slug already exists.")
+			}
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				var check struct {
+					OwnerPlugin string `gorm:"column:owner_plugin"`
+				}
+				if cErr := tx.Model(&model.Bot{}).Select("owner_plugin").Where("id = ?", id).First(&check).Error; cErr != nil {
+					return lookupError(cErr)
+				}
+				return errors.ErrInvalidArgument.New("Plugin-managed bots cannot bind MCP servers.")
+			}
+			return lookupError(tx.First(&updated, "id = ?", id).Error)
+		}
+
+		res := tx.Model(&model.Bot{}).Where("id = ?", id).Updates(writeFields)
 		if database.Classify(res.Error) == database.Unique {
 			return errors.ErrConflict.New("A Bot with this slug already exists.")
 		}

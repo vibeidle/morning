@@ -343,8 +343,8 @@ func TestInstallInlineOptionalFieldsAndLongEntries(t *testing.T) {
 // installed <package>.<function> can never shadow a built-in <domain>.<action>.
 func TestBuiltinDomainsArePackageReserved(t *testing.T) {
 	t.Parallel()
-	if len(model.BuiltinDomains) != 27 {
-		t.Fatalf("built-in domains = %v, want 27", model.BuiltinDomains)
+	if len(model.BuiltinDomains) != 28 {
+		t.Fatalf("built-in domains = %v, want 28", model.BuiltinDomains)
 	}
 	for _, domain := range model.BuiltinDomains {
 		if !model.ReservedPackageNamespace(domain) || !model.ReservedPackageNamespace(domain+".fixture") || model.PluginToolName(domain+".fixture") {

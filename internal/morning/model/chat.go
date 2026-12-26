@@ -32,7 +32,7 @@ const ChatProjectionVersion = 2
 
 // ChatInstructionsVersion versions the frozen system instructions stored in chat_sessions.frozen_context.
 // Incrementing it forces legacy sessions to recompute frozen_context on their next turn.
-const ChatInstructionsVersion = 7
+const ChatInstructionsVersion = 9
 
 // ChatStartOptions holds optional per-turn overrides passed to Chat Start.
 type ChatStartOptions struct {
@@ -99,6 +99,10 @@ type ProjectedCall struct {
 	Output string `json:"output,omitempty"`
 	// OutputTruncated reports whether Output was truncated or omitted for budget.
 	OutputTruncated bool `json:"outputTruncated,omitempty"`
+	// Outcome carries structured execution outcome metadata (for example "unknown" when a dispatched MCP call failed with uncertain remote effect).
+	Outcome string `json:"outcome,omitempty"`
+	// TruncatedBytes records how many bytes were omitted when model-facing tool output was head+tail truncated.
+	TruncatedBytes int `json:"truncatedBytes,omitempty"`
 	// ScriptReceiptID links to the persisted script call receipt tree.
 	ScriptReceiptID string `json:"scriptReceiptID,omitempty"`
 	// Targets lists accepted workspace targets for this call.

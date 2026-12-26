@@ -147,14 +147,145 @@ var sensitiveKeyFragments = []string{
 	"cookie",
 }
 
+func isHeadersContainerKey(key string) bool {
+	return strings.EqualFold(strings.TrimSpace(key), "headers")
+}
+
+func isToolModesContainerKey(key string) bool {
+	return strings.EqualFold(strings.TrimSpace(key), "toolModes")
+}
+
+func isMCPToolModeLiteral(s string) bool {
+	switch s {
+	case model.MCPServerModeDisabled, model.MCPServerModeEnabled, model.MCPServerModeOnDemand, model.MCPToolModeInherit:
+		return true
+	default:
+		return false
+	}
+}
+
+func isJSONEmptyOrRedactedString(node jsontext.Value) bool {
+	if node.Kind() != '"' {
+		return false
+	}
+	var s string
+	if err := json.Unmarshal(node, &s); err != nil {
+		return false
+	}
+	return s == "" || s == "[REDACTED]"
+}
+
+func isJSONToolModeLiteral(node jsontext.Value) bool {
+	if node.Kind() != '"' {
+		return false
+	}
+	var s string
+	if err := json.Unmarshal(node, &s); err != nil {
+		return false
+	}
+	return isMCPToolModeLiteral(s)
+}
+
 func isSensitiveKey(key string) bool {
 	lower := strings.ToLower(strings.TrimSpace(key))
+	normalized := strings.ReplaceAll(lower, "-", "_")
 	for _, frag := range sensitiveKeyFragments {
-		if strings.Contains(lower, frag) {
+		if strings.Contains(normalized, frag) {
 			return true
 		}
 	}
-	return false
+	return slices.Contains(strings.Split(normalized, "_"), "auth")
+}
+
+func redactHeadersAny(val any) (any, bool) {
+	switch h := val.(type) {
+	case map[string]any:
+		changed := false
+		out := make(map[string]any, len(h))
+		for hk, hv := range h {
+			if s, ok := hv.(string); ok && (s == "" || s == "[REDACTED]") {
+				out[hk] = hv
+				continue
+			}
+			out[hk] = "[REDACTED]"
+			changed = true
+		}
+		return out, changed
+	case []any:
+		changed := false
+		out := make([]any, len(h))
+		for i, item := range h {
+			if obj, ok := item.(map[string]any); ok {
+				_, hasName := obj["name"]
+				hv, hasVal := obj["value"]
+				if hasName && hasVal {
+					itemOut := make(map[string]any, len(obj))
+					itemChanged := false
+					for ik, iv := range obj {
+						if ik == "value" {
+							if s, isStr := hv.(string); isStr && (s == "" || s == "[REDACTED]") {
+								itemOut[ik] = iv
+							} else {
+								itemOut[ik] = "[REDACTED]"
+								itemChanged = true
+							}
+							continue
+						}
+						if isSensitiveKey(ik) {
+							itemOut[ik] = "[REDACTED]"
+							itemChanged = true
+							continue
+						}
+						rv, c := redactValue(iv)
+						if c {
+							itemChanged = true
+						}
+						itemOut[ik] = rv
+					}
+					if itemChanged {
+						changed = true
+					}
+					out[i] = itemOut
+					continue
+				}
+			}
+			rv, c := redactValue(item)
+			if c {
+				changed = true
+			}
+			out[i] = rv
+		}
+		return out, changed
+	case string:
+		if h != "" && h != "[REDACTED]" {
+			return "[REDACTED]", true
+		}
+		return h, false
+	default:
+		return redactValue(val)
+	}
+}
+
+func redactToolModesAny(tm map[string]any) (map[string]any, bool) {
+	changed := false
+	out := make(map[string]any, len(tm))
+	for k, val := range tm {
+		if s, ok := val.(string); ok && isMCPToolModeLiteral(s) {
+			out[k] = val
+			continue
+		}
+		if isSensitiveKey(k) {
+			out[k] = "[REDACTED]"
+			changed = true
+			continue
+		}
+		rv, c := redactValue(val)
+		if c {
+			changed = true
+		}
+		out[k] = rv
+	}
+	return out, changed
 }
 
 func redactValue(v any) (any, bool) {
@@ -167,6 +298,24 @@ func redactValue(v any) (any, bool) {
 				out[k] = "[REDACTED]"
 				changed = true
 				continue
+			}
+			if isHeadersContainerKey(k) {
+				rv, c := redactHeadersAny(val)
+				if c {
+					changed = true
+				}
+				out[k] = rv
+				continue
+			}
+			if isToolModesContainerKey(k) {
+				if tm, ok := val.(map[string]any); ok {
+					rv, c := redactToolModesAny(tm)
+					if c {
+						changed = true
+					}
+					out[k] = rv
+					continue
+				}
 			}
 			rv, c := redactValue(val)
 			if c {
@@ -191,6 +340,148 @@ func redactValue(v any) (any, bool) {
 	}
 }
 
+func redactHeadersJSONNode(node jsontext.Value) (jsontext.Value, bool, error) {
+	switch node.Kind() {
+	case '{':
+		var obj map[string]jsontext.Value
+		if err := json.Unmarshal(node, &obj); err != nil {
+			return nil, false, err
+		}
+		changed := false
+		out := make(map[string]jsontext.Value, len(obj))
+		for hk, hv := range obj {
+			if isJSONEmptyOrRedactedString(hv) {
+				out[hk] = hv
+				continue
+			}
+			out[hk] = redactedJSONString
+			changed = true
+		}
+		if !changed {
+			return node, false, nil
+		}
+		encoded, err := json.Marshal(out, json.Deterministic(true))
+		if err != nil {
+			return nil, false, err
+		}
+		return jsontext.Value(encoded), true, nil
+	case '[':
+		var arr []jsontext.Value
+		if err := json.Unmarshal(node, &arr); err != nil {
+			return nil, false, err
+		}
+		changed := false
+		out := make([]jsontext.Value, len(arr))
+		for i, item := range arr {
+			if item.Kind() == '{' {
+				var itemObj map[string]jsontext.Value
+				if err := json.Unmarshal(item, &itemObj); err == nil {
+					_, hasName := itemObj["name"]
+					hv, hasVal := itemObj["value"]
+					if hasName && hasVal {
+						itemChanged := false
+						itemOut := make(map[string]jsontext.Value, len(itemObj))
+						for ik, iv := range itemObj {
+							if ik == "value" {
+								if isJSONEmptyOrRedactedString(hv) {
+									itemOut[ik] = iv
+								} else {
+									itemOut[ik] = redactedJSONString
+									itemChanged = true
+								}
+								continue
+							}
+							if isSensitiveKey(ik) {
+								itemOut[ik] = redactedJSONString
+								itemChanged = true
+								continue
+							}
+							rv, c, err := redactJSONNode(iv)
+							if err != nil {
+								return nil, false, err
+							}
+							if c {
+								itemChanged = true
+							}
+							itemOut[ik] = rv
+						}
+						if itemChanged {
+							encodedItem, err := json.Marshal(itemOut, json.Deterministic(true))
+							if err != nil {
+								return nil, false, err
+							}
+							out[i] = jsontext.Value(encodedItem)
+							changed = true
+							continue
+						}
+						out[i] = item
+						continue
+					}
+				}
+			}
+			rv, c, err := redactJSONNode(item)
+			if err != nil {
+				return nil, false, err
+			}
+			if c {
+				changed = true
+			}
+			out[i] = rv
+		}
+		if !changed {
+			return node, false, nil
+		}
+		encoded, err := json.Marshal(out)
+		if err != nil {
+			return nil, false, err
+		}
+		return jsontext.Value(encoded), true, nil
+	case '"':
+		if !isJSONEmptyOrRedactedString(node) {
+			return redactedJSONString, true, nil
+		}
+		return node, false, nil
+	default:
+		return redactJSONNode(node)
+	}
+}
+
+func redactToolModesJSONNode(node jsontext.Value) (jsontext.Value, bool, error) {
+	var obj map[string]jsontext.Value
+	if err := json.Unmarshal(node, &obj); err != nil {
+		return nil, false, err
+	}
+	changed := false
+	out := make(map[string]jsontext.Value, len(obj))
+	for k, val := range obj {
+		if isJSONToolModeLiteral(val) {
+			out[k] = val
+			continue
+		}
+		if isSensitiveKey(k) {
+			out[k] = redactedJSONString
+			changed = true
+			continue
+		}
+		rv, c, err := redactJSONNode(val)
+		if err != nil {
+			return nil, false, err
+		}
+		if c {
+			changed = true
+		}
+		out[k] = rv
+	}
+	if !changed {
+		return node, false, nil
+	}
+	encoded, err := json.Marshal(out, json.Deterministic(true))
+	if err != nil {
+		return nil, false, err
+	}
+	return jsontext.Value(encoded), true, nil
+}
+
 func redactJSONNode(node jsontext.Value) (jsontext.Value, bool, error) {
 	switch node.Kind() {
 	case '{':
@@ -204,6 +495,28 @@ func redactJSONNode(node jsontext.Value) (jsontext.Value, bool, error) {
 			if isSensitiveKey(k) {
 				out[k] = redactedJSONString
 				changed = true
+				continue
+			}
+			if isHeadersContainerKey(k) {
+				rv, c, err := redactHeadersJSONNode(val)
+				if err != nil {
+					return nil, false, err
+				}
+				if c {
+					changed = true
+				}
+				out[k] = rv
+				continue
+			}
+			if isToolModesContainerKey(k) && val.Kind() == '{' {
+				rv, c, err := redactToolModesJSONNode(val)
+				if err != nil {
+					return nil, false, err
+				}
+				if c {
+					changed = true
+				}
+				out[k] = rv
 				continue
 			}
 			rv, c, err := redactJSONNode(val)
@@ -987,7 +1300,23 @@ func containsSensitiveKey(v any) bool {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, val := range x {
-			if isSensitiveKey(k) || containsSensitiveKey(val) {
+			if isSensitiveKey(k) || isHeadersContainerKey(k) {
+				return true
+			}
+			if isToolModesContainerKey(k) {
+				if tm, ok := val.(map[string]any); ok {
+					for tk, tv := range tm {
+						if s, isStr := tv.(string); isStr && isMCPToolModeLiteral(s) {
+							continue
+						}
+						if isSensitiveKey(tk) || containsSensitiveKey(tv) {
+							return true
+						}
+					}
+					continue
+				}
+			}
+			if containsSensitiveKey(val) {
 				return true
 			}
 		}
