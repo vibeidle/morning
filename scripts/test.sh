@@ -129,7 +129,7 @@ printf 'Budgets: unit >1s, SQLite/PostgreSQL integration >5s (report-only).\n'
 SCRUB="-u MORNING_TEST_DATABASE_LOAD -u EVENTBUS_LOAD -u EVENTBUS_LOAD_DURATION"
 SCRUB="$SCRUB -u EVENTBUS_CAPACITY -u EVENTBUS_CAPACITY_RESOURCES -u EVENTBUS_RESOURCES -u EVENTBUS_RESOURCE_DURATION"
 SCRUB="$SCRUB -u MORNING_DATE_TEST_CHILD -u MORNING_HTTP_TZ_CHILD -u DATABASETEST_POSTGRES_DSN_CHILD"
-SCRUB="$SCRUB -u E2E_DATABASE -u E2E_BUILD_STATE -u E2E_ARTIFACT_DIR"
+SCRUB="$SCRUB -u E2E_DATABASE -u E2E_BUILD_STATE -u E2E_ARTIFACT_DIR -u SHELL_CHECKS_ARTIFACT_DIR"
 GO_SCRUB="$SCRUB -u MORNING_MODEL_PROVIDERS -u MORNING_AGENT_SESSION_SERVER -u MORNING_PUBLIC_URL"
 while IFS= read -r name; do
   case "$name" in
@@ -302,7 +302,10 @@ run_script() {
     case "$label" in
       e2e-sqlite) rm -rf "$ARTIFACTS/sqlite" ;;
       e2e-postgres) rm -rf "$ARTIFACTS/postgres" ;;
+      shell-checks) rm -rf "$SHELL_CHECKS_ARTIFACTS" ;;
     esac
+  elif [ "$label" = shell-checks ] && [ -n "${SHELL_CHECKS_ARTIFACTS:-}" ]; then
+    printf '  artifacts: %s\n' "$SHELL_CHECKS_ARTIFACTS" >> "$WORK/summary"
   fi
 }
 if [ "$ROLE" = pr ] && [ "$PLAN" -eq 0 ] && [ -n "$POSTGRES_INTEGRATION" ]; then
@@ -327,10 +330,12 @@ if [ "$ROLE" = candidate ]; then
   if [ "$E2E_POSTGRES" -eq 1 ]; then
     run_script e2e-postgres env E2E_DATABASE=postgres E2E_BUILD_STATE="$WORK/e2e-build" E2E_ARTIFACT_DIR="$ARTIFACTS/postgres" bash scripts/web-e2e.sh
   fi
-  run_script shell-checks env E2E_BUILD_STATE="$WORK/e2e-build" bash scripts/shell-checks.sh
+  SHELL_CHECKS_ARTIFACTS="$WORK/shell-checks"
+  run_script shell-checks env E2E_BUILD_STATE="$WORK/e2e-build" SHELL_CHECKS_ARTIFACT_DIR="$SHELL_CHECKS_ARTIFACTS" bash scripts/shell-checks.sh
   if [ "$PLAN" -eq 0 ]; then
     rmdir "$ARTIFACTS" 2>/dev/null || true
     if [ -d "$ARTIFACTS" ]; then printf 'E2E failure artifacts: %s\n' "$ARTIFACTS"; fi
+    if [ -d "$SHELL_CHECKS_ARTIFACTS" ]; then printf 'Shell-checks failure artifacts: %s\n' "$SHELL_CHECKS_ARTIFACTS"; fi
   fi
 fi
 if [ "$PLAN" -eq 0 ]; then
