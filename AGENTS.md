@@ -16,13 +16,18 @@ Repository guide for contributors and coding agents working on `github.com/vibei
 - Format Go & regenerate Swagger/OpenAPI: `bash scripts/fmt.sh` (or `bash scripts/swagger-gen.sh`).
 - Regenerate Web API types: `cd web && npm run api:types`.
 - Static checks (linters, contracts, docs parity, OpenAPI/Web type checks): `bash scripts/check.sh --static-only`.
-- Targeted tests: `bash scripts/test.sh dev main [--postgres] [--race]` (Go) and `bash scripts/web-check.sh` (Web).
-- Fast Tier 1 PR gate: `bash scripts/test.sh pr origin/main [--race]`.
-- Full Tier 2 candidate checks: `bash scripts/test.sh candidate origin/main --race` (and `bash scripts/release-selftest.sh` for release scripts). Before tagging a release, the release owner must run `bash scripts/test.sh candidate origin/main --race` on that commit and retain the result.
+- Inner loop (<15s on directly touched Go packages and Web files): `bash scripts/test.sh quick [base]`.
+- Targeted tests: `bash scripts/test.sh dev main [--postgres] [--race]` (Go) and `bash scripts/web-check.sh [--test-only|--build-only]` (Web).
+- Fast Tier 1 local PR gate (parallel lanes, <=2 min target): `bash scripts/test.sh pr origin/main [--race]`.
+- Opt-in database scale/perf suite: `bash scripts/test.sh load [--postgres]`.
+- Full Tier 2 candidate checks: `bash scripts/test.sh candidate origin/main --race` (and `bash scripts/release-selftest.sh` for release scripts).
+- Pre-tag local release verification (full repo coverage + commit-bound receipt in `.local/release-receipts/<short-sha>.txt`): `bash scripts/release-verify.sh`. Before tagging a release, the release owner must run `bash scripts/release-verify.sh` on that commit and retain the receipt.
 - PG 18 test container: `bash scripts/testenv.sh up`, `eval "$(bash scripts/testenv.sh env)"`, `bash scripts/testenv.sh down` (never manual `docker run`).
 
 ## Hygiene & authorization
 - Synthetic fixtures only; never call real LLMs, external networks, real accounts, or real `HOME`. Do not skip tests.
+- Keep large-dataset / scale benchmarks behind `MORNING_TEST_DATABASE_LOAD=1` (`bash scripts/test.sh load [--postgres]`), never in default `unit`/`integration` suites.
+- Never use tight wall-clock timing assertions (`<=1s` success waits or sub-10ms polling); local non-race runs enforce hard per-test budgets to catch slow-test regressions early.
 - Keep private notes in `.local/`; never commit credentials, private hosts, or real chat content.
 - Add AGPLv3-compatible dependencies only on first real use.
 - Never push, tag a release, deploy, or touch real data without explicit authorization.

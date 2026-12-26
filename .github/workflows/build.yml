@@ -1,5 +1,5 @@
-# Verify Go static checks, Go unit/SQLite/PostgreSQL 18 tests, release selftests, and Web checks/tests/build
-# in a clean checkout on pushes/PRs to main or manual dispatch. Browser E2E and shell-checks stay in local Tier 2 candidate.
+# Fast clean-checkout CI guardrail on pushes/PRs to main or manual dispatch.
+# Heavy Linux -race unit and PostgreSQL 18 integration runs live in .github/workflows/full.yml and local scripts/test.sh.
 name: build
 
 on:
@@ -20,12 +20,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Backend static checks: tracked dist placeholders let Go build without Web output, so jobs run in parallel.
-  # Note: compared to local `bash scripts/check.sh --static-only`, this job still omits gofmt, goimports, go fix, and staticcheck.
-  go-static:
-    name: go-static
+  # Backend build, static checks, release selftests, and fast non-race short tests.
+  go:
+    name: go
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -70,68 +69,14 @@ jobs:
       - name: Run release script selftests
         run: bash scripts/release-selftest.sh
 
-  # Backend unit tests: reuse scripts/test.sh unit without PostgreSQL; cap concurrency for GitHub-hosted runners.
-  go-unit:
-    name: go-unit
+      - name: Run Go short unit tests
+        run: go test -short -count=1 -timeout=60s ./...
+
+  # Frontend static checks and production bundle build.
+  web-static:
+    name: web-static
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            tools/nativecheck/go.sum
-
-      - name: Run Go unit tests
-        env:
-          GO_TEST_P: '2'
-          GO_TEST_PARALLEL: '2'
-        run: bash scripts/test.sh unit
-
-  # Backend integration tests: reuse scripts/testenv.sh and scripts/test.sh integration for SQLite and PostgreSQL 18.
-  go-integration:
-    name: go-integration
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            tools/nativecheck/go.sum
-
-      - name: Start PostgreSQL 18 test environment
-        run: bash scripts/testenv.sh up
-
-      - name: Run Go integration tests (SQLite and PostgreSQL 18)
-        env:
-          GO_TEST_P: '2'
-          GO_TEST_PARALLEL: '2'
-        run: |
-          eval "$(bash scripts/testenv.sh env)"
-          bash scripts/test.sh integration
-
-      - name: Stop PostgreSQL 18 test environment
-        if: always()
-        run: bash scripts/testenv.sh down
-
-  # Frontend: reuse scripts/web-check.sh (single npm ci, api:check, Vitest, build/tsc) plus kit check and lint.
-  web:
-    name: web
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -143,11 +88,46 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Run Web checks, unit tests, and build
-        run: bash scripts/web-check.sh
+      - name: Install Web dependencies
+        run: npm --prefix web ci --no-audit --no-fund
+
+      - name: Check Web API types
+        run: npm --prefix web run api:check
 
       - name: Check plugin kit output
         run: npm --prefix web run check:kit
 
+      - name: Typecheck Web
+        run: npm --prefix web run typecheck
+
       - name: Lint Web and built-in plugin sources
         run: npm --prefix web run lint
+
+      - name: Build Web bundle
+        run: npm --prefix web exec vite build
+
+  # Sharded frontend Vitest unit tests.
+  web-test:
+    name: web-test (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install Web dependencies
+        run: npm --prefix web ci --no-audit --no-fund
+
+      - name: Run Vitest shard ${{ matrix.shard }}/3
+        run: npm --prefix web exec -- vitest run --shard=${{ matrix.shard }}/3

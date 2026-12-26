@@ -35,7 +35,7 @@ const (
 	exitIncomplete = 3
 )
 
-const usage = "usage: test-runner plan [-z] <base>\n       test-runner skips [-require-postgres] [-budget seconds] [-enforce-budget] <go test -json log>\n       test-runner integration [-postgres]\n       test-runner contracts [-root directory] [-verify-script]\n       test-runner body-comments [directory...]\n       test-runner nolint-names"
+const usage = "usage: test-runner plan [-z] <base>\n       test-runner skips [-require-postgres] [-budget seconds] [-enforce-budget] [-hard-budget seconds] <go test -json log>\n       test-runner integration [-postgres]\n       test-runner contracts [-root directory] [-verify-script]\n       test-runner body-comments [directory...]\n       test-runner nolint-names"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))

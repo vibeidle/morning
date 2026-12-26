@@ -82,12 +82,13 @@ type testSummary struct {
 
 // runSkips generates one summary and returns an exit code; argument and file errors return 2 and 1, respectively.
 // The entry point records test results using the actual go test exit code; this returns 3 only when -require-postgres
-// still has PostgreSQL skips, or 1 for over-budget tests when budget enforcement is enabled.
+// still has PostgreSQL skips, or 1 when soft budget enforcement or -hard-budget fails.
 func runSkips(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("skips", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	budget := flags.Float64("budget", 0, "report top-level tests over this many seconds")
 	enforceBudget := flags.Bool("enforce-budget", false, "fail when a top-level test exceeds the budget")
+	hardBudget := flags.Float64("hard-budget", 0, "fail when a top-level test exceeds this many seconds")
 	requirePostgres := flags.Bool("require-postgres", false,
 		"mark PostgreSQL skips as incomplete because MORNING_TEST_REQUIRE_POSTGRES=1 was set")
 	if err := flags.Parse(args); err != nil {
@@ -113,10 +114,14 @@ func runSkips(args []string, stdout, stderr io.Writer) int {
 	if *budget > 0 {
 		overBudget = summary.writeBudget(stdout, *budget, *enforceBudget)
 	}
+	hardOverBudget := false
+	if *hardBudget > 0 {
+		hardOverBudget = summary.writeHardBudget(stdout, *hardBudget)
+	}
 	if *requirePostgres && summary.postgresSkips > 0 {
 		return exitIncomplete
 	}
-	if *enforceBudget && overBudget {
+	if (*enforceBudget && overBudget) || hardOverBudget {
 		return exitFailure
 	}
 	return exitOK
@@ -414,4 +419,18 @@ func (s *testSummary) writeBudget(w io.Writer, budget float64, enforce bool) boo
 		}
 	}
 	return overBudget
+}
+
+// writeHardBudget reports top-level tests exceeding hardBudget seconds and returns whether any test violated it.
+func (s *testSummary) writeHardBudget(w io.Writer, hardBudget float64) bool {
+	slices.SortStableFunc(s.timings, func(a, b goTestEvent) int { return cmp.Compare(b.Elapsed, a.Elapsed) })
+	count := 0
+	for _, event := range s.timings {
+		if event.Test != "" && event.Elapsed > hardBudget {
+			fmt.Fprintf(w, "hard-over-budget: %.3fs %s %s (%s)\n", event.Elapsed, event.Package, event.Test, event.Action)
+			count++
+		}
+	}
+	fmt.Fprintf(w, "hard-over-budget total: %d\n", count)
+	return count > 0
 }
