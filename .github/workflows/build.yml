@@ -1,9 +1,9 @@
-# Fast clean-checkout static CI guardrail on pull requests to main or manual dispatch.
-# Tag-time Go/Web test verification runs in .github/workflows/release.yml; heavy -race and PostgreSQL 18 runs live in .github/workflows/full.yml and local scripts/test.sh.
+# Lightweight static checks on pushes to main or manual dispatch (no pull_request trigger).
+# Full tag verification lives in .github/workflows/release.yml; heavy Linux -race/PG18 runs live in .github/workflows/full.yml.
 name: build
 
 on:
-  pull_request:
+  push:
     branches:
       - main
   workflow_dispatch:
@@ -11,10 +11,10 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded PR runs; never cancel manual workflow_dispatch runs.
+# Cancel superseded main pushes; release.yml runs its own clean-checkout verification on tags.
 concurrency:
-  group: build-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # Backend build, static checks, contract validation, and release script selftests.
