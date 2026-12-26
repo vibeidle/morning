@@ -1,3 +1,5 @@
+//go:build unix
+
 package main
 
 import (
@@ -5,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -13,6 +17,7 @@ import (
 type releaseVerifyFixture struct {
 	work      string
 	repo      string
+	stateDir  string
 	fakeBin   string
 	dockerLog string
 	goLog     string
@@ -30,8 +35,9 @@ func setupReleaseVerifyFixture(t *testing.T) *releaseVerifyFixture {
 	repo := filepath.Join(work, "repo")
 	scriptsDir := filepath.Join(repo, "scripts")
 	fakeBin := filepath.Join(work, "bin")
+	stateDir := filepath.Join(work, "state")
 	tmpDir := filepath.Join(work, "tmp")
-	for _, dir := range []string{scriptsDir, fakeBin, tmpDir} {
+	for _, dir := range []string{scriptsDir, fakeBin, stateDir, tmpDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -62,13 +68,53 @@ esac
 		t.Fatal(err)
 	}
 
-	for _, stub := range []string{"check.sh", "test.sh", "web-check.sh", "web-e2e.sh", "shell-checks.sh", "release-selftest.sh"} {
-		body := "#!/usr/bin/env bash\nset -eu\n"
-		if stub == "release-selftest.sh" {
-			body += `if [ -n "${RV_MIDRUN_HOOK:-}" ] && [ -x "$RV_MIDRUN_HOOK" ]; then "$RV_MIDRUN_HOOK"; fi` + "\n"
-		}
-		body += "exit 0\n"
-		if err := os.WriteFile(filepath.Join(scriptsDir, stub), []byte(body), 0o755); err != nil {
+	stubBodies := map[string]string{
+		"check.sh": `#!/usr/bin/env bash
+set -eu
+if [ -n "${RV_STEP_HOOK:-}" ] && [ -x "$RV_STEP_HOOK" ]; then "$RV_STEP_HOOK" static "$@"; fi
+exit 0
+`,
+		"test.sh": `#!/usr/bin/env bash
+set -eu
+if [ -n "${RV_STEP_HOOK:-}" ] && [ -x "$RV_STEP_HOOK" ]; then "$RV_STEP_HOOK" "${1:-unit}" "$@"; fi
+exit 0
+`,
+		"web-check.sh": `#!/usr/bin/env bash
+set -eu
+step=web
+case "${1:-}" in
+  --build-only) step=web-build ;;
+  --test-only) step=web-test ;;
+esac
+if [ -n "${RV_STEP_HOOK:-}" ] && [ -x "$RV_STEP_HOOK" ]; then "$RV_STEP_HOOK" "$step" "$@"; fi
+exit 0
+`,
+		"web-e2e.sh": `#!/usr/bin/env bash
+set -eu
+if [ "${1:-}" = "--build-only" ]; then
+  if [ -z "${E2E_BUILD_STATE:-}" ]; then exit 2; fi
+  printf 'morning-e2e:fixture\nlinux/arm64\n' > "$E2E_BUILD_STATE"
+  if [ -n "${RV_STEP_HOOK:-}" ] && [ -x "$RV_STEP_HOOK" ]; then "$RV_STEP_HOOK" e2e-image "$@"; fi
+  exit 0
+fi
+step="e2e-${E2E_DATABASE:-sqlite}"
+if [ -n "${RV_STEP_HOOK:-}" ] && [ -x "$RV_STEP_HOOK" ]; then "$RV_STEP_HOOK" "$step" "$@"; fi
+exit 0
+`,
+		"shell-checks.sh": `#!/usr/bin/env bash
+set -eu
+if [ -n "${RV_STEP_HOOK:-}" ] && [ -x "$RV_STEP_HOOK" ]; then "$RV_STEP_HOOK" shell-checks "$@"; fi
+exit 0
+`,
+		"release-selftest.sh": `#!/usr/bin/env bash
+set -eu
+if [ -n "${RV_MIDRUN_HOOK:-}" ] && [ -x "$RV_MIDRUN_HOOK" ]; then "$RV_MIDRUN_HOOK"; fi
+if [ -n "${RV_STEP_HOOK:-}" ] && [ -x "$RV_STEP_HOOK" ]; then "$RV_STEP_HOOK" release-selftest "$@"; fi
+exit 0
+`,
+	}
+	for name, body := range stubBodies {
+		if err := os.WriteFile(filepath.Join(scriptsDir, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -87,6 +133,7 @@ exit 0
 	fakeGo := `#!/usr/bin/env bash
 set -eu
 printf '%s %s\n' "$(git rev-parse HEAD)" "$*" >> "` + goLog + `"
+if [ -n "${RV_STEP_HOOK:-}" ] && [ -x "$RV_STEP_HOOK" ]; then "$RV_STEP_HOOK" race-core "$@"; fi
 exit 0
 `
 	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(fakeGo), 0o755); err != nil {
@@ -106,11 +153,21 @@ exit 0
 	return &releaseVerifyFixture{
 		work:      work,
 		repo:      repo,
+		stateDir:  stateDir,
 		fakeBin:   fakeBin,
 		dockerLog: dockerLog,
 		goLog:     goLog,
 		baseEnv:   baseEnv,
 	}
+}
+
+func (f *releaseVerifyFixture) writeHook(t *testing.T, name, body string) string {
+	t.Helper()
+	path := filepath.Join(f.stateDir, name)
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func (f *releaseVerifyFixture) run(t *testing.T, extraEnv []string, args ...string) (int, string) {
@@ -150,12 +207,35 @@ func TestReleaseVerifyPlanDoesNotTouchWorkOrDocker(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("release-verify.sh --plan exit=%d, want 0\n%s", code, out)
 	}
-	if !strings.Contains(out, "[1/10]") || !strings.Contains(out, "[10/10]") {
-		t.Fatalf("plan output missing expected steps:\n%s", out)
+	if !strings.Contains(out, "[1/11]") || !strings.Contains(out, "[11/11]") {
+		t.Fatalf("default --plan output missing 11 planned steps:\n%s", out)
+	}
+	for _, step := range []string{"web-build:", "e2e-image:", "static:", "release-selftest:", "unit:", "race-core:", "integration:", "web-test:", "shell-checks:", "e2e-sqlite:", "e2e-postgres:"} {
+		if !strings.Contains(out, step) {
+			t.Fatalf("default --plan output missing step %q:\n%s", step, out)
+		}
+	}
+	if strings.Contains(out, " load:") {
+		t.Fatalf("default --plan must exclude opt-in load step:\n%s", out)
 	}
 	if !strings.Contains(out, "E2E_BUILD_STATE=<work>/e2e-build") {
 		t.Fatalf("plan output missing placeholder E2E_BUILD_STATE:\n%s", out)
 	}
+	if !strings.Contains(out, "MORNING_BUILD_SKIP_WEB=1") || !strings.Contains(out, "--build-only") {
+		t.Fatalf("plan output missing Phase 0 e2e-image build-only command:\n%s", out)
+	}
+	if !strings.Contains(out, "E2E_STATE_FILE=<work>/e2e-sqlite.env") || !strings.Contains(out, "E2E_STATE_FILE=<work>/e2e-postgres.env") {
+		t.Fatalf("plan output missing isolated E2E_STATE_FILE paths:\n%s", out)
+	}
+
+	codeLoad, outLoad := f.run(t, nil, "--plan", "--with-load")
+	if codeLoad != 0 {
+		t.Fatalf("release-verify.sh --plan --with-load exit=%d, want 0\n%s", codeLoad, outLoad)
+	}
+	if !strings.Contains(outLoad, "[1/12]") || !strings.Contains(outLoad, "[12/12]") || !strings.Contains(outLoad, "load:") {
+		t.Fatalf("--plan --with-load missing 12th load step:\n%s", outLoad)
+	}
+
 	if _, err := os.Stat(canaryPath); err != nil {
 		t.Fatalf("--plan deleted or broke <work>/canary: %v", err)
 	}
@@ -323,10 +403,443 @@ git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgSign
 	if !strings.Contains(receipt, "commit: "+wantSHA+"\n") {
 		t.Fatalf("receipt missing full SHA %s:\n%s", wantSHA, receipt)
 	}
-	for _, step := range []string{"static: exit=0", "unit: exit=0", "integration: exit=0", "race-core: exit=0", "load: exit=0", "web: exit=0", "e2e-sqlite: exit=0", "e2e-postgres: exit=0", "shell-checks: exit=0", "release-selftest: exit=0"} {
+	if !strings.Contains(receipt, "retries: 0\n") {
+		t.Fatalf("clean receipt missing retries: 0:\n%s", receipt)
+	}
+	for _, step := range []string{"web-build: exit=0", "e2e-image: exit=0", "static: exit=0", "release-selftest: exit=0", "unit: exit=0", "race-core: exit=0", "integration: exit=0", "web-test: exit=0", "shell-checks: exit=0", "e2e-sqlite: exit=0", "e2e-postgres: exit=0"} {
 		if !strings.Contains(receipt, step) {
 			t.Fatalf("receipt missing step %q:\n%s", step, receipt)
 		}
+	}
+	if strings.Contains(receipt, "load: exit=") {
+		t.Fatalf("default receipt must not contain opt-in load step:\n%s", receipt)
+	}
+
+	if err := os.RemoveAll(filepath.Join(f.repo, ".local")); err != nil {
+		t.Fatal(err)
+	}
+	code, out = f.run(t, nil, "--with-load")
+	if code != 0 {
+		t.Fatalf("release-verify.sh --with-load exit=%d, want 0\n%s", code, out)
+	}
+	receiptBytes, err = os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatalf("read --with-load receipt %s: %v", receiptPath, err)
+	}
+	if !strings.Contains(string(receiptBytes), "load: exit=0") {
+		t.Fatalf("--with-load receipt missing load step:\n%s", string(receiptBytes))
+	}
+}
+
+func TestReleaseVerifyPhase0PrecedesParallelPhase1Lanes(t *testing.T) {
+	t.Parallel()
+
+	f := setupReleaseVerifyFixture(t)
+	hook := f.writeHook(t, "parallel-barrier.sh", `#!/usr/bin/env bash
+set -eu
+step="$1"
+state="`+f.stateDir+`"
+case "$step" in
+  web-build)
+    : > "$state/web-build.done"
+    ;;
+  e2e-image)
+    [ -f "$state/web-build.done" ] || { echo "e2e-image started before web-build finished" >&2; exit 1; }
+    [ "${MORNING_BUILD_SKIP_WEB:-0}" = "1" ] || { echo "e2e-image missing MORNING_BUILD_SKIP_WEB=1" >&2; exit 1; }
+    : > "$state/e2e-image.done"
+    ;;
+  static)
+    [ -f "$state/web-build.done" ] && [ -f "$state/e2e-image.done" ] || { echo "static started before Phase 0 finished" >&2; exit 1; }
+    : > "$state/barrier-static"
+    i=0
+    while [ ! -f "$state/barrier-e2e" ] && [ "$i" -lt 100 ]; do
+      sleep 0.05
+      i=$((i + 1))
+    done
+    [ -f "$state/barrier-e2e" ] || { echo "static timed out waiting for concurrent e2e lane" >&2; exit 1; }
+    ;;
+  e2e-sqlite)
+    [ -f "$state/web-build.done" ] && [ -f "$state/e2e-image.done" ] || { echo "e2e-sqlite started before Phase 0 finished" >&2; exit 1; }
+    case "${E2E_STATE_FILE:-}" in
+      */e2e-sqlite.env) ;;
+      *) echo "e2e-sqlite missing isolated E2E_STATE_FILE: ${E2E_STATE_FILE:-}" >&2; exit 1 ;;
+    esac
+    : > "$state/barrier-e2e"
+    i=0
+    while [ ! -f "$state/barrier-static" ] && [ "$i" -lt 100 ]; do
+      sleep 0.05
+      i=$((i + 1))
+    done
+    [ -f "$state/barrier-static" ] || { echo "e2e-sqlite timed out waiting for concurrent static lane" >&2; exit 1; }
+    ;;
+  e2e-postgres)
+    case "${E2E_STATE_FILE:-}" in
+      */e2e-postgres.env) ;;
+      *) echo "e2e-postgres missing isolated E2E_STATE_FILE: ${E2E_STATE_FILE:-}" >&2; exit 1 ;;
+    esac
+    ;;
+  *)
+    [ -f "$state/web-build.done" ] && [ -f "$state/e2e-image.done" ] || { echo "$step started before Phase 0 finished" >&2; exit 1; }
+    ;;
+esac
+`)
+
+	code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook})
+	if code != 0 {
+		t.Fatalf("parallel barrier verification exit=%d, want 0\n%s", code, out)
+	}
+}
+
+func TestReleaseVerifyPhase0FailureAbortsBeforePhase1(t *testing.T) {
+	t.Parallel()
+
+	f := setupReleaseVerifyFixture(t)
+	phase1Log := filepath.Join(f.stateDir, "phase1-ran.log")
+	hook := f.writeHook(t, "phase0-fail.sh", `#!/usr/bin/env bash
+set -eu
+step="$1"
+case "$step" in
+  web-build) exit 0 ;;
+  e2e-image) exit 9 ;;
+  *) printf '%s\n' "$step" >> "`+phase1Log+`" ;;
+esac
+`)
+
+	code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook})
+	if code == 0 {
+		t.Fatalf("expected non-zero exit when Phase 0 e2e-image fails:\n%s", out)
+	}
+	if data, err := os.ReadFile(phase1Log); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+		t.Fatalf("Phase 1 steps must not run after Phase 0 failure, got:\n%s", string(data))
+	}
+	receipts, _ := filepath.Glob(filepath.Join(f.repo, ".local", "release-receipts", "*.txt"))
+	if len(receipts) != 0 {
+		t.Fatalf("must not write receipt when Phase 0 fails, got: %v", receipts)
+	}
+}
+
+func TestReleaseVerifyD3SingleStepRetry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("single_failure_passes_on_solo_retry", func(t *testing.T) {
+		t.Parallel()
+		f := setupReleaseVerifyFixture(t)
+		hook := f.writeHook(t, "retry-pass.sh", `#!/usr/bin/env bash
+set -eu
+step="$1"
+count_file="`+f.stateDir+`/count-$step"
+cnt=0
+if [ -f "$count_file" ]; then cnt="$(cat "$count_file")"; fi
+cnt=$((cnt + 1))
+printf '%s\n' "$cnt" > "$count_file"
+if [ "$step" = "shell-checks" ] && [ "$cnt" -eq 1 ]; then
+  echo "transient shell-checks flake" >&2
+  exit 7
+fi
+exit 0
+`)
+
+		code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook})
+		if code != 0 {
+			t.Fatalf("expected exit 0 after successful solo retry, got %d\n%s", code, out)
+		}
+		wantShort := strings.TrimSpace(runGitOutput(t, f.repo, "rev-parse", "--short", "HEAD"))
+		receiptBytes, err := os.ReadFile(filepath.Join(f.repo, ".local", "release-receipts", wantShort+".txt"))
+		if err != nil {
+			t.Fatalf("read receipt after retry: %v\n%s", err, out)
+		}
+		receipt := string(receiptBytes)
+		for _, want := range []string{
+			"retries: 1\n",
+			"retried_step: shell-checks\n",
+			"shell-checks: exit=0 ",
+			"(attempt1=exit:7 ",
+			"; retry1=exit:0 ",
+		} {
+			if !strings.Contains(receipt, want) {
+				t.Fatalf("receipt missing %q:\n%s", want, receipt)
+			}
+		}
+		cntRaw, err := os.ReadFile(filepath.Join(f.stateDir, "count-shell-checks"))
+		if err != nil || strings.TrimSpace(string(cntRaw)) != "2" {
+			t.Fatalf("expected shell-checks to run exactly twice, got %q (err=%v)", strings.TrimSpace(string(cntRaw)), err)
+		}
+	})
+
+	t.Run("single_failure_fails_again_on_retry", func(t *testing.T) {
+		t.Parallel()
+		f := setupReleaseVerifyFixture(t)
+		hook := f.writeHook(t, "retry-fail.sh", `#!/usr/bin/env bash
+set -eu
+step="$1"
+count_file="`+f.stateDir+`/count-$step"
+cnt=0
+if [ -f "$count_file" ]; then cnt="$(cat "$count_file")"; fi
+cnt=$((cnt + 1))
+printf '%s\n' "$cnt" > "$count_file"
+if [ "$step" = "web-test" ]; then
+  exit 3
+fi
+exit 0
+`)
+
+		code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook})
+		if code == 0 {
+			t.Fatalf("expected non-zero exit when retry also fails:\n%s", out)
+		}
+		cntRaw, err := os.ReadFile(filepath.Join(f.stateDir, "count-web-test"))
+		if err != nil || strings.TrimSpace(string(cntRaw)) != "2" {
+			t.Fatalf("expected web-test to run twice (attempt1 + retry1), got %q (err=%v)", strings.TrimSpace(string(cntRaw)), err)
+		}
+		if !strings.Contains(out, "attempt1=exit:3") || !strings.Contains(out, "retry1=exit:3") {
+			t.Fatalf("summary missing attempt1 and retry1 results:\n%s", out)
+		}
+		receipts, _ := filepath.Glob(filepath.Join(f.repo, ".local", "release-receipts", "*.txt"))
+		if len(receipts) != 0 {
+			t.Fatalf("must not write receipt when retry fails, got: %v", receipts)
+		}
+	})
+
+	t.Run("two_failures_never_retry", func(t *testing.T) {
+		t.Parallel()
+		f := setupReleaseVerifyFixture(t)
+		hook := f.writeHook(t, "two-fail.sh", `#!/usr/bin/env bash
+set -eu
+step="$1"
+count_file="`+f.stateDir+`/count-$step"
+cnt=0
+if [ -f "$count_file" ]; then cnt="$(cat "$count_file")"; fi
+cnt=$((cnt + 1))
+printf '%s\n' "$cnt" > "$count_file"
+if [ "$step" = "web-test" ] || [ "$step" = "unit" ]; then
+  exit 4
+fi
+exit 0
+`)
+
+		code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook})
+		if code == 0 {
+			t.Fatalf("expected non-zero exit when two steps fail:\n%s", out)
+		}
+		for _, step := range []string{"web-test", "unit"} {
+			cntRaw, err := os.ReadFile(filepath.Join(f.stateDir, "count-"+step))
+			if err != nil || strings.TrimSpace(string(cntRaw)) != "1" {
+				t.Fatalf("expected %s to run only once with >1 failures, got %q (err=%v)", step, strings.TrimSpace(string(cntRaw)), err)
+			}
+		}
+		receipts, _ := filepath.Glob(filepath.Join(f.repo, ".local", "release-receipts", "*.txt"))
+		if len(receipts) != 0 {
+			t.Fatalf("must not write receipt when two steps fail, got: %v", receipts)
+		}
+	})
+
+	t.Run("no_retry_flag_disables_retry", func(t *testing.T) {
+		t.Parallel()
+		f := setupReleaseVerifyFixture(t)
+		hook := f.writeHook(t, "no-retry.sh", `#!/usr/bin/env bash
+set -eu
+step="$1"
+count_file="`+f.stateDir+`/count-$step"
+cnt=0
+if [ -f "$count_file" ]; then cnt="$(cat "$count_file")"; fi
+cnt=$((cnt + 1))
+printf '%s\n' "$cnt" > "$count_file"
+if [ "$step" = "shell-checks" ]; then
+  exit 5
+fi
+exit 0
+`)
+
+		code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook}, "--no-retry")
+		if code == 0 {
+			t.Fatalf("expected non-zero exit with --no-retry:\n%s", out)
+		}
+		cntRaw, err := os.ReadFile(filepath.Join(f.stateDir, "count-shell-checks"))
+		if err != nil || strings.TrimSpace(string(cntRaw)) != "1" {
+			t.Fatalf("expected shell-checks to run only once with --no-retry, got %q (err=%v)", strings.TrimSpace(string(cntRaw)), err)
+		}
+		receipts, _ := filepath.Glob(filepath.Join(f.repo, ".local", "release-receipts", "*.txt"))
+		if len(receipts) != 0 {
+			t.Fatalf("must not write receipt with --no-retry failure, got: %v", receipts)
+		}
+	})
+
+	t.Run("dirty_tree_or_head_drift_blocks_retry", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []string{"dirty", "head_drift"} {
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				f := setupReleaseVerifyFixture(t)
+				mutate := `printf 'dirty\n' > dirty-before-retry.txt`
+				if mode == "head_drift" {
+					mutate = `printf 'drift\n' > drift-before-retry.txt
+git add drift-before-retry.txt
+git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgSign=false -c core.hooksPath=/dev/null commit -q -m "drift before retry"`
+				}
+				hook := f.writeHook(t, "mutate-"+mode+".sh", `#!/usr/bin/env bash
+set -eu
+step="$1"
+count_file="`+f.stateDir+`/count-$step"
+cnt=0
+if [ -f "$count_file" ]; then cnt="$(cat "$count_file")"; fi
+cnt=$((cnt + 1))
+printf '%s\n' "$cnt" > "$count_file"
+if [ "$step" = "shell-checks" ]; then
+  `+mutate+`
+  exit 6
+fi
+exit 0
+`)
+
+				code, out := f.run(t, []string{"RV_STEP_HOOK=" + hook}, "--allow-unmerged")
+				if code == 0 {
+					t.Fatalf("expected non-zero exit when %s occurs before retry:\n%s", mode, out)
+				}
+				cntRaw, err := os.ReadFile(filepath.Join(f.stateDir, "count-shell-checks"))
+				if err != nil || strings.TrimSpace(string(cntRaw)) != "1" {
+					t.Fatalf("expected retry to be refused on %s, got count=%q (err=%v)\n%s", mode, strings.TrimSpace(string(cntRaw)), err, out)
+				}
+				receipts, _ := filepath.Glob(filepath.Join(f.repo, ".local", "release-receipts", "*.txt"))
+				if len(receipts) != 0 {
+					t.Fatalf("must not write receipt when retry is refused (%s), got: %v", mode, receipts)
+				}
+			})
+		}
+	})
+}
+
+func TestReleaseVerifyInterruptKillsTrappingLaneBeforeLockRelease(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		killPG bool
+	}{
+		{name: "parent_sigterm", killPG: false},
+		{name: "process_group_sigterm", killPG: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := setupReleaseVerifyFixture(t)
+			childPidFile := filepath.Join(f.stateDir, "static.pid")
+			enteredFile := filepath.Join(f.stateDir, "static.entered")
+			termFile := filepath.Join(f.stateDir, "term")
+			releaseFile := filepath.Join(f.stateDir, "static.release")
+			doneFile := filepath.Join(f.stateDir, "done")
+
+			hook := f.writeHook(t, "trap-static.sh", `#!/usr/bin/env bash
+set -u
+if [ "$1" = "static" ]; then
+  trap 'touch "`+termFile+`"' TERM
+  printf '%s\n' "$$" > "`+childPidFile+`"
+  : > "`+enteredFile+`"
+  while [ ! -e "`+releaseFile+`" ]; do
+    sleep 0.05 || true
+  done
+  printf 'done\n' > "`+doneFile+`"
+fi
+exit 0
+`)
+
+			cmd := exec.CommandContext(t.Context(), "/bin/bash", "scripts/release-verify.sh")
+			cmd.Dir = f.repo
+			cmd.Env = append(append([]string(nil), f.baseEnv...), "RV_STEP_HOOK="+hook)
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			out := &lockedBuffer{}
+			cmd.Stdout = out
+			cmd.Stderr = out
+			if err := cmd.Start(); err != nil {
+				t.Fatalf("start release-verify.sh: %v", err)
+			}
+			parentPID := cmd.Process.Pid
+
+			var childPID int
+			t.Cleanup(func() {
+				_ = os.WriteFile(releaseFile, []byte("cleanup\n"), 0o644)
+				_ = syscall.Kill(-parentPID, syscall.SIGKILL)
+				if childPID > 0 {
+					_ = syscall.Kill(-childPID, syscall.SIGKILL)
+					_ = syscall.Kill(childPID, syscall.SIGKILL)
+				}
+			})
+
+			waitForFile(t, enteredFile, 5*time.Second)
+			lockDir := filepath.Join(f.repo, ".git", "morning-candidate.lock")
+			waitForFile(t, lockDir, 5*time.Second)
+
+			pidRaw, err := os.ReadFile(childPidFile)
+			if err != nil {
+				t.Fatalf("read child pid: %v", err)
+			}
+			childPID, err = strconv.Atoi(strings.TrimSpace(string(pidRaw)))
+			if err != nil {
+				t.Fatalf("parse child pid %q: %v", string(pidRaw), err)
+			}
+
+			pidAlive := func(pid int) bool {
+				if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+					return false
+				}
+				statOut, err := exec.CommandContext(t.Context(), "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+				if err != nil {
+					return false
+				}
+				stat := strings.TrimSpace(string(statOut))
+				return stat != "" && !strings.ContainsAny(stat, "Zz")
+			}
+
+			if !pidAlive(childPID) {
+				t.Fatalf("expected trapping child PID %d to be alive before SIGTERM", childPID)
+			}
+
+			if tc.killPG {
+				if err := syscall.Kill(-parentPID, syscall.SIGTERM); err != nil {
+					t.Fatalf("send SIGTERM to process group -%d: %v", parentPID, err)
+				}
+			} else {
+				if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+					t.Fatalf("send SIGTERM to parent PID %d: %v", parentPID, err)
+				}
+			}
+
+			waitDone := make(chan error, 1)
+			go func() { waitDone <- cmd.Wait() }()
+			select {
+			case waitErr := <-waitDone:
+				if waitErr == nil {
+					t.Fatalf("release-verify.sh exited 0 after SIGTERM, want exit 130:\n%s", out.String())
+				}
+				if exitErr, ok := errors.AsType[*exec.ExitError](waitErr); !ok || exitErr.ExitCode() != 130 {
+					t.Fatalf("release-verify.sh err=%v, want exit 130:\n%s", waitErr, out.String())
+				}
+			case <-time.After(10 * time.Second):
+				_ = syscall.Kill(-parentPID, syscall.SIGKILL)
+				t.Fatalf("timed out waiting for release-verify.sh after SIGTERM:\n%s", out.String())
+			}
+
+			if _, err := os.Stat(lockDir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("candidate lock still present after release-verify.sh exited: err=%v\n%s", err, out.String())
+			}
+
+			childAliveAfterExit := pidAlive(childPID)
+			if err := os.WriteFile(releaseFile, []byte("open\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(250 * time.Millisecond)
+
+			_, termErr := os.Stat(termFile)
+			_, doneErr := os.Stat(doneFile)
+			if childAliveAfterExit || !errors.Is(doneErr, os.ErrNotExist) {
+				t.Fatalf("SIGTERM leaked trapping static child PID %d past lock release: childAliveAfterExit=%v doneWritten=%v termTrapped=%v\n%s",
+					childPID, childAliveAfterExit, doneErr == nil, termErr == nil, out.String())
+			}
+			if termErr != nil {
+				t.Fatalf("expected trapping static child to observe SIGTERM before SIGKILL escalation: %v\n%s", termErr, out.String())
+			}
+		})
 	}
 }
 
@@ -352,5 +865,210 @@ func waitForFile(t *testing.T, path string, timeout time.Duration) {
 			t.Fatalf("timed out waiting for file %s", path)
 		}
 		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func TestWebE2EBuildOnlyAndStateFile(t *testing.T) {
+	t.Parallel()
+
+	repoRoot, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	repo := filepath.Join(work, "repo")
+	scriptsDir := filepath.Join(repo, "scripts")
+	deployDir := filepath.Join(repo, "deploy")
+	fakeBin := filepath.Join(work, "bin")
+	stateDir := filepath.Join(work, "state")
+	for _, dir := range []string{scriptsDir, deployDir, fakeBin, stateDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, name := range []string{"web-e2e.sh", "candidate-lock.sh"} {
+		data, err := os.ReadFile(filepath.Join(repoRoot, "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(scriptsDir, name), data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte("services:\n  morning:\n    image: test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deployDir, ".env.example"), []byte("MORNING_ADMIN_KEY=fixture\nMORNING_PUBLIC_URL=\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	buildLog := filepath.Join(stateDir, "build.log")
+	buildStub := `#!/usr/bin/env bash
+set -eu
+printf 'skip_web=%s args=%s\n' "${MORNING_BUILD_SKIP_WEB:-0}" "$*" >> "` + buildLog + `"
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(scriptsDir, "build.sh"), []byte(buildStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	dockerLog := filepath.Join(stateDir, "docker.log")
+	builtImages := filepath.Join(stateDir, "images")
+	fakeDocker := `#!/usr/bin/env bash
+set -eu
+printf '%s\n' "$*" >> "` + dockerLog + `"
+case "${1:-}" in
+  version)
+    echo arm64
+    ;;
+  compose)
+    if [ "${2:-}" = version ]; then
+      echo "Docker Compose version v2.0.0"
+      exit 0
+    fi
+    if printf '%s\n' "$*" | grep -Fq ' config '; then
+      url=""
+      if [ -f .env ]; then
+        url="$(sed -n 's/^MORNING_PUBLIC_URL=//p' .env | tail -n 1)"
+      fi
+      printf '{"services":{"morning":{"environment":{"MORNING_PUBLIC_URL":"%s"}}}}\n' "$url"
+      exit 0
+    fi
+    exit 0
+    ;;
+  build)
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = "-t" ]; then
+        shift
+        printf '%s\n' "$1" >> "` + builtImages + `"
+      fi
+      shift
+    done
+    exit 0
+    ;;
+  image)
+    if [ "${2:-}" = inspect ]; then
+      if [ -f "` + builtImages + `" ] && grep -Fxq "$3" "` + builtImages + `"; then
+        exit 0
+      fi
+      exit 1
+    fi
+    exit 0
+    ;;
+  network)
+    echo "172.17.0.1"
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(fakeBin, "docker"), []byte(fakeDocker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeGo := `#!/usr/bin/env bash
+set -eu
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    shift
+    mkdir -p "$(dirname "$1")"
+    printf '#!/bin/sh\nexit 0\n' > "$1"
+    chmod +x "$1"
+  fi
+  shift
+done
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(fakeGo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	runGit(t, repo, "init", "-q")
+
+	runE2E := func(extraEnv []string, args ...string) (int, string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "/bin/bash", append([]string{"scripts/web-e2e.sh"}, args...)...)
+		cmd.Dir = repo
+		cmd.Env = append(append([]string(nil), os.Environ()...),
+			"PATH="+fakeBin+":"+os.Getenv("PATH"),
+			"TMPDIR="+work,
+		)
+		cmd.Env = append(cmd.Env, extraEnv...)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return 0, string(out)
+		}
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			return exitErr.ExitCode(), string(out)
+		}
+		t.Fatalf("run web-e2e.sh %v: %v", args, err)
+		return -1, ""
+	}
+
+	code, out := runE2E([]string{"E2E_BUILD_STATE="}, "--build-only")
+	if code != 2 {
+		t.Fatalf("--build-only without E2E_BUILD_STATE exit=%d, want 2\n%s", code, out)
+	}
+
+	buildState := filepath.Join(stateDir, "e2e-build")
+	code, out = runE2E([]string{"E2E_BUILD_STATE=" + buildState, "MORNING_BUILD_SKIP_WEB=1"}, "--build-only")
+	if code != 0 {
+		t.Fatalf("--build-only exit=%d, want 0\n%s", code, out)
+	}
+	stateRaw, err := os.ReadFile(buildState)
+	if err != nil {
+		t.Fatalf("read E2E_BUILD_STATE: %v", err)
+	}
+	stateLines := strings.Split(strings.TrimSpace(string(stateRaw)), "\n")
+	if len(stateLines) != 2 || !strings.HasPrefix(stateLines[0], "morning-e2e:") || stateLines[1] != "linux/arm64" {
+		t.Fatalf("unexpected E2E_BUILD_STATE content: %q", string(stateRaw))
+	}
+	buildLogRaw, err := os.ReadFile(buildLog)
+	if err != nil || !strings.Contains(string(buildLogRaw), "skip_web=1 args=linux arm64") {
+		t.Fatalf("expected build.sh to inherit MORNING_BUILD_SKIP_WEB=1, got %q (err=%v)", string(buildLogRaw), err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "bin", "e2e", "last-run.env")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("--build-only must not write bin/e2e/last-run.env")
+	}
+
+	dockerBefore, _ := os.ReadFile(dockerLog)
+	code, out = runE2E([]string{"E2E_BUILD_STATE=" + buildState}, "--build-only")
+	if code != 0 {
+		t.Fatalf("idempotent second --build-only exit=%d, want 0\n%s", code, out)
+	}
+	buildLogAfter, _ := os.ReadFile(buildLog)
+	if string(buildLogAfter) != string(buildLogRaw) {
+		t.Fatalf("idempotent --build-only re-ran build.sh:\n%s", string(buildLogAfter))
+	}
+	dockerAfter, _ := os.ReadFile(dockerLog)
+	if strings.Contains(string(dockerAfter[len(dockerBefore):]), "build --platform") {
+		t.Fatalf("idempotent --build-only re-ran docker build:\n%s", string(dockerAfter[len(dockerBefore):]))
+	}
+
+	customStateFile := filepath.Join(stateDir, "isolated", "sqlite.env")
+	dockerBefore, _ = os.ReadFile(dockerLog)
+	code, out = runE2E([]string{
+		"E2E_BUILD_STATE=" + buildState,
+		"E2E_STATE_FILE=" + customStateFile,
+		"E2E_ARTIFACT_DIR=" + filepath.Join(stateDir, "artifacts"),
+	})
+	if code != 0 {
+		t.Fatalf("shared-image E2E run with E2E_STATE_FILE exit=%d, want 0\n%s", code, out)
+	}
+	if _, err := os.Stat(customStateFile); err != nil {
+		t.Fatalf("expected isolated E2E_STATE_FILE %s to be written: %v", customStateFile, err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "bin", "e2e", "last-run.env")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("E2E_STATE_FILE override must not write default bin/e2e/last-run.env")
+	}
+	buildLogFinal, _ := os.ReadFile(buildLog)
+	if string(buildLogFinal) != string(buildLogRaw) {
+		t.Fatalf("SHARED_IMAGE=1 run must not invoke build.sh:\n%s", string(buildLogFinal))
+	}
+	dockerFinal, _ := os.ReadFile(dockerLog)
+	if strings.Contains(string(dockerFinal[len(dockerBefore):]), "build --platform") {
+		t.Fatalf("SHARED_IMAGE=1 run must not invoke docker build:\n%s", string(dockerFinal[len(dockerBefore):]))
 	}
 }

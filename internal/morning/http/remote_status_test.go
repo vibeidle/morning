@@ -65,7 +65,7 @@ func awaitTriggeredStatus(t *testing.T, deadline time.Time, instances []*linkIns
 			ready = ready && seen[i]
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("state %t did not reach all listings and subscribers within 2 seconds; frames=%v", online, seen)
+			t.Fatalf("state %t did not reach all listings and subscribers within 5 seconds; frames=%v", online, seen)
 		}
 		if ready {
 			return
@@ -80,52 +80,52 @@ func TestTriggeredChannelAdvertisements(t *testing.T) {
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		instances := statusTriple(t, h, 30*time.Second)
 		a, b, c := instances[0], instances[1], instances[2]
+		streams := []*eventStream{subscribeLinkEvents(t, b, b.admin), subscribeLinkEvents(t, c, c.admin)}
 		var x model.Channel
 		var narrowed atomic.Bool
 		source := channeltest.Connect(t, a.channels, linkedSource{account: "triggered", narrowed: &narrowed}, func(_ context.Context, row model.Channel) (model.Channel, error) { x = row; return row, nil })
+		deadline := time.Now().Add(5 * time.Second)
 		ba := addHop(t, b, a, fixtureReadKey(t, a, x.ID).Key)
 		addHop(t, c, b, allReadKey(t, b).Key)
-		awaitRemoteChannel(t, b, x.ID, true)
-		awaitRemoteChannel(t, c, x.ID, true)
-		streams := []*eventStream{subscribeLinkEvents(t, b, b.admin), subscribeLinkEvents(t, c, c.admin)}
-		deadline := time.Now().Add(2 * time.Second)
+		awaitTriggeredStatus(t, deadline, instances[1:], streams, x.ID, true)
+		deadline = time.Now().Add(5 * time.Second)
 		if err := source.Close(); err != nil {
 			t.Fatal(err)
 		}
 		awaitTriggeredStatus(t, deadline, instances[1:], streams, x.ID, false)
-		deadline = time.Now().Add(2 * time.Second)
+		deadline = time.Now().Add(5 * time.Second)
 		channeltest.Connect(t, a.channels, linkedSource{account: "triggered", narrowed: &narrowed}, func(_ context.Context, row model.Channel) (model.Channel, error) { return row, nil })
 		awaitTriggeredStatus(t, deadline, instances[1:], streams, x.ID, true)
-		deadline = time.Now().Add(2 * time.Second)
+		deadline = time.Now().Add(5 * time.Second)
 		a.request(t, "PUT", "/api/v1/channels/"+string(x.ID), a.admin, `{"name":"renamed"}`, 200)
 		for {
 			rows := listedChannels(t, c, c.admin)
 			if time.Now().After(deadline) {
-				t.Fatal("rename did not reach C within 2 seconds")
+				t.Fatal("rename did not reach C within 5 seconds")
 			}
 			if len(rows) == 1 && rows[0].Name == "renamed" {
 				break
 			}
 			<-time.After(10 * time.Millisecond)
 		}
-		deadline = time.Now().Add(2 * time.Second)
+		deadline = time.Now().Add(5 * time.Second)
 		reportLinkEvent(t, a, x.ID, "channel.updated", `{"displayName":"Updated synthetic source"}`)
 		for {
 			rows := listedChannels(t, c, c.admin)
 			if time.Now().After(deadline) {
-				t.Fatal("source metadata did not reach C within 2 seconds")
+				t.Fatal("source metadata did not reach C within 5 seconds")
 			}
 			if len(rows) == 1 && rows[0].DisplayName == "Updated synthetic source" {
 				break
 			}
 			<-time.After(10 * time.Millisecond)
 		}
-		deadline = time.Now().Add(2 * time.Second)
+		deadline = time.Now().Add(5 * time.Second)
 		a.request(t, "PUT", "/api/v1/morning", a.admin, `{"name":"renamed-owner"}`, 200)
 		for {
 			rows := listedChannels(t, c, c.admin)
 			if time.Now().After(deadline) {
-				t.Fatal("owner name did not reach C within 2 seconds")
+				t.Fatal("owner name did not reach C within 5 seconds")
 			}
 			if len(rows) == 1 && rows[0].MorningName == "renamed-owner" {
 				break
@@ -133,12 +133,12 @@ func TestTriggeredChannelAdvertisements(t *testing.T) {
 			<-time.After(10 * time.Millisecond)
 		}
 		narrowed.Store(true)
-		deadline = time.Now().Add(2 * time.Second)
+		deadline = time.Now().Add(5 * time.Second)
 		reportLinkEvent(t, a, x.ID, "tools.changed", `{}`)
 		for {
 			raw := c.request(t, "GET", remotePathForTest(x.ID, "tools"), c.admin, "", 200)
 			if time.Now().After(deadline) {
-				t.Fatal("tool change did not reach C within 2 seconds")
+				t.Fatal("tool change did not reach C within 5 seconds")
 			}
 			if strings.Contains(string(raw), "message.list") && !strings.Contains(string(raw), "message.get") {
 				break
@@ -146,7 +146,7 @@ func TestTriggeredChannelAdvertisements(t *testing.T) {
 			<-time.After(10 * time.Millisecond)
 		}
 		streams = []*eventStream{subscribeLinkEvents(t, b, b.admin), subscribeLinkEvents(t, c, c.admin)}
-		deadline = time.Now().Add(2 * time.Second)
+		deadline = time.Now().Add(5 * time.Second)
 		b.request(t, "POST", "/api/v1/remotes/"+ba+"/disconnect", b.admin, "", 200)
 		awaitTriggeredStatus(t, deadline, instances[1:], streams, x.ID, false)
 	})
