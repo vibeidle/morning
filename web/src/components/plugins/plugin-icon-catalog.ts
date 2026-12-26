@@ -23,12 +23,12 @@ function kebabToPascal(name: string): string {
 export function resolveLucideIconFromCatalog(name: string): LucideIcon | null {
   const normalized = name.trim().toLowerCase();
   if (!normalized) return null;
-  const alias = LUCIDE_ALIASES[normalized];
-  if (alias && Object.prototype.hasOwnProperty.call(icons, alias)) {
+  const alias = Object.hasOwn(LUCIDE_ALIASES, normalized) ? LUCIDE_ALIASES[normalized] : undefined;
+  if (alias && Object.hasOwn(icons, alias)) {
     return icons[alias as keyof typeof icons];
   }
   const pascal = kebabToPascal(normalized);
-  if (Object.prototype.hasOwnProperty.call(icons, pascal)) {
+  if (Object.hasOwn(icons, pascal)) {
     return icons[pascal as keyof typeof icons];
   }
   return null;

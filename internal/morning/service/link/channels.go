@@ -88,6 +88,10 @@ func (s *Service) advertisement(ctx context.Context, principal *auth.Principal, 
 }
 
 func (s *Service) advertisementWithLocal(ctx context.Context, principal *auth.Principal, neighbour base.MorningID, localRows []model.RemoteChannel) ([]byte, error) {
+	return s.advertisementWithLocalForPeer(ctx, principal, neighbour, localRows, true)
+}
+
+func (s *Service) advertisementWithLocalForPeer(ctx context.Context, principal *auth.Principal, neighbour base.MorningID, localRows []model.RemoteChannel, includeIcon bool) ([]byte, error) {
 	rows, err := s.advertisementEntriesWithLocal(ctx, principal, neighbour, localRows)
 	if err != nil {
 		return nil, err
@@ -99,8 +103,12 @@ func (s *Service) advertisementWithLocal(ctx context.Context, principal *auth.Pr
 		for _, t := range item.Tools {
 			tools = append(tools, channelclient.ToolSpec{Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema, OutputSchema: t.OutputSchema, TimeoutSeconds: t.TimeoutSeconds, ReadOnly: t.ReadOnly, Stream: t.Stream})
 		}
-		icon, _ := row.DecodeIcon()
-		items = append(items, advertisement{Permission: item.Permission, Degree: item.Degree, OwnerTimestamp: item.OwnerTimestamp, MorningName: item.MorningName, ID: row.ID, MorningID: row.MorningID, Type: row.ChannelType, AccountID: row.AccountID, SelfID: row.SelfID, Name: row.Name, DisplayName: row.DisplayName, AvatarURL: row.AvatarURL, Icon: wireChannelIcon(icon), Payload: row.Payload.Bytes(), HasOwnerBackup: item.HasOwnerBackup, Online: item.Online, Visited: item.Visited, DirectoryOwnerID: item.DirectoryOwnerID, DirectorySyncEpoch: item.DirectorySyncEpoch, DirectorySeq: item.DirectorySeq, Tools: tools, ToolsError: item.ToolsError})
+		var icon *channelclient.ChannelIcon
+		if includeIcon {
+			decoded, _ := row.DecodeIcon()
+			icon = wireChannelIcon(decoded)
+		}
+		items = append(items, advertisement{Permission: item.Permission, Degree: item.Degree, OwnerTimestamp: item.OwnerTimestamp, MorningName: item.MorningName, ID: row.ID, MorningID: row.MorningID, Type: row.ChannelType, AccountID: row.AccountID, SelfID: row.SelfID, Name: row.Name, DisplayName: row.DisplayName, AvatarURL: row.AvatarURL, Icon: icon, Payload: row.Payload.Bytes(), HasOwnerBackup: item.HasOwnerBackup, Online: item.Online, Visited: item.Visited, DirectoryOwnerID: item.DirectoryOwnerID, DirectorySyncEpoch: item.DirectorySyncEpoch, DirectorySeq: item.DirectorySeq, Tools: tools, ToolsError: item.ToolsError})
 	}
 	return json.Marshal(struct {
 		Items []advertisement `json:"items"`

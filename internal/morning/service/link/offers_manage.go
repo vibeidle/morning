@@ -203,6 +203,10 @@ func (s *Service) catalogOffersPayload(ctx context.Context, principal *auth.Prin
 }
 
 func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *auth.Principal, neighbour base.MorningID, localRows []model.RemoteChannel) ([]byte, error) {
+	return s.catalogOffersPayloadWithLocalForPeer(ctx, principal, neighbour, localRows, true)
+}
+
+func (s *Service) catalogOffersPayloadWithLocalForPeer(ctx context.Context, principal *auth.Principal, neighbour base.MorningID, localRows []model.RemoteChannel, includeIcon bool) ([]byte, error) {
 	local, err := s.store.Morning(ctx)
 	if err != nil {
 		return nil, err
@@ -233,7 +237,11 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 				continue
 			}
 		}
-		icon, _ := row.DecodeIcon()
+		var wireIcon *channelclient.ChannelIcon
+		if includeIcon {
+			icon, _ := row.DecodeIcon()
+			wireIcon = wireChannelIcon(icon)
+		}
 		byID[row.ID] = channelOfferWire{
 			ID:             row.ID,
 			Permission:     perm,
@@ -246,7 +254,7 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 			Name:           row.Name,
 			DisplayName:    row.DisplayName,
 			AvatarURL:      row.AvatarURL,
-			Icon:           wireChannelIcon(icon),
+			Icon:           wireIcon,
 			Payload:        row.Payload.Bytes(),
 			HasOwnerBackup: item.HasOwnerBackup,
 			Online:         item.Online,
@@ -273,7 +281,11 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 			if principal.CanWriteChannel(id) {
 				perm = permissionAll
 			}
-			icon, _ := row.DecodeIcon()
+			var wireIcon *channelclient.ChannelIcon
+			if includeIcon {
+				icon, _ := row.DecodeIcon()
+				wireIcon = wireChannelIcon(icon)
+			}
 			byID[row.ID] = channelOfferWire{
 				ID:             row.ID,
 				Permission:     perm,
@@ -286,7 +298,7 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 				Name:           row.Name,
 				DisplayName:    row.DisplayName,
 				AvatarURL:      row.AvatarURL,
-				Icon:           wireChannelIcon(icon),
+				Icon:           wireIcon,
 				Payload:        row.Payload.Bytes(),
 				HasOwnerBackup: row.HasOwnerBackup,
 				Online:         false,
@@ -339,7 +351,11 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 					continue
 				}
 				visited := dedupeMornings(append(slices.Clone(baseVisited), local.ID)...)
-				icon, _ := e.Channel.DecodeIcon()
+				var wireIcon *channelclient.ChannelIcon
+				if includeIcon {
+					icon, _ := e.Channel.DecodeIcon()
+					wireIcon = wireChannelIcon(icon)
+				}
 				cand := channelOfferWire{
 					ID:             e.Channel.ID,
 					Permission:     perm,
@@ -352,7 +368,7 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 					Name:           e.Channel.Name,
 					DisplayName:    e.Channel.DisplayName,
 					AvatarURL:      e.Channel.AvatarURL,
-					Icon:           wireChannelIcon(icon),
+					Icon:           wireIcon,
 					Payload:        e.Channel.Payload.Bytes(),
 					HasOwnerBackup: e.HasOwnerBackup,
 					Online:         e.Online,
@@ -398,7 +414,11 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 					continue
 				}
 				visited := dedupeMornings(append(slices.Clone(baseVisited), local.ID)...)
-				icon, _ := po.DecodeIcon()
+				var wireIcon *channelclient.ChannelIcon
+				if includeIcon {
+					icon, _ := po.DecodeIcon()
+					wireIcon = wireChannelIcon(icon)
+				}
 				byID[po.ChannelID] = channelOfferWire{
 					ID:             po.ChannelID,
 					Permission:     perm,
@@ -411,7 +431,7 @@ func (s *Service) catalogOffersPayloadWithLocal(ctx context.Context, principal *
 					Name:           po.Name,
 					DisplayName:    po.DisplayName,
 					AvatarURL:      po.AvatarURL,
-					Icon:           wireChannelIcon(icon),
+					Icon:           wireIcon,
 					Payload:        po.Payload.Bytes(),
 					HasOwnerBackup: po.HasOwnerBackup,
 					Online:         false,
@@ -1635,10 +1655,7 @@ func (s *Service) ReplaceIdentity(ctx context.Context, ref, rawURL, key string, 
 			return model.InstanceLink{}, errors.ErrUnavailable
 		}
 		s.startOutbound(newRow, session)
-		if remote.AcceptsShares != nil {
-			v := *remote.AcceptsShares
-			s.outbound[newRow.ID].peerAcceptsShares = &v
-		}
+		applyRemoteHandshakeLocked(s.outbound[newRow.ID], remote)
 		committed = true
 		s.mu.Unlock()
 		s.syncStatuses()
@@ -1709,10 +1726,7 @@ func (s *Service) ReplaceIdentity(ctx context.Context, ref, rawURL, key string, 
 		delete(s.inbound, old.ID)
 	}
 	s.startOutbound(newRow, session)
-	if remote.AcceptsShares != nil {
-		v := *remote.AcceptsShares
-		s.outbound[newRow.ID].peerAcceptsShares = &v
-	}
+	applyRemoteHandshakeLocked(s.outbound[newRow.ID], remote)
 	s.notifyAdvertisements()
 	committed = true
 	s.mu.Unlock()

@@ -453,6 +453,11 @@ const (
 	// LinkKeyRestrictedHeader reports whether the authenticated key has restricted (non-admin) channel visibility;
 	// carried outside X-Morning-Link JSON so older morning-link/1 dialers using RejectUnknownMembers stay wire-compatible.
 	LinkKeyRestrictedHeader = "X-Morning-Key-Restricted"
+	// LinkCapabilitiesHeader carries comma-separated optional wire capabilities outside X-Morning-Link JSON
+	// so baseline morning-link/1 peers reject no unknown handshake fields.
+	LinkCapabilitiesHeader = "X-Morning-Link-Capabilities"
+	// LinkCapabilityChannelIcon advertises support for optional channel icon fields in /channels and /offers payloads.
+	LinkCapabilityChannelIcon = "channel_icon"
 	// LinkReasonPeerPaused indicates the accepting peer has paused this inbound link.
 	LinkReasonPeerPaused = "peer_paused"
 )

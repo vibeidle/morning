@@ -8,6 +8,7 @@ import {
   type ChannelIconKey,
 } from "@/components/channel-icon";
 import { VendorMark, type VendorIconKey } from "@/components/model-vendor-icon";
+import { PluginIcon } from "@/components/plugins/plugin-icon";
 
 afterEach(() => {
   cleanup();
@@ -127,6 +128,24 @@ describe("ChannelIcon custom protocol icon priority and sanitization", () => {
     const unknown = render(<ChannelIcon type="discord" icon={{ name: "totally-unknown-lucide-xyz" }} size={16} />);
     expect(unknown.container.querySelector('svg[data-channel-icon="discord"]')).not.toBeNull();
     unknown.unmount();
+  });
+
+  it("ignores Object.prototype keys like constructor without crashing React", () => {
+    for (const protoName of ["constructor", "tostring", "valueof"]) {
+      const builtIn = render(<ChannelIcon type="discord" icon={{ name: protoName }} size={16} />);
+      expect(builtIn.container.querySelector('svg[data-channel-icon="discord"]')).not.toBeNull();
+      expect(builtIn.container.querySelector("[data-channel-custom-icon]")).toBeNull();
+      builtIn.unmount();
+
+      const custom = render(<ChannelIcon type="custom-radio" icon={{ name: protoName }} size={16} />);
+      expect(custom.container.querySelector("svg[data-channel-fallback='default']")).not.toBeNull();
+      expect(custom.container.querySelector("[data-channel-custom-icon]")).toBeNull();
+      custom.unmount();
+
+      const plugin = render(<PluginIcon icon={protoName} />);
+      expect(plugin.container.querySelector("svg")).not.toBeNull();
+      plugin.unmount();
+    }
   });
 
   it("renders a valid single-path SVG icon in stroke (default) and fill modes using currentColor", () => {

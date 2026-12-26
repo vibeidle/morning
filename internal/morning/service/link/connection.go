@@ -112,10 +112,7 @@ func (s *Service) runOutbound(c *connection) {
 				s.mu.Lock()
 				c.session = session
 				c.transport = session.Transport()
-				if remote.AcceptsShares != nil {
-					v := *remote.AcceptsShares
-					c.peerAcceptsShares = &v
-				}
+				applyRemoteHandshakeLocked(c, remote)
 				suppressed := s.deferEventWhileRemovingLocked(c, false, "outbound_connected")
 				s.mu.Unlock()
 				if !suppressed {
@@ -477,17 +474,20 @@ func (s *Service) syncInboundAdvertisement(ctx context.Context, c *connection, c
 		c.opMu.Unlock()
 	}
 	s.syncStatuses()
+	s.mu.Lock()
+	includeIcon := c.peerSupportsChannelIcon
+	s.mu.Unlock()
 	readChannels, finishChannels := context.WithTimeout(ctx, 10*time.Second)
 	localRows, err := s.fetchLocalAdvertisements(readChannels, principal)
 	var data []byte
 	if err == nil {
-		data, err = s.advertisementWithLocal(readChannels, principal, c.row.ID, localRows)
+		data, err = s.advertisementWithLocalForPeer(readChannels, principal, c.row.ID, localRows, includeIcon)
 	}
 	var offersData []byte
 	var offersErr error
 	needOffers := err == nil && (lastOffers == nil || !scan || !bytes.Equal(data, last))
 	if needOffers {
-		offersData, offersErr = s.catalogOffersPayloadWithLocal(readChannels, principal, c.row.ID, localRows)
+		offersData, offersErr = s.catalogOffersPayloadWithLocalForPeer(readChannels, principal, c.row.ID, localRows, includeIcon)
 	}
 	finishChannels()
 	if err != nil {
@@ -514,6 +514,9 @@ func (s *Service) syncInboundAdvertisement(ctx context.Context, c *connection, c
 }
 
 func (s *Service) syncOutboundAdvertisement(ctx context.Context, c *connection, client *http.Client, last, lastOffers []byte, scan bool) ([]byte, []byte, error) {
+	s.mu.Lock()
+	includeIcon := c.peerSupportsChannelIcon
+	s.mu.Unlock()
 	readShares, finishShares := context.WithTimeout(ctx, 10*time.Second)
 	principal, err := s.sharePrincipal(readShares, c)
 	if err != nil {
@@ -523,13 +526,13 @@ func (s *Service) syncOutboundAdvertisement(ctx context.Context, c *connection, 
 	localRows, err := s.fetchLocalAdvertisements(readShares, principal)
 	var data []byte
 	if err == nil {
-		data, err = s.advertisementWithLocal(readShares, principal, c.row.ID, localRows)
+		data, err = s.advertisementWithLocalForPeer(readShares, principal, c.row.ID, localRows, includeIcon)
 	}
 	var offersData []byte
 	var offersErr error
 	needOffers := err == nil && (lastOffers == nil || !scan || !bytes.Equal(data, last))
 	if needOffers {
-		offersData, offersErr = s.catalogOffersPayloadWithLocal(readShares, principal, c.row.ID, localRows)
+		offersData, offersErr = s.catalogOffersPayloadWithLocalForPeer(readShares, principal, c.row.ID, localRows, includeIcon)
 	}
 	finishShares()
 	if err != nil {

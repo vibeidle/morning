@@ -135,7 +135,8 @@ export function extractValidLucideIconName(
 export function useDynamicLucideIcon(name: string | undefined): LucideIcon | null {
   const validName = name && LUCIDE_ICON_NAME_RE.test(name) ? name : undefined;
   const syncIcon = validName
-    ? PLUGIN_LUCIDE_ICONS[validName] ?? (resolvedLucideCache.has(validName) ? resolvedLucideCache.get(validName) ?? null : undefined)
+    ? (Object.hasOwn(PLUGIN_LUCIDE_ICONS, validName) ? PLUGIN_LUCIDE_ICONS[validName] : undefined)
+      ?? (resolvedLucideCache.has(validName) ? resolvedLucideCache.get(validName) ?? null : undefined)
     : null;
   const [loaded, setLoaded] = useState<{ name: string; icon: LucideIcon | null } | null>(null);
 

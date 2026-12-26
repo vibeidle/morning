@@ -470,7 +470,10 @@ func (s *Store) SaveInfo(ctx context.Context, info model.Channel) (model.Channel
 	if err != nil {
 		return model.Channel{}, err
 	}
-	updates := map[string]any{"self_id": info.SelfID, "display_name": info.DisplayName, "avatar_url": info.AvatarURL, "icon_json": info.IconJSON, "payload": info.Payload, "accessor": info.Accessor}
+	updates := map[string]any{"self_id": info.SelfID, "display_name": info.DisplayName, "avatar_url": info.AvatarURL, "payload": info.Payload, "accessor": info.Accessor}
+	if !info.IconJSON.IsSQLNull() {
+		updates["icon_json"] = info.IconJSON
+	}
 	if info.Finger != "" {
 		updates["finger"] = info.Finger
 	}
@@ -519,9 +522,11 @@ func (s *Store) saveInfoWithRequestedID(ctx context.Context, info model.Channel)
 					"self_id":      info.SelfID,
 					"display_name": info.DisplayName,
 					"avatar_url":   info.AvatarURL,
-					"icon_json":    info.IconJSON,
 					"payload":      info.Payload,
 					"accessor":     info.Accessor,
+				}
+				if !info.IconJSON.IsSQLNull() {
+					updates["icon_json"] = info.IconJSON
 				}
 				if info.Finger != "" {
 					updates["finger"] = info.Finger
@@ -588,9 +593,11 @@ func (s *Store) saveInfoWithRequestedID(ctx context.Context, info model.Channel)
 						"self_id":      info.SelfID,
 						"display_name": info.DisplayName,
 						"avatar_url":   info.AvatarURL,
-						"icon_json":    info.IconJSON,
 						"payload":      info.Payload,
 						"accessor":     info.Accessor,
+					}
+					if !info.IconJSON.IsSQLNull() {
+						updates["icon_json"] = info.IconJSON
 					}
 					if info.Finger != "" {
 						updates["finger"] = info.Finger
@@ -630,9 +637,11 @@ func (s *Store) saveInfoWithRequestedID(ctx context.Context, info model.Channel)
 				"self_id":      info.SelfID,
 				"display_name": info.DisplayName,
 				"avatar_url":   info.AvatarURL,
-				"icon_json":    info.IconJSON,
 				"payload":      info.Payload,
 				"accessor":     info.Accessor,
+			}
+			if !info.IconJSON.IsSQLNull() {
+				updates["icon_json"] = info.IconJSON
 			}
 			if info.Finger != "" {
 				updates["finger"] = info.Finger
@@ -652,9 +661,11 @@ func (s *Store) saveInfoWithRequestedID(ctx context.Context, info model.Channel)
 				"self_id":      info.SelfID,
 				"display_name": info.DisplayName,
 				"avatar_url":   info.AvatarURL,
-				"icon_json":    info.IconJSON,
 				"payload":      info.Payload,
 				"accessor":     info.Accessor,
+			}
+			if !info.IconJSON.IsSQLNull() {
+				updates["icon_json"] = info.IconJSON
 			}
 			if info.Finger != "" {
 				updates["finger"] = info.Finger

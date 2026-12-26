@@ -550,6 +550,8 @@ func claimCandidateDigest(
 	b.WriteByte('|')
 	b.WriteString(item.Channel.AvatarURL)
 	b.WriteByte('|')
+	b.Write(bytes.TrimSpace(item.Channel.IconJSON.Bytes()))
+	b.WriteByte('|')
 	if item.HasOwnerBackup {
 		b.WriteByte('1')
 	} else {
@@ -813,6 +815,7 @@ func (s *Store) ResolveOwnershipClaim(ctx context.Context, claimID, action strin
 				Name:              name,
 				DisplayName:       claim.IncomingDisplayName,
 				AvatarURL:         claim.IncomingAvatarURL,
+				IconJSON:          claim.IncomingIconJSON,
 				Payload:           claim.IncomingPayload,
 			}
 			if err := tx.Create(&row).Error; err != nil {

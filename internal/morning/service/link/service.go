@@ -109,6 +109,7 @@ type connection struct {
 	peerSubscribedGen        uint64
 	peerShareStatuses        map[base.ChannelID]string
 	peerAcceptsShares        *bool
+	peerSupportsChannelIcon  bool
 	directGeneration         time.Time
 	directChannelGenerations map[base.ChannelID]time.Time
 	channelsReady            bool
@@ -457,10 +458,7 @@ func (s *Service) add(ctx context.Context, targetRef, address, key string, alias
 		return model.InstanceLink{}, errors.ErrUnavailable
 	}
 	s.startOutbound(row, session)
-	if remote.AcceptsShares != nil {
-		v := *remote.AcceptsShares
-		s.outbound[row.ID].peerAcceptsShares = &v
-	}
+	applyRemoteHandshakeLocked(s.outbound[row.ID], remote)
 	committed = true
 	s.mu.Unlock()
 	s.publishRemoteUpdated(row.ID, "connected")
@@ -478,14 +476,31 @@ func (s *Service) startOutbound(row model.Morning, session *tunnel.Session) {
 	s.wg.Go(func() { defer close(c.done); s.runOutbound(c) })
 }
 
+func applyRemoteHandshakeLocked(c *connection, remote Identity) {
+	if c == nil {
+		return
+	}
+	if remote.AcceptsShares != nil {
+		v := *remote.AcceptsShares
+		c.peerAcceptsShares = &v
+	}
+	c.peerSupportsChannelIcon = remote.SupportsChannelIcon
+}
+
 // Accept reserves one inbound direction, binds the inbound peer against an active API key
 // before upgrading the WebSocket tunnel, and rolls back the row (or deletes a brand-new row) if upgrade fails.
 // The previous snapshot remains offline until the replacement connection advertises its own.
 func (s *Service) Accept(ctx context.Context, header, key string, upgrade func() (*tunnel.Session, error)) error {
+	return s.AcceptWithCapabilities(ctx, header, "", key, upgrade)
+}
+
+// AcceptWithCapabilities accepts an inbound link handshake and records optional peer capabilities from CapabilitiesHeader.
+func (s *Service) AcceptWithCapabilities(ctx context.Context, header, capabilitiesHeader, key string, upgrade func() (*tunnel.Session, error)) error {
 	remote, err := DecodeIdentity(header)
 	if err != nil {
 		return err
 	}
+	remote.SupportsChannelIcon = hasCapabilityHeader(capabilitiesHeader, CapabilityChannelIcon)
 	local, err := s.identity(ctx)
 	if err != nil {
 		return err
@@ -526,7 +541,7 @@ func (s *Service) Accept(ctx context.Context, header, key string, upgrade func()
 		return errors.ErrConflict.New(inboundConflictMessage(remote.ID))
 	}
 	lifetime, cancel := context.WithCancel(s.ctx)
-	c := &connection{inbound: true, row: model.Morning{ID: remote.ID, Name: remote.Name, Key: key, Accessor: credential.ID}, ctx: lifetime, cancel: cancel, done: make(chan struct{}), handlersDone: make(chan struct{})}
+	c := &connection{inbound: true, row: model.Morning{ID: remote.ID, Name: remote.Name, Key: key, Accessor: credential.ID}, peerSupportsChannelIcon: remote.SupportsChannelIcon, ctx: lifetime, cancel: cancel, done: make(chan struct{}), handlersDone: make(chan struct{})}
 	if previous != nil {
 		c.advertised = slices.Clone(previous.advertised)
 	}
