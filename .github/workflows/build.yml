@@ -1,5 +1,5 @@
-# Lightweight static checks on pushes to main or manual dispatch (no pull_request trigger).
-# Full tag verification lives in .github/workflows/release.yml; heavy Linux -race/PG18 runs live in .github/workflows/full.yml.
+# Static checks and short unit tests on pushes to main or manual dispatch (no pull_request trigger).
+# release.yml gates publication on a passing build.yml receipt for the same commit SHA; heavy Linux -race/PG18 runs live in .github/workflows/full.yml.
 name: build
 
 on:
@@ -11,10 +11,10 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded main pushes; release.yml runs its own clean-checkout verification on tags.
+# Keep one receipt per commit SHA so consecutive merges to main never cancel an earlier SHA's gate.
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   # Backend build, static checks, contract validation, and release script selftests.
@@ -65,6 +65,27 @@ jobs:
 
       - name: Run release script selftests
         run: bash scripts/release-selftest.sh
+
+  # Non-race Linux/amd64 Go short unit tests once per main commit SHA.
+  go-unit:
+    name: go-unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/nativecheck/go.sum
+
+      - name: Run Go short unit tests
+        run: go test -short -count=1 -timeout=60s ./...
 
   # Frontend static checks and production bundle build.
   web-static:

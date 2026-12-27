@@ -440,7 +440,7 @@ func (m *Manager) CallTool(ctx context.Context, spec ServerSpec, toolName string
 			return formatted, nil
 		}
 
-		if attempt == 0 && obs.directSession404.Load() && !slot.invalidated.Load() && hardCtx.Err() == nil {
+		if attempt == 0 && !isCallResponseTooLarge(callErr, obs) && obs.directSession404.Load() && !slot.invalidated.Load() && hardCtx.Err() == nil {
 			m.evictSlot(spec.ServerID, slot.gen)
 			continue
 		}
@@ -452,21 +452,32 @@ func (m *Manager) CallTool(ctx context.Context, spec ServerSpec, toolName string
 			return CallToolResult{}, newPreDispatchUnavailableError(slot.redactor.SanitizeError(callErr))
 		}
 
-		var msg string
-		switch {
-		case timedOut:
-			msg = fmt.Sprintf("MCP tool call %q timed out without progress; request was already sent and outcome is unknown", toolName)
-		case slotCanceled:
-			msg = fmt.Sprintf("MCP server connection was closed while tool call %q was in flight; outcome is unknown", toolName)
-		case isResponseTooLarge(callErr):
-			msg = fmt.Sprintf("MCP tool call %q response exceeded maximum allowed size (%d bytes); outcome is unknown", toolName, m.maxResponseBytes)
-		default:
-			msg = fmt.Sprintf("MCP tool call %q failed after request was sent (outcome unknown): %s", toolName, slot.redactor.SanitizeError(callErr))
-		}
-		return CallToolResult{UnknownOutcome: true}, newUpstreamError(slot.redactor.Redact(msg), true)
+		return CallToolResult{UnknownOutcome: true}, m.mapPostDispatchToolError(toolName, slot.redactor, obs, timedOut, slotCanceled, callErr)
 	}
 
 	return CallToolResult{}, newPreDispatchUnavailableError("MCP tool call could not be dispatched")
+}
+
+func (m *Manager) mapPostDispatchToolError(
+	toolName string,
+	redactor *SecretRedactor,
+	obs *callObserver,
+	timedOut bool,
+	slotCanceled bool,
+	callErr error,
+) error {
+	var msg string
+	switch {
+	case isCallResponseTooLarge(callErr, obs):
+		msg = fmt.Sprintf("MCP tool call %q response exceeded maximum allowed size (%d bytes); outcome is unknown", toolName, m.maxResponseBytes)
+	case timedOut:
+		msg = fmt.Sprintf("MCP tool call %q timed out without progress; request was already sent and outcome is unknown", toolName)
+	case slotCanceled:
+		msg = fmt.Sprintf("MCP server connection was closed while tool call %q was in flight; outcome is unknown", toolName)
+	default:
+		msg = fmt.Sprintf("MCP tool call %q failed after request was sent (outcome unknown): %s", toolName, redactor.SanitizeError(callErr))
+	}
+	return newUpstreamError(redactor.Redact(msg), true)
 }
 
 // normalizeCallToolArguments preserves raw JSON bytes (such as 64-bit integers in jsontext.Value)
@@ -740,6 +751,9 @@ func (m *Manager) runReadOnly(ctx context.Context, spec ServerSpec, fn func(cont
 			continue
 		}
 
+		if isCallResponseTooLarge(err, obs) {
+			return newUpstreamError(fmt.Sprintf("MCP response exceeded maximum allowed size (%d bytes)", m.maxResponseBytes), false)
+		}
 		if !obs.postSent.Load() {
 			return newPreDispatchUnavailableError(slot.redactor.SanitizeError(err))
 		}
@@ -749,6 +763,9 @@ func (m *Manager) runReadOnly(ctx context.Context, spec ServerSpec, fn func(cont
 }
 
 func shouldRetryReadOnly(err error, obs *callObserver, slot *serverSlot) bool {
+	if isCallResponseTooLarge(err, obs) {
+		return false
+	}
 	if slot != nil && slot.invalidated.Load() {
 		return false
 	}
