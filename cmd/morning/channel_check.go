@@ -913,6 +913,10 @@ func openReverseYamuxHarness(ctx context.Context, args []string) (*checkHarness,
 		encoded, _ := json.Marshal(map[string]any{"code": "ok", "data": res})
 		_, _ = w.Write(encoded)
 	})
+	mux.HandleFunc("/api/channel/tasks", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":"ok"}`))
+	})
 	mux.HandleFunc("/api/channel/tunnel", func(w http.ResponseWriter, r *http.Request) {
 		sess, err := tunnel.Upgrade(w, r)
 		if err != nil {
