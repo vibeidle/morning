@@ -1537,3 +1537,157 @@ func TestM6RetryConnectHonorsHardCallTimeout(t *testing.T) {
 		t.Fatalf("CallTool returned too early before 400ms HardCallTimeout: elapsed=%v", elapsed)
 	}
 }
+
+func TestReadResourceExceedingMaxResponseBytesDoesNotRetry(t *testing.T) {
+	t.Parallel()
+
+	const capBytes int64 = 4096
+	srv := mcp.NewServer(&mcp.Implementation{Name: "ro-huge", Version: "1.0"}, nil)
+	srv.AddResource(&mcp.Resource{URI: "kb://doc/huge", Name: "Huge Doc", MIMEType: "text/plain"}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "text/plain", Text: "ok"}}}, nil
+	})
+	baseHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
+		JSONResponse: true,
+	})
+
+	var readPosts atomic.Int64
+	payload := strings.Repeat("B", int(capBytes)+1024)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if r.Method == http.MethodPost && strings.Contains(string(body), `"method":"resources/read"`) {
+			readPosts.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			flusher, _ := w.(http.Flusher)
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"contents":[{"uri":"kb://doc/huge","mimeType":"text/plain","text":"`))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			_, _ = w.Write([]byte(payload))
+			_, _ = w.Write([]byte(`"}]}}`))
+			return
+		}
+		baseHandler.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+
+	mgr := NewManager(ManagerOptions{
+		Version:          "test",
+		MaxResponseBytes: capBytes,
+	})
+	defer func() { _ = mgr.Close() }()
+
+	spec := ServerSpec{ServerID: "mcp_ro_huge", ConfigVersion: 1, URL: ts.URL}
+	_, err := mgr.ReadResource(context.Background(), spec, "kb://doc/huge")
+	if err == nil {
+		t.Fatal("expected error when ReadResource response exceeds MaxResponseBytes")
+	}
+	if !errors.Is(err, errors.ErrUpstream) {
+		t.Fatalf("expected ErrUpstream, got %T: %v", err, err)
+	}
+	if !strings.Contains(err.Error(), "exceeded maximum") {
+		t.Fatalf("expected size-limit error containing 'exceeded maximum', got: %v", err)
+	}
+	if got := readPosts.Load(); got != 1 {
+		t.Fatalf("oversized ReadResource MUST NOT retry; got %d POSTs, want 1", got)
+	}
+}
+
+func TestMapPostDispatchToolErrorResponseTooLargePrecedence(t *testing.T) {
+	t.Parallel()
+
+	mgr := NewManager(ManagerOptions{
+		Version:          "test",
+		MaxResponseBytes: 4096,
+	})
+	defer func() { _ = mgr.Close() }()
+
+	redactor := NewSecretRedactor("http://127.0.0.1:8080/mcp", nil)
+
+	t.Run("err_content_too_large_beats_slot_canceled", func(t *testing.T) {
+		obs := &callObserver{}
+		callErr := fmt.Errorf("reading response: %w", errors.ErrContentTooLarge.New("too large"))
+		err := mgr.mapPostDispatchToolError("huge_op", redactor, obs, false, true, callErr)
+		if !errors.Is(err, errors.ErrUpstream) || !IsUnknownOutcome(err) {
+			t.Fatalf("expected UpstreamError with UnknownOutcome=true, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "exceeded maximum") {
+			t.Fatalf("expected exceeded maximum error, got %v", err)
+		}
+		if strings.Contains(err.Error(), "connection was closed") {
+			t.Fatalf("did not expect connection closed error, got %v", err)
+		}
+	})
+
+	t.Run("observer_flag_beats_masked_context_canceled", func(t *testing.T) {
+		obs := &callObserver{}
+		obs.responseTooLarge.Store(true)
+		err := mgr.mapPostDispatchToolError("huge_op", redactor, obs, false, true, context.Canceled)
+		if !errors.Is(err, errors.ErrUpstream) || !IsUnknownOutcome(err) {
+			t.Fatalf("expected UpstreamError with UnknownOutcome=true, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "exceeded maximum") {
+			t.Fatalf("expected exceeded maximum error, got %v", err)
+		}
+	})
+
+	t.Run("observer_flag_beats_masked_connection_closed_and_timeout", func(t *testing.T) {
+		obs := &callObserver{}
+		obs.responseTooLarge.Store(true)
+		err := mgr.mapPostDispatchToolError("huge_op", redactor, obs, true, true, mcp.ErrConnectionClosed)
+		if !errors.Is(err, errors.ErrUpstream) || !IsUnknownOutcome(err) {
+			t.Fatalf("expected UpstreamError with UnknownOutcome=true, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "exceeded maximum") {
+			t.Fatalf("expected exceeded maximum error, got %v", err)
+		}
+	})
+
+	t.Run("innocent_bystander_still_reports_connection_closed", func(t *testing.T) {
+		obs := &callObserver{}
+		err := mgr.mapPostDispatchToolError("other_op", redactor, obs, false, true, mcp.ErrConnectionClosed)
+		if !errors.Is(err, errors.ErrUpstream) || !IsUnknownOutcome(err) {
+			t.Fatalf("expected UpstreamError with UnknownOutcome=true, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "connection was closed") {
+			t.Fatalf("expected connection was closed error for innocent bystander, got %v", err)
+		}
+		if strings.Contains(err.Error(), "exceeded maximum") {
+			t.Fatalf("innocent bystander must not report size limit error, got %v", err)
+		}
+	})
+
+	t.Run("timed_out_still_beats_slot_canceled_without_size_cap", func(t *testing.T) {
+		obs := &callObserver{}
+		err := mgr.mapPostDispatchToolError("slow_op", redactor, obs, true, true, context.Canceled)
+		if !errors.Is(err, errors.ErrUpstream) || !IsUnknownOutcome(err) {
+			t.Fatalf("expected UpstreamError with UnknownOutcome=true, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "timed out without progress") {
+			t.Fatalf("expected timeout error to take precedence over slotCanceled, got %v", err)
+		}
+	})
+}
+
+func TestShouldRetryReadOnlyResponseTooLarge(t *testing.T) {
+	t.Parallel()
+
+	closedSlot := &serverSlot{}
+	closedSlot.closed.Store(true)
+
+	if shouldRetryReadOnly(errors.ErrContentTooLarge.New("too large"), &callObserver{}, closedSlot) {
+		t.Fatal("expected shouldRetryReadOnly=false when err wraps ErrContentTooLarge")
+	}
+
+	obsFlagged := &callObserver{}
+	obsFlagged.responseTooLarge.Store(true)
+	obsFlagged.directSession404.Store(true)
+	if shouldRetryReadOnly(mcp.ErrConnectionClosed, obsFlagged, closedSlot) {
+		t.Fatal("expected shouldRetryReadOnly=false when obs.responseTooLarge is true")
+	}
+
+	if !shouldRetryReadOnly(mcp.ErrConnectionClosed, &callObserver{}, closedSlot) {
+		t.Fatal("expected shouldRetryReadOnly=true for normal closed slot without responseTooLarge")
+	}
+}

@@ -247,3 +247,103 @@ func TestLimitedReadCloserExactBoundary(t *testing.T) {
 		t.Fatalf("expected ErrContentTooLarge, got %v", err)
 	}
 }
+
+func TestCallObserverResponseTooLargeContentLengthAndStreamed(t *testing.T) {
+	t.Parallel()
+
+	const limit int64 = 64
+	oversized := strings.Repeat("X", int(limit)+32)
+	withinLimit := strings.Repeat("Y", int(limit))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/content-length":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(oversized)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(oversized))
+		case "/streamed":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			flusher, _ := w.(http.Flusher)
+			_, _ = w.Write([]byte(oversized[:32]))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			_, _ = w.Write([]byte(oversized[32:]))
+		case "/ok":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(withinLimit))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := newMCPHTTPClient("test", nil, limit)
+
+	t.Run("content_length_exceeds_limit", func(t *testing.T) {
+		obs := &callObserver{}
+		req, err := http.NewRequestWithContext(withCallObserver(context.Background(), obs), http.MethodPost, srv.URL+"/content-length", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		resp, err := client.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if !errors.Is(err, errors.ErrContentTooLarge) {
+			t.Fatalf("expected ErrContentTooLarge, got %v", err)
+		}
+		if !obs.responseTooLarge.Load() {
+			t.Fatal("expected obs.responseTooLarge to be true when Content-Length exceeds limit")
+		}
+	})
+
+	t.Run("streamed_body_exceeds_limit", func(t *testing.T) {
+		obs := &callObserver{}
+		req, err := http.NewRequestWithContext(withCallObserver(context.Background(), obs), http.MethodPost, srv.URL+"/streamed", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("client.Do failed before body read: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.ContentLength != -1 {
+			t.Fatalf("expected chunked streamed response with ContentLength=-1, got %d", resp.ContentLength)
+		}
+		_, err = io.ReadAll(resp.Body)
+		if !errors.Is(err, errors.ErrContentTooLarge) {
+			t.Fatalf("expected ErrContentTooLarge reading streamed body, got %v", err)
+		}
+		if !obs.responseTooLarge.Load() {
+			t.Fatal("expected obs.responseTooLarge to be true when streamed body exceeds limit")
+		}
+	})
+
+	t.Run("within_limit_stays_false", func(t *testing.T) {
+		obs := &callObserver{}
+		req, err := http.NewRequestWithContext(withCallObserver(context.Background(), obs), http.MethodPost, srv.URL+"/ok", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("client.Do failed: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("io.ReadAll failed: %v", err)
+		}
+		if string(body) != withinLimit {
+			t.Fatalf("unexpected body length: got %d want %d", len(body), len(withinLimit))
+		}
+		if obs.responseTooLarge.Load() {
+			t.Fatal("expected obs.responseTooLarge to remain false for response within limit")
+		}
+	})
+}
