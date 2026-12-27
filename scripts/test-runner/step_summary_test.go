@@ -15,13 +15,21 @@ import (
 )
 
 func TestStepSummary(test *testing.T) {
-	output, err := exec.CommandContext(test.Context(), "bash", "testdata/step-summary.sh").CombinedOutput()
+	if testing.Short() {
+		test.Skip("integration test: database or subprocess")
+	}
+	cmd := exec.CommandContext(test.Context(), "bash", "testdata/step-summary.sh")
+	cmd.Env = isolatedGitEnv()
+	output, err := cmd.CombinedOutput()
 	if err != nil {
 		test.Fatalf("step summary: %v\n%s", err, output)
 	}
 }
 
 func TestPrParallelLanesAndOrdering(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
@@ -146,7 +154,7 @@ esac
 		_ = os.Remove(skipsArgsLog)
 		cmd := exec.CommandContext(t.Context(), "bash", "scripts/test.sh", "pr", "HEAD")
 		cmd.Dir = repo
-		cmd.Env = append(os.Environ(),
+		cmd.Env = isolatedGitEnv(
 			"PATH="+fakeBin+":"+os.Getenv("PATH"),
 			"TMPDIR="+work,
 			"CI=",
@@ -303,6 +311,9 @@ esac
 }
 
 func TestQuickInnerLoopAndWebCheckFlags(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
@@ -363,7 +374,7 @@ esac
 		_ = os.Remove(goLog)
 		cmd := exec.CommandContext(t.Context(), "bash", append([]string{"scripts/test.sh", "quick"}, args...)...)
 		cmd.Dir = repo
-		cmd.Env = append(os.Environ(), "PATH="+fakeBin+":"+os.Getenv("PATH"), "TMPDIR="+work, "CI=")
+		cmd.Env = isolatedGitEnv("PATH="+fakeBin+":"+os.Getenv("PATH"), "TMPDIR="+work, "CI=")
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			return 0, string(out)
@@ -404,6 +415,9 @@ esac
 }
 
 func TestPrInterruptKillsDescendantsBeforeLockRelease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
@@ -469,7 +483,7 @@ esac
 
 	cmd := exec.CommandContext(t.Context(), "/bin/bash", "scripts/test.sh", "pr", "HEAD")
 	cmd.Dir = repo
-	cmd.Env = append(os.Environ(),
+	cmd.Env = isolatedGitEnv(
 		"PATH="+fakeBin+":"+os.Getenv("PATH"),
 		"TMPDIR="+tmpDir,
 		"CI=",
@@ -542,6 +556,9 @@ esac
 }
 
 func TestPrInterruptWholeProcessGroupKillsTrappingChildBeforeLockRelease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
@@ -614,7 +631,7 @@ esac
 	runGit(t, repo, "add", "scripts")
 	runGit(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "fixture")
 
-	cmdEnv := append(os.Environ(),
+	cmdEnv := isolatedGitEnv(
 		"PATH="+fakeBin+":"+os.Getenv("PATH"),
 		"TMPDIR="+tmpDir,
 		"CI=",
@@ -716,6 +733,9 @@ esac
 }
 
 func TestPrInterruptDuringLaneRegistrationKillsTrappingChildBeforeLockRelease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
@@ -829,7 +849,7 @@ esac
 			runGit(t, repo, "add", "scripts")
 			runGit(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "fixture")
 
-			baseEnv := append(os.Environ(),
+			baseEnv := isolatedGitEnv(
 				"PATH="+fakeBin+":"+os.Getenv("PATH"),
 				"TMPDIR="+tmpDir,
 				"CI=",
@@ -980,6 +1000,9 @@ esac
 }
 
 func TestQuickNestedModuleAndNonASCIIPaths(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	t.Parallel()
 
 	repoRoot, err := filepath.Abs("../..")
@@ -1052,7 +1075,7 @@ exec "` + realGo + `" "$@"
 	runQuick := func(args ...string) (int, string) {
 		cmd := exec.CommandContext(t.Context(), "/bin/bash", append([]string{"scripts/test.sh", "quick"}, args...)...)
 		cmd.Dir = repo
-		cmd.Env = append(os.Environ(), "PATH="+fakeBin+":"+os.Getenv("PATH"), "TMPDIR="+work, "CI=")
+		cmd.Env = isolatedGitEnv("PATH="+fakeBin+":"+os.Getenv("PATH"), "TMPDIR="+work, "CI=")
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			return 0, string(out)

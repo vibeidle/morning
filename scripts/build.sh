@@ -14,6 +14,7 @@ cd "$ROOT"
 #   bash scripts/build.sh sign-release           Generate update-darwin-arm64.json, SHA256SUMS, and SHA256SUMS.sig for staged assets
 #   bash scripts/build.sh release                darwin/arm64 (.app, .dmg, .tar.gz, update JSON), windows/amd64 (.exe, install.ps1), linux/{amd64,arm64} for Docker, and dist/SHA256SUMS
 # Optional environment variables:
+#   MORNING_BUILD_SKIP_WEB       set to 1 to skip npm ci / vite build and require prebuilt internal/morning/webui/dist/index.html
 #   MORNING_BUILD_SKIP_TYPECHECK set to 1 to run vite build without tsc (defaults to 1 for target, 0 otherwise)
 #   MORNING_REQUIRE_PUBLIC_KEY   set to 1 to fail target builds for darwin/arm64 or windows/amd64 when MORNING_UPDATE_PUBLIC_KEY is empty
 #   MACOS_SIGN_IDENTITY          Developer ID Application identity (defaults to "-" ad-hoc for local builds)
@@ -23,6 +24,7 @@ cd "$ROOT"
 # linux defaults to the host Docker engine architecture (no image emulation), or the host Go architecture if Docker is unavailable.
 VERSION="${MORNING_VERSION:-}"
 PUBLIC_KEY="${MORNING_UPDATE_PUBLIC_KEY:-}"
+SKIP_WEB="${MORNING_BUILD_SKIP_WEB:-0}"
 SKIP_TYPECHECK="${MORNING_BUILD_SKIP_TYPECHECK:-0}"
 SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"
 NOTARY_PROFILE="${MACOS_NOTARY_PROFILE:-}"
@@ -237,10 +239,12 @@ prepare_windows_target() {
 }
 
 build_web() {
-  if [[ "${SKIP_TYPECHECK:-0}" == "1" ]]; then
-    (unset MORNING_UPDATE_PRIVATE_KEY && cd web && npm ci --no-audit --no-fund && npx vite build)
-  else
-    (unset MORNING_UPDATE_PRIVATE_KEY && cd web && npm ci && npm run build)
+  if [[ "${SKIP_WEB:-0}" != "1" ]]; then
+    if [[ "${SKIP_TYPECHECK:-0}" == "1" ]]; then
+      (unset MORNING_UPDATE_PRIVATE_KEY && cd web && npm ci --no-audit --no-fund && npx vite build)
+    else
+      (unset MORNING_UPDATE_PRIVATE_KEY && cd web && npm ci && npm run build)
+    fi
   fi
   if [[ ! -f internal/morning/webui/dist/index.html ]]; then
     echo "Web console build did not produce internal/morning/webui/dist/index.html" >&2

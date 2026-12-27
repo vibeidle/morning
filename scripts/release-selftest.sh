@@ -902,6 +902,37 @@ for mode in explicit docker fallback windows host; do
   unset RELEASE_TEST_NO_DOCKER
 done
 
+# MORNING_BUILD_SKIP_WEB=1 fails closed without prebuilt console and skips npm/npx when present.
+reset_build_repo
+: > "$RELEASE_TEST_LOG"
+status=0
+PATH="$T/tools:$PATH" MORNING_VERSION=v0.0.1 MORNING_BUILD_SKIP_WEB=1 \
+  "$BASH_BIN" "$T/repo/scripts/build.sh" linux amd64 > "$T/output" 2>&1 || status=$?
+if [ "$status" -ne 1 ] || grep -Eq '^(npm |npx |go )' "$RELEASE_TEST_LOG"; then
+  printf 'FAIL MORNING_BUILD_SKIP_WEB=1 missing index.html: exit=%s, expected exit=1 without npm/npx/go\n' "$status" >&2
+  cat "$T/output" >&2
+  FAILED=$((FAILED + 1))
+else
+  printf 'ok   MORNING_BUILD_SKIP_WEB=1 fails closed when index.html is absent\n'
+  PASSED=$((PASSED + 1))
+fi
+
+reset_build_repo
+mkdir -p "$T/repo/internal/morning/webui/dist"
+printf '<html>prebuilt console</html>\n' > "$T/repo/internal/morning/webui/dist/index.html"
+: > "$RELEASE_TEST_LOG"
+status=0
+PATH="$T/tools:$PATH" MORNING_VERSION=v0.0.1 MORNING_BUILD_SKIP_WEB=1 \
+  "$BASH_BIN" "$T/repo/scripts/build.sh" linux amd64 > "$T/output" 2>&1 || status=$?
+if [ "$status" -ne 0 ] || [ ! -x "$T/repo/dist/linux_amd64/morning" ] || grep -Eq '^(npm |npx )' "$RELEASE_TEST_LOG"; then
+  printf 'FAIL MORNING_BUILD_SKIP_WEB=1 prebuilt index.html: exit=%s, expected linux_amd64 binary without npm/npx\n' "$status" >&2
+  cat "$T/output" >&2
+  FAILED=$((FAILED + 1))
+else
+  printf 'ok   MORNING_BUILD_SKIP_WEB=1 succeeds without npm/npx when index.html is present\n'
+  PASSED=$((PASSED + 1))
+fi
+
 build_case 'prepare publish assets' 0 release
 cp -R "$T/repo/dist" "$T/assets"
 export RELEASE_TEST_STATE="$T/state"

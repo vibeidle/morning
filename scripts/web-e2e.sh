@@ -15,9 +15,25 @@ set -euo pipefail
 # No host browser or fixed loopback port is needed. Extra arguments pass to playwright test.
 #
 # This script owns lifecycle: build image, start both stacks, run cases, remove projects/volumes/image.
+# Pass --build-only (with E2E_BUILD_STATE set) to build the runtime image and testsource once without starting stacks.
 # Default host artifacts: web/e2e-artifacts/<run>/<database>/{test-results,playwright-report}.
 # E2E_ARTIFACT_DIR overrides output; candidates isolate local CI runs/variants to retain earlier artifacts.
+# E2E_STATE_FILE overrides bin/e2e/last-run.env so concurrent or sequential variants never clobber shared state.
 # E2E_KEEP_STACK=1 retains projects and image and prints addresses and manual cleanup commands.
+
+BUILD_ONLY=0
+if [ "${1:-}" = "--build-only" ]; then
+  BUILD_ONLY=1
+  shift
+  if [ "$#" -gt 0 ]; then
+    echo "web-e2e.sh: --build-only does not accept Playwright arguments" >&2
+    exit 2
+  fi
+  if [ -z "${E2E_BUILD_STATE:-}" ]; then
+    echo "web-e2e.sh: --build-only requires E2E_BUILD_STATE" >&2
+    exit 2
+  fi
+fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -197,13 +213,6 @@ pick_free_ports() {
 # Random suffixes avoid collisions with other runs, stable deployments, and the host morning:latest image,
 # and give each run fresh volumes.
 RUN_ID="$(date +%Y%m%d%H%M%S)-$$-$RANDOM"
-E2E_ARTIFACT_DIR="${E2E_ARTIFACT_DIR:-$ROOT/web/e2e-artifacts/$RUN_ID/$E2E_DATABASE}"
-mkdir -p "$E2E_ARTIFACT_DIR"
-E2E_ARTIFACT_DIR="$(cd "$E2E_ARTIFACT_DIR" && pwd)"
-export E2E_ARTIFACT_DIR
-stage "Host artifacts: $E2E_ARTIFACT_DIR/test-results; HTML: $E2E_ARTIFACT_DIR/playwright-report/index.html"
-MORNING_PROJECT="morning-e2e-morning-$RUN_ID"
-TEST_PROJECT="morning-e2e-tests-$RUN_ID"
 IMAGE="morning-e2e:$RUN_ID"
 SHARED_IMAGE=0
 # The candidate owns this run's temporary build state and image; no caching across candidates.
@@ -217,6 +226,40 @@ if [ -n "${E2E_BUILD_STATE:-}" ] && [ -f "$E2E_BUILD_STATE" ]; then
   fi
   SHARED_IMAGE=1
 fi
+
+if [ "$BUILD_ONLY" -eq 1 ]; then
+  if [ "$SHARED_IMAGE" -eq 1 ]; then
+    stage "Reuse this run's host build and runtime image $IMAGE"
+    exit 0
+  fi
+  build_only_cleanup() {
+    local status=$?
+    if [ "$SHARED_IMAGE" -eq 0 ]; then
+      docker image rm -f "$IMAGE" >/dev/null 2>&1 || true
+    fi
+    return "$status"
+  }
+  trap 'build_only_cleanup' EXIT
+  mkdir -p "$BIN_DIR" "$(dirname "$E2E_BUILD_STATE")"
+  stage "Build console and morning binary for ${E2E_PLATFORM}"
+  bash scripts/build.sh linux "$ARCH"
+  stage "Build testsource binary for ${E2E_PLATFORM}"
+  CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -o "$BIN_DIR/testsource" ./internal/morningcli/integration/testsource/cmd/testsource
+  stage "Build runtime image $IMAGE"
+  docker build --platform "$E2E_PLATFORM" -t "$IMAGE" .
+  printf '%s\n%s\n' "$IMAGE" "$E2E_PLATFORM" > "$E2E_BUILD_STATE"
+  SHARED_IMAGE=1
+  stage "Build-only image ready: $IMAGE (${E2E_PLATFORM})"
+  exit 0
+fi
+
+E2E_ARTIFACT_DIR="${E2E_ARTIFACT_DIR:-$ROOT/web/e2e-artifacts/$RUN_ID/$E2E_DATABASE}"
+mkdir -p "$E2E_ARTIFACT_DIR"
+E2E_ARTIFACT_DIR="$(cd "$E2E_ARTIFACT_DIR" && pwd)"
+export E2E_ARTIFACT_DIR
+stage "Host artifacts: $E2E_ARTIFACT_DIR/test-results; HTML: $E2E_ARTIFACT_DIR/playwright-report/index.html"
+MORNING_PROJECT="morning-e2e-morning-$RUN_ID"
+TEST_PROJECT="morning-e2e-tests-$RUN_ID"
 
 stage "Prepare isolated projects, ports, and database variant ${E2E_DATABASE}"
 PORTS="$(pick_free_ports 2)"
@@ -244,10 +287,10 @@ export E2E_MODEL_URL
 export E2E_MODEL_HOST_PORT="$MODEL_HOST_PORT"
 export E2E_HOST_ADDRESS
 export E2E_ADMIN_KEY="$E2E_ADMIN_KEY"
-# Save this run's interpolation variables to Git-ignored bin/e2e/last-run.env.
+# Save this run's interpolation variables to E2E_STATE_FILE (default Git-ignored bin/e2e/last-run.env).
 # After E2E_KEEP_STACK, --env-file replays cleanup without manually reconstructing environment variables.
-STATE_FILE="$BIN_DIR/last-run.env"
-mkdir -p "$BIN_DIR"
+STATE_FILE="${E2E_STATE_FILE:-$BIN_DIR/last-run.env}"
+mkdir -p "$(dirname "$STATE_FILE")"
 cat > "$STATE_FILE" <<EOF
 # Latest browser E2E stack parameters; overwritten by scripts/web-e2e.sh on each run.
 MORNING_HOST_PORT=$MORNING_HOST_PORT
@@ -359,6 +402,7 @@ cleanup() {
 trap 'cleanup' EXIT
 
 if [ "$SHARED_IMAGE" -eq 0 ]; then
+  mkdir -p "$BIN_DIR"
   stage "Build console and morning binary for ${E2E_PLATFORM}"
   bash scripts/build.sh linux "$ARCH"
   stage "Build testsource binary for ${E2E_PLATFORM}"
@@ -366,6 +410,7 @@ if [ "$SHARED_IMAGE" -eq 0 ]; then
   stage "Build runtime image $IMAGE"
   docker build --platform "$E2E_PLATFORM" -t "$IMAGE" .
   if [ -n "${E2E_BUILD_STATE:-}" ]; then
+    mkdir -p "$(dirname "$E2E_BUILD_STATE")"
     printf '%s\n%s\n' "$IMAGE" "$E2E_PLATFORM" > "$E2E_BUILD_STATE"
     SHARED_IMAGE=1
   fi
