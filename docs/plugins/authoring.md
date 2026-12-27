@@ -3,6 +3,7 @@
 A **morning plugin** is a self-contained directory centered on a strictly validated `plugin.json` manifest. Plugins extend morning across six orthogonal contribution surfaces—`tools`, `skills`, `hooks`, `automation`, `templates`, and `ui`—under an explicit atomic permission model.
 
 > For packaging, Release Manifest v1, and distribution workflows, see [Publishing Plugins](publishing.md).
+> For pairing a Morning Admin Plugin with a standalone Channel Engine binary (`morning-plugin-<platform>`), see [Engine-Backed Channel Plugins](channel-engine-guide.md).
 
 ## 1. Manifest Contract (`plugin.json`)
 

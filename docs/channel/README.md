@@ -7,6 +7,8 @@ API contracts are split across two OpenAPI 3.1 specs:
 - **Downstream Channel contract** ([openapi.json](openapi.json)): Channel-served routes (`GET /tools`, `POST /call`, `GET /resources`, `POST /resources/read`, `GET/HEAD /files/*`), wire data types, and `/api/channel/tasks`.
 - **Upstream morning HTTP API** ([internal/morning/docs/openapi.json](../../internal/morning/docs/openapi.json), also served interactively at `/docs`): registration (`POST /api/channel`), tunnel upgrade (`GET /api/channel/tunnel`), event reporting (`POST /api/channel/events`), and heartbeats (`POST /api/channel/heartbeat`).
 
+> For packaging, supervising, and distributing a standalone Channel Engine alongside a Morning Admin Plugin (`morning-plugin-<platform>` + orphan `manifests` branch), see [Engine-Backed Channel Plugins](../plugins/channel-engine-guide.md).
+
 ## Conformance Tiers
 
 Choose the lowest tier that fits your source. Every Channel must expose tool declarations (`GET /tools` over HTTP or `tools/list` over JSON-RPC).
