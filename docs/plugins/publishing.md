@@ -3,6 +3,7 @@
 morning treats universal HTTP(S) distribution as a first-class channel alongside GitHub and npm. Every remote source requires a valid non-empty SemVer `version` in `plugin.json`.
 
 > For manifest fields, permissions, and local development, see [Authoring Plugins](authoring.md).
+> For two-track `engine/v*` + `plugin/v*` releases with an orphan `manifests` branch, see [Engine-Backed Channel Plugins](channel-engine-guide.md).
 
 ## 1. Universal HTTP(S) Release Manifest v1
 
