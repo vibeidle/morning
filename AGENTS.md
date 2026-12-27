@@ -21,7 +21,7 @@ Repository guide for contributors and coding agents working on `github.com/vibei
 - Fast Tier 1 local PR gate (parallel lanes, <=2 min target): `bash scripts/test.sh pr origin/main [--race]`.
 - Opt-in database scale/perf suite: `bash scripts/test.sh load [--postgres]`.
 - Full Tier 2 candidate checks: `bash scripts/test.sh candidate origin/main --race` (and `bash scripts/release-selftest.sh` for release scripts).
-- Pre-tag local release verification (full repo coverage + commit-bound receipt in `.local/release-receipts/<short-sha>.txt`): `bash scripts/release-verify.sh`. Before tagging a release, the release owner must run `bash scripts/release-verify.sh` on that commit and retain the receipt.
+- Pre-tag local release verification (parallel lanes, ~4 min target; opt-in `--with-load` for scale checks also covered nightly in `.github/workflows/full.yml`; single-step same-SHA solo retry auditable in `.local/release-receipts/<short-sha>.txt`, disable with `--no-retry`): `bash scripts/release-verify.sh`. Before tagging a release, the release owner must run `bash scripts/release-verify.sh` on that commit and retain the receipt.
 - PG 18 test container: `bash scripts/testenv.sh up`, `eval "$(bash scripts/testenv.sh env)"`, `bash scripts/testenv.sh down` (never manual `docker run`).
 
 ## Hygiene & authorization

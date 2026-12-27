@@ -1,4 +1,4 @@
-# Nightly and manual Linux -race unit and SQLite/PostgreSQL 18 integration safety net.
+# Nightly and manual Linux -race unit, SQLite/PostgreSQL 18 integration, database load, and Vitest safety net.
 name: full
 
 on:
@@ -64,3 +64,60 @@ jobs:
       - name: Stop PostgreSQL 18 test environment
         if: always()
         run: bash scripts/testenv.sh down
+
+  go-load:
+    name: go-load
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/nativecheck/go.sum
+
+      - name: Start PostgreSQL 18 test environment
+        run: bash scripts/testenv.sh up
+
+      - name: Run database scale and performance tests (SQLite and PostgreSQL 18)
+        env:
+          GO_TEST_P: '2'
+          GO_TEST_PARALLEL: '2'
+        run: |
+          eval "$(bash scripts/testenv.sh env)"
+          bash scripts/test.sh load --postgres
+
+      - name: Stop PostgreSQL 18 test environment
+        if: always()
+        run: bash scripts/testenv.sh down
+
+  web-test:
+    name: web-test (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install Web dependencies and run Vitest shard
+        run: |
+          cd web
+          npm ci --no-audit --no-fund
+          npx vitest run --shard=${{ matrix.shard }}/3

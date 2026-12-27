@@ -35,18 +35,29 @@ if [ ! -x node_modules/.bin/tsc ] || ! cmp -s package-lock.json node_modules/.ch
   cp package-lock.json node_modules/.check-package-lock.json
 fi
 
+run_vitest() {
+  local max_workers="${MORNING_VITEST_MAX_WORKERS:-}"
+  if [ -z "$max_workers" ]; then
+    case "${CI:-}" in
+      true|1) ;;
+      *) max_workers=6 ;;
+    esac
+  fi
+  if [ -n "$max_workers" ]; then
+    npm test -- --maxWorkers="$max_workers"
+  else
+    npm test
+  fi
+}
+
 case "$MODE" in
   all)
     npm run api:check
-    npm test
+    run_vitest
     npm run build
     ;;
   test-only)
-    if [ -n "${MORNING_VITEST_MAX_WORKERS:-}" ]; then
-      npm test -- --maxWorkers="$MORNING_VITEST_MAX_WORKERS"
-    else
-      npm test
-    fi
+    run_vitest
     ;;
   build-only)
     npx vite build

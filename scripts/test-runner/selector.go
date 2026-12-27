@@ -699,7 +699,8 @@ func gitMergeBase(root, base string) (string, error) {
 }
 
 func gitOutput(root string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", args...)
+	fullArgs := append([]string{"-c", "core.fsmonitor=false", "-c", "core.untrackedcache=false"}, args...)
+	cmd := exec.Command("git", fullArgs...)
 	cmd.Dir = root
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

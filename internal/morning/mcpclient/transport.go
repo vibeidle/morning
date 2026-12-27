@@ -341,12 +341,14 @@ func stripURLErrors(err error) string {
 
 type callObserverContextKey struct{}
 
-// callObserver tracks whether the initial POST of a tool/resource call reached the network
-// and whether a stateful POST received a direct HTTP 404 session-missing response.
+// callObserver tracks whether the initial POST of a tool/resource call reached the network,
+// whether a stateful POST received a direct HTTP 404 session-missing response,
+// and whether any HTTP response for the call exceeded the configured size cap.
 type callObserver struct {
 	postCount        atomic.Int64
 	postSent         atomic.Bool
 	directSession404 atomic.Bool
+	responseTooLarge atomic.Bool
 }
 
 func withCallObserver(ctx context.Context, obs *callObserver) context.Context {
@@ -462,6 +464,9 @@ func (rt *mcpRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 
 	if resp.ContentLength > rt.maxResponseBytes {
+		if obs != nil {
+			obs.responseTooLarge.Store(true)
+		}
 		_ = resp.Body.Close()
 		return nil, errors.ErrContentTooLarge.Newf("MCP response body exceeded maximum size of %d bytes", rt.maxResponseBytes)
 	}
@@ -469,6 +474,7 @@ func (rt *mcpRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 		resp.Body = &limitedReadCloser{
 			rc:    resp.Body,
 			limit: rt.maxResponseBytes,
+			obs:   obs,
 		}
 	}
 	return resp, nil
@@ -478,6 +484,7 @@ type limitedReadCloser struct {
 	rc    io.ReadCloser
 	limit int64
 	read  int64
+	obs   *callObserver
 }
 
 func (l *limitedReadCloser) Read(p []byte) (int, error) {
@@ -485,6 +492,9 @@ func (l *limitedReadCloser) Read(p []byte) (int, error) {
 		return 0, nil
 	}
 	if l.read > l.limit {
+		if l.obs != nil {
+			l.obs.responseTooLarge.Store(true)
+		}
 		return 0, errors.ErrContentTooLarge.Newf("MCP response body exceeded maximum size of %d bytes", l.limit)
 	}
 	remaining := (l.limit + 1) - l.read
@@ -494,6 +504,9 @@ func (l *limitedReadCloser) Read(p []byte) (int, error) {
 	n, err := l.rc.Read(p)
 	l.read += int64(n)
 	if l.read > l.limit {
+		if l.obs != nil {
+			l.obs.responseTooLarge.Store(true)
+		}
 		return 0, errors.ErrContentTooLarge.Newf("MCP response body exceeded maximum size of %d bytes", l.limit)
 	}
 	return n, err
@@ -505,4 +518,8 @@ func (l *limitedReadCloser) Close() error {
 
 func isResponseTooLarge(err error) bool {
 	return stderrors.Is(err, errors.ErrContentTooLarge)
+}
+
+func isCallResponseTooLarge(err error, obs *callObserver) bool {
+	return isResponseTooLarge(err) || (obs != nil && obs.responseTooLarge.Load())
 }

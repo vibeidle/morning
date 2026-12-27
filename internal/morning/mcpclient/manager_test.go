@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1535,5 +1536,444 @@ func TestM6RetryConnectHonorsHardCallTimeout(t *testing.T) {
 	}
 	if elapsed < 350*time.Millisecond {
 		t.Fatalf("CallTool returned too early before 400ms HardCallTimeout: elapsed=%v", elapsed)
+	}
+}
+
+func TestReadResourceExceedingMaxResponseBytesDoesNotRetry(t *testing.T) {
+	t.Parallel()
+
+	const capBytes int64 = 4096
+	srv := mcp.NewServer(&mcp.Implementation{Name: "ro-huge", Version: "1.0"}, nil)
+	srv.AddResource(&mcp.Resource{URI: "kb://doc/huge", Name: "Huge Doc", MIMEType: "text/plain"}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "text/plain", Text: "ok"}}}, nil
+	})
+	baseHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
+		JSONResponse: true,
+	})
+
+	var readPosts atomic.Int64
+	payload := strings.Repeat("B", int(capBytes)+1024)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if r.Method == http.MethodPost && strings.Contains(string(body), `"method":"resources/read"`) {
+			readPosts.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			flusher, _ := w.(http.Flusher)
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"contents":[{"uri":"kb://doc/huge","mimeType":"text/plain","text":"`))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			_, _ = w.Write([]byte(payload))
+			_, _ = w.Write([]byte(`"}]}}`))
+			return
+		}
+		baseHandler.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+
+	mgr := NewManager(ManagerOptions{
+		Version:          "test",
+		MaxResponseBytes: capBytes,
+	})
+	defer func() { _ = mgr.Close() }()
+
+	spec := ServerSpec{ServerID: "mcp_ro_huge", ConfigVersion: 1, URL: ts.URL}
+	_, err := mgr.ReadResource(context.Background(), spec, "kb://doc/huge")
+	if err == nil {
+		t.Fatal("expected error when ReadResource response exceeds MaxResponseBytes")
+	}
+	if !errors.Is(err, errors.ErrUpstream) {
+		t.Fatalf("expected ErrUpstream, got %T: %v", err, err)
+	}
+	if !strings.Contains(err.Error(), "exceeded maximum") {
+		t.Fatalf("expected size-limit error containing 'exceeded maximum', got: %v", err)
+	}
+	if got := readPosts.Load(); got != 1 {
+		t.Fatalf("oversized ReadResource MUST NOT retry; got %d POSTs, want 1", got)
+	}
+}
+
+func TestMapPostDispatchToolErrorResponseTooLargePrecedence(t *testing.T) {
+	t.Parallel()
+
+	mgr := NewManager(ManagerOptions{
+		Version:          "test",
+		MaxResponseBytes: 4096,
+	})
+	defer func() { _ = mgr.Close() }()
+
+	redactor := NewSecretRedactor("http://127.0.0.1:8080/mcp", nil)
+
+	t.Run("err_content_too_large_beats_slot_canceled", func(t *testing.T) {
+		obs := &callObserver{}
+		callErr := fmt.Errorf("reading response: %w", errors.ErrContentTooLarge.New("too large"))
+		err := mgr.mapPostDispatchToolError("huge_op", redactor, obs, false, true, callErr)
+		if !errors.Is(err, errors.ErrUpstream) || !IsUnknownOutcome(err) {
+			t.Fatalf("expected UpstreamError with UnknownOutcome=true, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "exceeded maximum") {
+			t.Fatalf("expected exceeded maximum error, got %v", err)
+		}
+		if strings.Contains(err.Error(), "connection was closed") {
+			t.Fatalf("did not expect connection closed error, got %v", err)
+		}
+	})
+
+	t.Run("observer_flag_beats_masked_context_canceled", func(t *testing.T) {
+		obs := &callObserver{}
+		obs.responseTooLarge.Store(true)
+		err := mgr.mapPostDispatchToolError("huge_op", redactor, obs, false, true, context.Canceled)
+		if !errors.Is(err, errors.ErrUpstream) || !IsUnknownOutcome(err) {
+			t.Fatalf("expected UpstreamError with UnknownOutcome=true, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "exceeded maximum") {
+			t.Fatalf("expected exceeded maximum error, got %v", err)
+		}
+	})
+
+	t.Run("observer_flag_beats_masked_connection_closed_and_timeout", func(t *testing.T) {
+		obs := &callObserver{}
+		obs.responseTooLarge.Store(true)
+		err := mgr.mapPostDispatchToolError("huge_op", redactor, obs, true, true, mcp.ErrConnectionClosed)
+		if !errors.Is(err, errors.ErrUpstream) || !IsUnknownOutcome(err) {
+			t.Fatalf("expected UpstreamError with UnknownOutcome=true, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "exceeded maximum") {
+			t.Fatalf("expected exceeded maximum error, got %v", err)
+		}
+	})
+
+	t.Run("innocent_bystander_still_reports_connection_closed", func(t *testing.T) {
+		obs := &callObserver{}
+		err := mgr.mapPostDispatchToolError("other_op", redactor, obs, false, true, mcp.ErrConnectionClosed)
+		if !errors.Is(err, errors.ErrUpstream) || !IsUnknownOutcome(err) {
+			t.Fatalf("expected UpstreamError with UnknownOutcome=true, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "connection was closed") {
+			t.Fatalf("expected connection was closed error for innocent bystander, got %v", err)
+		}
+		if strings.Contains(err.Error(), "exceeded maximum") {
+			t.Fatalf("innocent bystander must not report size limit error, got %v", err)
+		}
+	})
+
+	t.Run("timed_out_still_beats_slot_canceled_without_size_cap", func(t *testing.T) {
+		obs := &callObserver{}
+		err := mgr.mapPostDispatchToolError("slow_op", redactor, obs, true, true, context.Canceled)
+		if !errors.Is(err, errors.ErrUpstream) || !IsUnknownOutcome(err) {
+			t.Fatalf("expected UpstreamError with UnknownOutcome=true, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "timed out without progress") {
+			t.Fatalf("expected timeout error to take precedence over slotCanceled, got %v", err)
+		}
+	})
+}
+
+func TestShouldRetryReadOnlyResponseTooLarge(t *testing.T) {
+	t.Parallel()
+
+	closedSlot := &serverSlot{}
+	closedSlot.closed.Store(true)
+
+	if shouldRetryReadOnly(errors.ErrContentTooLarge.New("too large"), &callObserver{}, closedSlot) {
+		t.Fatal("expected shouldRetryReadOnly=false when err wraps ErrContentTooLarge")
+	}
+
+	obsFlagged := &callObserver{}
+	obsFlagged.responseTooLarge.Store(true)
+	obsFlagged.directSession404.Store(true)
+	if shouldRetryReadOnly(mcp.ErrConnectionClosed, obsFlagged, closedSlot) {
+		t.Fatal("expected shouldRetryReadOnly=false when obs.responseTooLarge is true")
+	}
+
+	if !shouldRetryReadOnly(mcp.ErrConnectionClosed, &callObserver{}, closedSlot) {
+		t.Fatal("expected shouldRetryReadOnly=true for normal closed slot without responseTooLarge")
+	}
+}
+
+func TestSharedSessionBystanderIsolationUnderSDKErrorPropagation(t *testing.T) {
+	t.Parallel()
+
+	const capBytes int64 = 4096
+	const oversizedBytes = 5120
+
+	srv := mcp.NewServer(&mcp.Implementation{Name: "m1-bystander", Version: "1.0"}, nil)
+	srv.AddTool(&mcp.Tool{Name: "other_op", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+	})
+	srv.AddTool(&mcp.Tool{Name: "huge_op", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+	})
+	baseHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
+		JSONResponse: true,
+	})
+
+	otherReady := make(chan string, 1)
+	hugeSessionCh := make(chan string, 1)
+	testDone := make(chan struct{})
+	var otherNotified atomic.Bool
+	oversizedPayload := bytes.Repeat([]byte("H"), oversizedBytes)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if r.Method == http.MethodPost {
+			var reqMsg struct {
+				ID     jsontext.Value `json:"id"`
+				Method string         `json:"method"`
+				Params struct {
+					Name string `json:"name"`
+				} `json:"params"`
+			}
+			_ = json.Unmarshal(body, &reqMsg)
+			if reqMsg.Method == "tools/call" {
+				sid := r.Header.Get("Mcp-Session-Id")
+				switch reqMsg.Params.Name {
+				case "other_op":
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusOK)
+					if flusher, ok := w.(http.Flusher); ok {
+						flusher.Flush()
+					}
+					if otherNotified.CompareAndSwap(false, true) {
+						otherReady <- sid
+					}
+					select {
+					case <-r.Context().Done():
+					case <-testDone:
+					}
+					return
+				case "huge_op":
+					select {
+					case hugeSessionCh <- sid:
+					default:
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusOK)
+					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"`, string(reqMsg.ID))
+					if flusher, ok := w.(http.Flusher); ok {
+						flusher.Flush()
+					}
+					_, _ = w.Write(oversizedPayload)
+					_, _ = w.Write([]byte(`"}]}}`))
+					return
+				}
+			}
+		}
+		baseHandler.ServeHTTP(w, r)
+	}))
+	defer func() {
+		close(testDone)
+		ts.Close()
+	}()
+
+	mgr := NewManager(ManagerOptions{
+		Version:          "test",
+		MaxResponseBytes: capBytes,
+	})
+	defer func() { _ = mgr.Close() }()
+
+	spec := ServerSpec{
+		ServerID:       "mcp_m1_bystander",
+		ConfigVersion:  1,
+		URL:            ts.URL,
+		TimeoutSeconds: 30,
+	}
+
+	type callOutcome struct {
+		res CallToolResult
+		err error
+	}
+	otherCh := make(chan callOutcome, 1)
+	go func() {
+		res, err := mgr.CallTool(context.Background(), spec, "other_op", map[string]any{}, CallModeModel)
+		otherCh <- callOutcome{res: res, err: err}
+	}()
+
+	var otherSessionID string
+	select {
+	case otherSessionID = <-otherReady:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for other_op to enter in-flight state")
+	}
+	if strings.TrimSpace(otherSessionID) == "" {
+		t.Fatal("expected non-empty Mcp-Session-Id for other_op")
+	}
+
+	hugeRes, hugeErr := mgr.CallTool(context.Background(), spec, "huge_op", map[string]any{}, CallModeModel)
+
+	var hugeSessionID string
+	select {
+	case hugeSessionID = <-hugeSessionCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for huge_op POST")
+	}
+	if strings.TrimSpace(hugeSessionID) == "" {
+		t.Fatal("expected non-empty Mcp-Session-Id for huge_op")
+	}
+	if hugeSessionID != otherSessionID {
+		t.Fatalf("expected shared session across concurrent calls, got other=%q huge=%q", otherSessionID, hugeSessionID)
+	}
+
+	var otherOut callOutcome
+	select {
+	case otherOut = <-otherCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for bystander other_op to finish")
+	}
+
+	if hugeErr == nil {
+		t.Fatal("expected error for oversized huge_op")
+	}
+	if !errors.Is(hugeErr, errors.ErrUpstream) || !IsUnknownOutcome(hugeErr) || !hugeRes.UnknownOutcome {
+		t.Fatalf("expected huge_op UpstreamError with UnknownOutcome=true, got res=%+v err=%v", hugeRes, hugeErr)
+	}
+	wantHugePrefix := `MCP tool call "huge_op" response exceeded maximum allowed size`
+	if !strings.Contains(hugeErr.Error(), wantHugePrefix) {
+		t.Fatalf("expected huge_op error to contain %q, got: %v", wantHugePrefix, hugeErr)
+	}
+
+	if otherOut.err == nil {
+		t.Fatal("expected error for bystander other_op after shared session failure")
+	}
+	if !errors.Is(otherOut.err, errors.ErrUpstream) || !IsUnknownOutcome(otherOut.err) || !otherOut.res.UnknownOutcome {
+		t.Fatalf("expected other_op UpstreamError with UnknownOutcome=true, got res=%+v err=%v", otherOut.res, otherOut.err)
+	}
+	forbiddenOtherPrefix := `MCP tool call "other_op" response exceeded maximum allowed size`
+	if strings.Contains(otherOut.err.Error(), forbiddenOtherPrefix) {
+		t.Fatalf("bystander other_op must not be classified as oversized, got: %v", otherOut.err)
+	}
+}
+
+func TestReadResourceSSEOversizedErrorMaskedBySDK(t *testing.T) {
+	t.Parallel()
+
+	const capBytes int64 = 4096
+	const oversizedBytes = 5120
+
+	srv := mcp.NewServer(&mcp.Implementation{Name: "m2-ro-sse", Version: "1.0"}, nil)
+	srv.AddResource(&mcp.Resource{URI: "kb://doc/huge-sse", Name: "Huge SSE Doc", MIMEType: "text/plain"}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "text/plain", Text: "ok"}}}, nil
+	})
+	baseHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
+
+	var readPosts atomic.Int64
+	payload := strings.Repeat("S", oversizedBytes)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if r.Method == http.MethodPost {
+			var reqMsg struct {
+				ID     jsontext.Value `json:"id"`
+				Method string         `json:"method"`
+			}
+			_ = json.Unmarshal(body, &reqMsg)
+			if reqMsg.Method == "resources/read" {
+				readPosts.Add(1)
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				flusher, _ := w.(http.Flusher)
+				if flusher != nil {
+					flusher.Flush()
+				}
+				_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"contents\":[{\"uri\":\"kb://doc/huge-sse\",\"mimeType\":\"text/plain\",\"text\":\"%s\"}]}}\n\n", string(reqMsg.ID), payload)
+				if flusher != nil {
+					flusher.Flush()
+				}
+				return
+			}
+		}
+		baseHandler.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+
+	mgr := NewManager(ManagerOptions{
+		Version:          "test",
+		MaxResponseBytes: capBytes,
+	})
+	defer func() { _ = mgr.Close() }()
+
+	spec := ServerSpec{ServerID: "mcp_ro_huge_sse", ConfigVersion: 1, URL: ts.URL}
+	_, err := mgr.ReadResource(context.Background(), spec, "kb://doc/huge-sse")
+	if err == nil {
+		t.Fatal("expected error when SSE ReadResource response exceeds MaxResponseBytes")
+	}
+	if got := readPosts.Load(); got != 1 {
+		t.Fatalf("oversized SSE ReadResource MUST NOT retry; got %d POSTs, want 1", got)
+	}
+	if !errors.Is(err, errors.ErrUpstream) || errors.Is(err, errors.ErrUnavailable) {
+		t.Fatalf("expected ErrUpstream (not ErrUnavailable), got %T: %v", err, err)
+	}
+	if IsUnknownOutcome(err) {
+		t.Fatalf("expected UnknownOutcome=false for ReadResource, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "exceeded maximum") {
+		t.Fatalf("expected size-limit error containing 'exceeded maximum', got: %v", err)
+	}
+}
+
+func TestCallToolStatefulOversizedHTTP404DoesNotRetry(t *testing.T) {
+	t.Parallel()
+
+	const capBytes int64 = 4096
+	const oversizedBytes = 5120
+
+	srv := mcp.NewServer(&mcp.Implementation{Name: "m3-404-huge", Version: "1.0"}, nil)
+	srv.AddTool(&mcp.Tool{Name: "doc_write", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+	})
+	baseHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
+
+	var callPosts atomic.Int64
+	var seenSessionID atomic.Value
+	oversizedBody := bytes.Repeat([]byte("4"), oversizedBytes)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if r.Method == http.MethodPost {
+			var reqMsg struct {
+				Method string `json:"method"`
+			}
+			_ = json.Unmarshal(body, &reqMsg)
+			if reqMsg.Method == "tools/call" {
+				callPosts.Add(1)
+				seenSessionID.Store(r.Header.Get("Mcp-Session-Id"))
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.Header().Set("Content-Length", strconv.Itoa(len(oversizedBody)))
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write(oversizedBody)
+				return
+			}
+		}
+		baseHandler.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+
+	mgr := NewManager(ManagerOptions{
+		Version:          "test",
+		MaxResponseBytes: capBytes,
+	})
+	defer func() { _ = mgr.Close() }()
+
+	spec := ServerSpec{ServerID: "mcp_call_404_huge", ConfigVersion: 1, URL: ts.URL}
+	res, err := mgr.CallTool(context.Background(), spec, "doc_write", map[string]any{}, CallModeModel)
+	if err == nil {
+		t.Fatal("expected error on oversized HTTP 404 tools/call response")
+	}
+	sid, _ := seenSessionID.Load().(string)
+	if strings.TrimSpace(sid) == "" {
+		t.Fatal("expected non-empty Mcp-Session-Id after stateful handshake")
+	}
+	if got := callPosts.Load(); got != 1 {
+		t.Fatalf("oversized HTTP 404 CallTool MUST NOT retry; got %d POSTs, want 1", got)
+	}
+	if !errors.Is(err, errors.ErrUpstream) || !IsUnknownOutcome(err) || !res.UnknownOutcome {
+		t.Fatalf("expected UpstreamError with UnknownOutcome=true, got res=%+v err=%v", res, err)
+	}
+	if !strings.Contains(err.Error(), "exceeded maximum") {
+		t.Fatalf("expected size-limit error containing 'exceeded maximum', got: %v", err)
 	}
 }

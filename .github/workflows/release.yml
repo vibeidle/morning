@@ -19,150 +19,111 @@ jobs:
       contents: read
     outputs:
       sha: ${{ steps.verify.outputs.sha }}
+      public_key: ${{ steps.verify.outputs.public_key }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Verify the release tag and pin the tagged commit SHA
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Verify the release tag, pin the tagged commit SHA, and resolve update public key
         id: verify
+        env:
+          MORNING_UPDATE_PRIVATE_KEY: ${{ secrets.MORNING_UPDATE_PRIVATE_KEY }}
+          MORNING_UPDATE_PUBLIC_KEY: ${{ vars.MORNING_UPDATE_PUBLIC_KEY }}
         run: |
           bash scripts/release-publish.sh verify "$GITHUB_REF_NAME"
           sha="$(git rev-parse HEAD)"
+          pub="${MORNING_UPDATE_PUBLIC_KEY:-}"
+          if [[ -z "$pub" ]]; then
+            pub="$(go run ./internal/update/release public-key)"
+          fi
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          printf 'public_key=%s\n' "$pub" >> "$GITHUB_OUTPUT"
 
-  verify-go:
+  gate:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
+      - name: Verify same-SHA build.yml success on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-check.sh "${{ needs.verify.outputs.sha }}" "$GITHUB_REPOSITORY" --wait 600
+
+  compile:
+    name: compile (${{ matrix.target }})
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: linux/amd64
+            artifact: linux-amd64
+            upload_path: dist/linux_amd64/morning
+          - target: linux/arm64
+            artifact: linux-arm64
+            upload_path: dist/linux_arm64/morning
+          - target: darwin/arm64
+            artifact: darwin-arm64
+            upload_path: dist/darwin_arm64/morning
+          - target: windows/amd64
+            artifact: windows-amd64
+            upload_path: |
+              dist/morning_windows_amd64.exe
+              dist/install.ps1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            tools/nativecheck/go.sum
+          cache: false
 
-      - name: Build
-        run: go build ./...
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
 
-      - name: Cross-build Windows (amd64)
-        run: GOOS=windows GOARCH=amd64 go build ./...
-
-      - name: vet
-        run: go vet ./...
-
-      - name: Cross-vet Windows (amd64)
-        run: GOOS=windows GOARCH=amd64 go vet ./...
-
-      - name: Check Go package boundaries, error logging and native ownership
+      - name: Cross-compile ${{ matrix.target }}
         env:
-          LINT_VERSION: 2.15.0
-        run: |
-          archive="golangci-lint-$LINT_VERSION-linux-amd64"
-          curl -fsSL "https://github.com/golangci/golangci-lint/releases/download/v$LINT_VERSION/$archive.tar.gz" -o "$RUNNER_TEMP/$archive.tar.gz"
-          echo "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea  $RUNNER_TEMP/$archive.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP" "$archive/golangci-lint"
-          PATH="$RUNNER_TEMP/$archive:$PATH" bash scripts/check.sh --go-lint
+          MORNING_VERSION: ${{ github.ref_name }}
+          MORNING_BUILD_SKIP_TYPECHECK: '1'
+          MORNING_REQUIRE_PUBLIC_KEY: '1'
+          MORNING_UPDATE_PUBLIC_KEY: ${{ needs.verify.outputs.public_key }}
+        run: bash scripts/build.sh target "${{ matrix.target }}"
 
-      - name: Check static contracts (OpenAPI, Channel, Scalar, release policy)
-        run: go run ./scripts/test-runner contracts
-
-      - name: Check generated OpenAPI output
-        run: bash scripts/swagger-gen.sh --check
-
-      - name: Run release script selftests
-        run: bash scripts/release-selftest.sh
-
-      - name: Run Go short unit tests
-        run: go test -short -count=1 -timeout=60s ./...
-
-  verify-web-static:
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v7
+      - uses: actions/upload-artifact@v4
         with:
-          ref: ${{ needs.verify.outputs.sha }}
-          persist-credentials: false
+          name: morning-target-${{ matrix.artifact }}
+          path: ${{ matrix.upload_path }}
+          if-no-files-found: error
+          compression-level: 0
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Install Web dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Check Web API types
-        run: npm run api:check
-
-      - name: Check plugin kit output
-        run: npm run check:kit
-
-      - name: Typecheck Web
-        run: npm run typecheck
-
-      - name: Lint Web and built-in plugin sources
-        run: npm run lint
-
-      - name: Build Web bundle
-        run: npx vite build
-
-  verify-web-test:
-    name: verify-web-test (${{ matrix.shard }}/3)
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: web
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.verify.outputs.sha }}
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Install Web dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Run Vitest shard ${{ matrix.shard }}/3
-        run: npx vitest run --shard=${{ matrix.shard }}/3
-
-  build:
-    needs: [verify, verify-go, verify-web-static, verify-web-test]
-    runs-on: macos-latest
-    timeout-minutes: 60
+  package-macos:
+    needs: [verify, compile]
+    runs-on: macos-26
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
@@ -170,20 +131,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # Build the verified commit, even if the tag moves between jobs.
           ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/download-artifact@v4
         with:
-          go-version-file: go.mod
-          cache: true
+          name: morning-target-darwin-arm64
+          path: dist/darwin_arm64
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+      - name: Mark downloaded darwin/arm64 binary executable
+        run: chmod +x dist/darwin_arm64/morning
 
       - name: Import macOS signing certificate and notarization credentials
         env:
@@ -244,10 +201,8 @@ jobs:
             printf 'MACOS_REQUIRE_NOTARIZATION=1\n'
           } >> "$GITHUB_ENV"
 
-      - name: Build release assets (macOS arm64 signed & notarized, Windows amd64, Linux Docker binaries)
-        env:
-          MORNING_UPDATE_PRIVATE_KEY: ${{ secrets.MORNING_UPDATE_PRIVATE_KEY }}
-        run: bash scripts/build.sh release
+      - name: Package, sign, and notarize macOS app bundle, archive, and DMG
+        run: bash scripts/build.sh package-macos
 
       - name: Clean up ephemeral signing keychain
         if: always()
@@ -259,51 +214,19 @@ jobs:
             fi
           done
 
-      - name: Verify version and archive release artifacts
-        run: |
-          version="$(dist/darwin_arm64/morning version)"
-          case "$version" in
-            "morning version $MORNING_VERSION "*) ;;
-            *) printf 'Unexpected version: %s\n' "$version" >&2; exit 1 ;;
-          esac
-          COPYFILE_DISABLE=1 tar -czf dist/morning-binaries.tar.gz -C dist \
-            SHA256SUMS SHA256SUMS.sig LINUX_SHA256SUMS \
-            morning_darwin_arm64.dmg morning_darwin_arm64.tar.gz update-darwin-arm64.json \
-            morning_windows_amd64.exe install.ps1 \
-            linux_amd64/morning linux_arm64/morning
-
       - uses: actions/upload-artifact@v4
         with:
-          name: morning-binaries
-          path: dist/morning-binaries.tar.gz
+          name: morning-macos-signed
+          path: |
+            dist/morning_darwin_arm64.dmg
+            dist/morning_darwin_arm64.tar.gz
           if-no-files-found: error
-
-  release:
-    needs: [verify, verify-go, verify-web-static, verify-web-test, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.verify.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: morning-binaries
-          path: dist
-      - run: tar -xzf dist/morning-binaries.tar.gz -C dist
-      - name: Create or update the GitHub Release with this run's assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MORNING_VERSION: ${{ github.ref_name }}
-        run: bash scripts/release-publish.sh release "$MORNING_VERSION"
+          compression-level: 0
 
   image:
-    needs: [verify, verify-go, verify-web-static, verify-web-test, build]
+    needs: [verify, gate, compile]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -312,23 +235,90 @@ jobs:
         with:
           ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
+
       - uses: actions/download-artifact@v4
         with:
-          name: morning-binaries
-          path: dist
-      - run: tar -xzf dist/morning-binaries.tar.gz -C dist
+          name: morning-target-linux-amd64
+          path: dist/linux_amd64
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: morning-target-linux-arm64
+          path: dist/linux_arm64
+
+      - name: Mark Linux binaries executable and record checksums
+        run: |
+          chmod +x dist/linux_amd64/morning dist/linux_arm64/morning
+          (cd dist && shasum -a 256 linux_amd64/morning linux_arm64/morning > LINUX_SHA256SUMS)
+
       - uses: docker/setup-docker-action@v5
         with:
           daemon-config: |
             {"features": {"containerd-snapshotter": true}}
+
       - uses: docker/setup-qemu-action@v3
+
       - uses: docker/setup-buildx-action@v3
+
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Build, smoke-test both architectures, then push the same image
+
+      - name: Build, smoke-test both architectures, and stage versioned image
         env:
           MORNING_VERSION: ${{ github.ref_name }}
-        run: bash scripts/release-publish.sh image "$MORNING_VERSION"
+        run: bash scripts/release-publish.sh image-stage "$MORNING_VERSION"
+
+  publish:
+    needs: [verify, gate, compile, package-macos, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    env:
+      MORNING_VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: morning-macos-signed
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: morning-target-windows-amd64
+          path: dist
+
+      - name: Sign release manifests and checksums
+        env:
+          MORNING_UPDATE_PRIVATE_KEY: ${{ secrets.MORNING_UPDATE_PRIVATE_KEY }}
+          MORNING_UPDATE_PUBLIC_KEY: ${{ needs.verify.outputs.public_key }}
+        run: bash scripts/build.sh sign-release
+
+      - name: Create or update the GitHub Release with this run's assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-publish.sh release "$MORNING_VERSION"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Promote staged multi-arch image to latest
+        run: bash scripts/release-publish.sh image-latest "$MORNING_VERSION"
