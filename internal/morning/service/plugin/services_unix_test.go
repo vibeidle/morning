@@ -683,6 +683,12 @@ printf 'eof\n' > "$3"
 		if err := hostCmd.Start(); err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() {
+			if hostCmd.Process != nil {
+				_ = syscall.Kill(hostCmd.Process.Pid, syscall.SIGKILL)
+			}
+			_ = hostCmd.Wait()
+		})
 		var childPID int
 		waitUntil(t, 10*time.Second, func() bool {
 			childPID = readPIDFile(crashPID)
