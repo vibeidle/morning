@@ -469,7 +469,7 @@ export function AppLayout() {
                     data-sidebar-state="pending"
                     className={navItemClass(pathname === "/channels")}
                   >
-                    <ChannelIcon type={channel.type} size={16} tone="mono" />
+                    <ChannelIcon type={channel.type} icon={channel.icon} size={16} tone="mono" />
                     <span className="min-w-0 flex-1 truncate">{label}</span>
                     <span className="shrink-0 text-[11px] font-medium text-warning whitespace-nowrap">
                       {shellText("ShellPendingShort")}
@@ -488,7 +488,7 @@ export function AppLayout() {
                   data-sidebar-state="pending"
                   className={navItemClass(pathname === `/admin/remotes/${claimRemoteID}`)}
                 >
-                  <ChannelIcon type={channel.type} size={16} tone="mono" />
+                  <ChannelIcon type={channel.type} icon={channel.icon} size={16} tone="mono" />
                   <span className="min-w-0 flex-1 truncate">{label}</span>
                   <span className="shrink-0 text-[11px] font-medium text-warning whitespace-nowrap">
                     {shellText("ShellPendingShort")}
@@ -518,7 +518,7 @@ export function AppLayout() {
                 data-sidebar-state={offline ? "offline" : channel.remote ? "remote" : "local"}
                 className={navItemClass(active)}
               >
-                <ChannelIcon type={channel.type} size={16} tone="mono" />
+                <ChannelIcon type={channel.type} icon={channel.icon} size={16} tone="mono" />
                 <span className={cn("min-w-0 flex-1 truncate", offline && "opacity-65")}>{label}</span>
                 {offline && channel.remote ? (
                   <span className="shrink-0 text-[11px] text-faint whitespace-nowrap">{shellText("ShellOfflineShort")}</span>

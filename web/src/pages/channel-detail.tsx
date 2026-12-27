@@ -72,7 +72,7 @@ function BuiltinChannelOverview({
         <div className={cn("flex flex-col gap-2 rounded-card border bg-card p-3.5", hasIssue && "border-warning/60")}>
           <h2 className="text-xs font-medium text-muted-foreground">{channelsText.connectionAndSource}</h2>
           <div className="flex flex-wrap items-center gap-2">
-            <ChannelIcon type={channel.type} size={16} tone="tinted" />
+            <ChannelIcon type={channel.type} icon={channel.icon} size={16} tone="tinted" />
             <StatusBadge status={channel.online ? "online" : "offline"} />
             <span className="font-mono text-xs text-muted-foreground">{channel.type}</span>
           </div>

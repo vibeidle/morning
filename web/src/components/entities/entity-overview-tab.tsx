@@ -528,6 +528,8 @@ export function EntityOverviewTab({
     const ch = channels?.find((c) => c.id === channelID);
     return ch ? channelLabel(ch) : fallback || channelID;
   };
+  const channelIcon = (channelID?: string) =>
+    channelID ? channels?.find((c) => c.id === channelID)?.icon : undefined;
 
   const pluginSource: PluginViewEntitySource = isGroup
     ? { channelID: detail.channelID, kind: "group", groupID: detail.sourceID }
@@ -849,7 +851,7 @@ export function EntityOverviewTab({
               <dl className="divide-y divide-border-subtle text-xs">
                 <ProfileRow label={entitiesText.channel}>
                   <span className="inline-flex items-center gap-1.5 text-foreground">
-                    <ChannelIcon type={channelObj?.type ?? ""} size={13} tone="tinted" />
+                    <ChannelIcon type={channelObj?.type ?? ""} icon={channelObj?.icon} size={13} tone="tinted" />
                     <span>{channelName(detail.channelID)}</span>
                   </span>
                 </ProfileRow>
@@ -894,7 +896,7 @@ export function EntityOverviewTab({
                         <CopyableChip
                           key={acc.identityURI}
                           value={acc.alias || acc.sourceID}
-                          icon={<ChannelIcon type={acc.channelType} size={11} tone="tinted" />}
+                          icon={<ChannelIcon type={acc.channelType} icon={channelIcon(acc.channelID)} size={11} tone="tinted" />}
                         />
                       ))
                     ) : (
@@ -1114,6 +1116,7 @@ export function EntityOverviewTab({
                         <div className="flex min-w-0 items-center gap-2.5">
                           <ChannelIcon
                             type={acc.channelType ?? accProfile?.channelType ?? ""}
+                            icon={channelIcon(acc.channelID)}
                             size={14}
                             tone="tinted"
                           />
@@ -1162,6 +1165,7 @@ export function EntityOverviewTab({
                 <div className="flex items-center gap-2 rounded-control border border-border-subtle bg-muted/15 px-3 py-2.5 text-xs text-muted-foreground">
                   <ChannelIcon
                     type={activeAccount?.channelType ?? channelObj?.type ?? ""}
+                    icon={channelIcon(activeAccount?.channelID ?? detail.channelID)}
                     size={13}
                     tone="tinted"
                   />
@@ -1385,7 +1389,7 @@ export function EntityOverviewTab({
                   >
                     <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                       <span className="flex min-w-0 items-center gap-1 font-medium text-foreground/85">
-                        <ChannelIcon type={msg.channelType} size={11} tone="tinted" />
+                        <ChannelIcon type={msg.channelType} icon={channelIcon(msg.channelID)} size={11} tone="tinted" />
                         <span className="truncate">{msg.sessionName || msg.sessionID}</span>
                       </span>
                       <span className="shrink-0 tabular">
@@ -1441,7 +1445,7 @@ export function EntityOverviewTab({
                       onClick={() => onJumpEntity(group.groupURI)}
                       className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 -mx-2 text-left text-xs transition-colors hover:bg-hover"
                     >
-                      <ChannelIcon type={group.channelType} size={13} tone="tinted" />
+                      <ChannelIcon type={group.channelType} icon={channelIcon(group.channelID)} size={13} tone="tinted" />
                       <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                         {group.groupName || group.groupID}
                       </span>

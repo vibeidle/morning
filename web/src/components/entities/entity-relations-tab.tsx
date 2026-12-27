@@ -408,7 +408,12 @@ export function EntityRelationsTab({
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground tabular">
                         <span className="inline-flex items-center gap-1">
-                          <ChannelIcon type={group.channelType} size={11} tone="tinted" />
+                          <ChannelIcon
+                            type={group.channelType}
+                            icon={channels?.find((c) => c.id === group.channelID)?.icon}
+                            size={11}
+                            tone="tinted"
+                          />
                           <span>{channelName(group.channelID)}</span>
                         </span>
                         {typeof group.memberCount === "number" && (

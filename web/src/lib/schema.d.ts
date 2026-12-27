@@ -6266,6 +6266,13 @@ export interface components {
             /** @description Title is an optional display title; the host still draws the Channel name. */
             title?: string;
         };
+        "http.ChannelIconResp": {
+            /** @enum {string} */
+            mode?: "stroke" | "fill";
+            name?: string;
+            path?: string;
+            viewBox?: string;
+        };
         "http.ChannelImpactCountsResp": {
             automationIDs?: string[];
             automations?: number;
@@ -6323,6 +6330,8 @@ export interface components {
             displayName?: string;
             /** @description Finger is the stable client fingerprint, bound to registration authorization and used for recovery after restart. */
             finger: string;
+            /** @description Icon is an optional validated Lucide icon name string or sanitized single-path SVG object. */
+            icon?: unknown;
             /** @description Payload is the source extension JSON object, preserving original fields. */
             payload?: {
                 [key: string]: unknown;
@@ -6363,6 +6372,8 @@ export interface components {
             hasOwnerBackup?: boolean;
             /** @description HistoryReadable indicates whether historical messages can currently be read (live online, local backup, or reachable owner with backup). */
             historyReadable?: boolean;
+            /** @description Icon is an optional validated Lucide icon name or sanitized single-path SVG specification. */
+            icon?: components["schemas"]["http.ChannelIconResp"];
             /** @description ID is the local resource ID allocated by morning. */
             id: string;
             /** @description MessageBackup is the backup progress summary in Channel details; not expanded in lists. */
@@ -11007,6 +11018,7 @@ export interface components {
             hasOtherLiveRoute?: boolean;
             hasOwnerBackup?: boolean;
             hops?: number;
+            icon?: components["schemas"]["http.ChannelIconResp"];
             lastSeenAt?: string;
             liveOnline?: boolean;
             name?: string;

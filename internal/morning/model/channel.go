@@ -1,11 +1,15 @@
 package model
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"io/fs"
+	"regexp"
 	"strings"
 	"time"
 
@@ -73,6 +77,9 @@ type Channel struct {
 
 	// AvatarURL is the account avatar URL reported by the source; an empty string means absent or cleared.
 	AvatarURL string `json:"avatarURL" gorm:"type:text;column:avatar_url;not null;default:''"`
+
+	// IconJSON stores the validated Channel icon specification as JSON; SQL NULL means none is declared.
+	IconJSON sqltype.JSON `json:"-" gorm:"column:icon_json;type:json"`
 
 	// Comment is a server-maintained note that source registration, profile updates, and reconnection cannot overwrite.
 	Comment string `json:"comment" gorm:"type:text;column:comment;not null;default:''"`
@@ -296,6 +303,136 @@ func (m ChannelUIManifest) Validate() error {
 		}
 	}
 	return nil
+}
+
+const maxChannelIconPathBytes = 2048
+
+var (
+	channelIconSVGPathPattern = regexp.MustCompile(`^[MmLlHhVvCcSsQqTtAaZz0-9.,+\-\s]+$`)
+	channelIconViewBoxPattern = regexp.MustCompile(`^-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+\d+(?:\.\d+)?\s+\d+(?:\.\d+)?$`)
+	channelIconLucidePattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,48}$`)
+)
+
+// ChannelIcon declares either a validated Lucide icon name (JSON string)
+// or a sanitized single-path SVG specification (JSON object {path, viewBox?, mode?}).
+type ChannelIcon struct {
+	Name    string
+	Path    string
+	ViewBox string
+	Mode    string
+}
+
+type channelIconObject struct {
+	Path    string `json:"path"`
+	ViewBox string `json:"viewBox,omitempty"`
+	Mode    string `json:"mode,omitempty"`
+}
+
+// UnmarshalJSON decodes either a string Lucide icon name or an object {path, viewBox?, mode?}.
+func (i *ChannelIcon) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return fmt.Errorf("empty channel icon")
+	}
+	switch trimmed[0] {
+	case '"':
+		var name string
+		if err := json.Unmarshal(trimmed, &name); err != nil {
+			return err
+		}
+		*i = ChannelIcon{Name: name}
+		return nil
+	case '{':
+		var obj channelIconObject
+		if err := json.Unmarshal(trimmed, &obj, json.RejectUnknownMembers(true)); err != nil {
+			return err
+		}
+		*i = ChannelIcon{Path: obj.Path, ViewBox: obj.ViewBox, Mode: obj.Mode}
+		return nil
+	default:
+		return fmt.Errorf("channel icon must be a string or an SVG path object")
+	}
+}
+
+// MarshalJSON encodes string Lucide names as strings and SVG specs as objects.
+func (i ChannelIcon) MarshalJSON() ([]byte, error) {
+	if i.Name != "" && i.Path == "" {
+		return json.Marshal(i.Name)
+	}
+	return json.Marshal(channelIconObject{Path: i.Path, ViewBox: i.ViewBox, Mode: i.Mode})
+}
+
+// Validate checks that the icon is either nil, a valid kebab-case Lucide icon name,
+// or a strictly sanitized single-path SVG specification.
+func (i *ChannelIcon) Validate() error {
+	if i == nil {
+		return nil
+	}
+	if i.Name != "" {
+		if i.Path != "" || i.ViewBox != "" || i.Mode != "" {
+			return errors.ErrInvalidArgument.New("Channel icon cannot mix name and SVG path fields.")
+		}
+		if !channelIconLucidePattern.MatchString(i.Name) {
+			return errors.ErrInvalidArgument.New("Invalid Lucide icon name: " + i.Name)
+		}
+		return nil
+	}
+	if strings.TrimSpace(i.Path) == "" || len(i.Path) > maxChannelIconPathBytes || !channelIconSVGPathPattern.MatchString(i.Path) {
+		return errors.ErrInvalidArgument.New("Invalid SVG icon path.")
+	}
+	if i.ViewBox != "" && !channelIconViewBoxPattern.MatchString(i.ViewBox) {
+		return errors.ErrInvalidArgument.New("Invalid SVG icon viewBox.")
+	}
+	if i.Mode != "" && i.Mode != "stroke" && i.Mode != "fill" {
+		return errors.ErrInvalidArgument.New("SVG icon mode must be stroke or fill.")
+	}
+	return nil
+}
+
+// Normalized returns a copy with default viewBox ("0 0 24 24") and mode ("stroke") applied for SVG icons.
+func (i *ChannelIcon) Normalized() *ChannelIcon {
+	if i == nil {
+		return nil
+	}
+	if i.Name != "" && i.Path == "" {
+		return &ChannelIcon{Name: i.Name}
+	}
+	return &ChannelIcon{
+		Path:    i.Path,
+		ViewBox: cmp.Or(i.ViewBox, "0 0 24 24"),
+		Mode:    cmp.Or(i.Mode, "stroke"),
+	}
+}
+
+// DecodeIcon returns the persisted Channel icon specification, or nil when none is stored.
+func (c Channel) DecodeIcon() (*ChannelIcon, error) {
+	return DecodeChannelIcon(c.IconJSON)
+}
+
+// EncodeChannelIcon validates, normalizes, and encodes an optional ChannelIcon for SQL storage.
+func EncodeChannelIcon(icon *ChannelIcon) (sqltype.JSON, error) {
+	if icon == nil {
+		return sqltype.JSON{}, nil
+	}
+	if err := icon.Validate(); err != nil {
+		return sqltype.JSON{}, err
+	}
+	return sqltype.EncodeJSON(icon.Normalized())
+}
+
+// DecodeChannelIcon decodes and validates a persisted SQL JSON Channel icon, returning nil for SQL NULL.
+func DecodeChannelIcon(raw sqltype.JSON) (*ChannelIcon, error) {
+	if raw.IsSQLNull() {
+		return nil, nil
+	}
+	icon, err := raw.Decode[ChannelIcon]()
+	if err != nil {
+		return nil, errors.ErrInvalidArgument.Wrap(err, "Invalid channel icon.")
+	}
+	if err := icon.Validate(); err != nil {
+		return nil, err
+	}
+	return icon.Normalized(), nil
 }
 
 // DecodeUIManifest returns the persisted declaration, or nil when none is stored.

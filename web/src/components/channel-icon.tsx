@@ -1,6 +1,14 @@
 import { Cable } from "lucide-react";
 import { BRAND_MARK_GEOMETRY, type BrandMarkKey } from "@/components/brand-marks";
+import {
+  extractValidLucideIconName,
+  parseSafeSvgIcon,
+  useDynamicLucideIcon,
+} from "@/components/plugins/plugin-icon";
+import type { Schemas } from "@/lib/api";
 import { cn } from "@/lib/utils";
+
+export type ChannelIconSpec = Schemas["http.ChannelIconResp"];
 
 export const CHANNEL_ICON_KEYS = [
   "morning",
@@ -145,6 +153,7 @@ const CHANNEL_TINT_CLASSES: Readonly<Record<ChannelIconKey, string>> = {
 
 type ChannelIconProps = {
   type?: string;
+  icon?: ChannelIconSpec | string | null;
   size?: number;
   tone?: "mono" | "tinted";
   className?: string;
@@ -159,14 +168,52 @@ export function resolveChannelIconKey(type?: string | null): ChannelIconKey | nu
   return null;
 }
 
-/** ChannelIcon renders a monochrome or subtly tinted 24x24 pure-fill vector mark for each Channel type. */
-export function ChannelIcon({ type, size = 16, tone = "mono", className }: ChannelIconProps) {
+/**
+ * ChannelIcon renders a Channel's icon in strict priority order:
+ * 1) Channel-declared valid icon (Lucide icon name or sanitized single-path SVG with currentColor)
+ * 2) Built-in BRAND_MARK_GEOMETRY[type] registry
+ * 3) Default Lucide Cable fallback
+ */
+export function ChannelIcon({ type, icon, size = 16, tone = "mono", className }: ChannelIconProps) {
+  const lucideName = extractValidLucideIconName(icon);
+  const resolvedLucide = useDynamicLucideIcon(lucideName);
+  const customSvg = typeof icon === "object" ? parseSafeSvgIcon(icon) : null;
   const key = resolveChannelIconKey(type);
   const tint = tone === "tinted" ? (key ? CHANNEL_TINT_CLASSES[key] : "text-muted-foreground") : undefined;
   const boxStyle = { width: size, height: size };
   const svgSize = Math.round(size * 0.9);
 
   const renderGlyph = () => {
+    if (lucideName && resolvedLucide) {
+      const CustomLucide = resolvedLucide;
+      return (
+        <CustomLucide
+          data-channel-custom-icon={lucideName}
+          style={{ width: size, height: size }}
+          aria-hidden="true"
+          focusable="false"
+        />
+      );
+    }
+    if (customSvg) {
+      return (
+        <svg
+          data-channel-custom-icon="svg"
+          viewBox={customSvg.viewBox}
+          width={svgSize}
+          height={svgSize}
+          fill={customSvg.isFill ? "currentColor" : "none"}
+          stroke={customSvg.isFill ? "none" : "currentColor"}
+          strokeWidth={customSvg.isFill ? undefined : 2}
+          strokeLinecap={customSvg.isFill ? undefined : "round"}
+          strokeLinejoin={customSvg.isFill ? undefined : "round"}
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path d={customSvg.path} />
+        </svg>
+      );
+    }
     if (!key) {
       return <Cable data-channel-fallback="default" style={{ width: size, height: size }} aria-hidden="true" focusable="false" />;
     }

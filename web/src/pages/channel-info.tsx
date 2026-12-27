@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import { ChannelTasksCard, LocalAgentOverviewPanel } from "@/components/channel/channel-overview-cards";
 import { channelPlatformActions } from "@/components/channel/channel-platform-actions";
 import { useChannelWorkspace } from "@/components/channel/channel-workspace";
-import { ChannelIcon } from "@/components/channel-icon";
+import { ChannelIcon, type ChannelIconSpec } from "@/components/channel-icon";
 import { Section, StatusBadge, TechInfo } from "@/components/common";
 import { PageHeader } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
@@ -454,6 +454,7 @@ type DisabledRemoteSnapshot = {
   channelID: string;
   name: string;
   type: string;
+  icon?: ChannelIconSpec;
   peerDeviceID: string;
   peerDeviceName: string;
   totalCacheCount: number;
@@ -521,7 +522,7 @@ function DisabledRemoteChannelView({
       />
       <div className="mx-auto grid w-full min-w-0 max-w-readable content-start gap-4 px-4 py-4 docked:px-6 docked:py-5">
         <div className="flex flex-wrap items-center gap-2.5">
-          <ChannelIcon type={snapshot.type} size={20} tone="tinted" />
+          <ChannelIcon type={snapshot.type} icon={snapshot.icon} size={20} tone="tinted" />
           <h2 className="text-base font-semibold text-foreground">{snapshot.name}</h2>
           <CopyableIDPill id={snapshot.channelID} />
           <Badge tone="neutral">{channelsText.notEnabledBadge}</Badge>
@@ -660,6 +661,7 @@ export default function ChannelInfoPage() {
               channelID,
               name: match.displayName || match.name || channelID,
               type: match.type || "",
+              icon: match.icon,
               peerDeviceID: remote.id,
               peerDeviceName: remote.alias || remote.name || remote.id,
               totalCacheCount,
@@ -717,6 +719,7 @@ export default function ChannelInfoPage() {
         channelID: c.id,
         name: channelLabel(c),
         type: c.type,
+        icon: c.icon,
         peerDeviceID: viaDeviceID,
         peerDeviceName: c.source?.viaMorningName?.trim() || channelSourceDeviceName(c),
         totalCacheCount,
@@ -869,7 +872,7 @@ export default function ChannelInfoPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <dt className="text-muted-foreground">{channelsText.statusLabel}</dt>
                 <dd className="flex flex-wrap items-center gap-2">
-                  <ChannelIcon type={c.type} size={15} tone="tinted" />
+                  <ChannelIcon type={c.type} icon={c.icon} size={15} tone="tinted" />
                   <StatusBadge status={c.online ? "online" : "offline"} />
                   {c.enablement === "disabled" && (
                     <Badge tone="neutral">{channelsText.disabled}</Badge>
@@ -1066,7 +1069,7 @@ export default function ChannelInfoPage() {
           <div className={cn("flex flex-col gap-2.5 rounded-card border bg-card p-3.5", hasIssue && "border-warning/60")}>
             <h2 className="text-xs font-medium text-muted-foreground">{channelsText.sourceSection}</h2>
             <div className="flex flex-wrap items-center gap-2">
-              <ChannelIcon type={c.type} size={16} tone="tinted" />
+              <ChannelIcon type={c.type} icon={c.icon} size={16} tone="tinted" />
               <StatusBadge status={c.online ? "online" : "offline"} />
               <span className="font-mono text-xs text-muted-foreground">{c.type}</span>
             </div>

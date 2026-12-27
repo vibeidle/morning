@@ -28,6 +28,12 @@ const (
 	ReasonHeader = model.LinkReasonHeader
 	// KeyRestrictedHeader carries key visibility restriction outside X-Morning-Link JSON for wire compatibility.
 	KeyRestrictedHeader = model.LinkKeyRestrictedHeader
+	// CapabilitiesHeader carries comma-separated optional wire capabilities outside X-Morning-Link JSON.
+	CapabilitiesHeader = model.LinkCapabilitiesHeader
+	// CapabilityChannelIcon advertises support for optional channel icon fields in /channels and /offers payloads.
+	CapabilityChannelIcon = model.LinkCapabilityChannelIcon
+	// LocalCapabilities is the comma-separated capability list advertised by this build during /api/link handshakes.
+	LocalCapabilities = CapabilityChannelIcon
 	// ReasonPeerPaused indicates the accepting peer has paused this inbound link.
 	ReasonPeerPaused = model.LinkReasonPeerPaused
 )
@@ -47,6 +53,9 @@ type Identity struct {
 	// KeyRestricted reports whether the authenticated key has non-admin (restricted) channel visibility.
 	// Populated from KeyRestrictedHeader (never serialized into X-Morning-Link JSON) so older dialers remain compatible.
 	KeyRestricted *bool `json:"-"`
+	// SupportsChannelIcon reports whether the peer advertised CapabilityChannelIcon in CapabilitiesHeader.
+	// Never serialized into X-Morning-Link JSON so baseline peers with RejectUnknownMembers remain compatible.
+	SupportsChannelIcon bool `json:"-"`
 }
 
 // IdentityChangedError reports that a configured outbound URL now serves a different morningID,
@@ -109,6 +118,7 @@ type handshakeTransport struct {
 	identity      string
 	reason        string
 	keyRestricted string
+	capabilities  string
 }
 
 func (t *handshakeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -117,8 +127,18 @@ func (t *handshakeTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 		t.identity = response.Header.Get(IdentityHeader)
 		t.reason = response.Header.Get(ReasonHeader)
 		t.keyRestricted = response.Header.Get(KeyRestrictedHeader)
+		t.capabilities = response.Header.Get(CapabilitiesHeader)
 	}
 	return response, err
+}
+
+func hasCapabilityHeader(raw, target string) bool {
+	for part := range strings.SplitSeq(raw, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), target) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseKeyRestrictedHeader(raw string) *bool {
@@ -140,13 +160,18 @@ func (s *Service) dial(ctx context.Context, row model.Morning) (*tunnel.Session,
 		return nil, Identity{}, err
 	}
 	local.Target = row.ID
-	headers := http.Header{"Authorization": {"Bearer " + row.Key}, IdentityHeader: {EncodeIdentity(local)}}
+	headers := http.Header{
+		"Authorization":    {"Bearer " + row.Key},
+		IdentityHeader:     {EncodeIdentity(local)},
+		CapabilitiesHeader: {LocalCapabilities},
+	}
 	transport := &handshakeTransport{base: &http.Transport{MaxResponseHeaderBytes: 16 << 10}}
 	defer transport.base.CloseIdleConnections()
 	session, err := tunnel.DialClient(ctx, &http.Client{Transport: transport}, row.URL+Path, headers)
 	remote, decodeErr := DecodeIdentity(transport.identity)
 	if decodeErr == nil {
 		remote.KeyRestricted = parseKeyRestrictedHeader(transport.keyRestricted)
+		remote.SupportsChannelIcon = hasCapabilityHeader(transport.capabilities, CapabilityChannelIcon)
 		if mismatch := checkIdentity(local, remote); mismatch != nil {
 			if session != nil {
 				_ = session.Close()
@@ -221,12 +246,14 @@ func (s *Service) probeHandshake(ctx context.Context, targetID base.MorningID, a
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set(IdentityHeader, EncodeIdentity(local))
+	req.Header.Set(CapabilitiesHeader, LocalCapabilities)
 	resp, err := client.Do(req)
 	if err != nil {
 		return Identity{}, errors.ErrUnavailable.New("Cannot connect to the remote instance.")
 	}
 	header := resp.Header.Get(IdentityHeader)
 	keyRestrictedHeader := resp.Header.Get(KeyRestrictedHeader)
+	capabilitiesHeader := resp.Header.Get(CapabilitiesHeader)
 	drainResponseBody(resp.Body)
 	remote, decodeErr := DecodeIdentity(header)
 	if decodeErr != nil {
@@ -236,6 +263,7 @@ func (s *Service) probeHandshake(ctx context.Context, targetID base.MorningID, a
 		return Identity{}, errors.ErrConflict.New("Remote returned an invalid link identity.")
 	}
 	remote.KeyRestricted = parseKeyRestrictedHeader(keyRestrictedHeader)
+	remote.SupportsChannelIcon = hasCapabilityHeader(capabilitiesHeader, CapabilityChannelIcon)
 	if local.Version != remote.Version {
 		return remote, &model.LinkProtocolMismatchError{
 			LocalVersion:  local.Version,

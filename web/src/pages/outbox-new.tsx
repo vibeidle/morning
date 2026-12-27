@@ -167,7 +167,7 @@ function SelectedTargetChip({
       )}
       title={`${channel ? channelLabel(channel) : target.channelID} / ${target.sessionID}`}
     >
-      {channel && <ChannelIcon type={channel.type} size={14} tone="tinted" />}
+      {channel && <ChannelIcon type={channel.type} icon={channel.icon} size={14} tone="tinted" />}
       <span className="truncate font-medium">{resolved}</span>
       {isReadOnly && (
         <span className="rounded-pill bg-destructive/15 px-1.5 py-0.5 text-[10px] font-semibold">
@@ -747,7 +747,7 @@ export default function OutboxNewPage() {
                 <div className="flex h-9 min-w-0 items-center gap-2 border-b border-border-subtle bg-card px-3">
                   {firstTarget ? (
                     <>
-                      {firstChannel && <ChannelIcon type={firstChannel.type} size={14} tone="tinted" />}
+                      {firstChannel && <ChannelIcon type={firstChannel.type} icon={firstChannel.icon} size={14} tone="tinted" />}
                       <span title={firstTargetName} className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
                         {firstTargetName}
                       </span>
@@ -877,7 +877,7 @@ export default function OutboxNewPage() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {activeChannel && <ChannelIcon type={activeChannel.type} size={15} tone="tinted" />}
+                      {activeChannel && <ChannelIcon type={activeChannel.type} icon={activeChannel.icon} size={15} tone="tinted" />}
                       <NativeSelect
                         aria-label={outboxText.channel}
                         value={effectiveChannelID}
@@ -938,7 +938,7 @@ export default function OutboxNewPage() {
                                       : "border-border bg-background text-foreground hover:border-ring",
                                   )}
                                 >
-                                  {activeChannel && <ChannelIcon type={activeChannel.type} size={13} tone="tinted" />}
+                                  {activeChannel && <ChannelIcon type={activeChannel.type} icon={activeChannel.icon} size={13} tone="tinted" />}
                                   <span className="truncate">{label}</span>
                                   {selected && <Check className="size-3 shrink-0 text-primary" aria-hidden />}
                                 </button>

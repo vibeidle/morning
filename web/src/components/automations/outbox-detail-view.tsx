@@ -38,12 +38,14 @@ import {
   client,
   errorMessage,
   unwrap,
+  type Channel,
   type OutboxTargetDetail,
   type OutboxTask,
   type Schemas,
 } from "@/lib/api";
 import { attentionKeys } from "@/lib/attention";
 import { botInitials } from "@/lib/bots";
+import { channelKeys } from "@/lib/channels";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { outboxKeys } from "@/lib/outbox";
 import {
@@ -549,13 +551,16 @@ function OutboxTargetLabel({
   target: OutboxTargetDetail;
   showOfflineDetail?: boolean;
 }) {
+  const queryClient = useQueryClient();
+  const cachedChannels = queryClient.getQueryData<Channel[]>(channelKeys.all());
+  const targetIcon = target.channelID ? cachedChannels?.find((c) => c.id === target.channelID)?.icon : undefined;
   const hasHydrated = Boolean(target.channelName || target.sessionName);
   const channelText = target.channelName || target.channelID || outboxText.unknown;
   const sessionText = target.sessionName || target.sessionID || outboxText.unknown;
   return (
     <div className="grid min-w-0 gap-0.5">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        {target.channelType && <ChannelIcon type={target.channelType} size={15} tone="tinted" />}
+        {target.channelType && <ChannelIcon type={target.channelType} icon={targetIcon} size={15} tone="tinted" />}
         {hasHydrated ? (
           <span className="truncate text-[13px]">
             <span className="font-medium text-foreground">{sessionText}</span>
@@ -1338,6 +1343,7 @@ export function OutboxDetailHeaderActions({ ctrl }: { ctrl: OutboxDetailHeaderCt
  */
 export function OutboxDetailBody({ ctrl }: { ctrl: OutboxDetailBodyCtrl }) {
   useLocale();
+  const queryClient = useQueryClient();
   const { task, detail, flags, draft, confirm, schedule, resolve, editor, candidates, targets, keptTargets, isMultiTarget } = ctrl;
   const { isDraft, isScheduled, needsManualResolve, isResolvedAlready } = flags;
 
@@ -1387,7 +1393,11 @@ export function OutboxDetailBody({ ctrl }: { ctrl: OutboxDetailBodyCtrl }) {
     automation: automationQuery.data,
   });
   const envStatus = outboxEnvelopeStatus(task);
+  const cachedChannels = queryClient.getQueryData<Channel[]>(channelKeys.all());
   const singleTarget = targets.length === 1 ? targets[0] : undefined;
+  const singleTargetIcon = singleTarget?.channelID
+    ? cachedChannels?.find((c) => c.id === singleTarget.channelID)?.icon
+    : undefined;
   const displayCandidate = isDraft
     ? (ctrl.activeCandidate ?? candidates[0])
     : (ctrl.sentCandidateForResolve ?? candidates[0]);
@@ -1441,7 +1451,7 @@ export function OutboxDetailBody({ ctrl }: { ctrl: OutboxDetailBodyCtrl }) {
         <dd className="m-0 flex min-w-0 flex-wrap items-center gap-1.5 leading-6">
           {singleTarget ? (
             <>
-              {singleTarget.channelType && <ChannelIcon type={singleTarget.channelType} size={15} tone="tinted" />}
+              {singleTarget.channelType && <ChannelIcon type={singleTarget.channelType} icon={singleTargetIcon} size={15} tone="tinted" />}
               <span className="font-medium text-foreground">
                 {[singleTarget.channelName || singleTarget.channelID, singleTarget.sessionName || singleTarget.sessionID]
                   .filter(Boolean)

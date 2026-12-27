@@ -121,6 +121,7 @@ export function EntityMessagesTab({
     const ch = channels?.find((c) => c.id === channelID);
     return ch ? channelLabel(ch) : channelID;
   };
+  const channelIcon = (channelID: string) => channels?.find((c) => c.id === channelID)?.icon;
 
   return (
     <div role="tabpanel" aria-labelledby="tab-messages" className="mt-5 space-y-4">
@@ -152,7 +153,7 @@ export function EntityMessagesTab({
                   search={target.search}
                   className="inline-flex max-w-full items-center gap-1.5 rounded-control border border-border-subtle bg-muted/20 px-2.5 py-1.5 text-xs text-foreground transition-colors hover:border-border hover:bg-hover"
                 >
-                  <ChannelIcon type={ses.channelType} size={12} tone="tinted" />
+                  <ChannelIcon type={ses.channelType} icon={channelIcon(ses.channelID)} size={12} tone="tinted" />
                   <span className="max-w-44 truncate font-medium">
                     {ses.name || ses.sessionID}
                   </span>
@@ -230,7 +231,7 @@ export function EntityMessagesTab({
                 className="group flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors hover:bg-hover/60"
               >
                 <span className="mt-0.5 shrink-0">
-                  <ChannelIcon type={msg.channelType} size={15} tone="tinted" />
+                  <ChannelIcon type={msg.channelType} icon={channelIcon(msg.channelID)} size={15} tone="tinted" />
                 </span>
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center justify-between gap-2 text-xs">

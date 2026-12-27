@@ -1,11 +1,14 @@
 package http
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"time"
 
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/pkg/database/sqltype"
 )
 
 // ChannelRegisterReq contains the details and client fingerprint received by Channel registration.
@@ -31,6 +34,9 @@ type ChannelRegisterReq struct {
 	// AvatarURL is the account avatar URL reported by the source.
 	AvatarURL string `json:"avatarURL"`
 
+	// Icon is an optional validated Lucide icon name string or sanitized single-path SVG object.
+	Icon jsontext.Value `json:"icon,omitzero" swaggertype:"object" extensions:"x-json-value"`
+
 	// Payload is the source extension JSON object, preserving original fields.
 	Payload jsontext.Value `json:"payload,omitzero" swaggertype:"object"`
 
@@ -50,7 +56,19 @@ func (d ChannelRegisterReq) Value() (model.Channel, error) {
 			return model.Channel{}, err
 		}
 	}
-	return model.Channel{RequestedChannelID: reqID, Finger: d.Finger, ChannelType: d.ChannelType, AccountID: d.AccountID, SelfID: d.SelfID, DisplayName: d.DisplayName, AvatarURL: d.AvatarURL, Payload: payload}, nil
+	var iconJSON sqltype.JSON
+	if trimmed := bytes.TrimSpace(d.Icon); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		var icon model.ChannelIcon
+		if err := json.Unmarshal(trimmed, &icon); err != nil {
+			return model.Channel{}, err
+		}
+		var err error
+		iconJSON, err = model.EncodeChannelIcon(&icon)
+		if err != nil {
+			return model.Channel{}, err
+		}
+	}
+	return model.Channel{RequestedChannelID: reqID, Finger: d.Finger, ChannelType: d.ChannelType, AccountID: d.AccountID, SelfID: d.SelfID, DisplayName: d.DisplayName, AvatarURL: d.AvatarURL, IconJSON: iconJSON, Payload: payload}, nil
 }
 
 // ChannelResp is public persistent information and the current online projection, without credentials.
@@ -114,6 +132,9 @@ type ChannelResp struct {
 	// AvatarURL is the avatar URL reported by the source.
 	AvatarURL string `json:"avatarURL"`
 
+	// Icon is an optional validated Lucide icon name or sanitized single-path SVG specification.
+	Icon *ChannelIconResp `json:"icon,omitempty"`
+
 	// Comment is a server-maintained note and cannot be reported by the source.
 	Comment string `json:"comment"`
 
@@ -124,10 +145,27 @@ type ChannelResp struct {
 	Online bool `json:"online"`
 }
 
+// ChannelIconResp represents either a validated Lucide icon name or a sanitized single-path SVG icon.
+type ChannelIconResp struct {
+	Name    string `json:"name,omitempty"`
+	Path    string `json:"path,omitempty"`
+	ViewBox string `json:"viewBox,omitempty"`
+	Mode    string `json:"mode,omitempty" enums:"stroke,fill"`
+}
+
+func channelIconResp(icon *model.ChannelIcon) *ChannelIconResp {
+	if icon == nil {
+		return nil
+	}
+	norm := icon.Normalized()
+	return &ChannelIconResp{Name: norm.Name, Path: norm.Path, ViewBox: norm.ViewBox, Mode: norm.Mode}
+}
+
 // NewChannelResp combines persistent information and current online state without exposing credentials.
 func NewChannelResp(value model.Channel, online bool) ChannelResp {
 	manifest, _ := value.DecodeUIManifest()
-	return ChannelResp{UIManifest: channelUIManifestResp(manifest), MessageBackupEnabled: value.MessageBackupEnabled, HasOwnerBackup: value.HasOwnerBackup, HistoryReadable: online || value.MessageBackupEnabled, ID: string(value.ID), Type: value.ChannelType, AccountID: value.AccountID, SelfID: value.SelfID, Name: value.Name, Alias: value.Alias, DisplayName: value.DisplayName, MorningID: string(value.MorningID), AvatarURL: value.AvatarURL, Comment: value.Comment, Payload: value.Payload.Bytes(), Online: online}
+	icon, _ := value.DecodeIcon()
+	return ChannelResp{UIManifest: channelUIManifestResp(manifest), MessageBackupEnabled: value.MessageBackupEnabled, HasOwnerBackup: value.HasOwnerBackup, HistoryReadable: online || value.MessageBackupEnabled, ID: string(value.ID), Type: value.ChannelType, AccountID: value.AccountID, SelfID: value.SelfID, Name: value.Name, Alias: value.Alias, DisplayName: value.DisplayName, MorningID: string(value.MorningID), AvatarURL: value.AvatarURL, Icon: channelIconResp(icon), Comment: value.Comment, Payload: value.Payload.Bytes(), Online: online}
 }
 
 // DirectoryStateResp summarizes a Channel's L1 directory sync status and counts.

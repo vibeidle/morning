@@ -704,6 +704,7 @@ export function EntityDetailPage({
                       <span className="inline-flex items-center gap-1">
                         <ChannelIcon
                           type={activeAccount?.channelType ?? channelObj?.type ?? ""}
+                          icon={channelObj?.icon}
                           size={12}
                           tone="tinted"
                         />
@@ -976,7 +977,7 @@ export function EntityDetailPage({
                           : "border border-border bg-card text-muted-foreground hover:bg-hover hover:text-foreground",
                       )}
                     >
-                      <ChannelIcon type={acc.channelType ?? ""} size={12} tone="tinted" />
+                      <ChannelIcon type={acc.channelType ?? ""} icon={ch?.icon} size={12} tone="tinted" />
                       <span>{ch ? channelLabel(ch) : shortType || acc.channelID}</span>
                     </button>
                   );

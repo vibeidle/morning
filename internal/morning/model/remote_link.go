@@ -132,6 +132,7 @@ type PeerChannelOffer struct {
 	Name              string             `json:"name" gorm:"column:name;type:text;not null"`
 	DisplayName       string             `json:"displayName" gorm:"column:display_name;type:text;not null;default:''"`
 	AvatarURL         string             `json:"avatarURL" gorm:"column:avatar_url;type:text;not null;default:''"`
+	IconJSON          sqltype.JSON       `json:"-" gorm:"column:icon_json;type:json"`
 	SelfID            string             `json:"selfID" gorm:"column:self_id;type:text;not null;default:''"`
 	AccountID         string             `json:"accountID" gorm:"column:account_id;type:text;not null;default:''"`
 	Payload           sqltype.JSON       `json:"payload" gorm:"column:payload;type:json"`
@@ -149,6 +150,11 @@ type PeerChannelOffer struct {
 
 // TableName fixes the physical table name.
 func (PeerChannelOffer) TableName() string { return "peer_channel_offers" }
+
+// DecodeIcon returns the persisted Channel icon specification for this offer, or nil when absent.
+func (o PeerChannelOffer) DecodeIcon() (*ChannelIcon, error) {
+	return DecodeChannelIcon(o.IconJSON)
+}
 
 // ChannelEnablement stores the local tri-state enablement choice per ChannelID.
 type ChannelEnablement struct {
@@ -184,6 +190,7 @@ type ChannelOwnershipClaim struct {
 	IncomingName           string         `json:"incomingName" gorm:"column:incoming_name;type:text;not null;default:''"`
 	IncomingDisplayName    string         `json:"incomingDisplayName" gorm:"column:incoming_display_name;type:text;not null;default:''"`
 	IncomingAvatarURL      string         `json:"incomingAvatarURL" gorm:"column:incoming_avatar_url;type:text;not null;default:''"`
+	IncomingIconJSON       sqltype.JSON   `json:"-" gorm:"column:incoming_icon_json;type:json"`
 	IncomingPayload        sqltype.JSON   `json:"incomingPayload" gorm:"column:incoming_payload;type:json"`
 	IncomingHasOwnerBackup bool           `json:"incomingHasOwnerBackup" gorm:"column:incoming_has_owner_backup;type:boolean;not null;default:false"`
 	IncomingOnline         bool           `json:"incomingOnline" gorm:"column:incoming_online;type:boolean;not null;default:false"`
@@ -446,6 +453,11 @@ const (
 	// LinkKeyRestrictedHeader reports whether the authenticated key has restricted (non-admin) channel visibility;
 	// carried outside X-Morning-Link JSON so older morning-link/1 dialers using RejectUnknownMembers stay wire-compatible.
 	LinkKeyRestrictedHeader = "X-Morning-Key-Restricted"
+	// LinkCapabilitiesHeader carries comma-separated optional wire capabilities outside X-Morning-Link JSON
+	// so baseline morning-link/1 peers reject no unknown handshake fields.
+	LinkCapabilitiesHeader = "X-Morning-Link-Capabilities"
+	// LinkCapabilityChannelIcon advertises support for optional channel icon fields in /channels and /offers payloads.
+	LinkCapabilityChannelIcon = "channel_icon"
 	// LinkReasonPeerPaused indicates the accepting peer has paused this inbound link.
 	LinkReasonPeerPaused = "peer_paused"
 )

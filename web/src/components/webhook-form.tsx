@@ -899,7 +899,7 @@ export function WebhookFormDrawer({
                                         key={`${rule.channelID}:labeled:${index}`}
                                         className="flex flex-wrap items-center gap-1.5 rounded-control bg-background px-2.5 py-1.5 text-xs shadow-[inset_0_0_0_1px_var(--border)]"
                                       >
-                                        <ChannelIcon type={ch?.type} size={13} tone="tinted" />
+                                        <ChannelIcon type={ch?.type} icon={ch?.icon} size={13} tone="tinted" />
                                         <span className="font-medium text-foreground">{chName}</span>
                                         <span className="text-muted-foreground">/</span>
                                         <span className="truncate text-muted-foreground">{sessLabel}</span>
@@ -1028,7 +1028,7 @@ export function WebhookFormDrawer({
                                           className="flex min-h-[34px] w-full items-center gap-2 px-3 text-left text-[13px] hover:bg-hover"
                                         >
                                           <CheckSquare state={chState} />
-                                          <ChannelIcon type={ch.type} size={15} tone="tinted" />
+                                          <ChannelIcon type={ch.type} icon={ch.icon} size={15} tone="tinted" />
                                           <span className="min-w-0 truncate text-foreground">{chName}</span>
                                         </button>
                                         {sessQuery?.isError && (

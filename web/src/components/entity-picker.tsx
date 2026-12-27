@@ -96,7 +96,7 @@ export function EntityPicker({ onPick, onClose }: { onPick: (identityURI: string
                         )}
                       </span>
                       <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                        <ChannelIcon type={ch?.type ?? item.channelType} size={11} tone="tinted" />
+                        <ChannelIcon type={ch?.type ?? item.channelType} icon={ch?.icon} size={11} tone="tinted" />
                         <span className="truncate">{chCtx.full || channelLabel(ch, item.channelID)}</span>
                       </span>
                     </span>

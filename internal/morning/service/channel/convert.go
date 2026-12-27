@@ -25,6 +25,18 @@ func withInfo(c model.Channel, d channelclient.InfoResp) (model.Channel, error) 
 	if d.AvatarURL != nil {
 		c.AvatarURL = *d.AvatarURL
 	}
+	if d.Icon != nil {
+		encoded, err := model.EncodeChannelIcon(&model.ChannelIcon{
+			Name:    d.Icon.Name,
+			Path:    d.Icon.Path,
+			ViewBox: d.Icon.ViewBox,
+			Mode:    d.Icon.Mode,
+		})
+		if err != nil {
+			return model.Channel{}, err
+		}
+		c.IconJSON = encoded
+	}
 	if len(d.Payload) != 0 {
 		payload, err := model.ParsePayload(d.Payload)
 		if err != nil {

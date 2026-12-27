@@ -423,6 +423,7 @@ export function EntitiesWorkbench({
       {railOpen && (
         <DirectoryRail
           summary={summaryQuery.data}
+          channelList={channels}
           isAdmin={isAdmin}
           view={view}
           channelFilter={channelFilter}
@@ -917,6 +918,7 @@ export function EntitiesWorkbench({
                                     <span className="inline-flex shrink-0 items-center gap-1">
                                       <ChannelIcon
                                         type={ch?.type ?? item.channelType}
+                                        icon={ch?.icon}
                                         size={12}
                                         tone="tinted"
                                       />

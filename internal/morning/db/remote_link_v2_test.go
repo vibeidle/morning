@@ -1,7 +1,10 @@
 package db_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -379,6 +382,207 @@ func TestChannelTombstoneAllowsEditingArchivedIdentitiesAndOneStepRemoval(t *tes
 		}
 		if len(direct) != 1 || direct[0].ID != peerB {
 			t.Fatalf("DirectLinkMornings = %+v, want only peerB", direct)
+		}
+	})
+}
+
+func TestOwnershipClaimDigestUpgradeCompatibilityWithMainBaseline(t *testing.T) {
+	t.Parallel()
+	baselineDigest := func(
+		kind string,
+		currentMorningID base.MorningID,
+		currentOnline bool,
+		incomingOwner base.MorningID,
+		item model.RemoteChannel,
+		unverifiable bool,
+	) string {
+		var b strings.Builder
+		b.WriteString(kind)
+		b.WriteByte('|')
+		b.WriteString(string(currentMorningID))
+		b.WriteByte('|')
+		if currentOnline {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
+		b.WriteByte('|')
+		b.WriteString(string(incomingOwner))
+		b.WriteByte('|')
+		b.WriteString(item.MorningName)
+		b.WriteByte('|')
+		b.WriteString(item.Channel.ChannelType)
+		b.WriteByte('|')
+		b.WriteString(item.Channel.SelfID)
+		b.WriteByte('|')
+		b.WriteString(item.Channel.AccountID)
+		b.WriteByte('|')
+		b.WriteString(item.Channel.Name)
+		b.WriteByte('|')
+		b.WriteString(item.Channel.DisplayName)
+		b.WriteByte('|')
+		b.WriteString(item.Channel.AvatarURL)
+		b.WriteByte('|')
+		if item.HasOwnerBackup {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
+		b.WriteByte('|')
+		if item.Online {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
+		b.WriteByte('|')
+		if unverifiable {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
+		sum := sha256.Sum256([]byte(b.String()))
+		return hex.EncodeToString(sum[:])
+	}
+
+	dbtest.Run(t, func(t *testing.T, s *db.Store, h *database.Handle) {
+		ctx := t.Context()
+		if _, err := s.EnsureMorning(ctx); err != nil {
+			t.Fatal(err)
+		}
+		ownerA := base.NewMorningID()
+		ownerB := base.NewMorningID()
+		chKeep := base.NewChannelID()
+		chIgnore := base.NewChannelID()
+		chPending := base.NewChannelID()
+
+		if _, err := s.SaveRemoteChannelsV2(ctx, ownerA, []model.RemoteChannel{
+			{Channel: model.Channel{ID: chKeep, MorningID: ownerA, ChannelType: "fixture", AccountID: "acct-keep", SelfID: "self-keep", Name: "orig-keep"}, MorningName: "Owner-A", Online: true},
+			{Channel: model.Channel{ID: chIgnore, MorningID: ownerA, ChannelType: "fixture", AccountID: "acct-ignore", SelfID: "self-ignore", Name: "orig-ignore"}, MorningName: "Owner-A", Online: true},
+			{Channel: model.Channel{ID: chPending, MorningID: ownerA, ChannelType: "fixture", AccountID: "acct-pending", SelfID: "self-pending", Name: "orig-pending"}, MorningName: "Owner-A", Online: true},
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		candKeep := model.RemoteChannel{
+			Channel:     model.Channel{ID: chKeep, MorningID: ownerB, ChannelType: "fixture", AccountID: "acct-keep", SelfID: "self-keep", Name: "cand-keep", DisplayName: "Cand Keep"},
+			MorningName: "Owner-B",
+			Online:      true,
+		}
+		candIgnore := model.RemoteChannel{
+			Channel:     model.Channel{ID: chIgnore, MorningID: ownerB, ChannelType: "fixture", AccountID: "acct-ignore", SelfID: "self-ignore", Name: "cand-ignore", DisplayName: "Cand Ignore"},
+			MorningName: "Owner-B",
+			Online:      true,
+		}
+		candPending := model.RemoteChannel{
+			Channel:     model.Channel{ID: chPending, MorningID: ownerB, ChannelType: "fixture", AccountID: "acct-pending", SelfID: "self-pending", Name: "cand-pending", DisplayName: "Cand Pending"},
+			MorningName: "Owner-B",
+			Online:      true,
+		}
+
+		onlineFn := func(base.ChannelID) bool { return true }
+		resInit, err := s.SaveRemoteChannelsV2(ctx, ownerB, []model.RemoteChannel{candKeep, candIgnore, candPending}, onlineFn)
+		if err != nil || len(resInit.Claims) != 3 {
+			t.Fatalf("initial claims: res=%+v err=%v", resInit, err)
+		}
+
+		claimByChannel := make(map[base.ChannelID]model.ChannelOwnershipClaim, len(resInit.Claims))
+		for _, claim := range resInit.Claims {
+			claimByChannel[claim.ChannelID] = claim
+		}
+
+		expectedKeepDigest := baselineDigest(model.ClaimKindBothOnline, ownerA, true, ownerB, candKeep, false)
+		expectedIgnoreDigest := baselineDigest(model.ClaimKindBothOnline, ownerA, true, ownerB, candIgnore, false)
+		expectedPendingDigest := baselineDigest(model.ClaimKindBothOnline, ownerA, true, ownerB, candPending, false)
+
+		if claimByChannel[chKeep].CandidateDigest != expectedKeepDigest {
+			t.Fatalf("iconless keep claim digest = %q, want main baseline %q", claimByChannel[chKeep].CandidateDigest, expectedKeepDigest)
+		}
+		if claimByChannel[chIgnore].CandidateDigest != expectedIgnoreDigest {
+			t.Fatalf("iconless ignore claim digest = %q, want main baseline %q", claimByChannel[chIgnore].CandidateDigest, expectedIgnoreDigest)
+		}
+		if claimByChannel[chPending].CandidateDigest != expectedPendingDigest {
+			t.Fatalf("iconless pending claim digest = %q, want main baseline %q", claimByChannel[chPending].CandidateDigest, expectedPendingDigest)
+		}
+
+		if _, err := s.ResolveOwnershipClaim(ctx, claimByChannel[chKeep].ID, model.ClaimActionKeep, 1); err != nil {
+			t.Fatalf("resolve keep: %v", err)
+		}
+		if _, err := s.ResolveOwnershipClaim(ctx, claimByChannel[chIgnore].ID, model.ClaimActionIgnore, 1); err != nil {
+			t.Fatalf("resolve ignore: %v", err)
+		}
+
+		for id, digest := range map[string]string{
+			claimByChannel[chKeep].ID:    expectedKeepDigest,
+			claimByChannel[chIgnore].ID:  expectedIgnoreDigest,
+			claimByChannel[chPending].ID: expectedPendingDigest,
+		} {
+			if err := h.Write().WithContext(ctx).Model(&model.ChannelOwnershipClaim{}).Where("id = ?", id).Update("candidate_digest", digest).Error; err != nil {
+				t.Fatalf("seed baseline digest for %s: %v", id, err)
+			}
+		}
+
+		resReplay, err := s.SaveRemoteChannelsV2(ctx, ownerB, []model.RemoteChannel{candKeep, candIgnore, candPending}, onlineFn)
+		if err != nil {
+			t.Fatalf("replay iconless candidates: %v", err)
+		}
+		if resReplay.Statuses[chKeep] != model.LinkChannelStatusRefused {
+			t.Fatalf("keep replay status = %q, want refused", resReplay.Statuses[chKeep])
+		}
+		if resReplay.Statuses[chIgnore] != model.LinkChannelStatusRefused {
+			t.Fatalf("ignore replay status = %q, want refused", resReplay.Statuses[chIgnore])
+		}
+		if resReplay.Statuses[chPending] != model.LinkChannelStatusPending {
+			t.Fatalf("pending replay status = %q, want pending", resReplay.Statuses[chPending])
+		}
+		pendingClaims, err := s.ListOwnershipClaims(ctx, model.ClaimStatusPending)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pendingClaims) != 1 || pendingClaims[0].ChannelID != chPending || pendingClaims[0].Revision != 1 {
+			t.Fatalf("pending claims after iconless replay = %+v, want only %s at revision 1", pendingClaims, chPending)
+		}
+
+		radioJSON, err := model.EncodeChannelIcon(&model.ChannelIcon{Name: "radio"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		candPending.Channel.IconJSON = radioJSON
+		resAddIcon, err := s.SaveRemoteChannelsV2(ctx, ownerB, []model.RemoteChannel{candPending}, onlineFn)
+		if err != nil || len(resAddIcon.Claims) != 1 || resAddIcon.Claims[0].Revision != 2 {
+			t.Fatalf("adding icon to pending claim must bump revision to 2: res=%+v err=%v", resAddIcon, err)
+		}
+		resAddIconRepeat, err := s.SaveRemoteChannelsV2(ctx, ownerB, []model.RemoteChannel{candPending}, onlineFn)
+		if err != nil || len(resAddIconRepeat.Claims) != 1 || resAddIconRepeat.Claims[0].Revision != 2 {
+			t.Fatalf("repeating same icon must stay idempotent at revision 2: res=%+v err=%v", resAddIconRepeat, err)
+		}
+
+		rawSVGDefault, err := sqltype.ParseJSON([]byte(`{"path":"M4 4h16v16H4z"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		candPending.Channel.IconJSON = rawSVGDefault
+		resSVG, err := s.SaveRemoteChannelsV2(ctx, ownerB, []model.RemoteChannel{candPending}, onlineFn)
+		if err != nil || len(resSVG.Claims) != 1 || resSVG.Claims[0].Revision != 3 {
+			t.Fatalf("updating pending icon to SVG must bump revision to 3: res=%+v err=%v", resSVG, err)
+		}
+		normalizedSVG, err := model.EncodeChannelIcon(&model.ChannelIcon{Path: "M4 4h16v16H4z", ViewBox: "0 0 24 24", Mode: "stroke"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		candPending.Channel.IconJSON = normalizedSVG
+		resSVGEquiv, err := s.SaveRemoteChannelsV2(ctx, ownerB, []model.RemoteChannel{candPending}, onlineFn)
+		if err != nil || len(resSVGEquiv.Claims) != 1 || resSVGEquiv.Claims[0].Revision != 3 {
+			t.Fatalf("equivalent normalized SVG icon must stay idempotent at revision 3: res=%+v err=%v", resSVGEquiv, err)
+		}
+
+		sparklesJSON, err := model.EncodeChannelIcon(&model.ChannelIcon{Name: "sparkles"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		candKeep.Channel.IconJSON = sparklesJSON
+		resKeepIconChange, err := s.SaveRemoteChannelsV2(ctx, ownerB, []model.RemoteChannel{candKeep}, onlineFn)
+		if err != nil || resKeepIconChange.Statuses[chKeep] != model.LinkChannelStatusPending || len(resKeepIconChange.Claims) != 1 {
+			t.Fatalf("adding icon after keep must reopen pending claim: res=%+v err=%v", resKeepIconChange, err)
 		}
 	})
 }

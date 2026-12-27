@@ -41,7 +41,7 @@ func (s *Store) SaveRemoteChannels(ctx context.Context, items []model.RemoteChan
 			row.Alias, row.Comment, row.Finger, row.Accessor = "", "", "", ""
 			row.MessageBackupEnabled = false
 			row.HasOwnerBackup = item.HasOwnerBackup
-			result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "display_name", "avatar_url", "self_id", "account_id", "payload", "has_owner_backup", "updated_at"}), Where: clause.Where{Exprs: []clause.Expression{clause.Eq{Column: clause.Column{Table: "channels", Name: "morning_id"}, Value: owner}, clause.Eq{Column: clause.Column{Table: "channels", Name: "type"}, Value: row.ChannelType}}}}).Create(&row)
+			result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "display_name", "avatar_url", "icon_json", "self_id", "account_id", "payload", "has_owner_backup", "updated_at"}), Where: clause.Where{Exprs: []clause.Expression{clause.Eq{Column: clause.Column{Table: "channels", Name: "morning_id"}, Value: owner}, clause.Eq{Column: clause.Column{Table: "channels", Name: "type"}, Value: row.ChannelType}}}}).Create(&row)
 			if result.Error != nil {
 				return result.Error
 			}

@@ -100,7 +100,7 @@ export function LocalAgentOverviewPanel({ channel }: { channel: Channel }) {
     <div className="rounded-card border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <ChannelIcon type={item.channelType} size={18} tone="tinted" />
+          <ChannelIcon type={item.channelType} icon={channel.icon} size={18} tone="tinted" />
           <div className="min-w-0">
             <h2 className="text-sm font-medium text-foreground">{channelsText.localCollection}</h2>
             {item.sourcePath && (

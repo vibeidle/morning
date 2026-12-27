@@ -187,7 +187,12 @@ export function MergeReviewPanel({
                               {acc.name || acc.sourceID}
                             </div>
                             <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                              <ChannelIcon type={acc.channelType ?? ""} size={11} tone="tinted" />
+                              <ChannelIcon
+                                type={acc.channelType ?? ""}
+                                icon={channels?.find((c) => c.id === acc.channelID)?.icon}
+                                size={11}
+                                tone="tinted"
+                              />
                               <span className="truncate">{channelName(acc.channelID)}</span>
                             </div>
                           </div>

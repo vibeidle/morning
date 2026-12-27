@@ -227,6 +227,10 @@ type linkIdentityHeadersForKey interface {
 	IdentityHeadersForKey(context.Context, string) (string, *bool, error)
 }
 
+type linkAcceptWithCapabilities interface {
+	AcceptWithCapabilities(context.Context, string, string, string, func() (*tunnel.Session, error)) error
+}
+
 // handleLink accepts the standalone instance protocol.
 //
 //	@Summary		Get an instance link connection
@@ -265,6 +269,7 @@ func (s *Service) handleLink(c *gin.Context) {
 		return
 	}
 	c.Header(model.LinkIdentityHeader, header)
+	c.Header(model.LinkCapabilitiesHeader, model.LinkCapabilityChannelIcon)
 	if keyRestricted != nil {
 		c.Header(model.LinkKeyRestrictedHeader, strconv.FormatBool(*keyRestricted))
 	}
@@ -276,7 +281,11 @@ func (s *Service) handleLink(c *gin.Context) {
 	if isWebSocketUpgrade(c.Request) {
 		upgrade = func() (*tunnel.Session, error) { return tunnel.Upgrade(c.Writer, c.Request) }
 	}
-	err = s.links.Accept(c.Request.Context(), c.GetHeader(model.LinkIdentityHeader), token, upgrade)
+	if withCaps, hasCaps := s.links.(linkAcceptWithCapabilities); hasCaps {
+		err = withCaps.AcceptWithCapabilities(c.Request.Context(), c.GetHeader(model.LinkIdentityHeader), c.GetHeader(model.LinkCapabilitiesHeader), token, upgrade)
+	} else {
+		err = s.links.Accept(c.Request.Context(), c.GetHeader(model.LinkIdentityHeader), token, upgrade)
+	}
 	if err != nil && !c.Writer.Written() {
 		if errors.Is(err, model.ErrLinkPaused) {
 			c.Header(model.LinkReasonHeader, model.LinkReasonPeerPaused)
