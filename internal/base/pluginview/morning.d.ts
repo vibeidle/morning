@@ -565,6 +565,35 @@ interface MorningExecJob {
   status: "running" | "exited" | "killed" | "failed_to_start";
 }
 
+type MorningExecServicePhase = "starting" | "running" | "restarting" | "stopped" | "failed";
+
+type MorningExecServiceDesiredState = "running" | "stopped";
+
+interface MorningExecStartServiceInput {
+  name: string;
+  argv: string[];
+  env?: Record<string, string>;
+  cwd?: string;
+}
+
+interface MorningExecStopServiceInput {
+  name: string;
+}
+
+interface MorningExecService {
+  package: string;
+  name: string;
+  argv: string[];
+  cwd?: string;
+  desiredState: MorningExecServiceDesiredState;
+  phase: MorningExecServicePhase;
+  failure?: string;
+  restartCount: number;
+  startedAt?: string;
+  updatedAt: string;
+  digestMismatch?: boolean;
+}
+
 interface MorningLLMGenerateInput {
   prompt?: string;
   instructions?: string;
@@ -613,6 +642,9 @@ interface MorningScriptExec {
   wait(input: MorningExecWaitInput): MorningExecWaitResult;
   kill(input: MorningExecKillInput): MorningExecJob;
   list(): MorningExecJob[];
+  startService(input: MorningExecStartServiceInput): MorningExecService;
+  stopService(input: MorningExecStopServiceInput): MorningExecService;
+  listServices(): MorningExecService[];
 }
 
 interface MorningScriptLLM {

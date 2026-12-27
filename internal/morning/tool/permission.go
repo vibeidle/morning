@@ -312,7 +312,7 @@ func isChatApprovableLeafTool(name string) bool {
 		return false
 	}
 	switch name {
-	case SecretQuestionOperation, TriggerOperation, "run.start", "exec.start", "exec.kill":
+	case SecretQuestionOperation, TriggerOperation, "run.start", "exec.start", "exec.kill", "exec.startService", "exec.stopService":
 		return false
 	}
 	return !strings.HasPrefix(name, "file.save.")

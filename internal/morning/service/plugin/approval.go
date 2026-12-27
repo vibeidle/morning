@@ -1054,6 +1054,12 @@ func (s *Service) ApproveWithOptions(ctx context.Context, name string, opts mode
 	row.ApprovedCapabilitiesJSON = capsJSON
 	row.UpdatedAt = now
 
+	releasePkg, err := s.acquirePackageLock(ctx, row.Name)
+	if err != nil {
+		return model.PluginApprovalResult{}, err
+	}
+	defer releasePkg()
+
 	if enable && !row.Builtin && row.PoolNodeID == "" {
 		if err := s.savePackageWithSideEffects(ctx, row, b, true, true, false); err != nil {
 			return model.PluginApprovalResult{}, err
@@ -1078,6 +1084,9 @@ func (s *Service) ApproveWithOptions(ctx context.Context, name string, opts mode
 				return recErr
 			}
 			if !enable {
+				if err := tx.StopAllPluginServices(row.Name, now); err != nil {
+					return err
+				}
 				if err := tx.CancelPluginWork(row.Name); err != nil {
 					return err
 				}
@@ -1099,6 +1108,15 @@ func (s *Service) ApproveWithOptions(ctx context.Context, name string, opts mode
 			}
 			if err := tx.SavePluginApproval(row.Name, approver, capsJSON, manifestJSON, digest, nextEpoch, enable); err != nil {
 				return err
+			}
+			if enable && b.Manifest.HasPermission(model.PluginPermExec) {
+				if err := tx.RefreshRunningPluginServicesDigest(row.Name, digest, now); err != nil {
+					return err
+				}
+			} else if !b.Manifest.HasPermission(model.PluginPermExec) {
+				if err := tx.StopAllPluginServices(row.Name, now); err != nil {
+					return err
+				}
 			}
 			if secretsChanged {
 				if err := tx.SavePluginSecretState(row.Name, nextUserConfig, nextSecretKeys); err != nil {
@@ -1128,6 +1146,17 @@ func (s *Service) ApproveWithOptions(ctx context.Context, name string, opts mode
 	}
 
 	s.evictBundle(row.Name)
+	if !enable || !b.Manifest.HasPermission(model.PluginPermExec) {
+		s.mu.Lock()
+		_, svcDones := s.stopPackageServicesLocked(row.Name, false)
+		s.markPackageServicesDesiredStoppedLocked(row.Name)
+		s.mu.Unlock()
+		for _, done := range svcDones {
+			<-done
+		}
+	} else {
+		s.resumeManagedServicesForPackage(ctx, row.Name)
+	}
 	published = &model.PluginChanged{Name: row.Name, Enabled: row.Enabled, Digest: row.Digest}
 	publishedVis = row.EffectiveVisibility(b.Manifest)
 	publishedAt = now

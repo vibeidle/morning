@@ -2,6 +2,13 @@
 
 All notable external contract and breaking changes to `morning` are documented in this file.
 
+## Unreleased
+
+### Plugin Managed Services
+
+- **Supervised Plugin Services (`morning.exec`)**: Added host-managed long-running service primitives (`morning.exec.startService`, `stopService`, `listServices`) backed by the new `plugin_services` table (advancing database schema revision to `CurrentVersion = 4`). Supervised services receive host-owned `MORNING_PLUGIN_DATA_DIR`, `MORNING_SERVICE_SUPERVISED=1`, and `MORNING_CHANNEL_ADDRESS`, shut down gracefully on stdin EOF / host exit, and preserve desired state across restarts, upgrades, rollbacks, and approval gates.
+- **Admin API & Embedded Web Console**: Added `/api/v1/plugins/{name}/plugin-services` list/stop endpoints, regenerated OpenAPI & Web API types, and added managed service visibility and stop controls in the plugin detail view.
+
 ## v0.0.2
 
 ### Streamable HTTP MCP Client

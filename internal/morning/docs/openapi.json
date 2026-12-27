@@ -14042,6 +14042,83 @@
                 ],
                 "type": "object"
             },
+            "http.PluginServiceResp": {
+                "properties": {
+                    "argv": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "cwd": {
+                        "type": "string"
+                    },
+                    "desiredState": {
+                        "enum": [
+                            "running",
+                            "stopped"
+                        ],
+                        "type": "string"
+                    },
+                    "digestMismatch": {
+                        "type": "boolean"
+                    },
+                    "failure": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "package": {
+                        "type": "string"
+                    },
+                    "phase": {
+                        "enum": [
+                            "starting",
+                            "running",
+                            "restarting",
+                            "stopped",
+                            "failed"
+                        ],
+                        "type": "string"
+                    },
+                    "restartCount": {
+                        "type": "integer"
+                    },
+                    "startedAt": {
+                        "type": "string"
+                    },
+                    "updatedAt": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "argv",
+                    "desiredState",
+                    "name",
+                    "package",
+                    "phase",
+                    "restartCount",
+                    "updatedAt"
+                ],
+                "type": "object"
+            },
+            "http.PluginServicesResp": {
+                "properties": {
+                    "items": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.PluginServiceResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "required": [
+                    "items"
+                ],
+                "type": "object"
+            },
             "http.PluginSettingsResp": {
                 "properties": {
                     "checkUpdatesEnabled": {
@@ -21523,6 +21600,54 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.PluginRuntimeResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_PluginServiceResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.PluginServiceResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_PluginServicesResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.PluginServicesResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -47546,6 +47671,66 @@
                 ]
             }
         },
+        "/api/v1/plugin-services": {
+            "get": {
+                "description": "Administrator only. Return managed services across all packages ordered by package and service name without pagination. Includes argv, cwd, phase, desired state, restart count, timestamps, failure diagnostic, and digest mismatch state, without exposing environment variables.",
+                "operationId": "listPluginServices",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_PluginServicesResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Plugin service unavailable"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "List plugin managed services",
+                "tags": [
+                    "Tool"
+                ]
+            }
+        },
         "/api/v1/plugin-settings": {
             "get": {
                 "description": "Administrator only. Returns global plugin host preferences stored in settings[\"plugin.settings\"].",
@@ -50596,6 +50781,230 @@
                     }
                 ],
                 "summary": "Get plugin runtime telemetry",
+                "tags": [
+                    "Tool"
+                ]
+            }
+        },
+        "/api/v1/plugins/{name}/services/{service}/restart": {
+            "post": {
+                "description": "Administrator only. Verify the package is enabled, declares exec permission, and is approved, refresh approved_digest, set desired_state to running, reset crash counters, and restart the managed service. Uses an independent deadline for graceful stop and restart. Cookie writes require same origin.",
+                "operationId": "restartPluginService",
+                "parameters": [
+                    {
+                        "description": "Installed package name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "maxLength": 64,
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Managed service name",
+                        "in": "path",
+                        "name": "service",
+                        "required": true,
+                        "schema": {
+                            "maxLength": 64,
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_PluginServiceResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid package name or service name"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required or approval required"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Package or service not found"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Plugin service unavailable or plugin disabled"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Operation failed"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Restart a plugin managed service",
+                "tags": [
+                    "Tool"
+                ]
+            }
+        },
+        "/api/v1/plugins/{name}/services/{service}/stop": {
+            "post": {
+                "description": "Administrator only. Gracefully stop a managed service belonging to the named package and persist desired_state as stopped. Uses an independent deadline for graceful shutdown and process cleanup. Cookie writes require same origin.",
+                "operationId": "stopPluginService",
+                "parameters": [
+                    {
+                        "description": "Installed package name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "maxLength": 64,
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Managed service name",
+                        "in": "path",
+                        "name": "service",
+                        "required": true,
+                        "schema": {
+                            "maxLength": 64,
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_PluginServiceResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid package name or service name"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Service not found in this package"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Plugin service unavailable"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Operation failed"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Stop a plugin managed service",
                 "tags": [
                     "Tool"
                 ]

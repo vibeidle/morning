@@ -522,6 +522,7 @@ func (s *Service) initToolingAndExtensions(ctx context.Context, cfg conf.Config,
 		return err
 	}
 	s.plugins = pluginservice.New(a.store, a.catalog, s.scripts, a.workspace, filepath.Join(cfg.Home, "plugins"))
+	s.plugins.SetChannelSocketAddress(s.channels.SocketAddress)
 	s.plugins.SetAutoApprove(cfg.PluginAutoApprove)
 	s.plugins.SetCatalogSource(cfg.PluginCatalog)
 	s.plugins.SetBotStopCascade(s.bots.FinishDisableCascades)
@@ -634,6 +635,7 @@ func (s *Service) initTransportAndStart(ctx context.Context, cfg conf.Config, lo
 	if err := s.http.ListenChannel(ctx, filepath.Join(cfg.Home, "run", "channel.sock")); err != nil {
 		return err
 	}
+	s.plugins.StartManagedServices(logs.Service.WithContext(ctx))
 	s.localAgents, err = channelservice.NewLocalAgents(logs.Service.WithContext(ctx), s.channels, s.settings, func(ctx context.Context, agent, account string) (channelservice.LocalConfig, error) {
 		if account == "" {
 			override, err := collectorconfig.AccountOverride(cfg.Home)

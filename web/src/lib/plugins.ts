@@ -13,6 +13,7 @@ export const pluginKeys = {
   viewCatalogFull: () => ["plugins", "views", "full"] as const,
   viewConfig: (packageName: string) => ["plugin-view-config", packageName] as const,
   jobs: () => ["plugin-jobs"] as const,
+  services: () => ["plugin-services"] as const,
   docs: (packageName: string) => ["plugin-docs", packageName] as const,
   filesAll: () => ["plugin-files"] as const,
   filesPrefix: (packageName: string) => ["plugin-files", packageName] as const,
@@ -277,6 +278,7 @@ export function usePluginEvents(enabled = true) {
       refreshLive(queryClient, { queryKey: pluginKeys.all() });
       refreshLive(queryClient, { queryKey: pluginKeys.settings() });
       refreshLive(queryClient, { queryKey: pluginKeys.jobs() });
+      refreshLive(queryClient, { queryKey: pluginKeys.services() });
       refreshLive(queryClient, { queryKey: pluginKeys.filesAll() });
     } else if (event.type === "plugin.config_changed") {
       refreshLive(queryClient, { queryKey: ["plugin-view-config"] });
@@ -290,6 +292,14 @@ export function pluginJobsQuery() {
   return queryOptions({
     queryKey: pluginKeys.jobs(),
     queryFn: async () => (await unwrap<Schemas["http.PluginJobsResp"]>(client.GET("/api/v1/plugins/jobs"))).items ?? [],
+  });
+}
+
+export function pluginServicesQuery() {
+  return queryOptions({
+    queryKey: pluginKeys.services(),
+    queryFn: async () =>
+      (await unwrap<Schemas["http.PluginServicesResp"]>(client.GET("/api/v1/plugin-services"))).items ?? [],
   });
 }
 

@@ -34,8 +34,8 @@ const (
 type execKey struct{}
 
 type execScope struct {
-	name, directory string
-	execAllowed     bool
+	name, directory, digest string
+	execAllowed             bool
 }
 
 type execStartInput struct {
@@ -377,6 +377,8 @@ func (s *Service) Close() {
 		}
 	}
 	done := s.stopJobs("")
+	_, svcDone := s.stopPackageServicesLocked("", false)
+	done = append(done, svcDone...)
 	s.mu.Unlock()
 	if stopChecks != nil {
 		stopChecks()

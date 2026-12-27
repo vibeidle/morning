@@ -2992,6 +2992,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugin-services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List plugin managed services
+         * @description Administrator only. Return managed services across all packages ordered by package and service name without pagination. Includes argv, cwd, phase, desired state, restart count, timestamps, failure diagnostic, and digest mismatch state, without exposing environment variables.
+         */
+        get: operations["listPluginServices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plugin-settings": {
         parameters: {
             query?: never;
@@ -3510,6 +3530,46 @@ export interface paths {
         get: operations["getPluginRuntime"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/{name}/services/{service}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restart a plugin managed service
+         * @description Administrator only. Verify the package is enabled, declares exec permission, and is approved, refresh approved_digest, set desired_state to running, reset crash counters, and restart the managed service. Uses an independent deadline for graceful stop and restart. Cookie writes require same origin.
+         */
+        post: operations["restartPluginService"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/{name}/services/{service}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a plugin managed service
+         * @description Administrator only. Gracefully stop a managed service belonging to the named package and persist desired_state as stopped. Uses an independent deadline for graceful shutdown and process cleanup. Cookie writes require same origin.
+         */
+        post: operations["stopPluginService"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10418,6 +10478,24 @@ export interface components {
             /** @description Snippet is a bounded excerpt of the matched line. */
             snippet?: string;
         };
+        "http.PluginServiceResp": {
+            argv: string[];
+            cwd?: string;
+            /** @enum {string} */
+            desiredState: "running" | "stopped";
+            digestMismatch?: boolean;
+            failure?: string;
+            name: string;
+            package: string;
+            /** @enum {string} */
+            phase: "starting" | "running" | "restarting" | "stopped" | "failed";
+            restartCount: number;
+            startedAt?: string;
+            updatedAt: string;
+        };
+        "http.PluginServicesResp": {
+            items: components["schemas"]["http.PluginServiceResp"][];
+        };
         "http.PluginSettingsResp": {
             checkUpdatesEnabled: boolean;
             /** @enum {string} */
@@ -13490,6 +13568,30 @@ export interface components {
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.PluginRuntimeResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_PluginServiceResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.PluginServiceResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_PluginServicesResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.PluginServicesResp"];
             /** @description Message is an optional result description. */
             message?: string;
         };
@@ -28922,6 +29024,53 @@ export interface operations {
             };
         };
     };
+    listPluginServices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_PluginServicesResp"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator access required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Plugin service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
     getPluginSettings: {
         parameters: {
             query?: never;
@@ -31132,6 +31281,164 @@ export interface operations {
             };
             /** @description Plugin service unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    restartPluginService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Installed package name */
+                name: string;
+                /** @description Managed service name */
+                service: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_PluginServiceResp"];
+                };
+            };
+            /** @description Invalid package name or service name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator access required or approval required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Package or service not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Plugin service unavailable or plugin disabled */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    stopPluginService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Installed package name */
+                name: string;
+                /** @description Managed service name */
+                service: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_PluginServiceResp"];
+                };
+            };
+            /** @description Invalid package name or service name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator access required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Service not found in this package */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Plugin service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Operation failed */
+            default: {
                 headers: {
                     [name: string]: unknown;
                 };

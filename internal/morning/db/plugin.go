@@ -255,6 +255,9 @@ func (w *WorkspaceTx) RemovePlugin(name string) ([]BotDisableTxResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := w.tx.Where("package = ?", name).Delete(&model.PluginService{}).Error; err != nil {
+		return nil, err
+	}
 	if err := w.tx.Where("name = ?", name).Delete(&model.PluginPackage{}).Error; err != nil {
 		return nil, err
 	}
@@ -335,4 +338,106 @@ func (w *WorkspaceTx) ReloadPlugin(previous model.PluginPackage, bundle model.Pl
 	current.Digest = digest
 	current.UpdatedAt = sqltype.NormalizeTime(time.Now())
 	return w.SavePlugin(current, bundle, skip...)
+}
+
+// PluginServices returns persisted managed service rows, filtered by package when pkg is non-empty.
+func (s *Store) PluginServices(ctx context.Context, pkg string) ([]model.PluginService, error) {
+	rows := []model.PluginService{}
+	q := s.readDB(ctx)
+	if pkg != "" {
+		q = q.Where("package = ?", pkg)
+	}
+	err := q.Order("package ASC, name ASC").Find(&rows).Error
+	return rows, err
+}
+
+// PluginService returns one persisted managed service row by composite key (package, name).
+func (s *Store) PluginService(ctx context.Context, pkg, name string) (model.PluginService, error) {
+	var row model.PluginService
+	err := s.readDB(ctx).Where("package = ? AND name = ?", pkg, name).First(&row).Error
+	if err == gorm.ErrRecordNotFound {
+		return row, errors.ErrNotFound.New("Plugin service not found")
+	}
+	return row, err
+}
+
+// PluginServices returns persisted managed service rows inside an active WorkspaceTx.
+func (w *WorkspaceTx) PluginServices(pkg string) ([]model.PluginService, error) {
+	rows := []model.PluginService{}
+	q := w.tx
+	if pkg != "" {
+		q = q.Where("package = ?", pkg)
+	}
+	err := q.Order("package ASC, name ASC").Find(&rows).Error
+	return rows, err
+}
+
+// PluginService returns one persisted managed service row inside an active WorkspaceTx.
+func (w *WorkspaceTx) PluginService(pkg, name string) (model.PluginService, error) {
+	var row model.PluginService
+	err := w.tx.Where("package = ? AND name = ?", pkg, name).First(&row).Error
+	return row, lookupError(err)
+}
+
+// CountPluginServices returns the number of persisted managed services for pkg.
+func (w *WorkspaceTx) CountPluginServices(pkg string) (int64, error) {
+	var count int64
+	err := w.tx.Model(&model.PluginService{}).Where("package = ?", pkg).Count(&count).Error
+	return count, err
+}
+
+// SavePluginService inserts or updates a managed service specification by composite key (package, name).
+func (w *WorkspaceTx) SavePluginService(row model.PluginService) error {
+	now := sqltype.NormalizeTime(row.UpdatedAt)
+	if now.IsZero() {
+		now = sqltype.NormalizeTime(time.Now())
+	}
+	if row.CreatedAt.IsZero() {
+		row.CreatedAt = now
+	} else {
+		row.CreatedAt = sqltype.NormalizeTime(row.CreatedAt)
+	}
+	row.UpdatedAt = now
+	return w.tx.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "package"}, {Name: "name"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"argv_json",
+			"env_json",
+			"cwd",
+			"desired_state",
+			"approved_digest",
+			"updated_at",
+		}),
+	}).Create(&row).Error
+}
+
+// SetPluginServiceDesiredState updates desired_state (and optionally approved_digest when non-empty) for one service.
+func (w *WorkspaceTx) SetPluginServiceDesiredState(pkg, name, desiredState, approvedDigest string, now time.Time) (bool, error) {
+	updates := map[string]any{
+		"desired_state": desiredState,
+		"updated_at":    sqltype.NormalizeTime(now),
+	}
+	if approvedDigest != "" {
+		updates["approved_digest"] = approvedDigest
+	}
+	res := w.tx.Model(&model.PluginService{}).Where("package = ? AND name = ?", pkg, name).Updates(updates)
+	return res.RowsAffected > 0, res.Error
+}
+
+// StopAllPluginServices marks every managed service belonging to pkg as desired_state = 'stopped'.
+func (w *WorkspaceTx) StopAllPluginServices(pkg string, now time.Time) error {
+	return w.tx.Model(&model.PluginService{}).Where("package = ?", pkg).Updates(map[string]any{
+		"desired_state": model.PluginServiceDesiredStopped,
+		"updated_at":    sqltype.NormalizeTime(now),
+	}).Error
+}
+
+// RefreshRunningPluginServicesDigest atomically updates approved_digest for all desired_state = 'running' services of pkg.
+func (w *WorkspaceTx) RefreshRunningPluginServicesDigest(pkg, digest string, now time.Time) error {
+	return w.tx.Model(&model.PluginService{}).
+		Where("package = ? AND desired_state = ?", pkg, model.PluginServiceDesiredRunning).
+		Updates(map[string]any{
+			"approved_digest": digest,
+			"updated_at":      sqltype.NormalizeTime(now),
+		}).Error
 }

@@ -70,6 +70,7 @@ import {
   type PluginAttentionItem,
   type PluginDetail,
   type PluginJob,
+  type PluginService,
 } from "@/lib/plugin-helpers";
 import {
   exportPluginBundle,
@@ -77,6 +78,7 @@ import {
   pluginFilesQuery,
   pluginJobsQuery,
   pluginKeys,
+  pluginServicesQuery,
 } from "@/lib/plugins";
 import { skillKeys } from "@/lib/tools-query";
 import { cn } from "@/lib/utils";
@@ -157,9 +159,11 @@ export default function PluginDetailPage() {
   const [detachRuleTarget, setDetachRuleTarget] = useState<PluginDetail["standaloneRules"][number] | null>(null);
   const [disableBotTarget, setDisableBotTarget] = useState<PluginDetail["automationGroups"][number] | null>(null);
   const [killJobTarget, setKillJobTarget] = useState<PluginJob | null>(null);
+  const [busyServiceName, setBusyServiceName] = useState<string | null>(null);
 
   const detailQuery = useQuery(pluginDetailQuery(name));
   const jobsQuery = useQuery(pluginJobsQuery());
+  const servicesQuery = useQuery(pluginServicesQuery());
 
   const detail = detailQuery.data;
   const manifestVersionKey = `${detail?.digest ?? ""}:${detail?.epoch ?? ""}`;
@@ -192,6 +196,26 @@ export default function PluginDetailPage() {
   const runningJobsCount = useMemo(
     () => pluginJobs.filter((j) => j.status === "running").length,
     [pluginJobs],
+  );
+  const pluginServices = useMemo(
+    () => (servicesQuery.data ?? []).filter((s) => s.package === name),
+    [servicesQuery.data, name],
+  );
+  const activeServicesCount = useMemo(
+    () => pluginServices.filter((s) => s.phase === "running" || s.phase === "starting" || s.phase === "restarting").length,
+    [pluginServices],
+  );
+  const failedServicesCount = useMemo(
+    () => pluginServices.filter((s) => s.phase === "failed").length,
+    [pluginServices],
+  );
+  const failedDesiredRunningServicesCount = useMemo(
+    () => pluginServices.filter((s) => s.phase === "failed" && s.desiredState === "running").length,
+    [pluginServices],
+  );
+  const mismatchServicesCount = useMemo(
+    () => pluginServices.filter((s) => s.digestMismatch).length,
+    [pluginServices],
   );
 
   const confirmLeave = useCallback(() => {
@@ -242,6 +266,7 @@ export default function PluginDetailPage() {
       queryClient.invalidateQueries({ queryKey: pluginKeys.detail(name) }),
       queryClient.invalidateQueries({ queryKey: pluginKeys.all() }),
       queryClient.invalidateQueries({ queryKey: pluginKeys.jobs() }),
+      queryClient.invalidateQueries({ queryKey: pluginKeys.services() }),
       queryClient.invalidateQueries({ queryKey: pluginKeys.settings() }),
       queryClient.invalidateQueries({ queryKey: pluginKeys.viewCatalogFull() }),
       queryClient.invalidateQueries({ queryKey: pluginKeys.filesPrefix(name) }),
@@ -272,8 +297,11 @@ export default function PluginDetailPage() {
       return;
     }
     if (detail.enabled) {
+      if (servicesQuery.isPending) return;
       const hasImpact =
         runningJobsCount > 0 ||
+        activeServicesCount > 0 ||
+        failedDesiredRunningServicesCount > 0 ||
         (detail.inUse?.activeBots ?? 0) > 0 ||
         (detail.inUse?.activeAutomations ?? 0) > 0 ||
         (detail.inUse?.referencingRules ?? 0) > 0 ||
@@ -366,10 +394,44 @@ export default function PluginDetailPage() {
     }
   };
 
+  const handleStopService = async (svc: PluginService) => {
+    setBusyServiceName(svc.name);
+    try {
+      await unwrap(
+        client.POST("/api/v1/plugins/{name}/services/{service}/stop", {
+          params: { path: { name: svc.package, service: svc.name } },
+        }),
+      );
+      await invalidateAll();
+      toast.success(pt("StopServiceDone"));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusyServiceName(null);
+    }
+  };
+
+  const handleRestartService = async (svc: PluginService) => {
+    setBusyServiceName(svc.name);
+    try {
+      await unwrap(
+        client.POST("/api/v1/plugins/{name}/services/{service}/restart", {
+          params: { path: { name: svc.package, service: svc.name } },
+        }),
+      );
+      await invalidateAll();
+      toast.success(pt("RestartServiceDone"));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusyServiceName(null);
+    }
+  };
+
   const breadcrumbs = [{ label: pt("NavInstalled"), link: { to: "/settings/plugins" as const } }];
 
   const tabs = useMemo(() => {
-    if (!detail) return [] as { key: DetailTabKey; dot?: "danger" | "warning" | "success"; dotKind?: "unsaved" | "hooks" | "jobs" | "attn"; attn?: PluginAttentionItem }[];
+    if (!detail) return [] as { key: DetailTabKey; dot?: "danger" | "warning" | "success"; dotKind?: "unsaved" | "hooks" | "services-error" | "services-mismatch" | "services-active" | "jobs" | "attn"; attn?: PluginAttentionItem }[];
     const attentionList = computePluginAttention(detail);
     const attentionForTab = (tab: DetailTabKey) => attentionList.find((a) => a.tab === tab);
     const track = trackInfoOf(detail);
@@ -398,6 +460,12 @@ export default function PluginDetailPage() {
         if (d.key === "activity" && hasHooksError) {
           return { key: d.key, dot: "danger" as const, dotKind: "hooks" as const };
         }
+        if (d.key === "activity" && failedServicesCount > 0) {
+          return { key: d.key, dot: "danger" as const, dotKind: "services-error" as const };
+        }
+        if (d.key === "activity" && mismatchServicesCount > 0) {
+          return { key: d.key, dot: "warning" as const, dotKind: "services-mismatch" as const };
+        }
         if (attn) {
           return {
             key: d.key,
@@ -406,12 +474,15 @@ export default function PluginDetailPage() {
             attn,
           };
         }
+        if (d.key === "activity" && activeServicesCount > 0) {
+          return { key: d.key, dot: "success" as const, dotKind: "services-active" as const };
+        }
         if (d.key === "activity" && runningJobsCount > 0) {
           return { key: d.key, dot: "success" as const, dotKind: "jobs" as const };
         }
         return { key: d.key };
       });
-  }, [detail, dirtyConfigCount, runningJobsCount]);
+  }, [detail, dirtyConfigCount, runningJobsCount, activeServicesCount, failedServicesCount, mismatchServicesCount]);
 
   const tabLabel = (key: DetailTabKey): string => {
     switch (key) {
@@ -545,7 +616,7 @@ export default function PluginDetailPage() {
             <div className="mr-2 flex items-center">
               <Switch
                 checked={detail.enabled}
-                disabled={Boolean(detail.loadError) || busyAction}
+                disabled={Boolean(detail.loadError) || busyAction || (detail.enabled && servicesQuery.isPending)}
                 aria-label={formatMessage(pt("EnablePluginLabel"), { name: detail.name })}
                 onCheckedChange={() => void handleToggleEnable()}
               />
@@ -731,11 +802,17 @@ export default function PluginDetailPage() {
                     ? pt("UnsavedChangesDot")
                     : tab.dotKind === "hooks"
                       ? pt("HookErrorsDot")
-                      : tab.dotKind === "jobs"
-                        ? pt("RunningJobDot")
-                        : tab.attn
-                          ? attentionDisplay(tab.attn).text
-                          : undefined;
+                      : tab.dotKind === "services-error"
+                        ? pt("ServiceErrorsDot")
+                        : tab.dotKind === "services-mismatch"
+                          ? pt("ServiceMismatchDot")
+                          : tab.dotKind === "services-active"
+                            ? pt("ActiveServiceDot")
+                            : tab.dotKind === "jobs"
+                              ? pt("RunningJobDot")
+                              : tab.attn
+                                ? attentionDisplay(tab.attn).text
+                                : undefined;
                 return (
                   <button
                     key={tab.key}
@@ -832,6 +909,9 @@ export default function PluginDetailPage() {
                   onReload={() => void handleReload()}
                   onUndo={() => void handleUndo()}
                   onRequestKillJob={(job) => setKillJobTarget(job)}
+                  onStopService={(svc) => handleStopService(svc)}
+                  onRestartService={(svc) => handleRestartService(svc)}
+                  busyServiceName={busyServiceName}
                   reloading={busyAction}
                 />
               )}
@@ -867,6 +947,8 @@ export default function PluginDetailPage() {
       <PluginDisableDialog
         pkg={disableOpen ? detail : null}
         runningJobsCount={runningJobsCount}
+        activeServicesCount={activeServicesCount}
+        failedServicesCount={failedDesiredRunningServicesCount}
         onClose={() => setDisableOpen(false)}
         onConfirm={async () => {
           await unwrap(
@@ -882,6 +964,7 @@ export default function PluginDetailPage() {
       <PluginUninstallDialog
         pkg={uninstallOpen ? detail : null}
         runningJobsCount={runningJobsCount}
+        managedServicesCount={pluginServices.length}
         onClose={() => setUninstallOpen(false)}
         onSwitchToDisable={() => void handleToggleEnable()}
         onConfirm={async (deleteData) => {

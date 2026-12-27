@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, Code2, Square } from "lucide-react";
+import { AlertCircle, AlertTriangle, Code2, RotateCw, Square } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
   FilterPill,
@@ -13,17 +13,19 @@ import {
   formatBytes,
   type PluginDetail,
   type PluginJob,
+  type PluginService,
 } from "@/lib/plugin-helpers";
 import {
   pluginJobsQuery,
   pluginLogsQuery,
   pluginRuntimeQuery,
+  pluginServicesQuery,
 } from "@/lib/plugins";
 import { cn, formatRelative } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
 
-type ActivitySubview = "logs" | "hooks" | "jobs" | "events" | "http" | "kv";
+type ActivitySubview = "logs" | "hooks" | "services" | "jobs" | "events" | "http" | "kv";
 type LogLevelFilter = "all" | "error" | "warn" | "info";
 
 function shortTime(ts: string): string {
@@ -44,6 +46,9 @@ export function DetailActivityTab({
   onReload,
   onUndo,
   onRequestKillJob,
+  onStopService,
+  onRestartService,
+  busyServiceName,
   reloading,
 }: {
   detail: PluginDetail;
@@ -52,6 +57,9 @@ export function DetailActivityTab({
   onReload: () => void;
   onUndo: () => void;
   onRequestKillJob: (job: PluginJob) => void;
+  onStopService?: (service: PluginService) => void | Promise<void>;
+  onRestartService?: (service: PluginService) => void | Promise<void>;
+  busyServiceName?: string | null;
   reloading?: boolean;
 }) {
   const [subview, setSubview] = useState<ActivitySubview>(
@@ -64,6 +72,7 @@ export function DetailActivityTab({
     if (
       initialView === "logs" ||
       initialView === "hooks" ||
+      initialView === "services" ||
       initialView === "jobs" ||
       initialView === "events" ||
       initialView === "http" ||
@@ -74,10 +83,15 @@ export function DetailActivityTab({
   }, [initialView]);
 
   const logsQuery = useQuery(pluginLogsQuery(detail.name));
+  const servicesQuery = useQuery(pluginServicesQuery());
   const jobsQuery = useQuery(pluginJobsQuery());
   const runtimeQuery = useQuery(pluginRuntimeQuery(detail.name));
 
   const hooks = detail.hooks ?? [];
+  const pluginServices = useMemo(
+    () => (servicesQuery.data ?? []).filter((s) => s.package === detail.name),
+    [servicesQuery.data, detail.name],
+  );
   const pluginJobs = useMemo(
     () => (jobsQuery.data ?? []).filter((j) => j.package === detail.name),
     [jobsQuery.data, detail.name],
@@ -87,13 +101,22 @@ export function DetailActivityTab({
   const kvEntries = runtimeQuery.data?.kv ?? [];
 
   const availableViews = useMemo(() => {
-    const list: { value: ActivitySubview; dot?: "danger" | "success" }[] = [
+    const list: { value: ActivitySubview; dot?: "danger" | "warning" | "success" }[] = [
       { value: "logs" },
     ];
     if (hooks.length > 0) {
       list.push({
         value: "hooks",
         dot: hooks.some((h) => h.failures > 0 || Boolean(h.lastError)) ? "danger" : undefined,
+      });
+    }
+    if (pluginServices.length > 0 || detail.permissions?.includes("exec")) {
+      const hasFailed = pluginServices.some((s) => s.phase === "failed");
+      const hasWarn = pluginServices.some((s) => s.digestMismatch || s.phase === "restarting");
+      const hasActive = pluginServices.some((s) => s.phase === "running" || s.phase === "starting");
+      list.push({
+        value: "services",
+        dot: hasFailed ? "danger" : hasWarn ? "warning" : hasActive ? "success" : undefined,
       });
     }
     if (pluginJobs.length > 0 || detail.permissions?.includes("exec")) {
@@ -112,12 +135,13 @@ export function DetailActivityTab({
       list.push({ value: "kv" });
     }
     return list;
-  }, [hooks, pluginJobs, events.length, httpRecords.length, kvEntries.length, detail.permissions]);
+  }, [hooks, pluginServices, pluginJobs, events.length, httpRecords.length, kvEntries.length, detail.permissions]);
 
   const subviewLabel = (v: ActivitySubview): string => {
     switch (v) {
       case "logs": return pt("ActivityTabLogs");
       case "hooks": return pt("ActivityTabHooks");
+      case "services": return pt("ActivityTabServices");
       case "jobs": return pt("ActivityTabJobs");
       case "events": return pt("ActivityTabEvents");
       case "http": return pt("ActivityTabHttp");
@@ -348,6 +372,138 @@ export function DetailActivityTab({
               );
             })}
           </div>
+        )}
+
+        {activeView === "services" && (
+          servicesQuery.isPending ? (
+            <Skeleton className="h-32 rounded-card" />
+          ) : servicesQuery.isError ? (
+            <LoadError resource="plugins" error={servicesQuery.error} onRetry={() => void servicesQuery.refetch()} />
+          ) : pluginServices.length === 0 ? (
+            <div className="rounded-card border border-border bg-card px-4 py-6 text-center text-sm text-muted-foreground">
+              {pt("ServicesEmpty")}
+            </div>
+          ) : (
+            <div className="divide-y divide-border-subtle rounded-card border border-border bg-card">
+              {pluginServices.map((svc) => {
+                const phaseLabel =
+                  svc.phase === "running"
+                    ? pt("ServicePhaseRunning")
+                    : svc.phase === "starting"
+                      ? pt("ServicePhaseStarting")
+                      : svc.phase === "restarting"
+                        ? pt("ServicePhaseRestarting")
+                        : svc.phase === "failed"
+                          ? pt("ServicePhaseFailed")
+                          : pt("ServicePhaseStopped");
+                const dotClass =
+                  svc.phase === "running"
+                    ? "bg-success"
+                    : svc.phase === "starting" || svc.phase === "restarting"
+                      ? "bg-warning animate-pulse"
+                      : svc.phase === "failed"
+                        ? "bg-destructive"
+                        : "bg-faint";
+                const desiredLabel =
+                  svc.desiredState === "running"
+                    ? pt("ServiceDesiredRunning")
+                    : pt("ServiceDesiredStopped");
+                const canStop =
+                  svc.phase === "running" ||
+                  svc.phase === "starting" ||
+                  svc.phase === "restarting" ||
+                  svc.desiredState === "running";
+                const isBusy = busyServiceName === svc.name;
+                return (
+                  <section key={svc.name} className="grid gap-3 px-5 py-4">
+                    <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+                      <div className="min-w-[220px] flex-1">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <h3 className="font-mono text-sm font-semibold text-foreground">{svc.name}</h3>
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                            <span className={cn("size-1.5 rounded-full", dotClass)} />
+                            {phaseLabel}
+                          </span>
+                          <span className="text-xs text-muted-foreground">{desiredLabel}</span>
+                        </div>
+                        <div className="mt-1 font-mono text-xs text-muted-foreground wrap-anywhere">
+                          {svc.argv.join(" ")}
+                        </div>
+                        {svc.cwd && (
+                          <div className="mt-0.5 font-mono text-xs text-muted-foreground wrap-anywhere">
+                            cwd: {svc.cwd}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-5">
+                        <div className="grid min-w-[56px] gap-0.5">
+                          <span className="text-xs text-muted-foreground">{pt("ServicesColRestarts")}</span>
+                          <span
+                            className={cn(
+                              "text-sm font-medium tabular",
+                              svc.restartCount > 0 ? "text-warning" : "text-foreground",
+                            )}
+                          >
+                            {svc.restartCount}
+                          </span>
+                        </div>
+                        <div className="grid min-w-[84px] gap-0.5">
+                          <span className="text-xs text-muted-foreground">{pt("ServicesColStarted")}</span>
+                          <span className="text-xs tabular text-muted-foreground">
+                            {svc.startedAt ? formatRelative(svc.startedAt) || shortTime(svc.startedAt) : "—"}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {canStop && onStopService && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isBusy}
+                              onClick={() => void onStopService(svc)}
+                            >
+                              <Square className="size-3" />
+                              {pt("StopService")}
+                            </Button>
+                          )}
+                          {onRestartService && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isBusy || !detail.enabled}
+                              onClick={() => void onRestartService(svc)}
+                            >
+                              <RotateCw className="size-3" />
+                              {pt("RestartService")}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {svc.digestMismatch && (
+                      <div
+                        role="alert"
+                        className="flex items-center gap-2 rounded-control bg-warning-soft px-3 py-2 text-xs text-warning"
+                      >
+                        <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+                        <span className="wrap-anywhere">{pt("ServiceDigestMismatch")}</span>
+                      </div>
+                    )}
+
+                    {svc.failure && (
+                      <div
+                        role="alert"
+                        className="rounded-control bg-destructive-soft px-3 py-2 font-mono text-xs text-destructive wrap-anywhere"
+                      >
+                        {svc.failure}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          )
         )}
 
         {activeView === "jobs" && (

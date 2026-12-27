@@ -347,7 +347,7 @@ func isHostWriteOperation(name string, readOnly bool) bool {
 		return false
 	}
 	switch name {
-	case "run.start", "exec.start", "exec.kill", TriggerOperation:
+	case "run.start", "exec.start", "exec.kill", "exec.startService", "exec.stopService", TriggerOperation:
 		return true
 	default:
 		return false

@@ -4,6 +4,7 @@ export type PluginPackage = Schemas["http.PluginResp"];
 export type PluginDetail = Schemas["http.PluginDetailResp"];
 export type PluginHook = Schemas["http.PluginHookResp"];
 export type PluginJob = Schemas["http.PluginJobResp"];
+export type PluginService = Schemas["http.PluginServiceResp"];
 export type PluginUpdate = Schemas["http.PluginUpdateResp"];
 export type PluginPreview = Schemas["http.PluginPreviewResp"];
 export type PluginSettings = Schemas["http.PluginSettingsResp"];

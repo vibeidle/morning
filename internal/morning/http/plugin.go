@@ -31,6 +31,9 @@ type PluginService interface {
 	SkillPluginReferenceCounts(context.Context) map[base.SkillID]int
 	ListJobs(context.Context) ([]model.PluginJob, error)
 	KillJob(context.Context, string, string) (model.PluginJob, error)
+	ListServices(context.Context) ([]model.PluginServiceStatus, error)
+	StopService(context.Context, string, string) (model.PluginServiceStatus, error)
+	RestartService(context.Context, string, string) (model.PluginServiceStatus, error)
 	InstallSource(context.Context, string) (model.PluginManifest, error)
 	InstallSourceWithOptions(context.Context, string, model.PluginInstallSourceOptions) (model.PluginManifest, error)
 	PreviewSource(context.Context, string) (model.PluginPreview, error)
@@ -549,6 +552,169 @@ func (s *Service) handleKillPluginJob(c *gin.Context) {
 		return
 	}
 	basehttp.Success(c, pluginJobResp(job))
+}
+
+// PluginServiceResp describes one persisted or live plugin-managed service without exposing env.
+type PluginServiceResp struct {
+	Package        string     `json:"package" binding:"required"`
+	Name           string     `json:"name" binding:"required"`
+	Argv           []string   `json:"argv" binding:"required"`
+	Cwd            string     `json:"cwd,omitempty"`
+	DesiredState   string     `json:"desiredState" binding:"required" enums:"running,stopped"`
+	Phase          string     `json:"phase" binding:"required" enums:"starting,running,restarting,stopped,failed"`
+	Failure        string     `json:"failure,omitempty"`
+	RestartCount   int        `json:"restartCount" binding:"required"`
+	StartedAt      *time.Time `json:"startedAt,omitempty"`
+	UpdatedAt      time.Time  `json:"updatedAt" binding:"required"`
+	DigestMismatch bool       `json:"digestMismatch,omitempty"`
+}
+
+// PluginServicesResp lists plugin-managed services across all installed packages.
+type PluginServicesResp struct {
+	Items []PluginServiceResp `json:"items" binding:"required"`
+}
+
+func pluginServiceResp(svc model.PluginServiceStatus) PluginServiceResp {
+	argv := svc.Argv
+	if argv == nil {
+		argv = []string{}
+	}
+	return PluginServiceResp{
+		Package:        svc.Package,
+		Name:           svc.Name,
+		Argv:           argv,
+		Cwd:            svc.Cwd,
+		DesiredState:   svc.DesiredState,
+		Phase:          svc.Phase,
+		Failure:        svc.Failure,
+		RestartCount:   svc.RestartCount,
+		StartedAt:      svc.StartedAt,
+		UpdatedAt:      svc.UpdatedAt,
+		DigestMismatch: svc.DigestMismatch,
+	}
+}
+
+// handleListPluginServices returns managed services across all installed packages.
+//
+//	@Summary		List plugin managed services
+//	@Description	Administrator only. Return managed services across all packages ordered by package and service name without pagination. Includes argv, cwd, phase, desired state, restart count, timestamps, failure diagnostic, and digest mismatch state, without exposing environment variables.
+//	@ID				listPluginServices
+//	@Tags			Tool
+//	@Produce		json
+//	@Success		200	{object}	SuccessResp[PluginServicesResp]
+//	@Failure		401	{object}	basehttp.Response	"Invalid credentials"
+//	@Failure		403	{object}	basehttp.Response	"Administrator access required"
+//	@Failure		503	{object}	basehttp.Response	"Plugin service unavailable"
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/plugin-services [get]
+func (s *Service) handleListPluginServices(c *gin.Context) {
+	if s.plugins == nil {
+		basehttp.Fail(c, errors.ErrUnavailable)
+		return
+	}
+	ctx, ok := s.catalogContext(c)
+	if !ok {
+		return
+	}
+	services, err := s.plugins.ListServices(ctx)
+	if err != nil {
+		basehttp.Fail(c, err)
+		return
+	}
+	items := make([]PluginServiceResp, 0, len(services))
+	for _, svc := range services {
+		items = append(items, pluginServiceResp(svc))
+	}
+	basehttp.Success(c, PluginServicesResp{Items: items})
+}
+
+// handleStopPluginService stops one managed service and persists desired_state = "stopped".
+//
+//	@Summary		Stop a plugin managed service
+//	@Description	Administrator only. Gracefully stop a managed service belonging to the named package and persist desired_state as stopped. Uses an independent deadline for graceful shutdown and process cleanup. Cookie writes require same origin.
+//	@ID				stopPluginService
+//	@Tags			Tool
+//	@Param			name	path	string	true	"Installed package name"	maxlength(64)
+//	@Param			service	path	string	true	"Managed service name"		maxlength(64)
+//	@Produce		json
+//	@Success		200		{object}	SuccessResp[PluginServiceResp]
+//	@Failure		400		{object}	basehttp.Response	"Invalid package name or service name"
+//	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
+//	@Failure		403		{object}	basehttp.Response	"Administrator access required"
+//	@Failure		404		{object}	basehttp.Response	"Service not found in this package"
+//	@Failure		503		{object}	basehttp.Response	"Plugin service unavailable"
+//	@Failure		default	{object}	basehttp.Response	"Operation failed"
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/plugins/{name}/services/{service}/stop [post]
+func (s *Service) handleStopPluginService(c *gin.Context) {
+	if s.plugins == nil {
+		basehttp.Fail(c, errors.ErrUnavailable)
+		return
+	}
+	ctx, ok := s.catalogContext(c)
+	if !ok {
+		return
+	}
+	var path struct {
+		Name    string `uri:"name" binding:"required,max=64"`
+		Service string `uri:"service" binding:"required,max=64"`
+	}
+	if err := c.ShouldBindUri(&path); err != nil || !id.ValidPackageName(path.Name) || strings.Contains(path.Name, "/") || !id.ValidSemantic(path.Service) {
+		basehttp.Fail(c, errors.ErrInvalidArgument)
+		return
+	}
+	svc, err := s.plugins.StopService(ctx, path.Name, path.Service)
+	if err != nil {
+		basehttp.Fail(c, err)
+		return
+	}
+	basehttp.Success(c, pluginServiceResp(svc))
+}
+
+// handleRestartPluginService validates approval, refreshes approved_digest, resets crash counts, and restarts one managed service.
+//
+//	@Summary		Restart a plugin managed service
+//	@Description	Administrator only. Verify the package is enabled, declares exec permission, and is approved, refresh approved_digest, set desired_state to running, reset crash counters, and restart the managed service. Uses an independent deadline for graceful stop and restart. Cookie writes require same origin.
+//	@ID				restartPluginService
+//	@Tags			Tool
+//	@Param			name	path	string	true	"Installed package name"	maxlength(64)
+//	@Param			service	path	string	true	"Managed service name"		maxlength(64)
+//	@Produce		json
+//	@Success		200		{object}	SuccessResp[PluginServiceResp]
+//	@Failure		400		{object}	basehttp.Response	"Invalid package name or service name"
+//	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
+//	@Failure		403		{object}	basehttp.Response	"Administrator access required or approval required"
+//	@Failure		404		{object}	basehttp.Response	"Package or service not found"
+//	@Failure		503		{object}	basehttp.Response	"Plugin service unavailable or plugin disabled"
+//	@Failure		default	{object}	basehttp.Response	"Operation failed"
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/plugins/{name}/services/{service}/restart [post]
+func (s *Service) handleRestartPluginService(c *gin.Context) {
+	if s.plugins == nil {
+		basehttp.Fail(c, errors.ErrUnavailable)
+		return
+	}
+	ctx, ok := s.catalogContext(c)
+	if !ok {
+		return
+	}
+	var path struct {
+		Name    string `uri:"name" binding:"required,max=64"`
+		Service string `uri:"service" binding:"required,max=64"`
+	}
+	if err := c.ShouldBindUri(&path); err != nil || !id.ValidPackageName(path.Name) || strings.Contains(path.Name, "/") || !id.ValidSemantic(path.Service) {
+		basehttp.Fail(c, errors.ErrInvalidArgument)
+		return
+	}
+	svc, err := s.plugins.RestartService(ctx, path.Name, path.Service)
+	if err != nil {
+		basehttp.Fail(c, err)
+		return
+	}
+	basehttp.Success(c, pluginServiceResp(svc))
 }
 
 // PluginLogEntryResp represents one recent runtime, hook, or view console diagnostic for a plugin package.

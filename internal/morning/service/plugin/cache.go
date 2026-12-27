@@ -264,11 +264,17 @@ func (s *Service) acquireBundle(row model.PluginPackage, hint *cachedBundle, gen
 	sig, sigOK := statDirectory(directory, s.statMeta)
 	b, digest, err := s.readBundleWithDigest(row)
 	if err != nil {
+		if errors.Is(err, errBundleDigestMismatch) {
+			s.stopServicesOnDigestMismatch(context.Background(), row.Name)
+		}
 		return nil, false, err
 	}
 	entry := buildCachedBundle(row, directory, b, digest, sig, sigOK, builtAt)
 	if !row.IsLiveDirectory() || digest == row.Digest {
 		if err := s.checkCapabilitiesApproved(row, b, digest, entry.serverHandlers); err != nil {
+			if errors.Is(err, ErrApprovalRequired) {
+				s.stopServicesOnDigestMismatch(context.Background(), row.Name)
+			}
 			return nil, false, err
 		}
 		s.storeBundleCache(row.Name, entry, gen)
@@ -316,6 +322,9 @@ func (s *Service) reloadDevPackage(ctx context.Context, row model.PluginPackage)
 			}
 		}
 		if err := s.checkCapabilitiesApproved(latestRow, b, digest, serverHandlers); err != nil {
+			if errors.Is(err, ErrApprovalRequired) {
+				s.stopServicesOnDigestMismatch(reloadCtx, latestRow.Name)
+			}
 			return nil, err
 		}
 		if digest != latestRow.Digest {
@@ -351,10 +360,21 @@ func (s *Service) reloadDevPackage(ctx context.Context, row model.PluginPackage)
 			if liveDigest != digest {
 				return nil, errors.ErrConflict.New("Plugin changed on disk during dev reload; resolve it again")
 			}
+			s.mu.Lock()
+			stoppedServices, svcDones := s.stopPackageServicesLocked(latestRow.Name, false)
+			s.mu.Unlock()
+			for _, done := range svcDones {
+				select {
+				case <-done:
+				case <-reloadCtx.Done():
+					return nil, reloadCtx.Err()
+				}
+			}
 			var appliedUserCfg sqltype.JSON
 			var appliedSecretKeys sqltype.JSON
 			var appliedSecretsChanged bool
 			var botStops []db.BotDisableTxResult
+			autoRefresh := s.autoApproveEnabled() && b.Manifest.HasPermission(model.PluginPermExec)
 			reloadAndReconcile := func(tx *db.WorkspaceTx) error {
 				persisted, err := tx.PluginPackage(latestRow.Name)
 				if err != nil {
@@ -370,6 +390,11 @@ func (s *Service) reloadDevPackage(ctx context.Context, row model.PluginPackage)
 				}
 				if err := tx.ReloadPlugin(latestRow, b, digest, reserved); err != nil {
 					return err
+				}
+				if autoRefresh {
+					if err := tx.RefreshRunningPluginServicesDigest(latestRow.Name, digest, builtAt); err != nil {
+						return err
+					}
 				}
 				if secretsChanged {
 					if err := tx.SavePluginSecretState(latestRow.Name, nextUserCfg, nextSecretKeys); err != nil {
@@ -396,6 +421,9 @@ func (s *Service) reloadDevPackage(ctx context.Context, row model.PluginPackage)
 				})
 			}
 			if err != nil {
+				if len(stoppedServices) > 0 {
+					s.restoreManagedServicesAfterRollback(reloadCtx, latestRow.Name, stoppedServices)
+				}
 				return nil, err
 			}
 			s.finishBotStopCascade(reloadCtx, botStops)
@@ -408,6 +436,9 @@ func (s *Service) reloadDevPackage(ctx context.Context, row model.PluginPackage)
 				s.recordLastGoodUI(latestRow.Name, b, uiSnap, builtDocs)
 			}
 			s.clearViewError(latestRow.Name)
+			if autoRefresh || len(stoppedServices) > 0 {
+				s.resumeManagedServicesForPackage(reloadCtx, latestRow.Name)
+			}
 		}
 		entry := buildCachedBundle(latestRow, directory, b, digest, sig, sigOK, builtAt)
 		s.storeBundleCache(latestRow.Name, entry, gen)

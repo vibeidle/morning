@@ -50,7 +50,7 @@ All plugin backend execution (`tools`, `ui.server`, `hooks`, and `automation.rul
 | `events.write` | `morning.events.emit(name, data)` | `events.read` | Emits `plugin.<pkg>.<name>` only. |
 | `net` | `morning.http.fetch(url, options?)` | — | Available only inside plugin code, never in ad-hoc `execute` scripts. |
 | `llm` | `morning.llm.generate`, `morning.agent.run`, `bot.ask`, `analyze.*`, plugin `kind: "agent"` rules | — | Admin only (`analyze.*` also requires `channels.read`, and `library.write` when writing tables). |
-| `exec` | `morning.exec.{start,wait,kill,list}` | — | Admin only; capability approval pins the full package `execBundleDigest`. |
+| `exec` | `morning.exec.{start,wait,kill,list,startService,stopService,listServices}` | — | Admin only; capability approval pins the full package `execBundleDigest`. |
 
 - **No declaration required**: `search`, `call`, `execute`, `table.outputSchema`, `text.*`, `schema.*`, `morning.kv.*` (package-private KV), `morning.views.post`, `run.start`, and calling tools declared by the same package.
 - **Never open to plugins**: management domains such as `apikey`, `system`, `remote`, `webhook`, `storage`, `plugin`, `model`, `bot` (management writes), and `automation` (management writes).
@@ -447,6 +447,25 @@ These three host primitives are exposed on global `morning.*` **only inside inst
   - **Permission**: `events.read` (reading Channel-scoped events additionally requires `channels.read` and caller channel access).
   - Query: `{ types?: string[], channelID?: string, afterSeq?: number, limit?: number }` (`limit` 1..200, default `50`).
   - Excludes `message.created` (use `message.*` tools for message bodies). Returns `{ items: [{ sequence, type, channelID?, sessionID?, data, depth, time }], nextAfterSeq?, hasMore }`.
+
+### 5.4 `morning.exec.{startService,stopService,listServices}` (Managed Services)
+
+- **Permission**: `exec` (admin only, non-built-in plugins only). `startService` and `stopService` are write operations forbidden in read-only tools/handlers, agent hooks, `read_only`/`standard` background runs, and dry-run trials; `listServices` is read-only and returns only the current package's services without echoing `env`.
+- **Quota & idempotency**: Up to `8` managed services per package. Calling `startService({ name, argv, env?, cwd? })` with an existing semantic `name` (`^[a-z][a-z0-9_-]{0,63}$`) is a no-op if `argv`, `cwd`, `env`, and the package's approved digest are unchanged and the service is already active; otherwise the host gracefully stops the previous instance, resets crash counters, and starts the new specification. `stdin` and `allowBreakaway` are not accepted—managed services always stay inside the host supervision tree.
+- **Host environment injection & orphan prevention (`MORNING_SERVICE_SUPERVISED=1` + stdin EOF)**:
+  - Host layers inherited env, offline toolchain defaults (`UV_PYTHON_DOWNLOADS=never`, `NPM_CONFIG_IGNORE_SCRIPTS=true`), caller `env`, and host-owned overrides that caller `env` cannot replace:
+    1. `MORNING_PLUGIN_DATA_DIR`: stable per-package data directory (`<MORNING_HOME>/data/plugins/<package>`).
+    2. `MORNING_SERVICE_SUPERVISED=1`: signals that the process is supervised by morning.
+    3. `MORNING_CHANNEL_ADDRESS`: active local Channel socket address when available (omitted when the socket is unavailable without blocking startup).
+  - For every managed service attempt, the host attaches the read end of a dedicated `os.Pipe()` to `stdin` and holds the write end open without writing to it. On normal shutdown or stop, the default total stop budget on Unix is `5s`: the host closes the write end first and waits up to half the budget (`2.5s`) for a clean EOF exit, then sends `SIGTERM` and waits the remaining half (`2.5s`) before escalating to `SIGKILL` (on Windows, the host closes the write end and terminates the process tree via its Job Object). If morning crashes or is terminated with `SIGKILL`, the OS kernel immediately closes the write end. **Managed service executables should watch `stdin` for EOF when `MORNING_SERVICE_SUPERVISED=1` and exit cleanly**, releasing file locks and sockets so a restarted morning instance can bring up a fresh process immediately.
+- **Supervision, backoff, and diagnostics**:
+  - `phase` transitions to `"running"` as soon as the process spawns successfully.
+  - On unexpected exit, if the process stayed up for `>= 1m`, the consecutive crash counter resets and backoff returns to `1s`; otherwise backoff doubles (`1s → 2s → 4s → 8s → 16s → 30s`) and trips to `"failed"` after `5` consecutive failures.
+  - Bounded stderr (64 KiB ring) extracts the last structured JSON `{"code","message"}` line (or the truncated last non-empty line / exit code summary) into `failure` and records it under plugin logs (`source: "service"`).
+- **Lifecycle & approval boundary**:
+  - Normal morning shutdown stops managed service processes while preserving `desired_state = "running"` so services resume automatically on the next startup. Disabling a plugin sets `desired_state = "stopped"`; uninstalling removes all service records.
+  - Approved upgrades, version switches, and `autoApprove` updates refresh `approved_digest` in the same transaction and automatically resume services with `desired_state = "running"`; failed updates that roll back restore previously running services. Unapproved on-disk changes stop running services and mark `digestMismatch: true` until an administrator approves the new digest.
+  - **Security boundary**: `approved_digest` pins the plugin package bundle itself (`plugin.json` and package files). It does **not** hash or verify external standalone executables referenced by `argv`.
 
 ## 6. Local Development, Auto-Management, and Detach/Fork Boundaries
 

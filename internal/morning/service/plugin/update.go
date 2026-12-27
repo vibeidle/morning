@@ -114,6 +114,11 @@ func (s *Service) admitCall(ctx context.Context, name string, hook bool) (admitt
 }
 
 func (s *Service) stopForUpdate(ctx context.Context, name string) (func(), error) {
+	finish, _, err := s.stopForUpdateWithServices(ctx, name)
+	return finish, err
+}
+
+func (s *Service) stopForUpdateWithServices(ctx context.Context, name string) (func(), []string, error) {
 	type callSnapshot struct {
 		call          *activeCall
 		persistCancel func(context.Context) error
@@ -141,7 +146,7 @@ func (s *Service) stopForUpdate(ctx context.Context, name string) (func(), error
 				delete(s.updating, name)
 				close(gate)
 				s.mu.Unlock()
-				return func() {}, err
+				return func() {}, nil, err
 			}
 		}
 	}
@@ -150,6 +155,7 @@ func (s *Service) stopForUpdate(ctx context.Context, name string) (func(), error
 	}
 	s.mu.Lock()
 	jobs := s.stopJobs(name)
+	stoppedServices, svcDones := s.stopPackageServicesLocked(name, false)
 	s.mu.Unlock()
 
 	finish := func() {
@@ -165,31 +171,39 @@ func (s *Service) stopForUpdate(ctx context.Context, name string) (func(), error
 		select {
 		case <-snap.call.done:
 		case <-wait.Done():
-			return finish, errors.ErrUnavailable.Wrap(context.Cause(wait), "Plugin update canceled calls but they did not stop within 30 seconds; old version retained")
+			return finish, stoppedServices, errors.ErrUnavailable.Wrap(context.Cause(wait), "Plugin update canceled calls but they did not stop within 30 seconds; old version retained")
 		}
 	}
 	for _, done := range jobs {
 		select {
 		case <-done:
 		case <-wait.Done():
-			return finish, errors.ErrUnavailable.Wrap(context.Cause(wait), "Plugin update canceled jobs but they did not stop within 30 seconds; old version retained")
+			return finish, stoppedServices, errors.ErrUnavailable.Wrap(context.Cause(wait), "Plugin update canceled jobs but they did not stop within 30 seconds; old version retained")
 		}
 	}
-	return finish, nil
+	for _, done := range svcDones {
+		select {
+		case <-done:
+		case <-wait.Done():
+			return finish, stoppedServices, errors.ErrUnavailable.Wrap(context.Cause(wait), "Plugin update stopped services but they did not exit within 30 seconds; old version retained")
+		}
+	}
+	return finish, stoppedServices, nil
 }
 
-// stopForAutoUpdateIfIdle atomically checks that no calls or running jobs are active
-// and installs the update admission gate under the same s.mu critical section,
-// deferring without canceling any in-flight call if work started concurrently.
-func (s *Service) stopForAutoUpdateIfIdle(name string) (func(), bool) {
+// stopForAutoUpdateIfIdle atomically checks that no calls or running short jobs are active
+// and installs the update admission gate under the same s.mu critical section.
+// Managed services do not count as busy: they are gracefully stopped before update and restored afterward.
+func (s *Service) stopForAutoUpdateIfIdle(ctx context.Context, name string) (func(), []string, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed || s.updating[name] != nil || len(s.active[name]) > 0 {
-		return nil, false
+		s.mu.Unlock()
+		return nil, nil, false
 	}
 	for _, job := range s.jobs[name] {
 		if job != nil && job.Status == "running" {
-			return nil, false
+			s.mu.Unlock()
+			return nil, nil, false
 		}
 	}
 	gate := make(chan struct{})
@@ -198,6 +212,9 @@ func (s *Service) stopForAutoUpdateIfIdle(name string) (func(), bool) {
 	}
 	s.updating[name] = gate
 	s.evictBundleLocked(name)
+	stoppedServices, svcDones := s.stopPackageServicesLocked(name, false)
+	s.mu.Unlock()
+
 	finish := func() {
 		s.mu.Lock()
 		s.evictBundleLocked(name)
@@ -205,5 +222,16 @@ func (s *Service) stopForAutoUpdateIfIdle(name string) (func(), bool) {
 		close(gate)
 		s.mu.Unlock()
 	}
-	return finish, true
+	wait, cancel := context.WithTimeout(ctx, UpdateWait)
+	defer cancel()
+	for _, done := range svcDones {
+		select {
+		case <-done:
+		case <-wait.Done():
+			finish()
+			s.restoreManagedServicesAfterRollback(context.WithoutCancel(ctx), name, stoppedServices)
+			return nil, nil, false
+		}
+	}
+	return finish, stoppedServices, true
 }
