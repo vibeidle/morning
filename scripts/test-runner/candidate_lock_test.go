@@ -53,6 +53,9 @@ func runGit(t *testing.T, dir string, args ...string) {
 }
 
 func TestGitConfigIsolation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: database or subprocess")
+	}
 	tmp := t.TempDir()
 	globalCfg := filepath.Join(tmp, "gitconfig")
 	const cfgContent = "[core]\n\tfsmonitor = true\n\tuntrackedCache = true\n[init]\n\tdefaultBranch = host-global-branch\n"
