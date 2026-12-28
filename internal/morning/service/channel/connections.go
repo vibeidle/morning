@@ -62,6 +62,8 @@ type Service struct {
 	onDirectorySynced     func(base.ChannelID)
 	activityMu            sync.Mutex
 	lastActivity          map[string]time.Time
+	fileResolveWarnMu     sync.Mutex
+	fileResolveWarn       map[string]time.Time
 
 	socketAddress         string
 	load                  func(context.Context, string) (model.Channel, error)

@@ -344,4 +344,140 @@ describe("<mk-scroll-view>", () => {
       h.cleanup();
     }
   });
+
+  it("MF-4: skips full [data-mk-key] rescan for row-internal hover toolbar mutations while preserving anchor on unkeyed sibling banner insert/remove", async () => {
+    const h = createVirtualScrollHarness(400, "bottom");
+    try {
+      const rows: HTMLDivElement[] = [];
+      for (let i = 0; i < 40; i += 1) {
+        const row = makeRow(`msg-${i}`, 50);
+        const bubble = document.createElement("div");
+        bubble.className = "bubble";
+        row.append(bubble);
+        rows.push(row);
+        h.el.append(row);
+      }
+      await Promise.resolve();
+
+      const row20 = rows[20];
+      expect(h.el.scrollToKey("msg-20", { align: "start" })).toBe(true);
+      const offsetBefore = h.rowTopInViewport(row20);
+
+      const qsSpy = vi.spyOn(h.el, "querySelectorAll");
+
+      const toolbar = document.createElement("div");
+      toolbar.className = "hover-toolbar";
+      toolbar.textContent = "Reply";
+      row20.append(toolbar);
+      await Promise.resolve();
+
+      const reaction = document.createElement("span");
+      reaction.textContent = "+1";
+      row20.querySelector(".bubble")!.append(reaction);
+      await Promise.resolve();
+
+      toolbar.remove();
+      reaction.remove();
+      await Promise.resolve();
+
+      expect(qsSpy).not.toHaveBeenCalled();
+
+      const banner = document.createElement("div");
+      banner.setAttribute("data-h", "80");
+      banner.textContent = "Load earlier messages";
+      h.el.prepend(banner);
+      await Promise.resolve();
+
+      expect(qsSpy).toHaveBeenCalled();
+      expect(Math.abs(h.rowTopInViewport(row20) - offsetBefore)).toBeLessThan(1);
+
+      qsSpy.mockClear();
+      banner.remove();
+      await Promise.resolve();
+
+      expect(qsSpy).toHaveBeenCalled();
+      expect(Math.abs(h.rowTopInViewport(row20) - offsetBefore)).toBeLessThan(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it("MF-4 & C-3: preserves smooth scrollToKey programmatic state across intermediate frames and clears on scrollend, rolling 600ms timeout, or user interruption", async () => {
+    vi.useFakeTimers();
+    const h = createVirtualScrollHarness(400, "bottom");
+    try {
+      for (let i = 0; i < 40; i += 1) {
+        h.el.append(makeRow(`sm-${i}`, 50));
+      }
+      await Promise.resolve();
+      expect(h.el.scrollTop).toBe(1600);
+
+      const reachStarts: number[] = [];
+      const stickChanges: MkStickChangeDetail[] = [];
+      h.el.addEventListener("mk-reach-start", (e) => reachStarts.push((e as CustomEvent<MkReachStartDetail>).detail.scrollTop));
+      h.el.addEventListener("mk-stick-change", (e) => stickChanges.push((e as CustomEvent<MkStickChangeDetail>).detail));
+
+      const scrollToMock = vi.fn();
+      h.el.scrollTo = scrollToMock as unknown as typeof h.el.scrollTo;
+
+      expect(h.el.scrollToKey("sm-2", { align: "start", behavior: "smooth" })).toBe(true);
+      expect(scrollToMock).toHaveBeenCalledWith({ top: 100, behavior: "smooth" });
+      stickChanges.length = 0;
+
+      for (const pos of [1200, 700, 300]) {
+        vi.advanceTimersByTime(350);
+        h.el.scrollTop = pos;
+        h.el.dispatchEvent(new Event("scroll"));
+      }
+      expect(reachStarts).toHaveLength(0);
+      expect(stickChanges).toHaveLength(0);
+
+      vi.advanceTimersByTime(600);
+      h.el.scrollTop = 250;
+      h.el.dispatchEvent(new Event("scroll"));
+      expect(reachStarts).toEqual([250]);
+
+      h.el.scrollToEnd({ stick: true });
+      reachStarts.length = 0;
+      expect(h.el.scrollToKey("sm-4", { align: "start", behavior: "smooth" })).toBe(true);
+      h.el.scrollTop = 500;
+      h.el.dispatchEvent(new Event("scroll"));
+      expect(reachStarts).toHaveLength(0);
+
+      h.el.dispatchEvent(new Event("scrollend"));
+      h.el.scrollTop = 450;
+      h.el.dispatchEvent(new Event("scroll"));
+      expect(reachStarts).toEqual([450]);
+
+      h.el.scrollToEnd({ stick: true });
+      reachStarts.length = 0;
+      expect(h.el.scrollToKey("sm-4", { align: "start", behavior: "smooth" })).toBe(true);
+      h.el.scrollTop = 600;
+      h.el.dispatchEvent(new Event("scroll"));
+      expect(reachStarts).toHaveLength(0);
+
+      h.el.dispatchEvent(new Event("pointerdown"));
+      h.el.scrollTop = 550;
+      h.el.dispatchEvent(new Event("scroll"));
+      expect(reachStarts).toEqual([550]);
+
+      h.el.scrollToEnd({ stick: true });
+      reachStarts.length = 0;
+      expect(h.el.scrollToKey("sm-4", { align: "start", behavior: "smooth" })).toBe(true);
+      h.el.scrollTop = 200;
+      h.el.dispatchEvent(new Event("scroll"));
+      expect(reachStarts).toHaveLength(0);
+
+      h.el.scrollTop = 180;
+      h.el.dispatchEvent(new Event("scroll"));
+      expect(reachStarts).toEqual([180]);
+
+      h.el.scrollToEnd({ stick: true });
+      expect(h.el.scrollToKey("sm-4", { align: "start", behavior: "smooth" })).toBe(true);
+      h.el.remove();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      h.cleanup();
+    }
+  });
 });

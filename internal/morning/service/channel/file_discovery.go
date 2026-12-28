@@ -107,14 +107,14 @@ func (s *Service) DiscoverFiles(ctx context.Context, refs []mediaref.Reference, 
 
 // DiscoverChannelFiles probes one owner, including its current remote route.
 func (s *Service) DiscoverChannelFiles(ctx context.Context, id base.ChannelID, refs []mediaref.Reference) []model.FileAddress {
-	ctx = model.WithToolCaller(ctx, "internal", "file.lookup")
+	parentCtx := model.WithToolCaller(ctx, "internal", "file.lookup")
 	out := make([]model.FileAddress, len(refs))
 	for i := range out {
 		out[i].Error = model.FileErrorOffline
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	callCtx, cancel := context.WithTimeout(parentCtx, s.timeout)
 	defer cancel()
-	client, remote, err := s.fileClient(ctx, id, false)
+	client, remote, err := s.fileClient(callCtx, id, false)
 	if err != nil {
 		return out
 	}
@@ -123,8 +123,9 @@ func (s *Service) DiscoverChannelFiles(ctx context.Context, id base.ChannelID, r
 		for i, ref := range refs {
 			raw[i] = ref.String()
 		}
-		items, err := client.ResolveFiles(ctx, raw)
+		items, err := client.ResolveFiles(withSkipToolLog(callCtx), raw)
 		if err != nil {
+			s.warnFileResolveFailure(parentCtx, id, "discover", err)
 			return out
 		}
 		for i, item := range items {
@@ -140,7 +141,7 @@ func (s *Service) DiscoverChannelFiles(ctx context.Context, id base.ChannelID, r
 		return out
 	}
 	for i, ref := range refs {
-		response, err := client.GetFile(ctx, http.MethodHead, ref, nil)
+		response, err := client.GetFile(callCtx, http.MethodHead, ref, nil)
 		if errors.Is(err, errors.ErrNotFound) {
 			out[i].Error = model.FileErrorNotFound
 			continue

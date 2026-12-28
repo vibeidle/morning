@@ -337,7 +337,7 @@ func TestPublicFileRangeCacheLockFreedom(t *testing.T) {
 func TestPublicFileRangeCacheConcurrencyAndRFC9110(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
-		payload := makeSyntheticMP4(600 << 10)
+		payload := makeSyntheticMP4(1200 << 10)
 		fileID := base.NewFileID()
 		redirectID := base.NewFileID()
 		ignoreRangeID := base.NewFileID()
@@ -493,8 +493,8 @@ func TestPublicFileRangeCacheConcurrencyAndRFC9110(t *testing.T) {
 			srcA.files[string(fileID)].etag = `"v2"`
 			srcA.mu.Unlock()
 
-			wChunk1 := doRangeRequest(s, t.Context(), http.MethodGet, path, http.Header{"Range": {"bytes=262144-262159"}})
-			if wChunk1.Code != http.StatusPartialContent || !bytes.Equal(wChunk1.Body.Bytes(), updated[262144:262160]) {
+			wChunk1 := doRangeRequest(s, t.Context(), http.MethodGet, path, http.Header{"Range": {"bytes=524288-524303"}})
+			if wChunk1.Code != http.StatusPartialContent || !bytes.Equal(wChunk1.Body.Bytes(), updated[524288:524304]) {
 				t.Fatalf("chunk 1 after etag change: code=%d", wChunk1.Code)
 			}
 

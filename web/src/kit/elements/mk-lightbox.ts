@@ -36,6 +36,9 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   #items: readonly MkLightboxItem[] | undefined;
   #index = 0;
   #zoom = 1;
+  #mountedSig: string | null = null;
+  #stageGen = 0;
+  #mediaCleanups: Array<() => void> = [];
   #unsubLayer: (() => void) | undefined;
   #unsubKey: (() => void) | undefined;
   #returnTarget: HTMLElement | null = null;
@@ -218,8 +221,13 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     }
   }
 
+  #activeKind(): "image" | "video" | null {
+    const item = this.#resolvedItems()[this.#index];
+    if (!item) return null;
+    return item.kind === "video" ? "video" : "image";
+  }
+
   #switchIndex(nextIdx: number): void {
-    this.pause();
     this.#index = nextIdx;
     this.#zoom = 1;
     putAttr(this, "index", String(nextIdx));
@@ -237,17 +245,46 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     this.#zoomLabel.textContent = `${Math.round(clamped * 100)}%`;
     this.#zoomOutBtn.disabled = clamped <= MIN_ZOOM;
     this.#zoomInBtn.disabled = clamped >= MAX_ZOOM;
-    const img = this.#stage.querySelector("img");
-    if (img) img.style.transform = clamped === 1 ? "" : `scale(${clamped})`;
+    for (const img of this.#stage.querySelectorAll("img")) {
+      img.style.transform = clamped === 1 ? "" : `scale(${clamped})`;
+    }
+  }
+
+  #clearMediaListeners(): void {
+    while (this.#mediaCleanups.length > 0) {
+      const dispose = this.#mediaCleanups.pop();
+      dispose?.();
+    }
+  }
+
+  #releaseStageMedia(): void {
+    this.#stageGen += 1;
+    this.#clearMediaListeners();
+    for (const el of this.#stage.querySelectorAll("video,audio")) {
+      const media = el as HTMLMediaElement;
+      if (typeof media.pause === "function") {
+        try {
+          media.pause();
+        } catch {}
+      }
+      media.removeAttribute("src");
+      if (typeof media.load === "function") {
+        try {
+          media.load();
+        } catch {}
+      }
+    }
+    this.#stage.replaceChildren();
+    putAttr(this.#stage, "aria-busy", null);
+    this.#mountedSig = null;
   }
 
   #teardownOpenState(): void {
-    this.pause();
+    this.#releaseStageMedia();
     this.#unsubLayer?.();
     this.#unsubLayer = undefined;
     this.#unsubKey?.();
     this.#unsubKey = undefined;
-    this.#stage.replaceChildren();
     this.#isOpen = false;
   }
 
@@ -277,15 +314,17 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
         } else if (e.key === "ArrowRight") {
           e.preventDefault();
           this.next();
-        } else if (e.key === "+" || e.key === "=") {
-          e.preventDefault();
-          this.zoomIn();
-        } else if (e.key === "-") {
-          e.preventDefault();
-          this.zoomOut();
-        } else if (e.key === "0") {
-          e.preventDefault();
-          this.resetZoom();
+        } else if (this.#activeKind() === "image") {
+          if (e.key === "+" || e.key === "=") {
+            e.preventDefault();
+            this.zoomIn();
+          } else if (e.key === "-") {
+            e.preventDefault();
+            this.zoomOut();
+          } else if (e.key === "0") {
+            e.preventDefault();
+            this.resetZoom();
+          }
         }
       }) as EventListener);
     } else {
@@ -318,8 +357,44 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     a.click();
   }
 
-  #renderStage(): void {
-    this.pause();
+  #createLoader(subtle = false): HTMLDivElement {
+    return h(
+      "div",
+      { class: subtle ? "ld sub" : "ld", part: "loading", role: "status", "aria-live": "polite" },
+      createKitIconSvg("loader-circle", subtle ? 16 : 20, 2),
+    );
+  }
+
+  #showStageError(label: string, keepPreview?: HTMLImageElement): void {
+    const keepSig = this.#mountedSig;
+    if (keepPreview) {
+      this.#clearMediaListeners();
+      putAttr(this.#stage, "aria-busy", null);
+    } else {
+      this.#releaseStageMedia();
+      this.#mountedSig = keepSig;
+    }
+    const retryBtn = h(
+      "button",
+      { type: "button", class: "rb", part: "retry-btn" },
+      createKitIconSvg("rotate-cw", 12),
+      kitLabels.retry(),
+    );
+    on(retryBtn, "click", () => this.#renderStage(true));
+    const errBox = h(
+      "div",
+      { class: keepPreview ? "eb ov" : "eb", part: "error", role: "alert" },
+      h("span", undefined, kitLabels.loadMediaFailed(label)),
+      retryBtn,
+    );
+    if (keepPreview) {
+      this.#stage.replaceChildren(keepPreview, errBox);
+    } else {
+      this.#stage.replaceChildren(errBox);
+    }
+  }
+
+  #renderStage(forceRebuild = false): void {
     const list = this.#resolvedItems();
     this.#clampIndex();
     const item = list[this.#index];
@@ -332,17 +407,21 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     if (multi) this.#counter.textContent = `${this.#index + 1} / ${list.length}`;
 
     if (!item) {
-      this.#stage.replaceChildren();
+      this.#releaseStageMedia();
       this.#downloadBtn.disabled = true;
       return;
     }
     const resolved = resolveMediaSource(item.src);
     this.#downloadBtn.disabled = !resolved;
     if (!resolved) {
-      this.#stage.replaceChildren();
+      this.#releaseStageMedia();
       return;
     }
+
     const kind = item.kind === "video" ? "video" : "image";
+    const resolvedPoster = item.poster ? resolveMediaSource(item.poster)?.url : undefined;
+    const resolvedPreview = kind === "image" && item.previewSrc ? resolveMediaSource(item.previewSrc)?.url : undefined;
+    const hasPreview = Boolean(resolvedPreview && resolvedPreview !== resolved.url);
     const label = item.alt?.trim() || item.name?.trim() || (kind === "video" ? kitLabels.video() : kitLabels.image());
     putAttr(this.#stage, "aria-label", label);
 
@@ -351,21 +430,115 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     this.#zoomLabel.hidden = !isImg;
     this.#zoomInBtn.hidden = !isImg;
 
+    const sig = JSON.stringify([
+      kind,
+      resolved.url,
+      resolvedPoster ?? "",
+      hasPreview ? resolvedPreview : "",
+      Boolean(item.loop),
+      Boolean(item.muted),
+    ]);
+
+    if (!forceRebuild && this.#mountedSig !== null && this.#mountedSig === sig && this.#stage.childElementCount > 0) {
+      return;
+    }
+
+    if (this.#mountedSig !== null && this.#mountedSig !== sig) {
+      this.#zoom = 1;
+    }
+    this.#releaseStageMedia();
+    this.#mountedSig = sig;
+    const gen = this.#stageGen;
+
     if (kind === "video") {
       const video = h("video", { "aria-label": label });
-      video.src = resolved.url;
-      if (item.poster) {
-        const p = resolveMediaSource(item.poster);
-        if (p) video.poster = p.url;
-      }
+      const loader = this.#createLoader();
+      putAttr(this.#stage, "aria-busy", "true");
+      const clearLoading = (): void => {
+        if (gen !== this.#stageGen) return;
+        loader.remove();
+        putAttr(this.#stage, "aria-busy", null);
+      };
+      this.#mediaCleanups.push(
+        on(video, "loadeddata", clearLoading),
+        on(video, "canplay", clearLoading),
+        on(video, "error", () => {
+          if (gen !== this.#stageGen) return;
+          this.#showStageError(label);
+        }),
+      );
+      if (resolvedPoster) video.poster = resolvedPoster;
       video.controls = true;
       video.playsInline = true;
-      this.#stage.replaceChildren(video);
-    } else {
-      const img = h("img", { alt: label, referrerpolicy: "no-referrer" });
-      img.src = resolved.url;
-      this.#stage.replaceChildren(img);
+      video.autoplay = true;
+      if (item.loop) video.loop = true;
+      if (item.muted) video.muted = true;
+      video.src = resolved.url;
+      this.#stage.replaceChildren(video, loader);
+      if (video.readyState >= 2) clearLoading();
+      try {
+        video.play()?.catch(() => {});
+      } catch {}
+    } else if (hasPreview && resolvedPreview) {
+      const previewImg = h("img", { class: "pv", part: "preview-image", alt: label, referrerpolicy: "no-referrer" });
+      const fullImg = h("img", { class: "hl", part: "image", alt: label, referrerpolicy: "no-referrer" });
+      const loader = this.#createLoader(true);
+      let previewFailed = false;
+      let fullLoaded = false;
+      putAttr(this.#stage, "aria-busy", "true");
+
+      const clearLoading = (): void => {
+        loader.remove();
+        putAttr(this.#stage, "aria-busy", null);
+      };
+      const onFullLoad = (): void => {
+        if (gen !== this.#stageGen || fullLoaded) return;
+        fullLoaded = true;
+        previewImg.remove();
+        fullImg.classList.remove("hl");
+        clearLoading();
+        this.#setZoom(this.#zoom);
+      };
+      const onFullError = (): void => {
+        if (gen !== this.#stageGen || fullLoaded) return;
+        fullImg.remove();
+        clearLoading();
+        this.#showStageError(label, previewFailed ? undefined : previewImg);
+      };
+      this.#mediaCleanups.push(
+        on(previewImg, "error", () => {
+          if (gen !== this.#stageGen || fullLoaded) return;
+          previewFailed = true;
+          previewImg.hidden = true;
+        }),
+        on(fullImg, "load", onFullLoad),
+        on(fullImg, "error", onFullError),
+      );
+      previewImg.src = resolvedPreview;
+      fullImg.src = resolved.url;
+      this.#stage.replaceChildren(previewImg, fullImg, loader);
       this.#setZoom(this.#zoom);
+      if (fullImg.complete && fullImg.naturalWidth > 0) onFullLoad();
+    } else {
+      const img = h("img", { part: "image", alt: label, referrerpolicy: "no-referrer" });
+      const loader = this.#createLoader();
+      putAttr(this.#stage, "aria-busy", "true");
+      const clearLoading = (): void => {
+        if (gen !== this.#stageGen) return;
+        loader.remove();
+        putAttr(this.#stage, "aria-busy", null);
+      };
+      this.#mediaCleanups.push(
+        on(img, "load", clearLoading),
+        on(img, "error", () => {
+          if (gen !== this.#stageGen) return;
+          this.#showStageError(label);
+        }),
+      );
+      img.src = resolved.url;
+      this.#stage.replaceChildren(img, loader);
+      this.#setZoom(this.#zoom);
+      if (img.complete && img.naturalWidth > 0) clearLoading();
     }
   }
 }

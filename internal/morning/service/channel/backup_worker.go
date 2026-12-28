@@ -93,7 +93,7 @@ func (b *backupManager) sync(ctx context.Context, id base.ChannelID, e *backupEn
 		var page channelclient.SessionPage
 		if err = b.callSlot(ctx, func() error {
 			var callErr error
-			page, callErr = client.ListSessions(ctx, cursor, "", channelclient.SessionFilter{}, 100)
+			page, callErr = client.ListSessions(withSkipToolLog(ctx), cursor, "", channelclient.SessionFilter{}, 100)
 			return callErr
 		}); err != nil {
 			return err

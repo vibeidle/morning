@@ -69,50 +69,67 @@ func (s *Service) handlePublicFile(c *gin.Context) {
 		return
 	}
 	ctx := model.WithFileDiscoveryAdmission(c.Request.Context(), s.fileLookupAdmission(c))
-	f, err := s.files.Lookup(ctx, ref.String(), "")
-	if err != nil {
-		basehttp.Fail(c, err)
-		return
-	}
-	if f.Role == model.FileRoleManaged {
-		s.serveFile(c, f.ID)
-		return
-	}
-	if c.Request.Method == http.MethodGet {
-		if rawW := c.Query("w"); rawW != "" {
-			if w, err := strconv.Atoi(rawW); err != nil || w <= 0 {
-				basehttp.Fail(c, errors.ErrInvalidArgument.New("Invalid thumbnail width."))
-				return
+	for attempt := range 2 {
+		f, err := s.files.LookupForRead(ctx, ref.String())
+		if err != nil {
+			basehttp.Fail(c, err)
+			return
+		}
+		if f.Role == model.FileRoleManaged {
+			s.serveFile(c, f.ID)
+			return
+		}
+		if c.Request.Method == http.MethodGet {
+			if rawW := c.Query("w"); rawW != "" {
+				if w, err := strconv.Atoi(rawW); err != nil || w <= 0 {
+					basehttp.Fail(c, errors.ErrInvalidArgument.New("Invalid thumbnail width."))
+					return
+				}
 			}
 		}
+		reader, err := s.files.OpenLocal(c.Request.Context(), f)
+		if err != nil {
+			basehttp.Fail(c, err)
+			return
+		}
+		if reader != nil {
+			defer reader.Close()
+			c.Header("Content-Type", f.MimeType)
+			c.Header("Content-Security-Policy", "sandbox")
+			c.Header("X-Content-Type-Options", "nosniff")
+			http.ServeContent(c.Writer, c.Request, f.Name, f.UpdatedAt, reader)
+			return
+		}
+		if f.URL != "" {
+			c.Redirect(http.StatusFound, f.URL)
+			return
+		}
+		if f.ChannelID == "" && f.RemoteID == "" {
+			basehttp.Fail(c, errors.ErrUnavailable)
+			return
+		}
+		response, err := s.files.ReadChannel(c.Request.Context(), f, c.Request.Method, ref, c.Request.Header)
+		if attempt == 0 && f.LocatedFromCache && isStaleLocatedRead(response, err) {
+			if response != nil {
+				response.Body.Close()
+			}
+			s.files.EvictLocatedOwner(f.ID, f.ChannelID)
+			continue
+		}
+		if err != nil {
+			basehttp.Fail(c, err)
+			return
+		}
+		s.copyFileResponse(c, response)
+		return
 	}
-	reader, err := s.files.OpenLocal(c.Request.Context(), f)
+}
+
+func isStaleLocatedRead(response *http.Response, err error) bool {
 	if err != nil {
-		basehttp.Fail(c, err)
-		return
+		return errors.Is(err, errors.ErrNotFound) || errors.Is(err, errors.ErrUnavailable)
 	}
-	if reader != nil {
-		defer reader.Close()
-		c.Header("Content-Type", f.MimeType)
-		c.Header("Content-Security-Policy", "sandbox")
-		c.Header("X-Content-Type-Options", "nosniff")
-		http.ServeContent(c.Writer, c.Request, f.Name, f.UpdatedAt, reader)
-		return
-	}
-	if f.URL != "" {
-		c.Redirect(http.StatusFound, f.URL)
-		return
-	}
-	if f.ChannelID == "" && f.RemoteID == "" {
-		basehttp.Fail(c, errors.ErrUnavailable)
-		return
-	}
-	response, err := s.files.ReadChannel(c.Request.Context(), f, c.Request.Method, ref, c.Request.Header)
-	if err != nil {
-		basehttp.Fail(c, err)
-		return
-	}
-	s.copyFileResponse(c, response)
+	return response != nil && response.StatusCode == http.StatusNotFound
 }
 
 // handlePublicFileHead returns file response headers without a body.

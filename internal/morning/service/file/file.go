@@ -71,6 +71,8 @@ type Service struct {
 	instanceID    base.MorningID
 	channelRemote map[base.ChannelID]channelLocality
 	ranges        *rangeCache
+	located       *locatedCache
+	locateFlights singleflight.Group
 	cacheFlights  singleflight.Group
 	thumbFlights  singleflight.Group
 	misses        *list.List
@@ -785,7 +787,7 @@ func (s *Service) invalidateRangeCache(fileID base.FileID) {
 	}
 }
 
-// InvalidateChannel clears cached channel locality and range chunks for a disconnected, removed, or replaced Channel.
+// InvalidateChannel clears cached channel locality, read-only location entries, and range chunks for a disconnected, removed, or replaced Channel.
 func (s *Service) InvalidateChannel(channelID base.ChannelID) {
 	if channelID == "" {
 		return
@@ -793,9 +795,13 @@ func (s *Service) InvalidateChannel(channelID base.ChannelID) {
 	s.mu.Lock()
 	delete(s.channelRemote, channelID)
 	rc := s.ranges
+	lc := s.located
 	s.mu.Unlock()
 	if rc != nil {
 		rc.evictScope("ch:" + string(channelID))
+	}
+	if lc != nil {
+		lc.evictChannel(channelID)
 	}
 }
 
