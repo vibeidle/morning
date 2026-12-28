@@ -259,6 +259,8 @@ type EventsHubService interface {
 type FileService interface {
 	QueryFiles(context.Context, model.FileQuery) ([]model.FileLocation, error)
 	Lookup(context.Context, string, base.ChannelID) (*model.File, error)
+	LookupForRead(context.Context, string) (*model.File, error)
+	EvictLocatedOwner(base.FileID, base.ChannelID)
 	ResolveWithOptions(context.Context, []string, model.ResolveOptions) ([]model.FileAddress, error)
 	ReadChannel(context.Context, *model.File, string, mediaref.Reference, http.Header) (*http.Response, error)
 

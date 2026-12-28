@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,7 +48,7 @@ func (s *rawStatusSource) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func TestPublicFileRangeCacheM1GenerationBarrier(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
-		const size = 600 << 10
+		const size = 1100 << 10
 		dataE := bytes.Repeat([]byte("E"), size)
 		dataF := bytes.Repeat([]byte("F"), size)
 		fileID := base.NewFileID()
@@ -63,7 +66,7 @@ func TestPublicFileRangeCacheM1GenerationBarrier(t *testing.T) {
 			data := curData
 			etag := curETag
 			mu.RUnlock()
-			if r.Header.Get("Range") == "bytes=0-262143" && etag == `"e"` {
+			if r.Header.Get("Range") == "bytes=0-524287" && etag == `"e"` {
 				gateOnce.Do(func() {
 					enteredChunk0 <- struct{}{}
 					<-releaseChunk0
@@ -113,7 +116,7 @@ func TestPublicFileRangeCacheM1GenerationBarrier(t *testing.T) {
 		curETag = `"f"`
 		mu.Unlock()
 
-		wChunk1 := doRangeRequest(s, t.Context(), http.MethodGet, path, http.Header{"Range": {"bytes=262144-262145"}})
+		wChunk1 := doRangeRequest(s, t.Context(), http.MethodGet, path, http.Header{"Range": {"bytes=524288-524289"}})
 		if wChunk1.Code != http.StatusPartialContent || wChunk1.Body.String() != "FF" || wChunk1.Header().Get("ETag") != `"f"` {
 			t.Fatalf("chunk 1 F read: code=%d body=%q etag=%q", wChunk1.Code, wChunk1.Body.String(), wChunk1.Header().Get("ETag"))
 		}
@@ -238,8 +241,8 @@ func TestPublicFileRangeCacheM2ValidatorAndMetaEviction(t *testing.T) {
 
 		t.Run("metaMap eviction also evicts orphaned chunks", func(t *testing.T) {
 			targetID := base.NewFileID()
-			dataA := bytes.Repeat([]byte("A"), 300000)
-			dataB := bytes.Repeat([]byte("B"), 300000)
+			dataA := bytes.Repeat([]byte("A"), 600000)
+			dataB := bytes.Repeat([]byte("B"), 600000)
 			filesMap := map[string]*rangeFixtureFile{
 				string(targetID): {data: dataA, contentType: "video/mp4", etag: `"A"`},
 			}
@@ -288,7 +291,7 @@ func TestPublicFileRangeCacheM2ValidatorAndMetaEviction(t *testing.T) {
 			src.files[string(targetID)].etag = `"B"`
 			src.mu.Unlock()
 
-			w1 := doRangeRequest(s, t.Context(), http.MethodGet, targetPath, http.Header{"Range": {"bytes=262144-262145"}})
+			w1 := doRangeRequest(s, t.Context(), http.MethodGet, targetPath, http.Header{"Range": {"bytes=524288-524289"}})
 			if w1.Code != http.StatusPartialContent || w1.Body.String() != "BB" || w1.Header().Get("ETag") != `"B"` {
 				t.Fatalf("chunk 1 B: code=%d body=%q etag=%q", w1.Code, w1.Body.String(), w1.Header().Get("ETag"))
 			}
@@ -304,18 +307,18 @@ func TestPublicFileRangeCacheM2ValidatorAndMetaEviction(t *testing.T) {
 func TestPublicFileRangeCacheM3ResizeReevaluatesRange(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
-		data800 := make([]byte, 800000)
-		copy(data800[799995:], []byte("OLD55"))
-		data900 := make([]byte, 900000)
-		copy(data900[799995:800006], []byte("MID12345678"))
-		copy(data900[899995:], []byte("NEW99"))
+		data1200 := make([]byte, 1200000)
+		copy(data1200[1199995:], []byte("OLD55"))
+		data1300 := make([]byte, 1300000)
+		copy(data1300[1199995:1200006], []byte("MID12345678"))
+		copy(data1300[1299995:], []byte("NEW99"))
 		data500 := bytes.Repeat([]byte("S"), 500000)
 
 		fileID := base.NewFileID()
 		src := &rangeTestSource{
 			account: "m3-resize",
 			files: map[string]*rangeFixtureFile{
-				string(fileID): {data: data800, contentType: "video/mp4", etag: `"v800"`},
+				string(fileID): {data: data1200, contentType: "video/mp4", etag: `"v1200"`},
 			},
 		}
 		s, _, chs := newRangeTestEnv(t, store, src)
@@ -335,48 +338,48 @@ func TestPublicFileRangeCacheM3ResizeReevaluatesRange(t *testing.T) {
 		}
 
 		src.mu.Lock()
-		src.files[string(fileID)].data = data900
-		src.files[string(fileID)].etag = `"v900"`
+		src.files[string(fileID)].data = data1300
+		src.files[string(fileID)].etag = `"v1300"`
 		src.mu.Unlock()
 
 		wSuffix := doRangeRequest(s, t.Context(), http.MethodGet, path, http.Header{"Range": {"bytes=-5"}})
-		if wSuffix.Code != http.StatusPartialContent || wSuffix.Header().Get("Content-Range") != "bytes 899995-899999/900000" || wSuffix.Body.String() != "NEW99" {
+		if wSuffix.Code != http.StatusPartialContent || wSuffix.Header().Get("Content-Range") != "bytes 1299995-1299999/1300000" || wSuffix.Body.String() != "NEW99" {
 			t.Fatalf("suffix after growth: code=%d cr=%q body=%q", wSuffix.Code, wSuffix.Header().Get("Content-Range"), wSuffix.Body.String())
 		}
 
 		src.mu.Lock()
-		src.files[string(fileID)].data = data800
-		src.files[string(fileID)].etag = `"v800b"`
+		src.files[string(fileID)].data = data1200
+		src.files[string(fileID)].etag = `"v1200b"`
 		src.mu.Unlock()
 		warm2 := doRangeRequest(s, t.Context(), http.MethodGet, path, http.Header{"Range": {"bytes=0-1"}})
 		if warm2.Code != http.StatusPartialContent {
 			t.Fatalf("warm2: code=%d", warm2.Code)
 		}
 		src.mu.Lock()
-		src.files[string(fileID)].data = data900
-		src.files[string(fileID)].etag = `"v900b"`
+		src.files[string(fileID)].data = data1300
+		src.files[string(fileID)].etag = `"v1300b"`
 		src.mu.Unlock()
 
-		wClosed := doRangeRequest(s, t.Context(), http.MethodGet, path, http.Header{"Range": {"bytes=799995-800005"}})
-		if wClosed.Code != http.StatusPartialContent || wClosed.Header().Get("Content-Range") != "bytes 799995-800005/900000" || wClosed.Body.String() != "MID12345678" {
+		wClosed := doRangeRequest(s, t.Context(), http.MethodGet, path, http.Header{"Range": {"bytes=1199995-1200005"}})
+		if wClosed.Code != http.StatusPartialContent || wClosed.Header().Get("Content-Range") != "bytes 1199995-1200005/1300000" || wClosed.Body.String() != "MID12345678" {
 			t.Fatalf("previously clamped closed range after growth: code=%d cr=%q body=%q", wClosed.Code, wClosed.Header().Get("Content-Range"), wClosed.Body.String())
 		}
 
 		src.mu.Lock()
-		src.files[string(fileID)].data = data800
-		src.files[string(fileID)].etag = `"v800c"`
+		src.files[string(fileID)].data = data1200
+		src.files[string(fileID)].etag = `"v1200c"`
 		src.mu.Unlock()
 		warm3 := doRangeRequest(s, t.Context(), http.MethodGet, path, http.Header{"Range": {"bytes=0-1"}})
 		if warm3.Code != http.StatusPartialContent {
 			t.Fatalf("warm3: code=%d", warm3.Code)
 		}
 		src.mu.Lock()
-		src.files[string(fileID)].data = data900
-		src.files[string(fileID)].etag = `"v900c"`
+		src.files[string(fileID)].data = data1300
+		src.files[string(fileID)].etag = `"v1300c"`
 		src.mu.Unlock()
 
-		wOpen := doRangeRequest(s, t.Context(), http.MethodGet, path, http.Header{"Range": {"bytes=799995-"}})
-		if wOpen.Code != http.StatusPartialContent || wOpen.Header().Get("Content-Range") != "bytes 799995-899999/900000" || wOpen.Body.Len() != 100005 || !strings.HasSuffix(wOpen.Body.String(), "NEW99") {
+		wOpen := doRangeRequest(s, t.Context(), http.MethodGet, path, http.Header{"Range": {"bytes=1199995-"}})
+		if wOpen.Code != http.StatusPartialContent || wOpen.Header().Get("Content-Range") != "bytes 1199995-1299999/1300000" || wOpen.Body.Len() != 100005 || !strings.HasSuffix(wOpen.Body.String(), "NEW99") {
 			t.Fatalf("open-ended range after growth: code=%d cr=%q len=%d", wOpen.Code, wOpen.Header().Get("Content-Range"), wOpen.Body.Len())
 		}
 
@@ -648,10 +651,329 @@ func TestPublicFileRangeCacheM6ChannelDisconnectAndReconnect(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 
-		wTakeover := doRangeRequest(s, t.Context(), http.MethodGet, bigPath, http.Header{"Range": {"bytes=262140-262150"}})
+		wTakeover := doRangeRequest(s, t.Context(), http.MethodGet, bigPath, http.Header{"Range": {"bytes=524284-524294"}})
 		if wTakeover.Code != http.StatusPartialContent || wTakeover.Body.String() != "BBBBBBBBBBB" {
 			t.Fatalf("post-reconnect cross-chunk read: code=%d body=%q, want BBBBBBBBBBB", wTakeover.Code, wTakeover.Body.String())
 		}
 		_ = file.MaxResolveRefs
+	})
+}
+
+func TestPublicFileRangeCacheOpenZeroStreamingAndC1Abort(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		smallPayload := makeSyntheticMP4(300 << 10)
+		largePayloadA := bytes.Repeat([]byte("A"), 700<<10)
+		largePayloadB := bytes.Repeat([]byte("B"), 700<<10)
+		smallID := base.NewFileID()
+		largeID := base.NewFileID()
+		abortID := base.NewFileID()
+
+		var abortMutated atomic.Bool
+		src := &rawStatusSource{account: "open-zero-e2e"}
+		src.handler = func(w http.ResponseWriter, r *http.Request) {
+			id := strings.TrimPrefix(r.URL.Path, "/files/")
+			if dot := strings.IndexByte(id, '.'); dot >= 0 {
+				id = id[:dot]
+			}
+			switch id {
+			case string(smallID):
+				w.Header().Set("Content-Type", "video/mp4")
+				w.Header().Set("ETag", `"small"`)
+				http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(smallPayload))
+			case string(largeID):
+				w.Header().Set("Content-Type", "video/mp4")
+				w.Header().Set("ETag", `"large"`)
+				http.ServeContent(w, r, "", time.Date(2026, 10, 21, 7, 28, 0, 0, time.UTC), bytes.NewReader(largePayloadA))
+			case string(abortID):
+				w.Header().Set("Content-Type", "video/mp4")
+				if r.Header.Get("Range") == "bytes=0-524287" && !abortMutated.Load() {
+					// Serve version A for chunk 0, then mutate to version B before continuation opens.
+					w.Header().Set("ETag", `"vA"`)
+					abortMutated.Store(true)
+					http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(largePayloadA))
+					return
+				}
+				w.Header().Set("ETag", `"vB"`)
+				http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(largePayloadB))
+			default:
+				http.NotFound(w, r)
+			}
+		}
+
+		s, _, _ := newRangeTestEnv(t, store)
+		var info model.Channel
+		channeltest.Connect(t, s.channels.(*channel.Service), src, func(_ context.Context, ch model.Channel) (model.Channel, error) {
+			info = ch
+			return ch, nil
+		})
+		for _, id := range []base.FileID{smallID, largeID, abortID} {
+			if err := store.CreateFile(t.Context(), &model.File{
+				ID:        id,
+				Role:      model.FileRoleKnown,
+				ChannelID: info.ID,
+				Size:      -1,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		srv := httptest.NewServer(s.Handler())
+		defer srv.Close()
+
+		// 1. Cold bytes=0- for <= 512 KiB file returns complete 206.
+		reqSmall, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(smallID)+".mp4", nil)
+		reqSmall.Header.Set("Range", "bytes=0-")
+		respSmall, err := srv.Client().Do(reqSmall)
+		if err != nil {
+			t.Fatalf("small bytes=0-: %v", err)
+		}
+		bodySmall, err := io.ReadAll(respSmall.Body)
+		_ = respSmall.Body.Close()
+		if err != nil || respSmall.StatusCode != http.StatusPartialContent ||
+			respSmall.Header.Get("Content-Range") != fmt.Sprintf("bytes 0-%d/%d", len(smallPayload)-1, len(smallPayload)) ||
+			!bytes.Equal(bodySmall, smallPayload) {
+			t.Fatalf("small bytes=0-: code=%d cr=%q len=%d err=%v", respSmall.StatusCode, respSmall.Header.Get("Content-Range"), len(bodySmall), err)
+		}
+
+		// 2. Cold bytes=0- for > 512 KiB file returns full 206 and streams chunk 0 + validated continuation.
+		reqLarge, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(largeID)+".mp4", nil)
+		reqLarge.Header.Set("Range", "bytes=0-")
+		respLarge, err := srv.Client().Do(reqLarge)
+		if err != nil {
+			t.Fatalf("large bytes=0-: %v", err)
+		}
+		bodyLarge, err := io.ReadAll(respLarge.Body)
+		_ = respLarge.Body.Close()
+		if err != nil || respLarge.StatusCode != http.StatusPartialContent ||
+			respLarge.Header.Get("Content-Range") != fmt.Sprintf("bytes 0-%d/%d", len(largePayloadA)-1, len(largePayloadA)) ||
+			respLarge.ContentLength != int64(len(largePayloadA)) ||
+			!bytes.Equal(bodyLarge, largePayloadA) {
+			t.Fatalf("large bytes=0-: code=%d cr=%q cl=%d len=%d err=%v", respLarge.StatusCode, respLarge.Header.Get("Content-Range"), respLarge.ContentLength, len(bodyLarge), err)
+		}
+
+		// 3. C-1 abort: ETag changes between chunk 0 and continuation -> HTTP stream aborts without splicing B.
+		reqAbort, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(abortID)+".mp4", nil)
+		reqAbort.Header.Set("Range", "bytes=0-")
+		respAbort, err := srv.Client().Do(reqAbort)
+		if err != nil {
+			t.Fatalf("abort bytes=0- request: %v", err)
+		}
+		bodyAbort, readErr := io.ReadAll(respAbort.Body)
+		_ = respAbort.Body.Close()
+		if readErr == nil {
+			t.Fatalf("mismatched continuation should abort HTTP stream, but read completed with len=%d", len(bodyAbort))
+		}
+		if bytes.Contains(bodyAbort, []byte("B")) {
+			t.Fatal("HTTP stream spliced bytes from mismatched version B")
+		}
+
+		// Next request after eviction cleanly fetches version B completely.
+		reqFresh, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(abortID)+".mp4", nil)
+		reqFresh.Header.Set("Range", "bytes=0-")
+		respFresh, err := srv.Client().Do(reqFresh)
+		if err != nil {
+			t.Fatalf("post-abort fresh bytes=0-: %v", err)
+		}
+		bodyFresh, err := io.ReadAll(respFresh.Body)
+		_ = respFresh.Body.Close()
+		if err != nil || respFresh.StatusCode != http.StatusPartialContent || !bytes.Equal(bodyFresh, largePayloadB) {
+			t.Fatalf("post-abort fresh bytes=0-: code=%d len=%d err=%v", respFresh.StatusCode, len(bodyFresh), err)
+		}
+	})
+}
+
+type pauseAtBytesWriter struct {
+	http.ResponseWriter
+	limit   int64
+	written int64
+	paused  chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *pauseAtBytesWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	w.written += int64(n)
+	if err == nil && w.written >= w.limit {
+		w.once.Do(func() {
+			if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			close(w.paused)
+			<-w.release
+		})
+	}
+	return n, err
+}
+
+func (w *pauseAtBytesWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *pauseAtBytesWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func TestPublicFileRangeCacheOpenZeroReconnectAbortsWithoutValidators(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		const size = 700 << 10
+		dataA := bytes.Repeat([]byte("A"), size)
+		dataB := bytes.Repeat([]byte("B"), size)
+		fileID := base.NewFileID()
+
+		var aRangesMu sync.Mutex
+		var aRanges []string
+		srcA := &rawStatusSource{account: "m1-open-reconnect"}
+		srcA.handler = func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.URL.Path, "/files/") {
+				http.NotFound(w, r)
+				return
+			}
+			aRangesMu.Lock()
+			aRanges = append(aRanges, r.Header.Get("Range"))
+			aRangesMu.Unlock()
+			w.Header().Set("Content-Type", "video/mp4")
+			// Intentionally no ETag and no Last-Modified.
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(dataA))
+		}
+
+		s, _, _ := newRangeTestEnv(t, store)
+		chSvc := s.channels.(*channel.Service)
+		var info model.Channel
+		sessA := channeltest.Connect(t, chSvc, srcA, func(_ context.Context, ch model.Channel) (model.Channel, error) {
+			info = ch
+			return ch, nil
+		})
+		if err := store.CreateFile(t.Context(), &model.File{
+			ID:        fileID,
+			Role:      model.FileRoleKnown,
+			ChannelID: info.ID,
+			Size:      -1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		var gateActive atomic.Bool
+		gateActive.Store(true)
+		innerHandler := s.Handler()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if gateActive.CompareAndSwap(true, false) {
+				pw := &pauseAtBytesWriter{
+					ResponseWriter: w,
+					limit:          512 << 10,
+					paused:         paused,
+					release:        release,
+				}
+				innerHandler.ServeHTTP(pw, r)
+				return
+			}
+			innerHandler.ServeHTTP(w, r)
+		}))
+		defer srv.Close()
+
+		type readResult struct {
+			status int
+			body   []byte
+			err    error
+		}
+		resCh := make(chan readResult, 1)
+		go func() {
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(fileID)+".mp4", nil)
+			req.Header.Set("Range", "bytes=0-")
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				resCh <- readResult{err: err}
+				return
+			}
+			body, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			resCh <- readResult{status: resp.StatusCode, body: body, err: readErr}
+		}()
+
+		select {
+		case <-paused:
+		case <-time.After(5 * time.Second):
+			t.Fatal("handler did not pause after flushing chunk 0")
+		}
+
+		// Disconnect channel A and wait until offline (triggers InvalidateChannel).
+		if err := sessA.Close(); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for chSvc.IsOnline(info.ID) {
+			if time.Now().After(deadline) {
+				t.Fatal("channel A did not go offline")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		// Reconnect same account with equal-length file B, also lacking ETag and Last-Modified.
+		var bRangesMu sync.Mutex
+		var bRanges []string
+		srcB := &rawStatusSource{account: "m1-open-reconnect"}
+		srcB.handler = func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.URL.Path, "/files/") {
+				http.NotFound(w, r)
+				return
+			}
+			bRangesMu.Lock()
+			bRanges = append(bRanges, r.Header.Get("Range"))
+			bRangesMu.Unlock()
+			w.Header().Set("Content-Type", "video/mp4")
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(dataB))
+		}
+		_ = channeltest.Connect(t, chSvc, srcB, nil)
+		deadline = time.Now().Add(5 * time.Second)
+		for !chSvc.IsOnline(info.ID) {
+			if time.Now().After(deadline) {
+				t.Fatal("channel B did not come online")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		// Release the paused Write; continuation must abort instead of splicing A + B.
+		close(release)
+
+		var res readResult
+		select {
+		case res = <-resCh:
+		case <-time.After(5 * time.Second):
+			t.Fatal("client request did not finish after release")
+		}
+
+		if res.err == nil {
+			t.Fatalf("expected interrupted stream after channel reconnect, got complete response: status=%d len=%d", res.status, len(res.body))
+		}
+		countA := bytes.Count(res.body, []byte("A"))
+		countB := bytes.Count(res.body, []byte("B"))
+		if countA != 512<<10 || countB != 0 {
+			t.Fatalf("unexpected spliced bytes: A=%d B=%d total=%d err=%v, want A=524288 B=0", countA, countB, len(res.body), res.err)
+		}
+		bRangesMu.Lock()
+		gotBRanges := append([]string(nil), bRanges...)
+		bRangesMu.Unlock()
+		if len(gotBRanges) != 0 {
+			t.Fatalf("stale continuation queried replacement channel B ranges=%v, want none", gotBRanges)
+		}
+
+		// Subsequent fresh request cleanly downloads complete file B.
+		reqFresh, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(fileID)+".mp4", nil)
+		reqFresh.Header.Set("Range", "bytes=0-")
+		respFresh, err := srv.Client().Do(reqFresh)
+		if err != nil {
+			t.Fatalf("fresh bytes=0- on B: %v", err)
+		}
+		bodyFresh, err := io.ReadAll(respFresh.Body)
+		_ = respFresh.Body.Close()
+		if err != nil || respFresh.StatusCode != http.StatusPartialContent || !bytes.Equal(bodyFresh, dataB) {
+			t.Fatalf("fresh bytes=0- on B: code=%d len=%d err=%v", respFresh.StatusCode, len(bodyFresh), err)
+		}
 	})
 }

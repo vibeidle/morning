@@ -117,16 +117,22 @@ func (s *Service) ReadChannel(ctx context.Context, f *model.File, method string,
 }
 
 func (s *Service) readLocalChannel(ctx context.Context, f *model.File, method string, ref mediaref.Reference, header http.Header) (*http.Response, error) {
+	var resp *http.Response
+	var err error
+	handled := false
 	if f.ChannelID != "" && method == http.MethodGet && header != nil && header.Get("Range") != "" {
 		scope := "ch:" + string(f.ChannelID)
-		resp, handled, err := s.rangeCache().tryRead(ctx, s.ctx, scope, f.ID, method, header, func(fetchCtx context.Context, fetchHeader http.Header) (*http.Response, error) {
+		resp, handled, err = s.rangeCache().tryRead(ctx, s.ctx, scope, f.ID, method, header, func(fetchCtx context.Context, fetchHeader http.Header) (*http.Response, error) {
 			return s.channels.GetFile(fetchCtx, f.ChannelID, http.MethodGet, ref, fetchHeader)
 		})
-		if handled {
-			return resp, err
-		}
 	}
-	return s.readOwner(ctx, f, method, ref, header)
+	if !handled {
+		resp, err = s.readOwner(ctx, f, method, ref, header)
+	}
+	if f.Located && f.ChannelID != "" && (errors.Is(err, errors.ErrNotFound) || errors.Is(err, errors.ErrUnavailable) || (resp != nil && resp.StatusCode == http.StatusNotFound)) {
+		s.EvictLocatedOwner(f.ID, f.ChannelID)
+	}
+	return resp, err
 }
 
 type archiveReader struct {

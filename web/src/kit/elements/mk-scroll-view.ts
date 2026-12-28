@@ -2,7 +2,17 @@ import { defineAttrProps, emit, getAttr, on, putAttr, rect, setStrAttr } from ".
 
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
 const START_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
+const SMOOTH_SCROLL_IDLE_MS = 600;
 const normAnchor = (raw: string | null): MkScrollAnchor => (raw === "bottom" ? "bottom" : "top");
+
+function containsKeyedNode(nodes: NodeList): boolean {
+  for (const node of nodes) {
+    if (node instanceof Element && (node.matches("[data-mk-key]") || node.querySelector("[data-mk-key]") !== null)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 interface SavedAnchor {
   key: string;
@@ -25,6 +35,8 @@ export class MkScrollViewElementImpl extends HTMLElement implements MkScrollView
   #atStartEdge = false;
   #atEndEdge = false;
   #progTop: number | null = null;
+  #progSmooth = false;
+  #smoothTimer: ReturnType<typeof setTimeout> | undefined;
   #browsed = false;
   #touchY = 0;
 
@@ -44,9 +56,11 @@ export class MkScrollViewElementImpl extends HTMLElement implements MkScrollView
     const p: AddEventListenerOptions = { passive: true };
     this.#cleanups = [
       on(this, "scroll", this.#onScroll, p),
+      on(this, "scrollend", this.#onScrollEnd, p),
       on(this, "wheel", this.#onWheel as EventListener, p),
       on(this, "touchstart", this.#onTouchStart as EventListener, p),
       on(this, "touchmove", this.#onTouchMove as EventListener, p),
+      on(this, "pointerdown", this.#onPointerDown, p),
       on(this, "keydown", this.#onKeyDown as EventListener),
     ];
 
@@ -57,8 +71,9 @@ export class MkScrollViewElementImpl extends HTMLElement implements MkScrollView
       this.#ro.observe(this);
     }
     if (typeof MutationObserver === "function") {
-      this.#mo = new MutationObserver(() => {
+      this.#mo = new MutationObserver((records) => {
         if (!this.isConnected) return;
+        if (records.length > 0 && records.every((rec) => this.#isRowInternalMutation(rec))) return;
         this.#syncRows();
         this.#holdPosition();
         const m = this.preloadMargin;
@@ -84,6 +99,8 @@ export class MkScrollViewElementImpl extends HTMLElement implements MkScrollView
     this.#ro = undefined;
     this.#observed.clear();
     this.#anchor = null;
+    this.#clearSmoothProg();
+    this.#progTop = null;
     this.#clearHighlight();
   }
 
@@ -117,7 +134,14 @@ export class MkScrollViewElementImpl extends HTMLElement implements MkScrollView
 
     this.#evalStick(Math.max(0, this.scrollHeight - target - this.clientHeight));
     if (opts?.behavior === "smooth" && typeof this.scrollTo === "function") {
-      this.#progTop = target;
+      if (Math.abs(this.scrollTop - target) >= 1) {
+        this.#progTop = target;
+        this.#progSmooth = true;
+        this.#armSmoothTimer();
+      } else {
+        this.#clearSmoothProg();
+        this.#progTop = null;
+      }
       this.scrollTo({ top: target, behavior: "smooth" });
     } else {
       this.#setTop(target);
@@ -190,11 +214,48 @@ export class MkScrollViewElementImpl extends HTMLElement implements MkScrollView
   }
 
   #setTop(value: number): void {
+    this.#clearSmoothProg();
     const maxTop = Math.max(0, this.scrollHeight - this.clientHeight);
     const clamped = Math.max(0, this.scrollHeight > 0 && this.clientHeight > 0 ? Math.min(value, maxTop) : value);
     if (Math.abs(this.scrollTop - clamped) < 0.5) return;
     this.#progTop = clamped;
     this.scrollTop = clamped;
+    const m = this.preloadMargin;
+    if (this.scrollTop > m) this.#atStartEdge = false;
+    if (this.#distEnd() > m) this.#atEndEdge = false;
+  }
+
+  #isRowInternalMutation(record: MutationRecord): boolean {
+    if (record.type === "attributes") return false;
+    const target = record.target;
+    if (!(target instanceof Element) || target === this) return false;
+    const row = target.closest("[data-mk-key]");
+    if (!row || row === this || !this.contains(row)) return false;
+    if (containsKeyedNode(record.addedNodes) || containsKeyedNode(record.removedNodes)) return false;
+    return true;
+  }
+
+  #armSmoothTimer(): void {
+    if (this.#smoothTimer !== undefined) clearTimeout(this.#smoothTimer);
+    this.#smoothTimer = setTimeout(() => {
+      this.#smoothTimer = undefined;
+      this.#progSmooth = false;
+      this.#progTop = null;
+    }, SMOOTH_SCROLL_IDLE_MS);
+  }
+
+  #clearSmoothProg(): void {
+    this.#progSmooth = false;
+    if (this.#smoothTimer !== undefined) {
+      clearTimeout(this.#smoothTimer);
+      this.#smoothTimer = undefined;
+    }
+  }
+
+  #interruptSmoothProg(): void {
+    if (!this.#progSmooth) return;
+    this.#clearSmoothProg();
+    this.#progTop = null;
   }
 
   #holdPosition(): void {
@@ -283,10 +344,18 @@ export class MkScrollViewElementImpl extends HTMLElement implements MkScrollView
   }
 
   readonly #onScroll = (): void => {
-    if (this.#progTop !== null && Math.abs(this.scrollTop - this.#progTop) < 1) {
-      this.#progTop = null;
-      return;
+    if (this.#progTop !== null) {
+      if (Math.abs(this.scrollTop - this.#progTop) < 1) {
+        this.#clearSmoothProg();
+        this.#progTop = null;
+        return;
+      }
+      if (this.#progSmooth) {
+        this.#armSmoothTimer();
+        return;
+      }
     }
+    this.#clearSmoothProg();
     this.#progTop = null;
     this.#browsed = true;
     this.#evalStick(this.#distEnd());
@@ -294,7 +363,18 @@ export class MkScrollViewElementImpl extends HTMLElement implements MkScrollView
     this.#checkEdges();
   };
 
+  readonly #onScrollEnd = (): void => {
+    if (!this.#progSmooth) return;
+    this.#clearSmoothProg();
+    this.#progTop = null;
+  };
+
+  readonly #onPointerDown = (): void => {
+    this.#interruptSmoothProg();
+  };
+
   readonly #onWheel = (e: WheelEvent): void => {
+    this.#interruptSmoothProg();
     this.#browsed = true;
     if (e.deltaY < 0) this.#checkEdges("start");
     else if (e.deltaY > 0) this.#checkEdges("end");
@@ -306,6 +386,7 @@ export class MkScrollViewElementImpl extends HTMLElement implements MkScrollView
 
   readonly #onTouchMove = (e: TouchEvent): void => {
     if (!e.touches[0]) return;
+    this.#interruptSmoothProg();
     this.#browsed = true;
     const d = e.touches[0].clientY - this.#touchY;
     if (d > 0) this.#checkEdges("start");
@@ -314,6 +395,7 @@ export class MkScrollViewElementImpl extends HTMLElement implements MkScrollView
 
   readonly #onKeyDown = (e: KeyboardEvent): void => {
     if (!SCROLL_KEYS.has(e.key)) return;
+    this.#interruptSmoothProg();
     this.#browsed = true;
     this.#checkEdges(START_KEYS.has(e.key) ? "start" : "end");
   };

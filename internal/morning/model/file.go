@@ -117,6 +117,8 @@ type File struct {
 	RemoteID base.MorningID `json:"-" gorm:"-"`
 	// Located marks a Channel owner found by discovery for this read only; such a row is never persisted, archived or cached.
 	Located bool `json:"-" gorm:"-"`
+	// LocatedFromCache marks a Located row served from the bounded in-memory read location cache so stale hits can be evicted and re-discovered once.
+	LocatedFromCache bool `json:"-" gorm:"-"`
 	// Role separates instance-managed objects from discovered files.
 	Role string `json:"role" gorm:"column:role;type:text;not null;default:managed;index"`
 	// InstanceID identifies the owning morning instance; ChannelID identifies a Channel owner instead.

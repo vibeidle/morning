@@ -36,6 +36,13 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   #items: readonly MkLightboxItem[] | undefined;
   #index = 0;
   #zoom = 1;
+  #mountedSig: string | null = null;
+  #mountedIndex: number | null = null;
+  #stageGen = 0;
+  #renderScheduled = false;
+  #renderTicket = 0;
+  #syncingIndexAttr = false;
+  #mediaCleanups: Array<() => void> = [];
   #unsubLayer: (() => void) | undefined;
   #unsubKey: (() => void) | undefined;
   #returnTarget: HTMLElement | null = null;
@@ -79,7 +86,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
       this.#teardownOpenState();
     });
     if (this.hasAttribute("open") && getAttr(this, "open")?.trim().toLowerCase() !== "false") {
-      this.#setOpen(true, "api", false);
+      this.#setOpen(true, "api", false, false);
     }
   }
 
@@ -88,15 +95,18 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     if (name === "open") {
       const want = newVal !== null && newVal.trim().toLowerCase() !== "false";
       if (this.isConnected && want !== this.#isOpen) {
-        this.#setOpen(want, "api");
+        this.#setOpen(want, "api", true, false);
       }
       return;
     }
     if (name === "index") {
+      if (this.#syncingIndexAttr) return;
       const parsed = Number.parseInt(newVal ?? "0", 10);
       this.#index = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+      if (this.#isOpen) this.#scheduleRender();
+      return;
     }
-    if (this.#isOpen) this.#renderStage();
+    if (this.#isOpen) this.#scheduleRender();
   }
 
   get open(): boolean {
@@ -105,7 +115,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   set open(v: boolean) {
     const next = Boolean(v);
     if (this.isConnected) {
-      this.#setOpen(next, "api");
+      this.#setOpen(next, "api", true, false);
     } else {
       setBoolAttr(this, "open", next, false);
     }
@@ -123,8 +133,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   }
   set items(v: readonly MkLightboxItem[] | undefined) {
     this.#items = Array.isArray(v) ? [...v] : undefined;
-    this.#clampIndex();
-    if (this.#isOpen) this.#renderStage();
+    if (this.#isOpen) this.#scheduleRender();
   }
 
   get index(): number {
@@ -133,9 +142,8 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   set index(v: number) {
     const next = Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
     this.#index = next;
-    this.#clampIndex();
-    putAttr(this, "index", String(this.#index));
-    if (this.#isOpen) this.#renderStage();
+    this.#putIndexAttr(this.#index);
+    if (this.#isOpen) this.#scheduleRender();
   }
 
   get zoom(): number {
@@ -147,9 +155,13 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     if (typeof index === "number" && Number.isFinite(index)) {
       this.#index = Math.max(0, Math.floor(index));
       this.#clampIndex();
-      putAttr(this, "index", String(this.#index));
+      this.#putIndexAttr(this.#index);
     }
-    this.#setOpen(true, "api");
+    if (this.#isOpen) {
+      this.#renderStage();
+      return;
+    }
+    this.#setOpen(true, "api", true, true);
   }
 
   /** Closes the lightbox, pauses video playback, and restores focus. */
@@ -161,6 +173,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   next(): void {
     const list = this.#resolvedItems();
     if (list.length <= 1) return;
+    this.#clampIndex();
     this.#switchIndex((this.#index + 1) % list.length);
   }
 
@@ -168,6 +181,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   prev(): void {
     const list = this.#resolvedItems();
     if (list.length <= 1) return;
+    this.#clampIndex();
     this.#switchIndex((this.#index - 1 + list.length) % list.length);
   }
 
@@ -207,22 +221,52 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     return [];
   }
 
-  #clampIndex(): void {
-    const len = this.#resolvedItems().length;
-    if (len === 0) {
-      this.#index = 0;
-    } else if (this.#index >= len) {
-      this.#index = len - 1;
-    } else if (this.#index < 0) {
-      this.#index = 0;
+  #putIndexAttr(val: number): void {
+    this.#syncingIndexAttr = true;
+    try {
+      putAttr(this, "index", String(val));
+    } finally {
+      this.#syncingIndexAttr = false;
     }
   }
 
+  #clampIndex(): void {
+    if (this.#index < 0) {
+      this.#index = 0;
+    }
+    const len = this.#resolvedItems().length;
+    if (len > 0 && this.#index >= len) {
+      this.#index = len - 1;
+    }
+  }
+
+  #cancelScheduledRender(): void {
+    this.#renderScheduled = false;
+    this.#renderTicket += 1;
+  }
+
+  #scheduleRender(): void {
+    if (!this.#isOpen || this.#renderScheduled) return;
+    this.#renderScheduled = true;
+    const ticket = this.#renderTicket;
+    queueMicrotask(() => {
+      if (ticket !== this.#renderTicket) return;
+      this.#renderScheduled = false;
+      if (!this.#isOpen || !this.isConnected) return;
+      this.#renderStage();
+    });
+  }
+
+  #activeKind(): "image" | "video" | null {
+    const item = this.#resolvedItems()[this.#index];
+    if (!item) return null;
+    return item.kind === "video" ? "video" : "image";
+  }
+
   #switchIndex(nextIdx: number): void {
-    this.pause();
     this.#index = nextIdx;
     this.#zoom = 1;
-    putAttr(this, "index", String(nextIdx));
+    this.#putIndexAttr(nextIdx);
     const list = this.#resolvedItems();
     const item = list[nextIdx];
     this.#renderStage();
@@ -237,21 +281,52 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     this.#zoomLabel.textContent = `${Math.round(clamped * 100)}%`;
     this.#zoomOutBtn.disabled = clamped <= MIN_ZOOM;
     this.#zoomInBtn.disabled = clamped >= MAX_ZOOM;
-    const img = this.#stage.querySelector("img");
-    if (img) img.style.transform = clamped === 1 ? "" : `scale(${clamped})`;
+    for (const img of this.#stage.querySelectorAll("img")) {
+      img.style.transform = clamped === 1 ? "" : `scale(${clamped})`;
+    }
+  }
+
+  #clearMediaListeners(): void {
+    while (this.#mediaCleanups.length > 0) {
+      const dispose = this.#mediaCleanups.pop();
+      dispose?.();
+    }
+  }
+
+  #releaseStageMedia(): void {
+    this.#stageGen += 1;
+    this.#clearMediaListeners();
+    for (const el of this.#stage.querySelectorAll("video,audio")) {
+      const media = el as HTMLMediaElement;
+      if (typeof media.pause === "function") {
+        try {
+          media.pause();
+        } catch {}
+      }
+      media.removeAttribute("src");
+      if (typeof media.load === "function") {
+        try {
+          media.load();
+        } catch {}
+      }
+    }
+    this.#stage.replaceChildren();
+    putAttr(this.#stage, "aria-busy", null);
+    this.#mountedSig = null;
+    this.#mountedIndex = null;
   }
 
   #teardownOpenState(): void {
-    this.pause();
+    this.#cancelScheduledRender();
+    this.#releaseStageMedia();
     this.#unsubLayer?.();
     this.#unsubLayer = undefined;
     this.#unsubKey?.();
     this.#unsubKey = undefined;
-    this.#stage.replaceChildren();
     this.#isOpen = false;
   }
 
-  #setOpen(next: boolean, reason: MkLightboxCloseReason, shouldEmit = true): void {
+  #setOpen(next: boolean, reason: MkLightboxCloseReason, shouldEmit = true, syncRender = true): void {
     if (next === this.#isOpen) return;
     this.#isOpen = next;
     setBoolAttr(this, "open", next, false);
@@ -259,9 +334,12 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     if (next) {
       this.#returnTarget = snapshotReturnTarget();
       this.#zoom = 1;
-      this.#clampIndex();
       this.style.zIndex = String(nextOverlayZIndex());
-      this.#renderStage();
+      if (syncRender) {
+        this.#renderStage();
+      } else {
+        this.#scheduleRender();
+      }
       this.#unsubLayer?.();
       this.#unsubLayer = registerCloseLayer(() => {
         if (!this.#isOpen) return false;
@@ -277,15 +355,17 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
         } else if (e.key === "ArrowRight") {
           e.preventDefault();
           this.next();
-        } else if (e.key === "+" || e.key === "=") {
-          e.preventDefault();
-          this.zoomIn();
-        } else if (e.key === "-") {
-          e.preventDefault();
-          this.zoomOut();
-        } else if (e.key === "0") {
-          e.preventDefault();
-          this.resetZoom();
+        } else if (this.#activeKind() === "image") {
+          if (e.key === "+" || e.key === "=") {
+            e.preventDefault();
+            this.zoomIn();
+          } else if (e.key === "-") {
+            e.preventDefault();
+            this.zoomOut();
+          } else if (e.key === "0") {
+            e.preventDefault();
+            this.resetZoom();
+          }
         }
       }) as EventListener);
     } else {
@@ -318,10 +398,53 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     a.click();
   }
 
-  #renderStage(): void {
-    this.pause();
+  #createLoader(subtle = false): HTMLDivElement {
+    return h(
+      "div",
+      { class: subtle ? "ld sub" : "ld", part: "loading", role: "status", "aria-live": "polite" },
+      createKitIconSvg("loader-circle", subtle ? 16 : 20, 2),
+    );
+  }
+
+  #showStageError(label: string, keepPreview?: HTMLImageElement): void {
+    const keepSig = this.#mountedSig;
+    if (keepPreview) {
+      this.#clearMediaListeners();
+      putAttr(this.#stage, "aria-busy", null);
+    } else {
+      this.#releaseStageMedia();
+      this.#mountedSig = keepSig;
+    }
+    const retryBtn = h(
+      "button",
+      { type: "button", class: "rb", part: "retry-btn" },
+      createKitIconSvg("rotate-cw", 12),
+      kitLabels.retry(),
+    );
+    on(retryBtn, "click", () => this.#renderStage(true));
+    const errBox = h(
+      "div",
+      { class: keepPreview ? "eb ov" : "eb", part: "error", role: "alert" },
+      h("span", undefined, kitLabels.loadMediaFailed(label)),
+      retryBtn,
+    );
+    if (keepPreview) {
+      this.#stage.replaceChildren(keepPreview, errBox);
+    } else {
+      this.#stage.replaceChildren(errBox);
+    }
+  }
+
+  #renderStage(forceRebuild = false): void {
+    this.#cancelScheduledRender();
     const list = this.#resolvedItems();
     this.#clampIndex();
+    if (list.length > 0) {
+      this.#putIndexAttr(this.#index);
+    }
+    if (this.#mountedIndex !== null && this.#mountedIndex !== this.#index) {
+      this.#zoom = 1;
+    }
     const item = list[this.#index];
     putAttr(this.#closeBtn, "aria-label", kitLabels.close());
 
@@ -332,17 +455,21 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     if (multi) this.#counter.textContent = `${this.#index + 1} / ${list.length}`;
 
     if (!item) {
-      this.#stage.replaceChildren();
+      this.#releaseStageMedia();
       this.#downloadBtn.disabled = true;
       return;
     }
     const resolved = resolveMediaSource(item.src);
     this.#downloadBtn.disabled = !resolved;
     if (!resolved) {
-      this.#stage.replaceChildren();
+      this.#releaseStageMedia();
       return;
     }
+
     const kind = item.kind === "video" ? "video" : "image";
+    const resolvedPoster = item.poster ? resolveMediaSource(item.poster)?.url : undefined;
+    const resolvedPreview = kind === "image" && item.previewSrc ? resolveMediaSource(item.previewSrc)?.url : undefined;
+    const hasPreview = Boolean(resolvedPreview && resolvedPreview !== resolved.url);
     const label = item.alt?.trim() || item.name?.trim() || (kind === "video" ? kitLabels.video() : kitLabels.image());
     putAttr(this.#stage, "aria-label", label);
 
@@ -351,21 +478,128 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     this.#zoomLabel.hidden = !isImg;
     this.#zoomInBtn.hidden = !isImg;
 
+    const sig = JSON.stringify([
+      kind,
+      resolved.url,
+      resolvedPoster ?? "",
+      hasPreview ? resolvedPreview : "",
+      Boolean(item.loop),
+      Boolean(item.muted),
+    ]);
+
+    if (!forceRebuild && this.#mountedSig !== null && this.#mountedSig === sig && this.#stage.childElementCount > 0) {
+      this.#mountedIndex = this.#index;
+      if (isImg) {
+        this.#setZoom(this.#zoom);
+        for (const img of this.#stage.querySelectorAll("img")) {
+          img.alt = label;
+        }
+      } else {
+        const video = this.#stage.querySelector("video");
+        if (video) {
+          putAttr(video, "aria-label", label);
+        }
+      }
+      return;
+    }
+
+    if (this.#mountedSig !== null && this.#mountedSig !== sig) {
+      this.#zoom = 1;
+    }
+    this.#releaseStageMedia();
+    this.#mountedSig = sig;
+    this.#mountedIndex = this.#index;
+    const gen = this.#stageGen;
+
     if (kind === "video") {
       const video = h("video", { "aria-label": label });
-      video.src = resolved.url;
-      if (item.poster) {
-        const p = resolveMediaSource(item.poster);
-        if (p) video.poster = p.url;
-      }
+      const loader = this.#createLoader();
+      putAttr(this.#stage, "aria-busy", "true");
+      const clearLoading = (): void => {
+        if (gen !== this.#stageGen) return;
+        loader.remove();
+        putAttr(this.#stage, "aria-busy", null);
+      };
+      this.#mediaCleanups.push(
+        on(video, "loadeddata", clearLoading),
+        on(video, "canplay", clearLoading),
+        on(video, "error", () => {
+          if (gen !== this.#stageGen) return;
+          this.#showStageError(label);
+        }),
+      );
+      if (resolvedPoster) video.poster = resolvedPoster;
       video.controls = true;
       video.playsInline = true;
-      this.#stage.replaceChildren(video);
-    } else {
-      const img = h("img", { alt: label, referrerpolicy: "no-referrer" });
-      img.src = resolved.url;
-      this.#stage.replaceChildren(img);
+      video.autoplay = true;
+      if (item.loop) video.loop = true;
+      if (item.muted) video.muted = true;
+      video.src = resolved.url;
+      this.#stage.replaceChildren(video, loader);
+      if (video.readyState >= 2) clearLoading();
+      try {
+        video.play()?.catch(() => {});
+      } catch {}
+    } else if (hasPreview && resolvedPreview) {
+      const previewImg = h("img", { class: "pv", part: "preview-image", alt: label, referrerpolicy: "no-referrer" });
+      const fullImg = h("img", { class: "hl", part: "image", alt: label, referrerpolicy: "no-referrer" });
+      const loader = this.#createLoader(true);
+      let previewFailed = false;
+      let fullLoaded = false;
+      putAttr(this.#stage, "aria-busy", "true");
+
+      const clearLoading = (): void => {
+        loader.remove();
+        putAttr(this.#stage, "aria-busy", null);
+      };
+      const onFullLoad = (): void => {
+        if (gen !== this.#stageGen || fullLoaded) return;
+        fullLoaded = true;
+        previewImg.remove();
+        fullImg.classList.remove("hl");
+        clearLoading();
+        this.#setZoom(this.#zoom);
+      };
+      const onFullError = (): void => {
+        if (gen !== this.#stageGen || fullLoaded) return;
+        fullImg.remove();
+        clearLoading();
+        this.#showStageError(label, previewFailed ? undefined : previewImg);
+      };
+      this.#mediaCleanups.push(
+        on(previewImg, "error", () => {
+          if (gen !== this.#stageGen || fullLoaded) return;
+          previewFailed = true;
+          previewImg.hidden = true;
+        }),
+        on(fullImg, "load", onFullLoad),
+        on(fullImg, "error", onFullError),
+      );
+      previewImg.src = resolvedPreview;
+      fullImg.src = resolved.url;
+      this.#stage.replaceChildren(previewImg, fullImg, loader);
       this.#setZoom(this.#zoom);
+      if (fullImg.complete && fullImg.naturalWidth > 0) onFullLoad();
+    } else {
+      const img = h("img", { part: "image", alt: label, referrerpolicy: "no-referrer" });
+      const loader = this.#createLoader();
+      putAttr(this.#stage, "aria-busy", "true");
+      const clearLoading = (): void => {
+        if (gen !== this.#stageGen) return;
+        loader.remove();
+        putAttr(this.#stage, "aria-busy", null);
+      };
+      this.#mediaCleanups.push(
+        on(img, "load", clearLoading),
+        on(img, "error", () => {
+          if (gen !== this.#stageGen) return;
+          this.#showStageError(label);
+        }),
+      );
+      img.src = resolved.url;
+      this.#stage.replaceChildren(img, loader);
+      this.#setZoom(this.#zoom);
+      if (img.complete && img.naturalWidth > 0) clearLoading();
     }
   }
 }

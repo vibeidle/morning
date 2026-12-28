@@ -966,6 +966,9 @@ interface MkLightboxItem {
   alt?: string;
   name?: string;
   poster?: string;
+  previewSrc?: string;
+  loop?: boolean;
+  muted?: boolean;
   width?: number;
   height?: number;
 }

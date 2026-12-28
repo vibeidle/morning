@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"container/list"
 	"context"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,13 +19,15 @@ import (
 )
 
 const (
-	defaultRangeChunkSize     int64 = 256 << 10
+	defaultRangeChunkSize     int64 = 512 << 10
 	defaultRangeCacheMaxBytes int64 = 32 << 20
 	defaultRangeCacheTTL            = 5 * time.Minute
 	defaultRangeMetaCap             = 1024
 	rangeChunkFetchTimeout          = 60 * time.Second
 	maxDirectPassthroughBody  int64 = 64 << 10
 )
+
+var errRangeContinuationMismatch = stderrors.New("range continuation response metadata mismatch")
 
 type byteRangeKind int
 
@@ -166,6 +169,11 @@ func (c *rangeCache) evictScope(scope string) {
 			seen[metaKey] = struct{}{}
 		}
 	}
+	for metaKey := range c.fileGen {
+		if metaKey.scope == scope {
+			seen[metaKey] = struct{}{}
+		}
+	}
 	for metaKey := range seen {
 		c.evictScopeFileLocked(metaKey)
 		c.bumpOrDeleteGenLocked(metaKey)
@@ -187,6 +195,11 @@ func (c *rangeCache) evictFile(fileID base.FileID) {
 		}
 	}
 	for metaKey := range c.active {
+		if metaKey.fileID == fileID {
+			seen[metaKey] = struct{}{}
+		}
+	}
+	for metaKey := range c.fileGen {
 		if metaKey.fileID == fileID {
 			seen[metaKey] = struct{}{}
 		}
@@ -234,6 +247,29 @@ func (c *rangeCache) evictOverflowLocked() {
 	for c.usedBytes > c.maxBytes && c.chunkList.Len() > 0 {
 		c.removeChunkElemLocked(c.chunkList.Back())
 	}
+}
+
+func (c *rangeCache) isGenerationValid(metaKey rangeMetaKey, expectedGen uint64) bool {
+	if expectedGen == 0 {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	curGen, ok := c.fileGen[metaKey]
+	if !ok || curGen != expectedGen {
+		return false
+	}
+	elem, ok := c.metaMap[metaKey]
+	if !ok {
+		return false
+	}
+	meta := elem.Value.(*rangeFileMeta)
+	if !c.now().Before(meta.expiresAt) {
+		c.evictScopeFileLocked(metaKey)
+		c.bumpOrDeleteGenLocked(metaKey)
+		return false
+	}
+	return meta.gen == expectedGen
 }
 
 func (c *rangeCache) getMeta(metaKey rangeMetaKey) *rangeFileMeta {
@@ -536,7 +572,43 @@ func (c *rangeCache) tryRead(
 			}
 		case rangeOpen:
 			if meta == nil {
-				return nil, false, nil
+				if spec.start != 0 {
+					return nil, false, nil
+				}
+				firstChunk, firstMeta, direct, bypass, stale, err := c.loadChunk(ctx, baseCtx, metaKey, 0, fetch)
+				if err != nil {
+					return nil, true, err
+				}
+				if stale {
+					continue
+				}
+				if direct != nil {
+					return direct.toHTTPResponse(), true, nil
+				}
+				if bypass || firstMeta == nil || firstMeta.totalSize <= 0 {
+					return nil, false, nil
+				}
+				if firstMeta.totalSize <= c.chunkSize {
+					if int64(len(firstChunk.data)) != firstMeta.totalSize {
+						return nil, false, nil
+					}
+					return buildRange206(firstMeta, 0, firstMeta.totalSize-1, firstChunk.data), true, nil
+				}
+				if int64(len(firstChunk.data)) != c.chunkSize {
+					return nil, false, nil
+				}
+				reader := &rangeTailReader{
+					ctx:        ctx,
+					cache:      c,
+					metaKey:    metaKey,
+					metaGen:    firstMeta.gen,
+					meta:       firstMeta,
+					nextOffset: c.chunkSize,
+					prefix:     firstChunk.data,
+					remaining:  firstMeta.totalSize - c.chunkSize,
+					fetch:      fetch,
+				}
+				return buildRange206Stream(firstMeta, 0, firstMeta.totalSize-1, reader), true, nil
 			}
 			if spec.start >= meta.totalSize {
 				return buildRange416(meta.totalSize), true, nil
@@ -792,9 +864,14 @@ func buildRange416(totalSize int64) *http.Response {
 }
 
 func buildRange206(meta *rangeFileMeta, start, end int64, data []byte) *http.Response {
+	return buildRange206Stream(meta, start, end, io.NopCloser(bytes.NewReader(data)))
+}
+
+func buildRange206Stream(meta *rangeFileMeta, start, end int64, body io.ReadCloser) *http.Response {
+	length := end - start + 1
 	h := http.Header{
 		"Content-Range":  {fmt.Sprintf("bytes %d-%d/%d", start, end, meta.totalSize)},
-		"Content-Length": {strconv.Itoa(len(data))},
+		"Content-Length": {strconv.FormatInt(length, 10)},
 		"Accept-Ranges":  {"bytes"},
 	}
 	if meta.contentType != "" {
@@ -825,7 +902,105 @@ func buildRange206(meta *rangeFileMeta, start, end int64, data []byte) *http.Res
 		ProtoMajor:    1,
 		ProtoMinor:    1,
 		Header:        h,
-		ContentLength: int64(len(data)),
-		Body:          io.NopCloser(bytes.NewReader(data)),
+		ContentLength: length,
+		Body:          body,
 	}
+}
+
+type rangeTailReader struct {
+	ctx        context.Context
+	cache      *rangeCache
+	metaKey    rangeMetaKey
+	metaGen    uint64
+	meta       *rangeFileMeta
+	nextOffset int64
+	prefix     []byte
+	prefixPos  int
+	remaining  int64
+	fetch      func(context.Context, http.Header) (*http.Response, error)
+	tail       io.ReadCloser
+	closed     bool
+	err        error
+}
+
+func (r *rangeTailReader) Read(p []byte) (int, error) {
+	if r.closed {
+		return 0, io.ErrClosedPipe
+	}
+	if r.err != nil {
+		return 0, r.err
+	}
+	if r.prefixPos < len(r.prefix) {
+		n := copy(p, r.prefix[r.prefixPos:])
+		r.prefixPos += n
+		return n, nil
+	}
+	if r.remaining <= 0 {
+		return 0, io.EOF
+	}
+	if r.tail == nil {
+		if err := r.ctx.Err(); err != nil {
+			r.err = err
+			return 0, err
+		}
+		if r.cache != nil && !r.cache.isGenerationValid(r.metaKey, r.metaGen) {
+			r.err = errRangeContinuationMismatch
+			return 0, r.err
+		}
+		resp, err := r.fetch(r.ctx, http.Header{"Range": {fmt.Sprintf("bytes=%d-", r.nextOffset)}})
+		if err != nil {
+			r.err = err
+			return 0, err
+		}
+		gotStart, gotEnd, gotTotal, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		if resp.StatusCode != http.StatusPartialContent ||
+			resp.Header.Get("Content-Encoding") != "" ||
+			!ok ||
+			gotStart != r.nextOffset ||
+			gotEnd != r.meta.totalSize-1 ||
+			gotTotal != r.meta.totalSize ||
+			(resp.ContentLength >= 0 && resp.ContentLength != r.remaining) ||
+			resp.Header.Get("ETag") != r.meta.etag ||
+			resp.Header.Get("Last-Modified") != r.meta.lastModified {
+			_ = resp.Body.Close()
+			if r.cache != nil && r.cache.isGenerationValid(r.metaKey, r.metaGen) {
+				r.cache.evictScopeFile(r.metaKey)
+			}
+			r.err = errRangeContinuationMismatch
+			return 0, r.err
+		}
+		if r.cache != nil && !r.cache.isGenerationValid(r.metaKey, r.metaGen) {
+			_ = resp.Body.Close()
+			r.err = errRangeContinuationMismatch
+			return 0, r.err
+		}
+		r.tail = resp.Body
+	}
+	if int64(len(p)) > r.remaining {
+		p = p[:r.remaining]
+	}
+	n, err := r.tail.Read(p)
+	r.remaining -= int64(n)
+	if err == io.EOF {
+		if r.remaining > 0 {
+			r.err = io.ErrUnexpectedEOF
+			return n, r.err
+		}
+		return n, io.EOF
+	}
+	if err != nil {
+		r.err = err
+		return n, err
+	}
+	return n, nil
+}
+
+func (r *rangeTailReader) Close() error {
+	r.closed = true
+	if r.tail != nil {
+		err := r.tail.Close()
+		r.tail = nil
+		return err
+	}
+	return nil
 }

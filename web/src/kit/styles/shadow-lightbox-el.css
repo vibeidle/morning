@@ -10,7 +10,17 @@
 .ib:focus-visible { outline: 2px solid var(--_rg); outline-offset: 2px; }
 .st { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 16px 56px 24px; }
 .st img, .st video { max-width: calc(100vw - 112px); max-height: calc(100vh - 96px); object-fit: contain; border-radius: var(--_rk); box-shadow: var(--_sd); transition: transform 120ms ease; transform-origin: center center; }
+.st img.hl { position: absolute; opacity: 0; pointer-events: none; }
 .st video { background: #000; }
+.ld { position: absolute; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 999px; background: var(--_po); color: var(--_pf); border: 1px solid var(--_bd); box-shadow: var(--_sp); pointer-events: none; }
+.ld.sub { top: auto; bottom: 20px; right: 20px; width: 28px; height: 28px; opacity: .88; }
+.ld svg { animation: mk-spin 900ms linear infinite; }
+@keyframes mk-spin { to { transform: rotate(360deg); } }
+.eb { display: inline-flex; align-items: center; gap: 8px; padding: 12px 16px; border: 1px dashed var(--_bd); border-radius: var(--_rk); background: var(--_po); color: var(--_mf); font: inherit; font-size: 13px; box-shadow: var(--_sd); }
+.eb.ov { position: absolute; bottom: 20px; z-index: 2; }
+.rb { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--_in); border-radius: var(--_rc); background: var(--_cd); color: var(--_pr); font: inherit; font-size: 12px; cursor: pointer; }
+.rb:hover { background: var(--_hv); }
+.rb:focus-visible { outline: 2px solid var(--_rg); outline-offset: 2px; }
 .nv { position: fixed; top: 50%; transform: translateY(-50%); z-index: 2; width: 36px; height: 36px; }
 .nv.pr { left: 14px; }
 .nv.nx { right: 14px; }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/rs/zerolog"
 	"gorm.io/gorm"
 
 	"github.com/vibeidle/morning/internal/base/channelclient"
@@ -13,7 +14,32 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/pkg/errors"
 	"github.com/vibeidle/morning/pkg/mediaref"
+	"github.com/vibeidle/morning/pkg/xlog"
 )
+
+const fileResolveWarnWindow = 30 * time.Second
+
+func (s *Service) warnFileResolveFailure(ctx context.Context, id base.ChannelID, op string, err error) {
+	if err == nil || ctx.Err() != nil {
+		return
+	}
+	now := time.Now()
+	key := op + ":" + string(id)
+	s.fileResolveWarnMu.Lock()
+	if s.fileResolveWarn == nil {
+		s.fileResolveWarn = make(map[string]time.Time)
+	}
+	if prev, ok := s.fileResolveWarn[key]; ok && now.Sub(prev) < fileResolveWarnWindow {
+		s.fileResolveWarnMu.Unlock()
+		return
+	}
+	if len(s.fileResolveWarn) > 1024 {
+		clear(s.fileResolveWarn)
+	}
+	s.fileResolveWarn[key] = now
+	s.fileResolveWarnMu.Unlock()
+	xlog.WithError(zerolog.Ctx(ctx).Warn().Str("channelID", string(id)).Str("op", op), err).Msg("internal file.resolve failed")
+}
 
 // ResolveFiles returns current read URLs for references in one Channel, with the same length and order as refs.
 //
@@ -54,9 +80,12 @@ func (s *Service) ResolveFiles(ctx context.Context, id base.ChannelID, refs []me
 		for i := range refs {
 			raws[i] = result[i].Ref
 		}
-		items, err = client.ResolveFiles(ctx, raws)
+		items, err = client.ResolveFiles(withSkipToolLog(ctx), raws)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if err != nil {
+			s.warnFileResolveFailure(ctx, id, "resolve", err)
 		}
 		if remote && errors.Is(err, errors.ErrUnavailable) {
 			for i := range result {
