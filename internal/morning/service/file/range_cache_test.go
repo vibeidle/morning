@@ -532,3 +532,149 @@ func TestRangeCacheOpenZeroPassthroughDirectAndUncacheable(t *testing.T) {
 		t.Fatalf("no-store passthrough: handled=%v err=%v resp=%v, want handled=false", handled, err, respNoStore)
 	}
 }
+
+func TestRangeCacheOpenZeroContinuationAbortsOnGenerationInvalidation(t *testing.T) {
+	t.Parallel()
+	const size = 700 << 10
+	dataA := bytes.Repeat([]byte("A"), size)
+	dataB := bytes.Repeat([]byte("B"), size)
+
+	t.Run("invalidated before continuation opens", func(t *testing.T) {
+		t.Parallel()
+		rc := newRangeCache(4 << 20)
+		fileID := base.NewFileID()
+		var tailCalls atomic.Int64
+
+		fetch := func(_ context.Context, h http.Header) (*http.Response, error) {
+			switch h.Get("Range") {
+			case "bytes=0-524287":
+				slice := dataA[:524288]
+				return &http.Response{
+					StatusCode: http.StatusPartialContent,
+					Header: http.Header{
+						"Content-Type":  {"video/mp4"},
+						"Content-Range": {fmt.Sprintf("bytes 0-524287/%d", size)},
+					},
+					ContentLength: int64(len(slice)),
+					Body:          io.NopCloser(bytes.NewReader(slice)),
+				}, nil
+			case "bytes=524288-":
+				tailCalls.Add(1)
+				slice := dataB[524288:]
+				return &http.Response{
+					StatusCode: http.StatusPartialContent,
+					Header: http.Header{
+						"Content-Type":  {"video/mp4"},
+						"Content-Range": {fmt.Sprintf("bytes 524288-%d/%d", size-1, size)},
+					},
+					ContentLength: int64(len(slice)),
+					Body:          io.NopCloser(bytes.NewReader(slice)),
+				}, nil
+			default:
+				return nil, fmt.Errorf("unexpected range %q", h.Get("Range"))
+			}
+		}
+
+		resp, handled, err := rc.tryRead(t.Context(), t.Context(), "ch:m1-pre", fileID, http.MethodGet, http.Header{"Range": {"bytes=0-"}}, fetch)
+		if err != nil || !handled {
+			t.Fatalf("tryRead: handled=%v err=%v", handled, err)
+		}
+		defer resp.Body.Close()
+
+		prefix := make([]byte, 524288)
+		if _, err := io.ReadFull(resp.Body, prefix); err != nil {
+			t.Fatalf("read prefix: %v", err)
+		}
+		if !bytes.Equal(prefix, dataA[:524288]) {
+			t.Fatal("prefix mismatch")
+		}
+
+		// Simulate channel disconnect/eviction before continuation opens.
+		rc.evictScope("ch:m1-pre")
+
+		tail, readErr := io.ReadAll(resp.Body)
+		if !stderrors.Is(readErr, errRangeContinuationMismatch) {
+			t.Fatalf("readErr = %v, want errRangeContinuationMismatch", readErr)
+		}
+		if len(tail) != 0 {
+			t.Fatalf("delivered %d tail bytes after generation invalidation, want 0", len(tail))
+		}
+		if got := tailCalls.Load(); got != 0 {
+			t.Fatalf("continuation upstream called %d times after pre-fetch invalidation, want 0", got)
+		}
+	})
+
+	t.Run("invalidated while continuation fetch is in-flight", func(t *testing.T) {
+		t.Parallel()
+		rc := newRangeCache(4 << 20)
+		fileID := base.NewFileID()
+		var tailBodyClosed atomic.Bool
+
+		fetch := func(_ context.Context, h http.Header) (*http.Response, error) {
+			switch h.Get("Range") {
+			case "bytes=0-524287":
+				slice := dataA[:524288]
+				return &http.Response{
+					StatusCode: http.StatusPartialContent,
+					Header: http.Header{
+						"Content-Type":  {"video/mp4"},
+						"Content-Range": {fmt.Sprintf("bytes 0-524287/%d", size)},
+					},
+					ContentLength: int64(len(slice)),
+					Body:          io.NopCloser(bytes.NewReader(slice)),
+				}, nil
+			case "bytes=524288-":
+				// Simulate channel disconnect + reconnect happening mid-fetch, returning equal-length B without ETag/Last-Modified.
+				rc.evictScope("ch:m1-inflight")
+				slice := dataB[524288:]
+				return &http.Response{
+					StatusCode: http.StatusPartialContent,
+					Header: http.Header{
+						"Content-Type":  {"video/mp4"},
+						"Content-Range": {fmt.Sprintf("bytes 524288-%d/%d", size-1, size)},
+					},
+					ContentLength: int64(len(slice)),
+					Body: &trackCloseReader{
+						r:      bytes.NewReader(slice),
+						closed: &tailBodyClosed,
+					},
+				}, nil
+			default:
+				return nil, fmt.Errorf("unexpected range %q", h.Get("Range"))
+			}
+		}
+
+		resp, handled, err := rc.tryRead(t.Context(), t.Context(), "ch:m1-inflight", fileID, http.MethodGet, http.Header{"Range": {"bytes=0-"}}, fetch)
+		if err != nil || !handled {
+			t.Fatalf("tryRead: handled=%v err=%v", handled, err)
+		}
+		defer resp.Body.Close()
+
+		prefix := make([]byte, 524288)
+		if _, err := io.ReadFull(resp.Body, prefix); err != nil {
+			t.Fatalf("read prefix: %v", err)
+		}
+
+		tail, readErr := io.ReadAll(resp.Body)
+		if !stderrors.Is(readErr, errRangeContinuationMismatch) {
+			t.Fatalf("readErr = %v, want errRangeContinuationMismatch", readErr)
+		}
+		if len(tail) != 0 {
+			t.Fatalf("spliced %d bytes from replacement generation, want 0", len(tail))
+		}
+		if !tailBodyClosed.Load() {
+			t.Fatal("continuation response body was not closed on generation mismatch")
+		}
+	})
+}
+
+type trackCloseReader struct {
+	r      io.Reader
+	closed *atomic.Bool
+}
+
+func (t *trackCloseReader) Read(p []byte) (int, error) { return t.r.Read(p) }
+func (t *trackCloseReader) Close() error {
+	t.closed.Store(true)
+	return nil
+}

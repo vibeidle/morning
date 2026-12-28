@@ -38,6 +38,8 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   #zoom = 1;
   #mountedSig: string | null = null;
   #stageGen = 0;
+  #renderScheduled = false;
+  #renderTicket = 0;
   #mediaCleanups: Array<() => void> = [];
   #unsubLayer: (() => void) | undefined;
   #unsubKey: (() => void) | undefined;
@@ -82,7 +84,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
       this.#teardownOpenState();
     });
     if (this.hasAttribute("open") && getAttr(this, "open")?.trim().toLowerCase() !== "false") {
-      this.#setOpen(true, "api", false);
+      this.#setOpen(true, "api", false, false);
     }
   }
 
@@ -91,15 +93,22 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     if (name === "open") {
       const want = newVal !== null && newVal.trim().toLowerCase() !== "false";
       if (this.isConnected && want !== this.#isOpen) {
-        this.#setOpen(want, "api");
+        this.#setOpen(want, "api", true, false);
       }
       return;
     }
     if (name === "index") {
       const parsed = Number.parseInt(newVal ?? "0", 10);
+      const prev = this.#index;
       this.#index = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+      this.#clampIndex();
+      if (this.#isOpen) {
+        if (this.#index !== prev && this.#mountedSig !== null) this.#zoom = 1;
+        this.#scheduleRender();
+      }
+      return;
     }
-    if (this.#isOpen) this.#renderStage();
+    if (this.#isOpen) this.#scheduleRender();
   }
 
   get open(): boolean {
@@ -108,7 +117,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   set open(v: boolean) {
     const next = Boolean(v);
     if (this.isConnected) {
-      this.#setOpen(next, "api");
+      this.#setOpen(next, "api", true, false);
     } else {
       setBoolAttr(this, "open", next, false);
     }
@@ -127,7 +136,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   set items(v: readonly MkLightboxItem[] | undefined) {
     this.#items = Array.isArray(v) ? [...v] : undefined;
     this.#clampIndex();
-    if (this.#isOpen) this.#renderStage();
+    if (this.#isOpen) this.#scheduleRender();
   }
 
   get index(): number {
@@ -135,10 +144,14 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   }
   set index(v: number) {
     const next = Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
+    const prev = this.#index;
     this.#index = next;
     this.#clampIndex();
     putAttr(this, "index", String(this.#index));
-    if (this.#isOpen) this.#renderStage();
+    if (this.#isOpen) {
+      if (this.#index !== prev && this.#mountedSig !== null) this.#zoom = 1;
+      this.#scheduleRender();
+    }
   }
 
   get zoom(): number {
@@ -148,11 +161,19 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   /** Opens the lightbox, optionally jumping to a specific gallery index. */
   show(index?: number): void {
     if (typeof index === "number" && Number.isFinite(index)) {
+      const prev = this.#index;
       this.#index = Math.max(0, Math.floor(index));
       this.#clampIndex();
+      if (this.#isOpen && this.#index !== prev && this.#mountedSig !== null) {
+        this.#zoom = 1;
+      }
       putAttr(this, "index", String(this.#index));
     }
-    this.#setOpen(true, "api");
+    if (this.#isOpen) {
+      this.#renderStage();
+      return;
+    }
+    this.#setOpen(true, "api", true, true);
   }
 
   /** Closes the lightbox, pauses video playback, and restores focus. */
@@ -211,14 +232,30 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   }
 
   #clampIndex(): void {
-    const len = this.#resolvedItems().length;
-    if (len === 0) {
-      this.#index = 0;
-    } else if (this.#index >= len) {
-      this.#index = len - 1;
-    } else if (this.#index < 0) {
+    if (this.#index < 0) {
       this.#index = 0;
     }
+    const len = this.#resolvedItems().length;
+    if (len > 0 && this.#index >= len) {
+      this.#index = len - 1;
+    }
+  }
+
+  #cancelScheduledRender(): void {
+    this.#renderScheduled = false;
+    this.#renderTicket += 1;
+  }
+
+  #scheduleRender(): void {
+    if (!this.#isOpen || this.#renderScheduled) return;
+    this.#renderScheduled = true;
+    const ticket = this.#renderTicket;
+    queueMicrotask(() => {
+      if (ticket !== this.#renderTicket) return;
+      this.#renderScheduled = false;
+      if (!this.#isOpen || !this.isConnected) return;
+      this.#renderStage();
+    });
   }
 
   #activeKind(): "image" | "video" | null {
@@ -280,6 +317,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   }
 
   #teardownOpenState(): void {
+    this.#cancelScheduledRender();
     this.#releaseStageMedia();
     this.#unsubLayer?.();
     this.#unsubLayer = undefined;
@@ -288,7 +326,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     this.#isOpen = false;
   }
 
-  #setOpen(next: boolean, reason: MkLightboxCloseReason, shouldEmit = true): void {
+  #setOpen(next: boolean, reason: MkLightboxCloseReason, shouldEmit = true, syncRender = true): void {
     if (next === this.#isOpen) return;
     this.#isOpen = next;
     setBoolAttr(this, "open", next, false);
@@ -298,7 +336,11 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
       this.#zoom = 1;
       this.#clampIndex();
       this.style.zIndex = String(nextOverlayZIndex());
-      this.#renderStage();
+      if (syncRender) {
+        this.#renderStage();
+      } else {
+        this.#scheduleRender();
+      }
       this.#unsubLayer?.();
       this.#unsubLayer = registerCloseLayer(() => {
         if (!this.#isOpen) return false;
@@ -395,6 +437,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   }
 
   #renderStage(forceRebuild = false): void {
+    this.#cancelScheduledRender();
     const list = this.#resolvedItems();
     this.#clampIndex();
     const item = list[this.#index];
@@ -440,6 +483,17 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     ]);
 
     if (!forceRebuild && this.#mountedSig !== null && this.#mountedSig === sig && this.#stage.childElementCount > 0) {
+      if (isImg) {
+        this.#setZoom(this.#zoom);
+        for (const img of this.#stage.querySelectorAll("img")) {
+          img.alt = label;
+        }
+      } else {
+        const video = this.#stage.querySelector("video");
+        if (video) {
+          putAttr(video, "aria-label", label);
+        }
+      }
       return;
     }
 

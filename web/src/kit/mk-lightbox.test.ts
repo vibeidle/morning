@@ -286,4 +286,143 @@ describe("<mk-lightbox>", () => {
     expect(full3).toBeTruthy();
     expect(full3).not.toBe(full2);
   });
+
+  it("coalesces React controlled open -> index -> items updates on first open and reopen without mounting wrong items", async () => {
+    const srcSpy = spyVideoSrcAssignments();
+    const playedSrcs: string[] = [];
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
+      playedSrcs.push(this.getAttribute("src") ?? "");
+      return Promise.resolve();
+    });
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const loadSpy = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+
+    try {
+      const items: MkLightboxItem[] = [
+        { src: "https://example.com/v0.mp4", kind: "video", alt: "Video 0" },
+        { src: "https://example.com/v1.mp4", kind: "video", alt: "Video 1" },
+        { src: "https://example.com/v2.mp4", kind: "video", alt: "Video 2" },
+      ];
+
+      const lb = document.createElement("mk-lightbox");
+      lb.open = false;
+      lb.index = 0;
+      lb.items = [];
+      document.body.append(lb);
+
+      lb.open = true;
+      lb.index = 1;
+      lb.items = items.map((item) => ({ ...item }));
+      queueMicrotask(() => {
+        lb.items = items.map((item) => ({ ...item }));
+        lb.index = 1;
+        lb.open = true;
+      });
+
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(lb.index).toBe(1);
+      expect(srcSpy.assigned.map((a) => a.value)).toEqual(["https://example.com/v1.mp4"]);
+      expect(playedSrcs).toEqual(["https://example.com/v1.mp4"]);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(pauseSpy).not.toHaveBeenCalled();
+
+      lb.next();
+      expect(lb.index).toBe(2);
+      expect(srcSpy.assigned.map((a) => a.value)).toEqual([
+        "https://example.com/v1.mp4",
+        "https://example.com/v2.mp4",
+      ]);
+
+      lb.open = false;
+      expect(lb.shadowRoot!.querySelector("video")).toBeNull();
+      srcSpy.assigned.length = 0;
+      playedSrcs.length = 0;
+      playSpy.mockClear();
+      pauseSpy.mockClear();
+      loadSpy.mockClear();
+
+      lb.open = true;
+      lb.index = 1;
+      lb.items = items.map((item) => ({ ...item }));
+
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(lb.index).toBe(1);
+      expect(srcSpy.assigned.map((a) => a.value)).toEqual(["https://example.com/v1.mp4"]);
+      expect(playedSrcs).toEqual(["https://example.com/v1.mp4"]);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(pauseSpy).not.toHaveBeenCalled();
+      expect(loadSpy).not.toHaveBeenCalled();
+
+      lb.open = false;
+      srcSpy.assigned.length = 0;
+      playedSrcs.length = 0;
+      lb.open = true;
+      lb.index = 0;
+      lb.open = false;
+      await Promise.resolve();
+      expect(srcSpy.assigned).toHaveLength(0);
+      expect(playedSrcs).toHaveLength(0);
+    } finally {
+      srcSpy.restore();
+    }
+  });
+
+  it("syncs zoom transform, toolbar label, and alt/aria-label when adjacent items reuse the same media signature", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.resolve());
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+
+    const sameImageUrl = "https://example.com/shared.png";
+    const imageItems: MkLightboxItem[] = [
+      { src: sameImageUrl, kind: "image", alt: "first" },
+      { src: sameImageUrl, kind: "image", alt: "second" },
+    ];
+    const lb = document.createElement("mk-lightbox");
+    lb.items = imageItems;
+    document.body.append(lb);
+
+    lb.show(0);
+    const img0 = lb.shadowRoot!.querySelector<HTMLImageElement>("img")!;
+    const zoomLabel = lb.shadowRoot!.querySelector<HTMLButtonElement>('[part="zoom-reset-btn"]')!;
+    expect(img0.alt).toBe("first");
+    expect(zoomLabel.textContent).toBe("100%");
+
+    lb.zoomIn();
+    expect(lb.zoom).toBe(1.25);
+    expect(img0.style.transform).toBe("scale(1.25)");
+    expect(zoomLabel.textContent).toBe("125%");
+
+    lb.items = imageItems.map((item) => ({ ...item }));
+    await Promise.resolve();
+    expect(lb.shadowRoot!.querySelector("img")).toBe(img0);
+    expect(lb.zoom).toBe(1.25);
+    expect(img0.style.transform).toBe("scale(1.25)");
+    expect(zoomLabel.textContent).toBe("125%");
+
+    lb.next();
+    expect(lb.index).toBe(1);
+    expect(lb.zoom).toBe(1);
+    expect(lb.shadowRoot!.querySelector("img")).toBe(img0);
+    expect(img0.style.transform).toBe("");
+    expect(zoomLabel.textContent).toBe("100%");
+    expect(img0.alt).toBe("second");
+
+    const sameVideoUrl = "https://example.com/shared.mp4";
+    lb.close();
+    lb.items = [
+      { src: sameVideoUrl, kind: "video", alt: "clip-one" },
+      { src: sameVideoUrl, kind: "video", alt: "clip-two" },
+    ];
+    lb.show(0);
+    const vid0 = lb.shadowRoot!.querySelector("video")!;
+    expect(vid0.getAttribute("aria-label")).toBe("clip-one");
+
+    lb.next();
+    expect(lb.shadowRoot!.querySelector("video")).toBe(vid0);
+    expect(vid0.getAttribute("aria-label")).toBe("clip-two");
+  });
 });

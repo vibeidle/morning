@@ -169,6 +169,11 @@ func (c *rangeCache) evictScope(scope string) {
 			seen[metaKey] = struct{}{}
 		}
 	}
+	for metaKey := range c.fileGen {
+		if metaKey.scope == scope {
+			seen[metaKey] = struct{}{}
+		}
+	}
 	for metaKey := range seen {
 		c.evictScopeFileLocked(metaKey)
 		c.bumpOrDeleteGenLocked(metaKey)
@@ -190,6 +195,11 @@ func (c *rangeCache) evictFile(fileID base.FileID) {
 		}
 	}
 	for metaKey := range c.active {
+		if metaKey.fileID == fileID {
+			seen[metaKey] = struct{}{}
+		}
+	}
+	for metaKey := range c.fileGen {
 		if metaKey.fileID == fileID {
 			seen[metaKey] = struct{}{}
 		}
@@ -237,6 +247,29 @@ func (c *rangeCache) evictOverflowLocked() {
 	for c.usedBytes > c.maxBytes && c.chunkList.Len() > 0 {
 		c.removeChunkElemLocked(c.chunkList.Back())
 	}
+}
+
+func (c *rangeCache) isGenerationValid(metaKey rangeMetaKey, expectedGen uint64) bool {
+	if expectedGen == 0 {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	curGen, ok := c.fileGen[metaKey]
+	if !ok || curGen != expectedGen {
+		return false
+	}
+	elem, ok := c.metaMap[metaKey]
+	if !ok {
+		return false
+	}
+	meta := elem.Value.(*rangeFileMeta)
+	if !c.now().Before(meta.expiresAt) {
+		c.evictScopeFileLocked(metaKey)
+		c.bumpOrDeleteGenLocked(metaKey)
+		return false
+	}
+	return meta.gen == expectedGen
 }
 
 func (c *rangeCache) getMeta(metaKey rangeMetaKey) *rangeFileMeta {
@@ -568,6 +601,7 @@ func (c *rangeCache) tryRead(
 					ctx:        ctx,
 					cache:      c,
 					metaKey:    metaKey,
+					metaGen:    firstMeta.gen,
 					meta:       firstMeta,
 					nextOffset: c.chunkSize,
 					prefix:     firstChunk.data,
@@ -877,6 +911,7 @@ type rangeTailReader struct {
 	ctx        context.Context
 	cache      *rangeCache
 	metaKey    rangeMetaKey
+	metaGen    uint64
 	meta       *rangeFileMeta
 	nextOffset int64
 	prefix     []byte
@@ -908,6 +943,10 @@ func (r *rangeTailReader) Read(p []byte) (int, error) {
 			r.err = err
 			return 0, err
 		}
+		if r.cache != nil && !r.cache.isGenerationValid(r.metaKey, r.metaGen) {
+			r.err = errRangeContinuationMismatch
+			return 0, r.err
+		}
 		resp, err := r.fetch(r.ctx, http.Header{"Range": {fmt.Sprintf("bytes=%d-", r.nextOffset)}})
 		if err != nil {
 			r.err = err
@@ -924,9 +963,14 @@ func (r *rangeTailReader) Read(p []byte) (int, error) {
 			resp.Header.Get("ETag") != r.meta.etag ||
 			resp.Header.Get("Last-Modified") != r.meta.lastModified {
 			_ = resp.Body.Close()
-			if r.cache != nil {
+			if r.cache != nil && r.cache.isGenerationValid(r.metaKey, r.metaGen) {
 				r.cache.evictScopeFile(r.metaKey)
 			}
+			r.err = errRangeContinuationMismatch
+			return 0, r.err
+		}
+		if r.cache != nil && !r.cache.isGenerationValid(r.metaKey, r.metaGen) {
+			_ = resp.Body.Close()
 			r.err = errRangeContinuationMismatch
 			return 0, r.err
 		}

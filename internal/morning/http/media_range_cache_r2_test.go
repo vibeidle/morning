@@ -782,3 +782,198 @@ func TestPublicFileRangeCacheOpenZeroStreamingAndC1Abort(t *testing.T) {
 		}
 	})
 }
+
+type pauseAtBytesWriter struct {
+	http.ResponseWriter
+	limit   int64
+	written int64
+	paused  chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *pauseAtBytesWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	w.written += int64(n)
+	if err == nil && w.written >= w.limit {
+		w.once.Do(func() {
+			if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			close(w.paused)
+			<-w.release
+		})
+	}
+	return n, err
+}
+
+func (w *pauseAtBytesWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *pauseAtBytesWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func TestPublicFileRangeCacheOpenZeroReconnectAbortsWithoutValidators(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		const size = 700 << 10
+		dataA := bytes.Repeat([]byte("A"), size)
+		dataB := bytes.Repeat([]byte("B"), size)
+		fileID := base.NewFileID()
+
+		var aRangesMu sync.Mutex
+		var aRanges []string
+		srcA := &rawStatusSource{account: "m1-open-reconnect"}
+		srcA.handler = func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.URL.Path, "/files/") {
+				http.NotFound(w, r)
+				return
+			}
+			aRangesMu.Lock()
+			aRanges = append(aRanges, r.Header.Get("Range"))
+			aRangesMu.Unlock()
+			w.Header().Set("Content-Type", "video/mp4")
+			// Intentionally no ETag and no Last-Modified.
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(dataA))
+		}
+
+		s, _, _ := newRangeTestEnv(t, store)
+		chSvc := s.channels.(*channel.Service)
+		var info model.Channel
+		sessA := channeltest.Connect(t, chSvc, srcA, func(_ context.Context, ch model.Channel) (model.Channel, error) {
+			info = ch
+			return ch, nil
+		})
+		if err := store.CreateFile(t.Context(), &model.File{
+			ID:        fileID,
+			Role:      model.FileRoleKnown,
+			ChannelID: info.ID,
+			Size:      -1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		var gateActive atomic.Bool
+		gateActive.Store(true)
+		innerHandler := s.Handler()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if gateActive.CompareAndSwap(true, false) {
+				pw := &pauseAtBytesWriter{
+					ResponseWriter: w,
+					limit:          512 << 10,
+					paused:         paused,
+					release:        release,
+				}
+				innerHandler.ServeHTTP(pw, r)
+				return
+			}
+			innerHandler.ServeHTTP(w, r)
+		}))
+		defer srv.Close()
+
+		type readResult struct {
+			status int
+			body   []byte
+			err    error
+		}
+		resCh := make(chan readResult, 1)
+		go func() {
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(fileID)+".mp4", nil)
+			req.Header.Set("Range", "bytes=0-")
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				resCh <- readResult{err: err}
+				return
+			}
+			body, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			resCh <- readResult{status: resp.StatusCode, body: body, err: readErr}
+		}()
+
+		select {
+		case <-paused:
+		case <-time.After(5 * time.Second):
+			t.Fatal("handler did not pause after flushing chunk 0")
+		}
+
+		// Disconnect channel A and wait until offline (triggers InvalidateChannel).
+		if err := sessA.Close(); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for chSvc.IsOnline(info.ID) {
+			if time.Now().After(deadline) {
+				t.Fatal("channel A did not go offline")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		// Reconnect same account with equal-length file B, also lacking ETag and Last-Modified.
+		var bRangesMu sync.Mutex
+		var bRanges []string
+		srcB := &rawStatusSource{account: "m1-open-reconnect"}
+		srcB.handler = func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.URL.Path, "/files/") {
+				http.NotFound(w, r)
+				return
+			}
+			bRangesMu.Lock()
+			bRanges = append(bRanges, r.Header.Get("Range"))
+			bRangesMu.Unlock()
+			w.Header().Set("Content-Type", "video/mp4")
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(dataB))
+		}
+		_ = channeltest.Connect(t, chSvc, srcB, nil)
+		deadline = time.Now().Add(5 * time.Second)
+		for !chSvc.IsOnline(info.ID) {
+			if time.Now().After(deadline) {
+				t.Fatal("channel B did not come online")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		// Release the paused Write; continuation must abort instead of splicing A + B.
+		close(release)
+
+		var res readResult
+		select {
+		case res = <-resCh:
+		case <-time.After(5 * time.Second):
+			t.Fatal("client request did not finish after release")
+		}
+
+		if res.err == nil {
+			t.Fatalf("expected interrupted stream after channel reconnect, got complete response: status=%d len=%d", res.status, len(res.body))
+		}
+		countA := bytes.Count(res.body, []byte("A"))
+		countB := bytes.Count(res.body, []byte("B"))
+		if countA != 512<<10 || countB != 0 {
+			t.Fatalf("unexpected spliced bytes: A=%d B=%d total=%d err=%v, want A=524288 B=0", countA, countB, len(res.body), res.err)
+		}
+		bRangesMu.Lock()
+		gotBRanges := append([]string(nil), bRanges...)
+		bRangesMu.Unlock()
+		if len(gotBRanges) != 0 {
+			t.Fatalf("stale continuation queried replacement channel B ranges=%v, want none", gotBRanges)
+		}
+
+		// Subsequent fresh request cleanly downloads complete file B.
+		reqFresh, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(fileID)+".mp4", nil)
+		reqFresh.Header.Set("Range", "bytes=0-")
+		respFresh, err := srv.Client().Do(reqFresh)
+		if err != nil {
+			t.Fatalf("fresh bytes=0- on B: %v", err)
+		}
+		bodyFresh, err := io.ReadAll(respFresh.Body)
+		_ = respFresh.Body.Close()
+		if err != nil || respFresh.StatusCode != http.StatusPartialContent || !bytes.Equal(bodyFresh, dataB) {
+			t.Fatalf("fresh bytes=0- on B: code=%d len=%d err=%v", respFresh.StatusCode, len(bodyFresh), err)
+		}
+	})
+}
