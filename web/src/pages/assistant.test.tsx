@@ -2203,6 +2203,7 @@ it("keeps concurrent failed steers independently in tray and preserves original 
     });
 
     const retryButtons = within(document.querySelector<HTMLElement>("[data-composer-queue-tray]")!).getAllByRole("button", { name: assistantText.retry });
+    await waitFor(() => expect((retryButtons[0] as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(retryButtons[0]);
     await waitFor(() => expect(posted).toHaveLength(4));
     expect(posted[3]).toEqual({ content: "first-steer", permissionMode: "read_only" });

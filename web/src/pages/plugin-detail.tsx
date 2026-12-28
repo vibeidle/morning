@@ -65,6 +65,7 @@ import { useLeaveGuard } from "@/lib/leave-guard";
 import {
   computePluginAttention,
   effectiveRiskLevel,
+  formatRevisionLabel,
   trackInfoOf,
   updateSwitchTargetOf,
   usesDirectSourceUpdate,
@@ -367,7 +368,7 @@ export default function PluginDetailPage() {
       const item = res.items?.[detail.name];
       if (item?.state === "available") {
         toast.success(
-          formatMessage(pt("VersionsCheckSingleAvailable"), { version: item.revision || "" }),
+          formatMessage(pt("VersionsCheckSingleAvailable"), { version: formatRevisionLabel(item.revision) }),
         );
       } else if (item?.state === "error") {
         toast.error(item.message || pt("VersionsCheckSingleError"));
