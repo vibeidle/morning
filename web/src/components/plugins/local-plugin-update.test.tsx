@@ -425,4 +425,90 @@ describe("local-source plugin direct update", () => {
 
     await waitFor(() => expect(onUpdated).toHaveBeenCalledWith("local-douyin", "0.0.1 (deadbeef)"));
   });
+
+  it("binds approval checkbox to preview digest so cached approval cannot approve a newer refetched digest", async () => {
+    const digestA = "a".repeat(64);
+    const digestB = "c".repeat(64);
+    const pkg = makeLocalDouyinDetail();
+    const postCalls: Array<{ path: string; body: unknown }> = [];
+    let validateCount = 0;
+    let resolveSecondValidate!: (value: ReturnType<typeof ok>) => void;
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/plugins") return ok({ items: [pkg] });
+      if (path === "/api/v1/plugins/jobs") return ok({ items: [] });
+      if (path === "/api/v1/plugins/services") return ok({ items: [] });
+      return ok({});
+    }) as never);
+
+    vi.spyOn(client, "POST").mockImplementation((async (path: string, opts?: { body?: unknown }) => {
+      postCalls.push({ path, body: opts?.body });
+      if (path === "/api/v1/plugins/validate") {
+        validateCount += 1;
+        if (validateCount === 1) {
+          return ok({
+            name: "local-douyin",
+            version: "0.0.2",
+            digest: digestA,
+            permissions: ["exec"],
+            execWarning: true,
+            findings: [],
+          });
+        }
+        return new Promise((resolve) => {
+          resolveSecondValidate = resolve;
+        });
+      }
+      if (path === "/api/v1/plugins/update") return ok({ updated: ["local-douyin"] });
+      return ok({});
+    }) as never);
+
+    const qc = makeQueryClient();
+    renderDetailRoute("/settings/plugins", qc);
+
+    fireEvent.click(await screen.findByRole("button", { name: pluginsChinese.ReviewAndUpdate }));
+    const firstDlg = await screen.findByRole("dialog");
+    expect(await within(firstDlg).findByText(digestA)).toBeTruthy();
+    fireEvent.click(within(firstDlg).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: pluginsChinese.ReviewAndUpdate }));
+    const reopenedDlg = await screen.findByRole("dialog");
+    await waitFor(() => expect(validateCount).toBe(2));
+    expect(within(reopenedDlg).getByText(digestA)).toBeTruthy();
+
+    const checkbox = within(reopenedDlg).getByRole("checkbox");
+    fireEvent.click(checkbox);
+    const submitBtn = within(reopenedDlg).getByRole("button", { name: pluginsChinese.Update }) as HTMLButtonElement;
+    expect(submitBtn.disabled).toBe(true);
+
+    resolveSecondValidate(
+      ok({
+        name: "local-douyin",
+        version: "0.0.2",
+        digest: digestB,
+        permissions: ["exec"],
+        execWarning: true,
+        findings: [],
+      }),
+    );
+
+    expect(await within(reopenedDlg).findByText(digestB)).toBeTruthy();
+    await waitFor(() => expect(checkbox.getAttribute("aria-checked")).toBe("false"));
+    expect(submitBtn.disabled).toBe(true);
+    expect(postCalls.some((c) => c.path === "/api/v1/plugins/update")).toBe(false);
+
+    fireEvent.click(checkbox);
+    expect(checkbox.getAttribute("aria-checked")).toBe("true");
+    expect(submitBtn.disabled).toBe(false);
+    fireEvent.click(submitBtn);
+
+    await waitFor(() =>
+      expect(postCalls).toContainEqual({
+        path: "/api/v1/plugins/update",
+        body: { names: ["local-douyin"], approvedDigests: { "local-douyin": digestB } },
+      }),
+    );
+    expect(postCalls.some((c) => c.path === "/api/v1/plugins/{name}/switch-version")).toBe(false);
+  });
 });

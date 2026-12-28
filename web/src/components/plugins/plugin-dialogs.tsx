@@ -932,16 +932,14 @@ export function PluginArchiveUpdateDialog({
   onClose: () => void;
   onUpdated: (name: string, nextVersion: string) => void;
 }) {
-  const [agree, setAgree] = useState(false);
+  const [agreedDigest, setAgreedDigest] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState("");
 
   useEffect(() => {
-    if (pkg) {
-      setAgree(false);
-      setBusy(false);
-      setSubmitError("");
-    }
+    setAgreedDigest(null);
+    setBusy(false);
+    setSubmitError("");
   }, [pkg]);
 
   const sourceSpec = pkg?.source?.spec ?? "";
@@ -969,6 +967,8 @@ export function PluginArchiveUpdateDialog({
   );
   const hasExec = Boolean(preview?.permissions?.includes("exec") || preview?.execWarning);
   const needsApproval = Boolean(pkg.update?.approvalRequired || addedPerms.length > 0 || hasExec);
+  const currentDigest = preview?.digest ?? "";
+  const agree = Boolean(currentDigest) && agreedDigest === currentDigest;
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
@@ -1065,7 +1065,7 @@ export function PluginArchiveUpdateDialog({
               <label className="flex cursor-pointer items-start gap-2.5 text-sm font-medium">
                 <Checkbox
                   checked={agree}
-                  onCheckedChange={(checked) => setAgree(checked === true)}
+                  onCheckedChange={(checked) => setAgreedDigest(checked === true && currentDigest ? currentDigest : null)}
                   className="mt-0.5"
                 />
                 <span>{hasExec ? pt("SwitchVersionAgreeExec") : pt("SwitchVersionAgreePerm")}</span>
@@ -1080,13 +1080,14 @@ export function PluginArchiveUpdateDialog({
           <Button variant="outline" disabled={busy} onClick={onClose}>{shared.cancel}</Button>
           <Button
             loading={busy}
-            disabled={previewQuery.isPending || previewQuery.isError || (needsApproval && !agree)}
+            disabled={previewQuery.isPending || previewQuery.isFetching || previewQuery.isError || (needsApproval && !agree)}
             onClick={async () => {
+              const approvedDigest = needsApproval ? agreedDigest : null;
+              if (needsApproval && (!approvedDigest || approvedDigest !== currentDigest)) return;
               setBusy(true);
               setSubmitError("");
               try {
-                const approvedDigests =
-                  needsApproval && preview?.digest ? { [pkg.name]: preview.digest } : undefined;
+                const approvedDigests = approvedDigest ? { [pkg.name]: approvedDigest } : undefined;
                 await unwrap(
                   client.POST("/api/v1/plugins/update", {
                     body: {
