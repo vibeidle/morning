@@ -425,4 +425,94 @@ describe("<mk-lightbox>", () => {
     expect(lb.shadowRoot!.querySelector("video")).toBe(vid0);
     expect(vid0.getAttribute("aria-label")).toBe("clip-two");
   });
+
+  it("defers index clamping across shorter-to-longer album reopens for both attribute and pure React prop orders, and clamps genuinely out-of-bounds indices on render", async () => {
+    const srcSpy = spyVideoSrcAssignments();
+    const playedSrcs: string[] = [];
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
+      playedSrcs.push(this.getAttribute("src") ?? "");
+      return Promise.resolve();
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+
+    try {
+      const v0: MkLightboxItem = { src: "https://example.com/v0.mp4", kind: "video", alt: "clip0" };
+      const v1: MkLightboxItem = { src: "https://example.com/v1.mp4", kind: "video", alt: "clip1" };
+      const v2: MkLightboxItem = { src: "https://example.com/v2.mp4", kind: "video", alt: "clip2" };
+      const v3: MkLightboxItem = { src: "https://example.com/v3.mp4", kind: "video", alt: "clip3" };
+
+      const lb = document.createElement("mk-lightbox");
+      document.body.append(lb);
+
+      lb.items = [v3];
+      lb.show(0);
+      lb.close();
+
+      srcSpy.assigned.length = 0;
+      playedSrcs.length = 0;
+      playSpy.mockClear();
+
+      lb.setAttribute("index", "1");
+      lb.items = [v0, v1, v2];
+      lb.setAttribute("open", "");
+      await Promise.resolve();
+
+      const attrVideo = lb.shadowRoot!.querySelector("video")!;
+      const counter = lb.shadowRoot!.querySelector('[part="counter"]')!;
+      expect(lb.index).toBe(1);
+      expect(lb.getAttribute("index")).toBe("1");
+      expect(srcSpy.assigned.map((a) => a.value)).toEqual(["https://example.com/v1.mp4"]);
+      expect(playedSrcs).toEqual(["https://example.com/v1.mp4"]);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(attrVideo.getAttribute("aria-label")).toBe("clip1");
+      expect(counter.textContent).toBe("2 / 3");
+
+      lb.close();
+      lb.items = [v3];
+      lb.open = true;
+      lb.index = 0;
+      await Promise.resolve();
+      lb.open = false;
+
+      srcSpy.assigned.length = 0;
+      playedSrcs.length = 0;
+      playSpy.mockClear();
+
+      lb.open = true;
+      lb.index = 1;
+      lb.items = [v0, v1, v2];
+      await Promise.resolve();
+
+      const propVideo = lb.shadowRoot!.querySelector("video")!;
+      expect(lb.index).toBe(1);
+      expect(lb.getAttribute("index")).toBe("1");
+      expect(srcSpy.assigned.map((a) => a.value)).toEqual(["https://example.com/v1.mp4"]);
+      expect(playedSrcs).toEqual(["https://example.com/v1.mp4"]);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(propVideo.getAttribute("aria-label")).toBe("clip1");
+      expect(counter.textContent).toBe("2 / 3");
+
+      lb.open = false;
+      srcSpy.assigned.length = 0;
+      playedSrcs.length = 0;
+      playSpy.mockClear();
+
+      lb.open = true;
+      lb.index = 9;
+      lb.items = [v0, v1, v2];
+      await Promise.resolve();
+
+      const clampedVideo = lb.shadowRoot!.querySelector("video")!;
+      expect(lb.index).toBe(2);
+      expect(lb.getAttribute("index")).toBe("2");
+      expect(srcSpy.assigned.map((a) => a.value)).toEqual(["https://example.com/v2.mp4"]);
+      expect(playedSrcs).toEqual(["https://example.com/v2.mp4"]);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(clampedVideo.getAttribute("aria-label")).toBe("clip2");
+      expect(counter.textContent).toBe("3 / 3");
+    } finally {
+      srcSpy.restore();
+    }
+  });
 });

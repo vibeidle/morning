@@ -37,9 +37,11 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   #index = 0;
   #zoom = 1;
   #mountedSig: string | null = null;
+  #mountedIndex: number | null = null;
   #stageGen = 0;
   #renderScheduled = false;
   #renderTicket = 0;
+  #syncingIndexAttr = false;
   #mediaCleanups: Array<() => void> = [];
   #unsubLayer: (() => void) | undefined;
   #unsubKey: (() => void) | undefined;
@@ -98,14 +100,10 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
       return;
     }
     if (name === "index") {
+      if (this.#syncingIndexAttr) return;
       const parsed = Number.parseInt(newVal ?? "0", 10);
-      const prev = this.#index;
       this.#index = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
-      this.#clampIndex();
-      if (this.#isOpen) {
-        if (this.#index !== prev && this.#mountedSig !== null) this.#zoom = 1;
-        this.#scheduleRender();
-      }
+      if (this.#isOpen) this.#scheduleRender();
       return;
     }
     if (this.#isOpen) this.#scheduleRender();
@@ -135,7 +133,6 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   }
   set items(v: readonly MkLightboxItem[] | undefined) {
     this.#items = Array.isArray(v) ? [...v] : undefined;
-    this.#clampIndex();
     if (this.#isOpen) this.#scheduleRender();
   }
 
@@ -144,14 +141,9 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   }
   set index(v: number) {
     const next = Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
-    const prev = this.#index;
     this.#index = next;
-    this.#clampIndex();
-    putAttr(this, "index", String(this.#index));
-    if (this.#isOpen) {
-      if (this.#index !== prev && this.#mountedSig !== null) this.#zoom = 1;
-      this.#scheduleRender();
-    }
+    this.#putIndexAttr(this.#index);
+    if (this.#isOpen) this.#scheduleRender();
   }
 
   get zoom(): number {
@@ -161,13 +153,9 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   /** Opens the lightbox, optionally jumping to a specific gallery index. */
   show(index?: number): void {
     if (typeof index === "number" && Number.isFinite(index)) {
-      const prev = this.#index;
       this.#index = Math.max(0, Math.floor(index));
       this.#clampIndex();
-      if (this.#isOpen && this.#index !== prev && this.#mountedSig !== null) {
-        this.#zoom = 1;
-      }
-      putAttr(this, "index", String(this.#index));
+      this.#putIndexAttr(this.#index);
     }
     if (this.#isOpen) {
       this.#renderStage();
@@ -185,6 +173,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   next(): void {
     const list = this.#resolvedItems();
     if (list.length <= 1) return;
+    this.#clampIndex();
     this.#switchIndex((this.#index + 1) % list.length);
   }
 
@@ -192,6 +181,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   prev(): void {
     const list = this.#resolvedItems();
     if (list.length <= 1) return;
+    this.#clampIndex();
     this.#switchIndex((this.#index - 1 + list.length) % list.length);
   }
 
@@ -231,6 +221,15 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     return [];
   }
 
+  #putIndexAttr(val: number): void {
+    this.#syncingIndexAttr = true;
+    try {
+      putAttr(this, "index", String(val));
+    } finally {
+      this.#syncingIndexAttr = false;
+    }
+  }
+
   #clampIndex(): void {
     if (this.#index < 0) {
       this.#index = 0;
@@ -267,7 +266,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
   #switchIndex(nextIdx: number): void {
     this.#index = nextIdx;
     this.#zoom = 1;
-    putAttr(this, "index", String(nextIdx));
+    this.#putIndexAttr(nextIdx);
     const list = this.#resolvedItems();
     const item = list[nextIdx];
     this.#renderStage();
@@ -314,6 +313,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     this.#stage.replaceChildren();
     putAttr(this.#stage, "aria-busy", null);
     this.#mountedSig = null;
+    this.#mountedIndex = null;
   }
 
   #teardownOpenState(): void {
@@ -334,7 +334,6 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     if (next) {
       this.#returnTarget = snapshotReturnTarget();
       this.#zoom = 1;
-      this.#clampIndex();
       this.style.zIndex = String(nextOverlayZIndex());
       if (syncRender) {
         this.#renderStage();
@@ -440,6 +439,12 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     this.#cancelScheduledRender();
     const list = this.#resolvedItems();
     this.#clampIndex();
+    if (list.length > 0) {
+      this.#putIndexAttr(this.#index);
+    }
+    if (this.#mountedIndex !== null && this.#mountedIndex !== this.#index) {
+      this.#zoom = 1;
+    }
     const item = list[this.#index];
     putAttr(this.#closeBtn, "aria-label", kitLabels.close());
 
@@ -483,6 +488,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     ]);
 
     if (!forceRebuild && this.#mountedSig !== null && this.#mountedSig === sig && this.#stage.childElementCount > 0) {
+      this.#mountedIndex = this.#index;
       if (isImg) {
         this.#setZoom(this.#zoom);
         for (const img of this.#stage.querySelectorAll("img")) {
@@ -502,6 +508,7 @@ export class MkLightboxElementImpl extends MkElement implements MkLightboxElemen
     }
     this.#releaseStageMedia();
     this.#mountedSig = sig;
+    this.#mountedIndex = this.#index;
     const gen = this.#stageGen;
 
     if (kind === "video") {
