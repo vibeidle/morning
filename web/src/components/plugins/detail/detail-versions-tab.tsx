@@ -1,12 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
+import { sourceDisplayLabel } from "@/components/plugins/plugin-ui-meta";
 import { Button } from "@/components/ui/button";
 import { Badge, LoadError, Skeleton } from "@/components/ui/display";
 import { NativeSelect } from "@/components/ui/form";
 import { ApiError, client, errorMessage, unwrap, type Schemas } from "@/lib/api";
 import {
-  isArchiveSpec,
+  formatRevisionLabel,
+  sourceKindOf,
+  usesDirectSourceUpdate,
   type PluginDetail,
 } from "@/lib/plugin-helpers";
 import { pluginKeys, pluginVersionsQuery } from "@/lib/plugins";
@@ -43,17 +46,14 @@ export function DetailVersionsTab({
   const queryClient = useQueryClient();
   const [checking, setChecking] = useState(false);
 
-  const isArchiveBySpec = Boolean(
-    (detail.source?.spec && isArchiveSpec(detail.source.spec)) || detail.update?.directArchive,
-  );
+  const isDirectSourceByMeta = usesDirectSourceUpdate(detail);
   const versionsQuery = useQuery({
     ...pluginVersionsQuery(detail.name),
-    enabled: !isArchiveBySpec,
+    enabled: !isDirectSourceByMeta,
   });
 
-  const isDirectArchiveFallback =
-    isArchiveBySpec ||
-    Boolean(versionsQuery.data && (versionsQuery.data.directArchive || versionsQuery.data.supportsVersions === false)) ||
+  const isDirectSourceFallback =
+    usesDirectSourceUpdate(detail, versionsQuery.data) ||
     (versionsQuery.isError &&
       versionsQuery.error instanceof ApiError &&
       versionsQuery.error.status === 400 &&
@@ -69,13 +69,13 @@ export function DetailVersionsTab({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: pluginKeys.all() }),
         queryClient.invalidateQueries({ queryKey: pluginKeys.detail(detail.name) }),
-        !isDirectArchiveFallback ? versionsQuery.refetch() : Promise.resolve(),
+        !isDirectSourceFallback ? versionsQuery.refetch() : Promise.resolve(),
       ]);
       const item = res.items?.[detail.name];
       if (item?.state === "available") {
         toast.success(
           formatMessage(pt("VersionsCheckSingleAvailable"), {
-            version: item.revision || "",
+            version: formatRevisionLabel(item.revision),
           }),
         );
       } else if (item?.state === "error") {
@@ -90,16 +90,18 @@ export function DetailVersionsTab({
     }
   };
 
-  if (isDirectArchiveFallback) {
+  if (isDirectSourceFallback) {
+    const isLocalSource = sourceKindOf(detail) === "local";
     const update = detail.update;
     const hasUpdate = update?.state === "available";
+    const displayUpdateVersion = formatRevisionLabel(update?.revision);
     return (
       <div className="grid max-w-[880px] gap-6">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex min-w-[200px] flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
             <span className="text-xl font-semibold tabular text-foreground">{detail.version || "—"}</span>
             <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
-              {pt("TrackArchive")}
+              {isLocalSource ? sourceDisplayLabel(detail) : pt("TrackArchive")}
             </Badge>
             {update?.state === "current" && (
               <span className="text-sm text-muted-foreground">{pt("StatusUpToDate")}</span>
@@ -111,7 +113,7 @@ export function DetailVersionsTab({
               <span className="text-sm text-warning">
                 {formatMessage(
                   pt(update.approvalRequired ? "StatusUpdatePendingApproval" : "StatusUpdateAvailable"),
-                  { version: update.revision || "" },
+                  { version: displayUpdateVersion },
                 )}
               </span>
             )}
@@ -121,7 +123,7 @@ export function DetailVersionsTab({
             <Button size="sm" onClick={onRequestArchiveUpdate}>
               {update?.approvalRequired
                 ? pt("ReviewAndUpdate")
-                : formatMessage(pt("UpdateTo"), { version: update?.revision || "" })}
+                : formatMessage(pt("UpdateTo"), { version: displayUpdateVersion })}
             </Button>
           )}
           <Button size="sm" variant="outline" disabled={checking} onClick={() => void handleCheck()}>
@@ -130,10 +132,14 @@ export function DetailVersionsTab({
         </div>
 
         <div className="grid gap-3 rounded-card border border-border bg-card p-5 text-sm">
-          <p className="text-muted-foreground">{pt("VersionsArchiveNote")}</p>
+          <p className="text-muted-foreground">
+            {pt(isLocalSource ? "VersionsLocalNote" : "VersionsArchiveNote")}
+          </p>
           {detail.source?.spec && (
             <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2">
-              <span className="text-muted-foreground">{pt("VersionsArchiveSourceLabel")}</span>
+              <span className="text-muted-foreground">
+                {pt(isLocalSource ? "VersionsLocalSourceLabel" : "VersionsArchiveSourceLabel")}
+              </span>
               <span className="font-mono text-xs text-foreground wrap-anywhere">{detail.source.spec}</span>
             </div>
           )}

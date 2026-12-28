@@ -180,6 +180,55 @@ export function isArchiveSpec(spec: string): boolean {
   return /^https?:\/\//i.test(pathPart) && /\.(tar\.gz|tgz|zip|morning-plugin\.json)$/i.test(pathPart);
 }
 
+const HEX_DIGEST_RE = /^[0-9a-f]{40,64}$/i;
+
+/** Formats a revision/digest for UI labels, shortening 40-64 char hex hashes to 8 chars. */
+export function formatRevisionLabel(revision: string | undefined): string {
+  const trimmed = revision?.trim() ?? "";
+  if (!trimmed) return "";
+  return HEX_DIGEST_RE.test(trimmed) ? trimmed.slice(0, 8) : trimmed;
+}
+
+/**
+ * Formats the target version displayed in the direct source update dialog.
+ * Prefers preview.version when available; if the version string did not change,
+ * appends the short digest so local/archive content updates remain distinguishable.
+ */
+export function formatDirectUpdateVersion(
+  fromVersion: string | undefined,
+  previewVersion: string | undefined,
+  previewDigest: string | undefined,
+  updateRevision: string | undefined,
+): string {
+  const cleanPreviewVersion = previewVersion?.trim() ?? "";
+  if (cleanPreviewVersion) {
+    if (fromVersion && cleanPreviewVersion === fromVersion) {
+      const digest = formatRevisionLabel(previewDigest || updateRevision);
+      return digest && digest !== cleanPreviewVersion
+        ? `${cleanPreviewVersion} (${digest})`
+        : cleanPreviewVersion;
+    }
+    return cleanPreviewVersion;
+  }
+  return formatRevisionLabel(previewDigest || updateRevision);
+}
+
+/**
+ * Returns true when a plugin must update directly via POST /plugins/validate + POST /plugins/update
+ * instead of POST /plugins/{name}/switch-version (tracked local directories and direct archives).
+ */
+export function usesDirectSourceUpdate(
+  pkg: Pick<PluginPackage, "origin" | "builtin" | "source" | "update">,
+  cachedVersions?: Pick<Schemas["http.PluginVersionsResp"], "directArchive" | "supportsVersions"> | null,
+): boolean {
+  const spec = pkg.source?.spec?.trim() ?? "";
+  if (sourceKindOf(pkg) === "local" && Boolean(spec)) return true;
+  if (trackInfoOf(pkg).mode === "archive") return true;
+  if (pkg.update?.directArchive) return true;
+  if (cachedVersions?.directArchive || cachedVersions?.supportsVersions === false) return true;
+  return false;
+}
+
 export function trackInfoOf(pkg: Pick<PluginPackage, "origin" | "builtin" | "source" | "update">): TrackInfo {
   const kind = sourceKindOf(pkg);
   if (kind === "local" || kind === "dev" || kind === "builtin") return { mode: "none" };

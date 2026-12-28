@@ -65,8 +65,10 @@ import { useLeaveGuard } from "@/lib/leave-guard";
 import {
   computePluginAttention,
   effectiveRiskLevel,
+  formatRevisionLabel,
   trackInfoOf,
   updateSwitchTargetOf,
+  usesDirectSourceUpdate,
   type PluginAttentionItem,
   type PluginDetail,
   type PluginJob,
@@ -366,7 +368,7 @@ export default function PluginDetailPage() {
       const item = res.items?.[detail.name];
       if (item?.state === "available") {
         toast.success(
-          formatMessage(pt("VersionsCheckSingleAvailable"), { version: item.revision || "" }),
+          formatMessage(pt("VersionsCheckSingleAvailable"), { version: formatRevisionLabel(item.revision) }),
         );
       } else if (item?.state === "error") {
         toast.error(item.message || pt("VersionsCheckSingleError"));
@@ -446,7 +448,7 @@ export default function PluginDetailPage() {
         key: "automation",
         show: detail.automationGroups.length > 0 || detail.standaloneRules.length > 0,
       },
-      { key: "versions", show: track.mode !== "none" },
+      { key: "versions", show: track.mode !== "none" || usesDirectSourceUpdate(detail) },
       { key: "activity", show: true },
     ];
 
@@ -517,36 +519,33 @@ export default function PluginDetailPage() {
       setApproveOpen(true);
       return;
     }
-    if (item.kind === "update" && item.updateVersion) {
-      const trackInfo = trackInfoOf(detail);
+    if (item.kind === "update") {
       const cachedVersions = queryClient.getQueryData<Schemas["http.PluginVersionsResp"]>(
         pluginKeys.versions(detail.name),
       );
-      if (
-        trackInfo.mode === "archive" ||
-        cachedVersions?.directArchive ||
-        cachedVersions?.supportsVersions === false
-      ) {
+      if (usesDirectSourceUpdate(detail, cachedVersions)) {
         setArchiveUpdateOpen(true);
         return;
       }
-      const targetInfo = updateSwitchTargetOf(detail);
-      setSwitchReq({
-        pluginName: detail.name,
-        pluginTitle: detail.title || detail.name,
-        fromVersion: detail.version,
-        target: targetInfo.target,
-        targetVersion: item.updateVersion,
-        targetChannel: targetInfo.targetChannel,
-        canUnlockToChannel: targetInfo.canUnlockToChannel,
-        preserveSource: targetInfo.preserveSource,
-        sourceSpec: targetInfo.sourceSpec,
-        currentPermissions: detail.permissions,
-        approvalRequired: Boolean(item.updateRequiresApproval || detail.update?.approvalRequired),
-        isUpgrade: true,
-        defaultLock: false,
-      });
-      return;
+      if (item.updateVersion) {
+        const targetInfo = updateSwitchTargetOf(detail);
+        setSwitchReq({
+          pluginName: detail.name,
+          pluginTitle: detail.title || detail.name,
+          fromVersion: detail.version,
+          target: targetInfo.target,
+          targetVersion: item.updateVersion,
+          targetChannel: targetInfo.targetChannel,
+          canUnlockToChannel: targetInfo.canUnlockToChannel,
+          preserveSource: targetInfo.preserveSource,
+          sourceSpec: targetInfo.sourceSpec,
+          currentPermissions: detail.permissions,
+          approvalRequired: Boolean(item.updateRequiresApproval || detail.update?.approvalRequired),
+          isUpgrade: true,
+          defaultLock: false,
+        });
+        return;
+      }
     }
     handleTabChange(item.tab, { at: item.at });
   };
@@ -678,7 +677,7 @@ export default function PluginDetailPage() {
                         <ExternalLink /> {pt("OpenPage")}
                       </DropdownMenuItem>
                     )}
-                    {track.mode !== "none" && (
+                    {(track.mode !== "none" || usesDirectSourceUpdate(detail)) && (
                       <DropdownMenuItem onSelect={() => void handleCheckUpdates()}>
                         <RefreshCw /> {pt("CheckUpdates")}
                       </DropdownMenuItem>

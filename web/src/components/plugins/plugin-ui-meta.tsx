@@ -17,6 +17,7 @@ import { PluginIcon, type PluginIconSpec } from "@/components/plugins/plugin-ico
 import {
   deterministicToneIndex,
   effectiveRiskLevel,
+  formatRevisionLabel,
   sourceKindOf,
   trackInfoOf,
   type PluginAttentionItem,
@@ -278,16 +279,18 @@ export function attentionDisplay(item: PluginAttentionItem): { text: string; act
       return { text: pt("StatusLoadFailed"), action: pt("ViewError") };
     case "config":
       return { text: pt("StatusMissingConfig"), action: pt("GoToFill") };
-    case "update":
+    case "update": {
+      const displayVersion = formatRevisionLabel(item.updateVersion);
       return item.updateRequiresApproval
         ? {
-            text: formatMessage(pt("StatusUpdatePendingApproval"), { version: item.updateVersion ?? "" }).trim(),
+            text: formatMessage(pt("StatusUpdatePendingApproval"), { version: displayVersion }).trim(),
             action: pt("ReviewAndUpdate"),
           }
         : {
-            text: formatMessage(pt("StatusUpdateAvailable"), { version: item.updateVersion ?? "" }).trim(),
+            text: formatMessage(pt("StatusUpdateAvailable"), { version: displayVersion }).trim(),
             action: pt("Update"),
           };
+    }
     case "mount":
       return {
         text: formatMessage(pt("StatusPendingMounts"), { count: item.unmountedCount ?? 1 }),
