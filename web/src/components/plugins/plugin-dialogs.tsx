@@ -15,8 +15,10 @@ import { Badge, Skeleton } from "@/components/ui/display";
 import { Checkbox, Field, Input } from "@/components/ui/form";
 import { client, errorMessage, unwrap, type Schemas } from "@/lib/api";
 import {
+  formatDirectUpdateVersion,
   isWarningScanFinding,
   PERMISSION_ORDER,
+  sourceKindOf,
   type PluginDetail,
   type PluginJob,
   type PluginPackage,
@@ -920,13 +922,13 @@ function PluginSwitchVersionDialogBody({
   );
 }
 
-/** Direct archive update review & confirmation dialog backed by POST /validate + POST /plugins/update (approvedDigests). */
+/** Direct source (archive / local directory) update review & confirmation dialog backed by POST /validate + POST /plugins/update (approvedDigests). */
 export function PluginArchiveUpdateDialog({
   pkg,
   onClose,
   onUpdated,
 }: {
-  pkg: Pick<PluginPackage, "name" | "title" | "version" | "permissions" | "source" | "update"> | null;
+  pkg: Pick<PluginPackage, "name" | "title" | "version" | "origin" | "builtin" | "permissions" | "source" | "update"> | null;
   onClose: () => void;
   onUpdated: (name: string, nextVersion: string) => void;
 }) {
@@ -958,7 +960,8 @@ export function PluginArchiveUpdateDialog({
 
   const preview = previewQuery.data;
   const displayName = pkg.title && pkg.title.length <= 20 ? pkg.title : pkg.name;
-  const toVersion = preview?.version || pkg.update?.revision || "";
+  const isLocalSource = sourceKindOf(pkg) === "local";
+  const toVersion = formatDirectUpdateVersion(pkg.version, preview?.version, preview?.digest, pkg.update?.revision);
   const oldPerms = new Set(pkg.permissions ?? []);
   const addedPerms = (preview?.permissions ?? []).filter((p) => !oldPerms.has(p));
   const findings = [...(preview?.findings ?? [])].sort(
@@ -977,7 +980,7 @@ export function PluginArchiveUpdateDialog({
           {pkg.version && toVersion && <ChevronRight className="size-4 text-muted-foreground" aria-hidden />}
           {toVersion && <span className="font-mono text-lg font-semibold text-foreground">{toVersion}</span>}
           <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
-            {pt("TrackArchive")}
+            {isLocalSource ? sourceDisplayLabel(pkg) : pt("TrackArchive")}
           </Badge>
         </div>
 

@@ -53,6 +53,7 @@ import {
   sourceKindOf,
   trackInfoOf,
   updateSwitchTargetOf,
+  usesDirectSourceUpdate,
   type PluginAttentionItem,
   type PluginPackage,
   type PluginSourceKind,
@@ -218,8 +219,10 @@ export default function PluginsInstalledPage() {
     }
     if (gated.length > 0) {
       const first = gated[0]!;
-      const trackInfo = trackInfoOf(first);
-      if (trackInfo.mode === "archive") {
+      const cachedVersions = queryClient.getQueryData<Schemas["http.PluginVersionsResp"]>(
+        pluginKeys.versions(first.name),
+      );
+      if (usesDirectSourceUpdate(first, cachedVersions)) {
         setArchiveUpdateTarget(first);
       } else {
         const targetInfo = updateSwitchTargetOf(first);
@@ -349,29 +352,33 @@ export default function PluginsInstalledPage() {
       setApproveTarget(pkg);
       return;
     }
-    if (item.kind === "update" && item.updateVersion) {
-      const trackInfo = trackInfoOf(pkg);
-      if (trackInfo.mode === "archive") {
+    if (item.kind === "update") {
+      const cachedVersions = queryClient.getQueryData<Schemas["http.PluginVersionsResp"]>(
+        pluginKeys.versions(pkg.name),
+      );
+      if (usesDirectSourceUpdate(pkg, cachedVersions)) {
         setArchiveUpdateTarget(pkg);
         return;
       }
-      const targetInfo = updateSwitchTargetOf(pkg);
-      setSwitchTarget({
-        pluginName: pkg.name,
-        pluginTitle: pkg.title || pkg.name,
-        fromVersion: pkg.version,
-        target: targetInfo.target,
-        targetVersion: item.updateVersion,
-        targetChannel: targetInfo.targetChannel,
-        canUnlockToChannel: targetInfo.canUnlockToChannel,
-        preserveSource: targetInfo.preserveSource,
-        sourceSpec: targetInfo.sourceSpec,
-        currentPermissions: pkg.permissions,
-        approvalRequired: Boolean(item.updateRequiresApproval || pkg.update?.approvalRequired),
-        isUpgrade: true,
-        defaultLock: false,
-      });
-      return;
+      if (item.updateVersion) {
+        const targetInfo = updateSwitchTargetOf(pkg);
+        setSwitchTarget({
+          pluginName: pkg.name,
+          pluginTitle: pkg.title || pkg.name,
+          fromVersion: pkg.version,
+          target: targetInfo.target,
+          targetVersion: item.updateVersion,
+          targetChannel: targetInfo.targetChannel,
+          canUnlockToChannel: targetInfo.canUnlockToChannel,
+          preserveSource: targetInfo.preserveSource,
+          sourceSpec: targetInfo.sourceSpec,
+          currentPermissions: pkg.permissions,
+          approvalRequired: Boolean(item.updateRequiresApproval || pkg.update?.approvalRequired),
+          isUpgrade: true,
+          defaultLock: false,
+        });
+        return;
+      }
     }
     void navigate({
       to: "/settings/plugins/installed/$name",
@@ -543,7 +550,7 @@ export default function PluginsInstalledPage() {
                     ? pkg.approvedBy
                       ? pt("StatusDisabled")
                       : pt("StatusNotEnabled")
-                    : track.mode === "none"
+                    : track.mode === "none" && !usesDirectSourceUpdate(pkg)
                       ? ""
                       : track.mode === "pinned"
                         ? pt("StatusPinned")
@@ -740,7 +747,7 @@ export default function PluginsInstalledPage() {
                                     <ExternalLink /> {pt("OpenPage")}
                                   </DropdownMenuItem>
                                 )}
-                                {track.mode !== "none" && (
+                                {(track.mode !== "none" || usesDirectSourceUpdate(pkg)) && (
                                   <DropdownMenuItem onSelect={() => void handleCheckUpdates()}>
                                     <RefreshCw /> {pt("CheckUpdates")}
                                   </DropdownMenuItem>

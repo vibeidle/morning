@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/display";
 import { NativeSelect, Switch, Textarea } from "@/components/ui/form";
 import { client, errorMessage, unwrap, type Schemas } from "@/lib/api";
-import { trackInfoOf, type PluginDetail } from "@/lib/plugin-helpers";
+import { trackInfoOf, usesDirectSourceUpdate, type PluginDetail } from "@/lib/plugin-helpers";
 import {
   listReplacementCandidates,
   NATIVE_REPLACEMENT_SENTINEL,
@@ -452,7 +452,7 @@ export function DetailSettingsTab({
     detail.visibility === "workspace" || detail.visibilityOverride === "admin";
   const isAdminOnly = !canNarrowVisibility || detail.visibilityOverride === "admin";
   const track = trackInfoOf(detail);
-  const isUpdatable = track.mode !== "none";
+  const isUpdatable = track.mode !== "none" || usesDirectSourceUpdate(detail);
   const hasExec = Boolean(detail.permissions?.includes("exec"));
   const globalAutoMode = settingsQuery.data?.defaultAutoUpdate === "auto" ? pt("SettingsAutoUpdateAuto") : pt("SettingsAutoUpdateManual");
   const effectiveAutoPolicy =
