@@ -120,7 +120,6 @@ func TestLookupForReadSingleflightAndCancelIsolation(t *testing.T) {
 			})
 		}
 
-		// Cancel the first waiter while discovery is still in flight; remaining 19 must succeed.
 		firstCancel()
 		if err := <-firstErr; !errors.Is(err, context.Canceled) {
 			t.Fatalf("first canceled waiter err = %v, want context.Canceled", err)
@@ -139,12 +138,10 @@ func TestLookupForReadSingleflightAndCancelIsolation(t *testing.T) {
 			t.Fatalf("DiscoverFiles calls = %d, want 1", got)
 		}
 
-		// Must NOT persist to DB.
 		if persisted, err := store.File(t.Context(), id); !errors.Is(err, errors.ErrNotFound) {
 			t.Fatalf("LookupForRead persisted ownership in DB: %+v, %v", persisted, err)
 		}
 
-		// Follow-up read hits in-memory cache without calling DiscoverFiles and never returns signed URL.
 		cached, err := s.LookupForRead(t.Context(), raw)
 		if err != nil {
 			t.Fatalf("cached LookupForRead: %v", err)
@@ -174,7 +171,6 @@ func TestLookupForReadNeverCachesProbedOrErrors(t *testing.T) {
 		}
 		s.SetResolver(channels, "", 5*time.Second)
 
-		// Probed=true (HEAD 200 fallback) must NEVER be cached.
 		probedID := base.NewFileID()
 		current = model.FileOwner{ChannelID: owner, Probed: true}
 		for i := range 2 {
@@ -187,7 +183,6 @@ func TestLookupForReadNeverCachesProbedOrErrors(t *testing.T) {
 			t.Fatalf("Probed=true entered cache: DiscoverFiles calls = %d, want 2", got)
 		}
 
-		// Error="pending" must NEVER be cached.
 		pendingID := base.NewFileID()
 		channels.calls.Store(0)
 		current = model.FileOwner{ChannelID: owner, Error: model.FileErrorPending}
@@ -200,7 +195,6 @@ func TestLookupForReadNeverCachesProbedOrErrors(t *testing.T) {
 			t.Fatalf("Error=pending entered cache: DiscoverFiles calls = %d, want 2", got)
 		}
 
-		// Error="offline" must NEVER be cached.
 		offlineID := base.NewFileID()
 		channels.calls.Store(0)
 		current = model.FileOwner{Error: model.FileErrorOffline}
@@ -231,7 +225,6 @@ func TestLookupForReadDBPriorityInvalidateAndPartialBypass(t *testing.T) {
 		}
 		s.SetResolver(channels, "", 5*time.Second)
 
-		// 1. Warm cache for file1 on chA and file2 on chB.
 		file1 := base.NewFileID()
 		file2 := base.NewFileID()
 		if f, err := s.LookupForRead(t.Context(), "media://"+string(file1)); err != nil || f.ChannelID != chA {
@@ -242,7 +235,6 @@ func TestLookupForReadDBPriorityInvalidateAndPartialBypass(t *testing.T) {
 			t.Fatalf("warm file2: %+v %v", f, err)
 		}
 
-		// 2. Partial cross-link context bypasses memory cache and singleflight.
 		beforePartial := channels.calls.Load()
 		partialCtx := linkcontext.WithVisited(t.Context(), []base.MorningID{base.NewMorningID()})
 		if f, err := s.LookupForRead(partialCtx, "media://"+string(file1)); err != nil || f.ChannelID != chB {
@@ -252,7 +244,6 @@ func TestLookupForReadDBPriorityInvalidateAndPartialBypass(t *testing.T) {
 			t.Fatalf("partial lookup did not bypass cache: calls=%d want %d", channels.calls.Load(), beforePartial+1)
 		}
 
-		// 3. InvalidateChannel(chA) evicts file1 while preserving file2 (on chB).
 		s.InvalidateChannel(chA)
 		beforeCheck := channels.calls.Load()
 		if f, err := s.LookupForRead(t.Context(), "media://"+string(file2)); err != nil || f.ChannelID != chB || !f.LocatedFromCache {
@@ -268,7 +259,6 @@ func TestLookupForReadDBPriorityInvalidateAndPartialBypass(t *testing.T) {
 			t.Fatalf("file1 did not re-discover after InvalidateChannel(chA)")
 		}
 
-		// 4. Persisted DB ownership always overrides in-memory locatedCache.
 		dbOwner := base.NewChannelID()
 		if err := store.CreateFile(t.Context(), &model.File{
 			ID:        file2,
@@ -296,7 +286,6 @@ func TestLocatedCacheTTLAndCapacityBound(t *testing.T) {
 	lc.put("f1", ch, gen)
 	lc.put("f2", ch, gen)
 	lc.put("f3", ch, gen)
-	// Touch f1 so f2 becomes LRU.
 	if got, ok := lc.get("f1"); !ok || got != ch {
 		t.Fatalf("get f1 = %s, %v", got, ok)
 	}
@@ -308,13 +297,11 @@ func TestLocatedCacheTTLAndCapacityBound(t *testing.T) {
 		t.Fatal("f1 should remain after touch")
 	}
 
-	// Advance past TTL -> expired.
 	now = now.Add(3*time.Minute + time.Second)
 	if _, ok := lc.get("f1"); ok {
 		t.Fatal("f1 should expire after 3m TTL")
 	}
 
-	// Generation mismatch from concurrent InvalidateChannel rejects stale put.
 	staleGen := lc.generation()
 	lc.evictChannel(ch)
 	lc.put("f-stale", ch, staleGen)

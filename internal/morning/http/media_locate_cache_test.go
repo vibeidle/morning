@@ -161,7 +161,6 @@ func TestPublicFileLookupForReadStormZeroToolCallsAndCancelIsolation(t *testing.
 			})
 		}
 
-		// Give other waiters a moment to queue on singleflight, then cancel the first caller.
 		time.Sleep(15 * time.Millisecond)
 		cancel()
 		<-firstDone
@@ -194,7 +193,6 @@ func TestPublicFileLookupForReadStormZeroToolCallsAndCancelIsolation(t *testing.
 			t.Fatalf("GET /files/* persisted ownership in DB: %+v, %v", persisted, err)
 		}
 
-		// Follow-up GET and HEAD hit the in-memory location cache (still 1 resolve call, 0 tool_calls).
 		wGet := doRangeRequest(s, t.Context(), http.MethodGet, "/files/"+string(fileID)+".png", nil)
 		if wGet.Code != http.StatusOK || wGet.Body.String() != "png-image-payload" {
 			t.Fatalf("cached GET: status=%d body=%q", wGet.Code, wGet.Body.String())
@@ -231,13 +229,11 @@ func TestPublicFileLocatedCacheStale404AndOfflineEvictsAndRediscovers(t *testing
 		channeltest.Connect(t, chSvc, srcB, nil)
 
 		path := "/files/" + string(fileID) + ".png"
-		// Warm locatedCache with Channel A.
 		w1 := doRangeRequest(s, t.Context(), http.MethodGet, path, nil)
 		if w1.Code != http.StatusOK || w1.Body.String() != "from-channel-a" {
 			t.Fatalf("initial GET: status=%d body=%q", w1.Code, w1.Body.String())
 		}
 
-		// Move file from Channel A (now 404) to Channel B.
 		srcA.mu.Lock()
 		delete(srcA.files, string(fileID))
 		srcA.mu.Unlock()
@@ -245,13 +241,11 @@ func TestPublicFileLocatedCacheStale404AndOfflineEvictsAndRediscovers(t *testing
 		srcB.files[string(fileID)] = "from-channel-b"
 		srcB.mu.Unlock()
 
-		// Cached hit on A gets 404 -> evicts A -> re-discovers B -> succeeds!
 		w2 := doRangeRequest(s, t.Context(), http.MethodGet, path, nil)
 		if w2.Code != http.StatusOK || w2.Body.String() != "from-channel-b" {
 			t.Fatalf("stale 404 recovery GET: status=%d body=%q, want 200 from-channel-b", w2.Code, w2.Body.String())
 		}
 
-		// Move file back to A (B now returns 404), verify HEAD also evicts and re-discovers.
 		srcB.mu.Lock()
 		delete(srcB.files, string(fileID))
 		srcB.mu.Unlock()
@@ -264,7 +258,6 @@ func TestPublicFileLocatedCacheStale404AndOfflineEvictsAndRediscovers(t *testing
 			t.Fatalf("stale 404 recovery HEAD: status=%d cl=%q", wHead.Code, wHead.Header().Get("Content-Length"))
 		}
 
-		// Disconnect Channel A (triggers InvalidateChannel) while B holds the file -> re-discovers B.
 		srcB.mu.Lock()
 		srcB.files[string(fileID)] = "after-a-disconnect"
 		srcB.mu.Unlock()

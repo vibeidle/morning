@@ -688,7 +688,6 @@ func TestPublicFileRangeCacheOpenZeroStreamingAndC1Abort(t *testing.T) {
 			case string(abortID):
 				w.Header().Set("Content-Type", "video/mp4")
 				if r.Header.Get("Range") == "bytes=0-524287" && !abortMutated.Load() {
-					// Serve version A for chunk 0, then mutate to version B before continuation opens.
 					w.Header().Set("ETag", `"vA"`)
 					abortMutated.Store(true)
 					http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(largePayloadA))
@@ -721,7 +720,6 @@ func TestPublicFileRangeCacheOpenZeroStreamingAndC1Abort(t *testing.T) {
 		srv := httptest.NewServer(s.Handler())
 		defer srv.Close()
 
-		// 1. Cold bytes=0- for <= 512 KiB file returns complete 206.
 		reqSmall, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(smallID)+".mp4", nil)
 		reqSmall.Header.Set("Range", "bytes=0-")
 		respSmall, err := srv.Client().Do(reqSmall)
@@ -736,7 +734,6 @@ func TestPublicFileRangeCacheOpenZeroStreamingAndC1Abort(t *testing.T) {
 			t.Fatalf("small bytes=0-: code=%d cr=%q len=%d err=%v", respSmall.StatusCode, respSmall.Header.Get("Content-Range"), len(bodySmall), err)
 		}
 
-		// 2. Cold bytes=0- for > 512 KiB file returns full 206 and streams chunk 0 + validated continuation.
 		reqLarge, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(largeID)+".mp4", nil)
 		reqLarge.Header.Set("Range", "bytes=0-")
 		respLarge, err := srv.Client().Do(reqLarge)
@@ -752,7 +749,6 @@ func TestPublicFileRangeCacheOpenZeroStreamingAndC1Abort(t *testing.T) {
 			t.Fatalf("large bytes=0-: code=%d cr=%q cl=%d len=%d err=%v", respLarge.StatusCode, respLarge.Header.Get("Content-Range"), respLarge.ContentLength, len(bodyLarge), err)
 		}
 
-		// 3. C-1 abort: ETag changes between chunk 0 and continuation -> HTTP stream aborts without splicing B.
 		reqAbort, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(abortID)+".mp4", nil)
 		reqAbort.Header.Set("Range", "bytes=0-")
 		respAbort, err := srv.Client().Do(reqAbort)
@@ -768,7 +764,6 @@ func TestPublicFileRangeCacheOpenZeroStreamingAndC1Abort(t *testing.T) {
 			t.Fatal("HTTP stream spliced bytes from mismatched version B")
 		}
 
-		// Next request after eviction cleanly fetches version B completely.
 		reqFresh, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(abortID)+".mp4", nil)
 		reqFresh.Header.Set("Range", "bytes=0-")
 		respFresh, err := srv.Client().Do(reqFresh)
@@ -837,7 +832,6 @@ func TestPublicFileRangeCacheOpenZeroReconnectAbortsWithoutValidators(t *testing
 			aRanges = append(aRanges, r.Header.Get("Range"))
 			aRangesMu.Unlock()
 			w.Header().Set("Content-Type", "video/mp4")
-			// Intentionally no ETag and no Last-Modified.
 			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(dataA))
 		}
 
@@ -902,7 +896,6 @@ func TestPublicFileRangeCacheOpenZeroReconnectAbortsWithoutValidators(t *testing
 			t.Fatal("handler did not pause after flushing chunk 0")
 		}
 
-		// Disconnect channel A and wait until offline (triggers InvalidateChannel).
 		if err := sessA.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -914,7 +907,6 @@ func TestPublicFileRangeCacheOpenZeroReconnectAbortsWithoutValidators(t *testing
 			time.Sleep(10 * time.Millisecond)
 		}
 
-		// Reconnect same account with equal-length file B, also lacking ETag and Last-Modified.
 		var bRangesMu sync.Mutex
 		var bRanges []string
 		srcB := &rawStatusSource{account: "m1-open-reconnect"}
@@ -938,7 +930,6 @@ func TestPublicFileRangeCacheOpenZeroReconnectAbortsWithoutValidators(t *testing
 			time.Sleep(10 * time.Millisecond)
 		}
 
-		// Release the paused Write; continuation must abort instead of splicing A + B.
 		close(release)
 
 		var res readResult
@@ -963,7 +954,6 @@ func TestPublicFileRangeCacheOpenZeroReconnectAbortsWithoutValidators(t *testing
 			t.Fatalf("stale continuation queried replacement channel B ranges=%v, want none", gotBRanges)
 		}
 
-		// Subsequent fresh request cleanly downloads complete file B.
 		reqFresh, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/files/"+string(fileID)+".mp4", nil)
 		reqFresh.Header.Set("Range", "bytes=0-")
 		respFresh, err := srv.Client().Do(reqFresh)

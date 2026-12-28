@@ -52,7 +52,6 @@ func TestInternalFileResolveAndDiscoverSkipToolLogAndWarnRateLimited(t *testing.
 			t.Fatal(err)
 		}
 
-		// Internal ResolveFiles and DiscoverFiles must NOT insert rows into tool_calls.
 		if _, err := manager.ResolveFiles(t.Context(), okCh.ID, []mediaref.Reference{ref}); err != nil {
 			t.Fatalf("ResolveFiles: %v", err)
 		}
@@ -67,7 +66,6 @@ func TestInternalFileResolveAndDiscoverSkipToolLogAndWarnRateLimited(t *testing.
 			t.Fatalf("internal file.resolve/discover wrote %d tool_calls rows, want 0", len(calls))
 		}
 
-		// Repeated failures in internal ResolveFiles / DiscoverChannelFiles emit rate-limited warn logs and 0 tool_calls rows.
 		var logBuf bytes.Buffer
 		logCtx := zerolog.New(&logBuf).WithContext(t.Context())
 		for range 5 {
@@ -99,7 +97,6 @@ func TestInternalFileResolveAndDiscoverSkipToolLogAndWarnRateLimited(t *testing.
 			t.Fatalf("rate-limited warn counts: resolve=%d discover=%d (want 1 each); log:\n%s", resolveWarns, discoverWarns, logBuf.String())
 		}
 
-		// Explicit external CallTool must continue logging into tool_calls normally.
 		args, err := json.Marshal(channelclient.FileResolveReq{Refs: []string{ref.String()}})
 		if err != nil {
 			t.Fatal(err)
