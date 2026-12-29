@@ -1099,6 +1099,8 @@ func (s *Service) runMultiSessionMap(
 					})
 					continue
 				}
+				fcStart := len(out.FailedChunks)
+				gapObsStart := len(sessFailedGapObs)
 				subFailedMsgs := 0
 				for si, sf := range res.subFailures {
 					sf.Index = chunkSeq
@@ -1141,40 +1143,69 @@ func (s *Service) runMultiSessionMap(
 						if sessFirstErr == "" {
 							sessFirstErr = writeErrMsg
 						}
-						unpersistedCount := max(u.chunkMsgCounts[ci]-subFailedMsgs, 0)
-						out.Stats.FailedChunks++
-						out.Stats.FailedMessages += unpersistedCount
-						var gapMsgs []model.RunGapMessage
+						var allChunkGaps []model.RunGapMessage
 						if ci < len(u.chunkGapMsgs) {
-							gapMsgs = filterGapMessagesByIDs(u.chunkGapMsgs[ci], res.succeededMsgIDs)
-							if len(gapMsgs) == 0 {
-								gapMsgs = u.chunkGapMsgs[ci]
-							}
+							allChunkGaps = u.chunkGapMsgs[ci]
 						}
-						gapStart, gapEnd, gapStartID, gapEndID := gapBoundsFromMessages(gapMsgs, startISO, endISO, chSlice.StartMsgID, chSlice.EndMsgID)
-						out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
-							Index:        chunkSeq,
-							ChannelID:    sess.ref.ChannelID,
-							SessionID:    sess.ref.SessionID,
-							Start:        gapStart,
-							End:          gapEnd,
-							StartMsgID:   gapStartID,
-							EndMsgID:     gapEndID,
-							MessageCount: unpersistedCount,
-							Error:        writeErrMsg,
-						})
-						sessFailedGapObs = append(sessFailedGapObs, model.RunGapObservation{
-							Gap: model.RunGap{
-								ChannelID:  sess.ref.ChannelID,
-								SessionID:  sess.ref.SessionID,
-								Start:      gapStart,
-								End:        gapEnd,
-								StartMsgID: gapStartID,
-								EndMsgID:   gapEndID,
-								Error:      writeErrMsg,
-							},
-							Messages: gapMsgs,
-						})
+						runs := splitContiguousUnpersistedRuns(allChunkGaps, res.subFailureMsgs, res.succeededMsgIDs)
+						if len(runs) == 0 {
+							unpersistedCount := max(u.chunkMsgCounts[ci]-subFailedMsgs, 0)
+							out.Stats.FailedChunks++
+							out.Stats.FailedMessages += unpersistedCount
+							out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
+								Index:        chunkSeq,
+								ChannelID:    sess.ref.ChannelID,
+								SessionID:    sess.ref.SessionID,
+								Start:        startISO,
+								End:          endISO,
+								StartMsgID:   chSlice.StartMsgID,
+								EndMsgID:     chSlice.EndMsgID,
+								MessageCount: unpersistedCount,
+								Error:        writeErrMsg,
+							})
+							sessFailedGapObs = append(sessFailedGapObs, model.RunGapObservation{
+								Gap: model.RunGap{
+									ChannelID:  sess.ref.ChannelID,
+									SessionID:  sess.ref.SessionID,
+									Start:      startISO,
+									End:        endISO,
+									StartMsgID: chSlice.StartMsgID,
+									EndMsgID:   chSlice.EndMsgID,
+									Error:      writeErrMsg,
+								},
+								Messages: allChunkGaps,
+							})
+						} else {
+							for _, run := range runs {
+								gapStart, gapEnd, gapStartID, gapEndID := gapBoundsFromMessages(run, startISO, endISO, chSlice.StartMsgID, chSlice.EndMsgID)
+								out.Stats.FailedChunks++
+								out.Stats.FailedMessages += len(run)
+								out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
+									Index:        chunkSeq,
+									ChannelID:    sess.ref.ChannelID,
+									SessionID:    sess.ref.SessionID,
+									Start:        gapStart,
+									End:          gapEnd,
+									StartMsgID:   gapStartID,
+									EndMsgID:     gapEndID,
+									MessageCount: len(run),
+									Error:        writeErrMsg,
+								})
+								sessFailedGapObs = append(sessFailedGapObs, model.RunGapObservation{
+									Gap: model.RunGap{
+										ChannelID:  sess.ref.ChannelID,
+										SessionID:  sess.ref.SessionID,
+										Start:      gapStart,
+										End:        gapEnd,
+										StartMsgID: gapStartID,
+										EndMsgID:   gapEndID,
+										Error:      writeErrMsg,
+									},
+									Messages: run,
+								})
+							}
+							sortChunkFailureEntries(allChunkGaps, out.FailedChunks[fcStart:], sessFailedGapObs[gapObsStart:])
+						}
 						out.Chunks = append(out.Chunks, MapChunkSummary{
 							Index:        chunkSeq,
 							ChannelID:    sess.ref.ChannelID,

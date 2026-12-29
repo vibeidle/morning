@@ -103,6 +103,15 @@ func (s *Service) SetRunStarter(starter RunStarter) { s.runs = starter }
 
 type installedRunKey struct{}
 
+type ephemeralExecuteKey struct{}
+
+const errAnalyzeMapInExecute = "analyze.map cannot be called inside execute (240s deadline); call analyze.map directly via call"
+
+func isEphemeralExecute(ctx context.Context) bool {
+	v, _ := ctx.Value(ephemeralExecuteKey{}).(bool)
+	return v
+}
+
 type conversationsKey struct{}
 
 type conversation struct {
@@ -190,6 +199,7 @@ func (s *Service) Run(ctx context.Context, req runtime.Request) (runtime.Result,
 	if req.Installed {
 		ctx = context.WithValue(ctx, installedRunKey{}, true)
 	}
+	ctx = context.WithValue(ctx, ephemeralExecuteKey{}, !req.Installed && !req.RunOwned)
 	if req.Installed || req.RunOwned {
 		ctx = context.WithValue(ctx, conversationsKey{}, new(sync.Map))
 	}
@@ -217,13 +227,10 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 	if name == "ask_user" || name == "call" {
 		return runtime.Operation{}, errors.ErrPermissionDenied.New("Runtime calls must select a concrete capability; ask_user is unavailable")
 	}
-	if name == "analyze.map" {
-		installed, _ := ctx.Value(installedRunKey{}).(bool)
-		if !installed {
-			return runtime.Operation{}, agenttool.Correctable(errors.ErrInvalidArgument.New("analyze.map cannot be called inside execute (240s deadline); call analyze.map directly via call"))
-		}
+	if name == "analyze.map" && isEphemeralExecute(ctx) {
+		return runtime.Operation{}, agenttool.Correctable(errors.ErrInvalidArgument.New(errAnalyzeMapInExecute))
 	}
-	if channel := runtime.CallChannel(ctx); channel != "" {
+	if channel := runtime.CallChannel(ctx); channel != "" && name != "execute" {
 		target, err := s.catalog.ResolveTarget(ctx, name, channel)
 		if err != nil {
 			return runtime.Operation{}, err
@@ -356,6 +363,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 		op.Definition = jsontext.Value(requestSchema)
 		op.Invoke = func(ctx context.Context, state *runtime.State, parent string) (jsontext.Value, error) {
 			ctx = context.WithValue(ctx, installedRunKey{}, false)
+			ctx = context.WithValue(ctx, ephemeralExecuteKey{}, true)
 			return s.engine.Evaluate(ctx, state, parent, req)
 		}
 	case "search":
@@ -419,10 +427,16 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 			if id == "ask_user" || id == "call" || id == "execute" || id == "search" {
 				return op, errors.ErrPermissionDenied.New("Agent tools must be concrete background capabilities")
 			}
+			if id == "analyze.map" && isEphemeralExecute(ctx) {
+				return op, agenttool.Correctable(errors.ErrInvalidArgument.New(errAnalyzeMapInExecute))
+			}
 			if base.ToolID(id).Validate() != nil {
 				t, err := s.catalog.ResolveTarget(ctx, id, "")
 				if err != nil {
 					return op, err
+				}
+				if t.ID == "analyze.map" && isEphemeralExecute(ctx) {
+					return op, agenttool.Correctable(errors.ErrInvalidArgument.New(errAnalyzeMapInExecute))
 				}
 				if slices.ContainsFunc(callable, func(c agenttool.ResolvedTool) bool { return c.ID == t.ID }) {
 					return op, agenttool.Correctable(errors.ErrInvalidArgument.New("Duplicate tool ID"))

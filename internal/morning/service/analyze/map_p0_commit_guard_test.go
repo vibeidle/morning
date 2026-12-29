@@ -667,4 +667,142 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("poison_bisect_middle_subfailure_non_overlapping_write_failure", func(t *testing.T) {
+		t.Parallel()
+		for _, multi := range []bool{false, true} {
+			name := "single"
+			if multi {
+				name = "multi"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+					adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+					ws := workspace.New(store, nil)
+					ch, err := store.EnsureChannel(t.Context(), "discord", "p0-m4-"+name)
+					if err != nil {
+						t.Fatal(err)
+					}
+					tablePath := "/collections/P0/PoisonMiddleWriteFail_" + name
+					if res, err := ws.CreateTable(adminCtx, jsontext.Value(fmt.Sprintf(`{
+						"path": %q,
+						"fields": [
+							{"name": "Topic", "kind": "text", "primary": true},
+							{"name": "message", "kind": "message"}
+						]
+					}`, tablePath)), ""); err != nil || res.Status != "committed" {
+						t.Fatalf("CreateTable: %+v %v", res, err)
+					}
+
+					t0 := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+					msgs := make([]model.Message, 40)
+					for i := range 40 {
+						content := fmt.Sprintf("Clean message %02d", i+1)
+						if i+1 >= 11 && i+1 <= 20 {
+							content = fmt.Sprintf("POISON_LEAF_MARKER %02d", i+1)
+						}
+						msgs[i] = model.Message{
+							ChannelID: ch.ID, SessionID: "grp_m4",
+							ID: fmt.Sprintf("pm_%02d", i+1), Time: t0.Add(time.Duration(i) * time.Minute),
+							SenderID: "u1", Type: "text", Content: content,
+						}
+					}
+
+					collector := model.NewRunCollector()
+					runCtx := model.WithRunCollector(adminCtx, collector)
+					injectedErr := errors.ErrInternal.New("injected partial bisect write failure")
+					spy := &spyWorkspaceTables{inner: ws, failInsertOnCall: 1, failErr: injectedErr}
+
+					svc := analyze.New(
+						&stubChannels{ch: ch, sess: model.Session{ID: "grp_m4", ChannelID: ch.ID}, messages: msgs},
+						stubModels{},
+						funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+							var sb strings.Builder
+							for _, m := range req.Messages {
+								for _, p := range m.Parts {
+									sb.WriteString(p.Text)
+								}
+							}
+							if strings.Contains(sb.String(), "POISON_LEAF_MARKER") {
+								return llm.Response{}, llm.ErrContentFilter.New("synthetic filter on middle leaf")
+							}
+							return llm.Response{
+								Status: "completed",
+								Text:   `{"items":[{"Topic":"Recovered segment","message":"⟦1⟧"}],"chunkSummary":"recovered"}`,
+							}, nil
+						}),
+						spy, nil, nil,
+					)
+					svc.SetRetryBackoffs(0)
+
+					in := analyze.MapInput{
+						Start:          t0.Add(-time.Minute).Format(time.RFC3339),
+						End:            t0.Add(time.Hour).Format(time.RFC3339),
+						Timezone:       "UTC",
+						MaxConcurrency: 1,
+						Prompt:         "Extract topics",
+						Table:          tablePath,
+					}
+					if multi {
+						in.Sessions = []analyze.MapSessionRef{{ChannelID: ch.ID, SessionID: "grp_m4"}}
+					} else {
+						in.ChannelID = ch.ID
+						in.SessionID = "grp_m4"
+					}
+
+					out, err := svc.Map(runCtx, in)
+					if err == nil || !strings.Contains(err.Error(), "injected partial bisect write failure") {
+						t.Fatalf("expected partial bisect write error, got %v", err)
+					}
+					if out.Stats.SucceededChunks != 0 || out.Stats.SucceededMessages != 0 || out.Stats.FailedMessages != 40 {
+						t.Fatalf("unexpected stats: %+v", out.Stats)
+					}
+					if len(out.FailedChunks) != 3 {
+						t.Fatalf("expected 3 non-overlapping failedChunks (pm_01..pm_10, pm_11..pm_20, pm_21..pm_40), got %d: %+v", len(out.FailedChunks), out.FailedChunks)
+					}
+					wantRanges := []struct {
+						startID string
+						endID   string
+						count   int
+						isWrite bool
+					}{
+						{"pm_01", "pm_10", 10, true},
+						{"pm_11", "pm_20", 10, false},
+						{"pm_21", "pm_40", 20, true},
+					}
+					for idx, want := range wantRanges {
+						fc := out.FailedChunks[idx]
+						if fc.StartMsgID != want.startID || fc.EndMsgID != want.endID || fc.MessageCount != want.count {
+							t.Fatalf("failedChunks[%d] = (%s..%s count=%d), want (%s..%s count=%d); all=%+v",
+								idx, fc.StartMsgID, fc.EndMsgID, fc.MessageCount, want.startID, want.endID, want.count, out.FailedChunks)
+						}
+						hasWriteErr := strings.Contains(fc.Error, "table write failed:")
+						if hasWriteErr != want.isWrite {
+							t.Fatalf("failedChunks[%d] error=%q wantWriteErr=%v", idx, fc.Error, want.isWrite)
+						}
+					}
+
+					totals, netGaps := collector.CoverageSnapshot()
+					if totals == nil || totals.SucceededMessages != 0 || totals.FailedMessages != 40 {
+						t.Fatalf("unexpected collector totals: %+v", totals)
+					}
+					if len(netGaps) != 3 {
+						t.Fatalf("expected 3 non-overlapping netGaps, got %d: %+v", len(netGaps), netGaps)
+					}
+					for idx, want := range wantRanges {
+						g := netGaps[idx]
+						if g.StartMsgID != want.startID || g.EndMsgID != want.endID {
+							t.Fatalf("netGaps[%d] = (%s..%s), want (%s..%s); all=%+v",
+								idx, g.StartMsgID, g.EndMsgID, want.startID, want.endID, netGaps)
+						}
+						hasWriteErr := strings.Contains(g.Error, "table write failed:")
+						if hasWriteErr != want.isWrite {
+							t.Fatalf("netGaps[%d] error=%q wantWriteErr=%v", idx, g.Error, want.isWrite)
+						}
+					}
+				})
+			})
+		}
+	})
 }

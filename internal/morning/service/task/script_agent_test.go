@@ -1596,3 +1596,171 @@ func TestExecuteAgentStableInstructionsAndCacheKey(t *testing.T) {
 		}
 	})
 }
+
+func TestScriptAutomationCanCallAnalyzeMapButNestedExecuteCannot(t *testing.T) {
+	t.Parallel()
+	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, h *database.Handle) {
+		ctx := t.Context()
+		agentStore := agentdb.New(h)
+		if err := agentStore.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		agents := agent.NewService(agentStore)
+		t.Cleanup(agents.Close)
+
+		scriptStore := scriptdb.New(h)
+		if err := scriptStore.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		chID := retryChannel(t, store, "script-auto-map")
+		chRow, err := store.Channel(ctx, string(chID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Second)
+		chFixture := &analyzeChannelsFixture{
+			ch:   chRow,
+			sess: model.Session{ID: "room_auto_map", ChannelID: chID, Name: "Auto Map Room"},
+			msgs: []model.Message{
+				{ID: "m1", ChannelID: chID, SessionID: "room_auto_map", SenderID: "alice", Content: "Ship v0.7 script automation", Time: now.Add(-2 * time.Minute)},
+				{ID: "m2", ChannelID: chID, SessionID: "room_auto_map", SenderID: "bob", Content: "Confirmed release checklist", Time: now.Add(-1 * time.Minute)},
+			},
+		}
+
+		keys := apikey.New(store)
+		accounts, err := admin.New(ctx, store, nil, keys, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
+		service.accounts = accounts
+		ws := workspace.New(store, nil)
+
+		fixedModel := llm.ResolvedModel{
+			ModelID:   "fixture",
+			Protocol:  "openai-responses",
+			ForwardID: "fixture",
+			Info:      llm.ModelInfo{Kind: llm.KindLLM, ContextWindow: 32000, ToolCalling: true},
+		}
+		var mapModelCalls atomic.Int32
+		modelFn := historyModelFunc(func(_ context.Context, _ llm.Request, _ func(llm.Event) error) (llm.Response, error) {
+			mapModelCalls.Add(1)
+			txt := `{"chunkSummary":"Release checklist confirmed","items":[{"title":"Release","content":"Confirmed release checklist","message":"⟦1⟧"}]}`
+			return llm.Response{
+				Status:  "completed",
+				Text:    txt,
+				Message: llm.TextMessage(llm.RoleAssistant, txt),
+				Usage:   &llm.Usage{Input: 20, Output: 10, Total: 30},
+			}, nil
+		})
+
+		analyzeSvc := analyze.New(chFixture, fixedResources{model: fixedModel}, modelFn, ws, service, nil)
+		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := registry.Register(morningtool.AnalyzeEntries(accounts, analyzeSvc, nil)...); err != nil {
+			t.Fatal(err)
+		}
+		aiSvc := ai.New(store, nil, registry, nil)
+		catalog := morningtool.NewCatalog(accounts, aiSvc, registry, nil)
+		if err := registry.Register(catalog.Entries()...); err != nil {
+			t.Fatal(err)
+		}
+		scripts := scriptservice.New(catalog, fixedResources{model: fixedModel}, modelFn, agents, scriptStore)
+		t.Cleanup(scripts.Close)
+		scripts.SetTables(ws)
+		if err := registry.Register(scripts.Entries()...); err != nil {
+			t.Fatal(err)
+		}
+		service.SetScriptRunner(scripts)
+
+		inputJSON, err := json.Marshal(map[string]any{
+			"channelID": string(chID),
+			"sessionID": "room_auto_map",
+			"start":     now.Add(-5 * time.Minute).Format(time.RFC3339),
+			"end":       now.Add(time.Minute).Format(time.RFC3339),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		directRule, err := service.Create(ctx, auth.LocalAdmin, model.AutomationChanges{
+			Name: new("Saved script direct analyze.map"),
+			Action: &model.AutomationAction{
+				Kind: "script",
+				Code: `export default (input) => morning.call("analyze.map", {
+					channelID: input.channelID,
+					sessionID: input.sessionID,
+					start: input.start,
+					end: input.end,
+					prompt: "Extract release updates.",
+				})`,
+				Input: inputJSON,
+			},
+		})
+		if err != nil {
+			t.Fatalf("create direct script automation: %v", err)
+		}
+		directRun, err := service.Start(ctx, auth.LocalAdmin, directRule.ID)
+		if err != nil {
+			t.Fatalf("start direct script automation: %v", err)
+		}
+		waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if err := service.engine.Wait(waitCtx, directRun.ID); err != nil {
+			t.Fatalf("wait direct script automation: %v", err)
+		}
+		directDone, err := service.records.Run(ctx, directRun.ID)
+		if err != nil {
+			t.Fatalf("read direct run: %v", err)
+		}
+		if directDone.Status != "succeeded" {
+			t.Fatalf("saved kind=script automation calling analyze.map failed: status=%s err=%s", directDone.Status, directDone.Error)
+		}
+		if mapModelCalls.Load() != 1 {
+			t.Fatalf("expected 1 analyze.map LLM call, got %d", mapModelCalls.Load())
+		}
+
+		nestedRule, err := service.Create(ctx, auth.LocalAdmin, model.AutomationChanges{
+			Name: new("Saved script nested execute analyze.map"),
+			Action: &model.AutomationAction{
+				Kind: "script",
+				Code: `export default (input) => morning.call("execute", {
+					code: 'export default (arg) => morning.call("analyze.map", arg)',
+					input: {
+						channelID: input.channelID,
+						sessionID: input.sessionID,
+						start: input.start,
+						end: input.end,
+						prompt: "Should be blocked",
+					},
+				})`,
+				Input: inputJSON,
+			},
+		})
+		if err != nil {
+			t.Fatalf("create nested script automation: %v", err)
+		}
+		nestedRun, err := service.Start(ctx, auth.LocalAdmin, nestedRule.ID)
+		if err != nil {
+			t.Fatalf("start nested script automation: %v", err)
+		}
+		waitCtx2, cancel2 := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel2()
+		if err := service.engine.Wait(waitCtx2, nestedRun.ID); err != nil {
+			t.Fatalf("wait nested script automation: %v", err)
+		}
+		nestedDone, err := service.records.Run(ctx, nestedRun.ID)
+		if err != nil {
+			t.Fatalf("read nested run: %v", err)
+		}
+		if nestedDone.Status != "failed" || !strings.Contains(nestedDone.Error, "analyze.map cannot be called inside execute (240s deadline)") {
+			t.Fatalf("expected nested execute inside script automation to fail with deadline guard, got status=%s err=%q", nestedDone.Status, nestedDone.Error)
+		}
+		if mapModelCalls.Load() != 1 {
+			t.Fatalf("blocked nested execute must not invoke analyze.map LLM, got total calls=%d", mapModelCalls.Load())
+		}
+	})
+}

@@ -904,6 +904,8 @@ func (s *Service) runFreeMap(
 		if res.usage != nil {
 			out.Stats.Usage = addLLMUsage(out.Stats.Usage, res.usage)
 		}
+		fcStart := len(out.FailedChunks)
+		gapObsStart := len(failedGapObs)
 		subFailedMsgs := 0
 		for si, sf := range res.subFailures {
 			sf.Index = i + 1
@@ -974,35 +976,62 @@ func (s *Service) runFreeMap(
 		if writeState != nil && len(res.items) > 0 && (!chunkWrites[i].committed || chunkWrites[i].err != nil) {
 			writeErrMsg := formatTableWriteError(chunkWrites[i].err)
 			if len(res.subFailures) > 0 {
-				unpersistedCount := max(len(chSlice.Messages)-subFailedMsgs, 0)
-				out.Stats.FailedChunks++
-				out.Stats.FailedMessages += unpersistedCount
-				unpersistedGaps := filterGapMessagesByIDs(extractGapMessages(chSlice.Messages), res.succeededMsgIDs)
-				if len(unpersistedGaps) == 0 {
-					unpersistedGaps = extractGapMessages(chSlice.Messages)
+				allChunkGaps := extractGapMessages(chSlice.Messages)
+				runs := splitContiguousUnpersistedRuns(allChunkGaps, res.subFailureMsgs, res.succeededMsgIDs)
+				if len(runs) == 0 {
+					unpersistedCount := max(len(chSlice.Messages)-subFailedMsgs, 0)
+					out.Stats.FailedChunks++
+					out.Stats.FailedMessages += unpersistedCount
+					out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
+						Index:        i + 1,
+						Start:        startISO,
+						End:          endISO,
+						StartMsgID:   chSlice.StartMsgID,
+						EndMsgID:     chSlice.EndMsgID,
+						MessageCount: unpersistedCount,
+						Error:        writeErrMsg,
+					})
+					failedGapObs = append(failedGapObs, model.RunGapObservation{
+						Gap: model.RunGap{
+							ChannelID:  in.ChannelID,
+							SessionID:  in.SessionID,
+							Start:      startISO,
+							End:        endISO,
+							StartMsgID: chSlice.StartMsgID,
+							EndMsgID:   chSlice.EndMsgID,
+							Error:      writeErrMsg,
+						},
+						Messages: allChunkGaps,
+					})
+				} else {
+					for _, run := range runs {
+						gapStart, gapEnd, gapStartID, gapEndID := gapBoundsFromMessages(run, startISO, endISO, chSlice.StartMsgID, chSlice.EndMsgID)
+						out.Stats.FailedChunks++
+						out.Stats.FailedMessages += len(run)
+						out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
+							Index:        i + 1,
+							Start:        gapStart,
+							End:          gapEnd,
+							StartMsgID:   gapStartID,
+							EndMsgID:     gapEndID,
+							MessageCount: len(run),
+							Error:        writeErrMsg,
+						})
+						failedGapObs = append(failedGapObs, model.RunGapObservation{
+							Gap: model.RunGap{
+								ChannelID:  in.ChannelID,
+								SessionID:  in.SessionID,
+								Start:      gapStart,
+								End:        gapEnd,
+								StartMsgID: gapStartID,
+								EndMsgID:   gapEndID,
+								Error:      writeErrMsg,
+							},
+							Messages: run,
+						})
+					}
+					sortChunkFailureEntries(allChunkGaps, out.FailedChunks[fcStart:], failedGapObs[gapObsStart:])
 				}
-				gapStart, gapEnd, gapStartID, gapEndID := gapBoundsFromMessages(unpersistedGaps, startISO, endISO, chSlice.StartMsgID, chSlice.EndMsgID)
-				out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
-					Index:        i + 1,
-					Start:        gapStart,
-					End:          gapEnd,
-					StartMsgID:   gapStartID,
-					EndMsgID:     gapEndID,
-					MessageCount: unpersistedCount,
-					Error:        writeErrMsg,
-				})
-				failedGapObs = append(failedGapObs, model.RunGapObservation{
-					Gap: model.RunGap{
-						ChannelID:  in.ChannelID,
-						SessionID:  in.SessionID,
-						Start:      gapStart,
-						End:        gapEnd,
-						StartMsgID: gapStartID,
-						EndMsgID:   gapEndID,
-						Error:      writeErrMsg,
-					},
-					Messages: unpersistedGaps,
-				})
 				out.Chunks = append(out.Chunks, MapChunkSummary{
 					Index:        i + 1,
 					Start:        startISO,

@@ -1065,3 +1065,122 @@ func TestExecuteRejectsAnalyzeMap(t *testing.T) {
 		}
 	})
 }
+
+func TestExecuteAnalyzeMapGuardsM1M2M3(t *testing.T) {
+	t.Parallel()
+	databasetest.RunSQLite(t, func(t *testing.T, h *database.Handle) {
+		var analyzeMapCalls int
+		var modelCalls int
+		service, _, _, _, ctx := fixture(t, h, func(reg *agenttool.Registry, _ *morningtool.Catalog, _ *accounts) {
+			if err := reg.Register(agenttool.Entry{
+				Definition: agenttool.ToolDefinition{
+					ID:             "analyze.map",
+					Name:           "Analyze map",
+					TimeoutSeconds: 600,
+					InputSchema:    jsontext.Value(`{"type":"object","additionalProperties":true}`),
+				},
+				Execute: func(_ context.Context, _ agenttool.ResolvedTool, _ jsontext.Value) (string, error) {
+					analyzeMapCalls++
+					return `{"ok":true}`, nil
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		service.model = fixtureModel(func(_ context.Context, req llm.Request, _ func(llm.Event) error) (llm.Response, error) {
+			modelCalls++
+			if len(req.Messages) == 1 {
+				return call("call", jsontext.Value(`{"name":"analyze.map","args":{}}`)), nil
+			}
+			return answer("agent_done"), nil
+		})
+
+		assertRejected := func(label string, err error) {
+			t.Helper()
+			if err == nil {
+				t.Fatalf("%s: expected rejection, got nil", label)
+			}
+			if !agenttool.IsCorrectable(err) {
+				t.Fatalf("%s: expected Correctable error, got %v", label, err)
+			}
+			if !errors.Is(err, errors.ErrInvalidArgument) {
+				t.Fatalf("%s: expected ErrInvalidArgument, got %v", label, err)
+			}
+			if !strings.Contains(err.Error(), "analyze.map cannot be called inside execute (240s deadline); call analyze.map directly via call") {
+				t.Fatalf("%s: unexpected error message: %v", label, err)
+			}
+		}
+
+		_, err := service.Run(ctx, request(`export default () => morning.agent.run({prompt:"extract",tools:["analyze.map"],maxSteps:2}).text`))
+		assertRejected("M1 temp execute agent.run", err)
+		if modelCalls != 0 || analyzeMapCalls != 0 {
+			t.Fatalf("M1 temp execute agent.run leaked calls: modelCalls=%d analyzeMapCalls=%d", modelCalls, analyzeMapCalls)
+		}
+
+		nestedAgentReq := request(`export default () => morning.call("execute", {code: 'export default () => morning.agent.run({prompt:"extract",tools:["analyze.map"],maxSteps:2}).text'})`)
+		nestedAgentReq.Installed, nestedAgentReq.RunOwned = true, true
+		_, err = service.Run(ctx, nestedAgentReq)
+		assertRejected("M1 nested execute agent.run", err)
+		if modelCalls != 0 || analyzeMapCalls != 0 {
+			t.Fatalf("M1 nested execute agent.run leaked calls: modelCalls=%d analyzeMapCalls=%d", modelCalls, analyzeMapCalls)
+		}
+
+		for _, tc := range []struct {
+			name      string
+			installed bool
+			runOwned  bool
+		}{
+			{"installed_non_runowned", true, false},
+			{"installed_runowned", true, true},
+			{"automation_runowned", false, true},
+		} {
+			nestedChanReq := request(`export default () => morning.call("execute", {code: 'export default () => morning.call("analyze.map", {})'}, {channel: "x"})`)
+			nestedChanReq.Installed, nestedChanReq.RunOwned = tc.installed, tc.runOwned
+			runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			_, err = service.Run(runCtx, nestedChanReq)
+			cancel()
+			assertRejected("M2 nested execute with channel ("+tc.name+")", err)
+			if analyzeMapCalls != 0 {
+				t.Fatalf("M2 (%s): analyze.map must not be invoked, got %d calls", tc.name, analyzeMapCalls)
+			}
+		}
+
+		autoDirectReq := request(`export default () => morning.call("analyze.map", {})`)
+		autoDirectReq.RunOwned = true
+		res, err := service.Run(ctx, autoDirectReq)
+		if err != nil {
+			t.Fatalf("M3 RunOwned script calling analyze.map must succeed, got %v", err)
+		}
+		if string(res.Output) != `{"ok":true}` || analyzeMapCalls != 1 {
+			t.Fatalf("M3 RunOwned direct output=%s calls=%d", res.Output, analyzeMapCalls)
+		}
+
+		autoAgentReq := request(`export default () => morning.agent.run({prompt:"extract",tools:["analyze.map"],maxSteps:2}).text`)
+		autoAgentReq.RunOwned = true
+		res, err = service.Run(ctx, autoAgentReq)
+		if err != nil {
+			t.Fatalf("M3 RunOwned script calling agent.run(analyze.map) must succeed, got %v", err)
+		}
+		if string(res.Output) != `"agent_done"` || analyzeMapCalls != 2 || modelCalls != 2 {
+			t.Fatalf("M3 RunOwned agent.run output=%s mapCalls=%d modelCalls=%d", res.Output, analyzeMapCalls, modelCalls)
+		}
+
+		autoNestedReq := request(`export default () => morning.call("execute", {code: 'export default () => morning.call("analyze.map", {})'})`)
+		autoNestedReq.RunOwned = true
+		_, err = service.Run(ctx, autoNestedReq)
+		assertRejected("M3 RunOwned nested execute", err)
+		if analyzeMapCalls != 2 {
+			t.Fatalf("M3 RunOwned nested execute leaked analyze.map call: %d", analyzeMapCalls)
+		}
+
+		installedAgentReq := request(`export default () => morning.agent.run({prompt:"extract",tools:["analyze.map"],maxSteps:2}).text`)
+		installedAgentReq.Installed, installedAgentReq.RunOwned = true, true
+		res, err = service.Run(ctx, installedAgentReq)
+		if err != nil {
+			t.Fatalf("installed function calling agent.run(analyze.map) must succeed, got %v", err)
+		}
+		if string(res.Output) != `"agent_done"` || analyzeMapCalls != 3 || modelCalls != 4 {
+			t.Fatalf("installed agent.run output=%s mapCalls=%d modelCalls=%d", res.Output, analyzeMapCalls, modelCalls)
+		}
+	})
+}

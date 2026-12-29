@@ -40,23 +40,99 @@ func formatTableWriteError(err error) string {
 	return "table write failed: " + formatChunkError(err)
 }
 
-func filterGapMessagesByIDs(msgs []model.RunGapMessage, ids []string) []model.RunGapMessage {
-	if len(msgs) == 0 || len(ids) == 0 {
+func splitContiguousUnpersistedRuns(
+	allChunkMsgs []model.RunGapMessage,
+	subFailureMsgs [][]model.RunGapMessage,
+	succeededMsgIDs []string,
+) [][]model.RunGapMessage {
+	if len(allChunkMsgs) == 0 {
 		return nil
 	}
-	allow := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
+	covered := make(map[string]struct{})
+	for _, list := range subFailureMsgs {
+		for _, m := range list {
+			if m.ID != "" {
+				covered[m.ID] = struct{}{}
+			}
+		}
+	}
+	want := make(map[string]struct{}, len(succeededMsgIDs))
+	for _, id := range succeededMsgIDs {
 		if id != "" {
-			allow[id] = struct{}{}
+			want[id] = struct{}{}
 		}
 	}
-	out := make([]model.RunGapMessage, 0, len(allow))
-	for _, m := range msgs {
-		if _, ok := allow[m.ID]; ok {
-			out = append(out, m)
+	collect := func(include func(model.RunGapMessage) bool) [][]model.RunGapMessage {
+		var runs [][]model.RunGapMessage
+		var cur []model.RunGapMessage
+		for _, m := range allChunkMsgs {
+			if include(m) {
+				cur = append(cur, m)
+				continue
+			}
+			if len(cur) > 0 {
+				runs = append(runs, cur)
+				cur = nil
+			}
+		}
+		if len(cur) > 0 {
+			runs = append(runs, cur)
+		}
+		return runs
+	}
+	if len(want) > 0 {
+		if runs := collect(func(m model.RunGapMessage) bool {
+			if _, failed := covered[m.ID]; failed {
+				return false
+			}
+			_, ok := want[m.ID]
+			return ok
+		}); len(runs) > 0 {
+			return runs
 		}
 	}
-	return out
+	if len(covered) > 0 {
+		if runs := collect(func(m model.RunGapMessage) bool {
+			_, failed := covered[m.ID]
+			return !failed
+		}); len(runs) > 0 {
+			return runs
+		}
+	}
+	return [][]model.RunGapMessage{allChunkMsgs}
+}
+
+func sortChunkFailureEntries(allChunkMsgs []model.RunGapMessage, failedChunks []MapFailedChunk, gapObs []model.RunGapObservation) {
+	if len(allChunkMsgs) == 0 || (len(failedChunks) <= 1 && len(gapObs) <= 1) {
+		return
+	}
+	msgPos := make(map[string]int, len(allChunkMsgs))
+	for idx, m := range allChunkMsgs {
+		if m.ID != "" {
+			msgPos[m.ID] = idx
+		}
+	}
+	posOf := func(startID string, msgs []model.RunGapMessage) int {
+		if p, ok := msgPos[startID]; ok {
+			return p
+		}
+		if len(msgs) > 0 {
+			if p, ok := msgPos[msgs[0].ID]; ok {
+				return p
+			}
+		}
+		return len(allChunkMsgs)
+	}
+	if len(failedChunks) > 1 {
+		slices.SortStableFunc(failedChunks, func(a, b MapFailedChunk) int {
+			return cmp.Compare(posOf(a.StartMsgID, nil), posOf(b.StartMsgID, nil))
+		})
+	}
+	if len(gapObs) > 1 {
+		slices.SortStableFunc(gapObs, func(a, b model.RunGapObservation) int {
+			return cmp.Compare(posOf(a.Gap.StartMsgID, a.Messages), posOf(b.Gap.StartMsgID, b.Messages))
+		})
+	}
 }
 
 func gapBoundsFromMessages(msgs []model.RunGapMessage, fallbackStart, fallbackEnd, fallbackStartID, fallbackEndID string) (string, string, string, string) {
