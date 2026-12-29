@@ -1000,3 +1000,119 @@ func TestAnalyzeMapW1BMultiSessionWindowGapShrinksAndClearsAcrossSplitRetries(t 
 		}
 	})
 }
+
+func TestAnalyzeMapW1BOfflineWindowGapReplacedByMessageGapThenClearedOnRetry(t *testing.T) {
+	t.Parallel()
+	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		ch, err := store.EnsureChannel(t.Context(), "telegram", "w1b-m6-offline-to-chunk")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tablePath := "/collections/TG/W1BM6Chunk"
+		if res, err := ws.CreateTable(adminCtx, jsontext.Value(fmt.Sprintf(`{
+			"path": %q,
+			"fields": [
+				{"name": "Topic", "kind": "text", "primary": true},
+				{"name": "message", "kind": "message"}
+			]
+		}`, tablePath)), ""); err != nil || res.Status != "committed" {
+			t.Fatalf("CreateTable: %+v %v", res, err)
+		}
+
+		t1000 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+		t1100 := t1000.Add(60 * time.Minute)
+		ref := model.SessionRef{ChannelID: ch.ID, SessionID: "s_offline_chunk"}
+		msgs := []model.Message{
+			{ID: "m1", ChannelID: ch.ID, SessionID: "s_offline_chunk", SenderID: "u1", SenderName: "Alice", Time: t1000.Add(1 * time.Minute), Type: "text", Content: "msg one"},
+			{ID: "m2", ChannelID: ch.ID, SessionID: "s_offline_chunk", SenderID: "u1", SenderName: "Alice", Time: t1000.Add(2 * time.Minute), Type: "text", Content: "msg two"},
+			{ID: "m3", ChannelID: ch.ID, SessionID: "s_offline_chunk", SenderID: "u1", SenderName: "Alice", Time: t1000.Add(3 * time.Minute), Type: "text", Content: "msg three"},
+			{ID: "m4", ChannelID: ch.ID, SessionID: "s_offline_chunk", SenderID: "u1", SenderName: "Alice", Time: t1000.Add(4 * time.Minute), Type: "text", Content: "msg four"},
+		}
+
+		stub := &telegramEngineStub{
+			channels: map[base.ChannelID]model.Channel{ch.ID: ch},
+			sessions: map[model.SessionRef]model.Session{ref: {ID: "s_offline_chunk", ChannelID: ch.ID, Name: "OfflineToChunk"}},
+			pages: map[model.SessionRef]map[string][]telegramRangePage{
+				ref: {"END": {{err: model.ErrChannelOffline.Wrap(errors.ErrUnavailable, "offline")}}},
+			},
+		}
+
+		var phase atomic.Int32
+		llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+			txt := req.Messages[0].Text()
+			if phase.Load() == 2 {
+				hasM1 := strings.Contains(txt, "msg one")
+				hasM4 := strings.Contains(txt, "msg four")
+				if hasM1 && hasM4 {
+					return llm.Response{}, llm.ErrOutputSchema.New("force half split")
+				}
+				if hasM1 && !hasM4 {
+					return llm.Response{Status: "completed", Text: `{"items":[{"Topic":"Left","message":"#1"}],"chunkSummary":"m1-m2 ok"}`}, nil
+				}
+				return llm.Response{}, llm.ErrOutputSchema.New("m3-m4 failed")
+			}
+			return llm.Response{Status: "completed", Text: `{"items":[{"Topic":"Right","message":"#1"}],"chunkSummary":"m3-m4 recovered"}`}, nil
+		})
+
+		collector := model.NewRunCollector()
+		ctx := model.WithRunCollector(adminCtx, collector)
+		svc := analyze.New(stub, stubModels{}, llmStub, ws, nil, nil)
+		svc.SetRetryBackoffs(time.Millisecond, time.Millisecond)
+
+		phase.Store(1)
+		out1, err := svc.Map(ctx, analyze.MapInput{
+			Sessions: []analyze.MapSessionRef{{ChannelID: ch.ID, SessionID: "s_offline_chunk"}},
+			Start:    t1000.Format(time.RFC3339Nano),
+			End:      t1100.Format(time.RFC3339Nano),
+			Prompt:   "Extract",
+			Table:    tablePath,
+		})
+		if err != nil {
+			t.Fatalf("pass 1 failed: %v", err)
+		}
+		if len(out1.NetGaps) != 1 || out1.NetGaps[0].StartMsgID != "" || out1.NetGaps[0].EndMsgID != "" {
+			t.Fatalf("pass 1 expected 1 window-level offline gap, got %+v", out1.NetGaps)
+		}
+
+		phase.Store(2)
+		stub.callIdx = nil
+		stub.pages = map[model.SessionRef]map[string][]telegramRangePage{
+			ref: {"END": {{items: msgs}}},
+		}
+		out2, err := svc.Map(ctx, analyze.MapInput{
+			Sessions: []analyze.MapSessionRef{{ChannelID: ch.ID, SessionID: "s_offline_chunk"}},
+			Start:    t1000.Format(time.RFC3339Nano),
+			End:      t1100.Format(time.RFC3339Nano),
+			Prompt:   "Extract",
+			Table:    tablePath,
+		})
+		if err != nil {
+			t.Fatalf("pass 2 failed: %v", err)
+		}
+		if len(out2.NetGaps) != 1 || out2.NetGaps[0].StartMsgID != "m3" || out2.NetGaps[0].EndMsgID != "m4" {
+			t.Fatalf("pass 2 expected only message-level gap m3..m4 with offline gap cleared, got %+v", out2.NetGaps)
+		}
+
+		phase.Store(3)
+		stub.callIdx = nil
+		gap := out2.NetGaps[0]
+		out3, err := svc.Map(ctx, analyze.MapInput{
+			ChannelID:  ch.ID,
+			SessionID:  "s_offline_chunk",
+			Start:      gap.Start,
+			End:        gap.End,
+			StartMsgID: gap.StartMsgID,
+			EndMsgID:   gap.EndMsgID,
+			Prompt:     "Extract retry",
+			Table:      tablePath,
+		})
+		if err != nil {
+			t.Fatalf("pass 3 failed: %v", err)
+		}
+		if len(out3.NetGaps) != 0 || len(collector.Facts().Gaps) != 0 {
+			t.Fatalf("pass 3 expected all gaps cleared, got netGaps=%+v facts=%+v", out3.NetGaps, collector.Facts().Gaps)
+		}
+	})
+}

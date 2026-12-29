@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -278,5 +280,118 @@ func TestMessageReadMaterialLimit10001MarksCoverageIncomplete(t *testing.T) {
 	}
 	if resp.Coverage == nil || resp.Coverage.Complete || resp.Coverage.Reason != "material_limit_reached" || resp.Coverage.ActualStart != t0.Format(time.RFC3339Nano) {
 		t.Fatalf("expected complete=false reason=material_limit_reached actualStart=%s, got %+v", t0.Format(time.RFC3339Nano), resp.Coverage)
+	}
+}
+
+type backupOver4MiBEstimatedSource struct {
+	submessageSource
+	start   time.Time
+	mid     time.Time
+	end     time.Time
+	payload string
+}
+
+func (*backupOver4MiBEstimatedSource) DeclaresEstimate(context.Context, base.ChannelID) bool {
+	return true
+}
+
+func (s *backupOver4MiBEstimatedSource) EstimateMessages(_ context.Context, _ base.ChannelID, _ model.MessageEstimateQuery) (model.MessageEstimate, bool, error) {
+	return model.MessageEstimate{
+		Start: s.start,
+		End:   s.end,
+		Items: []model.MessageEstimateItem{
+			{Start: s.start, End: s.mid, Tokens: new(int64(120000))},
+			{Start: s.mid, End: s.end, Tokens: new(int64(120000))},
+		},
+	}, true, nil
+}
+
+func (s *backupOver4MiBEstimatedSource) ListMessages(_ context.Context, _ base.ChannelID, q model.MessageQuery) (model.MessagePage, error) {
+	qStart, _ := time.Parse(time.RFC3339Nano, q.Start)
+	if !qStart.Before(s.mid) {
+		return model.MessagePage{
+			FromBackup: true,
+			Items: []model.Message{{
+				ChannelID: s.channel.ID,
+				SessionID: q.SessionID,
+				ID:        "m_new",
+				Type:      base.MessageTypeText,
+				Content:   "small newer backup msg",
+				Time:      s.mid.Add(time.Hour),
+			}},
+		}, nil
+	}
+	pageIdx := 4
+	if q.Before != "" && q.Before != "END" {
+		_, _ = fmt.Sscanf(q.Before, "p:%d", &pageIdx)
+	}
+	item := model.Message{
+		ChannelID: s.channel.ID,
+		SessionID: q.SessionID,
+		ID:        fmt.Sprintf("m_big_%d", pageIdx),
+		Type:      base.MessageTypeText,
+		Content:   s.payload,
+		Time:      s.start.Add(time.Duration(pageIdx+1) * time.Hour),
+	}
+	pag := base.Pagination{}
+	if pageIdx > 0 {
+		pag.HasMoreBefore = true
+		pag.BeforeCursor = fmt.Sprintf("p:%d", pageIdx-1)
+	}
+	return model.MessagePage{
+		FromBackup: true,
+		Items:      []model.Message{item},
+		Pagination: pag,
+	}, nil
+}
+
+func TestMessageRead48hBackup4MiBTruncationPreservesFromBackupAndLimitations(t *testing.T) {
+	t.Parallel()
+	chID := base.NewChannelID()
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	mid := t0.Add(24 * time.Hour)
+	end := t0.Add(48 * time.Hour)
+	src := &backupOver4MiBEstimatedSource{
+		channel: model.Channel{ID: chID, Name: "BackupEstTG"},
+		start:   t0,
+		mid:     mid,
+		end:     end,
+		payload: strings.Repeat("a", 900*1024),
+	}
+	accounts := &testAccounts{user: auth.Principal{
+		Subject:            "key",
+		Kind:               auth.APIKey,
+		APIKeyID:           "key",
+		ChannelPermissions: []base.ChannelPermission{{ChannelID: string(chID), ReadOnly: true}},
+	}}
+	op := entryByID(t, MessageEntries(accounts, src), "message.read")
+	ctx := WithAccess(t.Context(), Access{
+		Subject:  "key",
+		Sessions: []model.SessionRef{{ChannelID: chID, SessionID: "room"}},
+	})
+
+	in := []byte(`{"channelID":"` + string(chID) + `","sessionID":"room","start":"2026-12-01T00:00:00Z","end":"2026-12-03T00:00:00Z"}`)
+	output, err := op.Execute(ctx, agenttool.ResolvedTool{}, in)
+	if err != nil {
+		t.Fatalf("message.read 48h backup over-4MiB failed: %v", err)
+	}
+	var resp struct {
+		Status      string               `json:"status"`
+		Messages    []model.MessageInput `json:"messages"`
+		Limitations []string             `json:"limitations"`
+		FromBackup  bool                 `json:"fromBackup"`
+		Coverage    *model.RangeCoverage `json:"coverage"`
+	}
+	if err := json.Unmarshal([]byte(output), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !resp.FromBackup {
+		t.Fatalf("expected fromBackup=true preserved on 4MiB truncation, got %+v", resp.FromBackup)
+	}
+	if !slices.Contains(resp.Limitations, "Offline backup history completeness is unknown") {
+		t.Fatalf("expected offline backup limitation preserved, got %+v", resp.Limitations)
+	}
+	if resp.Coverage == nil || resp.Coverage.Complete || resp.Coverage.Reason != "material_limit_reached" || resp.Coverage.ActualStart != t0.Add(time.Hour).Format(time.RFC3339Nano) {
+		t.Fatalf("expected complete=false reason=material_limit_reached actualStart=%s, got %+v", t0.Add(time.Hour).Format(time.RFC3339Nano), resp.Coverage)
 	}
 }

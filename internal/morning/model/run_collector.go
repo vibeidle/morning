@@ -446,7 +446,14 @@ func (c *RunCollector) RecordAnalyzeCoverage(obs RunAnalyzeCoverageObservation) 
 		sc.activeGaps = nextActive
 	}
 
-	if obs.Complete && len(obs.FailedGaps) == 0 && !obs.RangeStart.IsZero() && !obs.RangeEnd.IsZero() && len(c.windowGaps) > 0 {
+	hasWindowFailure := false
+	for _, fg := range obs.FailedGaps {
+		if len(fg.Messages) == 0 {
+			hasWindowFailure = true
+			break
+		}
+	}
+	if obs.Complete && !hasWindowFailure && !obs.RangeStart.IsZero() && !obs.RangeEnd.IsZero() && len(c.windowGaps) > 0 {
 		s := obs.RangeStart.UTC()
 		e := obs.RangeEnd.UTC()
 		nextWindowGaps := make([]RunGap, 0, len(c.windowGaps))

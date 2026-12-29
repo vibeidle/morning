@@ -93,6 +93,10 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 	anySucceeded := false
 	var firstDegradableErr error
 	for i, result := range results {
+		out.FromBackup = out.FromBackup || result.FromBackup
+		for _, limit := range result.Limitations {
+			out.Limitations = appendLimitation(out.Limitations, limit)
+		}
 		if failures[i] != nil && !isDegradablePartitionError(ctx, failures[i]) {
 			if result.Coverage != nil && result.Coverage.Reason == "material_limit_reached" {
 				for _, msg := range result.Messages {
@@ -112,10 +116,6 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 			cov.Complete = false
 			out.Coverage = &cov
 			return out, failures[i]
-		}
-		out.FromBackup = out.FromBackup || result.FromBackup
-		for _, limit := range result.Limitations {
-			out.Limitations = appendLimitation(out.Limitations, limit)
 		}
 		if failures[i] != nil {
 			cov.Complete = false
