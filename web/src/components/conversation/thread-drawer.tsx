@@ -53,13 +53,13 @@ export function ThreadDrawer({
   });
 
   const repliesByID = new Map<string, Message>();
-  for (const page of query.data?.pages ?? []) {
+  for (const page of [...(query.data?.pages ?? [])].reverse()) {
     for (const item of page?.items ?? []) {
       repliesByID.set(item.id, item);
     }
   }
   const replies = [...repliesByID.values()].sort(
-    (a, b) => compareTime(a.time, b.time) || a.id.localeCompare(b.id),
+    (a, b) => compareTime(a.time, b.time) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
 
   return (
