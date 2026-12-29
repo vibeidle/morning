@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -36,16 +37,19 @@ import (
 )
 
 const (
-	maxMapConcurrency     = 8
-	maxMapWorkUnits       = 200
-	defaultContextOverlap = 2
-	maxContextOverlap     = 10
-	maxTopSenders         = 10
-	maxChunkAttempts      = 3
-	minSplitChunkMessages = 4
-	messagePageLimit      = 500
-	maxMessagePages       = 200
-	sampleTruncatedHint   = "Use table.query for full rows"
+	maxMapConcurrency                 = 8
+	maxMapWorkUnits                   = 200
+	defaultContextOverlap             = 2
+	maxContextOverlap                 = 10
+	maxTopSenders                     = 10
+	maxChunkAttempts                  = 3
+	minSplitChunkMessages             = 4
+	minPoisonSplitMessages            = 16
+	maxZeroSuccessPoisonSplitDepth    = 2
+	maxZeroSuccessPoisonSplitRequests = 6
+	messagePageLimit                  = 500
+	maxMessagePages                   = 200
+	sampleTruncatedHint               = "Use table.query for full rows"
 )
 
 // MapInput aliases model.AnalyzeMapInput for package callers.
@@ -744,6 +748,69 @@ func (s *Service) runFreeMap(
 		s.executeChunksInFlow(ctx, flow, parentID, in, cfg.tablePath, chunks, maxConc, results, runChunk)
 	} else {
 		executeChunksInPool(ctx, len(chunks), maxConc, results, runChunk)
+	}
+
+	// Phase 2 (free extraction only): after all Phase 1 chunks finish, bisect eligible poison-failed chunks.
+	anyPhase1Succeeded := false
+	for i := range results {
+		if results[i].err == nil {
+			anyPhase1Succeeded = true
+			break
+		}
+	}
+	poisonState := &poisonSplitState{
+		hasSuccess:     anyPhase1Succeeded,
+		probeRemaining: maxZeroSuccessPoisonSplitRequests,
+	}
+	for i, chSlice := range chunks {
+		if ctx.Err() != nil {
+			break
+		}
+		res := results[i]
+		if res.err == nil || len(res.subFailures) > 0 || !isPoisonSplittableErr(res.err) || len(chSlice.Messages) <= minPoisonSplitMessages {
+			continue
+		}
+		recovered := s.bisectPoisonChunk(
+			ctx,
+			resolvedModel,
+			in.Prompt,
+			cfg.outputSchema,
+			cfg.validationSchema,
+			chSlice,
+			res,
+			nil,
+			unitHeader,
+			in.ChannelID,
+			in.SessionID,
+			channelLabel,
+			sessionName,
+			contacts,
+			cfg.loc,
+			cfg.tbl,
+			cfg.nonSetIdentityFlds,
+			resolvedSet,
+			cfg.anchorDateFields,
+			cfg.selectOptionGuidance,
+			i+1,
+			workBudget,
+			poisonState,
+			0,
+		)
+		if recovered.err == nil && len(recovered.items) > 0 && writeState != nil {
+			if countProjectableItems(recovered.items, in.ChannelID, cfg.tbl) == 0 {
+				recovered.droppedItems = len(recovered.items)
+				recovered.succeededMsgIDs = nil
+				recovered.err = errors.ErrInvalidArgument.Newf("0 of %d items matched target table columns", len(recovered.items))
+				recovered.stepOutput.Error = formatChunkError(recovered.err)
+			} else {
+				pendingMu.Lock()
+				pendingItems = append(pendingItems, recovered.items...)
+				pendingChunks++
+				pendingMu.Unlock()
+				flushPending(false)
+			}
+		}
+		results[i] = recovered
 	}
 
 	flushPending(true)
@@ -1863,6 +1930,7 @@ func isStrictUnsupportedErr(err error) bool {
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
 		errors.Is(err, llm.ErrTransient) || errors.Is(err, llm.ErrContextOverflow) ||
+		errors.Is(err, llm.ErrContentFilter) || errors.Is(err, llm.ErrLength) ||
 		errors.Is(err, llm.ErrOutputSchema) || errors.Is(err, llm.ErrStructuredOutputStalled) ||
 		errors.Is(err, errors.ErrInvalidArgument) || errors.Is(err, errors.ErrResourceExhausted) {
 		return false
@@ -1872,6 +1940,57 @@ func isStrictUnsupportedErr(err error) bool {
 		detail = err.Error()
 	}
 	return llm.IsStrictSchemaUnsupportedMessage(detail)
+}
+
+func isIncompleteResponseErr(err error) bool {
+	if !errors.Is(err, llm.ErrResponse) {
+		return false
+	}
+	if meta, ok := llm.ErrorMeta(err); ok && meta.HTTPStatus > 0 {
+		return false
+	}
+	rep := errors.Describe(err)
+	return rep != nil && strings.Contains(rep.Detail, "Model response did not complete")
+}
+
+func isNonPoisonBadRequestCode(code string) bool {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "authentication_error", "permission_error", "invalid_api_key",
+		"unauthorized", "forbidden", "access_denied", "unauthenticated", "permission_denied",
+		"insufficient_quota", "billing_hard_limit_reached", "quota_exceeded", "rate_limit_exceeded",
+		"account_deactivated", "invalid_organization",
+		"context_length_exceeded", "context_window_exceeded", "model_context_window_exceeded", "prompt_too_long",
+		"model_not_found", "not_found_error":
+		return true
+	}
+	return false
+}
+
+// isPoisonSplittableErr reports whether err is a content-filter rejection or a non-auth/non-overflow HTTP 400
+// eligible for Phase 2 poison bisection in free-extraction mode.
+func isPoisonSplittableErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errors.Is(err, llm.ErrContentFilter) {
+		return true
+	}
+	if errors.Is(err, llm.ErrContextOverflow) || errors.Is(err, llm.ErrStrictSchemaUnsupported) ||
+		errors.Is(err, llm.ErrTransient) || errors.Is(err, llm.ErrLength) ||
+		errors.Is(err, llm.ErrOutputSchema) || errors.Is(err, llm.ErrStructuredOutputStalled) {
+		return false
+	}
+	meta, ok := llm.ErrorMeta(err)
+	if !ok || meta.HTTPStatus != http.StatusBadRequest {
+		return false
+	}
+	if isNonPoisonBadRequestCode(meta.Code) || isNonPoisonBadRequestCode(meta.Type) {
+		return false
+	}
+	return true
 }
 
 func normalizeForSchemaValidation(raw jsontext.Value, anchorFieldName string) jsontext.Value {
@@ -1955,6 +2074,7 @@ func (s *Service) callLLMWithCleanRetry(
 	var totalUsage *llm.Usage
 	useStrict := true
 	strictDowngraded := false
+	incompleteRetried := false
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		req := llm.Request{
@@ -1980,6 +2100,7 @@ func (s *Service) callLLMWithCleanRetry(
 			}
 			isSchemaErr := errors.Is(err, llm.ErrOutputSchema) || errors.Is(err, llm.ErrStructuredOutputStalled)
 			isTransient := errors.Is(err, llm.ErrTransient) || (errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil)
+			isIncompleteRetry := !incompleteRetried && isIncompleteResponseErr(err)
 			if attempt+1 < maxAttempts {
 				if isSchemaErr {
 					messages = []llm.Message{
@@ -1988,7 +2109,10 @@ func (s *Service) callLLMWithCleanRetry(
 					}
 					continue
 				}
-				if isTransient {
+				if isTransient || isIncompleteRetry {
+					if isIncompleteRetry {
+						incompleteRetried = true
+					}
 					if wait := s.retryBackoff(attempt); wait > 0 {
 						timer := time.NewTimer(wait)
 						select {
@@ -2148,26 +2272,15 @@ func (s *Service) executeChunkWithSplit(
 				}
 			}
 			mid := len(chSlice.Messages) / 2
-			makeSubChunk := func(slice []model.Message) Chunk {
-				return Chunk{
-					Messages:    slice,
-					RangeStart:  slice[0].Time.UTC(),
-					RangeEnd:    slice[len(slice)-1].Time.UTC(),
-					StartMsgID:  slice[0].ID,
-					EndMsgID:    slice[len(slice)-1].ID,
-					ContentHash: HashMessages(slice),
-					Degraded:    chSlice.Degraded,
-				}
-			}
-			leftCh := makeSubChunk(chSlice.Messages[:mid])
-			rightCh := makeSubChunk(chSlice.Messages[mid:])
-			leftRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, leftCh, overlapMsgs, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, nil, false)
+			leftCh := makeSubChunkFromMessages(chSlice.Messages[:mid], chSlice.Degraded)
+			rightCh := makeSubChunkFromMessages(chSlice.Messages[mid:], chSlice.Degraded)
+			leftRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, leftCh, overlapMsgs, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, false)
 			var rightOverlap []model.Message
 			if len(leftCh.Messages) > 0 && len(overlapMsgs) > 0 {
 				take := min(len(overlapMsgs), len(leftCh.Messages))
 				rightOverlap = leftCh.Messages[len(leftCh.Messages)-take:]
 			}
-			rightRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, rightCh, rightOverlap, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, nil, false)
+			rightRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, rightCh, rightOverlap, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, false)
 			if singleRow {
 				if leftRes.err == nil && len(leftRes.items) == 0 {
 					leftRes.err = errors.ErrInvalidArgument.New("split sub-chunk produced 0 rows (expected strictly 1 row)")
@@ -2176,93 +2289,8 @@ func (s *Service) executeChunkWithSplit(
 					rightRes.err = errors.ErrInvalidArgument.New("split sub-chunk produced 0 rows (expected strictly 1 row)")
 				}
 			}
-
 			combinedUsage := addLLMUsage(addLLMUsage(totalUsage, leftRes.usage), rightRes.usage)
-			var combinedItems []map[string]jsontext.Value
-			var itemSummaries []string
-			var combinedRaw []jsontext.Value
-			var summaries []string
-			var subFailures []MapFailedChunk
-			var subFailureMsgs [][]model.RunGapMessage
-			var combinedSucceededIDs []string
-			if leftRes.err == nil {
-				combinedItems = append(combinedItems, leftRes.items...)
-				for range leftRes.items {
-					itemSummaries = append(itemSummaries, leftRes.summary)
-				}
-				combinedRaw = append(combinedRaw, leftRes.rawItems...)
-				if leftRes.summary != "" {
-					summaries = append(summaries, leftRes.summary)
-				}
-				combinedSucceededIDs = append(combinedSucceededIDs, leftRes.succeededMsgIDs...)
-			} else {
-				subFailures = append(subFailures, MapFailedChunk{
-					Index:        chunkIndex,
-					Start:        leftCh.RangeStart.UTC().Format(time.RFC3339Nano),
-					End:          leftCh.RangeEnd.UTC().Format(time.RFC3339Nano),
-					StartMsgID:   leftCh.StartMsgID,
-					EndMsgID:     leftCh.EndMsgID,
-					MessageCount: len(leftCh.Messages),
-					Error:        formatChunkError(leftRes.err),
-				})
-				subFailureMsgs = append(subFailureMsgs, extractGapMessages(leftCh.Messages))
-			}
-			if rightRes.err == nil {
-				combinedItems = append(combinedItems, rightRes.items...)
-				for range rightRes.items {
-					itemSummaries = append(itemSummaries, rightRes.summary)
-				}
-				combinedRaw = append(combinedRaw, rightRes.rawItems...)
-				if rightRes.summary != "" {
-					summaries = append(summaries, rightRes.summary)
-				}
-				combinedSucceededIDs = append(combinedSucceededIDs, rightRes.succeededMsgIDs...)
-			} else {
-				subFailures = append(subFailures, MapFailedChunk{
-					Index:        chunkIndex,
-					Start:        rightCh.RangeStart.UTC().Format(time.RFC3339Nano),
-					End:          rightCh.RangeEnd.UTC().Format(time.RFC3339Nano),
-					StartMsgID:   rightCh.StartMsgID,
-					EndMsgID:     rightCh.EndMsgID,
-					MessageCount: len(rightCh.Messages),
-					Error:        formatChunkError(rightRes.err),
-				})
-				subFailureMsgs = append(subFailureMsgs, extractGapMessages(rightCh.Messages))
-			}
-			reduceReserved := false
-			if splitNeedsExtraReduce {
-				if len(subFailures) == 0 && len(combinedItems) > 1 {
-					reduceReserved = true
-				} else {
-					workBudget.Release(1)
-				}
-			}
-			var splitErr error
-			if leftRes.err != nil && rightRes.err != nil {
-				splitErr = err
-			}
-			mergedSummary := strings.Join(summaries, " ")
-			stepErr := formatSubFailureError(subFailures)
-			return chunkExecResult{
-				items:           combinedItems,
-				itemSummaries:   itemSummaries,
-				rawItems:        combinedRaw,
-				summary:         mergedSummary,
-				usage:           combinedUsage,
-				subFailures:     subFailures,
-				subFailureMsgs:  subFailureMsgs,
-				succeededMsgIDs: combinedSucceededIDs,
-				reduceReserved:  reduceReserved,
-				err:             splitErr,
-				stepOutput: chunkStepOutput{
-					ChunkIndex: chunkIndex,
-					ItemCount:  len(combinedRaw),
-					Summary:    mergedSummary,
-					Items:      combinedRaw,
-					Usage:      combinedUsage,
-					Error:      stepErr,
-				},
-			}
+			return mergeSplitChunkResults(err, combinedUsage, leftCh, leftRes, rightCh, rightRes, chunkIndex, splitNeedsExtraReduce, workBudget)
 		}
 
 		return chunkExecResult{
@@ -2317,6 +2345,235 @@ func (s *Service) executeChunkWithSplit(
 			Usage:      totalUsage,
 		},
 	}
+}
+
+func makeSubChunkFromMessages(slice []model.Message, degraded bool) Chunk {
+	return Chunk{
+		Messages:    slice,
+		RangeStart:  slice[0].Time.UTC(),
+		RangeEnd:    slice[len(slice)-1].Time.UTC(),
+		StartMsgID:  slice[0].ID,
+		EndMsgID:    slice[len(slice)-1].ID,
+		ContentHash: HashMessages(slice),
+		Degraded:    degraded,
+	}
+}
+
+func mergeSplitChunkResults(
+	origErr error,
+	combinedUsage *llm.Usage,
+	leftCh Chunk,
+	leftRes chunkExecResult,
+	rightCh Chunk,
+	rightRes chunkExecResult,
+	chunkIndex int,
+	splitNeedsExtraReduce bool,
+	workBudget *workUnitBudget,
+) chunkExecResult {
+	var combinedItems []map[string]jsontext.Value
+	var itemSummaries []string
+	var combinedRaw []jsontext.Value
+	var summaries []string
+	var subFailures []MapFailedChunk
+	var subFailureMsgs [][]model.RunGapMessage
+	var combinedSucceededIDs []string
+
+	appendChild := func(childCh Chunk, childRes chunkExecResult) {
+		if childRes.err == nil {
+			combinedItems = append(combinedItems, childRes.items...)
+			for i := range childRes.items {
+				if i < len(childRes.itemSummaries) && childRes.itemSummaries[i] != "" {
+					itemSummaries = append(itemSummaries, childRes.itemSummaries[i])
+				} else {
+					itemSummaries = append(itemSummaries, childRes.summary)
+				}
+			}
+			combinedRaw = append(combinedRaw, childRes.rawItems...)
+			if childRes.summary != "" {
+				summaries = append(summaries, childRes.summary)
+			}
+			combinedSucceededIDs = append(combinedSucceededIDs, childRes.succeededMsgIDs...)
+			if len(childRes.subFailures) > 0 {
+				subFailures = append(subFailures, childRes.subFailures...)
+				subFailureMsgs = append(subFailureMsgs, childRes.subFailureMsgs...)
+			}
+			return
+		}
+		if len(childRes.subFailures) > 0 {
+			subFailures = append(subFailures, childRes.subFailures...)
+			subFailureMsgs = append(subFailureMsgs, childRes.subFailureMsgs...)
+			return
+		}
+		subFailures = append(subFailures, MapFailedChunk{
+			Index:        chunkIndex,
+			Start:        childCh.RangeStart.UTC().Format(time.RFC3339Nano),
+			End:          childCh.RangeEnd.UTC().Format(time.RFC3339Nano),
+			StartMsgID:   childCh.StartMsgID,
+			EndMsgID:     childCh.EndMsgID,
+			MessageCount: len(childCh.Messages),
+			Error:        formatChunkError(childRes.err),
+		})
+		subFailureMsgs = append(subFailureMsgs, extractGapMessages(childCh.Messages))
+	}
+
+	appendChild(leftCh, leftRes)
+	appendChild(rightCh, rightRes)
+
+	reduceReserved := false
+	if splitNeedsExtraReduce {
+		if len(subFailures) == 0 && len(combinedItems) > 1 {
+			reduceReserved = true
+		} else {
+			workBudget.Release(1)
+		}
+	}
+	var splitErr error
+	if leftRes.err != nil && rightRes.err != nil {
+		splitErr = origErr
+	}
+	mergedSummary := strings.Join(summaries, " ")
+	stepErr := formatSubFailureError(subFailures)
+	return chunkExecResult{
+		items:           combinedItems,
+		itemSummaries:   itemSummaries,
+		rawItems:        combinedRaw,
+		summary:         mergedSummary,
+		usage:           combinedUsage,
+		subFailures:     subFailures,
+		subFailureMsgs:  subFailureMsgs,
+		succeededMsgIDs: combinedSucceededIDs,
+		reduceReserved:  reduceReserved,
+		err:             splitErr,
+		stepOutput: chunkStepOutput{
+			ChunkIndex: chunkIndex,
+			ItemCount:  len(combinedRaw),
+			Summary:    mergedSummary,
+			Items:      combinedRaw,
+			Usage:      combinedUsage,
+			Error:      stepErr,
+		},
+	}
+}
+
+type poisonSplitState struct {
+	hasSuccess     bool
+	probeRemaining int
+}
+
+// bisectPoisonChunk recursively bisects a poison-failed free-extraction chunk until failing leaves are <= minPoisonSplitMessages (16).
+// When Phase 1 had zero successes (state.hasSuccess == false), probing is capped at maxZeroSuccessPoisonSplitDepth (2)
+// and maxZeroSuccessPoisonSplitRequests (6) across the call; any succeeding sub-chunk promotes to full bisection.
+func (s *Service) bisectPoisonChunk(
+	ctx context.Context,
+	resolved llm.ResolvedModel,
+	prompt string,
+	outputSchema jsontext.Value,
+	validationSchema *jsonschema.Schema,
+	chSlice Chunk,
+	origRes chunkExecResult,
+	openRows []OpenRowHint,
+	unitHeader string,
+	channelID base.ChannelID,
+	sessionID string,
+	channelLabel string,
+	sessionName string,
+	contacts map[string]contactProfile,
+	loc *time.Location,
+	tbl *resolvedTableInfo,
+	nonSetIdentityFields []model.TableFieldInfo,
+	resolvedSet map[string]any,
+	anchorDateFields []string,
+	selectOptionGuidance string,
+	chunkIndex int,
+	workBudget *workUnitBudget,
+	state *poisonSplitState,
+	depth int,
+) chunkExecResult {
+	if ctx.Err() != nil || !isPoisonSplittableErr(origRes.err) || len(chSlice.Messages) <= minPoisonSplitMessages {
+		return origRes
+	}
+	nextDepth := depth + 1
+	if !state.hasSuccess {
+		if nextDepth > maxZeroSuccessPoisonSplitDepth || state.probeRemaining < 2 {
+			return origRes
+		}
+	}
+	if workBudget != nil && !workBudget.TryReserve(2) {
+		return origRes
+	}
+	if !state.hasSuccess {
+		state.probeRemaining -= 2
+	}
+
+	mid := len(chSlice.Messages) / 2
+	leftCh := makeSubChunkFromMessages(chSlice.Messages[:mid], chSlice.Degraded)
+	rightCh := makeSubChunkFromMessages(chSlice.Messages[mid:], chSlice.Degraded)
+
+	// Omit overlap during poison bisection so a poison message at the boundary of leftCh
+	// cannot contaminate rightCh (or leak across chunk boundaries).
+	leftRes := s.executeChunkWithSplit(
+		ctx, resolved, prompt, outputSchema, validationSchema,
+		leftCh, nil, openRows, unitHeader,
+		channelID, sessionID, channelLabel, sessionName,
+		contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
+		anchorDateFields, selectOptionGuidance,
+		false, chunkIndex, 1, false, workBudget, false,
+	)
+	if leftRes.err == nil {
+		state.hasSuccess = true
+	}
+
+	var rightRes chunkExecResult
+	if ctx.Err() != nil {
+		rightRes = chunkExecResult{err: ctx.Err()}
+	} else {
+		rightRes = s.executeChunkWithSplit(
+			ctx, resolved, prompt, outputSchema, validationSchema,
+			rightCh, nil, openRows, unitHeader,
+			channelID, sessionID, channelLabel, sessionName,
+			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
+			anchorDateFields, selectOptionGuidance,
+			false, chunkIndex, 1, false, workBudget, false,
+		)
+		if rightRes.err == nil {
+			state.hasSuccess = true
+		}
+	}
+
+	if leftRes.err != nil && ctx.Err() == nil {
+		leftRes = s.bisectPoisonChunk(
+			ctx, resolved, prompt, outputSchema, validationSchema,
+			leftCh, leftRes, openRows, unitHeader,
+			channelID, sessionID, channelLabel, sessionName,
+			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
+			anchorDateFields, selectOptionGuidance,
+			chunkIndex, workBudget, state, nextDepth,
+		)
+	}
+	if rightRes.err != nil && ctx.Err() == nil {
+		rightRes = s.bisectPoisonChunk(
+			ctx, resolved, prompt, outputSchema, validationSchema,
+			rightCh, rightRes, openRows, unitHeader,
+			channelID, sessionID, channelLabel, sessionName,
+			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
+			anchorDateFields, selectOptionGuidance,
+			chunkIndex, workBudget, state, nextDepth,
+		)
+	}
+
+	combinedUsage := addLLMUsage(addLLMUsage(origRes.usage, leftRes.usage), rightRes.usage)
+	if leftRes.err != nil && rightRes.err != nil && len(leftRes.succeededMsgIDs) == 0 && len(rightRes.succeededMsgIDs) == 0 && !state.hasSuccess {
+		collapsed := origRes
+		collapsed.usage = combinedUsage
+		collapsed.stepOutput.Usage = combinedUsage
+		return collapsed
+	}
+	return mergeSplitChunkResults(
+		origRes.err, combinedUsage,
+		leftCh, leftRes,
+		rightCh, rightRes,
+		chunkIndex, false, workBudget,
+	)
 }
 
 func parseChunkResponse(text string) ([]map[string]jsontext.Value, string, error) {

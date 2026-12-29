@@ -198,6 +198,8 @@ func (c *Client) generateOnce(ctx context.Context, request Request, emit func(Ev
 	}
 	if err != nil && ctx.Err() != nil {
 		err = context.Cause(ctx)
+	} else if err != nil {
+		err = withResponseRequestID(err, resp.Header)
 	}
 	result = schemaResponse(request, result)
 	if err == nil {

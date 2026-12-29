@@ -282,7 +282,7 @@ func (geminiProtocol) decode(raw jsontext.Value) (Response, error) {
 	if err == nil && r.Status != "completed" {
 		err = terminalError(acc.finish)
 		if acc.blocked != "" {
-			err = ErrContentFilter.New("")
+			err = buildProviderError(ErrContentFilter, "", ProviderErrorMeta{Code: sanitizeErrorField(acc.blocked)})
 		}
 	}
 	return r, err
@@ -520,7 +520,7 @@ func readGeminiStream(reader io.Reader, emit func(Event) error) (Response, error
 	if err == nil && r.Status != "completed" {
 		err = terminalError(acc.finish)
 		if acc.blocked != "" {
-			err = ErrContentFilter.New("")
+			err = buildProviderError(ErrContentFilter, "", ProviderErrorMeta{Code: sanitizeErrorField(acc.blocked)})
 		}
 	}
 	return r, err
