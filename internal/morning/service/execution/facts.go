@@ -800,7 +800,7 @@ func legacyDocWriteOutput(entries []agentmodel.Entry, contents map[base.TraceCon
 			continue
 		}
 		candidate := model.RunOutput{NodeID: nodeID, Kind: "document", Path: docPath}
-		if !strings.EqualFold(model.ArtifactDisplayName(docPath, "document"), "ANALYZE") {
+		if !model.IsAnalyzeIndexDocument(docPath) {
 			return []model.RunOutput{candidate}
 		}
 		if fallback == nil {

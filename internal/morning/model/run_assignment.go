@@ -132,6 +132,10 @@ func (row RunAssignment) Run() execution.Run {
 			if row.OriginKind != RunOriginChat {
 				channelID = string(cfg.Origin.ChannelID)
 				sessionID = cfg.Origin.SessionID
+				if channelID == "" && sessionID == "" && len(cfg.Sessions) == 1 {
+					channelID = string(cfg.Sessions[0].ChannelID)
+					sessionID = cfg.Sessions[0].SessionID
+				}
 			}
 		}
 	}
