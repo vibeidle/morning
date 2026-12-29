@@ -198,6 +198,7 @@ type locateFlightResult struct {
 // LookupForRead locates a file for read-only /files/* serving (GET/HEAD) without altering persisted ownership semantics.
 // Authoritative rows in the files table always take precedence over the bounded in-memory location cache.
 // Concurrent misses for the same FileID coalesce via singleflight under a request-cancel-isolated discovery timeout.
+// Only confirmed, non-probed, non-error ChannelID owners are stored in the in-memory location cache.
 func (s *Service) LookupForRead(ctx context.Context, raw string) (*model.File, error) {
 	if !strings.HasPrefix(raw, "media://") {
 		return s.Lookup(ctx, raw, "")
@@ -212,7 +213,6 @@ func (s *Service) LookupForRead(ctx context.Context, raw string) (*model.File, e
 		return s.Lookup(ctx, raw, "")
 	}
 
-	// 1. Persisted DB ownership always wins.
 	row, err := s.db.File(ctx, base.FileID(ref.FileID))
 	if err == nil {
 		return row, nil
@@ -221,17 +221,14 @@ func (s *Service) LookupForRead(ctx context.Context, raw string) (*model.File, e
 		return nil, err
 	}
 
-	// 2. Bounded in-memory LRU cache (ChannelID only; never signed URLs).
 	if chID, ok := s.locatedCache().get(ref.FileID); ok {
 		return locatedFileRow(ref, chID, true), nil
 	}
 
-	// 3. Negative cache check before discovery.
 	if s.missing(ref.FileID, false) {
 		return nil, errors.ErrNotFound
 	}
 
-	// 4. Coalesce concurrent discovery per ref.FileID.
 	ch := s.locateFlights.DoChan(ref.FileID, func() (any, error) {
 		workParent := context.WithoutCancel(ctx)
 		if s.ctx != nil {
@@ -246,7 +243,6 @@ func (s *Service) LookupForRead(ctx context.Context, raw string) (*model.File, e
 		workCtx, cancel := s.queryContext(workParent)
 		defer cancel()
 
-		// Recheck authoritative DB, memory cache, and negative cache inside the singleflight leader.
 		row, err := s.db.File(workCtx, base.FileID(ref.FileID))
 		if err == nil {
 			return &locateFlightResult{file: row}, nil
@@ -319,7 +315,6 @@ func (s *Service) LookupForRead(ctx context.Context, raw string) (*model.File, e
 			return &locateFlightResult{failure: failure}, nil
 		}
 
-		// Cache ONLY confirmed, non-probed, non-error ChannelID owners.
 		if !owner.Probed && owner.Error == "" && owner.ChannelID != "" {
 			s.locatedCache().put(ref.FileID, owner.ChannelID, startGen)
 		}

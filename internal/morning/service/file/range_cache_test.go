@@ -292,7 +292,6 @@ func TestRangeCacheOpenZeroLargeFileValidatedContinuation(t *testing.T) {
 		t.Fatalf("response headers: code=%d cr=%q cl=%d", resp.StatusCode, resp.Header.Get("Content-Range"), resp.ContentLength)
 	}
 
-	// Read ALL 512 KiB of chunk 0 first; continuation must NOT open until chunk 0 is exhausted (C-1).
 	prefix := make([]byte, 524288)
 	if _, err := io.ReadFull(resp.Body, prefix); err != nil {
 		t.Fatalf("read chunk 0 prefix: %v", err)
@@ -304,7 +303,6 @@ func TestRangeCacheOpenZeroLargeFileValidatedContinuation(t *testing.T) {
 		t.Fatalf("continuation opened before chunk 0 finished writing: tailOpened=%d, want 0", got)
 	}
 
-	// Now read remaining tail bytes; continuation opens lazily and delivers exact tail.
 	tail, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read continuation tail: %v", err)
@@ -316,7 +314,6 @@ func TestRangeCacheOpenZeroLargeFileValidatedContinuation(t *testing.T) {
 		t.Fatalf("calls: chunk0=%d tail=%d, want 1 each", chunk0Calls.Load(), tailOpened.Load())
 	}
 
-	// Early close before exhausting chunk 0 must NEVER open continuation.
 	fileID2 := base.NewFileID()
 	tailOpened.Store(0)
 	resp2, handled, err := rc.tryRead(t.Context(), t.Context(), "ch:open-large", fileID2, http.MethodGet, http.Header{"Range": {"bytes=0-"}}, fetch)
@@ -479,7 +476,6 @@ func TestRangeCacheOpenZeroPassthroughDirectAndUncacheable(t *testing.T) {
 	t.Parallel()
 	rc := newRangeCache(4 << 20)
 
-	// 302 redirect passthrough.
 	resp302, handled, err := rc.tryRead(t.Context(), t.Context(), "ch:pt", base.NewFileID(), http.MethodGet, http.Header{"Range": {"bytes=0-"}}, func(context.Context, http.Header) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusFound,
@@ -492,7 +488,6 @@ func TestRangeCacheOpenZeroPassthroughDirectAndUncacheable(t *testing.T) {
 	}
 	_ = resp302.Body.Close()
 
-	// 416 passthrough.
 	resp416, handled, err := rc.tryRead(t.Context(), t.Context(), "ch:pt", base.NewFileID(), http.MethodGet, http.Header{"Range": {"bytes=0-"}}, func(context.Context, http.Header) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusRequestedRangeNotSatisfiable,
@@ -505,7 +500,6 @@ func TestRangeCacheOpenZeroPassthroughDirectAndUncacheable(t *testing.T) {
 	}
 	_ = resp416.Body.Close()
 
-	// Uncacheable 200 (ignore-range) -> handled=false so caller preserves direct passthrough.
 	resp200, handled, err := rc.tryRead(t.Context(), t.Context(), "ch:pt", base.NewFileID(), http.MethodGet, http.Header{"Range": {"bytes=0-"}}, func(context.Context, http.Header) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -517,7 +511,6 @@ func TestRangeCacheOpenZeroPassthroughDirectAndUncacheable(t *testing.T) {
 		t.Fatalf("uncacheable 200 passthrough: handled=%v err=%v resp=%v, want handled=false", handled, err, resp200)
 	}
 
-	// Uncacheable Cache-Control: no-store -> handled=false so caller preserves direct passthrough.
 	respNoStore, handled, err := rc.tryRead(t.Context(), t.Context(), "ch:pt", base.NewFileID(), http.MethodGet, http.Header{"Range": {"bytes=0-"}}, func(context.Context, http.Header) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusPartialContent,
@@ -589,7 +582,6 @@ func TestRangeCacheOpenZeroContinuationAbortsOnGenerationInvalidation(t *testing
 			t.Fatal("prefix mismatch")
 		}
 
-		// Simulate channel disconnect/eviction before continuation opens.
 		rc.evictScope("ch:m1-pre")
 
 		tail, readErr := io.ReadAll(resp.Body)
@@ -624,7 +616,6 @@ func TestRangeCacheOpenZeroContinuationAbortsOnGenerationInvalidation(t *testing
 					Body:          io.NopCloser(bytes.NewReader(slice)),
 				}, nil
 			case "bytes=524288-":
-				// Simulate channel disconnect + reconnect happening mid-fetch, returning equal-length B without ETag/Last-Modified.
 				rc.evictScope("ch:m1-inflight")
 				slice := dataB[524288:]
 				return &http.Response{
