@@ -179,6 +179,7 @@ func windowRecent(
 	seen, cursors := map[string]bool{}, map[string]bool{}
 	bytes := 0
 	pagesFetched := 0
+	consecutiveEmptyPages := 0
 	incompleteReason := ""
 
 	for pageNum := range defaultRangeMaxPages {
@@ -194,7 +195,7 @@ func windowRecent(
 			return source.ListMessages(callCtx, channel, query)
 		})
 		if err != nil {
-			if stopReason != "" && pagesFetched > 0 {
+			if stopReason != "" && pagesFetched > 0 && (stopReason != "upstream_error" || len(result.Messages) > 0) {
 				incompleteReason = stopReason
 				break
 			}
@@ -206,6 +207,11 @@ func windowRecent(
 			return result, err
 		}
 		pagesFetched++
+		if len(page.Items) > 0 {
+			consecutiveEmptyPages = 0
+		} else {
+			consecutiveEmptyPages++
+		}
 		result.FromBackup = result.FromBackup || page.FromBackup
 		if page.FromBackup {
 			result.Limitations = appendLimitation(result.Limitations, "Offline backup history completeness is unknown")
@@ -251,6 +257,14 @@ func windowRecent(
 		next := page.Pagination.BeforeCursor
 		if next == "" || cursors[next] || next == query.Before {
 			incompleteReason = "pagination_stalled"
+			break
+		}
+		emptyLimit := maxConsecutiveEmptyPagesInitial
+		if len(result.Messages) > 0 {
+			emptyLimit = maxConsecutiveEmptyPagesAfterData
+		}
+		if consecutiveEmptyPages >= emptyLimit {
+			incompleteReason = "empty_page_limit"
 			break
 		}
 		if pageNum == defaultRangeMaxPages-1 {

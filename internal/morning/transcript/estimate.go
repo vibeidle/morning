@@ -97,7 +97,7 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 		for _, limit := range result.Limitations {
 			out.Limitations = appendLimitation(out.Limitations, limit)
 		}
-		if failures[i] != nil && !isDegradablePartitionError(ctx, failures[i]) {
+		if failures[i] != nil && !isDegradablePartitionError(ctx, failures[i], result.Coverage) {
 			if result.Coverage != nil && result.Coverage.Reason == "material_limit_reached" {
 				for _, msg := range result.Messages {
 					raw, err := json.Marshal(msg)
@@ -179,11 +179,14 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 	return out, nil
 }
 
-func isDegradablePartitionError(ctx context.Context, err error) bool {
+func isDegradablePartitionError(ctx context.Context, err error, cov *model.RangeCoverage) bool {
 	if err == nil || ctx.Err() != nil {
 		return false
 	}
-	action, _ := ClassifyRangeFetchError(err)
+	action, reason := ClassifyRangeFetchError(err)
+	if reason == "upstream_error" && (cov == nil || cov.Reason == "") {
+		return false
+	}
 	if action == RangeErrorConflict || action == RangeErrorNonRetryable || action == RangeErrorRetryable {
 		return true
 	}

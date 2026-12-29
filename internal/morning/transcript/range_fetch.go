@@ -17,8 +17,10 @@ const (
 	// DefaultRangeFetchBudget is the total fetch-and-retry time budget for one range fetch (or multi-session map).
 	DefaultRangeFetchBudget = 180 * time.Second
 	// DefaultRangeFetchHeadroom reserves time before ctx deadline so callers can return partial results + coverage.
-	DefaultRangeFetchHeadroom = 5 * time.Second
-	defaultRangeMaxPages      = 200
+	DefaultRangeFetchHeadroom         = 5 * time.Second
+	defaultRangeMaxPages              = 200
+	maxConsecutiveEmptyPagesAfterData = 8
+	maxConsecutiveEmptyPagesInitial   = 16
 )
 
 var defaultRangeRetryBackoffs = []time.Duration{
@@ -303,6 +305,11 @@ func ClassifyRangeFetchError(err error) (RangeErrorAction, string) {
 		}
 		return RangeErrorFatal, "resource_exhausted"
 	}
+	if desc := errors.Describe(err); desc != nil {
+		if desc.Kind == errors.Upstream || desc.Kind == errors.UpstreamTimeout {
+			return RangeErrorNonRetryable, "upstream_error"
+		}
+	}
 	return RangeErrorFatal, ""
 }
 
@@ -375,8 +382,9 @@ type RangeFetchResult struct {
 }
 
 // FetchRange pages backward from Before:"END" using BeforeCursor, prepending pages to keep same-second
-// source order, continuing across empty pages with advancing cursors, retrying transient ErrUnavailable
-// within a shared time budget, and preserving partial results on ErrConflict or budget exhaustion.
+// source order, continuing across bounded empty pages with advancing cursors, retrying transient ErrUnavailable
+// within a shared time budget, and preserving partial results on ErrConflict, mid-pagination ErrUpstream,
+// consecutive empty-page limits, or budget exhaustion.
 func FetchRange(
 	ctx context.Context,
 	listFn func(context.Context, model.MessageQuery) (model.MessagePage, error),
@@ -403,6 +411,7 @@ func FetchRange(
 	seenIDs := map[string]bool{}
 	var pages [][]model.Message
 	pagesFetched := 0
+	consecutiveEmptyPages := 0
 	fromBackup := false
 	incompleteReason := ""
 
@@ -424,7 +433,7 @@ func FetchRange(
 		})
 		if err != nil {
 			if stopReason != "" {
-				if pagesFetched > 0 {
+				if pagesFetched > 0 && (stopReason != "upstream_error" || len(pages) > 0) {
 					incompleteReason = stopReason
 					break
 				}
@@ -447,6 +456,7 @@ func FetchRange(
 		}
 
 		if len(page.Items) > 0 {
+			consecutiveEmptyPages = 0
 			kept := make([]model.Message, 0, len(page.Items))
 			for _, m := range page.Items {
 				if opts.ValidateMessage != nil {
@@ -471,6 +481,8 @@ func FetchRange(
 			if len(kept) > 0 {
 				pages = append(pages, kept)
 			}
+		} else {
+			consecutiveEmptyPages++
 		}
 
 		if !page.Pagination.HasMoreBefore {
@@ -479,6 +491,14 @@ func FetchRange(
 		next := page.Pagination.BeforeCursor
 		if next == "" || next == cursor || seenCursors[next] {
 			incompleteReason = "pagination_stalled"
+			break
+		}
+		emptyLimit := maxConsecutiveEmptyPagesInitial
+		if len(pages) > 0 {
+			emptyLimit = maxConsecutiveEmptyPagesAfterData
+		}
+		if consecutiveEmptyPages >= emptyLimit {
+			incompleteReason = "empty_page_limit"
 			break
 		}
 		if pageNum == maxPages-1 {
@@ -552,6 +572,9 @@ func fetchPageWithRetry(
 		if callExpired && (stderrors.Is(err, context.DeadlineExceeded) || errors.Is(err, errors.ErrUpstreamTimeout) || errors.Is(err, errors.ErrUnavailable)) {
 			return model.MessagePage{}, "budget_exhausted", err
 		}
+		if budget.remainingFor(ctx) <= 0 && (errors.Is(err, errors.ErrUpstreamTimeout) || stderrors.Is(err, context.DeadlineExceeded)) {
+			return model.MessagePage{}, "budget_exhausted", err
+		}
 
 		action, reason := ClassifyRangeFetchError(err)
 		switch action {
@@ -581,9 +604,6 @@ func fetchPageWithRetry(
 			attempt++
 			continue
 		default:
-			if budget.remainingFor(ctx) <= 0 && (errors.Is(err, errors.ErrUpstreamTimeout) || stderrors.Is(err, context.DeadlineExceeded)) {
-				return model.MessagePage{}, "budget_exhausted", err
-			}
 			_ = pagesFetched
 			return model.MessagePage{}, "", err
 		}
