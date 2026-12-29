@@ -90,7 +90,6 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 	out := Material{Messages: []model.MessageInput{}, Limitations: []string{}}
 	bytes := 0
 	cov := model.RangeCoverage{Complete: true}
-	anySucceeded := false
 	var firstDegradableErr error
 	for i, result := range results {
 		out.FromBackup = out.FromBackup || result.FromBackup
@@ -137,7 +136,6 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 				firstDegradableErr = failures[i]
 			}
 		} else {
-			anySucceeded = true
 			if result.Coverage != nil && !result.Coverage.Complete {
 				cov.Complete = false
 				if cov.Reason == "" {
@@ -173,7 +171,7 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 		}
 	}
 	out.Coverage = &cov
-	if !anySucceeded && len(out.Messages) == 0 && firstDegradableErr != nil {
+	if len(out.Messages) == 0 && firstDegradableErr != nil {
 		return out, firstDegradableErr
 	}
 	return out, nil

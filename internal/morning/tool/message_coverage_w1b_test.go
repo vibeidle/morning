@@ -16,6 +16,7 @@ import (
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/transcript"
+	"github.com/vibeidle/morning/pkg/errors"
 )
 
 type slowMaterialSource struct {
@@ -561,4 +562,138 @@ func TestMessageReadConcurrentPartitionsUnder60sBudgetCompleteWithoutFalseExhaus
 			})
 		})
 	}
+}
+
+type upstreamPartitionSource struct {
+	submessageSource
+	start     time.Time
+	mid       time.Time
+	end       time.Time
+	newerMsgs []model.Message
+}
+
+func (*upstreamPartitionSource) DeclaresEstimate(context.Context, base.ChannelID) bool {
+	return true
+}
+
+func (s *upstreamPartitionSource) EstimateMessages(_ context.Context, _ base.ChannelID, _ model.MessageEstimateQuery) (model.MessageEstimate, bool, error) {
+	return model.MessageEstimate{
+		Start: s.start,
+		End:   s.end,
+		Items: []model.MessageEstimateItem{
+			{Start: s.start, End: s.mid, Tokens: new(int64(120000))},
+			{Start: s.mid, End: s.end, Tokens: new(int64(120000))},
+		},
+	}, true, nil
+}
+
+func (s *upstreamPartitionSource) ListMessages(_ context.Context, _ base.ChannelID, q model.MessageQuery) (model.MessagePage, error) {
+	qStart, _ := time.Parse(time.RFC3339Nano, q.Start)
+	if qStart.Before(s.mid) {
+		return model.MessagePage{}, errors.ErrUpstream.New("upstream timeout")
+	}
+	return model.MessagePage{
+		Items:      s.newerMsgs,
+		Pagination: base.Pagination{HasMoreBefore: false},
+	}, nil
+}
+
+func TestMessageRead48hEstimatedPartitionFirstPageUpstreamZeroVsNonEmpty(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	mid := t0.Add(24 * time.Hour)
+	end := t0.Add(48 * time.Hour)
+	newerAt := mid.Add(2 * time.Hour)
+
+	t.Run("first_page_upstream_and_other_partition_empty_reports_unreadable", func(t *testing.T) {
+		t.Parallel()
+		chID := base.NewChannelID()
+		src := &upstreamPartitionSource{
+			channel: model.Channel{ID: chID, Name: "EstUpstreamEmpty"},
+			start:   t0,
+			mid:     mid,
+			end:     end,
+		}
+		accounts := &testAccounts{user: auth.Principal{
+			Subject:            "key",
+			Kind:               auth.APIKey,
+			APIKeyID:           "key",
+			ChannelPermissions: []base.ChannelPermission{{ChannelID: string(chID), ReadOnly: true}},
+		}}
+		op := entryByID(t, MessageEntries(accounts, src), "message.read")
+		ctx := WithAccess(t.Context(), Access{
+			Subject:  "key",
+			Sessions: []model.SessionRef{{ChannelID: chID, SessionID: "room"}},
+		})
+		in := fmt.Sprintf(`{"channelID":%q,"sessionID":"room","start":%q,"end":%q}`, string(chID), t0.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano))
+		output, err := op.Execute(ctx, agenttool.ResolvedTool{}, []byte(in))
+		if err != nil {
+			t.Fatalf("message.read returned unexpected error: %v", err)
+		}
+		var resp struct {
+			Status      string               `json:"status"`
+			Count       int                  `json:"count"`
+			Limitations []string             `json:"limitations"`
+			Coverage    *model.RangeCoverage `json:"coverage"`
+		}
+		if err := json.Unmarshal([]byte(output), &resp); err != nil {
+			t.Fatalf("unmarshal: %v (%s)", err, output)
+		}
+		if resp.Status != "unreadable" || resp.Count != 0 {
+			t.Fatalf("expected status=unreadable count=0, got %+v", resp)
+		}
+		if resp.Coverage == nil || resp.Coverage.Complete || resp.Coverage.Reason != "upstream_error" {
+			t.Fatalf("expected incomplete coverage with reason=upstream_error, got %+v", resp.Coverage)
+		}
+	})
+
+	t.Run("first_page_upstream_and_other_partition_has_messages_retains_partial_read", func(t *testing.T) {
+		t.Parallel()
+		chID := base.NewChannelID()
+		src := &upstreamPartitionSource{
+			channel: model.Channel{ID: chID, Name: "EstUpstreamPartial"},
+			start:   t0,
+			mid:     mid,
+			end:     end,
+			newerMsgs: []model.Message{{
+				ChannelID: chID,
+				SessionID: "room",
+				ID:        "m_newer_ok",
+				Type:      base.MessageTypeText,
+				Content:   "retained newer message",
+				Time:      newerAt,
+			}},
+		}
+		accounts := &testAccounts{user: auth.Principal{
+			Subject:            "key",
+			Kind:               auth.APIKey,
+			APIKeyID:           "key",
+			ChannelPermissions: []base.ChannelPermission{{ChannelID: string(chID), ReadOnly: true}},
+		}}
+		op := entryByID(t, MessageEntries(accounts, src), "message.read")
+		ctx := WithAccess(t.Context(), Access{
+			Subject:  "key",
+			Sessions: []model.SessionRef{{ChannelID: chID, SessionID: "room"}},
+		})
+		in := fmt.Sprintf(`{"channelID":%q,"sessionID":"room","start":%q,"end":%q}`, string(chID), t0.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano))
+		output, err := op.Execute(ctx, agenttool.ResolvedTool{}, []byte(in))
+		if err != nil {
+			t.Fatalf("message.read returned unexpected error: %v", err)
+		}
+		var resp struct {
+			Status     string               `json:"status"`
+			Transcript string               `json:"transcript"`
+			Count      int                  `json:"count"`
+			Coverage   *model.RangeCoverage `json:"coverage"`
+		}
+		if err := json.Unmarshal([]byte(output), &resp); err != nil {
+			t.Fatalf("unmarshal: %v (%s)", err, output)
+		}
+		if resp.Status != "read" || resp.Count != 1 || !strings.Contains(resp.Transcript, "m_newer_ok") {
+			t.Fatalf("expected status=read count=1 with m_newer_ok retained, got %+v", resp)
+		}
+		if resp.Coverage == nil || resp.Coverage.Complete || resp.Coverage.Reason != "upstream_error" || resp.Coverage.ActualStart != newerAt.Format(time.RFC3339Nano) {
+			t.Fatalf("expected incomplete coverage with reason=upstream_error actualStart=%s, got %+v", newerAt.Format(time.RFC3339Nano), resp.Coverage)
+		}
+	})
 }
