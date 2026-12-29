@@ -1770,6 +1770,7 @@ type PluginVersionsResult struct {
 	Pinned           bool                 `json:"pinned"`
 	Channels         map[string]string    `json:"channels,omitempty"`
 	Versions         []PluginVersionEntry `json:"versions"`
+	ProbeError       string               `json:"probeError,omitempty"`
 }
 
 // PluginSwitchVersionOptions configures previewing or switching a source-tracked plugin to a target version or channel.

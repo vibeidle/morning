@@ -683,9 +683,11 @@ function PluginSwitchVersionDialogBody({
     (a, b) => Number(isWarningScanFinding(b)) - Number(isWarningScanFinding(a)),
   );
   const hasExec = Boolean(preview?.preview?.permissions?.includes("exec") || preview?.preview?.execWarning);
+  const isSourceArchiveFallback = preview?.preview?.source?.resolvedFrom === "source_archive_fallback";
   const needsApproval = Boolean(
     request.approvalRequired || preview?.approvalRequired || addedPerms.length > 0 || (hasExec && request.isUpgrade),
   );
+  const shouldSendApprovedDigest = Boolean(preview?.digest && (needsApproval || isSourceArchiveFallback));
 
   const impactRows: { icon: "pause" | "sliders"; warn: boolean; text: string; sub: string }[] = [];
   if (removedBots.length > 0) {
@@ -756,6 +758,16 @@ function PluginSwitchVersionDialogBody({
           </p>
         ) : (
           <div className="grid gap-3.5">
+            {isSourceArchiveFallback && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-card bg-warning-soft px-3 py-2 text-xs text-warning"
+              >
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                <span className="wrap-anywhere">{pt("ReviewSourceArchiveFallbackWarning")}</span>
+              </div>
+            )}
+
             {impactRows.length > 0 && (
               <section className="grid gap-1.5">
                 <h3 className="text-xs font-semibold text-foreground">{pt("SwitchVersionImpactGroup")}</h3>
@@ -879,7 +891,7 @@ function PluginSwitchVersionDialogBody({
                     client.POST("/api/v1/plugins/update", {
                       body: {
                         names: [request.pluginName],
-                        ...(needsApproval && preview?.digest
+                        ...(shouldSendApprovedDigest && preview?.digest
                           ? { approvedDigests: { [request.pluginName]: preview.digest } }
                           : {}),
                       },
@@ -906,7 +918,7 @@ function PluginSwitchVersionDialogBody({
                     body: {
                       target: effectiveTarget,
                       dryRun: false,
-                      ...(needsApproval && preview?.digest ? { approvedDigest: preview.digest } : {}),
+                      ...(shouldSendApprovedDigest && preview?.digest ? { approvedDigest: preview.digest } : {}),
                     },
                   }),
                 );
@@ -975,6 +987,7 @@ export function PluginArchiveUpdateDialog({
     (a, b) => Number(isWarningScanFinding(b)) - Number(isWarningScanFinding(a)),
   );
   const hasExec = Boolean(preview?.permissions?.includes("exec") || preview?.execWarning);
+  const isSourceArchiveFallback = preview?.source?.resolvedFrom === "source_archive_fallback";
   const needsApproval = Boolean(pkg.update?.approvalRequired || addedPerms.length > 0 || hasExec);
   const currentDigest = preview?.digest ?? "";
   const agree = Boolean(currentDigest) && agreedDigest === currentDigest;
@@ -1004,6 +1017,16 @@ export function PluginArchiveUpdateDialog({
           </p>
         ) : (
           <div className="grid gap-3.5">
+            {isSourceArchiveFallback && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-card bg-warning-soft px-3 py-2 text-xs text-warning"
+              >
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                <span className="wrap-anywhere">{pt("ReviewSourceArchiveFallbackWarning")}</span>
+              </div>
+            )}
+
             {addedPerms.length > 0 && (
               <section className="grid gap-1.5">
                 <h3 className="text-xs font-semibold text-foreground">{pt("SwitchVersionAddedPermsGroup")}</h3>
@@ -1091,7 +1114,11 @@ export function PluginArchiveUpdateDialog({
             loading={busy}
             disabled={previewQuery.isPending || previewQuery.isFetching || previewQuery.isError || (needsApproval && !agree)}
             onClick={async () => {
-              const approvedDigest = needsApproval ? agreedDigest : null;
+              const approvedDigest = needsApproval
+                ? agreedDigest
+                : isSourceArchiveFallback && currentDigest
+                  ? currentDigest
+                  : null;
               if (needsApproval && (!approvedDigest || approvedDigest !== currentDigest)) return;
               setBusy(true);
               setSubmitError("");

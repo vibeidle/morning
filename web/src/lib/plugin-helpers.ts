@@ -138,6 +138,7 @@ export interface ParsedGitHubSpec {
   subdir: string;
   ref: string;
   isTreeUrl: boolean;
+  isPinnedTreeRef: boolean;
 }
 
 export function parseGitHubSpec(spec: string): ParsedGitHubSpec | null {
@@ -154,6 +155,7 @@ export function parseGitHubSpec(spec: string): ParsedGitHubSpec | null {
       subdir: parts.slice(2).join("/"),
       ref,
       isTreeUrl: false,
+      isPinnedTreeRef: false,
     };
   }
   const urlMatch = /^https?:\/\/github\.com\/([^/?#]+)\/([^/?#]+)(?:\/tree\/([^?#]+))?\/?(?:#([^?#]+))?$/i.exec(
@@ -164,11 +166,36 @@ export function parseGitHubSpec(spec: string): ParsedGitHubSpec | null {
   const treeRest = (urlMatch[3] ?? "").replace(/\/+$/, "");
   const fragRef = urlMatch[4] ?? "";
   if (treeRest) {
+    const slashIdx = treeRest.indexOf("/");
+    const rawFirst = slashIdx >= 0 ? treeRest.slice(0, slashIdx) : treeRest;
+    const rawRest = slashIdx >= 0 ? treeRest.slice(slashIdx + 1).replace(/^\/+|\/+$/g, "") : "";
+    let firstSeg = rawFirst;
+    let restSubdir = rawRest;
+    try {
+      firstSeg = decodeURIComponent(rawFirst);
+    } catch {
+      firstSeg = rawFirst;
+    }
+    try {
+      restSubdir = decodeURIComponent(rawRest);
+    } catch {
+      restSubdir = rawRest;
+    }
+    if (RELEASE_SEMVER_RE.test(firstSeg) || SHA40_RE.test(firstSeg)) {
+      return {
+        ownerRepo,
+        subdir: restSubdir,
+        ref: firstSeg,
+        isTreeUrl: true,
+        isPinnedTreeRef: true,
+      };
+    }
     return {
       ownerRepo,
       subdir: "",
       ref: treeRest,
       isTreeUrl: true,
+      isPinnedTreeRef: false,
     };
   }
   return {
@@ -176,6 +203,7 @@ export function parseGitHubSpec(spec: string): ParsedGitHubSpec | null {
     subdir: "",
     ref: fragRef,
     isTreeUrl: false,
+    isPinnedTreeRef: false,
   };
 }
 
@@ -244,7 +272,7 @@ export function trackInfoOf(pkg: Pick<PluginPackage, "origin" | "builtin" | "sou
     const gh = parseGitHubSpec(spec);
     if (
       pkg.update?.state === "pinned" ||
-      (gh && !gh.isTreeUrl && (RELEASE_SEMVER_RE.test(gh.ref) || SHA40_RE.test(gh.ref)))
+      (gh && (!gh.isTreeUrl || gh.isPinnedTreeRef) && (RELEASE_SEMVER_RE.test(gh.ref) || SHA40_RE.test(gh.ref)))
     ) {
       return { mode: "pinned", ref: gh?.ref || specRefOf(spec, kind) };
     }

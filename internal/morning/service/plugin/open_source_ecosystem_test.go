@@ -155,9 +155,9 @@ func TestOpenSourceSelectPluginReleaseAssetAndChecksums(t *testing.T) {
 
 	h1 := strings.Repeat("a", 64)
 	h2 := strings.Repeat("b", 64)
-	cs := parseChecksumsTxt([]byte(h1 + "  *./morning-plugin-telegram-v0.1.0.tar.gz\n" + h2 + "  ./other.zip\n# comment\n"))
-	if cs["morning-plugin-telegram-v0.1.0.tar.gz"] != h1 || cs["other.zip"] != h2 {
-		t.Fatalf("parseChecksumsTxt = %+v", cs)
+	cs, err := parseChecksumsTxt([]byte(h1 + "  *./morning-plugin-telegram-v0.1.0.tar.gz\n" + h2 + "  ./other.zip\n# comment\n"))
+	if err != nil || cs["morning-plugin-telegram-v0.1.0.tar.gz"] != h1 || cs["other.zip"] != h2 {
+		t.Fatalf("parseChecksumsTxt = %+v err=%v", cs, err)
 	}
 }
 

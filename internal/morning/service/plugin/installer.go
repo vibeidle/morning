@@ -179,7 +179,7 @@ func (s *Service) installWithOptions(ctx context.Context, b model.PluginBundle, 
 			}
 		}
 		oldApproved := decodeApprovedCapabilities(old.ApprovedCapabilitiesJSON)
-		if !autoOK && hostApprover == "" && CapabilitiesExceed(newCaps, oldApproved, old.ApprovedBy == "") {
+		if !autoOK && hostApprover == "" && (CapabilitiesExceed(newCaps, oldApproved, old.ApprovedBy == "") || pinnedGitHubTagDigestChanged(old, source.Spec, digest)) {
 			return model.PluginManifest{}, ErrApprovalRequired
 		}
 		row.Epoch, row.CreatedAt, row.Enabled = old.Epoch, old.CreatedAt, old.Enabled

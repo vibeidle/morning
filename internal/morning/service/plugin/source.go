@@ -671,12 +671,15 @@ func (s sourceResolver) githubWithOptions(ctx context.Context, spec sourceSpec, 
 		}
 		ref = branch
 	}
-	sha, _, resolvedSubdir, err := s.resolveGitHubRef(ctx, api, repo, spec.tree, ref, subdir)
+	sha, resolvedRef, resolvedSubdir, err := s.resolveGitHubRef(ctx, api, repo, spec.tree, ref, subdir)
 	if err != nil {
 		return resolvedSource{}, err
 	}
 	if spec.tree != "" && resolvedSubdir != "" && !validPath(resolvedSubdir) {
 		return resolvedSource{}, errors.ErrInvalidArgument.New("Invalid package directory in GitHub tree URL")
+	}
+	if spec.ref != "" && resolvedRef != "" {
+		spec.ref = resolvedRef
 	}
 	return s.resolveGitHubCommitArchive(ctx, spec, effRepo, strings.ToLower(sha), resolvedSubdir, opts)
 }
@@ -1180,12 +1183,12 @@ func archiveBundle(ctx context.Context, data []byte, github bool, subdir string)
 				continue
 			}
 		}
+		if entry.Typeflag != tar.TypeReg {
+			return bundle, ignored, errors.ErrInvalidArgument.New("Unsafe plugin archive entry: " + name)
+		}
 		if scan.IsIgnoredPackagePath(relPath) {
 			ignored++
 			continue
-		}
-		if entry.Typeflag != tar.TypeReg {
-			return bundle, ignored, errors.ErrInvalidArgument.New("Unsafe plugin archive entry: " + name)
 		}
 		if !validPath(relPath) {
 			return bundle, ignored, errors.ErrInvalidArgument.New("Invalid package file path: " + relPath)

@@ -14934,6 +14934,9 @@
                     "pinned": {
                         "type": "boolean"
                     },
+                    "probeError": {
+                        "type": "string"
+                    },
                     "sourceKind": {
                         "enum": [
                             "http",

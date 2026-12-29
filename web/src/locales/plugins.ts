@@ -389,6 +389,7 @@ export const pluginsEnglish = {
 
   // Detail: Versions
   VersionsEmpty: "No remote versions found.",
+  VersionsProbeFailedTitle: "Could not refresh available versions from upstream",
   VersionsArchiveNote: "Installed from a direct archive URL. Multi-version history is unavailable; you can check and apply updates from the same URL.",
   VersionsArchiveSourceLabel: "Archive URL",
   VersionsArchiveIntegrityLabel: "Integrity",
@@ -1009,6 +1010,7 @@ export const pluginsChinese: Record<keyof typeof pluginsEnglish, string> = {
 
   // Detail: Versions
   VersionsEmpty: "暂无可用的远程版本",
+  VersionsProbeFailedTitle: "无法从上游刷新可用版本列表",
   VersionsArchiveNote: "此插件来自直接归档地址，不提供多版本历史列表；仍可通过原地址检查并核对更新。",
   VersionsArchiveSourceLabel: "归档地址",
   VersionsArchiveIntegrityLabel: "校验摘要",

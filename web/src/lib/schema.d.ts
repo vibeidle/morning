@@ -10772,6 +10772,7 @@ export interface components {
             directArchive?: boolean;
             name: string;
             pinned: boolean;
+            probeError?: string;
             /** @enum {string} */
             sourceKind: "http" | "github" | "npm";
             sourceSpec: string;

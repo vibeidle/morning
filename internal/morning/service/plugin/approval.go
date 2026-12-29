@@ -259,6 +259,18 @@ func permissionModeRank(mode string) int {
 	}
 }
 
+func isPinnedGitHubTagSpec(raw string) bool {
+	spec, err := parseSource(raw)
+	return err == nil && spec.kind == "github" && spec.pinnedTag
+}
+
+func pinnedGitHubTagDigestChanged(old model.PluginPackage, targetSpec, newDigest string) bool {
+	if old.ApprovedBy == "" || newDigest == "" || newDigest == old.Digest {
+		return false
+	}
+	return isPinnedGitHubTagSpec(targetSpec) || isPinnedGitHubTagSpec(old.Source.Spec)
+}
+
 // CapabilitiesExceed reports whether candidate adds or escalates any capability beyond approved (SPEC 5.1).
 // Reducing or removing capabilities never returns true.
 // neverApproved must be true when row.ApprovedBy == "" (sentinel for unapproved packages).
@@ -762,7 +774,15 @@ func (s *Service) AssessPluginToolApproval(ctx context.Context, toolID string, a
 					oldBundle = &b
 				}
 			}
-			return AssessBundleChange(oldRow, oldBundle, candidate)
+			assess, err := AssessBundleChange(oldRow, oldBundle, candidate)
+			if err != nil {
+				return morningtool.PluginApprovalAssessment{}, err
+			}
+			if oldRow != nil && in.Source != nil && pinnedGitHubTagDigestChanged(*oldRow, *in.Source, bundleDigest(candidate)) {
+				assess.RequiresApproval = true
+				assess.DisableSessionAllow = true
+			}
+			return assess, nil
 		case "dev":
 			if in.Directory == "" {
 				return morningtool.PluginApprovalAssessment{}, nil

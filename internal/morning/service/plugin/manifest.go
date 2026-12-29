@@ -51,7 +51,7 @@ const (
 	maxSVGPathBytes       = 2048
 	maxKeywords           = 10
 	maxLocalizedEntries   = 32
-	maxLocalizedTextBytes = 2048
+	maxLocalizedTextRunes = 2048
 )
 
 func validateLocalizedTextMap(field string, values map[string]string) error {
@@ -62,8 +62,9 @@ func validateLocalizedTextMap(field string, values map[string]string) error {
 		if strings.TrimSpace(k) == "" || strings.ContainsRune(k, 0) {
 			return errors.ErrInvalidArgument.Newf("Package %s keys must be non-empty strings without NUL bytes", field)
 		}
-		if len(v) == 0 || len(v) > maxLocalizedTextBytes || strings.ContainsRune(v, 0) {
-			return errors.ErrInvalidArgument.Newf("Package %s values must be 1-%d bytes without NUL bytes", field, maxLocalizedTextBytes)
+		runeCount := utf8.RuneCountInString(v)
+		if runeCount == 0 || runeCount > maxLocalizedTextRunes || strings.ContainsRune(v, 0) {
+			return errors.ErrInvalidArgument.Newf("Package %s values must be 1-%d characters without NUL bytes", field, maxLocalizedTextRunes)
 		}
 	}
 	return nil

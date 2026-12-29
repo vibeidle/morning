@@ -515,7 +515,7 @@ func selectPluginReleaseAsset(assets []githubReleaseAsset, repoName string) (git
 	return candidates[0].asset, true
 }
 
-func parseChecksumsTxt(data []byte) map[string]string {
+func parseChecksumsTxt(data []byte) (map[string]string, error) {
 	out := map[string]string{}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -524,22 +524,25 @@ func parseChecksumsTxt(data []byte) map[string]string {
 		}
 		idx := strings.IndexAny(trimmed, " \t")
 		if idx <= 0 {
-			continue
+			return nil, errors.ErrInvalidArgument.New("Malformed checksums.txt entry")
 		}
 		digest := trimmed[:idx]
 		if !sha256HexPattern.MatchString(digest) {
-			continue
+			return nil, errors.ErrInvalidArgument.New("Malformed checksums.txt digest")
 		}
 		rest := strings.TrimLeft(trimmed[idx:], " \t")
 		rest = strings.TrimPrefix(rest, "*")
 		rest = strings.TrimPrefix(rest, "./")
 		rest = strings.TrimSpace(rest)
 		if rest == "" || strings.ContainsAny(rest, "/\\\x00\r\n") {
-			continue
+			return nil, errors.ErrInvalidArgument.New("Malformed checksums.txt filename")
 		}
 		out[rest] = strings.ToLower(digest)
 	}
-	return out
+	if len(out) == 0 {
+		return nil, errors.ErrInvalidArgument.New("Empty or malformed checksums.txt")
+	}
+	return out, nil
 }
 
 func verifySHA256Hex(data []byte, wantHex string) bool {
@@ -629,7 +632,10 @@ func (s sourceResolver) resolveGitHubTag(ctx context.Context, spec sourceSpec, e
 						return resolvedSource{}, csErr
 					}
 				} else {
-					checksums := parseChecksumsTxt(csData)
+					checksums, parseErr := parseChecksumsTxt(csData)
+					if parseErr != nil {
+						return resolvedSource{}, parseErr
+					}
 					if wantHex, listed := checksums[asset.Name]; listed && !verifySHA256Hex(archiveData, wantHex) {
 						return resolvedSource{}, errors.ErrInvalidArgument.New("Downloaded GitHub release asset does not match checksums.txt")
 					}
@@ -656,7 +662,10 @@ func (s sourceResolver) resolveGitHubTag(ctx context.Context, spec sourceSpec, e
 		checksumURL := webBase + "/" + effRepo + "/releases/download/" + url.PathEscape(tag) + "/checksums.txt"
 		csData, csErr := s.getGitHubAsset(ctx, checksumURL, maxChecksumsBytes)
 		if csErr == nil {
-			checksums := parseChecksumsTxt(csData)
+			checksums, parseErr := parseChecksumsTxt(csData)
+			if parseErr != nil {
+				return resolvedSource{}, parseErr
+			}
 			assets := make([]githubReleaseAsset, 0, len(checksums))
 			for _, name := range slices.Sorted(maps.Keys(checksums)) {
 				assets = append(assets, githubReleaseAsset{Name: name})
@@ -852,16 +861,10 @@ func buildCollectionItemSpec(effRepo, subdir, ref string) string {
 	return itemSpec
 }
 
-func buildPluginCollectionPreview(spec sourceSpec, effRepo, revision, resolvedFrom string, candidates []string, manifests map[string]discoveredManifestEntry) model.PluginCollectionPreview {
-	truncated := false
-	selected := candidates
-	if len(selected) > maxCollectionPlugins {
-		selected = selected[:maxCollectionPlugins]
-		truncated = true
-	}
-	items := make([]model.PluginCollectionItemPreview, 0, len(selected))
+func buildPluginCollectionPreview(spec sourceSpec, effRepo, revision, resolvedFrom string, candidates []string, manifests map[string]discoveredManifestEntry) (model.PluginCollectionPreview, []model.PluginCollectionItemPreview) {
+	allItems := make([]model.PluginCollectionItemPreview, 0, len(candidates))
 	nameCounts := map[string]int{}
-	for _, subdir := range selected {
+	for _, subdir := range candidates {
 		item := model.PluginCollectionItemPreview{
 			Subdir: subdir,
 			Spec:   buildCollectionItemSpec(effRepo, subdir, spec.ref),
@@ -869,38 +872,38 @@ func buildPluginCollectionPreview(spec sourceSpec, effRepo, revision, resolvedFr
 		entry := manifests[subdir]
 		if entry.tooLarge {
 			item.InvalidError = "plugin.json exceeds 256 KiB limit"
-			items = append(items, item)
+			allItems = append(allItems, item)
 			continue
 		}
 		var manifest model.PluginManifest
 		if err := decodeManifest(entry.data, &manifest); err != nil {
 			report := errors.Describe(err)
 			item.InvalidError = cmp.Or(report.Detail, report.Message)
-			items = append(items, item)
+			allItems = append(allItems, item)
 			continue
 		}
 		if err := ValidateRemoteVersion(manifest.Version); err != nil {
 			report := errors.Describe(err)
 			item.InvalidError = cmp.Or(report.Detail, report.Message)
-			items = append(items, item)
+			allItems = append(allItems, item)
 			continue
 		}
 		if err := validateContributions(manifest); err != nil {
 			report := errors.Describe(err)
 			item.InvalidError = cmp.Or(report.Detail, report.Message)
-			items = append(items, item)
+			allItems = append(allItems, item)
 			continue
 		}
 		if err := validateHookDeclarations(manifest.Hooks); err != nil {
 			report := errors.Describe(err)
 			item.InvalidError = cmp.Or(report.Detail, report.Message)
-			items = append(items, item)
+			allItems = append(allItems, item)
 			continue
 		}
 		if err := validateConfig(manifest); err != nil {
 			report := errors.Describe(err)
 			item.InvalidError = cmp.Or(report.Detail, report.Message)
-			items = append(items, item)
+			allItems = append(allItems, item)
 			continue
 		}
 		item.Name = manifest.Name
@@ -917,21 +920,26 @@ func buildPluginCollectionPreview(spec sourceSpec, effRepo, revision, resolvedFr
 			item.Engines = &model.PluginEngines{Morning: strings.TrimSpace(manifest.Engines.Morning)}
 		}
 		nameCounts[item.Name]++
-		items = append(items, item)
+		allItems = append(allItems, item)
 	}
-	for i := range items {
-		if items[i].InvalidError == "" && items[i].Name != "" && nameCounts[items[i].Name] > 1 {
-			items[i].DuplicateName = true
+	for i := range allItems {
+		if allItems[i].InvalidError == "" && allItems[i].Name != "" && nameCounts[allItems[i].Name] > 1 {
+			allItems[i].DuplicateName = true
 		}
+	}
+	truncated := len(allItems) > maxCollectionPlugins
+	displayItems := allItems
+	if truncated {
+		displayItems = allItems[:maxCollectionPlugins]
 	}
 	return model.PluginCollectionPreview{
 		Source: model.PluginPreviewSource{
 			Revision:     revision,
 			ResolvedFrom: resolvedFrom,
 		},
-		Items:     items,
+		Items:     displayItems,
 		Truncated: truncated,
-	}
+	}, allItems
 }
 
 func formatCollectionSourceError(collection *model.PluginCollectionPreview) error {
@@ -983,10 +991,10 @@ func discoverAndExtractGitHubArchive(ctx context.Context, data []byte, spec sour
 		}, false, nil
 	}
 
-	collection := buildPluginCollectionPreview(spec, effRepo, revision, resolvedFrom, candidates, manifests)
+	collection, allItems := buildPluginCollectionPreview(spec, effRepo, revision, resolvedFrom, candidates, manifests)
 	if opts.expectedName != "" {
 		var matches []model.PluginCollectionItemPreview
-		for _, item := range collection.Items {
+		for _, item := range allItems {
 			if item.InvalidError == "" && item.Name == opts.expectedName {
 				matches = append(matches, item)
 			}

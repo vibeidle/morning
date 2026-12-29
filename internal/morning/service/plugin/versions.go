@@ -56,6 +56,11 @@ func (s *Service) ListPluginVersions(ctx context.Context, name string) (model.Pl
 
 	channels, versions, directArchive, err := s.listSourceVersions(reqCtx, spec, row.Name, currentManifest.Version, row.Source.Revision, true)
 	if err != nil {
+		if spec.kind == "github" && isReleaseSemverTag(row.Source.Revision) && !errors.Is(err, errors.ErrInvalidArgument) {
+			res.ProbeError = errorDetailOrMessage(err)
+			s.applyGitHubVersionTracking(reqCtx, &res, row, spec)
+			return res, nil
+		}
 		return model.PluginVersionsResult{}, err
 	}
 	if directArchive {
@@ -578,7 +583,7 @@ func (s *Service) SwitchPluginVersion(ctx context.Context, name string, opts mod
 	}
 	candCaps := ExtractCapabilities(bundle, candDigest, scanRes, serverHandlers)
 	oldApproved := decodeApprovedCapabilities(row.ApprovedCapabilitiesJSON)
-	approvalRequired := !s.autoApproveEnabled() && CapabilitiesExceed(candCaps, oldApproved, row.ApprovedBy == "")
+	approvalRequired := !s.autoApproveEnabled() && (CapabilitiesExceed(candCaps, oldApproved, row.ApprovedBy == "") || pinnedGitHubTagDigestChanged(row, source.Spec, candDigest))
 
 	addedPerms, removedPerms, removedAutos, removedBots, unknownCfg := computeSwitchDiff(row, oldManifest, bundle.Manifest)
 

@@ -36,6 +36,7 @@ type sourceCheck struct {
 	failedErr      string
 	resolvedBranch string
 	checkedAt      time.Time
+	skipCache      bool
 }
 
 func isDeterministicCheckError(err error) bool {
@@ -462,7 +463,9 @@ func (s *Service) checkUpdates(ctx context.Context, manual bool) (map[string]mod
 		}
 		check.installed = nextRow
 		check.checkedAt = checkedAt
-		checks[row.Name] = check
+		if !check.skipCache {
+			checks[row.Name] = check
+		}
 		result[row.Name] = check.update
 	}
 	s.checkMu.Lock()
@@ -711,10 +714,20 @@ func (s *Service) checkGitHubSource(ctx, reqCtx context.Context, row model.Plugi
 				return row, out, errSourceChanged
 			}
 			if (res.explicitSubdir != "" || res.discoveredSubdir != "") && res.bundle.Manifest.Name == row.Name && bundleDigest(res.bundle) == row.Digest {
+				updated := true
 				if s.store != nil {
-					_ = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
-						return tx.UpdatePluginSourceRevision(row.Name, tag)
-					})
+					if uErr := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+						var txErr error
+						updated, txErr = tx.UpdatePluginSourceRevisionIfMatch(row.Name, row.Epoch, row.Source.Spec, row.Source.Revision, row.Digest, tag)
+						return txErr
+					}); uErr != nil {
+						return row, out, uErr
+					}
+				}
+				if !updated {
+					out.skipCache = true
+					out.update = model.PluginUpdate{Current: row.Source.Revision, State: "current"}
+					return row, out, nil
 				}
 				row.Source.Revision = tag
 				out.update = model.PluginUpdate{Current: tag, State: "current"}
@@ -763,10 +776,20 @@ func (s *Service) checkGitHubSource(ctx, reqCtx context.Context, row model.Plugi
 		return row, out, errSourceChanged
 	}
 	if (res.explicitSubdir != "" || res.discoveredSubdir != "") && res.bundle.Manifest.Name == row.Name && bundleDigest(res.bundle) == row.Digest {
+		updated := true
 		if s.store != nil {
-			_ = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
-				return tx.UpdatePluginSourceRevision(row.Name, sha)
-			})
+			if uErr := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+				var txErr error
+				updated, txErr = tx.UpdatePluginSourceRevisionIfMatch(row.Name, row.Epoch, row.Source.Spec, row.Source.Revision, row.Digest, sha)
+				return txErr
+			}); uErr != nil {
+				return row, out, uErr
+			}
+		}
+		if !updated {
+			out.skipCache = true
+			out.update = model.PluginUpdate{Current: row.Source.Revision, State: "current"}
+			return row, out, nil
 		}
 		row.Source.Revision = sha
 		out.update = model.PluginUpdate{Current: sha, State: "current"}
@@ -811,10 +834,6 @@ func (s *Service) ApplyUpdatesWithApprovals(ctx context.Context, names []string,
 	if len(names) == 0 {
 		return errors.ErrInvalidArgument.New("Select at least one plugin to update")
 	}
-	approver := auth.LocalAdmin
-	if principal := auth.FromContext(ctx); principal != nil && principal.Subject != "" {
-		approver = principal.Subject
-	}
 	rows := make([]model.PluginPackage, 0, len(names))
 	seen := map[string]bool{}
 	for _, name := range names {
@@ -855,22 +874,12 @@ func (s *Service) ApplyUpdatesWithApprovals(ctx context.Context, names []string,
 		}
 		installCtx := ctx
 		if pinnedDigest := approvedDigests[row.Name]; pinnedDigest != "" {
-			candDigest := bundleDigest(bundle)
-			if candDigest != pinnedDigest {
-				return errors.ErrConflict.New("Plugin source content changed since review; inspect again before updating: " + row.Name)
-			}
-			candCaps := ExtractCapabilities(bundle, candDigest, scanBundle(bundle), nil)
-			capsBytes, err := json.Marshal(candCaps, json.Deterministic(true))
+			installCtx, err = attachApprovedDigest(ctx, bundle, pinnedDigest)
 			if err != nil {
 				return err
 			}
-			installCtx = morningtool.WithHostApprovedPluginTargets(ctx, approver, []model.ApprovedPluginTarget{{
-				Name:         row.Name,
-				Digest:       candDigest,
-				Capabilities: jsontext.Value(capsBytes),
-			}})
 		}
-		if source.Revision != row.Source.Revision || source.Integrity != row.Source.Integrity {
+		if source.Revision != row.Source.Revision || source.Integrity != row.Source.Integrity || bundleDigest(bundle) != row.Digest {
 			if _, err := s.install(installCtx, bundle, "", source, &row); err != nil {
 				return err
 			}

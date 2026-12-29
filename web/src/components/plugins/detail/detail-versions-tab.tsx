@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { sourceDisplayLabel } from "@/components/plugins/plugin-ui-meta";
@@ -238,7 +239,7 @@ export function DetailVersionsTab({
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="flex min-w-[200px] flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
           <span className="text-xl font-semibold tabular text-foreground">{currentVersion}</span>
-          {!nextTrackedVersion && !data?.pinned && (
+          {!nextTrackedVersion && !data?.pinned && !data?.probeError && (
             <span className="text-sm text-muted-foreground">{pt("StatusUpToDate")}</span>
           )}
         </div>
@@ -291,10 +292,25 @@ export function DetailVersionsTab({
         )}
       </div>
 
-      {versions.length === 0 ? (
-        <div className="rounded-card border border-border bg-card px-5 py-4 text-sm text-muted-foreground">
-          {pt("VersionsEmpty")}
+      {data?.probeError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-card bg-warning-soft px-3.5 py-2.5 text-sm text-warning"
+        >
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <div className="font-medium">{pt("VersionsProbeFailedTitle")}</div>
+            <div className="text-xs wrap-anywhere">{data.probeError}</div>
+          </div>
         </div>
+      )}
+
+      {versions.length === 0 ? (
+        !data?.probeError && (
+          <div className="rounded-card border border-border bg-card px-5 py-4 text-sm text-muted-foreground">
+            {pt("VersionsEmpty")}
+          </div>
+        )
       ) : (
         <div className="divide-y divide-border-subtle rounded-card border border-border bg-card">
           {versions.map((v, idx) => {

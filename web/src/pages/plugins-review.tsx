@@ -34,6 +34,7 @@ import { client, errorMessage, unwrap, type Schemas } from "@/lib/api";
 import {
   buildSpecForTarget,
   effectiveRiskLevel,
+  formatRevisionLabel,
   isArchiveSpec,
   isCommitSHA,
   isIncompatibleMorningVersion,
@@ -87,7 +88,7 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
   const [selectedChoice, setSelectedChoice] = useState<{ kind: "channel" | "pinned"; value: string }>(() => {
     const gh = parseGitHubSpec(initialSource);
     if (gh) {
-      if (gh.isTreeUrl || !gh.ref) return { kind: "channel", value: "" };
+      if ((gh.isTreeUrl && !gh.isPinnedTreeRef) || !gh.ref) return { kind: "channel", value: "" };
       if (RELEASE_SEMVER_RE.test(gh.ref) || isCommitSHA(gh.ref)) return { kind: "pinned", value: gh.ref };
       return { kind: "channel", value: gh.ref };
     }
@@ -139,17 +140,19 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
   const effectiveSubdir = preview?.source?.subdir || rememberedSubdir;
 
   const effectiveSelectedChoice = useMemo(() => {
+    const gh = parseGitHubSpec(activeSpec);
     if (
       selectedChoice.kind === "channel" &&
       selectedChoice.value === "" &&
       isGitHub &&
+      !gh?.isTreeUrl &&
       preview?.channels &&
       Object.prototype.hasOwnProperty.call(preview.channels, "latest")
     ) {
       return { kind: "channel" as const, value: "latest" };
     }
     return selectedChoice;
-  }, [selectedChoice, isGitHub, preview?.channels]);
+  }, [selectedChoice, activeSpec, isGitHub, preview?.channels]);
 
   const catalogEntry = useMemo(
     () =>
@@ -663,7 +666,9 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                       >
                         <span className="font-medium text-foreground">
                           {effectiveSelectedChoice.kind === "pinned"
-                            ? (preview.version || effectiveSelectedChoice.value)
+                            ? (isCommitSHA(effectiveSelectedChoice.value)
+                                ? formatRevisionLabel(effectiveSelectedChoice.value)
+                                : (effectiveSelectedChoice.value || preview.version))
                             : (effectiveSelectedChoice.value || pt("TrackDefaultBranch"))}
                         </span>
                         <span className="flex-1 text-left font-mono text-xs text-muted-foreground">

@@ -4,12 +4,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DetailIntroTab } from "@/components/plugins/detail/detail-intro-tab";
 import { DetailVersionsTab } from "@/components/plugins/detail/detail-versions-tab";
-import { PluginSwitchVersionDialog } from "@/components/plugins/plugin-dialogs";
+import { PluginArchiveUpdateDialog, PluginSwitchVersionDialog } from "@/components/plugins/plugin-dialogs";
 import PluginsInstalledView from "@/components/plugins/plugins-installed-view";
 import { client, type Schemas } from "@/lib/api";
 import {
   buildSpecForTarget,
   canonicalPluginSourceKey,
+  parseGitHubSpec,
   RELEASE_SEMVER_RE,
   sameCanonicalPluginSource,
   trackInfoOf,
@@ -721,5 +722,368 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     expect(await screen.findByText("电报")).toBeTruthy();
     expect(screen.getByText(detail.descriptions!["zh-Hans"]!)).toBeTruthy();
     expect(screen.getByText(pluginsChinese.NavInstalled)).toBeTruthy();
+  });
+
+  it("M5: preserves slash branch ref from collection item spec through review and install", async () => {
+    const resolveCalls: string[] = [];
+    const installCalls: unknown[] = [];
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/plugins") return ok({ items: [] });
+      if (path === "/api/v1/plugins/settings") return ok({ pinNewPagesDefault: true });
+      if (path === "/api/v1/plugins/catalog") return ok({ enabled: false, plugins: [] });
+      if (path === "/api/v1/settings") return ok({ version: "0.9.0" });
+      return ok({});
+    }) as never);
+
+    vi.spyOn(client, "POST").mockImplementation((async (path: string, opts?: { body?: Record<string, unknown> }) => {
+      if (path === "/api/v1/plugins/resolve-source") {
+        const src = String(opts?.body?.source ?? "");
+        resolveCalls.push(src);
+        if (src === "https://github.com/org/demo/tree/feature/one") {
+          return ok({
+            kind: "collection",
+            collection: {
+              source: { revision: "c".repeat(40), resolvedFrom: "source_archive" },
+              items: [
+                {
+                  subdir: "plugins/p001",
+                  spec: "github:org/demo/plugins/p001#feature/one",
+                  name: "p001",
+                  version: "1.0.0",
+                  title: "Plugin 001",
+                  description: "Second plugin",
+                  riskLevel: "declarative",
+                },
+              ],
+            },
+          });
+        }
+        return ok({
+          kind: "plugin",
+          plugin: {
+            name: "p001",
+            version: "1.0.0",
+            title: "Plugin 001",
+            description: "Second plugin",
+            digest: "d".repeat(64),
+            riskLevel: "declarative",
+            permissions: [],
+            source: {
+              spec: src,
+              revision: "c".repeat(40),
+              subdir: "plugins/p001",
+              resolvedFrom: "source_archive",
+            },
+          },
+        });
+      }
+      if (path === "/api/v1/plugins/install") {
+        installCalls.push(opts?.body);
+        return ok({ name: "p001" });
+      }
+      return ok({});
+    }) as never);
+
+    renderWithRouter(
+      `/settings/plugins/review?source=${encodeURIComponent("https://github.com/org/demo/tree/feature/one")}`,
+    );
+
+    const reviewBtn = await screen.findByRole("button", { name: pluginsEnglish.ReviewCollectionReviewAndInstall });
+    fireEvent.click(reviewBtn);
+
+    const installBtn = await screen.findByRole("button", { name: pluginsEnglish.Install });
+    expect(resolveCalls).toContain("github:org/demo/plugins/p001#feature/one");
+    fireEvent.click(installBtn);
+
+    await waitFor(() =>
+      expect(installCalls).toContainEqual({
+        source: "github:org/demo/plugins/p001#feature/one",
+        approvedDigest: "d".repeat(64),
+      }),
+    );
+  });
+
+  it("M6: shows source_archive_fallback warning and submits approvedDigest in switch and archive update dialogs", async () => {
+    const switchCalls: unknown[] = [];
+    const updateCalls: unknown[] = [];
+    const digest = "a".repeat(64);
+
+    vi.spyOn(client, "POST").mockImplementation((async (path: string, opts?: { body?: Record<string, unknown> }) => {
+      if (path === "/api/v1/plugins/{name}/switch-version") {
+        switchCalls.push(opts?.body);
+        return ok({
+          name: "example",
+          dryRun: Boolean(opts?.body?.dryRun),
+          switched: !opts?.body?.dryRun,
+          fromVersion: "1.0.0",
+          toVersion: "1.0.0",
+          target: "v1.0.0",
+          sourceSpec: "github:org/demo#v1.0.0",
+          revision: "v1.0.0",
+          digest,
+          approvalRequired: false,
+          preview: {
+            name: "example",
+            version: "1.0.0",
+            description: "Example",
+            digest,
+            permissions: [],
+            source: {
+              spec: "github:org/demo#v1.0.0",
+              revision: "v1.0.0",
+              resolvedFrom: "source_archive_fallback",
+            },
+          },
+        });
+      }
+      if (path === "/api/v1/plugins/validate") {
+        return ok({
+          name: "example",
+          version: "2.0.0",
+          description: "Example",
+          digest,
+          permissions: [],
+          source: {
+            spec: "github:org/demo",
+            revision: "v2.0.0",
+            resolvedFrom: "source_archive_fallback",
+          },
+        });
+      }
+      if (path === "/api/v1/plugins/update") {
+        updateCalls.push(opts?.body);
+        return ok({ updated: true });
+      }
+      return ok({});
+    }) as never);
+
+    const { unmount } = render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <PluginSwitchVersionDialog
+          request={{
+            pluginName: "example",
+            pluginTitle: "Example",
+            fromVersion: "1.0.0",
+            target: "v1.0.0",
+            targetVersion: "v1.0.0",
+            isUpgrade: true,
+            defaultLock: true,
+          }}
+          onClose={vi.fn()}
+          onSwitched={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(pluginsEnglish.ReviewSourceArchiveFallbackWarning)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: pluginsEnglish.Update }));
+    await waitFor(() =>
+      expect(switchCalls).toContainEqual({
+        target: "v1.0.0",
+        dryRun: false,
+        approvedDigest: digest,
+      }),
+    );
+    unmount();
+
+    const { unmount: unmountPreserve } = render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <PluginSwitchVersionDialog
+          request={{
+            pluginName: "example",
+            pluginTitle: "Example",
+            fromVersion: "1.0.0",
+            target: "v2.0.0",
+            targetVersion: "v2.0.0",
+            targetChannel: "latest",
+            canUnlockToChannel: "latest",
+            preserveSource: true,
+            sourceSpec: "github:org/demo",
+            isUpgrade: true,
+            defaultLock: false,
+          }}
+          onClose={vi.fn()}
+          onSwitched={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(pluginsEnglish.ReviewSourceArchiveFallbackWarning)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: pluginsEnglish.Update }));
+    await waitFor(() =>
+      expect(updateCalls).toContainEqual({
+        names: ["example"],
+        approvedDigests: { example: digest },
+      }),
+    );
+    unmountPreserve();
+
+    updateCalls.length = 0;
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <PluginArchiveUpdateDialog
+          pkg={{
+            name: "example",
+            title: "Example",
+            version: "1.0.0",
+            origin: "installed",
+            builtin: false,
+            permissions: [],
+            source: { spec: "github:org/demo", revision: "v1.0.0", installedAt: "2026-12-28T00:00:00Z" },
+          }}
+          onClose={vi.fn()}
+          onUpdated={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(pluginsEnglish.ReviewSourceArchiveFallbackWarning)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: pluginsEnglish.Update }));
+    await waitFor(() =>
+      expect(updateCalls).toContainEqual({
+        names: ["example"],
+        approvedDigests: { example: digest },
+      }),
+    );
+  });
+
+  it("M7: DetailVersionsTab preserves current version and latest tracking while showing probeError alert", async () => {
+    const detail = makeBaseDetail({
+      name: "example",
+      version: "1.0.0",
+      source: { spec: "github:org/demo", revision: "v1.0.0", installedAt: "2026-12-28T00:00:00Z" },
+    });
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/plugins/{name}/versions") {
+        return ok({
+          name: "example",
+          sourceKind: "github",
+          sourceSpec: "github:org/demo",
+          supportsVersions: true,
+          currentVersion: "1.0.0",
+          currentRevision: "v1.0.0",
+          tracking: "latest",
+          pinned: false,
+          channels: {},
+          versions: [],
+          probeError: "Plugin source returned HTTP 503",
+        });
+      }
+      return ok({});
+    }) as never);
+
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <DetailVersionsTab detail={detail} onRequestSwitch={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText(pluginsEnglish.VersionsProbeFailedTitle)).toBeTruthy();
+    expect(within(alert).getByText("Plugin source returned HTTP 503")).toBeTruthy();
+    expect(screen.getByText("1.0.0")).toBeTruthy();
+    expect(screen.queryByText(pluginsEnglish.StatusUpToDate)).toBeNull();
+    const select = screen.getByLabelText(pluginsEnglish.TrackSelectLabel) as HTMLSelectElement;
+    expect(select.value).toBe("latest");
+    expect(within(select).getByRole("option", { name: "Pin v1.0.0" })).toBeTruthy();
+  });
+
+  it("M8: recognizes pinned SemVer tag and 40-char SHA tree URLs on review page without overriding with latest", async () => {
+    const sha40 = "0123456789abcdef0123456789abcdef01234567";
+    expect(parseGitHubSpec("https://github.com/org/demo/tree/v1.0.0/plugin")).toEqual({
+      ownerRepo: "org/demo",
+      subdir: "plugin",
+      ref: "v1.0.0",
+      isTreeUrl: true,
+      isPinnedTreeRef: true,
+    });
+    expect(parseGitHubSpec(`https://github.com/org/demo/tree/${sha40}/plugin`)).toEqual({
+      ownerRepo: "org/demo",
+      subdir: "plugin",
+      ref: sha40,
+      isTreeUrl: true,
+      isPinnedTreeRef: true,
+    });
+    expect(parseGitHubSpec("https://github.com/org/demo/tree/feature/one")).toEqual({
+      ownerRepo: "org/demo",
+      subdir: "",
+      ref: "feature/one",
+      isTreeUrl: true,
+      isPinnedTreeRef: false,
+    });
+    expect(
+      trackInfoOf({
+        origin: "installed",
+        builtin: false,
+        source: { spec: "https://github.com/org/demo/tree/v1.0.0/plugin", revision: "v1.0.0", installedAt: "2026-12-28T00:00:00Z" },
+      }),
+    ).toEqual({ mode: "pinned", ref: "v1.0.0" });
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/plugins/settings") return ok({ pinNewPagesDefault: true });
+      if (path === "/api/v1/plugins/catalog") return ok({ enabled: false, plugins: [] });
+      if (path === "/api/v1/settings") return ok({ version: "0.9.0" });
+      return ok({});
+    }) as never);
+
+    vi.spyOn(client, "POST").mockImplementation((async (path: string, opts?: { body?: Record<string, unknown> }) => {
+      if (path === "/api/v1/plugins/resolve-source") {
+        const src = String(opts?.body?.source ?? "");
+        const isSha = src.includes(sha40);
+        const isBranch = src.includes("feature/one");
+        return ok({
+          kind: "plugin",
+          plugin: {
+            name: "example",
+            version: "1.0.0",
+            title: "Example",
+            description: "Tree pinned plugin",
+            digest: "b".repeat(64),
+            riskLevel: "declarative",
+            permissions: [],
+            channels: { latest: "v2.0.0" },
+            availableVersions: [
+              { version: "v2.0.0", channels: ["latest"], current: false },
+              { version: "v1.0.0", current: !isSha && !isBranch },
+            ],
+            source: {
+              spec: src,
+              revision: isSha ? sha40 : "v1.0.0",
+              subdir: isBranch ? "plugin" : "plugin",
+              resolvedFrom: "source_archive",
+            },
+          },
+        });
+      }
+      return ok({});
+    }) as never);
+
+    const { unmount } = renderWithRouter(
+      `/settings/plugins/review?source=${encodeURIComponent("https://github.com/org/demo/tree/v1.0.0/plugin")}`,
+    );
+    const tagPickerBtn = await screen.findByRole("button", { name: /v1\.0\.0/ });
+    expect(tagPickerBtn.textContent).toContain("v1.0.0");
+    expect(tagPickerBtn.textContent).toContain(pluginsEnglish.TrackPinned);
+    expect(tagPickerBtn.textContent).not.toContain("latest");
+    unmount();
+
+    const { unmount: unmountSha } = renderWithRouter(
+      `/settings/plugins/review?source=${encodeURIComponent(`https://github.com/org/demo/tree/${sha40}/plugin`)}`,
+    );
+    const shaPickerBtn = await screen.findByRole("button", { name: /01234567/ });
+    expect(shaPickerBtn.textContent).toContain("01234567");
+    expect(shaPickerBtn.textContent).toContain(pluginsEnglish.TrackPinned);
+    expect(shaPickerBtn.textContent).not.toContain("latest");
+    unmountSha();
+
+    renderWithRouter(
+      `/settings/plugins/review?source=${encodeURIComponent("https://github.com/org/demo/tree/feature/one/plugin")}`,
+    );
+    const branchPickerBtn = await screen.findByRole("button", {
+      name: new RegExp(pluginsEnglish.TrackDefaultBranch),
+    });
+    expect(branchPickerBtn.textContent).not.toContain("latest");
   });
 });
