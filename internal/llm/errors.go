@@ -98,6 +98,78 @@ func extractHeaderRequestID(h http.Header) string {
 	return sanitizeErrorField(cmp.Or(h.Get("X-Request-Id"), h.Get("Request-Id")))
 }
 
+func unmarshalJSONString(raw jsontext.Value) string {
+	if len(raw) == 0 || raw.Kind() != '"' {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return sanitizeErrorField(s)
+}
+
+func extractJSONRequestID(raw jsontext.Value) string {
+	if len(raw) == 0 || !raw.IsValid() || raw.Kind() != '{' {
+		return ""
+	}
+	var wire struct {
+		RequestID1 jsontext.Value `json:"request_id"`
+		RequestID2 jsontext.Value `json:"requestId"`
+		RequestID3 jsontext.Value `json:"requestID"`
+	}
+	if json.Unmarshal(raw, &wire) != nil {
+		return ""
+	}
+	return cmp.Or(
+		unmarshalJSONString(wire.RequestID1),
+		unmarshalJSONString(wire.RequestID2),
+		unmarshalJSONString(wire.RequestID3),
+	)
+}
+
+func sanitizeResponseErrorMetadata(raw jsontext.Value) jsontext.Value {
+	if len(raw) == 0 || string(raw) == "null" {
+		return raw
+	}
+	if !raw.IsValid() || raw.Kind() != '{' {
+		return nil
+	}
+	var wire struct {
+		Code  jsontext.Value `json:"code"`
+		Type  jsontext.Value `json:"type"`
+		Param jsontext.Value `json:"param"`
+	}
+	if json.Unmarshal(raw, &wire) != nil {
+		return nil
+	}
+	safe := map[string]any{}
+	if len(wire.Code) > 0 && string(wire.Code) != "null" {
+		if s := unmarshalJSONString(wire.Code); s != "" {
+			safe["code"] = s
+		} else {
+			var n int
+			if json.Unmarshal(wire.Code, &n) == nil && n != 0 {
+				safe["code"] = n
+			}
+		}
+	}
+	if t := unmarshalJSONString(wire.Type); t != "" {
+		safe["type"] = t
+	}
+	if p := unmarshalJSONString(wire.Param); p != "" {
+		safe["param"] = p
+	}
+	if len(safe) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(safe, json.Deterministic(true))
+	if err != nil {
+		return nil
+	}
+	return encoded
+}
+
 func extractStructuredErrorMeta(raw jsontext.Value) (ProviderErrorMeta, int, bool) {
 	if len(raw) == 0 || !raw.IsValid() {
 		return ProviderErrorMeta{}, 0, false
@@ -116,11 +188,11 @@ func extractStructuredErrorMeta(raw jsontext.Value) (ProviderErrorMeta, int, boo
 
 	var wire struct {
 		Code       jsontext.Value `json:"code"`
-		Type       string         `json:"type"`
-		Status     string         `json:"status"`
-		RequestID1 string         `json:"request_id"`
-		RequestID2 string         `json:"requestId"`
-		RequestID3 string         `json:"requestID"`
+		Type       jsontext.Value `json:"type"`
+		Status     jsontext.Value `json:"status"`
+		RequestID1 jsontext.Value `json:"request_id"`
+		RequestID2 jsontext.Value `json:"requestId"`
+		RequestID3 jsontext.Value `json:"requestID"`
 		Error      jsontext.Value `json:"error"`
 	}
 	if json.Unmarshal(raw, &wire) != nil {
@@ -132,9 +204,8 @@ func extractStructuredErrorMeta(raw jsontext.Value) (ProviderErrorMeta, int, boo
 	var hasNumericCode bool
 
 	if len(wire.Code) > 0 && string(wire.Code) != "null" {
-		var s string
-		if json.Unmarshal(wire.Code, &s) == nil && s != "" {
-			meta.Code = sanitizeErrorField(s)
+		if s := unmarshalJSONString(wire.Code); s != "" {
+			meta.Code = s
 		} else {
 			var n int
 			if json.Unmarshal(wire.Code, &n) == nil && n != 0 {
@@ -144,8 +215,12 @@ func extractStructuredErrorMeta(raw jsontext.Value) (ProviderErrorMeta, int, boo
 			}
 		}
 	}
-	meta.Type = sanitizeErrorField(cmp.Or(wire.Type, wire.Status))
-	meta.RequestID = sanitizeErrorField(cmp.Or(wire.RequestID1, wire.RequestID2, wire.RequestID3))
+	meta.Type = cmp.Or(unmarshalJSONString(wire.Type), unmarshalJSONString(wire.Status))
+	meta.RequestID = cmp.Or(
+		unmarshalJSONString(wire.RequestID1),
+		unmarshalJSONString(wire.RequestID2),
+		unmarshalJSONString(wire.RequestID3),
+	)
 
 	if len(wire.Error) > 0 && string(wire.Error) != "null" && (wire.Error.Kind() == '{' || wire.Error.Kind() == '[') {
 		inner, innerNum, innerHasNum := extractStructuredErrorMeta(wire.Error)
@@ -259,13 +334,10 @@ func formatRenderedMetaFields(meta ProviderErrorMeta) string {
 	return strings.Join(fields, ", ")
 }
 
-// withResponseRequestID enriches a direct llm provider error with the HTTP response request ID header when absent.
-func withResponseRequestID(err error, header http.Header) error {
-	if err == nil || header == nil || errors.Unwrap(err) != nil {
-		return err
-	}
-	reqID := extractHeaderRequestID(header)
-	if reqID == "" {
+// withErrorRequestID enriches a direct llm provider error with reqID when absent.
+func withErrorRequestID(err error, reqID string) error {
+	reqID = sanitizeErrorField(reqID)
+	if err == nil || reqID == "" || errors.Unwrap(err) != nil {
 		return err
 	}
 	meta, hadMeta := ErrorMeta(err)
@@ -294,6 +366,14 @@ func withResponseRequestID(err error, header http.Header) error {
 		}
 	}
 	return buildProviderError(def, baseDetail, meta)
+}
+
+// withResponseRequestID enriches a direct llm provider error with the HTTP response request ID header when absent.
+func withResponseRequestID(err error, header http.Header) error {
+	if err == nil || header == nil {
+		return err
+	}
+	return withErrorRequestID(err, extractHeaderRequestID(header))
 }
 
 // terminalError interprets only protocol reason codes, never provider error text.

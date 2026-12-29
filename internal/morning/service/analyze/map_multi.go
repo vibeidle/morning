@@ -330,6 +330,7 @@ func (s *Service) runMultiSessionMap(
 	writeState := newTableWriteState(cfg.tbl, cfg.matchFields, cfg.matchFieldIDs, len(cfg.targetFieldIDs) > 0, fetchEnd)
 
 	workBudget := newWorkUnitBudget(totalPlannedUnits, maxMapWorkUnits)
+	var strictDowngraded atomic.Bool
 	plannedSteps.Store(int64(totalPlannedUnits))
 	if flow != nil && totalPlannedUnits > 0 {
 		stageMu.Lock()
@@ -594,7 +595,7 @@ func (s *Service) runMultiSessionMap(
 			}
 			sIdx, uIdx := rt.sessIdx, rt.unitIdx
 			submitLeaf(fmt.Sprintf("analyze.map/s%d_unit_reduce_%s", sIdx+1, u.unit.key), inputObj, func(stepCtx context.Context) chunkExecResult {
-				return s.executeUnitReduce(stepCtx, resolvedModel, in.Prompt, cfg, u.unit, u.unitHeader, u.chunkResults, u.resolvedSet, sess.openRows, uIdx+1)
+				return s.executeUnitReduce(stepCtx, resolvedModel, in.Prompt, cfg, u.unit, u.unitHeader, u.chunkResults, u.resolvedSet, sess.openRows, uIdx+1, workBudget, &strictDowngraded)
 			}, func(res chunkExecResult) {
 				doneCh <- taskCompletion{isReduce: true, sessIdx: sIdx, unitIdx: uIdx, res: res}
 			})
@@ -668,6 +669,8 @@ func (s *Service) runMultiSessionMap(
 					maxChunkAttempts,
 					true,
 					workBudget,
+					&strictDowngraded,
+					nil,
 					reserveReduceOnSplit,
 				)
 			}, func(res chunkExecResult) {
@@ -694,9 +697,7 @@ func (s *Service) runMultiSessionMap(
 			if comp.res.err == nil && len(comp.res.items) > 0 {
 				if countProjectableItems(comp.res.items, sess.ref.ChannelID, cfg.tbl) == 0 {
 					writeState.droppedItems += len(comp.res.items)
-					comp.res.succeededMsgIDs = nil
-					comp.res.err = errors.ErrInvalidArgument.Newf("0 of %d items matched target table columns", len(comp.res.items))
-					comp.res.stepOutput.Error = formatChunkError(comp.res.err)
+					markZeroProjectionFailure(u.unit.chunks[comp.chunkIdx], &comp.res, comp.chunkIdx+1)
 				} else {
 					sess.pendingItems = append(sess.pendingItems, comp.res.items...)
 					flushSessionWrites(sess, false)
@@ -868,15 +869,14 @@ func (s *Service) runMultiSessionMap(
 				cfg.selectOptionGuidance,
 				task.chunkIdx+1,
 				workBudget,
+				&strictDowngraded,
 				poisonState,
 				0,
 			)
 			if recovered.err == nil && len(recovered.items) > 0 {
 				if countProjectableItems(recovered.items, sess.ref.ChannelID, cfg.tbl) == 0 {
 					writeState.droppedItems += len(recovered.items)
-					recovered.succeededMsgIDs = nil
-					recovered.err = errors.ErrInvalidArgument.Newf("0 of %d items matched target table columns", len(recovered.items))
-					recovered.stepOutput.Error = formatChunkError(recovered.err)
+					markZeroProjectionFailure(task.chSlice, &recovered, task.chunkIdx+1)
 				} else if err := s.commitTableItems(ctx, writeState, sess.ref.ChannelID, recovered.items, task.contacts); err != nil && firstWriteErr == nil {
 					firstWriteErr = err
 				}
@@ -1023,8 +1023,10 @@ func (s *Service) runMultiSessionMap(
 					if sessFirstErr == "" {
 						sessFirstErr = errMsg
 					}
-					unitSucceededCount += max(u.chunkMsgCounts[ci]-subFailedMsgs, 0)
-					unitSucceededIDs = append(unitSucceededIDs, res.succeededMsgIDs...)
+					if res.err == nil {
+						unitSucceededCount += max(u.chunkMsgCounts[ci]-subFailedMsgs, 0)
+						unitSucceededIDs = append(unitSucceededIDs, res.succeededMsgIDs...)
+					}
 					status := "failed"
 					itemCount := 0
 					if cfg.bucketizer == nil && res.err == nil {

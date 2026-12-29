@@ -649,6 +649,7 @@ func (s *Service) runFreeMap(
 		)
 	}
 	workBudget := newWorkUnitBudget(len(chunks), maxMapWorkUnits)
+	var strictDowngraded atomic.Bool
 
 	maxConc := resolveMapConcurrency(in.MaxConcurrency, len(chunks))
 	parentID := parentTraceID(ctx)
@@ -725,14 +726,13 @@ func (s *Service) runFreeMap(
 			maxChunkAttempts,
 			true,
 			workBudget,
+			&strictDowngraded,
+			nil,
 			false,
 		)
 		if res.err == nil && len(res.items) > 0 && writeState != nil {
 			if countProjectableItems(res.items, in.ChannelID, cfg.tbl) == 0 {
-				res.droppedItems = len(res.items)
-				res.succeededMsgIDs = nil
-				res.err = errors.ErrInvalidArgument.Newf("0 of %d items matched target table columns", len(res.items))
-				res.stepOutput.Error = formatChunkError(res.err)
+				markZeroProjectionFailure(chSlice, &res, idx+1)
 			} else {
 				pendingMu.Lock()
 				pendingItems = append(pendingItems, res.items...)
@@ -793,15 +793,13 @@ func (s *Service) runFreeMap(
 			cfg.selectOptionGuidance,
 			i+1,
 			workBudget,
+			&strictDowngraded,
 			poisonState,
 			0,
 		)
 		if recovered.err == nil && len(recovered.items) > 0 && writeState != nil {
 			if countProjectableItems(recovered.items, in.ChannelID, cfg.tbl) == 0 {
-				recovered.droppedItems = len(recovered.items)
-				recovered.succeededMsgIDs = nil
-				recovered.err = errors.ErrInvalidArgument.Newf("0 of %d items matched target table columns", len(recovered.items))
-				recovered.stepOutput.Error = formatChunkError(recovered.err)
+				markZeroProjectionFailure(chSlice, &recovered, i+1)
 			} else {
 				pendingMu.Lock()
 				pendingItems = append(pendingItems, recovered.items...)
@@ -1040,6 +1038,7 @@ func (s *Service) runBucketedMap(
 		)
 	}
 	workBudget := newWorkUnitBudget(estimatedWorkUnits, maxMapWorkUnits)
+	var strictDowngraded atomic.Bool
 
 	// For grain == "session", if match hits an existing row in target table, inject previous business state via OpenRowHint.
 	var sessionOpenRows []OpenRowHint
@@ -1246,7 +1245,7 @@ func (s *Service) runBucketedMap(
 			}
 			unitIdx := ui
 			submitLeaf(fmt.Sprintf("analyze.map/unit_reduce_%s", st.unit.key), inputObj, func(stepCtx context.Context) chunkExecResult {
-				return s.executeUnitReduce(stepCtx, resolvedModel, in.Prompt, cfg, st.unit, st.unitHeader, st.chunkResults, st.resolvedSet, sessionOpenRows, unitIdx+1)
+				return s.executeUnitReduce(stepCtx, resolvedModel, in.Prompt, cfg, st.unit, st.unitHeader, st.chunkResults, st.resolvedSet, sessionOpenRows, unitIdx+1, workBudget, &strictDowngraded)
 			}, func(res chunkExecResult) {
 				doneCh <- taskCompletion{isReduce: true, unitIdx: unitIdx, res: res}
 			})
@@ -1307,6 +1306,8 @@ func (s *Service) runBucketedMap(
 					maxChunkAttempts,
 					true,
 					workBudget,
+					&strictDowngraded,
+					nil,
 					len(st.unit.chunks) == 1,
 				)
 			}, func(res chunkExecResult) {
@@ -1696,6 +1697,8 @@ func (s *Service) executeUnitReduce(
 	resolvedSet map[string]any,
 	openRows []OpenRowHint,
 	unitIndex int,
+	workBudget *workUnitBudget,
+	strictDowngraded *atomic.Bool,
 ) chunkExecResult {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Reduce and merge the partial chunk extractions below for bucket %s (%s) into ONE unified final record.\n", u.key, cfg.bucketizer.Name())
@@ -1744,7 +1747,10 @@ func (s *Service) executeUnitReduce(
 	if cfg.tbl != nil && cfg.tbl.messageField != nil {
 		anchorFieldName = cfg.tbl.messageField.Name
 	}
-	items, summary, usage, err, _ := s.callLLMWithCleanRetry(ctx, resolved, instructions, sb.String(), cfg.outputSchema, cfg.validationSchema, anchorFieldName, maxChunkAttempts)
+	items, summary, usage, err, _ := s.callLLMWithCleanRetry(ctx, resolved, instructions, sb.String(), cfg.outputSchema, cfg.validationSchema, anchorFieldName, maxChunkAttempts, mapCallControls{
+		strictDowngraded: strictDowngraded,
+		workBudget:       workBudget,
+	})
 	if err != nil {
 		return chunkExecResult{
 			usage: usage,
@@ -2049,6 +2055,14 @@ func normalizeForSchemaValidation(raw jsontext.Value, anchorFieldName string) js
 //   - Transient/single-call-timeout errors wait backoff (respecting ctx.Done()) and retry with unchanged messages.
 //   - Strict: true is enabled by default; if an upstream gateway explicitly rejects strict/schema mode
 //     (llm.ErrStrictSchemaUnsupported), it logs a warning and retries once with Strict: false.
+type mapCallControls struct {
+	strictDowngraded *atomic.Bool
+	workBudget       *workUnitBudget
+	probeState       *poisonSplitState
+}
+
+var errProbeBudgetExhausted = errors.ErrResourceExhausted.New("poison split probe request budget exhausted")
+
 func (s *Service) callLLMWithCleanRetry(
 	ctx context.Context,
 	resolved llm.ResolvedModel,
@@ -2058,6 +2072,7 @@ func (s *Service) callLLMWithCleanRetry(
 	validationSchema *jsonschema.Schema,
 	anchorFieldName string,
 	maxAttempts int,
+	ctrl mapCallControls,
 ) ([]map[string]jsontext.Value, string, *llm.Usage, error, bool) {
 	if maxAttempts < 1 {
 		maxAttempts = 1
@@ -2072,11 +2087,14 @@ func (s *Service) callLLMWithCleanRetry(
 	baseMsg := llm.UserMessage(userContent, nil)
 	messages := []llm.Message{baseMsg}
 	var totalUsage *llm.Usage
-	useStrict := true
-	strictDowngraded := false
+	useStrict := ctrl.strictDowngraded == nil || !ctrl.strictDowngraded.Load()
+	strictDowngraded := !useStrict
 	incompleteRetried := false
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if !ctrl.probeState.tryConsumeProbeCall() {
+			return nil, "", totalUsage, errProbeBudgetExhausted, false
+		}
 		req := llm.Request{
 			Model:        resolved,
 			Instructions: instructions,
@@ -2095,6 +2113,9 @@ func (s *Service) callLLMWithCleanRetry(
 				xlog.WithError(zerolog.Ctx(ctx).Warn().Str("model", resolved.ModelID).Str("protocol", resolved.Protocol), err).Msg("analyze.map strict structured output rejected; retrying with strict=false")
 				useStrict = false
 				strictDowngraded = true
+				if ctrl.strictDowngraded != nil {
+					ctrl.strictDowngraded.Store(true)
+				}
 				attempt--
 				continue
 			}
@@ -2111,6 +2132,9 @@ func (s *Service) callLLMWithCleanRetry(
 				}
 				if isTransient || isIncompleteRetry {
 					if isIncompleteRetry {
+						if ctrl.workBudget != nil && !ctrl.workBudget.TryReserve(1) {
+							return nil, "", totalUsage, err, false
+						}
 						incompleteRetried = true
 					}
 					if wait := s.retryBackoff(attempt); wait > 0 {
@@ -2198,6 +2222,8 @@ func (s *Service) executeChunkWithSplit(
 	maxAttempts int,
 	allowSplit bool,
 	workBudget *workUnitBudget,
+	strictDowngraded *atomic.Bool,
+	probeState *poisonSplitState,
 	splitNeedsExtraReduce bool,
 ) chunkExecResult {
 	transcript, meta := BuildChunkTranscript(TranscriptInput{
@@ -2249,7 +2275,11 @@ func (s *Service) executeChunkWithSplit(
 	instructions += "Return valid JSON only."
 
 	userContent := prompt + "\n\n" + transcript
-	items, summary, totalUsage, err, isSchemaErr := s.callLLMWithCleanRetry(ctx, resolved, instructions, userContent, outputSchema, validationSchema, anchorFieldName, maxAttempts)
+	items, summary, totalUsage, err, isSchemaErr := s.callLLMWithCleanRetry(ctx, resolved, instructions, userContent, outputSchema, validationSchema, anchorFieldName, maxAttempts, mapCallControls{
+		strictDowngraded: strictDowngraded,
+		workBudget:       workBudget,
+		probeState:       probeState,
+	})
 	if err != nil {
 		if isSchemaErr && allowSplit && len(chSlice.Messages) >= minSplitChunkMessages && ctx.Err() == nil {
 			splitUnits := 2
@@ -2274,13 +2304,13 @@ func (s *Service) executeChunkWithSplit(
 			mid := len(chSlice.Messages) / 2
 			leftCh := makeSubChunkFromMessages(chSlice.Messages[:mid], chSlice.Degraded)
 			rightCh := makeSubChunkFromMessages(chSlice.Messages[mid:], chSlice.Degraded)
-			leftRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, leftCh, overlapMsgs, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, false)
+			leftRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, leftCh, overlapMsgs, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false)
 			var rightOverlap []model.Message
 			if len(leftCh.Messages) > 0 && len(overlapMsgs) > 0 {
 				take := min(len(overlapMsgs), len(leftCh.Messages))
 				rightOverlap = leftCh.Messages[len(leftCh.Messages)-take:]
 			}
-			rightRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, rightCh, rightOverlap, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, false)
+			rightRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, rightCh, rightOverlap, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false)
 			if singleRow {
 				if leftRes.err == nil && len(leftRes.items) == 0 {
 					leftRes.err = errors.ErrInvalidArgument.New("split sub-chunk produced 0 rows (expected strictly 1 row)")
@@ -2455,14 +2485,123 @@ func mergeSplitChunkResults(
 	}
 }
 
+func markZeroProjectionFailure(chSlice Chunk, res *chunkExecResult, chunkIndex int) {
+	dropped := len(res.items)
+	zeroErr := errors.ErrInvalidArgument.Newf("0 of %d items matched target table columns", dropped)
+	res.droppedItems += dropped
+	res.items = nil
+	res.rawItems = nil
+	res.succeededMsgIDs = nil
+	res.err = zeroErr
+	if len(res.subFailures) == 0 {
+		res.stepOutput.Error = formatChunkError(zeroErr)
+		return
+	}
+
+	covered := make(map[string]struct{}, len(chSlice.Messages))
+	for _, msgs := range res.subFailureMsgs {
+		for _, m := range msgs {
+			if m.ID != "" {
+				covered[m.ID] = struct{}{}
+			}
+		}
+	}
+	msgPos := make(map[string]int, len(chSlice.Messages))
+	for idx, m := range chSlice.Messages {
+		if m.ID != "" {
+			msgPos[m.ID] = idx
+		}
+	}
+
+	type indexedSubFailure struct {
+		pos  int
+		fc   MapFailedChunk
+		msgs []model.RunGapMessage
+	}
+	all := make([]indexedSubFailure, 0, len(res.subFailures)+2)
+	for i, sf := range res.subFailures {
+		var gapMsgs []model.RunGapMessage
+		if i < len(res.subFailureMsgs) {
+			gapMsgs = res.subFailureMsgs[i]
+		}
+		pos := len(chSlice.Messages)
+		if p, ok := msgPos[sf.StartMsgID]; ok {
+			pos = p
+		} else if len(gapMsgs) > 0 {
+			if p, ok := msgPos[gapMsgs[0].ID]; ok {
+				pos = p
+			}
+		}
+		all = append(all, indexedSubFailure{pos: pos, fc: sf, msgs: gapMsgs})
+	}
+
+	zeroErrStr := formatChunkError(zeroErr)
+	flushRun := func(run []model.Message, startPos int) {
+		if len(run) == 0 {
+			return
+		}
+		all = append(all, indexedSubFailure{
+			pos: startPos,
+			fc: MapFailedChunk{
+				Index:        chunkIndex,
+				Start:        run[0].Time.UTC().Format(time.RFC3339Nano),
+				End:          run[len(run)-1].Time.UTC().Format(time.RFC3339Nano),
+				StartMsgID:   run[0].ID,
+				EndMsgID:     run[len(run)-1].ID,
+				MessageCount: len(run),
+				Error:        zeroErrStr,
+			},
+			msgs: extractGapMessages(run),
+		})
+	}
+
+	var cur []model.Message
+	curStartPos := -1
+	for idx, m := range chSlice.Messages {
+		if _, alreadyFailed := covered[m.ID]; alreadyFailed {
+			flushRun(cur, curStartPos)
+			cur = cur[:0]
+			curStartPos = -1
+			continue
+		}
+		if len(cur) == 0 {
+			curStartPos = idx
+		}
+		cur = append(cur, m)
+	}
+	flushRun(cur, curStartPos)
+
+	slices.SortFunc(all, func(a, b indexedSubFailure) int {
+		return cmp.Compare(a.pos, b.pos)
+	})
+	res.subFailures = make([]MapFailedChunk, len(all))
+	res.subFailureMsgs = make([][]model.RunGapMessage, len(all))
+	for i, item := range all {
+		res.subFailures[i] = item.fc
+		res.subFailureMsgs[i] = item.msgs
+	}
+	res.stepOutput.Error = formatSubFailureError(res.subFailures)
+}
+
 type poisonSplitState struct {
 	hasSuccess     bool
 	probeRemaining int
 }
 
+func (p *poisonSplitState) tryConsumeProbeCall() bool {
+	if p == nil || p.hasSuccess {
+		return true
+	}
+	if p.probeRemaining <= 0 {
+		return false
+	}
+	p.probeRemaining--
+	return true
+}
+
 // bisectPoisonChunk recursively bisects a poison-failed free-extraction chunk until failing leaves are <= minPoisonSplitMessages (16).
 // When Phase 1 had zero successes (state.hasSuccess == false), probing is capped at maxZeroSuccessPoisonSplitDepth (2)
-// and maxZeroSuccessPoisonSplitRequests (6) across the call; any succeeding sub-chunk promotes to full bisection.
+// and maxZeroSuccessPoisonSplitRequests (6) actual LLM requests across the call; any succeeding sub-chunk promotes to full bisection.
 func (s *Service) bisectPoisonChunk(
 	ctx context.Context,
 	resolved llm.ResolvedModel,
@@ -2486,6 +2625,7 @@ func (s *Service) bisectPoisonChunk(
 	selectOptionGuidance string,
 	chunkIndex int,
 	workBudget *workUnitBudget,
+	strictDowngraded *atomic.Bool,
 	state *poisonSplitState,
 	depth int,
 ) chunkExecResult {
@@ -2501,9 +2641,6 @@ func (s *Service) bisectPoisonChunk(
 	if workBudget != nil && !workBudget.TryReserve(2) {
 		return origRes
 	}
-	if !state.hasSuccess {
-		state.probeRemaining -= 2
-	}
 
 	mid := len(chSlice.Messages) / 2
 	leftCh := makeSubChunkFromMessages(chSlice.Messages[:mid], chSlice.Degraded)
@@ -2517,7 +2654,7 @@ func (s *Service) bisectPoisonChunk(
 		channelID, sessionID, channelLabel, sessionName,
 		contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
 		anchorDateFields, selectOptionGuidance,
-		false, chunkIndex, 1, false, workBudget, false,
+		false, chunkIndex, 1, false, workBudget, strictDowngraded, state, false,
 	)
 	if leftRes.err == nil {
 		state.hasSuccess = true
@@ -2533,31 +2670,31 @@ func (s *Service) bisectPoisonChunk(
 			channelID, sessionID, channelLabel, sessionName,
 			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
 			anchorDateFields, selectOptionGuidance,
-			false, chunkIndex, 1, false, workBudget, false,
+			false, chunkIndex, 1, false, workBudget, strictDowngraded, state, false,
 		)
 		if rightRes.err == nil {
 			state.hasSuccess = true
 		}
 	}
 
-	if leftRes.err != nil && ctx.Err() == nil {
+	if leftRes.err != nil && ctx.Err() == nil && !errors.Is(leftRes.err, errProbeBudgetExhausted) {
 		leftRes = s.bisectPoisonChunk(
 			ctx, resolved, prompt, outputSchema, validationSchema,
 			leftCh, leftRes, openRows, unitHeader,
 			channelID, sessionID, channelLabel, sessionName,
 			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
 			anchorDateFields, selectOptionGuidance,
-			chunkIndex, workBudget, state, nextDepth,
+			chunkIndex, workBudget, strictDowngraded, state, nextDepth,
 		)
 	}
-	if rightRes.err != nil && ctx.Err() == nil {
+	if rightRes.err != nil && ctx.Err() == nil && !errors.Is(rightRes.err, errProbeBudgetExhausted) {
 		rightRes = s.bisectPoisonChunk(
 			ctx, resolved, prompt, outputSchema, validationSchema,
 			rightCh, rightRes, openRows, unitHeader,
 			channelID, sessionID, channelLabel, sessionName,
 			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
 			anchorDateFields, selectOptionGuidance,
-			chunkIndex, workBudget, state, nextDepth,
+			chunkIndex, workBudget, strictDowngraded, state, nextDepth,
 		)
 	}
 

@@ -726,3 +726,329 @@ func TestAnalyzeMapW2AMultiSessionFreeModePoisonSplit(t *testing.T) {
 		}
 	})
 }
+
+func TestAnalyzeMapW2AStrictDowngradeDoesNotDoublePhase2ProbeCap(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name                string
+		strictFailsInPhase1 bool
+	}{
+		{name: "strict_rejected_from_phase1", strictFailsInPhase1: true},
+		{name: "strict_rejected_only_in_phase2", strictFailsInPhase1: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			chID := base.NewChannelID()
+			msgs, start, end, budget := buildW2AChunkedMessages(chID, "grp_strict_400", []int{400})
+			chunkBudget := int64(float64(budget) * 1.15)
+
+			var mu sync.Mutex
+			var phase1Calls, phase2Calls, phase2StrictTrueCalls int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				bodyBytes, _ := io.ReadAll(r.Body)
+				body := string(bodyBytes)
+				hasStrictTrue := strings.Contains(body, `"strict":true`)
+				isInitialChunk := strings.Contains(body, "W2A_TOKEN_00_0000") && strings.Contains(body, "W2A_TOKEN_00_0399")
+				mu.Lock()
+				if isInitialChunk {
+					phase1Calls++
+				} else {
+					phase2Calls++
+					if hasStrictTrue {
+						phase2StrictTrueCalls++
+					}
+				}
+				mu.Unlock()
+
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				if hasStrictTrue && (tc.strictFailsInPhase1 || !isInitialChunk) {
+					_, _ = io.WriteString(w, `{"error":{"message":"json_schema with strict mode is not supported by this model","type":"invalid_request_error"}}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"error":{"code":"upstream_error","type":"upstream_error","message":"RAW_UPSTREAM_STRICT"}}`)
+			}))
+			defer srv.Close()
+
+			svc := analyze.New(
+				&stubChannels{ch: model.Channel{ID: chID, Name: "Telegram"}, sess: model.Session{ID: "grp_strict_400", ChannelID: chID}, messages: msgs},
+				v061HTTPModels{baseURL: srv.URL}, llm.New(srv.Client(), nil), nil, nil, nil,
+			)
+			svc.SetChunkBudget(chunkBudget)
+			svc.SetRetryBackoffs(0, 0)
+
+			out, err := svc.Map(t.Context(), analyze.MapInput{
+				ChannelID: chID,
+				SessionID: "grp_strict_400",
+				Start:     start.Format(time.RFC3339Nano),
+				End:       end.Format(time.RFC3339Nano),
+				Prompt:    "Extract topics",
+			})
+			if err != nil {
+				t.Fatalf("Map returned error: %v", err)
+			}
+			mu.Lock()
+			p1, p2, p2Strict := phase1Calls, phase2Calls, phase2StrictTrueCalls
+			mu.Unlock()
+
+			if p2 <= 0 || p2 > 6 {
+				t.Fatalf("Phase 2 actual HTTP requests = %d (phase1=%d), want in (0, 6]", p2, p1)
+			}
+			if tc.strictFailsInPhase1 && p2Strict != 0 {
+				t.Fatalf("Phase 2 must reuse strict=false after Phase 1 downgrade; got %d strict:true calls", p2Strict)
+			}
+			if len(out.FailedChunks) != 1 || out.Stats.FailedMessages != 400 || out.Stats.SucceededMessages != 0 {
+				t.Fatalf("expected 1 failed 400-msg chunk on systemic abort, got stats=%+v failed=%+v", out.Stats, out.FailedChunks)
+			}
+		})
+	}
+}
+
+func TestAnalyzeMapW2AIncompleteRetryChargesWorkBudget(t *testing.T) {
+	t.Parallel()
+	chID := base.NewChannelID()
+	sizes := make([]int, 196)
+	for i := range 195 {
+		sizes[i] = 4
+	}
+	sizes[195] = 400
+	msgs, start, end, budget := buildW2AChunkedMessages(chID, "grp_inc_budget", sizes)
+	chunkBudget := int64(float64(budget) * 1.15)
+
+	var totalCalls atomic.Int32
+	var chunk0Calls atomic.Int32
+	llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+		totalCalls.Add(1)
+		txt := req.Messages[0].Text()
+		if strings.Contains(txt, "W2A_TOKEN_00_0000") {
+			if chunk0Calls.Add(1) == 1 {
+				return llm.Response{}, llm.ErrResponse.New("Model response did not complete")
+			}
+			return llm.Response{Status: "completed", Text: `{"chunkSummary":"Recovered chunk 0.","items":[{"title":"ok","content":"ok"}]}`}, nil
+		}
+		if strings.Contains(txt, "W2A_TOKEN_195_0000") {
+			return llm.Response{}, llm.ErrContentFilter.New("")
+		}
+		return llm.Response{Status: "completed", Text: `{"chunkSummary":"OK","items":[{"title":"ok","content":"ok"}]}`}, nil
+	})
+
+	svc := analyze.New(
+		&stubChannels{ch: model.Channel{ID: chID, Name: "Telegram"}, sess: model.Session{ID: "grp_inc_budget", ChannelID: chID}, messages: msgs},
+		stubModels{}, llmStub, nil, nil, nil,
+	)
+	svc.SetChunkBudget(chunkBudget)
+	svc.SetRetryBackoffs(0, 0)
+
+	out, err := svc.Map(t.Context(), analyze.MapInput{
+		ChannelID:      chID,
+		SessionID:      "grp_inc_budget",
+		Start:          start.Format(time.RFC3339Nano),
+		End:            end.Format(time.RFC3339Nano),
+		Prompt:         "Extract",
+		MaxConcurrency: 8,
+	})
+	if err != nil {
+		t.Fatalf("Map failed: %v", err)
+	}
+	if totalCalls.Load() > 200 {
+		t.Fatalf("total Generate calls = %d, exceeded 200 workUnitBudget (chunk0Calls=%d)", totalCalls.Load(), chunk0Calls.Load())
+	}
+	if chunk0Calls.Load() != 2 {
+		t.Fatalf("chunk0Calls = %d, want 2 (1 incomplete retry)", chunk0Calls.Load())
+	}
+	// 196 initial + 1 incomplete retry = 197 used -> only 1 split (2 units = 199 total) allowed on chunk 195:
+	// 200 succeeded + 200 failed on chunk 195, plus 195*4=780 succeeded on chunks 0..194.
+	wantSucc := 195*4 + 200
+	if out.Stats.SucceededMessages != wantSucc || out.Stats.FailedMessages != 200 {
+		t.Fatalf("expected succeeded=%d failed=200, got stats=%+v", wantSucc, out.Stats)
+	}
+}
+
+func TestAnalyzeMapW2AZeroProjectionAfterBisectionAccountsAllMessages(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		ch, err := store.EnsureChannel(adminCtx, "telegram", "w2a-zero-proj")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		verifyZeroProjOutput := func(t *testing.T, label string, out analyze.MapOutput, wantPrefix string) {
+			t.Helper()
+			if out.Stats.SucceededMessages != 64 || out.Stats.FailedMessages != 64 {
+				t.Fatalf("%s: stats mismatch: got Succeeded=%d Failed=%d, want 64/64 (failedChunks=%+v)", label, out.Stats.SucceededMessages, out.Stats.FailedMessages, out.FailedChunks)
+			}
+			if out.RunTotals == nil || out.RunTotals.RawMessages != 128 || out.RunTotals.SucceededMessages != 64 || out.RunTotals.FailedMessages != 64 {
+				t.Fatalf("%s: RunTotals mismatch: got %+v, want Raw=128 Succeeded=64 Failed=64", label, out.RunTotals)
+			}
+			// Verify FailedChunks and NetGaps partition all 64 messages of chunk 2 without overlap or missing ranges.
+			failedCount := 0
+			for _, fc := range out.FailedChunks {
+				failedCount += fc.MessageCount
+			}
+			if failedCount != 64 {
+				t.Fatalf("%s: sum(FailedChunks.MessageCount) = %d, want 64 (%+v)", label, failedCount, out.FailedChunks)
+			}
+			if len(out.NetGaps) < 2 {
+				t.Fatalf("%s: expected poison sub-chunk gap + zero-projection gap in NetGaps, got %+v", label, out.NetGaps)
+			}
+			// Check exact non-overlapping coverage of m0000..m0063 across NetGaps.
+			covered := make([]bool, 64)
+			for _, g := range out.NetGaps {
+				var sIdx, eIdx int
+				if _, err := fmt.Sscanf(g.StartMsgID, wantPrefix+"%04d", &sIdx); err != nil {
+					t.Fatalf("%s: unexpected gap StartMsgID %q: %v", label, g.StartMsgID, err)
+				}
+				if _, err := fmt.Sscanf(g.EndMsgID, wantPrefix+"%04d", &eIdx); err != nil {
+					t.Fatalf("%s: unexpected gap EndMsgID %q: %v", label, g.EndMsgID, err)
+				}
+				if sIdx < 0 || eIdx >= 64 || sIdx > eIdx {
+					t.Fatalf("%s: invalid gap range %s..%s", label, g.StartMsgID, g.EndMsgID)
+				}
+				for idx := sIdx; idx <= eIdx; idx++ {
+					if covered[idx] {
+						t.Fatalf("%s: overlapping NetGaps at index %d: %+v", label, idx, out.NetGaps)
+					}
+					covered[idx] = true
+				}
+			}
+			for idx, ok := range covered {
+				if !ok {
+					t.Fatalf("%s: missing message index %d in NetGaps: %+v", label, idx, out.NetGaps)
+				}
+			}
+		}
+
+		t.Run("single_session", func(t *testing.T) {
+			tablePath := "/collections/Telegram/W2A/ZeroProjSingle"
+			createBody := fmt.Sprintf(`{
+				"path": %q,
+				"fields": [
+					{"name": "日期", "kind": "date", "primary": true}
+				]
+			}`, tablePath)
+			if res, err := ws.CreateTable(adminCtx, jsontext.Value(createBody), ""); err != nil || res.Status != "committed" {
+				t.Fatalf("CreateTable: %+v %v", res, err)
+			}
+
+			msgs, start, end, budget := buildW2AChunkedMessages(ch.ID, "grp_zp_single", []int{64, 64})
+			chunkBudget := int64(float64(budget) * 1.15)
+			llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+				txt := req.Messages[0].Text()
+				if strings.Contains(txt, "W2A_TOKEN_01_0000") {
+					return llm.Response{}, makeUpstream400Err("req_zp_single")
+				}
+				if strings.Contains(txt, "W2A_TOKEN_01_") {
+					return llm.Response{
+						Status: "completed",
+						Text:   `{"chunkSummary":"Invalid date items.","items":[{"日期":"not-a-valid-date"}]}`,
+					}, nil
+				}
+				return llm.Response{
+					Status: "completed",
+					Text:   `{"chunkSummary":"Valid date item.","items":[{"日期":"2026-12-10"}]}`,
+				}, nil
+			})
+
+			collector := model.NewRunCollector()
+			ctx := model.WithRunCollector(adminCtx, collector)
+			svc := analyze.New(
+				&stubChannels{ch: ch, sess: model.Session{ID: "grp_zp_single", ChannelID: ch.ID, Name: "ZPSingle"}, messages: msgs},
+				stubModels{}, llmStub, ws, nil, nil,
+			)
+			svc.SetChunkBudget(chunkBudget)
+			svc.SetRetryBackoffs(0, 0)
+
+			out, err := svc.Map(ctx, analyze.MapInput{
+				ChannelID: ch.ID,
+				SessionID: "grp_zp_single",
+				Start:     start.Format(time.RFC3339Nano),
+				End:       end.Format(time.RFC3339Nano),
+				Prompt:    "Extract dates",
+				Table:     tablePath,
+			})
+			if err != nil {
+				t.Fatalf("single-session Map failed: %v", err)
+			}
+			verifyZeroProjOutput(t, "single_session", out, "c01_m")
+		})
+
+		t.Run("multi_session", func(t *testing.T) {
+			tablePath := "/collections/Telegram/W2A/ZeroProjMulti"
+			createBody := fmt.Sprintf(`{
+				"path": %q,
+				"fields": [
+					{"name": "日期", "kind": "date", "primary": true}
+				]
+			}`, tablePath)
+			if res, err := ws.CreateTable(adminCtx, jsontext.Value(createBody), ""); err != nil || res.Status != "committed" {
+				t.Fatalf("CreateTable: %+v %v", res, err)
+			}
+
+			msgsA, startA, endA, budgetA := buildW2AChunkedMessages(ch.ID, "sess_zp_clean", []int{64})
+			msgsB, startB, endB, budgetB := buildW2AChunkedMessages(ch.ID, "sess_zp_bad", []int{64})
+			start, end := startA, endA
+			if startB.Before(start) {
+				start = startB
+			}
+			if endB.After(end) {
+				end = endB
+			}
+			chunkBudget := max(budgetA, budgetB) * 2
+
+			refA := model.SessionRef{ChannelID: ch.ID, SessionID: "sess_zp_clean"}
+			refB := model.SessionRef{ChannelID: ch.ID, SessionID: "sess_zp_bad"}
+			chStub := &telegramEngineStub{
+				channels: map[base.ChannelID]model.Channel{ch.ID: ch},
+				sessions: map[model.SessionRef]model.Session{
+					refA: {ID: "sess_zp_clean", ChannelID: ch.ID, Name: "ZPClean"},
+					refB: {ID: "sess_zp_bad", ChannelID: ch.ID, Name: "ZPBad"},
+				},
+				pages: map[model.SessionRef]map[string][]telegramRangePage{
+					refA: {"END": {{items: msgsA}}},
+					refB: {"END": {{items: msgsB}}},
+				},
+			}
+			llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+				txt := req.Messages[0].Text()
+				if strings.Contains(txt, "ZPBad") && strings.Contains(txt, "W2A_TOKEN_00_0000") {
+					return llm.Response{}, makeUpstream400Err("req_zp_multi")
+				}
+				if strings.Contains(txt, "ZPBad") {
+					return llm.Response{
+						Status: "completed",
+						Text:   `{"chunkSummary":"Invalid date items.","items":[{"日期":"not-a-valid-date"}]}`,
+					}, nil
+				}
+				return llm.Response{
+					Status: "completed",
+					Text:   `{"chunkSummary":"Valid date item.","items":[{"日期":"2026-12-10"}]}`,
+				}, nil
+			})
+
+			collector := model.NewRunCollector()
+			ctx := model.WithRunCollector(adminCtx, collector)
+			svc := analyze.New(chStub, stubModels{}, llmStub, ws, nil, nil)
+			svc.SetChunkBudget(chunkBudget)
+			svc.SetRetryBackoffs(0, 0)
+
+			out, err := svc.Map(ctx, analyze.MapInput{
+				Sessions: []analyze.MapSessionRef{
+					{ChannelID: ch.ID, SessionID: "sess_zp_clean"},
+					{ChannelID: ch.ID, SessionID: "sess_zp_bad"},
+				},
+				Start:          start.Format(time.RFC3339Nano),
+				End:            end.Format(time.RFC3339Nano),
+				Prompt:         "Extract dates",
+				Table:          tablePath,
+				MaxConcurrency: 2,
+			})
+			if err != nil {
+				t.Fatalf("multi-session Map failed: %v", err)
+			}
+			verifyZeroProjOutput(t, "multi_session", out, "c00_m")
+		})
+	})
+}

@@ -186,6 +186,32 @@ func TestStructuredProviderErrorMetadataAndPrivacy(t *testing.T) {
 			wantErr:  ErrContentFilter,
 			wantMeta: ProviderErrorMeta{HTTPStatus: 400, Code: "400", Type: "PROHIBITED_CONTENT", RequestID: "req_gem_1"},
 		},
+		{
+			name:     "http 400 numeric status preserves context overflow and metadata",
+			status:   http.StatusBadRequest,
+			body:     `{"status":400,"request_id":"req_num","error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"SECRET_REVIEW_2"}}`,
+			secret:   "SECRET_REVIEW_2",
+			wantErr:  ErrContextOverflow,
+			wantMeta: ProviderErrorMeta{HTTPStatus: 400, Code: "context_length_exceeded", Type: "invalid_request_error", RequestID: "req_num"},
+		},
+		{
+			name:     "responses http 200 failed json redacts metadata and keeps outer request_id",
+			protocol: ProtocolResponses,
+			status:   http.StatusOK,
+			body:     `{"id":"resp_fail_1","status":"failed","request_id":"req_top","error":{"code":"content_policy_violation","type":"invalid_request_error","message":"SECRET_REVIEW_1"},"output":[]}`,
+			secret:   "SECRET_REVIEW_1",
+			wantErr:  ErrContentFilter,
+			wantMeta: ProviderErrorMeta{Code: "content_policy_violation", Type: "invalid_request_error", RequestID: "req_top"},
+		},
+		{
+			name:     "responses sse response.failed redacts metadata and keeps outer request_id",
+			protocol: ProtocolResponses,
+			stream:   true,
+			body:     "data: {\"type\":\"response.failed\",\"request_id\":\"req_top\",\"response\":{\"id\":\"resp_fail_2\",\"status\":\"failed\",\"error\":{\"code\":\"content_policy_violation\",\"type\":\"invalid_request_error\",\"message\":\"SECRET_REVIEW_1\"},\"output\":[]}}\n\n",
+			secret:   "SECRET_REVIEW_1",
+			wantErr:  ErrContentFilter,
+			wantMeta: ProviderErrorMeta{Code: "content_policy_violation", Type: "invalid_request_error", RequestID: "req_top"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -210,7 +236,7 @@ func TestStructuredProviderErrorMetadataAndPrivacy(t *testing.T) {
 			if protocol == "" {
 				protocol = ProtocolResponses
 			}
-			_, err := New(server.Client(), nil).Generate(t.Context(), Request{
+			resp, err := New(server.Client(), nil).Generate(t.Context(), Request{
 				Model: ResolvedModel{
 					BaseURL:   server.URL,
 					Protocol:  protocol,
@@ -221,6 +247,9 @@ func TestStructuredProviderErrorMetadataAndPrivacy(t *testing.T) {
 			}, nil)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("error = %v, want %v", err, tc.wantErr)
+			}
+			if strings.Contains(string(resp.Metadata), tc.secret) {
+				t.Fatalf("Response.Metadata leaked upstream message secret %q: %s", tc.secret, string(resp.Metadata))
 			}
 
 			gotMeta, ok := ErrorMeta(err)
