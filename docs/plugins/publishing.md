@@ -3,7 +3,7 @@
 morning supports two first-class remote distribution tracks—**zero-config GitHub Releases** for open-source plugins and **Universal HTTP(S) Release Manifest v1** for closed-source, CDN, or intranet distribution—alongside npm and direct archive URLs. Every remote source requires a valid non-empty SemVer `version` in `plugin.json`.
 
 > For manifest fields, permissions, i18n metadata, and local development, see [Authoring Plugins](authoring.md).
-> For two-track `v*` + `engine/v*` + `engine-latest` zero-orphan-branch releases, see [Engine-Backed Channel Plugins](channel-engine-guide.md).
+> For two-track `v*` + `engine/v*` + `engine-latest` zero-orphan-branch releases, see [Engine-Backed Channel Plugins](channel-engine-guide.md) and the live reference implementation [`vibeidle/morning-plugin-telegram`](https://github.com/vibeidle/morning-plugin-telegram).
 
 ## 1. Zero-Config Open-Source Distribution via GitHub Releases
 
@@ -47,22 +47,27 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           mkdir -p dist
-          # Pack plugin/ (or .) into a deterministic .tar.gz
-          morning plugin pack ./plugin --format tar.gz --out "./dist/my-plugin-${TAG}.tar.gz"
+          # Deterministic flat .tar.gz from plugin/ (or use `morning plugin pack` / a Python tarfile packer
+          # as in vibeidle/morning-plugin-telegram/scripts/update-manifest.py to exclude *.test.* files).
+          tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
+            --exclude='*.test.*' --exclude='.DS_Store' --exclude='node_modules' \
+            -C ./plugin -cf - . | gzip -n > "./dist/my-plugin-${TAG}.tar.gz"
           (cd dist && sha256sum "my-plugin-${TAG}.tar.gz" > checksums.txt)
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          FLAGS="--generate-notes"
+          FLAGS=(--title "$TAG" --generate-notes)
           if [[ "$TAG" == *-* ]]; then
-            FLAGS="$FLAGS --prerelease --latest=false"
+            FLAGS+=(--prerelease --latest=false)
           else
-            FLAGS="$FLAGS --latest"
+            FLAGS+=(--latest)
           fi
-          gh release create "$TAG" dist/* $FLAGS
+          gh release create "$TAG" dist/* "${FLAGS[@]}"
 ```
+
+> Add a repository `.github/release.yml` so GitHub Releases categorize `--generate-notes` cleanly without maintaining a duplicate root `CHANGELOG.md`; keep only the bundled `plugin/CHANGELOG.md` for morning's plugin detail view.
 
 ### Unified Directory Auto-Discovery & Multi-Plugin Collection Repositories
 

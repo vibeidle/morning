@@ -3,7 +3,7 @@
 A **morning plugin** is a self-contained directory centered on a strictly validated `plugin.json` manifest. Plugins extend morning across six orthogonal contribution surfaces—`tools`, `skills`, `hooks`, `automation`, `templates`, and `ui`—under an explicit atomic permission model.
 
 > For packaging, Release Manifest v1, and distribution workflows, see [Publishing Plugins](publishing.md).
-> For pairing a morning Admin Plugin with a standalone Channel Engine binary (`morning-plugin-<platform>`), see [Engine-Backed Channel Plugins](channel-engine-guide.md).
+> For pairing a morning Admin Plugin with a standalone Channel Engine binary (`morning-plugin-<platform>`), see [Engine-Backed Channel Plugins](channel-engine-guide.md) and the live reference template [`vibeidle/morning-plugin-telegram`](https://github.com/vibeidle/morning-plugin-telegram).
 
 ## Brand & Naming
 
@@ -42,7 +42,7 @@ Bundle size limit: `32 MiB` total across `plugin.json` and all non-ignored packa
 
 ### Internationalization (`titles`, `descriptions`, and `README.<locale>.md`)
 
-- **English default**: Author `title`, `description`, `README.md`, and `CHANGELOG.md` in English by default so plugins degrade cleanly across all locales. Keep `CHANGELOG.md` English-only.
+- **English default & product-focused `README.md`**: Author `title`, `description`, `README.md`, and `CHANGELOG.md` in English by default so plugins degrade cleanly across all locales. Keep bundled `README.md` / `README.<locale>.md` short and end-user focused (~20 lines explaining what the plugin does, quick start, and required permissions for morning's plugin detail page)—do not dump developer build commands, env vars, or internal CLI/script details into the bundled README. Keep bundled `CHANGELOG.md` English-only.
 - **Locale fallback chain**: morning matches locale keys case-insensitively with a unified fallback chain:
   - `zh-Hans` / `zh-CN` / `zh-SG` → `zh-Hans` → `zh-CN` → `zh` → default
   - `zh-Hant` / `zh-TW` / `zh-HK` → `zh-Hant` → `zh-TW` → `zh-HK` → `zh` → default
