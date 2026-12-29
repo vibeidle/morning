@@ -185,7 +185,7 @@ func windowRecent(
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		if pagesFetched > 0 && budget.Remaining() <= 0 {
+		if pagesFetched > 0 && budget.remainingFor(ctx) <= 0 {
 			incompleteReason = "budget_exhausted"
 			break
 		}

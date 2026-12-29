@@ -800,3 +800,152 @@ func TestW2CM1RecursiveSubmessagesPayloadSanitization(t *testing.T) {
 		}
 	})
 }
+
+func TestW2CCrossYearSameMonthDayPreservesYearInMessageSearchAndRead(t *testing.T) {
+	t.Parallel()
+	chID := base.NewChannelID()
+	msgs := []model.Message{
+		{
+			ChannelID: chID, SessionID: "room_annual", SessionName: "Annual Review",
+			ID: "m_2026", SenderID: "u1", SenderName: "Alice",
+			Time: time.Date(2026, 3, 15, 12, 0, 0, 0, time.Local),
+			Type: base.MessageTypeText, Content: "annual milestone 2026",
+		},
+		{
+			ChannelID: chID, SessionID: "room_annual", SessionName: "Annual Review",
+			ID: "m_2025", SenderID: "u1", SenderName: "Alice",
+			Time: time.Date(2025, 3, 15, 12, 0, 0, 0, time.Local),
+			Type: base.MessageTypeText, Content: "annual milestone 2025",
+		},
+		{
+			ChannelID: chID, SessionID: "room_annual", SessionName: "Annual Review",
+			ID: "m_2023", SenderID: "u1", SenderName: "Alice",
+			Time: time.Date(2023, 3, 15, 12, 0, 0, 0, time.Local),
+			Type: base.MessageTypeText, Content: "annual milestone 2023",
+		},
+	}
+
+	src := &w2cMessageSource{
+		channel:    model.Channel{ID: chID, Name: "TG"},
+		pageMsgs:   msgs,
+		contextRes: model.MessageContext{Target: msgs[1], Items: msgs},
+		searchRes: model.MessageSearchResult{
+			Groups: []model.MessageSearchGroup{{
+				ChannelID:      chID,
+				Mode:           model.MessageSearchModeLive,
+				MatchSemantics: model.MessageSearchMatchLiteralSubstring,
+				Items:          msgs,
+			}},
+			Coverage: model.MessageSearchCoverage{LiveSearchedChannels: []base.ChannelID{chID}},
+		},
+	}
+
+	accounts := &testAccounts{user: auth.Principal{
+		Subject: "key",
+		Kind:    auth.LocalAdmin,
+		Admin:   true,
+	}}
+	entries := MessageEntries(accounts, src)
+	readOp := entryByID(t, entries, "message.read")
+	searchOp := entryByID(t, entries, "message.search")
+	ctx := WithAccess(t.Context(), Access{
+		Subject:    "key",
+		Management: true,
+		Sessions:   []model.SessionRef{{ChannelID: chID, SessionID: "room_annual"}},
+	})
+
+	assertYearDividers := func(t *testing.T, label, tr string) {
+		t.Helper()
+		if strings.Contains(tr, "-- 03-15 --") {
+			t.Fatalf("%s merged cross-year messages into -- 03-15 --:\n%s", label, tr)
+		}
+		for _, want := range []string{
+			"-- 2026-03-15 --\n",
+			"-- 2025-03-15 --\n",
+			"-- 2023-03-15 --\n",
+			"annual milestone 2026",
+			"annual milestone 2025",
+			"annual milestone 2023",
+		} {
+			if !strings.Contains(tr, want) {
+				t.Fatalf("%s missing %q:\n%s", label, want, tr)
+			}
+		}
+		d2026 := strings.Index(tr, "-- 2026-03-15 --\n")
+		m2026 := strings.Index(tr, "annual milestone 2026")
+		d2025 := strings.Index(tr, "-- 2025-03-15 --\n")
+		m2025 := strings.Index(tr, "annual milestone 2025")
+		d2023 := strings.Index(tr, "-- 2023-03-15 --\n")
+		m2023 := strings.Index(tr, "annual milestone 2023")
+		if !(d2026 < m2026 && d2025 < m2025 && d2023 < m2023) {
+			t.Fatalf("%s messages are not grouped under their respective year dividers:\n%s", label, tr)
+		}
+		if m2026 > d2025 && m2025 > d2026 {
+			t.Fatalf("%s 2026 and 2025 sections overlapped:\n%s", label, tr)
+		}
+		if m2025 > d2023 && m2023 > d2025 {
+			t.Fatalf("%s 2025 and 2023 sections overlapped:\n%s", label, tr)
+		}
+	}
+
+	t.Run("message_search_default_transcript", func(t *testing.T) {
+		out, err := searchOp.Execute(ctx, agenttool.ResolvedTool{}, []byte(`{"keyword":"annual milestone"}`))
+		if err != nil {
+			t.Fatalf("message.search failed: %v", err)
+		}
+		var env struct {
+			Groups []struct {
+				Transcript string `json:"transcript"`
+			} `json:"groups"`
+		}
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatalf("unmarshal message.search: %v (%s)", err, out)
+		}
+		if len(env.Groups) != 1 {
+			t.Fatalf("expected 1 search group, got %d", len(env.Groups))
+		}
+		assertYearDividers(t, "message.search", env.Groups[0].Transcript)
+	})
+
+	t.Run("message_read_page_default_transcript", func(t *testing.T) {
+		out, err := readOp.Execute(ctx, agenttool.ResolvedTool{}, []byte(`{"channelID":"`+string(chID)+`","sessionID":"room_annual","limit":10}`))
+		if err != nil {
+			t.Fatalf("message.read page failed: %v", err)
+		}
+		var env struct {
+			Transcript string `json:"transcript"`
+		}
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatalf("unmarshal message.read page: %v (%s)", err, out)
+		}
+		assertYearDividers(t, "message.read page", env.Transcript)
+	})
+
+	t.Run("message_read_context_default_transcript", func(t *testing.T) {
+		out, err := readOp.Execute(ctx, agenttool.ResolvedTool{}, []byte(`{"channelID":"`+string(chID)+`","sessionID":"room_annual","messageID":"m_2025","contextBefore":1,"contextAfter":1}`))
+		if err != nil {
+			t.Fatalf("message.read context failed: %v", err)
+		}
+		var env struct {
+			Transcript string `json:"transcript"`
+		}
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatalf("unmarshal message.read context: %v (%s)", err, out)
+		}
+		assertYearDividers(t, "message.read context", env.Transcript)
+	})
+
+	t.Run("message_read_material_default_transcript", func(t *testing.T) {
+		out, err := readOp.Execute(ctx, agenttool.ResolvedTool{}, []byte(`{"channelID":"`+string(chID)+`","sessionID":"room_annual","recent":10}`))
+		if err != nil {
+			t.Fatalf("message.read material failed: %v", err)
+		}
+		var env struct {
+			Transcript string `json:"transcript"`
+		}
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatalf("unmarshal message.read material: %v (%s)", err, out)
+		}
+		assertYearDividers(t, "message.read material", env.Transcript)
+	})
+}

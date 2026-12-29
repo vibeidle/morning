@@ -390,3 +390,80 @@ func TestWindowRetryBudgetRateLimitNonRetryableConflictAndSlow60sClamp(t *testin
 		})
 	})
 }
+
+func TestRangeFetchBudgetExcludesIdleWaitAndCapsConcurrentFetches(t *testing.T) {
+	t.Parallel()
+
+	t.Run("idle_wait_over_180s_does_not_exhaust_fetch_budget", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			chID := base.ChannelID("chn_idle")
+			t0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+			budget := NewRangeFetchBudget(t.Context(), RangeFetchPolicy{MaxBudget: DefaultRangeFetchBudget})
+
+			listHealthy := func(ctx context.Context, _ model.MessageQuery) (model.MessagePage, error) {
+				if err := ctx.Err(); err != nil {
+					return model.MessagePage{}, err
+				}
+				return model.MessagePage{
+					Items: []model.Message{{ID: "m1", ChannelID: chID, SessionID: "room", Time: t0, Type: "text", Content: "ok"}},
+				}, nil
+			}
+			res1, err := FetchRange(t.Context(), listHealthy, RangeFetchOptions{
+				Query:  model.MessageQuery{SessionID: "room"},
+				Budget: budget,
+			})
+			if err != nil || !res1.Coverage.Complete {
+				t.Fatalf("first FetchRange failed: res=%+v err=%v", res1, err)
+			}
+
+			time.Sleep(185 * time.Second)
+
+			res2, err := FetchRange(t.Context(), listHealthy, RangeFetchOptions{
+				Query:  model.MessageQuery{SessionID: "room"},
+				Budget: budget,
+			})
+			if err != nil || !res2.Coverage.Complete {
+				t.Fatalf("second FetchRange after 185s idle wait failed: res=%+v err=%v", res2, err)
+			}
+			if budget.Used() > time.Second {
+				t.Fatalf("expected minimal fetch budget used, got %v", budget.Used())
+			}
+		})
+	})
+
+	t.Run("concurrent_partitions_share_budget_cap", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			const capBudget = 10 * time.Second
+			budget := NewRangeFetchBudget(t.Context(), RangeFetchPolicy{MaxBudget: capBudget})
+
+			var wg sync.WaitGroup
+			errs := make([]error, 4)
+			reasons := make([]string, 4)
+			for i := range 4 {
+				wg.Go(func() {
+					res, err := FetchRange(t.Context(), func(ctx context.Context, _ model.MessageQuery) (model.MessagePage, error) {
+						if err := ctx.Err(); err != nil {
+							return model.MessagePage{}, err
+						}
+						return model.MessagePage{}, errors.ErrUnavailable.New("down")
+					}, RangeFetchOptions{
+						Query:  model.MessageQuery{SessionID: fmt.Sprintf("part_%d", i)},
+						Budget: budget,
+					})
+					errs[i] = err
+					reasons[i] = res.Coverage.Reason
+				})
+			}
+			wg.Wait()
+
+			for i := range 4 {
+				if errs[i] == nil || reasons[i] != "budget_exhausted" {
+					t.Fatalf("partition %d expected budget_exhausted error, got reason=%q err=%v", i, reasons[i], errs[i])
+				}
+			}
+			if budget.Used() > capBudget {
+				t.Fatalf("concurrent partitions exceeded shared budget cap %v: used=%v", capBudget, budget.Used())
+			}
+		})
+	})
+}

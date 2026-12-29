@@ -204,3 +204,73 @@ func TestSanitizeSubmessagesPayloadRecursiveAndFormatMessageSubmessages(t *testi
 		t.Fatalf("FormatMessageSubmessages on plain message should be empty, got %q", empty)
 	}
 }
+
+func TestBuildTranscriptCrossYearSameMonthDayPreservesYearHeaders(t *testing.T) {
+	t.Parallel()
+	chID := base.ChannelID("ch_years")
+	msgs := []model.Message{
+		{
+			ChannelID: chID, SessionID: "sess_hist", SessionName: "History",
+			ID: "m_2026", SenderID: "u1", SenderName: "Alice",
+			Time: time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC), Type: "text", Content: "hit in 2026",
+		},
+		{
+			ChannelID: chID, SessionID: "sess_hist", SessionName: "History",
+			ID: "m_2025", SenderID: "u1", SenderName: "Alice",
+			Time: time.Date(2025, 3, 15, 10, 0, 0, 0, time.UTC), Type: "text", Content: "hit in 2025",
+		},
+		{
+			ChannelID: chID, SessionID: "sess_hist", SessionName: "History",
+			ID: "m_2023", SenderID: "u1", SenderName: "Alice",
+			Time: time.Date(2023, 3, 15, 10, 0, 0, 0, time.UTC), Type: "text", Content: "hit in 2023",
+		},
+	}
+
+	assertSeparatedYears := func(t *testing.T, label, tr string) {
+		t.Helper()
+		if strings.Contains(tr, "-- 03-15 --") {
+			t.Fatalf("%s must not drop year into -- 03-15 --:\n%s", label, tr)
+		}
+		i2026 := strings.Index(tr, "-- 2026-03-15 --\n")
+		i2025 := strings.Index(tr, "-- 2025-03-15 --\n")
+		i2023 := strings.Index(tr, "-- 2023-03-15 --\n")
+		if i2026 < 0 || i2025 < 0 || i2023 < 0 || !(i2026 < i2025 && i2025 < i2023) {
+			t.Fatalf("%s missing ordered cross-year headers:\n%s", label, tr)
+		}
+	}
+
+	chunkTr, _ := BuildChunkTranscript(TranscriptInput{
+		ChannelID: chID,
+		SessionID: "sess_hist",
+		Messages:  msgs,
+		Location:  time.UTC,
+	})
+	assertSeparatedYears(t, "BuildChunkTranscript", chunkTr)
+
+	multiTr := BuildMultiSessionTranscript(MultiSessionTranscriptInput{
+		ChannelID: chID,
+		Messages:  msgs,
+		Location:  time.UTC,
+	})
+	assertSeparatedYears(t, "BuildMultiSessionTranscript", multiTr)
+
+	localCrossYear, _ := BuildChunkTranscript(TranscriptInput{
+		ChannelID:       chID,
+		SessionID:       "sess_hist",
+		Messages:        msgs,
+		Location:        time.UTC,
+		UseLocalAnchors: true,
+	})
+	assertSeparatedYears(t, "BuildChunkTranscript(UseLocalAnchors cross-year)", localCrossYear)
+
+	localSameYear, _ := BuildChunkTranscript(TranscriptInput{
+		ChannelID:       chID,
+		SessionID:       "sess_hist",
+		Messages:        msgs[:1],
+		Location:        time.UTC,
+		UseLocalAnchors: true,
+	})
+	if !strings.Contains(localSameYear, "-- 03-15 --\n") {
+		t.Fatalf("same-year UseLocalAnchors transcript should keep -- 03-15 --:\n%s", localSameYear)
+	}
+}

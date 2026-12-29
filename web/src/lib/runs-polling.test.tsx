@@ -203,7 +203,8 @@ it("pauses polling while hidden, skips unchanged trace polls, and refreshes trac
     await vi.advanceTimersByTimeAsync(100);
   });
   expect(detailFetches).toBe(5);
-  expect(traceFetches).toBe(2);
+  expect(traceFetches).toBeGreaterThanOrEqual(2);
+  const traceCountAfterReturn = traceFetches;
 
   currentDetail = makeRunDetail({
     status: "succeeded",
@@ -231,14 +232,90 @@ it("pauses polling while hidden, skips unchanged trace polls, and refreshes trac
     await vi.advanceTimersByTimeAsync(2_100);
   });
   expect(detailFetches).toBe(6);
-  expect(traceFetches).toBe(3);
+  expect(traceFetches).toBe(traceCountAfterReturn + 1);
   expect(screen.getByText("Final report ready")).toBeTruthy();
 
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(6_000);
+    await vi.advanceTimersByTimeAsync(30_000);
   });
   expect(detailFetches).toBe(6);
-  expect(traceFetches).toBe(3);
+  expect(traceFetches).toBe(traceCountAfterReturn + 1);
+});
+
+it("polls trace on 15s fallback window while summary is unchanged and keeps 60s request count low", async () => {
+  let detailFetches = 0;
+  let traceFetches = 0;
+  let stepCount = 1;
+  const fixedDetail = makeRunDetail({ id: "run_fallback_1" });
+
+  mockRequest("GET", (requested) => {
+    if (requested === "/api/v1/runs/run_fallback_1") {
+      detailFetches += 1;
+      return { data: { code: "ok", data: fixedDetail }, response: new Response(null) };
+    }
+    if (requested === "/api/v1/runs/run_fallback_1/trace") {
+      traceFetches += 1;
+      const timeline = Array.from({ length: stepCount }, (_, idx) => ({
+        id: `tool_${idx + 1}`,
+        kind: "tool",
+        name: `tool_call_${idx + 1}`,
+        status: "succeeded",
+      }));
+      return {
+        data: {
+          code: "ok",
+          data: makeRunTrace({
+            run: { id: "run_fallback_1" },
+            timeline,
+          }),
+        },
+        response: new Response(null),
+      };
+    }
+    throw new Error(`Unexpected GET ${requested}`);
+  });
+
+  function Harness() {
+    const run = useRunDetail("run_fallback_1");
+    const trace = useRunTrace("run_fallback_1", { active: isActiveStatus(run.data?.status), detail: run.data });
+    const ids = (trace.data?.timeline ?? []).map((node) => node.id).join(",");
+    return <div data-testid="fallback-trace-steps">{ids || "loading"}</div>;
+  }
+
+  const queryClient = createProdLikeQueryClient();
+  render(
+    <QueryClientProvider client={queryClient}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(detailFetches).toBe(1);
+  expect(traceFetches).toBe(1);
+  expect(screen.getByTestId("fallback-trace-steps").textContent).toBe("tool_1");
+
+  stepCount = 2;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2_000);
+  });
+  expect(detailFetches).toBe(2);
+  expect(traceFetches).toBe(1);
+  expect(screen.getByTestId("fallback-trace-steps").textContent).toBe("tool_1");
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(13_000);
+  });
+  expect(traceFetches).toBe(2);
+  expect(screen.getByTestId("fallback-trace-steps").textContent).toBe("tool_1,tool_2");
+
+  stepCount = 5;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(45_000);
+  });
+  expect(traceFetches).toBe(5);
+  expect(screen.getByTestId("fallback-trace-steps").textContent).toBe("tool_1,tool_2,tool_3,tool_4,tool_5");
 });
 
 it("useRunDetail and standalone useRunTrace do not poll while document is hidden", async () => {
@@ -284,11 +361,14 @@ it("useRunDetail and standalone useRunTrace do not poll while document is hidden
   expect(traceFetches).toBe(1);
 });
 
-it("refreshes trace on partial/failed terminal transition and skips trace refetch on tab return when summary is unchanged", async () => {
+it("pauses trace fallback while hidden, refreshes trace on tab return even if summary is unchanged, and stops on partial terminal", async () => {
   let detailFetches = 0;
   let traceFetches = 0;
   let currentDetail = makeRunDetail({ id: "run_partial_1" });
-  let currentTrace = makeRunTrace({ run: { id: "run_partial_1" } });
+  let currentTrace = makeRunTrace({
+    run: { id: "run_partial_1" },
+    timeline: [{ id: "tool_1", kind: "tool", name: "message.read", status: "succeeded" }],
+  });
 
   mockRequest("GET", (requested) => {
     if (requested === "/api/v1/runs/run_partial_1") {
@@ -305,7 +385,13 @@ it("refreshes trace on partial/failed terminal transition and skips trace refetc
   function Harness() {
     const run = useRunDetail("run_partial_1");
     const trace = useRunTrace("run_partial_1", { active: isActiveStatus(run.data?.status), detail: run.data });
-    return <div data-testid="trace-status">{trace.data?.run?.status ?? "loading"}</div>;
+    const ids = (trace.data?.timeline ?? []).map((node) => node.id).join(",");
+    return (
+      <>
+        <div data-testid="trace-status">{trace.data?.run?.status ?? "loading"}</div>
+        <div data-testid="trace-steps">{ids}</div>
+      </>
+    );
   }
 
   const queryClient = createProdLikeQueryClient();
@@ -321,21 +407,36 @@ it("refreshes trace on partial/failed terminal transition and skips trace refetc
   expect(detailFetches).toBe(1);
   expect(traceFetches).toBe(1);
   expect(screen.getByTestId("trace-status").textContent).toBe("running");
+  expect(screen.getByTestId("trace-steps").textContent).toBe("tool_1");
+
+  currentTrace = makeRunTrace({
+    run: { id: "run_partial_1" },
+    timeline: [
+      { id: "tool_1", kind: "tool", name: "message.read", status: "succeeded" },
+      { id: "tool_2", kind: "tool", name: "table.query", status: "succeeded" },
+    ],
+  });
 
   await act(async () => {
     setDocumentVisibility("hidden");
-    await vi.advanceTimersByTimeAsync(6_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(detailFetches).toBe(1);
+  expect(traceFetches).toBe(1);
+
+  await act(async () => {
     setDocumentVisibility("visible");
     await vi.advanceTimersByTimeAsync(100);
   });
   expect(detailFetches).toBe(2);
-  expect(traceFetches).toBe(1);
+  expect(traceFetches).toBe(2);
+  expect(screen.getByTestId("trace-steps").textContent).toBe("tool_1,tool_2");
 
   currentDetail = makeRunDetail({
     id: "run_partial_1",
     status: "partial",
     stage: "completed",
-    finishedAt: "2026-12-29T10:00:10Z",
+    finishedAt: "2026-12-29T10:00:40Z",
     error: "tool call limit reached",
   });
   currentTrace = makeRunTrace({
@@ -343,23 +444,27 @@ it("refreshes trace on partial/failed terminal transition and skips trace refetc
       id: "run_partial_1",
       status: "partial",
       stage: "completed",
-      finishedAt: "2026-12-29T10:00:10Z",
+      finishedAt: "2026-12-29T10:00:40Z",
       error: "tool call limit reached",
     },
+    timeline: [
+      { id: "tool_1", kind: "tool", name: "message.read", status: "succeeded" },
+      { id: "tool_2", kind: "tool", name: "table.query", status: "succeeded" },
+    ],
   });
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2_100);
   });
   expect(detailFetches).toBe(3);
-  expect(traceFetches).toBe(2);
+  expect(traceFetches).toBe(3);
   expect(screen.getByTestId("trace-status").textContent).toBe("partial");
 
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(6_000);
+    await vi.advanceTimersByTimeAsync(30_000);
   });
   expect(detailFetches).toBe(3);
-  expect(traceFetches).toBe(2);
+  expect(traceFetches).toBe(3);
 });
 
 it("syncs stale active trace once when initial mount receives terminal detail alongside older running trace", async () => {
@@ -420,6 +525,11 @@ it("syncs stale active trace once when initial mount receives terminal detail al
   });
   expect(traceFetches).toBe(2);
   expect(screen.getByTestId("race-status").textContent).toBe("failed");
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(traceFetches).toBe(2);
 });
 
 it("runDetailTraceFingerprint reflects step, cursor, usage, and status changes", () => {

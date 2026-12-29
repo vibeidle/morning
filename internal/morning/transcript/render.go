@@ -580,16 +580,30 @@ func writeMessagesSection(
 	submessagesByMsgID map[string][]model.MessageSubmessage,
 	submessagesTruncated map[string]bool,
 ) {
+	includeYear := !useLocalAnchors
+	if !includeYear && len(msgs) > 1 {
+		firstYear := msgs[0].Time.In(loc).Year()
+		for i := 1; i < len(msgs); i++ {
+			if msgs[i].Time.In(loc).Year() != firstYear {
+				includeYear = true
+				break
+			}
+		}
+	}
 	lastDate := ""
 	var prevMsg *model.Message
 	shownExternalReply := map[string]bool{}
 	for i := range msgs {
 		m := msgs[i]
 		localT := m.Time.In(loc)
-		dateStr := localT.Format("01-02")
-		if dateStr != lastDate {
-			fmt.Fprintf(sb, "-- %s --\n", dateStr)
-			lastDate = dateStr
+		fullDate := localT.Format(time.DateOnly)
+		if fullDate != lastDate {
+			dateLabel := fullDate
+			if !includeYear {
+				dateLabel = localT.Format("01-02")
+			}
+			fmt.Fprintf(sb, "-- %s --\n", dateLabel)
+			lastDate = fullDate
 			prevMsg = nil
 		}
 
@@ -624,12 +638,17 @@ func writeMessagesSection(
 			} else if lookupExternal != nil {
 				if parent, ok := lookupExternal(m.ReplyTo); ok {
 					pLabel := st.speakerLabel(parent)
+					parentLocal := parent.Time.In(loc)
+					parentTimeFmt := "01-02 15:04"
+					if includeYear || parentLocal.Year() != localT.Year() {
+						parentTimeFmt = "2006-01-02 15:04"
+					}
 					if !shownExternalReply[m.ReplyTo] {
 						shownExternalReply[m.ReplyTo] = true
 						snippet := TruncateText(formatMessageBody(parent, false), 30)
-						replyCue = fmt.Sprintf(" ↩(%s %s「%s」)", pLabel, parent.Time.In(loc).Format("01-02 15:04"), snippet)
+						replyCue = fmt.Sprintf(" ↩(%s %s「%s」)", pLabel, parentLocal.Format(parentTimeFmt), snippet)
 					} else {
-						replyCue = fmt.Sprintf(" ↩(%s %s)", pLabel, parent.Time.In(loc).Format("01-02 15:04"))
+						replyCue = fmt.Sprintf(" ↩(%s %s)", pLabel, parentLocal.Format(parentTimeFmt))
 					}
 					replyResolved = true
 				} else {

@@ -5,6 +5,7 @@ import (
 	stderrors "errors"
 	"math"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/vibeidle/morning/internal/base/channelclient"
@@ -13,7 +14,7 @@ import (
 )
 
 const (
-	// DefaultRangeFetchBudget is the total wall-clock retry budget for one range fetch (or multi-session map).
+	// DefaultRangeFetchBudget is the total fetch-and-retry time budget for one range fetch (or multi-session map).
 	DefaultRangeFetchBudget = 180 * time.Second
 	// DefaultRangeFetchHeadroom reserves time before ctx deadline so callers can return partial results + coverage.
 	DefaultRangeFetchHeadroom = 5 * time.Second
@@ -48,14 +49,18 @@ func RangeFetchPolicyFrom(ctx context.Context) (RangeFetchPolicy, bool) {
 	return v, ok
 }
 
-// RangeFetchBudget tracks a shared time budget across pages or multiple sessions in one logical call.
+// RangeFetchBudget tracks a shared fetch-and-retry time budget across pages or multiple sessions in one logical call.
 type RangeFetchBudget struct {
-	policy        RangeFetchPolicy
-	deadline      time.Time
-	useRealCtxCap bool
+	mu               sync.Mutex
+	policy           RangeFetchPolicy
+	used             time.Duration
+	ctxDeadline      time.Time
+	hasCtxDeadline   bool
+	explicitHeadroom bool
+	useRealCtxCap    bool
 }
 
-// NewRangeFetchBudget constructs a time budget bounded by min(MaxBudget, ctxRemaining - headroom).
+// NewRangeFetchBudget constructs a fetch-and-retry budget bounded by MaxBudget and ctx deadline headroom.
 func NewRangeFetchBudget(ctx context.Context, policy RangeFetchPolicy) *RangeFetchBudget {
 	if ctxPolicy, ok := RangeFetchPolicyFrom(ctx); ok {
 		if policy.MaxBudget <= 0 {
@@ -103,27 +108,13 @@ func NewRangeFetchBudget(ctx context.Context, policy RangeFetchPolicy) *RangeFet
 		Now:       nowFn,
 		Sleep:     sleepFn,
 	}
-	now := nowFn()
-	budget := maxBudget
-	if ctxDeadline, ok := ctx.Deadline(); ok {
-		var remaining time.Duration
-		if customClock {
-			remaining = time.Until(ctxDeadline)
-		} else {
-			remaining = ctxDeadline.Sub(now)
-		}
-		hr := headroom
-		if !explicitHeadroom && remaining > 0 && remaining <= hr {
-			hr = remaining / 4
-		}
-		if avail := remaining - hr; avail < budget {
-			budget = max(avail, 0)
-		}
-	}
+	ctxDeadline, hasCtxDeadline := ctx.Deadline()
 	return &RangeFetchBudget{
-		policy:        resolved,
-		deadline:      now.Add(budget),
-		useRealCtxCap: !customClock,
+		policy:           resolved,
+		ctxDeadline:      ctxDeadline,
+		hasCtxDeadline:   hasCtxDeadline,
+		explicitHeadroom: explicitHeadroom,
+		useRealCtxCap:    !customClock,
 	}
 }
 
@@ -132,11 +123,103 @@ func (b *RangeFetchBudget) Remaining() time.Duration {
 	if b == nil {
 		return 0
 	}
-	rem := b.deadline.Sub(b.policy.Now())
-	if rem < 0 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.remainingLocked(time.Time{}, false)
+}
+
+// Used returns the cumulative duration consumed by message fetches and retry backoff sleeps.
+func (b *RangeFetchBudget) Used() time.Duration {
+	if b == nil {
 		return 0
 	}
-	return rem
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.used
+}
+
+func (b *RangeFetchBudget) remainingFor(ctx context.Context) time.Duration {
+	if b == nil {
+		return 0
+	}
+	deadline, hasDeadline := ctx.Deadline()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.remainingLocked(deadline, hasDeadline)
+}
+
+func (b *RangeFetchBudget) remainingLocked(callDeadline time.Time, hasCallDeadline bool) time.Duration {
+	rem := max(b.policy.MaxBudget-b.used, 0)
+	if b.hasCtxDeadline {
+		rem = min(rem, b.ctxAvailable(b.ctxDeadline))
+	}
+	if hasCallDeadline {
+		rem = min(rem, b.ctxAvailable(callDeadline))
+	}
+	return max(rem, 0)
+}
+
+func (b *RangeFetchBudget) ctxAvailable(deadline time.Time) time.Duration {
+	var remaining time.Duration
+	if b.useRealCtxCap {
+		remaining = deadline.Sub(b.policy.Now())
+	} else {
+		remaining = time.Until(deadline)
+	}
+	hr := b.policy.Headroom
+	if !b.explicitHeadroom && remaining > 0 && remaining <= hr {
+		hr = remaining / 4
+	}
+	return max(remaining-hr, 0)
+}
+
+func (b *RangeFetchBudget) consume(d time.Duration) {
+	if b == nil || d <= 0 {
+		return
+	}
+	b.mu.Lock()
+	b.used += d
+	b.mu.Unlock()
+}
+
+func (b *RangeFetchBudget) tryReserve(ctx context.Context, d time.Duration) bool {
+	if b == nil || d <= 0 {
+		return true
+	}
+	deadline, hasDeadline := ctx.Deadline()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rem := b.remainingLocked(deadline, hasDeadline)
+	if rem <= 0 || d >= rem {
+		return false
+	}
+	b.used += d
+	return true
+}
+
+func (b *RangeFetchBudget) reconcileSleep(reserved, actual time.Duration, sleepErr error) {
+	if b == nil {
+		return
+	}
+	if actual < 0 {
+		actual = 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if sleepErr == nil {
+		if actual > reserved {
+			b.used += actual - reserved
+		}
+		return
+	}
+	if actual < reserved {
+		b.used -= reserved - actual
+		if b.used < 0 {
+			b.used = 0
+		}
+	} else if actual > reserved {
+		b.used += actual - reserved
+	}
 }
 
 func (b *RangeFetchBudget) backoff(attempt int) time.Duration {
@@ -156,7 +239,8 @@ func (b *RangeFetchBudget) callContext(ctx context.Context) (context.Context, co
 	if b == nil || !b.useRealCtxCap {
 		return ctx, func() {}
 	}
-	return context.WithDeadline(ctx, b.deadline)
+	rem := b.remainingFor(ctx)
+	return context.WithDeadline(ctx, b.policy.Now().Add(rem))
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {
@@ -331,7 +415,7 @@ func FetchRange(
 		if err := ctx.Err(); err != nil {
 			return RangeFetchResult{}, err
 		}
-		if pagesFetched > 0 && budget.Remaining() <= 0 {
+		if pagesFetched > 0 && budget.remainingFor(ctx) <= 0 {
 			incompleteReason = "budget_exhausted"
 			break
 		}
@@ -457,7 +541,9 @@ func fetchPageWithRetry(
 			return model.MessagePage{}, "", err
 		}
 		callCtx, cancel := budget.callContext(ctx)
+		callStart := budget.policy.Now()
 		page, err := fetch(callCtx)
+		budget.consume(budget.policy.Now().Sub(callStart))
 		callExpired := callCtx.Err() != nil && ctx.Err() == nil
 		cancel()
 		if err == nil {
@@ -483,17 +569,19 @@ func fetchPageWithRetry(
 				wait = retryAfter
 				stopReason = "rate_limited"
 			}
-			rem := budget.Remaining()
-			if rem <= 0 || wait >= rem {
+			if !budget.tryReserve(ctx, wait) {
 				return model.MessagePage{}, stopReason, err
 			}
-			if sleepErr := budget.policy.Sleep(ctx, wait); sleepErr != nil {
+			sleepStart := budget.policy.Now()
+			sleepErr := budget.policy.Sleep(ctx, wait)
+			budget.reconcileSleep(wait, budget.policy.Now().Sub(sleepStart), sleepErr)
+			if sleepErr != nil {
 				return model.MessagePage{}, "", sleepErr
 			}
 			attempt++
 			continue
 		default:
-			if budget.Remaining() <= 0 && (errors.Is(err, errors.ErrUpstreamTimeout) || stderrors.Is(err, context.DeadlineExceeded)) {
+			if budget.remainingFor(ctx) <= 0 && (errors.Is(err, errors.ErrUpstreamTimeout) || stderrors.Is(err, context.DeadlineExceeded)) {
 				return model.MessagePage{}, "budget_exhausted", err
 			}
 			_ = pagesFetched

@@ -589,30 +589,28 @@ export function runTraceQuery(runID: string) {
 }
 
 export type UseRunTraceOptions = {
-  /** Whether the owning Run is currently active; used when no RunDetail summary drives refresh. */
+  /** Whether the owning Run is currently active; enables visible 15s fallback polling and focus resync. */
   active?: boolean;
   /** Lightweight RunDetail snapshot whose fingerprint changes trigger an immediate trace refresh. */
   detail?: RunDetail;
-  /** Disables blind interval polling so trace refreshes follow RunDetail summary changes. */
-  summaryDriven?: boolean;
 };
 
 export function useRunTrace(runID: string, activeOrOptions: boolean | UseRunTraceOptions = false) {
   const queryClient = useQueryClient();
   const options: UseRunTraceOptions = typeof activeOrOptions === "boolean" ? { active: activeOrOptions } : activeOrOptions;
   const active = Boolean(options.active);
-  const summaryDriven = options.summaryDriven ?? ("detail" in options);
   const matchingDetail = options.detail && (!options.detail.id || options.detail.id === runID) ? options.detail : undefined;
   const detailStatus = matchingDetail?.status;
+  const detailKnownTerminal = Boolean(detailStatus && !isActiveStatus(detailStatus));
   const fingerprint = runDetailTraceFingerprint(matchingDetail);
+
+  const isPollingActive = (status?: string) => !detailKnownTerminal && (active || isActiveStatus(status));
 
   const query = useQuery({
     ...runTraceQuery(runID),
-    refetchInterval: (q) =>
-      !summaryDriven && (active || isActiveStatus(q.state.data?.run?.status)) ? RUN_TRACE_FALLBACK_POLL_MS : false,
+    refetchInterval: (q) => (isPollingActive(q.state.data?.run?.status) ? RUN_TRACE_FALLBACK_POLL_MS : false),
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: (q) =>
-      !summaryDriven && (active || isActiveStatus(q.state.data?.run?.status)) ? "always" : false,
+    refetchOnWindowFocus: (q) => (isPollingActive(q.state.data?.run?.status) ? "always" : false),
   });
 
   const traceStatus = query.data?.run?.status;

@@ -1116,3 +1116,220 @@ func TestAnalyzeMapW1BOfflineWindowGapReplacedByMessageGapThenClearedOnRetry(t *
 		}
 	})
 }
+
+func TestAnalyzeMapW1BMultiSessionFetchBudgetExcludesLLMAndCapsUnavailable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("llm_over_180s_healthy_source_succeeds_all_sessions", func(t *testing.T) {
+		t.Parallel()
+		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+			ws := workspace.New(store, nil)
+			ch, err := store.EnsureChannel(t.Context(), "telegram", "w1b-m1-llm-budget")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tablePath := "/collections/TG/W1BM1Budget"
+			if res, err := ws.CreateTable(adminCtx, jsontext.Value(fmt.Sprintf(`{
+				"path": %q,
+				"fields": [
+					{"name": "Topic", "kind": "text", "primary": true},
+					{"name": "message", "kind": "message"}
+				]
+			}`, tablePath)), ""); err != nil || res.Status != "committed" {
+				t.Fatalf("CreateTable: %+v %v", res, err)
+			}
+
+			t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+			var clockMu sync.Mutex
+			now := t0
+			advanceClock := func(d time.Duration) {
+				clockMu.Lock()
+				now = now.Add(d)
+				clockMu.Unlock()
+			}
+			policy := transcript.RangeFetchPolicy{
+				MaxBudget: transcript.DefaultRangeFetchBudget,
+				Now: func() time.Time {
+					clockMu.Lock()
+					defer clockMu.Unlock()
+					return now
+				},
+				Sleep: func(_ context.Context, d time.Duration) error {
+					advanceClock(d)
+					return nil
+				},
+			}
+
+			ref1 := model.SessionRef{ChannelID: ch.ID, SessionID: "s_1"}
+			ref2 := model.SessionRef{ChannelID: ch.ID, SessionID: "s_2"}
+			ref3 := model.SessionRef{ChannelID: ch.ID, SessionID: "s_3"}
+			stub := &telegramEngineStub{
+				channels: map[base.ChannelID]model.Channel{ch.ID: ch},
+				sessions: map[model.SessionRef]model.Session{
+					ref1: {ID: "s_1", ChannelID: ch.ID, Name: "Session 1"},
+					ref2: {ID: "s_2", ChannelID: ch.ID, Name: "Session 2"},
+					ref3: {ID: "s_3", ChannelID: ch.ID, Name: "Session 3"},
+				},
+				pages: map[model.SessionRef]map[string][]telegramRangePage{
+					ref1: {
+						"END": {{items: []model.Message{{ID: "1", ChannelID: ch.ID, SessionID: "s_1", SenderID: "u1", Time: t0.Add(time.Minute), Type: "text", Content: "s1 msg"}}}},
+					},
+					ref2: {
+						"END": {
+							{items: []model.Message{{ID: "2b", ChannelID: ch.ID, SessionID: "s_2", SenderID: "u1", Time: t0.Add(2 * time.Minute), Type: "text", Content: "s2 p1"}}, hasMore: true, beforeCursor: "p0"},
+							{items: []model.Message{{ID: "2b", ChannelID: ch.ID, SessionID: "s_2", SenderID: "u1", Time: t0.Add(2 * time.Minute), Type: "text", Content: "s2 p1"}}, hasMore: true, beforeCursor: "p0"},
+						},
+						"p0": {
+							{items: []model.Message{{ID: "2a", ChannelID: ch.ID, SessionID: "s_2", SenderID: "u1", Time: t0.Add(time.Minute), Type: "text", Content: "s2 p0"}}},
+							{items: []model.Message{{ID: "2a", ChannelID: ch.ID, SessionID: "s_2", SenderID: "u1", Time: t0.Add(time.Minute), Type: "text", Content: "s2 p0"}}},
+						},
+					},
+					ref3: {
+						"END": {
+							{items: []model.Message{{ID: "3b", ChannelID: ch.ID, SessionID: "s_3", SenderID: "u1", Time: t0.Add(2 * time.Minute), Type: "text", Content: "s3 p1"}}, hasMore: true, beforeCursor: "p0"},
+							{items: []model.Message{{ID: "3b", ChannelID: ch.ID, SessionID: "s_3", SenderID: "u1", Time: t0.Add(2 * time.Minute), Type: "text", Content: "s3 p1"}}, hasMore: true, beforeCursor: "p0"},
+						},
+						"p0": {
+							{items: []model.Message{{ID: "3a", ChannelID: ch.ID, SessionID: "s_3", SenderID: "u1", Time: t0.Add(time.Minute), Type: "text", Content: "s3 p0"}}},
+							{items: []model.Message{{ID: "3a", ChannelID: ch.ID, SessionID: "s_3", SenderID: "u1", Time: t0.Add(time.Minute), Type: "text", Content: "s3 p0"}}},
+						},
+					},
+				},
+			}
+
+			var llmCalls atomic.Int32
+			slowLLM := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+				advanceClock(185 * time.Second)
+				n := llmCalls.Add(1)
+				return llm.Response{
+					Status: "completed",
+					Text:   fmt.Sprintf(`{"items":[{"Topic":"Topic_%d","message":"#1"}],"chunkSummary":"ok"}`, n),
+				}, nil
+			})
+
+			svc := analyze.New(stub, stubModels{}, slowLLM, ws, nil, nil)
+			svc.SetRangeFetchPolicy(policy)
+
+			out, err := svc.Map(adminCtx, analyze.MapInput{
+				Sessions: []analyze.MapSessionRef{
+					{ChannelID: ch.ID, SessionID: "s_1"},
+					{ChannelID: ch.ID, SessionID: "s_2"},
+					{ChannelID: ch.ID, SessionID: "s_3"},
+				},
+				Start:          t0.Format(time.RFC3339Nano),
+				End:            t0.Add(time.Hour).Format(time.RFC3339Nano),
+				Prompt:         "Extract",
+				Table:          tablePath,
+				MaxConcurrency: 1,
+			})
+			if err != nil {
+				t.Fatalf("multi-session Map failed: %v", err)
+			}
+			if len(out.FailedSessions) != 0 {
+				t.Fatalf("expected 0 failed sessions after >180s LLM work, got %+v", out.FailedSessions)
+			}
+			if len(out.SessionCoverages) != 3 {
+				t.Fatalf("expected 3 sessionCoverages, got %+v", out.SessionCoverages)
+			}
+			for _, sc := range out.SessionCoverages {
+				if !sc.Coverage.Complete || sc.Coverage.Reason == "budget_exhausted" {
+					t.Fatalf("session %s should complete without budget_exhausted, got %+v", sc.SessionID, sc.Coverage)
+				}
+			}
+			if out.Coverage == nil || !out.Coverage.Complete {
+				t.Fatalf("expected aggregate coverage complete=true, got %+v", out.Coverage)
+			}
+			if out.Stats.SucceededMessages != 5 || out.InsertedRows == nil || *out.InsertedRows != 3 {
+				t.Fatalf("expected all 5 messages across 3 sessions extracted into 3 rows, got stats=%+v inserted=%v", out.Stats, out.InsertedRows)
+			}
+		})
+	})
+
+	t.Run("persistent_unavailable_respects_180s_budget_cap", func(t *testing.T) {
+		t.Parallel()
+		chID := base.NewChannelID()
+		t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+		var clockMu sync.Mutex
+		now := t0
+		var totalSlept time.Duration
+		var callCount atomic.Int32
+		advanceClock := func(d time.Duration) {
+			clockMu.Lock()
+			now = now.Add(d)
+			clockMu.Unlock()
+		}
+		policy := transcript.RangeFetchPolicy{
+			MaxBudget: transcript.DefaultRangeFetchBudget,
+			Now: func() time.Time {
+				clockMu.Lock()
+				defer clockMu.Unlock()
+				return now
+			},
+			Sleep: func(_ context.Context, d time.Duration) error {
+				clockMu.Lock()
+				totalSlept += d
+				now = now.Add(d)
+				clockMu.Unlock()
+				return nil
+			},
+		}
+
+		src := &persistentUnavailableStub{
+			ch:      model.Channel{ID: chID, Name: "Telegram"},
+			sess:    model.Session{ID: "s_unavail", ChannelID: chID, Name: "Unavailable"},
+			onFetch: func() { callCount.Add(1); advanceClock(200 * time.Millisecond) },
+		}
+		okLLM := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+			return llm.Response{Status: "completed", Text: `{"items":[],"chunkSummary":"ok"}`}, nil
+		})
+		svc := analyze.New(src, stubModels{}, okLLM, nil, nil, nil)
+		svc.SetRangeFetchPolicy(policy)
+
+		out, err := svc.Map(t.Context(), analyze.MapInput{
+			ChannelID: chID,
+			SessionID: "s_unavail",
+			Start:     t0.Format(time.RFC3339Nano),
+			End:       t0.Add(time.Hour).Format(time.RFC3339Nano),
+			Prompt:    "Extract",
+		})
+		if err == nil {
+			t.Fatalf("expected error on persistent ErrUnavailable, got nil")
+		}
+		if out.Coverage == nil || out.Coverage.Complete || out.Coverage.Reason != "budget_exhausted" {
+			t.Fatalf("expected incomplete coverage with budget_exhausted, got %+v", out.Coverage)
+		}
+		clockMu.Lock()
+		elapsed := now.Sub(t0)
+		slept := totalSlept
+		clockMu.Unlock()
+		if elapsed > transcript.DefaultRangeFetchBudget {
+			t.Fatalf("cumulative fetch+backoff elapsed %v exceeded 180s budget cap (slept=%v calls=%d)", elapsed, slept, callCount.Load())
+		}
+		if elapsed < transcript.DefaultRangeFetchBudget-3*time.Second {
+			t.Fatalf("expected retry loop to consume close to 180s budget before stopping, got elapsed=%v slept=%v calls=%d", elapsed, slept, callCount.Load())
+		}
+	})
+}
+
+type persistentUnavailableStub struct {
+	ch      model.Channel
+	sess    model.Session
+	onFetch func()
+}
+
+func (s *persistentUnavailableStub) GetChannel(_ context.Context, _ string) (model.Channel, error) {
+	return s.ch, nil
+}
+
+func (s *persistentUnavailableStub) GetSession(_ context.Context, _ base.ChannelID, _ string) (model.Session, error) {
+	return s.sess, nil
+}
+
+func (s *persistentUnavailableStub) ListMessages(_ context.Context, _ base.ChannelID, _ model.MessageQuery) (model.MessagePage, error) {
+	if s.onFetch != nil {
+		s.onFetch()
+	}
+	return model.MessagePage{}, errors.ErrUnavailable.New("source unavailable")
+}
