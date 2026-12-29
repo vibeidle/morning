@@ -12234,6 +12234,102 @@
                 ],
                 "type": "object"
             },
+            "http.PluginCollectionItemPreviewResp": {
+                "properties": {
+                    "capabilities": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "descriptions": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "type": "object"
+                    },
+                    "duplicateName": {
+                        "type": "boolean"
+                    },
+                    "engines": {
+                        "$ref": "#/components/schemas/http.PluginEnginesResp"
+                    },
+                    "icon": {
+                        "$ref": "#/components/schemas/http.PluginIconResp"
+                    },
+                    "invalidError": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "permissions": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "riskLevel": {
+                        "enum": [
+                            "declarative",
+                            "sandboxed",
+                            "standard",
+                            "elevated"
+                        ],
+                        "type": "string"
+                    },
+                    "spec": {
+                        "type": "string"
+                    },
+                    "subdir": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "titles": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "type": "object"
+                    },
+                    "version": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "spec",
+                    "subdir"
+                ],
+                "type": "object"
+            },
+            "http.PluginCollectionPreviewResp": {
+                "properties": {
+                    "items": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.PluginCollectionItemPreviewResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "source": {
+                        "$ref": "#/components/schemas/http.PluginPreviewSourceResp"
+                    },
+                    "truncated": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "items",
+                    "source"
+                ],
+                "type": "object"
+            },
             "http.PluginConfigPatchReq": {
                 "properties": {
                     "config": {
@@ -12377,6 +12473,12 @@
                     "description": {
                         "type": "string"
                     },
+                    "descriptions": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "type": "object"
+                    },
                     "devDirectory": {
                         "type": "string"
                     },
@@ -12518,6 +12620,12 @@
                     },
                     "title": {
                         "type": "string"
+                    },
+                    "titles": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "type": "object"
                     },
                     "tools": {
                         "items": {
@@ -12992,6 +13100,9 @@
                     "existingPath": {
                         "type": "string"
                     },
+                    "existingSourceSpec": {
+                        "type": "string"
+                    },
                     "existingVersion": {
                         "type": "string"
                     },
@@ -13003,7 +13114,8 @@
                     },
                     "kind": {
                         "enum": [
-                            "registered"
+                            "registered",
+                            "disk_conflict"
                         ],
                         "type": "string"
                     },
@@ -13506,6 +13618,13 @@
                         "description": "Description is the package's public description.",
                         "type": "string"
                     },
+                    "descriptions": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "Descriptions maps locale tags to localized package descriptions.",
+                        "type": "object"
+                    },
                     "digest": {
                         "description": "Digest is the SHA-256 package bundle digest used to pin host approvals.",
                         "type": "string"
@@ -13578,6 +13697,13 @@
                         "description": "Readme contains the candidate package's root README.md text when available.",
                         "type": "string"
                     },
+                    "readmes": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "Readmes maps locale tags to localized root README.<locale>.md contents when available.",
+                        "type": "object"
+                    },
                     "riskLevel": {
                         "description": "RiskLevel is the derived read-only risk tier.",
                         "enum": [
@@ -13620,6 +13746,13 @@
                         "description": "Title is the optional human-readable plugin display title.",
                         "type": "string"
                     },
+                    "titles": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "Titles maps locale tags to localized display titles.",
+                        "type": "object"
+                    },
                     "tools": {
                         "description": "Tools lists declared tools.",
                         "items": {
@@ -13653,12 +13786,25 @@
             },
             "http.PluginPreviewSourceResp": {
                 "properties": {
+                    "discoveredSubdir": {
+                        "description": "DiscoveredSubdir is the automatically discovered subdirectory for a bare GitHub repository when applicable.",
+                        "type": "string"
+                    },
                     "integrity": {
-                        "description": "Integrity is the npm tarball integrity digest when applicable.",
+                        "description": "Integrity is the archive SRI integrity digest when applicable.",
+                        "type": "string"
+                    },
+                    "resolvedFrom": {
+                        "description": "ResolvedFrom indicates whether a GitHub release came from a prebuilt release asset, source archive, or rate-limited source fallback.",
+                        "enum": [
+                            "release_asset",
+                            "source_archive",
+                            "source_archive_fallback"
+                        ],
                         "type": "string"
                     },
                     "revision": {
-                        "description": "Revision is the resolved commit SHA, npm version, or directory digest.",
+                        "description": "Revision is the resolved release tag, commit SHA, npm version, or directory digest.",
                         "type": "string"
                     },
                     "spec": {
@@ -13666,7 +13812,7 @@
                         "type": "string"
                     },
                     "subdir": {
-                        "description": "Subdir is the resolved GitHub package subdirectory when applicable (including slash-branch tree URLs).",
+                        "description": "Subdir is the user-specified GitHub package subdirectory when applicable (including slash-branch tree URLs).",
                         "type": "string"
                     }
                 },
@@ -13693,6 +13839,43 @@
                 },
                 "required": [
                     "name"
+                ],
+                "type": "object"
+            },
+            "http.PluginResolveSourceReq": {
+                "properties": {
+                    "pluginName": {
+                        "description": "PluginName optionally identifies an installed plugin name for disambiguation and update constraints.",
+                        "type": "string"
+                    },
+                    "source": {
+                        "description": "Source is an HTTP(S), GitHub, npm, or absolute server directory plugin source.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "source"
+                ],
+                "type": "object"
+            },
+            "http.PluginResolveSourceResp": {
+                "properties": {
+                    "collection": {
+                        "$ref": "#/components/schemas/http.PluginCollectionPreviewResp"
+                    },
+                    "kind": {
+                        "enum": [
+                            "plugin",
+                            "collection"
+                        ],
+                        "type": "string"
+                    },
+                    "plugin": {
+                        "$ref": "#/components/schemas/http.PluginPreviewResp"
+                    }
+                },
+                "required": [
+                    "kind"
                 ],
                 "type": "object"
             },
@@ -13746,6 +13929,13 @@
                     "description": {
                         "description": "Description is the package's public description.",
                         "type": "string"
+                    },
+                    "descriptions": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "Descriptions maps locale tags to localized package descriptions.",
+                        "type": "object"
                     },
                     "devDirectory": {
                         "description": "DevDirectory is the host directory mounted in dev mode; present only in management listings for origin=dev.",
@@ -13892,6 +14082,13 @@
                     "title": {
                         "description": "Title is the optional human-readable plugin display title.",
                         "type": "string"
+                    },
+                    "titles": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "Titles maps locale tags to localized display titles.",
+                        "type": "object"
                     },
                     "tools": {
                         "description": "Tools contains authorized tools ordered by name.",
@@ -14673,6 +14870,10 @@
                         "description": "Bundle is an inline plugin bundle object containing manifest and base64-encoded files; mutually exclusive with source.",
                         "type": "object"
                     },
+                    "pluginName": {
+                        "description": "PluginName optionally identifies the installed plugin being updated so multi-plugin evolution and release fallback constraints apply.",
+                        "type": "string"
+                    },
                     "source": {
                         "description": "Source is a public GitHub or npm source or an absolute server directory; mutually exclusive with bundle.",
                         "type": "string"
@@ -14797,6 +14998,12 @@
                     "description": {
                         "type": "string"
                     },
+                    "descriptions": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "type": "object"
+                    },
                     "icon": {
                         "$ref": "#/components/schemas/http.PluginIconResp"
                     },
@@ -14831,6 +15038,12 @@
                     },
                     "title": {
                         "type": "string"
+                    },
+                    "titles": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "type": "object"
                     },
                     "ui": {
                         "$ref": "#/components/schemas/http.PluginUISummaryResp"
@@ -21583,6 +21796,30 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.PluginPreviewResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_PluginResolveSourceResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.PluginResolveSourceResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -48375,6 +48612,99 @@
                 ]
             }
         },
+        "/api/v1/plugins/resolve-source": {
+            "post": {
+                "description": "Administrator only. Resolve a remote or local plugin source without installing it. Returns kind=\"plugin\" with a validated PluginPreviewResp for a single plugin, or kind=\"collection\" with a PluginCollectionPreviewResp listing discovered plugins for multi-plugin repositories. Cookie requests require same origin.",
+                "operationId": "resolvePluginSource",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.PluginResolveSourceReq",
+                                "description": "Plugin source",
+                                "summary": "request"
+                            }
+                        }
+                    },
+                    "description": "Plugin source",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_PluginResolveSourceResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid source or manifest"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator access required"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Plugin service or source unavailable"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Operation failed"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Resolve a plugin source or collection repository",
+                "tags": [
+                    "Tool"
+                ]
+            }
+        },
         "/api/v1/plugins/update": {
             "post": {
                 "description": "Administrator only. Submit the package names to update. Each tracked source is fetched again and must still provide the same package name; a package already at the offered revision is unchanged. Packages without a tracked source or with a pinned source return 400. Updates reinstall in the submitted order; earlier successes remain if a later update fails. Cookie writes require same origin.",
@@ -49562,7 +49892,7 @@
         },
         "/api/v1/plugins/{name}/docs": {
             "get": {
-                "description": "Administrator only. Returns declared docs plus auto-recognized root README.md and CHANGELOG.md for the named plugin package.",
+                "description": "Administrator only. Returns declared docs plus auto-recognized root README.md, README.<locale>.md, and CHANGELOG.md for the named plugin package.",
                 "operationId": "getPluginDocs",
                 "parameters": [
                     {

@@ -48,9 +48,26 @@ var (
 )
 
 const (
-	maxSVGPathBytes = 2048
-	maxKeywords     = 10
+	maxSVGPathBytes       = 2048
+	maxKeywords           = 10
+	maxLocalizedEntries   = 32
+	maxLocalizedTextBytes = 2048
 )
+
+func validateLocalizedTextMap(field string, values map[string]string) error {
+	if len(values) > maxLocalizedEntries {
+		return errors.ErrInvalidArgument.Newf("Package %s cannot exceed %d entries", field, maxLocalizedEntries)
+	}
+	for k, v := range values {
+		if strings.TrimSpace(k) == "" || strings.ContainsRune(k, 0) {
+			return errors.ErrInvalidArgument.Newf("Package %s keys must be non-empty strings without NUL bytes", field)
+		}
+		if len(v) == 0 || len(v) > maxLocalizedTextBytes || strings.ContainsRune(v, 0) {
+			return errors.ErrInvalidArgument.Newf("Package %s values must be 1-%d bytes without NUL bytes", field, maxLocalizedTextBytes)
+		}
+	}
+	return nil
+}
 
 // ValidServerExportName reports whether name is a valid ui.server handler export name
 // (valid JS identifier or hyphenated name, max 64 chars, not "default").
@@ -125,6 +142,12 @@ func validateTopLevelMetadata(m model.PluginManifest) error {
 	}
 	if strings.TrimSpace(m.Description) == "" || strings.ContainsRune(m.Description, 0) {
 		return errors.ErrInvalidArgument.New("Package description is required")
+	}
+	if err := validateLocalizedTextMap("titles", m.Titles); err != nil {
+		return err
+	}
+	if err := validateLocalizedTextMap("descriptions", m.Descriptions); err != nil {
+		return err
 	}
 	if err := validateIcon(m.Icon); err != nil {
 		return err
@@ -287,6 +310,11 @@ func Validate(b model.PluginBundle) error {
 		}
 	}
 	for _, p := range b.EffectiveDocs() {
+		if !utf8.Valid(b.Files[p]) {
+			return errors.ErrInvalidArgument.New("Package documentation must be UTF-8")
+		}
+	}
+	for _, p := range b.LocalizedReadmePaths() {
 		if !utf8.Valid(b.Files[p]) {
 			return errors.ErrInvalidArgument.New("Package documentation must be UTF-8")
 		}
@@ -598,6 +626,7 @@ func manifestSchema() string {
 	hooks := `{"type":"object","additionalProperties":false,"properties":{"agent.prepare":` + hookEntry + `}},"tool.before":` + beforeHookEntry + hookTools + hookOnError + `}},"tool.after":` + hookEntry + hookTools + `}},"message.before_send":` + beforeHookEntry + hookOnError + `}}}}`
 	engines := `{"type":"object","additionalProperties":false,"properties":{"morning":{"type":"string","pattern":"^>=[0-9]+\\.[0-9]+\\.[0-9]+$"}}}`
 	iconSchema := `{"oneOf":[{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,48}$"},{"type":"object","required":["path"],"additionalProperties":false,"properties":{"path":{"type":"string","minLength":1,"maxLength":2048},"viewBox":{"type":"string"},"mode":{"enum":["stroke","fill"]}}}]}`
+	localizedTextSchema := `{"type":"object","maxProperties":32,"additionalProperties":{"type":"string","minLength":1,"maxLength":2048}}`
 	titlesSchema := `{"type":"object","additionalProperties":{"type":"string"}}`
 	pageSchema := `{"type":"object","required":["id","title"],"additionalProperties":false,"oneOf":[{"required":["entry"],"not":{"required":["board"]}},{"required":["board"],"not":{"required":["entry"]}}],"properties":{"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,63}$"},"entry":{"type":"string"},"board":{"type":"string"},"assets":{"type":"array","items":{"type":"string"}},"title":{"type":"string","minLength":1},"titles":` + titlesSchema + `,"icon":` + iconSchema + `,"keepAlive":{"type":"boolean"},"replaces":{"type":"string","pattern":"^(?:channel:[a-z0-9][a-z0-9_-]{0,63}|entities|workspace)$"},"reference":{"type":["object","boolean"]}}}`
 	panelSchema := `{"type":"object","required":["id","slot","entry","title"],"additionalProperties":false,"properties":{"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,63}$"},"slot":{"enum":["channel.aside","entity.detail","table.view","dashboard.widget","record.detail"]},"entry":{"type":"string"},"assets":{"type":"array","items":{"type":"string"}},"title":{"type":"string","minLength":1},"titles":` + titlesSchema + `,"icon":` + iconSchema + `,"channelTypes":{"type":"array","items":{"type":"string","minLength":1}},"keepAlive":{"type":"boolean"}}}`
@@ -613,7 +642,7 @@ func manifestSchema() string {
 	ruleActionSchema := `{"type":"object","required":["kind"],"additionalProperties":false,"properties":{"kind":{"enum":["tool","script","agent"]},"tool":{"type":"string","minLength":1},"input":{"type":"object"},"script":{"type":"string","minLength":1},"prompt":{"type":"string"},"reasoning":{"type":"string"},"maxSteps":{"type":"integer","minimum":0,"maximum":64}}}`
 	ruleSchema := `{"type":"object","required":["key","name","trigger","action"],"additionalProperties":false,"properties":{"key":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,63}$"},"name":{"type":"string","minLength":1},"bot":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,63}$"},"trigger":{"enum":["manual","cron","interval","message","event"]},"cron":{"type":"string"},"intervalSeconds":{"type":"integer","minimum":1},"events":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1}},"sessionRules":{"type":"array","items":` + sessionRuleSchema + `},"messageFilters":{"type":"array","items":` + messageFilterSchema + `},"debounceSeconds":{"type":"integer","minimum":0},"recentMessages":{"type":"integer","minimum":0,"maximum":10000},"permissionMode":{"enum":["read_only","standard","full_access"]},"coalesce":{"enum":["latest","none"]},"action":` + ruleActionSchema + `}}`
 	automationSchema := `{"type":"object","additionalProperties":false,"properties":{"bots":{"type":"array","items":` + botSchema + `},"rules":{"type":"array","items":` + ruleSchema + `}}}`
-	return `{"type":"object","required":["name","description"],"additionalProperties":false,"properties":{"name":{"type":"string"},"version":{"type":"string"},"title":{"type":"string"},"description":{"type":"string","minLength":1},"icon":` + iconSchema + `,"author":{"type":"string"},"homepage":{"type":"string"},"repository":{"type":"string"},"license":{"type":"string"},"keywords":{"type":"array","maxItems":10,"items":{"type":"string","minLength":1}},"engines":` + engines + `,"visibility":{"enum":["admin","workspace"]},"docs":{"type":"array","items":{"type":"string"}},"permissions":{"type":"array","uniqueItems":true,"items":{"enum":` + permEnum + `}},"config":{"type":"object"},"configSchema":{"type":"object"},"tools":{"type":"object","additionalProperties":` + toolSchema + `},"skills":{"type":"array","items":` + skillSchema + `},"hooks":` + hooks + `,"automation":` + automationSchema + `,"templates":{"type":"array","items":{"type":"string"}},"ui":` + uiSchema + `}}`
+	return `{"type":"object","required":["name","description"],"additionalProperties":false,"properties":{"name":{"type":"string"},"version":{"type":"string"},"title":{"type":"string"},"titles":` + localizedTextSchema + `,"description":{"type":"string","minLength":1},"descriptions":` + localizedTextSchema + `,"icon":` + iconSchema + `,"author":{"type":"string"},"homepage":{"type":"string"},"repository":{"type":"string"},"license":{"type":"string"},"keywords":{"type":"array","maxItems":10,"items":{"type":"string","minLength":1}},"engines":` + engines + `,"visibility":{"enum":["admin","workspace"]},"docs":{"type":"array","items":{"type":"string"}},"permissions":{"type":"array","uniqueItems":true,"items":{"enum":` + permEnum + `}},"config":{"type":"object"},"configSchema":{"type":"object"},"tools":{"type":"object","additionalProperties":` + toolSchema + `},"skills":{"type":"array","items":` + skillSchema + `},"hooks":` + hooks + `,"automation":` + automationSchema + `,"templates":{"type":"array","items":{"type":"string"}},"ui":` + uiSchema + `}}`
 }
 
 func parseSemverTriple(parts []string) ([3]int, bool) {

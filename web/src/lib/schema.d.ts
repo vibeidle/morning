@@ -3156,6 +3156,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugins/resolve-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve a plugin source or collection repository
+         * @description Administrator only. Resolve a remote or local plugin source without installing it. Returns kind="plugin" with a validated PluginPreviewResp for a single plugin, or kind="collection" with a PluginCollectionPreviewResp listing discovered plugins for multi-plugin repositories. Cookie requests require same origin.
+         */
+        post: operations["resolvePluginSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plugins/update": {
         parameters: {
             query?: never;
@@ -3321,7 +3341,7 @@ export interface paths {
         };
         /**
          * Get plugin documentation
-         * @description Administrator only. Returns declared docs plus auto-recognized root README.md and CHANGELOG.md for the named plugin package.
+         * @description Administrator only. Returns declared docs plus auto-recognized root README.md, README.<locale>.md, and CHANGELOG.md for the named plugin package.
          */
         get: operations["getPluginDocs"];
         put?: never;
@@ -9911,6 +9931,33 @@ export interface components {
             plugins: components["schemas"]["http.PluginCatalogEntryResp"][];
             version: number;
         };
+        "http.PluginCollectionItemPreviewResp": {
+            capabilities?: string[];
+            description?: string;
+            descriptions?: {
+                [key: string]: string;
+            };
+            duplicateName?: boolean;
+            engines?: components["schemas"]["http.PluginEnginesResp"];
+            icon?: components["schemas"]["http.PluginIconResp"];
+            invalidError?: string;
+            name?: string;
+            permissions?: string[];
+            /** @enum {string} */
+            riskLevel?: "declarative" | "sandboxed" | "standard" | "elevated";
+            spec: string;
+            subdir: string;
+            title?: string;
+            titles?: {
+                [key: string]: string;
+            };
+            version?: string;
+        };
+        "http.PluginCollectionPreviewResp": {
+            items: components["schemas"]["http.PluginCollectionItemPreviewResp"][];
+            source: components["schemas"]["http.PluginPreviewSourceResp"];
+            truncated?: boolean;
+        };
         "http.PluginConfigPatchReq": {
             /** @description Config supplies top-level keys to merge into saved user_config overrides. */
             config?: {
@@ -9968,6 +10015,9 @@ export interface components {
             capabilities?: string[];
             configurable?: boolean;
             description: string;
+            descriptions?: {
+                [key: string]: string;
+            };
             devDirectory?: string;
             digest?: string;
             dirMissing?: boolean;
@@ -10000,6 +10050,9 @@ export interface components {
             tables?: string[];
             templateBindings?: components["schemas"]["http.PluginTemplateResp"][];
             title?: string;
+            titles?: {
+                [key: string]: string;
+            };
             tools: components["schemas"]["http.PluginToolResp"][];
             ui?: components["schemas"]["http.PluginUISummaryResp"];
             update?: components["schemas"]["http.PluginUpdateResp"];
@@ -10124,11 +10177,12 @@ export interface components {
             /** @enum {string} */
             existingOrigin?: "local" | "installed" | "dev" | "builtin";
             existingPath?: string;
+            existingSourceSpec?: string;
             existingVersion?: string;
             hasGit?: boolean;
             isSymlink?: boolean;
             /** @enum {string} */
-            kind: "registered";
+            kind: "registered" | "disk_conflict";
             overwriteBlocked?: boolean;
             sameSource?: boolean;
         };
@@ -10280,6 +10334,10 @@ export interface components {
             conflict?: components["schemas"]["http.PluginInstallConflictResp"];
             /** @description Description is the package's public description. */
             description: string;
+            /** @description Descriptions maps locale tags to localized package descriptions. */
+            descriptions?: {
+                [key: string]: string;
+            };
             /** @description Digest is the SHA-256 package bundle digest used to pin host approvals. */
             digest?: string;
             /** @description Domains lists sorted external network hostnames detected by static scanning. */
@@ -10304,6 +10362,10 @@ export interface components {
             permissions?: string[];
             /** @description Readme contains the candidate package's root README.md text when available. */
             readme?: string;
+            /** @description Readmes maps locale tags to localized root README.<locale>.md contents when available. */
+            readmes?: {
+                [key: string]: string;
+            };
             /**
              * @description RiskLevel is the derived read-only risk tier.
              * @enum {string}
@@ -10319,6 +10381,10 @@ export interface components {
             templates?: string[];
             /** @description Title is the optional human-readable plugin display title. */
             title?: string;
+            /** @description Titles maps locale tags to localized display titles. */
+            titles?: {
+                [key: string]: string;
+            };
             /** @description Tools lists declared tools. */
             tools?: components["schemas"]["http.PluginPreviewToolResp"][];
             /** @description UIDigest is the whole-package SHA-256 UI snapshot digest when views are declared. */
@@ -10332,13 +10398,20 @@ export interface components {
             visibility?: "admin" | "workspace";
         };
         "http.PluginPreviewSourceResp": {
-            /** @description Integrity is the npm tarball integrity digest when applicable. */
+            /** @description DiscoveredSubdir is the automatically discovered subdirectory for a bare GitHub repository when applicable. */
+            discoveredSubdir?: string;
+            /** @description Integrity is the archive SRI integrity digest when applicable. */
             integrity?: string;
-            /** @description Revision is the resolved commit SHA, npm version, or directory digest. */
+            /**
+             * @description ResolvedFrom indicates whether a GitHub release came from a prebuilt release asset, source archive, or rate-limited source fallback.
+             * @enum {string}
+             */
+            resolvedFrom?: "release_asset" | "source_archive" | "source_archive_fallback";
+            /** @description Revision is the resolved release tag, commit SHA, npm version, or directory digest. */
             revision: string;
             /** @description Spec is the original source specification string. */
             spec: string;
-            /** @description Subdir is the resolved GitHub package subdirectory when applicable (including slash-branch tree URLs). */
+            /** @description Subdir is the user-specified GitHub package subdirectory when applicable (including slash-branch tree URLs). */
             subdir?: string;
         };
         "http.PluginPreviewToolResp": {
@@ -10348,6 +10421,18 @@ export interface components {
             name: string;
             /** @description ReadOnly reports whether the tool is declared read-only. */
             readOnly?: boolean;
+        };
+        "http.PluginResolveSourceReq": {
+            /** @description PluginName optionally identifies an installed plugin name for disambiguation and update constraints. */
+            pluginName?: string;
+            /** @description Source is an HTTP(S), GitHub, npm, or absolute server directory plugin source. */
+            source: string;
+        };
+        "http.PluginResolveSourceResp": {
+            collection?: components["schemas"]["http.PluginCollectionPreviewResp"];
+            /** @enum {string} */
+            kind: "plugin" | "collection";
+            plugin?: components["schemas"]["http.PluginPreviewResp"];
         };
         "http.PluginResp": {
             /** @description AcceptedMounts lists confirmed panel and action slot mounts matching the current manifest. */
@@ -10373,6 +10458,10 @@ export interface components {
             configurable?: boolean;
             /** @description Description is the package's public description. */
             description: string;
+            /** @description Descriptions maps locale tags to localized package descriptions. */
+            descriptions?: {
+                [key: string]: string;
+            };
             /** @description DevDirectory is the host directory mounted in dev mode; present only in management listings for origin=dev. */
             devDirectory?: string;
             /** @description Digest is the SHA-256 package bundle digest for management listings, used to pin host approvals. */
@@ -10431,6 +10520,10 @@ export interface components {
             templateBindings?: components["schemas"]["http.PluginTemplateResp"][];
             /** @description Title is the optional human-readable plugin display title. */
             title?: string;
+            /** @description Titles maps locale tags to localized display titles. */
+            titles?: {
+                [key: string]: string;
+            };
             /** @description Tools contains authorized tools ordered by name. */
             tools: components["schemas"]["http.PluginToolResp"][];
             /** @description UI is present only for packages declaring UI pages, panels, or actions. */
@@ -10657,6 +10750,8 @@ export interface components {
             bundle?: {
                 [key: string]: unknown;
             };
+            /** @description PluginName optionally identifies the installed plugin being updated so multi-plugin evolution and release fallback constraints apply. */
+            pluginName?: string;
             /** @description Source is a public GitHub or npm source or an absolute server directory; mutually exclusive with bundle. */
             source?: string;
         };
@@ -10695,6 +10790,9 @@ export interface components {
         "http.PluginViewCatalogItemResp": {
             acceptedMounts?: components["schemas"]["http.PluginAcceptedMountsResp"];
             description: string;
+            descriptions?: {
+                [key: string]: string;
+            };
             icon?: components["schemas"]["http.PluginIconResp"];
             name: string;
             origin?: string;
@@ -10703,6 +10801,9 @@ export interface components {
             /** @enum {string} */
             riskLevel: "declarative" | "sandboxed" | "standard" | "elevated";
             title?: string;
+            titles?: {
+                [key: string]: string;
+            };
             ui?: components["schemas"]["http.PluginUISummaryResp"];
             version?: string;
             viewError?: string;
@@ -13556,6 +13657,18 @@ export interface components {
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.PluginPreviewResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_PluginResolveSourceResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.PluginResolveSourceResp"];
             /** @description Message is an optional result description. */
             message?: string;
         };
@@ -29545,6 +29658,76 @@ export interface operations {
             };
             /** @description Plugin service unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    resolvePluginSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Plugin source */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.PluginResolveSourceReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_PluginResolveSourceResp"];
+                };
+            };
+            /** @description Invalid source or manifest */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator access required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Plugin service or source unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Operation failed */
+            default: {
                 headers: {
                     [name: string]: unknown;
                 };

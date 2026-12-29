@@ -315,8 +315,10 @@ func (s *Service) handlePluginViewConfig(c *gin.Context) {
 type PluginViewCatalogItemResp struct {
 	Name           string                    `json:"name" binding:"required"`
 	Title          string                    `json:"title,omitempty"`
+	Titles         map[string]string         `json:"titles,omitempty"`
 	Icon           *PluginIconResp           `json:"icon,omitempty"`
 	Description    string                    `json:"description" binding:"required"`
+	Descriptions   map[string]string         `json:"descriptions,omitempty"`
 	Version        string                    `json:"version"`
 	Permissions    []string                  `json:"permissions,omitempty"`
 	RiskLevel      string                    `json:"riskLevel" binding:"required" enums:"declarative,sandboxed,standard,elevated"`
@@ -361,8 +363,10 @@ func (s *Service) handleListPluginViews(c *gin.Context) {
 		items = append(items, PluginViewCatalogItemResp{
 			Name:           row.Name,
 			Title:          row.Title,
+			Titles:         row.Titles,
 			Icon:           pluginIconResp(row.Icon),
 			Description:    row.Description,
+			Descriptions:   row.Descriptions,
 			Version:        row.Version,
 			Permissions:    row.Permissions,
 			RiskLevel:      row.RiskLevel,

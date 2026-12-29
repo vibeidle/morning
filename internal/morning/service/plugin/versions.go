@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"maps"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -53,7 +54,7 @@ func (s *Service) ListPluginVersions(ctx context.Context, name string) (model.Pl
 	reqCtx, cancel := context.WithTimeout(ctx, sourceTimeout)
 	defer cancel()
 
-	channels, versions, directArchive, err := s.listSourceVersions(reqCtx, spec, row.Name, currentManifest.Version, row.Source.Revision)
+	channels, versions, directArchive, err := s.listSourceVersions(reqCtx, spec, row.Name, currentManifest.Version, row.Source.Revision, true)
 	if err != nil {
 		return model.PluginVersionsResult{}, err
 	}
@@ -64,11 +65,65 @@ func (s *Service) ListPluginVersions(ctx context.Context, name string) (model.Pl
 	}
 	res.Channels = channels
 	res.Versions = versions
+	if spec.kind == "github" {
+		s.applyGitHubVersionTracking(reqCtx, &res, row, spec)
+	}
 	return res, nil
 }
 
-func (s *Service) listSourceVersions(ctx context.Context, spec sourceSpec, expectedName, currentVersion, currentRev string) (map[string]string, []model.PluginVersionEntry, bool, error) {
-	channels := map[string]string{}
+func (s *Service) applyGitHubVersionTracking(ctx context.Context, res *model.PluginVersionsResult, row model.PluginPackage, spec sourceSpec) {
+	if res.Channels == nil {
+		res.Channels = map[string]string{}
+	}
+	if spec.pinned {
+		res.Tracking = ""
+		res.Pinned = true
+		return
+	}
+	if spec.ref != "" && spec.ref != "latest" {
+		branch := spec.ref
+		if spec.tree != "" {
+			api := cmp.Or(s.sources.githubAPI, githubAPI)
+			repo := api + "/repos/" + spec.name
+			if _, resolvedRef, _, err := s.sources.resolveGitHubRef(ctx, api, repo, spec.tree, spec.ref, spec.subdir); err == nil && resolvedRef != "" {
+				branch = resolvedRef
+			}
+		}
+		res.Tracking = branch
+		res.Channels[branch] = row.Source.Revision
+		return
+	}
+	if isReleaseSemverTag(row.Source.Revision) {
+		res.Tracking = "latest"
+		return
+	}
+	if res.Channels["latest"] != "" {
+		res.Tracking = "latest"
+		return
+	}
+	branch := s.cachedGitHubBranch(row.Name)
+	if branch == "" {
+		api := cmp.Or(s.sources.githubAPI, githubAPI)
+		if b, err := s.sources.fetchGitHubDefaultBranch(ctx, api, api+"/repos/"+spec.name); err == nil {
+			branch = b
+		}
+	}
+	if branch != "" {
+		res.Tracking = branch
+		res.Channels[branch] = row.Source.Revision
+	}
+}
+
+func (s *Service) cachedGitHubBranch(name string) string {
+	s.checkMu.RLock()
+	defer s.checkMu.RUnlock()
+	if c, ok := s.checks[name]; ok {
+		return c.resolvedBranch
+	}
+	return ""
+}
+
+func (s *Service) listSourceVersions(ctx context.Context, spec sourceSpec, expectedName, currentVersion, currentRev string, allowAPIWindowFallback bool) (map[string]string, []model.PluginVersionEntry, bool, error) {
 	versions := []model.PluginVersionEntry{}
 
 	switch spec.kind {
@@ -87,7 +142,7 @@ func (s *Service) listSourceVersions(ctx context.Context, spec sourceSpec, expec
 		if expectedName != "" && manifest.Name != expectedName {
 			return nil, nil, false, errSourceChanged
 		}
-		channels = maps.Clone(manifest.Channels)
+		channels := maps.Clone(manifest.Channels)
 		if channels == nil {
 			channels = map[string]string{}
 		}
@@ -126,7 +181,7 @@ func (s *Service) listSourceVersions(ctx context.Context, spec sourceSpec, expec
 		if err := json.Unmarshal(data, &packument); err != nil {
 			return nil, nil, false, errors.ErrInvalidArgument.Wrap(err, "Invalid npm registry metadata")
 		}
-		channels = maps.Clone(packument.Tags)
+		channels := maps.Clone(packument.Tags)
 		if channels == nil {
 			channels = map[string]string{}
 		}
@@ -153,32 +208,7 @@ func (s *Service) listSourceVersions(ctx context.Context, spec sourceSpec, expec
 		return channels, versions, false, nil
 
 	case "github":
-		api := cmp.Or(s.sources.githubAPI, githubAPI)
-		data, err := s.sources.getSource(ctx, api, api+"/repos/"+spec.name+"/releases?per_page=50", "application/vnd.github+json", maxPackument)
-		if err != nil {
-			return nil, nil, false, err
-		}
-		var releases []struct {
-			TagName     string `json:"tag_name"`
-			PublishedAt string `json:"published_at"`
-			Body        string `json:"body"`
-			Draft       bool   `json:"draft"`
-		}
-		if err := json.Unmarshal(data, &releases); err != nil {
-			return nil, nil, false, errors.ErrInvalidArgument.Wrap(err, "Invalid GitHub releases response")
-		}
-		for _, rel := range releases {
-			if rel.Draft || strings.TrimSpace(rel.TagName) == "" {
-				continue
-			}
-			versions = append(versions, model.PluginVersionEntry{
-				Version:     rel.TagName,
-				PublishedAt: rel.PublishedAt,
-				Changelog:   rel.Body,
-				Current:     rel.TagName == currentVersion || strings.TrimPrefix(rel.TagName, "v") == currentVersion || rel.TagName == spec.ref,
-			})
-		}
-		return channels, versions, false, nil
+		return s.listGitHubVersions(ctx, spec, currentRev, allowAPIWindowFallback)
 
 	default:
 		return nil, nil, false, errors.ErrInvalidArgument.New("Source kind does not support version listing: " + spec.kind)
@@ -206,8 +236,11 @@ func compareNumericStrings(a, b string) int {
 	return cmp.Compare(a, b)
 }
 
-// compareSemver compares two SemVer 2.0.0 version strings in ascending precedence order.
+// compareSemver compares two SemVer 2.0.0 version strings in ascending precedence order,
+// ignoring an optional leading "v" prefix.
 func compareSemver(a, b string) int {
+	a = strings.TrimPrefix(a, "v")
+	b = strings.TrimPrefix(b, "v")
 	aNoBuild, _, _ := strings.Cut(a, "+")
 	bNoBuild, _, _ := strings.Cut(b, "+")
 	aCore, aPre, aHasPre := strings.Cut(aNoBuild, "-")
@@ -290,12 +323,18 @@ func buildSwitchTargetSpec(currentSpec sourceSpec, target string) (string, error
 		}
 		return next, nil
 	case "github":
-		if !validGitHubRef(trimmed) {
-			return "", errors.ErrInvalidArgument.New("Invalid GitHub target ref: " + trimmed)
-		}
 		baseSpec := "github:" + currentSpec.name
 		if currentSpec.subdir != "" {
 			baseSpec += "/" + currentSpec.subdir
+		}
+		if trimmed == "latest" {
+			return baseSpec, nil
+		}
+		if !validGitHubRef(trimmed) {
+			return "", errors.ErrInvalidArgument.New("Invalid GitHub target ref: " + trimmed)
+		}
+		if commitSHA.MatchString(trimmed) {
+			return baseSpec + "#" + strings.ToLower(trimmed), nil
 		}
 		return baseSpec + "#" + trimmed, nil
 	default:
@@ -355,30 +394,104 @@ func computeSwitchDiff(oldRow model.PluginPackage, oldManifest, newManifest mode
 	return addedPerms, removedPerms, removedAutos, removedBots, unknownConfigKeys
 }
 
-func (s *Service) isGitHubReleaseTag(ctx context.Context, spec sourceSpec, target string) (bool, error) {
-	if spec.kind != "github" || target == "" {
-		return false, nil
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, sourceTimeout)
-	defer cancel()
-	api := cmp.Or(s.sources.githubAPI, githubAPI)
-	data, err := s.sources.getSource(reqCtx, api, api+"/repos/"+spec.name+"/releases?per_page=50", "application/vnd.github+json", maxPackument)
+func (s *Service) listGitHubVersions(ctx context.Context, spec sourceSpec, currentRev string, allowAPIWindowFallback bool) (map[string]string, []model.PluginVersionEntry, bool, error) {
+	webBase, err := s.sources.effectiveGitHubWeb()
 	if err != nil {
-		return false, err
+		return nil, nil, false, err
 	}
-	var releases []struct {
-		TagName string `json:"tag_name"`
-		Draft   bool   `json:"draft"`
+	latestTag, effRepo, noPluginRel, err := s.sources.detectGitHubLatestPluginRelease(ctx, spec.name)
+	if err != nil {
+		return nil, nil, false, err
 	}
-	if err := json.Unmarshal(data, &releases); err != nil {
-		return false, err
+	channels := map[string]string{}
+	if !noPluginRel && latestTag != "" {
+		channels["latest"] = latestTag
 	}
-	for _, rel := range releases {
-		if !rel.Draft && rel.TagName == target {
-			return true, nil
+
+	byTag := map[string]model.PluginVersionEntry{}
+	atomTotal := 0
+	atomFilteredOut := 0
+	atomOK := false
+
+	atomData, atomErr := s.sources.getSource(ctx, webBase, webBase+"/"+effRepo+"/releases.atom", "application/atom+xml, application/xml, text/xml", maxAtomFeedBytes)
+	if atomErr == nil {
+		entries, total, pErr := parseGitHubReleasesAtom(atomData)
+		if pErr == nil {
+			atomOK = true
+			atomTotal = total
+			for _, e := range entries {
+				if !isReleaseSemverTag(e.Tag) || !validGitHubRef(e.Tag) {
+					atomFilteredOut++
+					continue
+				}
+				if _, dup := byTag[e.Tag]; !dup {
+					byTag[e.Tag] = model.PluginVersionEntry{
+						Version:     e.Tag,
+						PublishedAt: e.PublishedAt,
+						Changelog:   e.Changelog,
+					}
+				}
+			}
+		}
+	} else if !errors.Is(atomErr, sourceHTTPStatus(http.StatusNotFound)) {
+		return nil, nil, false, atomErr
+	}
+
+	needWindowFill := allowAPIWindowFallback && ((atomTotal >= 10 && atomFilteredOut > 0) || len(byTag) == 0)
+	if needWindowFill {
+		api := cmp.Or(s.sources.githubAPI, githubAPI)
+		data, apiErr := s.sources.getSource(ctx, api, api+"/repos/"+effRepo+"/releases?per_page=50", "application/vnd.github+json", maxPackument)
+		if apiErr == nil {
+			var releases []struct {
+				TagName     string `json:"tag_name"`
+				PublishedAt string `json:"published_at"`
+				Body        string `json:"body"`
+				Draft       bool   `json:"draft"`
+			}
+			if err := json.Unmarshal(data, &releases); err != nil {
+				return nil, nil, false, errors.ErrInvalidArgument.Wrap(err, "Invalid GitHub releases response")
+			}
+			for _, rel := range releases {
+				tag := strings.TrimSpace(rel.TagName)
+				if rel.Draft || !isReleaseSemverTag(tag) || !validGitHubRef(tag) {
+					continue
+				}
+				existing, exists := byTag[tag]
+				if !exists {
+					byTag[tag] = model.PluginVersionEntry{
+						Version:     tag,
+						PublishedAt: rel.PublishedAt,
+						Changelog:   rel.Body,
+					}
+				} else {
+					if existing.PublishedAt == "" {
+						existing.PublishedAt = rel.PublishedAt
+					}
+					if existing.Changelog == "" {
+						existing.Changelog = rel.Body
+					}
+					byTag[tag] = existing
+				}
+			}
+		} else if atomOK && (errors.Is(apiErr, sourceHTTPStatus(http.StatusForbidden)) || errors.Is(apiErr, sourceHTTPStatus(http.StatusTooManyRequests))) {
+			_ = apiErr
+		} else if !atomOK && !errors.Is(apiErr, sourceHTTPStatus(http.StatusNotFound)) {
+			return nil, nil, false, apiErr
 		}
 	}
-	return false, nil
+
+	tags := slices.Collect(maps.Keys(byTag))
+	slices.SortFunc(tags, compareSemverDesc)
+	versions := make([]model.PluginVersionEntry, 0, len(tags))
+	for _, tag := range tags {
+		entry := byTag[tag]
+		if channels["latest"] == tag {
+			entry.Channels = []string{"latest"}
+		}
+		entry.Current = tag == currentRev
+		versions = append(versions, entry)
+	}
+	return channels, versions, false, nil
 }
 
 func (s *Service) resolveGitHubSwitchSubdir(ctx context.Context, spec sourceSpec) string {
@@ -422,40 +535,31 @@ func (s *Service) SwitchPluginVersion(ctx context.Context, name string, opts mod
 	if err != nil {
 		return model.PluginSwitchVersionResult{}, err
 	}
-	resolvedSubdir := currentSpec.subdir
 	if currentSpec.kind == "github" {
-		resolvedSubdir = s.resolveGitHubSwitchSubdir(ctx, currentSpec)
-		currentSpec.subdir = resolvedSubdir
+		currentSpec.subdir = s.resolveGitHubSwitchSubdir(ctx, currentSpec)
 	}
 	trimmedTarget := strings.TrimSpace(opts.Target)
 	nextSpec, err := buildSwitchTargetSpec(currentSpec, trimmedTarget)
 	if err != nil {
 		return model.PluginSwitchVersionResult{}, err
 	}
-	pinGitHubSHA := false
+	disallowBranch := false
 	if currentSpec.kind == "github" {
-		if commitSHA.MatchString(trimmedTarget) {
-			pinGitHubSHA = true
-		} else {
-			isRel, relErr := s.isGitHubReleaseTag(ctx, currentSpec, trimmedTarget)
-			if relErr != nil {
-				return model.PluginSwitchVersionResult{}, relErr
-			}
-			pinGitHubSHA = isRel
-		}
+		disallowBranch = trimmedTarget == "latest" || isReleaseSemverTag(trimmedTarget)
 	}
 
-	bundle, source, ignored, err := s.sources.resolveWithStats(ctx, nextSpec)
+	res, err := s.sources.resolveWithOptions(ctx, nextSpec, resolveOptions{
+		expectedName:           row.Name,
+		disallowBranchFallback: disallowBranch,
+		allowSourceFallback:    opts.DryRun || opts.ApprovedDigest != "",
+	})
 	if err != nil {
 		return model.PluginSwitchVersionResult{}, err
 	}
-	if pinGitHubSHA && commitSHA.MatchString(source.Revision) {
-		baseSpec := "github:" + currentSpec.name
-		if resolvedSubdir != "" {
-			baseSpec += "/" + resolvedSubdir
-		}
-		source.Spec = baseSpec + "#" + strings.ToLower(source.Revision)
+	if res.collection != nil {
+		return model.PluginSwitchVersionResult{}, formatCollectionSourceError(res.collection)
 	}
+	bundle, source, ignored := res.bundle, res.source, res.ignored
 	if bundle.Manifest.Name != row.Name {
 		return model.PluginSwitchVersionResult{}, errSourceChanged
 	}
@@ -485,6 +589,17 @@ func (s *Service) SwitchPluginVersion(ctx context.Context, name string, opts mod
 		}
 	}
 	preview := buildPluginPreview(bundle, candDigest, &source, uiDigest, ignored, scanRes)
+	if preview.Source != nil {
+		if res.explicitSubdir != "" {
+			preview.Source.Subdir = res.explicitSubdir
+		}
+		if res.discoveredSubdir != "" {
+			preview.Source.DiscoveredSubdir = res.discoveredSubdir
+		}
+		if res.resolvedFrom != "" {
+			preview.Source.ResolvedFrom = res.resolvedFrom
+		}
+	}
 
 	result := model.PluginSwitchVersionResult{
 		Name:               row.Name,

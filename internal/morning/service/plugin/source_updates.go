@@ -28,11 +28,29 @@ var (
 )
 
 type sourceCheck struct {
-	installed    model.PluginPackage
-	update       model.PluginUpdate
-	etag         string
-	lastModified string
-	checkedAt    time.Time
+	installed      model.PluginPackage
+	update         model.PluginUpdate
+	etag           string
+	lastModified   string
+	failedTag      string
+	failedErr      string
+	resolvedBranch string
+	checkedAt      time.Time
+}
+
+func isDeterministicCheckError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, errors.ErrInvalidArgument) ||
+		errors.Is(err, errors.ErrConflict) ||
+		errors.Is(err, errors.ErrResourceExhausted) ||
+		errors.Is(err, errors.ErrNotFound)
+}
+
+func errorDetailOrMessage(err error) string {
+	report := errors.Describe(err)
+	return cmp.Or(report.Detail, report.Message)
 }
 
 func sameInstallation(first, second model.PluginPackage) bool {
@@ -106,19 +124,11 @@ func (s *Service) InstallSourceWithOptions(ctx context.Context, rawSpec string, 
 		}
 		return s.Install(ctx, model.PluginBundle{}, absDir)
 	}
-	bundle, source, err := s.sources.resolve(ctx, rawSpec)
+	bundle, source, err := s.sources.resolveWithOptionsSingle(ctx, rawSpec, resolveOptions{
+		allowSourceFallback: opts.ApprovedDigest != "",
+	})
 	if err != nil {
 		return model.PluginManifest{}, err
-	}
-	if parsed, pErr := parseSource(rawSpec); pErr == nil && parsed.kind == "github" && parsed.ref != "" && !parsed.pinned && commitSHA.MatchString(source.Revision) {
-		if isRel, relErr := s.isGitHubReleaseTag(ctx, parsed, parsed.ref); relErr == nil && isRel {
-			subdir := s.resolveGitHubSwitchSubdir(ctx, parsed)
-			baseSpec := "github:" + parsed.name
-			if subdir != "" {
-				baseSpec += "/" + subdir
-			}
-			source.Spec = baseSpec + "#" + strings.ToLower(source.Revision)
-		}
 	}
 	installCtx := ctx
 	forceEnable := false
@@ -142,30 +152,95 @@ func (s *Service) ValidateSource(ctx context.Context, spec string) error {
 
 // PreviewSource resolves and validates a plugin source without mutating the database or filesystem.
 func (s *Service) PreviewSource(ctx context.Context, spec string) (model.PluginPreview, error) {
+	return s.PreviewSourceForPlugin(ctx, spec, "")
+}
+
+// PreviewSourceForPlugin resolves and validates a plugin source, applying installed-plugin constraints
+// when pluginName identifies an existing package (such as in the update preview dialog).
+func (s *Service) PreviewSourceForPlugin(ctx context.Context, spec, pluginName string) (model.PluginPreview, error) {
 	ctx, err := s.manager(ctx)
 	if err != nil {
 		return model.PluginPreview{}, err
 	}
-	bundle, source, resolvedSubdir, ignored, err := s.sources.resolveWithDetails(ctx, spec)
+	opts := s.previewResolveOptions(ctx, pluginName)
+	res, err := s.sources.resolveWithOptions(ctx, spec, opts)
 	if err != nil {
 		return model.PluginPreview{}, err
 	}
-	if err := s.ValidatePackage(ctx, bundle); err != nil {
+	if res.collection != nil {
+		return model.PluginPreview{}, formatCollectionSourceError(res.collection)
+	}
+	return s.buildResolvedPreview(ctx, spec, res)
+}
+
+// ResolveSource resolves a plugin source into either a single validated plugin preview
+// or a multi-plugin collection preview without mutating the database or filesystem.
+func (s *Service) ResolveSource(ctx context.Context, spec, pluginName string) (model.PluginResolveSourceResult, error) {
+	ctx, err := s.manager(ctx)
+	if err != nil {
+		return model.PluginResolveSourceResult{}, err
+	}
+	opts := s.previewResolveOptions(ctx, pluginName)
+	res, err := s.sources.resolveWithOptions(ctx, spec, opts)
+	if err != nil {
+		return model.PluginResolveSourceResult{}, err
+	}
+	if res.collection != nil {
+		return model.PluginResolveSourceResult{
+			Kind:       "collection",
+			Collection: res.collection,
+		}, nil
+	}
+	preview, err := s.buildResolvedPreview(ctx, spec, res)
+	if err != nil {
+		return model.PluginResolveSourceResult{}, err
+	}
+	return model.PluginResolveSourceResult{
+		Kind:   "plugin",
+		Plugin: &preview,
+	}, nil
+}
+
+func (s *Service) previewResolveOptions(ctx context.Context, pluginName string) resolveOptions {
+	opts := resolveOptions{allowSourceFallback: true}
+	trimmed := strings.TrimSpace(pluginName)
+	if trimmed == "" {
+		return opts
+	}
+	if row, err := s.packageRow(ctx, trimmed); err == nil {
+		opts.expectedName = row.Name
+		opts.disallowBranchFallback = isReleaseSemverTag(row.Source.Revision)
+	} else {
+		opts.expectedName = trimmed
+	}
+	return opts
+}
+
+func (s *Service) buildResolvedPreview(ctx context.Context, spec string, res resolvedSource) (model.PluginPreview, error) {
+	if err := s.ValidatePackage(ctx, res.bundle); err != nil {
 		return model.PluginPreview{}, err
 	}
 	uiDigest := ""
-	if bundle.Manifest.UI.HasViews() {
-		if snap, snapErr := uiSnapshot(bundle); snapErr == nil {
+	if res.bundle.Manifest.UI.HasViews() {
+		if snap, snapErr := uiSnapshot(res.bundle); snapErr == nil {
 			uiDigest = snap.digest
 		}
 	}
-	preview := buildPluginPreview(bundle, bundleDigest(bundle), &source, uiDigest, ignored, scanBundle(bundle))
-	if preview.Source != nil && resolvedSubdir != "" {
-		preview.Source.Subdir = resolvedSubdir
+	preview := buildPluginPreview(res.bundle, bundleDigest(res.bundle), &res.source, uiDigest, res.ignored, scanBundle(res.bundle))
+	if preview.Source != nil {
+		if res.explicitSubdir != "" {
+			preview.Source.Subdir = res.explicitSubdir
+		}
+		if res.discoveredSubdir != "" {
+			preview.Source.DiscoveredSubdir = res.discoveredSubdir
+		}
+		if res.resolvedFrom != "" {
+			preview.Source.ResolvedFrom = res.resolvedFrom
+		}
 	}
 	if parsed, pErr := parseSource(spec); pErr == nil && (parsed.kind == "http" || parsed.kind == "npm" || parsed.kind == "github") {
 		reqCtx, cancel := context.WithTimeout(ctx, sourceTimeout)
-		channels, versions, directArchive, vErr := s.listSourceVersions(reqCtx, parsed, bundle.Manifest.Name, bundle.Manifest.Version, source.Revision)
+		channels, versions, directArchive, vErr := s.listSourceVersions(reqCtx, parsed, res.bundle.Manifest.Name, res.bundle.Manifest.Version, res.source.Revision, false)
 		cancel()
 		if vErr == nil && !directArchive {
 			if len(channels) > 0 {
@@ -184,7 +259,7 @@ func (s *Service) PreviewSource(ctx context.Context, spec string) (model.PluginP
 			}
 		}
 	}
-	preview.Conflict = s.detectInstallConflict(ctx, bundle.Manifest.Name, spec)
+	preview.Conflict = s.detectInstallConflict(ctx, res.bundle.Manifest.Name, spec)
 	return preview, nil
 }
 
@@ -292,7 +367,7 @@ func (s *Service) runBackgroundUpdateTick(ctx context.Context) error {
 	if !settings.EffectiveCheckUpdatesEnabled() {
 		return nil
 	}
-	updates, err := s.checkUpdates(adminCtx)
+	updates, err := s.checkUpdates(adminCtx, false)
 	if err != nil {
 		return err
 	}
@@ -341,10 +416,10 @@ func (s *Service) CheckUpdates(ctx context.Context) (map[string]model.PluginUpda
 	if err != nil {
 		return nil, err
 	}
-	return s.checkUpdates(ctx)
+	return s.checkUpdates(ctx, true)
 }
 
-func (s *Service) checkUpdates(ctx context.Context) (map[string]model.PluginUpdate, error) {
+func (s *Service) checkUpdates(ctx context.Context, manual bool) (map[string]model.PluginUpdate, error) {
 	select {
 	case s.checkGate <- struct{}{}:
 		defer func() { <-s.checkGate }()
@@ -376,13 +451,12 @@ func (s *Service) checkUpdates(ctx context.Context) (map[string]model.PluginUpda
 			pc := p
 			prev = &pc
 		}
-		nextRow, check, err := s.checkSource(ctx, row, prev)
+		nextRow, check, err := s.checkSource(ctx, row, prev, manual)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		if err != nil {
-			report := errors.Describe(err)
-			check.update.State, check.update.Message = "error", cmp.Or(report.Detail, report.Message)
+			check.update.State, check.update.Message = "error", errorDetailOrMessage(err)
 			check.etag = ""
 			check.lastModified = ""
 		}
@@ -414,14 +488,17 @@ func (s *Service) evaluateCandidateUpdate(ctx context.Context, row model.PluginP
 	return update, nil
 }
 
-func (s *Service) checkSource(ctx context.Context, row model.PluginPackage, prev *sourceCheck) (model.PluginPackage, sourceCheck, error) {
+func (s *Service) checkSource(ctx context.Context, row model.PluginPackage, prev *sourceCheck, manual bool) (model.PluginPackage, sourceCheck, error) {
 	out := sourceCheck{
 		installed: row,
 		update:    model.PluginUpdate{Current: row.Source.Revision, State: "current"},
 	}
-	if prev != nil && prev.update.State != "error" {
-		out.etag = prev.etag
-		out.lastModified = prev.lastModified
+	if prev != nil {
+		out.resolvedBranch = prev.resolvedBranch
+		if prev.update.State != "error" {
+			out.etag = prev.etag
+			out.lastModified = prev.lastModified
+		}
 	}
 	spec, err := parseSource(row.Source.Spec)
 	if err != nil {
@@ -519,51 +596,7 @@ func (s *Service) checkSource(ctx context.Context, row model.PluginPackage, prev
 		return row, out, err
 
 	case "github":
-		sha, resolvedSubdir, notMod, nextETag, nextLM, err := s.sources.resolveGitHubHeadCommitConditional(reqCtx, spec, out.etag, out.lastModified)
-		if err != nil {
-			return row, out, err
-		}
-		if notMod {
-			if prev != nil && prev.update.State != "error" {
-				out.update = prev.update
-			}
-			out.etag = nextETag
-			out.lastModified = nextLM
-			return row, out, nil
-		}
-		if sha == row.Source.Revision {
-			out.update.State = "current"
-			out.etag, out.lastModified = nextETag, nextLM
-			return row, out, nil
-		}
-		archiveHost := cmp.Or(s.sources.githubArchive, githubArchive)
-		archiveData, err := s.sources.getSource(reqCtx, archiveHost, archiveHost+"/"+spec.name+"/tar.gz/"+sha, "application/gzip", maxArchive)
-		if err != nil {
-			return row, out, err
-		}
-		bundle, _, err := archiveBundle(reqCtx, archiveData, true, resolvedSubdir)
-		if err != nil {
-			return row, out, err
-		}
-		if err := ValidateRemoteVersion(bundle.Manifest.Version); err != nil {
-			return row, out, err
-		}
-		if resolvedSubdir != "" && bundle.Manifest.Name == row.Name && bundleDigest(bundle) == row.Digest {
-			if s.store != nil {
-				_ = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
-					return tx.UpdatePluginSourceRevision(row.Name, sha)
-				})
-			}
-			row.Source.Revision = sha
-			out.update = model.PluginUpdate{Current: sha, State: "current"}
-			out.etag, out.lastModified = nextETag, nextLM
-			return row, out, nil
-		}
-		out.update, err = s.evaluateCandidateUpdate(ctx, row, bundle, sha)
-		if err == nil {
-			out.etag, out.lastModified = nextETag, nextLM
-		}
-		return row, out, err
+		return s.checkGitHubSource(ctx, reqCtx, row, spec, prev, out, manual)
 
 	case "npm":
 		registry := cmp.Or(s.sources.npmRegistry, npmRegistry)
@@ -637,6 +670,116 @@ func (s *Service) checkSource(ctx context.Context, row model.PluginPackage, prev
 	}
 }
 
+func (s *Service) checkGitHubSource(ctx, reqCtx context.Context, row model.PluginPackage, spec sourceSpec, prev *sourceCheck, out sourceCheck, manual bool) (model.PluginPackage, sourceCheck, error) {
+	installedRelease := isReleaseSemverTag(row.Source.Revision)
+	if spec.ref == "" || spec.ref == "latest" {
+		tag, effRepo, noPluginRel, err := s.sources.detectGitHubLatestPluginRelease(reqCtx, spec.name)
+		if err != nil {
+			return row, out, err
+		}
+		if !noPluginRel {
+			if tag == row.Source.Revision {
+				out.update.State = "current"
+				return row, out, nil
+			}
+			if !manual && prev != nil && prev.update.State == "available" && prev.update.Revision == tag {
+				out.update = prev.update
+				return row, out, nil
+			}
+			if !manual && prev != nil && prev.failedTag == tag && prev.failedErr != "" {
+				out.failedTag = tag
+				out.failedErr = prev.failedErr
+				out.update.State = "error"
+				out.update.Message = prev.failedErr
+				return row, out, nil
+			}
+			res, rErr := s.sources.resolveGitHubTag(reqCtx, spec, effRepo, tag, resolveOptions{
+				expectedName:           row.Name,
+				disallowBranchFallback: installedRelease,
+				allowSourceFallback:    false,
+			})
+			if rErr != nil {
+				if isDeterministicCheckError(rErr) {
+					out.failedTag = tag
+					out.failedErr = errorDetailOrMessage(rErr)
+				}
+				return row, out, rErr
+			}
+			if res.collection != nil {
+				out.failedTag = tag
+				out.failedErr = errorDetailOrMessage(errSourceChanged)
+				return row, out, errSourceChanged
+			}
+			if (res.explicitSubdir != "" || res.discoveredSubdir != "") && res.bundle.Manifest.Name == row.Name && bundleDigest(res.bundle) == row.Digest {
+				if s.store != nil {
+					_ = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+						return tx.UpdatePluginSourceRevision(row.Name, tag)
+					})
+				}
+				row.Source.Revision = tag
+				out.update = model.PluginUpdate{Current: tag, State: "current"}
+				return row, out, nil
+			}
+			out.update, err = s.evaluateCandidateUpdate(ctx, row, res.bundle, tag)
+			if err != nil && isDeterministicCheckError(err) {
+				out.failedTag = tag
+				out.failedErr = errorDetailOrMessage(err)
+			}
+			return row, out, err
+		}
+		if spec.ref == "latest" {
+			return row, out, errors.ErrNotFound.New("No plugin release found for GitHub repository: " + spec.name)
+		}
+		if installedRelease {
+			return row, out, errors.ErrNotFound.New("No plugin release found for GitHub repository; refusing to fall back to default branch: " + spec.name)
+		}
+	}
+
+	sha, resolvedBranch, resolvedSubdir, notMod, nextETag, nextLM, err := s.sources.resolveGitHubHeadCommitConditional(reqCtx, spec, out.resolvedBranch, out.etag, out.lastModified)
+	if err != nil {
+		return row, out, err
+	}
+	out.resolvedBranch = resolvedBranch
+	if notMod {
+		if prev != nil && prev.update.State != "error" {
+			out.update = prev.update
+		}
+		out.etag = nextETag
+		out.lastModified = nextLM
+		return row, out, nil
+	}
+	if sha == row.Source.Revision {
+		out.update.State = "current"
+		out.etag, out.lastModified = nextETag, nextLM
+		return row, out, nil
+	}
+	res, rErr := s.sources.resolveGitHubCommitArchive(reqCtx, spec, spec.name, sha, resolvedSubdir, resolveOptions{
+		expectedName: row.Name,
+	})
+	if rErr != nil {
+		return row, out, rErr
+	}
+	if res.collection != nil {
+		return row, out, errSourceChanged
+	}
+	if (res.explicitSubdir != "" || res.discoveredSubdir != "") && res.bundle.Manifest.Name == row.Name && bundleDigest(res.bundle) == row.Digest {
+		if s.store != nil {
+			_ = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+				return tx.UpdatePluginSourceRevision(row.Name, sha)
+			})
+		}
+		row.Source.Revision = sha
+		out.update = model.PluginUpdate{Current: sha, State: "current"}
+		out.etag, out.lastModified = nextETag, nextLM
+		return row, out, nil
+	}
+	out.update, err = s.evaluateCandidateUpdate(ctx, row, res.bundle, sha)
+	if err == nil {
+		out.etag, out.lastModified = nextETag, nextLM
+	}
+	return row, out, err
+}
+
 func (s *Service) updateState(row model.PluginPackage) model.PluginUpdate {
 	s.checkMu.RLock()
 	check, ok := s.checks[row.Name]
@@ -699,7 +842,11 @@ func (s *Service) ApplyUpdatesWithApprovals(ctx context.Context, names []string,
 		rows = append(rows, row)
 	}
 	for _, row := range rows {
-		bundle, source, err := s.sources.resolve(ctx, row.Source.Spec)
+		bundle, source, err := s.sources.resolveWithOptionsSingle(ctx, row.Source.Spec, resolveOptions{
+			expectedName:           row.Name,
+			disallowBranchFallback: isReleaseSemverTag(row.Source.Revision),
+			allowSourceFallback:    approvedDigests[row.Name] != "",
+		})
 		if err != nil {
 			return err
 		}

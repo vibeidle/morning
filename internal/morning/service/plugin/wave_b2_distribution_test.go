@@ -450,7 +450,7 @@ func TestWaveB2GitHubSubdirSameDigestSilentRefresh(t *testing.T) {
 
 		tr := newPluginHTTPTransport()
 		tr.Proxy = nil
-		f.service.sources = sourceResolver{githubAPI: gh.URL, githubArchive: gh.URL, transport: tr}
+		f.service.sources = sourceResolver{githubAPI: gh.URL, githubArchive: gh.URL, githubWeb: gh.URL, transport: tr}
 
 		if _, err := f.service.InstallSource(f.ctx, "github:acme/mono/plugins/sub#main"); err != nil {
 			t.Fatalf("InstallSource github subdir: %v", err)
@@ -669,6 +669,12 @@ func TestWaveB2GitHubSlashBranchAndReleasePinning(t *testing.T) {
 					return
 				}
 				_, _ = w.Write([]byte(`[{"tag_name":"2.0.0","published_at":"2026-12-24T00:00:00Z","body":"Release 2.0.0","draft":false}]`))
+			case "/acme/tree/tar.gz/refs/tags/2.0.0":
+				if failNextRelease.Swap(false) {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				_, _ = w.Write(arch2)
 			case "/acme/tree/tar.gz/" + sha1:
 				_, _ = w.Write(arch1)
 			case "/acme/tree/tar.gz/" + sha2:
@@ -683,7 +689,7 @@ func TestWaveB2GitHubSlashBranchAndReleasePinning(t *testing.T) {
 
 		tr := newPluginHTTPTransport()
 		tr.Proxy = nil
-		f.service.sources = sourceResolver{githubAPI: gh.URL, githubArchive: gh.URL, transport: tr}
+		f.service.sources = sourceResolver{githubAPI: gh.URL, githubArchive: gh.URL, githubWeb: gh.URL, transport: tr}
 
 		if _, err := f.service.InstallSource(f.ctx, "https://github.com/acme/tree/tree/release/v2/plugins/sub"); err != nil {
 			t.Fatalf("install slash-branch tree URL: %v", err)
@@ -698,21 +704,21 @@ func TestWaveB2GitHubSlashBranchAndReleasePinning(t *testing.T) {
 		if err != nil || len(versBefore.Versions) != 1 || versBefore.Versions[0].Version != "2.0.0" || versBefore.Pinned {
 			t.Fatalf("ListPluginVersions before switch: %+v err=%v", versBefore, err)
 		}
-		wantPinnedSpec := "github:acme/tree/plugins/sub#" + sha2
+		wantPinnedSpec := "github:acme/tree/plugins/sub#2.0.0"
 		dryRes, err := f.service.SwitchPluginVersion(f.ctx, "tree-pkg", model.PluginSwitchVersionOptions{Target: "2.0.0", DryRun: true})
-		if err != nil || dryRes.SourceSpec != wantPinnedSpec || dryRes.Revision != sha2 {
-			t.Fatalf("dryRun GitHub Release switch must preview 40-char SHA pin: got %+v want spec %q err=%v", dryRes, wantPinnedSpec, err)
+		if err != nil || dryRes.SourceSpec != wantPinnedSpec || dryRes.Revision != "2.0.0" {
+			t.Fatalf("dryRun GitHub Release switch must preview readable tag pin: got %+v want spec %q err=%v", dryRes, wantPinnedSpec, err)
 		}
 		failNextRelease.Store(true)
 		if _, err := f.service.SwitchPluginVersion(f.ctx, "tree-pkg", model.PluginSwitchVersionOptions{Target: "2.0.0", ApprovedDigest: dryRes.Digest}); err == nil {
-			t.Fatal("expected SwitchPluginVersion to fail when /releases returns transient 503")
+			t.Fatal("expected SwitchPluginVersion to fail when release archive returns transient 503")
 		}
 		if pkgAfterFail, err := f.store.PluginPackage(f.ctx, "tree-pkg"); err != nil || pkgAfterFail.Source.Revision != sha1 {
 			t.Fatalf("transient 503 must preserve existing installation: got %+v err=%v", pkgAfterFail.Source, err)
 		}
 		swRes, err := f.service.SwitchPluginVersion(f.ctx, "tree-pkg", model.PluginSwitchVersionOptions{Target: "2.0.0", ApprovedDigest: dryRes.Digest})
-		if err != nil || !swRes.Switched || swRes.SourceSpec != wantPinnedSpec {
-			t.Fatalf("GitHub Release switch must persist 40-char SHA pin: got %+v want spec %q err=%v", swRes, wantPinnedSpec, err)
+		if err != nil || !swRes.Switched || swRes.SourceSpec != wantPinnedSpec || swRes.Revision != "2.0.0" {
+			t.Fatalf("GitHub Release switch must persist readable tag pin: got %+v want spec %q err=%v", swRes, wantPinnedSpec, err)
 		}
 		versPinned, err := f.service.ListPluginVersions(f.ctx, "tree-pkg")
 		if err != nil || !versPinned.Pinned || versPinned.SourceSpec != wantPinnedSpec {

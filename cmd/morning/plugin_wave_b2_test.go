@@ -106,6 +106,27 @@ func TestWaveB2CLIPackVersionsAndSwitch(t *testing.T) {
 		t.Fatalf("consecutive in-place pack included previous archive: first=%+v second=%+v", inPlaceFirst, inPlaceSecond)
 	}
 
+	customFile := filepath.Join(t.TempDir(), "dist", "morning-plugin-telegram-v0.0.1.tar.gz")
+	customFileRes, err := runPluginPack(t.Context(), pluginPackOptions{
+		Dir: validDir,
+		Out: customFile,
+	})
+	if err != nil || customFileRes.File != customFile {
+		t.Fatalf("pack --out full file path failed: res=%+v err=%v", customFileRes, err)
+	}
+	if _, err := os.Stat(customFile); err != nil {
+		t.Fatalf("custom output archive missing at %s: %v", customFile, err)
+	}
+
+	trailingDir := filepath.Join(t.TempDir(), "out-dir") + string(filepath.Separator)
+	trailingDirRes, err := runPluginPack(t.Context(), pluginPackOptions{
+		Dir: validDir,
+		Out: trailingDir,
+	})
+	if err != nil || !strings.HasSuffix(trailingDirRes.File, filepath.Join("out-dir", "pack-demo-1.2.3.tar.gz")) {
+		t.Fatalf("pack --out trailing slash dir failed: res=%+v err=%v", trailingDirRes, err)
+	}
+
 	var lastMethod, lastPath string
 	var lastBody jsontext.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -119,7 +119,7 @@ func TestGitHubTreeURLSlashRef(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			resolver := sourceResolver{githubAPI: server.URL, githubArchive: server.URL}
+			resolver := sourceResolver{githubAPI: server.URL, githubArchive: server.URL, githubWeb: server.URL}
 			installed, source, err := resolver.resolve(t.Context(), "https://github.com/acme/tools"+test.path)
 			var got []string
 			for len(requests) > 0 {
@@ -285,7 +285,7 @@ func TestPluginCatalogSourcesAndUpdates(t *testing.T) {
 			}
 		}))
 		defer npm.Close()
-		f.service.sources = sourceResolver{githubAPI: github.URL, githubArchive: github.URL, npmRegistry: npm.URL}
+		f.service.sources = sourceResolver{githubAPI: github.URL, githubArchive: github.URL, githubWeb: github.URL, npmRegistry: npm.URL}
 		call := func(name string, args any) string {
 			t.Helper()
 			out, err := f.catalog.Call(f.ctx, name, "", raw(t, args))
@@ -347,7 +347,7 @@ func TestPluginCatalogSourcesAndUpdates(t *testing.T) {
 		assertCall("local-sample", "git-one")
 		local := t.TempDir()
 		sourceFixtureDirectory(t, local, sourceFixtureBundle("local-sample", "local-one"))
-		for _, test := range []struct{ spec, resolved, output string }{{gitSpec, oldSHA, "git-one"}, {npmSpec, "1.0.0", "npm-one"}, {local, "", "local-one"}} {
+		for i, test := range []struct{ spec, resolved, output string }{{gitSpec, oldSHA, "git-one"}, {npmSpec, "1.0.0", "npm-one"}, {local, "", "local-one"}} {
 			var validated struct {
 				Valid bool   `json:"valid"`
 				Name  string `json:"name"`
@@ -355,6 +355,12 @@ func TestPluginCatalogSourcesAndUpdates(t *testing.T) {
 			out := call("plugin.install", map[string]string{"op": "validate", "source": test.spec})
 			if err := json.Unmarshal([]byte(out), &validated); err != nil || !validated.Valid || validated.Name != "local-sample" {
 				t.Fatalf("unexpected validate output: %s (%v)", out, err)
+			}
+			if i > 0 {
+				if _, err := f.catalog.Call(f.ctx, "plugin.install", "", raw(t, map[string]string{"op": "install", "source": test.spec})); !errors.Is(err, errCrossSourceConflict) || errors.Describe(err).Code != "plugin.source_conflict" {
+					t.Fatalf("cross-source overwrite %s must fail with 409 plugin.source_conflict, got: %v", test.spec, err)
+				}
+				call("plugin.control", map[string]string{"op": "uninstall", "name": "local-sample"})
 			}
 			installSource(test.spec)
 			assertCall("local-sample", test.output)
@@ -391,6 +397,7 @@ func TestPluginCatalogSourcesAndUpdates(t *testing.T) {
 		if len(updates) != 4 || updates["local-pinnednpm"].State != "pinned" || updates["local-pinned"].State != "pinned" || registryReads.Load() != npmBefore || pinnedFetches.Load() != 1 {
 			t.Fatalf("pinned or source-less packages were fetched: %+v", updates)
 		}
+		call("plugin.control", map[string]string{"op": "uninstall", "name": "local-sample"})
 		installSource(gitSpec)
 		oldDigest := find("local-sample").UI.Digest
 		if _, err := f.service.ViewDocument(f.ctx, "local-sample", "main", oldDigest, ""); err != nil {
@@ -457,6 +464,7 @@ func TestPluginCatalogSourcesAndUpdates(t *testing.T) {
 			t.Fatalf("source metadata not updated: %+v", row.Source)
 		}
 		revision.Store(0)
+		call("plugin.control", map[string]string{"op": "uninstall", "name": "local-sample"})
 		installSource(npmSpec + "@latest")
 		revision.Store(1)
 		sourceFixtureDirectory(t, other, sourceFixtureBundle("local-tracked", "local-two"))

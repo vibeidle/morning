@@ -748,6 +748,15 @@ func (s *Service) AssessPluginToolApproval(ctx context.Context, toolID string, a
 			var oldRow *model.PluginPackage
 			var oldBundle *model.PluginBundle
 			if existing, err := s.packageRow(ctx, candidate.Manifest.Name); err == nil {
+				if existing.EffectiveOrigin() == model.PluginOriginInstalled {
+					candSpec := ""
+					if in.Source != nil {
+						candSpec = *in.Source
+					}
+					if !sameCanonicalSource(existing.Source.Spec, candSpec) {
+						return morningtool.PluginApprovalAssessment{}, errCrossSourceConflict
+					}
+				}
 				oldRow = &existing
 				if b, readErr := s.readBundleRaw(existing); readErr == nil {
 					oldBundle = &b
@@ -797,7 +806,10 @@ func (s *Service) AssessPluginToolApproval(ctx context.Context, toolID string, a
 				if err != nil || existing.Source.Spec == "" {
 					continue
 				}
-				candidate, _, err := s.sources.resolve(ctx, existing.Source.Spec)
+				candidate, _, err := s.sources.resolveWithOptionsSingle(ctx, existing.Source.Spec, resolveOptions{
+					expectedName:           existing.Name,
+					disallowBranchFallback: isReleaseSemverTag(existing.Source.Revision),
+				})
 				if err != nil {
 					return morningtool.PluginApprovalAssessment{}, agenttool.Correctable(err)
 				}
@@ -1176,7 +1188,11 @@ func (s *Service) ApproveWithOptions(ctx context.Context, name string, opts mode
 }
 
 func (s *Service) approveSourceUpdate(ctx context.Context, existing model.PluginPackage, approver string, opts model.PluginApproveOptions) (model.PluginApprovalResult, error) {
-	bundle, source, err := s.sources.resolve(ctx, existing.Source.Spec)
+	bundle, source, err := s.sources.resolveWithOptionsSingle(ctx, existing.Source.Spec, resolveOptions{
+		expectedName:           existing.Name,
+		disallowBranchFallback: isReleaseSemverTag(existing.Source.Revision),
+		allowSourceFallback:    opts.ExpectedDigest != "",
+	})
 	if err != nil {
 		return model.PluginApprovalResult{}, err
 	}

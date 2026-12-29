@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -381,7 +382,9 @@ type PluginManifest struct {
 	Name         string                  `json:"name"`
 	Version      string                  `json:"version,omitempty"`
 	Title        string                  `json:"title,omitempty"`
+	Titles       map[string]string       `json:"titles,omitempty"`
 	Description  string                  `json:"description"`
+	Descriptions map[string]string       `json:"descriptions,omitempty"`
 	Icon         *PluginIcon             `json:"icon,omitempty"`
 	Author       string                  `json:"author,omitempty"`
 	Homepage     string                  `json:"homepage,omitempty"`
@@ -631,23 +634,26 @@ type PluginPreviewTool struct {
 
 // PluginPreviewSource summarizes a resolved package source for pre-install inspection.
 type PluginPreviewSource struct {
-	Spec      string `json:"spec"`
-	Revision  string `json:"revision"`
-	Integrity string `json:"integrity,omitempty"`
-	Subdir    string `json:"subdir,omitempty"`
+	Spec             string `json:"spec"`
+	Revision         string `json:"revision"`
+	Integrity        string `json:"integrity,omitempty"`
+	Subdir           string `json:"subdir,omitempty"`
+	DiscoveredSubdir string `json:"discoveredSubdir,omitempty"`
+	ResolvedFrom     string `json:"resolvedFrom,omitempty"`
 }
 
 // PluginInstallConflict describes an existing database registration or occupied path colliding with a candidate package.
 type PluginInstallConflict struct {
-	Kind             string `json:"kind"`
-	ExistingOrigin   string `json:"existingOrigin,omitempty"`
-	ExistingVersion  string `json:"existingVersion,omitempty"`
-	ExistingPath     string `json:"existingPath,omitempty"`
-	SameSource       bool   `json:"sameSource,omitempty"`
-	HasGit           bool   `json:"hasGit,omitempty"`
-	IsSymlink        bool   `json:"isSymlink,omitempty"`
-	ExistingError    string `json:"existingError,omitempty"`
-	OverwriteBlocked bool   `json:"overwriteBlocked,omitempty"`
+	Kind               string `json:"kind"`
+	ExistingOrigin     string `json:"existingOrigin,omitempty"`
+	ExistingVersion    string `json:"existingVersion,omitempty"`
+	ExistingPath       string `json:"existingPath,omitempty"`
+	ExistingSourceSpec string `json:"existingSourceSpec,omitempty"`
+	SameSource         bool   `json:"sameSource,omitempty"`
+	HasGit             bool   `json:"hasGit,omitempty"`
+	IsSymlink          bool   `json:"isSymlink,omitempty"`
+	ExistingError      string `json:"existingError,omitempty"`
+	OverwriteBlocked   bool   `json:"overwriteBlocked,omitempty"`
 }
 
 // PluginInstallSourceOptions configures host HTTP plugin installation modes, overwrite behavior, and one-step digest approval.
@@ -662,13 +668,16 @@ type PluginPreview struct {
 	Name                 string                      `json:"name"`
 	Version              string                      `json:"version,omitempty"`
 	Title                string                      `json:"title,omitempty"`
+	Titles               map[string]string           `json:"titles,omitempty"`
 	Digest               string                      `json:"digest,omitempty"`
 	Engines              *PluginEngines              `json:"engines,omitempty"`
 	Permissions          []string                    `json:"permissions,omitempty"`
 	RiskLevel            string                      `json:"riskLevel,omitempty"`
 	Visibility           string                      `json:"visibility,omitempty"`
 	Description          string                      `json:"description"`
+	Descriptions         map[string]string           `json:"descriptions,omitempty"`
 	Readme               string                      `json:"readme,omitempty"`
+	Readmes              map[string]string           `json:"readmes,omitempty"`
 	Changelog            string                      `json:"changelog,omitempty"`
 	AvailableVersions    []PluginVersionEntry        `json:"availableVersions,omitempty"`
 	Channels             map[string]string           `json:"channels,omitempty"`
@@ -690,6 +699,39 @@ type PluginPreview struct {
 	Domains              []string                    `json:"domains,omitempty"`
 	Findings             []scan.Finding              `json:"findings,omitempty"`
 	Conflict             *PluginInstallConflict      `json:"conflict,omitempty"`
+}
+
+// PluginCollectionItemPreview summarizes one discovered plugin entry inside a multi-plugin collection repository.
+type PluginCollectionItemPreview struct {
+	Subdir        string            `json:"subdir"`
+	Spec          string            `json:"spec"`
+	Name          string            `json:"name,omitempty"`
+	Version       string            `json:"version,omitempty"`
+	Title         string            `json:"title,omitempty"`
+	Titles        map[string]string `json:"titles,omitempty"`
+	Description   string            `json:"description,omitempty"`
+	Descriptions  map[string]string `json:"descriptions,omitempty"`
+	Icon          *PluginIcon       `json:"icon,omitempty"`
+	Permissions   []string          `json:"permissions,omitempty"`
+	RiskLevel     string            `json:"riskLevel,omitempty"`
+	Capabilities  []string          `json:"capabilities,omitempty"`
+	Engines       *PluginEngines    `json:"engines,omitempty"`
+	DuplicateName bool              `json:"duplicateName,omitempty"`
+	InvalidError  string            `json:"invalidError,omitempty"`
+}
+
+// PluginCollectionPreview summarizes a multi-plugin repository discovered from a remote source.
+type PluginCollectionPreview struct {
+	Source    PluginPreviewSource           `json:"source"`
+	Items     []PluginCollectionItemPreview `json:"items"`
+	Truncated bool                          `json:"truncated,omitempty"`
+}
+
+// PluginResolveSourceResult holds either a single validated plugin preview or a discovered plugin collection preview.
+type PluginResolveSourceResult struct {
+	Kind       string                   `json:"kind"`
+	Plugin     *PluginPreview           `json:"plugin,omitempty"`
+	Collection *PluginCollectionPreview `json:"collection,omitempty"`
 }
 
 func PluginPoolPath(name string) string { return "/Plugins/" + name }
@@ -1149,6 +1191,7 @@ type PluginDocument struct {
 type PluginSummary struct {
 	Name               string
 	Title              string
+	Titles             map[string]string
 	Icon               *PluginIcon
 	Author             string
 	Homepage           string
@@ -1159,6 +1202,7 @@ type PluginSummary struct {
 	Epoch              string
 	Digest             string
 	Description        string
+	Descriptions       map[string]string
 	Version            string
 	Permissions        []string
 	RiskLevel          string
@@ -1350,8 +1394,10 @@ type PluginViewPackage struct {
 type PluginViewCatalogItem struct {
 	Name           string
 	Title          string
+	Titles         map[string]string
 	Icon           *PluginIcon
 	Description    string
+	Descriptions   map[string]string
 	Version        string
 	Permissions    []string
 	RiskLevel      string
@@ -1760,6 +1806,81 @@ type PluginInvocation struct {
 	Subject  string          `json:"subject"`
 }
 
+// MaxLocalizedReadmes caps the number of auto-recognized root README.<locale>.md files per bundle.
+const MaxLocalizedReadmes = 8
+
+var localizedReadmePattern = regexp.MustCompile(`(?i)^README\.([a-z]{2}(?:-[a-z]{2,4})?)\.md$`)
+
+var iso6391Languages = map[string]bool{
+	"aa": true, "ab": true, "ae": true, "af": true, "ak": true, "am": true, "an": true, "ar": true,
+	"as": true, "av": true, "ay": true, "az": true, "ba": true, "be": true, "bg": true, "bh": true,
+	"bi": true, "bm": true, "bn": true, "bo": true, "br": true, "bs": true, "ca": true, "ce": true,
+	"ch": true, "co": true, "cr": true, "cs": true, "cu": true, "cv": true, "cy": true, "da": true,
+	"de": true, "dv": true, "dz": true, "ee": true, "el": true, "en": true, "eo": true, "es": true,
+	"et": true, "eu": true, "fa": true, "ff": true, "fi": true, "fj": true, "fo": true, "fr": true,
+	"fy": true, "ga": true, "gd": true, "gl": true, "gn": true, "gu": true, "gv": true, "ha": true,
+	"he": true, "hi": true, "ho": true, "hr": true, "ht": true, "hu": true, "hy": true, "hz": true,
+	"ia": true, "id": true, "ie": true, "ig": true, "ii": true, "ik": true, "io": true, "is": true,
+	"it": true, "iu": true, "ja": true, "jv": true, "ka": true, "kg": true, "ki": true, "kj": true,
+	"kk": true, "kl": true, "km": true, "kn": true, "ko": true, "kr": true, "ks": true, "ku": true,
+	"kv": true, "kw": true, "ky": true, "la": true, "lb": true, "lg": true, "li": true, "ln": true,
+	"lo": true, "lt": true, "lu": true, "lv": true, "mg": true, "mh": true, "mi": true, "mk": true,
+	"ml": true, "mn": true, "mr": true, "ms": true, "mt": true, "my": true, "na": true, "nb": true,
+	"nd": true, "ne": true, "ng": true, "nl": true, "nn": true, "no": true, "nr": true, "nv": true,
+	"ny": true, "oc": true, "oj": true, "om": true, "or": true, "os": true, "pa": true, "pi": true,
+	"pl": true, "ps": true, "pt": true, "qu": true, "rm": true, "rn": true, "ro": true, "ru": true,
+	"rw": true, "sa": true, "sc": true, "sd": true, "se": true, "sg": true, "si": true, "sk": true,
+	"sl": true, "sm": true, "sn": true, "so": true, "sq": true, "sr": true, "ss": true, "st": true,
+	"su": true, "sv": true, "sw": true, "ta": true, "te": true, "tg": true, "th": true, "ti": true,
+	"tk": true, "tl": true, "tn": true, "to": true, "tr": true, "ts": true, "tt": true, "tw": true,
+	"ty": true, "ug": true, "uk": true, "ur": true, "uz": true, "ve": true, "vi": true, "vo": true,
+	"wa": true, "wo": true, "xh": true, "yi": true, "yo": true, "za": true, "zh": true, "zu": true,
+}
+
+// ParseLocalizedReadmeLocale extracts the locale subtag from a root README.<locale>.md filename
+// when its primary language subtag is in the ISO-639-1 allowlist.
+func ParseLocalizedReadmeLocale(filename string) (string, bool) {
+	if strings.Contains(filename, "/") {
+		return "", false
+	}
+	match := localizedReadmePattern.FindStringSubmatch(filename)
+	if match == nil {
+		return "", false
+	}
+	locale := match[1]
+	primary, _, _ := strings.Cut(locale, "-")
+	if !iso6391Languages[strings.ToLower(primary)] {
+		return "", false
+	}
+	return locale, true
+}
+
+// LocalizedReadmePaths returns up to MaxLocalizedReadmes root README.<locale>.md paths
+// in deterministic lexicographical order, keeping the first entry on case-insensitive locale collisions.
+func (b PluginBundle) LocalizedReadmePaths() []string {
+	if len(b.Files) == 0 {
+		return nil
+	}
+	seenLower := make(map[string]struct{}, MaxLocalizedReadmes)
+	var out []string
+	for _, p := range slices.Sorted(maps.Keys(b.Files)) {
+		locale, ok := ParseLocalizedReadmeLocale(p)
+		if !ok {
+			continue
+		}
+		lowerLocale := strings.ToLower(locale)
+		if _, dup := seenLower[lowerLocale]; dup {
+			continue
+		}
+		seenLower[lowerLocale] = struct{}{}
+		out = append(out, p)
+		if len(out) >= MaxLocalizedReadmes {
+			break
+		}
+	}
+	return out
+}
+
 // AutoDocFiles returns declared docs plus auto-recognized root README.md / CHANGELOG.md if present in bundle.
 func (b PluginBundle) EffectiveDocs() []string {
 	seen := make(map[string]struct{}, len(b.Manifest.Docs)+2)
@@ -1785,6 +1906,23 @@ func (b PluginBundle) EffectiveDocs() []string {
 func (b PluginBundle) Documents() []PluginDocument {
 	out := []PluginDocument{{Package: b.Manifest.Name, Path: "plugin.json", Name: b.Manifest.Name, Description: b.Manifest.Description}}
 	for _, p := range b.EffectiveDocs() {
+		out = append(out, PluginDocument{Package: b.Manifest.Name, Path: p, Name: b.Manifest.Name, Description: b.Manifest.Description, Content: string(b.Files[p])})
+	}
+	return out
+}
+
+// DisplayDocuments returns Documents plus auto-recognized root README.<locale>.md files for UI display.
+func (b PluginBundle) DisplayDocuments() []PluginDocument {
+	out := b.Documents()
+	seen := make(map[string]struct{}, len(out))
+	for _, doc := range out {
+		seen[doc.Path] = struct{}{}
+	}
+	for _, p := range b.LocalizedReadmePaths() {
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
 		out = append(out, PluginDocument{Package: b.Manifest.Name, Path: p, Name: b.Manifest.Name, Description: b.Manifest.Description, Content: string(b.Files[p])})
 	}
 	return out

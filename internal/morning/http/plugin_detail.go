@@ -59,6 +59,7 @@ type PluginSkillSummaryResp struct {
 type PluginDetailResp struct {
 	Name               string                            `json:"name" binding:"required"`
 	Title              string                            `json:"title,omitempty"`
+	Titles             map[string]string                 `json:"titles,omitempty"`
 	Icon               *PluginIconResp                   `json:"icon,omitempty"`
 	Author             string                            `json:"author,omitempty"`
 	Homepage           string                            `json:"homepage,omitempty"`
@@ -69,6 +70,7 @@ type PluginDetailResp struct {
 	Epoch              string                            `json:"epoch,omitempty"`
 	Digest             string                            `json:"digest,omitempty"`
 	Description        string                            `json:"description" binding:"required"`
+	Descriptions       map[string]string                 `json:"descriptions,omitempty"`
 	Version            string                            `json:"version"`
 	Permissions        []string                          `json:"permissions,omitempty"`
 	RiskLevel          string                            `json:"riskLevel,omitempty" enums:"declarative,sandboxed,standard,elevated"`
@@ -282,6 +284,7 @@ func (s *Service) handleGetPluginDetail(c *gin.Context) {
 	basehttp.Success(c, PluginDetailResp{
 		Name:               summary.Name,
 		Title:              summary.Title,
+		Titles:             summary.Titles,
 		Icon:               summary.Icon,
 		Author:             summary.Author,
 		Homepage:           summary.Homepage,
@@ -292,6 +295,7 @@ func (s *Service) handleGetPluginDetail(c *gin.Context) {
 		Epoch:              summary.Epoch,
 		Digest:             summary.Digest,
 		Description:        summary.Description,
+		Descriptions:       summary.Descriptions,
 		Version:            summary.Version,
 		Permissions:        summary.Permissions,
 		RiskLevel:          summary.RiskLevel,
@@ -334,7 +338,7 @@ func (s *Service) handleGetPluginDetail(c *gin.Context) {
 // handleGetPluginDocs returns declared and auto-recognized documentation files for a plugin package.
 //
 //	@Summary		Get plugin documentation
-//	@Description	Administrator only. Returns declared docs plus auto-recognized root README.md and CHANGELOG.md for the named plugin package.
+//	@Description	Administrator only. Returns declared docs plus auto-recognized root README.md, README.<locale>.md, and CHANGELOG.md for the named plugin package.
 //	@ID				getPluginDocs
 //	@Tags			Tool
 //	@Param			name	path	string	true	"Package name"	maxlength(64)
@@ -361,7 +365,7 @@ func (s *Service) handleGetPluginDocs(c *gin.Context) {
 	if !ok {
 		return
 	}
-	docs, err := s.plugins.Documents(ctx, name)
+	docs, err := s.plugins.DisplayDocuments(ctx, name)
 	if err != nil {
 		basehttp.Fail(c, err)
 		return
