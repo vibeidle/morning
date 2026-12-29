@@ -1,6 +1,6 @@
 # Building and Distributing Engine-Backed Channel Plugins
 
-This guide documents the recommended architecture, packaging, release, and cross-platform supervision conventions for external **Channel plugins** that pair a Morning Admin Plugin with a standalone local **Engine** executable (for example, `vibeidle/morning-plugin-telegram`).
+This guide documents the recommended architecture, packaging, release, and cross-platform supervision conventions for external **Channel plugins** that pair a morning Admin Plugin with a standalone local **Engine** executable (for example, `vibeidle/morning-plugin-telegram`).
 
 > For the Channel wire protocol, see [Channel Developer Guide](../channel/README.md).
 > For `plugin.json` fields and `morning.exec` managed services, see [Authoring Plugins](authoring.md).
@@ -8,7 +8,7 @@ This guide documents the recommended architecture, packaging, release, and cross
 
 ## 1. Repository Naming & Architecture Split
 
-Use the repository naming convention **`morning-plugin-<platform>`** (with the standalone executable named **`<platform>-engine`**) rather than `morning-channel-<platform>`. Keeping "Channel" as Morning's internal protocol concept and exposing "Plugin + Engine" externally avoids ambiguity for users and operators.
+Use the repository naming convention **`morning-plugin-<platform>`** (with the standalone executable named **`<platform>-engine`**) rather than `morning-channel-<platform>`. Keeping "Channel" as morning's internal protocol concept and exposing "Plugin + Engine" externally avoids ambiguity for users and operators.
 
 Keep both deliverables in one repository with a strict responsibility boundary:
 
@@ -17,7 +17,7 @@ morning-plugin-<platform>/
 ├── cmd/<platform>-engine/        # Standalone binary (daemon + ctl CLI + embedded ui:// view)
 ├── internal/                     # Engine runtime, local store, media cache, self-updater
 ├── web/<platform>-view/          # Optional custom Channel View bundled into the engine binary
-├── plugin/                       # Morning Admin Plugin (plugin.json, functions/, view/, README.md, README.zh-CN.md, CHANGELOG.md)
+├── plugin/                       # morning Admin Plugin (plugin.json, functions/, view/, README.md, README.zh-CN.md, CHANGELOG.md)
 ├── scripts/
 │   ├── install.sh                # macOS / Linux engine installer
 │   ├── install.ps1               # Windows engine installer
@@ -25,12 +25,12 @@ morning-plugin-<platform>/
 │   └── build-local.sh            # Local developer build helper
 └── .github/workflows/
     ├── release-engine.yml        # Triggered by engine/v* tags (updates rolling engine-latest pointer)
-    └── release-plugin.yml        # Triggered by v* tags (publishes GitHub Latest Release for Morning)
+    └── release-plugin.yml        # Triggered by v* tags (publishes GitHub Latest Release for morning)
 ```
 
 | Layer | Owns | Does Not Own |
 | --- | --- | --- |
-| **Engine (`<platform>-engine`)** | Upstream protocol connection(s), local SQLite/media storage, `pkg/channel` yamux tunnel & tools, optional embedded `ui://` Channel View, local control IPC server, `ctl` CLI (including `ctl update check\|apply`) | Morning host lifecycle supervision or plugin manifest packaging |
+| **Engine (`<platform>-engine`)** | Upstream protocol connection(s), local SQLite/media storage, `pkg/channel` yamux tunnel & tools, optional embedded `ui://` Channel View, local control IPC server, `ctl` CLI (including `ctl update check\|apply`) | morning host lifecycle supervision or plugin manifest packaging |
 | **Admin Plugin (`plugin/`)** | Installing and updating `<platform>-engine`, supervising the singleton daemon via `morning.exec.{startService,stopService,listServices}`, account onboarding/management UI, global proxy/storage/doctor screens | Protocol sync loops, direct SQLite writes, or secret persistence |
 
 ### Independent Versioning & Compatibility Floors
@@ -51,7 +51,7 @@ For open-source repositories, use **standard GitHub Releases with zero orphan br
 
 | Track | Git Tag | GitHub Release Flags | Attached Assets | Consumer |
 | --- | --- | --- | --- | --- |
-| **Plugin** | `v0.x.y` (`v0.x.y-beta.1`) | Stable: `--latest` when no plugin Latest exists or strictly newer than current plugin Latest, else `--latest=false`; prerelease: `--prerelease --latest=false` | `morning-plugin-<platform>-v<ver>.tar.gz` + `checksums.txt` | Morning host (`github:<owner>/morning-plugin-<platform>`) |
+| **Plugin** | `v0.x.y` (`v0.x.y-beta.1`) | Stable: `--latest` when no plugin Latest exists or strictly newer than current plugin Latest, else `--latest=false`; prerelease: `--prerelease --latest=false` | `morning-plugin-<platform>-v<ver>.tar.gz` + `checksums.txt` | morning host (`github:<owner>/morning-plugin-<platform>`) |
 | **Engine** | `engine/v0.x.y` | **Always `--latest=false`** (`--prerelease` for prereleases) | Platform binary archives + `checksums.txt` | Users / `install.sh` / `ctl update` |
 | **Engine pointer** | `engine-latest` | **Always `--latest=false`** | `engine-manifest.json` (`latest` & `beta` channels) | `install.sh`, `install.ps1`, `internal/updater` |
 
@@ -70,7 +70,7 @@ For open-source repositories, use **standard GitHub Releases with zero orphan br
 
 ### Engine Manifest Schema (`engine-latest/engine-manifest.json`)
 
-Unlike Morning's plugin Release Manifest v1, the engine index is owned by the plugin/engine pair and uses a compact platform-keyed schema:
+Unlike morning's plugin Release Manifest v1, the engine index is owned by the plugin/engine pair and uses a compact platform-keyed schema:
 
 ```json
 {
@@ -108,7 +108,7 @@ Unlike Morning's plugin Release Manifest v1, the engine index is owned by the pl
 
 ### Binary Lookup Order
 
-Install engines into Morning's bin directory by default and resolve them in deterministic order:
+Install engines into morning's bin directory by default and resolve them in deterministic order:
 
 - **macOS / Linux**:
   1. `$MORNING_HOME/bin/<platform>-engine`
@@ -123,7 +123,7 @@ Install engines into Morning's bin directory by default and resolve them in dete
 - Detect Windows with **`globalThis.morning?.context?.os === "windows"`** and read the user home directory from `globalThis.morning?.context?.homeDir`.
 - **Never invoke `/bin/sh` or `/bin/bash` on Windows**:
   - For `ctl` commands on Windows, iterate over candidate executable paths (`<homeDir>\.morning\bin\<platform>-engine.exe`, `<platform>-engine.exe`), invoking `morning.exec.start({ argv: [candidate, "ctl", ...args] })` directly until `status !== "failed_to_start"`.
-  - For `morning.exec.startService`, pass `[resolvedExePath, "daemon"]` directly so Morning supervises the engine process directly without an intermediate shell window.
+  - For `morning.exec.startService`, pass `[resolvedExePath, "daemon"]` directly so morning supervises the engine process directly without an intermediate shell window.
 - **Installers (`scripts/install.sh` & `scripts/install.ps1`)**:
   - Support `--check` / `--json` / `--channel` / `--version` / `--manifest-url` / `--install-dir` (PowerShell equivalents `-Check`, `-Json`, `-Channel`, `-Version`, `-ManifestUrl`, `-InstallDir`).
   - On macOS, avoid a hard dependency on `python3` (which triggers an Xcode CLT prompt on clean machines): prefer `jq`, fall back to macOS's built-in JXA (`osascript -l JavaScript`), and then `python3`. Honor macOS `scutil --proxy` when no proxy environment variables are set.
@@ -143,10 +143,10 @@ Resolve the engine data directory in this precedence order:
 
 1. `--data-dir` flag
 2. `<PLATFORM>_DATA_DIR`
-3. `MORNING_PLUGIN_DATA_DIR` (automatically injected by Morning for managed services and plugin `exec`)
+3. `MORNING_PLUGIN_DATA_DIR` (automatically injected by morning for managed services and plugin `exec`)
 4. `$MORNING_HOME/data/plugins/<plugin>` (resolving `HOME`, `USERPROFILE`, and `os.UserHomeDir()` when `MORNING_HOME` is unset)
 
-Admin Plugin `functions/*.js` should **not** pass `--data-dir`; rely on Morning's injected `MORNING_PLUGIN_DATA_DIR`. Create data directories with `0700` and sensitive files (credentials, sessions, locks, SQLite databases, control sockets) with `0600`.
+Admin Plugin `functions/*.js` should **not** pass `--data-dir`; rely on morning's injected `MORNING_PLUGIN_DATA_DIR`. Create data directories with `0700` and sensitive files (credentials, sessions, locks, SQLite databases, control sockets) with `0600`.
 
 ### Single-Writer Locking, Control IPC & Shutdown
 
@@ -172,11 +172,11 @@ Admin Plugin `functions/*.js` should **not** pass `--data-dir`; rely on Morning'
 
 ## 6. Channel Tool Naming & Custom Channel View (`ui://`)
 
-- **Unprefixed Channel tool names**: Declare Channel extension tools with concise domain names (for example `peer.resolve`, `message.react`, `topic.list`) without repeating the platform name (`telegram.peer.resolve`). Morning automatically namespaces Channel tools under `<channelID>.*`.
+- **Unprefixed Channel tool names**: Declare Channel extension tools with concise domain names (for example `peer.resolve`, `message.react`, `topic.list`) without repeating the platform name (`telegram.peer.resolve`). morning automatically namespaces Channel tools under `<channelID>.*`.
 - **Custom Channel View (`ui://manifest`)**:
-  - Render full-width content beneath Morning's single 44px host header bar (do not stack a redundant second header bar).
-  - Use only Morning's 33 frozen `--morning-*` design tokens (no `:root` overrides or hardcoded `light-dark()`).
-  - Pass raw `media://` references directly to `<mk-avatar>` and `<mk-lightbox>` (pre-resolving to `mygo://localhost/files/...` breaks MorningKit media resolution on Morning Desktop; use `resolveMediaUrl()` only for plain HTML `<img>`/`<video>`/`<audio>` elements).
+  - Render full-width content beneath morning's single 44px host header bar (do not stack a redundant second header bar).
+  - Use only morning's 33 frozen `--morning-*` design tokens (no `:root` overrides or hardcoded `light-dark()`).
+  - Pass raw `media://` references directly to `<mk-avatar>` and `<mk-lightbox>` (pre-resolving to `mygo://localhost/files/...` breaks MorningKit media resolution on morning Desktop; use `resolveMediaUrl()` only for plain HTML `<img>`/`<video>`/`<audio>` elements).
   - When paginating ascending message lists via `pkg/channel.Page`, pass `before: "END"` on the initial query so the newest page loads first instead of clipping at the oldest 50 messages.
   - Emit `channel.updated` whenever connection state transitions (for example `connected ↔ flood_wait` or `auth_expired`), and clear transient cooldown states automatically when timers expire.
 - **Synthetic test fixtures only**: Never commit real account IDs, bot usernames, tokens, phone numbers, or chat content in unit/E2E fixtures.

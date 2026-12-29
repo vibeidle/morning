@@ -3,7 +3,12 @@
 A **morning plugin** is a self-contained directory centered on a strictly validated `plugin.json` manifest. Plugins extend morning across six orthogonal contribution surfaces—`tools`, `skills`, `hooks`, `automation`, `templates`, and `ui`—under an explicit atomic permission model.
 
 > For packaging, Release Manifest v1, and distribution workflows, see [Publishing Plugins](publishing.md).
-> For pairing a Morning Admin Plugin with a standalone Channel Engine binary (`morning-plugin-<platform>`), see [Engine-Backed Channel Plugins](channel-engine-guide.md).
+> For pairing a morning Admin Plugin with a standalone Channel Engine binary (`morning-plugin-<platform>`), see [Engine-Backed Channel Plugins](channel-engine-guide.md).
+
+## Brand & Naming
+
+- **Always lowercase `morning`**: The product brand name is always written in all lowercase as `morning`, even at the start of a sentence or in titles and headings (for example, `morning plugins`, `morning Desktop`, `Connect Telegram to morning`). **Never** capitalize it as `Morning` in plugin `title`/`titles`, `description`/`descriptions`, `README.md`, `CHANGELOG.md`, or UI copy.
+- **Allowed exceptions**: Only proper code, environment variable, HTTP header, or component identifiers may use different casing (for example, `MorningKit`, `MORNING_HOME`, `MORNING_PLUGIN_DATA_DIR`, `X-Morning-View-Scope`).
 
 ## 1. Manifest Contract (`plugin.json`)
 
