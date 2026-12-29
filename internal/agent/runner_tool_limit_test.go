@@ -498,6 +498,286 @@ func TestRunnerFinalTurnCrashRecoveryProbe(t *testing.T) {
 			t.Fatalf("calls=%d disabled=%v finalInst=%v tools=%d text=%q err=%v", calls, sawDisabled, sawFinalInst, tools.calls.Load(), gotText, gotErr)
 		}
 	})
+
+	t.Run("crash_at_skip_overflow_batch_last_commit_before_second_generate", func(t *testing.T) {
+		t.Parallel()
+		h := databasetest.Open(t, database.SQLite)
+		store := agentdb.New(h)
+		ctx := t.Context()
+		sess, err := store.Resolve(ctx, "", "chat", "crash-probe-skip-overflow-commit")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		inputID := seedCheckpointInput(t, store, sess.ID, agentmodel.Checkpoint{
+			Host:      jsontext.Value(`{"probe":"skip_overflow_commit"}`),
+			Phase:     agentmodel.PhaseModel,
+			StepsLeft: 10,
+			ToolsLeft: 2,
+		}, 10, "run skip overflow commit probe")
+
+		svc1 := agent.NewService(store)
+		t.Cleanup(svc1.Close)
+		tools := &countingTools{}
+
+		var model1Calls atomic.Int32
+		model1 := generateFunc(func(_ context.Context, _ llm.Request, _ func(llm.Event) error) (llm.Response, error) {
+			if model1Calls.Add(1) == 1 {
+				return toolCallResponse(
+					llm.ToolCall{ID: "ov1", Name: "lookup", Arguments: jsontext.Value(`{}`)},
+					llm.ToolCall{ID: "ov2", Name: "lookup", Arguments: jsontext.Value(`{}`)},
+					llm.ToolCall{ID: "ov3", Name: "lookup", Arguments: jsontext.Value(`{}`)},
+				), nil
+			}
+			t.Error("second model call must not run after SuspendChat in third ToolResult hook")
+			return response("unexpected second call"), nil
+		})
+
+		var toolResultHooks atomic.Int32
+		req1 := agent.Request{
+			MaxSteps: 10,
+			Tools:    []tool.ResolvedTool{lookupTool()},
+			Hooks: agent.Hooks{
+				ToolResult: func(_ context.Context, _ agent.ToolProjection) {
+					if toolResultHooks.Add(1) == 3 {
+						svc1.SuspendChat()
+					}
+				},
+			},
+			Model: llm.Request{
+				Model:        limitModelSpec(),
+				Instructions: "Skip overflow commit probe.",
+			},
+		}
+		handle1, err := svc1.Start(ctx, agent.Call{
+			SessionID:      sess.ID,
+			RestartEntryID: inputID,
+			CheckpointHost: jsontext.Value(`{"probe":"skip_overflow_commit"}`),
+			Model:          model1,
+			Tools:          tools,
+			Request:        req1,
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc1.Wait(ctx, handle1); err != nil {
+			t.Fatal(err)
+		}
+
+		if model1Calls.Load() != 1 || toolResultHooks.Load() != 3 || tools.calls.Load() != 0 {
+			t.Fatalf("pre-recovery state mismatch: model1Calls=%d toolResultHooks=%d tools=%d", model1Calls.Load(), toolResultHooks.Load(), tools.calls.Load())
+		}
+		_, receiptBefore, err := svc1.Execution(ctx, handle1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if receiptBefore.Checkpoint == nil {
+			t.Fatal("missing checkpoint after SuspendChat in skipOverflowBatch")
+		}
+		if receiptBefore.Checkpoint.Phase != agentmodel.PhaseModel || receiptBefore.Checkpoint.ToolsLeft != 0 || len(receiptBefore.Checkpoint.Calls) != 0 || receiptBefore.Checkpoint.NextTool != 0 {
+			t.Fatalf("checkpoint after skipOverflowBatch commit = %+v, want Phase=model ToolsLeft=0 Calls=empty NextTool=0", receiptBefore.Checkpoint)
+		}
+
+		svc2 := agent.NewService(store)
+		t.Cleanup(svc2.Close)
+		var recoveryCalls int
+		var recoveredDisableTools, recoveredFinalInst bool
+		var unexecutedToolErrCount int
+		var finishResult agent.Result
+		var finishErr error
+		model2 := generateFunc(func(_ context.Context, req llm.Request, _ func(llm.Event) error) (llm.Response, error) {
+			recoveryCalls++
+			recoveredDisableTools = req.DisableTools
+			recoveredFinalInst = strings.Contains(req.Instructions, agent.FinalInstructions)
+			for _, m := range req.Messages {
+				if m.Role == llm.RoleTool && m.IsError {
+					unexecutedToolErrCount++
+				}
+			}
+			return response("recovered after skipOverflowBatch commit"), nil
+		})
+		handle2, err := svc2.Start(ctx, agent.Call{
+			SessionID:      sess.ID,
+			RestartEntryID: inputID,
+			CheckpointHost: jsontext.Value(`{"probe":"skip_overflow_commit"}`),
+			Model:          model2,
+			Tools:          tools,
+			Request: agent.Request{
+				MaxSteps: 10,
+				Tools:    []tool.ResolvedTool{lookupTool()},
+				Model:    llm.Request{Model: limitModelSpec(), Instructions: "Skip overflow commit probe."},
+			},
+		}, func(_ context.Context, _ agent.Handle, res agent.Result, callErr error) error {
+			finishResult, finishErr = res, callErr
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc2.Wait(ctx, handle2); err != nil {
+			t.Fatal(err)
+		}
+		if finishErr != nil {
+			t.Fatalf("recovered run error: %v", finishErr)
+		}
+		if recoveryCalls != 1 || !recoveredDisableTools || !recoveredFinalInst {
+			t.Fatalf("recovery final turn mismatch: calls=%d disabled=%v finalInst=%v", recoveryCalls, recoveredDisableTools, recoveredFinalInst)
+		}
+		if unexecutedToolErrCount != 3 {
+			t.Fatalf("recovery request unexecuted tool error messages = %d, want 3", unexecutedToolErrCount)
+		}
+		if tools.calls.Load() != 0 {
+			t.Fatalf("tools executed = %d, want 0", tools.calls.Load())
+		}
+		if finishResult.Response.Text != "recovered after skipOverflowBatch commit" || !finishResult.Partial {
+			t.Fatalf("recovered result = (text=%q partial=%v), want text preserved and partial=true", finishResult.Response.Text, finishResult.Partial)
+		}
+	})
+}
+
+// TestRunnerLegacyInFlightToolsLeftZeroRecovery verifies M1:
+// resuming a legacy PhaseInFlight checkpoint with ToolsLeft=0, StepsLeft>0, and Prepared.DisableTools=false
+// upgrades the replayed request into a single disabled-tools FinalInstructions turn instead of replaying
+// a tool-enabled request that fails when toolsLeft <= 0.
+func TestRunnerLegacyInFlightToolsLeftZeroRecovery(t *testing.T) {
+	t.Parallel()
+	h := databasetest.Open(t, database.SQLite)
+	store := agentdb.New(h)
+	ctx := t.Context()
+	sess, err := store.Resolve(ctx, "", "chat", "legacy-inflight-tools-zero")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	userMsg := llm.TextMessage(llm.RoleUser, "finish legacy run")
+	userMsgBytes, err := json.Marshal([]llm.Message{userMsg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	userContent := agentdb.NewContent(sess.ID, "json", userMsgBytes)
+	partBytes, err := json.Marshal(userMsg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partContent := agentdb.NewContent(sess.ID, "json", partBytes)
+
+	inputID := base.NewAgentEntryID()
+	modelEntryID := base.NewAgentEntryID()
+	legacyPrepared := llm.Request{
+		Instructions: "Legacy instructions.",
+		DisableTools: false,
+		Tools:        []llm.Tool{{Name: "lookup", Description: "lookup", Parameters: jsontext.Value(`{"type":"object"}`)}},
+	}
+	snapshotBytes, err := json.Marshal(agentmodel.RequestSnapshot{
+		Parameters: jsontext.Value(`{}`),
+		Inputs:     []agentmodel.RequestPart{{ContentID: partContent.ID}},
+		Prepared:   &legacyPrepared,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqContent := agentdb.NewContent(sess.ID, "json", snapshotBytes)
+
+	cp := agentmodel.Checkpoint{
+		Host:         jsontext.Value(`{"legacy":"inflight_zero"}`),
+		Phase:        agentmodel.PhaseInFlight,
+		ModelEntryID: modelEntryID,
+		StepsLeft:    8,
+		ToolsLeft:    0,
+		Retried:      false,
+	}
+	receipt := agentmodel.Execution{
+		Config:         jsontext.Value(`{}`),
+		Status:         "running",
+		StartedAt:      sqltype.NormalizeTime(time.Now()),
+		OutputEntryIDs: []base.AgentEntryID{},
+		Limitations:    []string{},
+		Checkpoint:     &cp,
+	}
+	rawExec, err := sqltype.EncodeJSON(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputRow := agentmodel.Entry{
+		ID:           inputID,
+		SessionID:    sess.ID,
+		InputEntryID: inputID,
+		Kind:         "message",
+		Role:         "user",
+		Source:       "input",
+		Status:       "running",
+		ContentID:    userContent.ID,
+		Execution:    rawExec,
+	}
+	if err := store.Append(ctx, &inputRow, userContent); err != nil {
+		t.Fatal(err)
+	}
+	modelRow := agentmodel.Entry{
+		ID:               modelEntryID,
+		SessionID:        sess.ID,
+		InputEntryID:     inputID,
+		Kind:             "message",
+		Role:             "assistant",
+		Source:           "model",
+		Status:           "running",
+		RequestContentID: reqContent.ID,
+		StartedAt:        sqltype.NormalizeTime(time.Now()),
+	}
+	if err := store.Append(ctx, &modelRow, reqContent, partContent); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := agent.NewService(store)
+	t.Cleanup(svc.Close)
+	tools := &countingTools{}
+
+	var calls int
+	var sawDisabled, sawFinalInst bool
+	var finishResult agent.Result
+	var finishErr error
+	model := generateFunc(func(_ context.Context, req llm.Request, _ func(llm.Event) error) (llm.Response, error) {
+		calls++
+		sawDisabled = req.DisableTools
+		sawFinalInst = strings.Contains(req.Instructions, agent.FinalInstructions)
+		if !req.DisableTools {
+			return toolCallResponse(llm.ToolCall{ID: "legacy_tool", Name: "lookup", Arguments: jsontext.Value(`{}`)}), nil
+		}
+		return response("legacy inflight graceful wrap-up"), nil
+	})
+
+	handle, err := svc.Start(ctx, agent.Call{
+		SessionID:      sess.ID,
+		RestartEntryID: inputID,
+		CheckpointHost: jsontext.Value(`{"legacy":"inflight_zero"}`),
+		Model:          model,
+		Tools:          tools,
+		Request: agent.Request{
+			MaxSteps: 10,
+			Tools:    []tool.ResolvedTool{lookupTool()},
+			Model:    llm.Request{Model: limitModelSpec(), Instructions: "Legacy instructions."},
+		},
+	}, func(_ context.Context, _ agent.Handle, res agent.Result, callErr error) error {
+		finishResult, finishErr = res, callErr
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Wait(ctx, handle); err != nil {
+		t.Fatal(err)
+	}
+	if finishErr != nil {
+		t.Fatalf("legacy PhaseInFlight recovery failed: %v", finishErr)
+	}
+	if calls != 1 || !sawDisabled || !sawFinalInst {
+		t.Fatalf("legacy PhaseInFlight recovery request mismatch: calls=%d disabled=%v finalInst=%v", calls, sawDisabled, sawFinalInst)
+	}
+	if tools.calls.Load() != 0 {
+		t.Fatalf("tools executed = %d, want 0", tools.calls.Load())
+	}
+	if finishResult.Response.Text != "legacy inflight graceful wrap-up" || !finishResult.Partial {
+		t.Fatalf("legacy PhaseInFlight result = (text=%q partial=%v), want preserved text and partial=true", finishResult.Response.Text, finishResult.Partial)
+	}
 }
 
 // TestRunnerLegacyCheckpointToolsLeftCompatibility verifies AC #4:

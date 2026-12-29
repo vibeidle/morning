@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json/v2"
+	"strings"
 
 	agentmodel "github.com/vibeidle/morning/internal/agent/model"
 	base "github.com/vibeidle/morning/internal/base/model"
@@ -134,6 +135,15 @@ func (r *recording) retryModel(ctx context.Context, emit func(llm.Event) error) 
 		req.Messages = append(req.Messages, message)
 		if part.Truncated {
 			req.Truncated = append(req.Truncated, index)
+		}
+	}
+	if next.ToolsLeft <= 0 && !req.DisableTools {
+		req.DisableTools = true
+		if !strings.Contains(req.Instructions, FinalInstructions) {
+			req.Instructions += FinalInstructions
+		}
+		if _, err := fitInput(&req); err != nil {
+			return llm.Response{}, err
 		}
 	}
 	wire := req

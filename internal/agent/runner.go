@@ -232,6 +232,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(llm.Event) erro
 		case agentmodel.PhaseInFlight:
 			if result.Steps == req.MaxSteps || toolsLeft <= 0 {
 				finalTurnDone = true
+				req.Model.DisableTools = true
 			}
 			response, err = r.recording.retryModel(ctx, emit)
 		default:
