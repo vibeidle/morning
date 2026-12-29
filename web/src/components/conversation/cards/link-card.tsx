@@ -64,7 +64,10 @@ function CardFooter({ link, kind }: { link: Link; kind: LinkKind }) {
   const { Icon, label } = kindMeta(kind);
   const iconHref = mediaHref(link.icon);
   const host = link.url ? hostOf(link.url) : "";
-  const sourceLabel = [link.source, kind !== "article" ? label : undefined].filter(Boolean).join(" · ") || host || label;
+  const sourceLabel =
+    [link.source, kind !== "article" ? label : undefined, host]
+      .filter((part, idx, arr) => Boolean(part) && arr.indexOf(part) === idx)
+      .join(" · ") || label;
 
   return (
     <div className="flex items-center justify-between gap-2 border-t border-border-subtle px-3 py-1.5 text-[11px] text-muted-foreground">
@@ -76,10 +79,7 @@ function CardFooter({ link, kind }: { link: Link; kind: LinkKind }) {
         )}
         <span className="truncate">{sourceLabel}</span>
       </span>
-      <span className="flex shrink-0 items-center gap-1">
-        {host && link.source && <span className="max-w-28 truncate">{host}</span>}
-        {link.url && <ArrowUpRight className="size-3 shrink-0" aria-hidden />}
-      </span>
+      {link.url && <ArrowUpRight className="size-3 shrink-0" aria-hidden />}
     </div>
   );
 }

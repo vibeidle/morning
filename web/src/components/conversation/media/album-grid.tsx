@@ -230,7 +230,7 @@ function AlbumCell({
           isVideo ? "cursor-pointer" : "cursor-zoom-in",
         )}
       >
-        {showPosterImg && retry.src && (
+        {showPosterImg && (!isVideo || retry.src) && (
           <img
             src={retry.src}
             alt={isVideo ? "" : name}
@@ -264,7 +264,7 @@ function AlbumCell({
         {isVideo && !compact && (duration || size) && (
           <span className="absolute right-2 bottom-2 flex items-center gap-1.5 rounded-chip bg-media-overlay px-1.5 py-0.5 text-[11px] font-medium text-media-overlay-foreground tabular">
             {duration && <span>{duration}</span>}
-            {!duration && size && <span>{size}</span>}
+            {size && <span>{size}</span>}
           </span>
         )}
 

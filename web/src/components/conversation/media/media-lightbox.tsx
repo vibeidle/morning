@@ -231,6 +231,7 @@ export function MediaLightbox({
               <DialogPrimitive.Close
                 aria-label={effectiveCloseLabel}
                 title={effectiveCloseLabel}
+                style={{ right: "calc(1rem + var(--mygo-titlebar-inset-right, 0px))" }}
                 className="inline-flex size-8 items-center justify-center rounded-pill bg-media-overlay text-media-overlay-foreground transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring outline-none"
               >
                 <X className="size-4" aria-hidden />

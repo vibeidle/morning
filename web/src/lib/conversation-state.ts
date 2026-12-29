@@ -1,0 +1,313 @@
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import type { Message } from "./api";
+import type { ChatSearchParams } from "./chat-link";
+import { stopAllPlayback } from "./media-playback";
+import type { SessionPayload } from "./session-payload";
+import { computeUnreadAnchorID } from "./timeline";
+
+const MAX_RETURN_STACK = 10;
+
+export type ReturnSpot = {
+  messageID: string;
+  time?: string;
+  offsetTopPx: number;
+  searchParams: ChatSearchParams;
+};
+
+export type PendingRestore = {
+  spot: ReturnSpot;
+  seq: number;
+};
+
+export type ConversationInspectorTab = "info" | "members" | "media" | "files" | "links";
+
+export type RightPanelState =
+  | { kind: "none" }
+  | { kind: "inspector"; tab: ConversationInspectorTab }
+  | { kind: "thread"; message: Message };
+
+export type FlashTarget = {
+  messageID: string;
+  excerpt?: string;
+  seq: number;
+};
+
+/** Compare two ChatSearchParams objects field-by-field. */
+export function sameSearchParams(a: ChatSearchParams, b: ChatSearchParams): boolean {
+  return (
+    (a.message ?? "") === (b.message ?? "") &&
+    (a.at ?? "") === (b.at ?? "") &&
+    (a.date ?? "") === (b.date ?? "") &&
+    (a.start ?? "") === (b.start ?? "") &&
+    (a.end ?? "") === (b.end ?? "") &&
+    (a.sender ?? "") === (b.sender ?? "") &&
+    (a.type ?? "") === (b.type ?? "")
+  );
+}
+
+/**
+ * useConversationSessionState owns session-persistent return stack, pending restore,
+ * highlight flash timer, unified right panel mutual exclusion, and playback cleanup.
+ */
+export function useConversationSessionState({
+  channelID,
+  sessionID,
+  asideOpen,
+  closeAside,
+}: {
+  channelID: string;
+  sessionID: string;
+  asideOpen?: boolean;
+  closeAside?: () => void;
+}) {
+  const [returnStack, setReturnStack] = useState<ReturnSpot[]>([]);
+  const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null);
+  const [activeRightPanel, setActiveRightPanel] = useState<RightPanelState>({ kind: "none" });
+  const [flashTarget, setFlashTarget] = useState<FlashTarget | null>(null);
+  const [unreadAnchorID, setUnreadAnchorID] = useState<string | undefined>(undefined);
+  const unreadComputedRef = useRef(false);
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flashSeqRef = useRef(0);
+  const restoreSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      stopAllPlayback();
+      clearTimeout(flashTimerRef.current);
+    };
+  }, [channelID, sessionID]);
+
+  useEffect(() => {
+    if (asideOpen) {
+      setActiveRightPanel({ kind: "none" });
+    }
+  }, [asideOpen]);
+
+  const setRightPanel = useCallback(
+    (updater: RightPanelState | ((prev: RightPanelState) => RightPanelState)) => {
+      setActiveRightPanel((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        if (next.kind !== "none" && asideOpen) {
+          closeAside?.();
+        }
+        return next;
+      });
+    },
+    [asideOpen, closeAside],
+  );
+
+  const triggerFlash = useCallback((messageID: string, excerpt?: string) => {
+    clearTimeout(flashTimerRef.current);
+    const seq = ++flashSeqRef.current;
+    setFlashTarget({ messageID, excerpt, seq });
+    flashTimerRef.current = setTimeout(() => {
+      setFlashTarget((curr) => (curr?.seq === seq ? null : curr));
+    }, 2500);
+  }, []);
+
+  const pushReturnSpot = useCallback((spot: ReturnSpot) => {
+    setReturnStack((prev) => [...prev.slice(-(MAX_RETURN_STACK - 1)), spot]);
+  }, []);
+
+  const popReturnSpot = useCallback((): ReturnSpot | undefined => {
+    let popped: ReturnSpot | undefined;
+    setReturnStack((prev) => {
+      if (prev.length === 0) return prev;
+      popped = prev[prev.length - 1];
+      return prev.slice(0, -1);
+    });
+    return popped;
+  }, []);
+
+  const clearReturnStack = useCallback(() => {
+    setReturnStack([]);
+  }, []);
+
+  const beginRestore = useCallback((spot: ReturnSpot) => {
+    const seq = ++restoreSeqRef.current;
+    setPendingRestore({ spot, seq });
+  }, []);
+
+  const clearPendingRestore = useCallback(() => {
+    setPendingRestore(null);
+  }, []);
+
+  return {
+    returnStack,
+    pushReturnSpot,
+    popReturnSpot,
+    clearReturnStack,
+    pendingRestore,
+    beginRestore,
+    clearPendingRestore,
+    activeRightPanel,
+    setRightPanel,
+    flashTarget,
+    triggerFlash,
+    unreadAnchorID,
+    unreadComputedRef,
+    setUnreadAnchorID,
+  };
+}
+
+/**
+ * useConversationWindowLifecycle runs the window-scoped effects for unread anchor freezing,
+ * M8 return-stack fallback navigation, located-message flash, selection pruning, and Esc arbitration.
+ */
+export function useConversationWindowLifecycle({
+  items,
+  messagesSuccess,
+  hasPreviousPage,
+  sessionLoaded,
+  sessionPayload,
+  unreadComputedRef,
+  setUnreadAnchorID,
+  pendingRestore,
+  currentSearchParams,
+  locating,
+  located,
+  messageID,
+  failure,
+  scanExhausted,
+  onFallbackLocate,
+  clearPendingRestore,
+  flashTarget,
+  triggerFlash,
+  selectMode,
+  setSelectMode,
+  setSelectedIDs,
+  hasReplyTarget,
+  clearReplyTarget,
+  findOpen,
+  closeFind,
+  rightPanelOpen,
+  closeRightPanel,
+}: {
+  items: readonly Message[];
+  messagesSuccess: boolean;
+  hasPreviousPage: boolean;
+  sessionLoaded: boolean;
+  sessionPayload: SessionPayload;
+  unreadComputedRef: React.MutableRefObject<boolean>;
+  setUnreadAnchorID: Dispatch<SetStateAction<string | undefined>>;
+  pendingRestore: PendingRestore | null;
+  currentSearchParams: ChatSearchParams;
+  locating: boolean;
+  located: boolean;
+  messageID?: string;
+  failure: unknown;
+  scanExhausted: boolean;
+  onFallbackLocate: (targetID: string, time?: string) => void;
+  clearPendingRestore: () => void;
+  flashTarget: FlashTarget | null;
+  triggerFlash: (messageID: string, excerpt?: string) => void;
+  selectMode: boolean;
+  setSelectMode: Dispatch<SetStateAction<boolean>>;
+  setSelectedIDs: Dispatch<SetStateAction<Set<string>>>;
+  hasReplyTarget: boolean;
+  clearReplyTarget: () => void;
+  findOpen: boolean;
+  closeFind: () => void;
+  rightPanelOpen: boolean;
+  closeRightPanel: () => void;
+}) {
+  useEffect(() => {
+    if (unreadComputedRef.current || !messagesSuccess || items.length === 0 || !sessionLoaded) return;
+    unreadComputedRef.current = true;
+    const anchorID = computeUnreadAnchorID(items, sessionPayload);
+    if (anchorID) setUnreadAnchorID(anchorID);
+  }, [messagesSuccess, items, sessionLoaded, sessionPayload, unreadComputedRef, setUnreadAnchorID]);
+
+  useEffect(() => {
+    if (!pendingRestore || !messagesSuccess) return;
+    const targetID = pendingRestore.spot.messageID;
+    const onSpotWindow = sameSearchParams(pendingRestore.spot.searchParams, currentSearchParams);
+    const onFallback = locating && messageID === targetID;
+    if (!onSpotWindow && !onFallback) return;
+    const hasTarget = items.some((m) => m.id === targetID);
+    if (hasTarget) return;
+    if (onFallback) {
+      if (failure || scanExhausted || !hasPreviousPage) {
+        clearPendingRestore();
+      }
+      return;
+    }
+    onFallbackLocate(targetID, pendingRestore.spot.time);
+  }, [
+    pendingRestore,
+    messagesSuccess,
+    hasPreviousPage,
+    items,
+    locating,
+    messageID,
+    currentSearchParams,
+    failure,
+    scanExhausted,
+    onFallbackLocate,
+    clearPendingRestore,
+  ]);
+
+  useEffect(() => {
+    if (locating && located && messageID && items.some((m) => m.id === messageID)) {
+      if (!flashTarget || flashTarget.messageID !== messageID) {
+        triggerFlash(messageID);
+      }
+    }
+  }, [locating, located, messageID, items, flashTarget, triggerFlash]);
+
+  useEffect(() => {
+    if (!selectMode) return;
+    setSelectedIDs((prev) => {
+      const present = new Set(items.map((m) => m.id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (present.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [items, selectMode, setSelectedIDs]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      const hasOpenOverlay = Boolean(
+        document.querySelector('[data-state="open"][role="dialog"], [data-state="open"][role="alertdialog"], [data-state="open"][role="menu"]'),
+      );
+      if (hasOpenOverlay) return;
+      if (selectMode) {
+        event.preventDefault();
+        setSelectMode(false);
+        setSelectedIDs(new Set());
+        return;
+      }
+      if (hasReplyTarget) {
+        event.preventDefault();
+        clearReplyTarget();
+        return;
+      }
+      if (findOpen) {
+        event.preventDefault();
+        closeFind();
+        return;
+      }
+      if (rightPanelOpen) {
+        event.preventDefault();
+        closeRightPanel();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    selectMode,
+    setSelectMode,
+    setSelectedIDs,
+    hasReplyTarget,
+    clearReplyTarget,
+    findOpen,
+    closeFind,
+    rightPanelOpen,
+    closeRightPanel,
+  ]);
+}

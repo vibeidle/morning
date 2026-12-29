@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { MediaView } from "./media";
+import { MediaView } from "./conversation/media/media-view";
 
 afterEach(() => {
   cleanup();

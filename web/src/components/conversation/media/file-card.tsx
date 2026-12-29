@@ -83,43 +83,46 @@ export function FileCard({
     );
   }
 
-  return (
-    <div className="flex w-[340px] max-w-full items-center gap-3 rounded-card border bg-card px-3 py-2.5 transition-colors hover:bg-hover">
-      {imageDoc ? (
-        <button
-          type="button"
-          onClick={openImagePreview}
-          aria-label={formatMessage(conversationText.previewImage, { name })}
-          className="relative size-12 shrink-0 overflow-hidden rounded-control border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <img src={href} alt={name} referrerPolicy="no-referrer" className="size-full object-cover" />
-        </button>
-      ) : (
+  if (!imageDoc) {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noreferrer noopener"
+        referrerPolicy="no-referrer"
+        className="flex w-[340px] max-w-full items-center gap-3 rounded-card border bg-card px-3 py-2.5 transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring outline-none"
+      >
         <span className="flex size-10 shrink-0 flex-col items-center justify-center rounded-control bg-muted text-[10px] font-semibold tracking-tight text-foreground">
           {ext ? <span>{ext}</span> : <FileText className="size-4 text-muted-foreground" aria-hidden />}
         </span>
-      )}
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span className="truncate text-sm font-medium text-foreground">{name}</span>
+          <span className="truncate text-xs text-muted-foreground tabular">{detail}</span>
+        </span>
+        <Download className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      </a>
+    );
+  }
+
+  return (
+    <div className="flex w-[340px] max-w-full items-center gap-3 rounded-card border bg-card px-3 py-2.5 transition-colors hover:bg-hover">
+      <button
+        type="button"
+        onClick={openImagePreview}
+        aria-label={formatMessage(conversationText.previewImage, { name })}
+        className="relative size-12 shrink-0 overflow-hidden rounded-control border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <img src={href} alt={name} referrerPolicy="no-referrer" className="size-full object-cover" />
+      </button>
 
       <div className="grid min-w-0 flex-1 gap-0.5">
-        {imageDoc ? (
-          <button
-            type="button"
-            onClick={openImagePreview}
-            className="truncate text-left text-sm font-medium text-foreground hover:underline outline-none"
-          >
-            {name}
-          </button>
-        ) : (
-          <a
-            href={href}
-            target="_blank"
-            rel="noreferrer noopener"
-            referrerPolicy="no-referrer"
-            className="truncate text-sm font-medium text-foreground hover:underline outline-none"
-          >
-            {name}
-          </a>
-        )}
+        <button
+          type="button"
+          onClick={openImagePreview}
+          className="truncate text-left text-sm font-medium text-foreground hover:underline outline-none"
+        >
+          {name}
+        </button>
         <span className="truncate text-xs text-muted-foreground tabular">{detail}</span>
       </div>
 
@@ -138,7 +141,7 @@ export function FileCard({
         <Download className="size-4" aria-hidden />
       </a>
 
-      {imageDoc && !lightbox && (
+      {!lightbox && (
         <MediaLightbox src={href} alt={name} open={localPreview} onOpenChange={setLocalPreview} />
       )}
     </div>

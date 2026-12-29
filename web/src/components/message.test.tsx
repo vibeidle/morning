@@ -7,7 +7,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { Payload } from "@/lib/message-payload";
 import type { Message } from "@/lib/api";
-import { MessageItem, shouldGroup } from "./message";
+import { shouldGroupMessages as shouldGroup } from "@/lib/timeline";
+import { MessageRow as MessageItem } from "./conversation";
 
 beforeEach(() => chooseLocale("zh-Hans"));
 
@@ -64,7 +65,7 @@ describe("MessageItem layout", () => {
       </>,
     );
     expect(screen.getByText("Bob 加入了群聊")).toBeTruthy();
-    expect(screen.getByText("Alice撤回了一条消息")).toBeTruthy();
+    expect(screen.getByText("Alice 撤回了一条消息")).toBeTruthy();
     expect(screen.queryByText("Alice")).toBeNull();
   });
 
@@ -142,8 +143,8 @@ describe("payload driven content", () => {
   });
 
   it("routes a structured link thumbnail through the media proxy", () => {
-    render(<MessageItem message={{ ...base, type: "link", payload: { link: { url: "https://news.example.com/p", title: "标题", thumbnail: "media://file_0000000000e008000000000001" } } }} />);
-    expect(screen.getByRole("img", { name: messageText.image }).getAttribute("src")).toBe("/files/file_0000000000e008000000000001");
+    const { container } = render(<MessageItem message={{ ...base, type: "link", payload: { link: { url: "https://news.example.com/p", title: "标题", thumbnail: "media://file_0000000000e008000000000001" } } }} />);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("/files/file_0000000000e008000000000001");
   });
 
   it("shows a structured location on an OpenStreetMap preview", () => {
@@ -167,27 +168,27 @@ describe("payload driven content", () => {
     expect(card.textContent).toContain("Alice");
   });
 
-  it("lists inline forwarded records and collapses long ones", () => {
+  it("lists forwarded record previews and opens the modal viewer for full records", () => {
     const item = (i: number) => ({ senderName: `成员${i}`, time: `2026-09-24T18:${String(10 + i).padStart(2, "0")}:00Z`, type: "text", content: `消息 ${i}` });
     const { unmount } = render(<MessageItem message={{ ...base, type: "forward", submessages: [item(0), item(1)], payload: { forward: { title: "群聊的聊天记录" } } }} />);
     expect(screen.getByText("群聊的聊天记录")).toBeTruthy();
-    expect(screen.getByText("成员1")).toBeTruthy();
+    expect(screen.getByText(/成员1/)).toBeTruthy();
     expect(screen.getByText("消息 1")).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
     unmount();
 
     render(<MessageItem message={{ ...base, type: "forward", submessages: Array.from({ length: 9 }, (_, i) => item(i)), payload: { forward: { title: "记录" } } }} />);
     expect(screen.queryByText("成员8")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: formatMessage(messageText.expandAllTotal, { count: 9 }) }));
+    fireEvent.click(screen.getByRole("button", { name: /打开合并转发详情|Open forwarded messages/i }));
     expect(screen.getByText("成员8")).toBeTruthy();
   });
 
-  it("renders media inside a forwarded record", () => {
+  it("renders media inside a forwarded record modal", () => {
     render(
       <MessageItem
         message={{ ...base, type: "forward", submessages: [{ senderName: "甲", type: "image", media: [{ url: "media://file_0000000000e008000000000002", type: "image", name: "照片.jpg" }] }], payload: { forward: { title: "记录" } } }}
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: /打开合并转发详情|Open forwarded messages/i }));
     expect(screen.getByRole("img", { name: "照片.jpg" }).getAttribute("src")).toBe("/files/file_0000000000e008000000000002");
   });
 
@@ -275,6 +276,7 @@ describe("payload driven content", () => {
 
   it("uses a forwarded record type for inline media", async () => {
     render(<MessageItem message={{ ...base, type: "forward", submessages: [{ type: "video", content: "![New label](media://file_0000000000e008000000000004)" }] }} />);
+    fireEvent.click(screen.getByRole("button", { name: /打开合并转发详情|Open forwarded messages/i }));
     expect(await screen.findByRole("button", { name: playVideo("New label") })).toBeTruthy();
   });
 
@@ -282,13 +284,14 @@ describe("payload driven content", () => {
     const url = "media://file_0000000000e008000000000004";
     const media = [{ url, type: "video" }];
     render(<MessageItem message={{ ...base, type: "forward", media: location === "outer" ? media : undefined, submessages: [{ type: "mixed", content: `![Arbitrary label](${url})`, media: location === "record" ? media : undefined }] }} />);
+    fireEvent.click(screen.getByRole("button", { name: /打开合并转发详情|Open forwarded messages/i }));
     expect(await screen.findByRole("button", { name: playVideo("Arbitrary label") })).toBeTruthy();
     expect(screen.getAllByRole("button", { name: videoControl() })).toHaveLength(1);
   });
 
   it("shows a voice transcript from payload", () => {
     render(<MessageItem message={{ ...base, type: "voice", payload: { transcript: "你好，测试。" }, media: [{ url: "media://file_0000000000e008000000000004", type: "voice", name: "v.wav", durationMs: 3200 }] }} />);
-    expect(screen.getByText(`${messageText.transcript}你好，测试。`)).toBeTruthy();
+    expect(screen.getByText("你好，测试。")).toBeTruthy();
   });
 
   it("shows a video as its cover with duration and size, and plays it in a dialog", async () => {

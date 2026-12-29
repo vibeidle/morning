@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { ArrowLeft, CloudOff, ExternalLink, Lock, MessageSquareOff } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { MessageItem } from "@/components/message";
+import { MessageRow } from "@/components/conversation";
 import { Button } from "@/components/ui/button";
 import { Badge, LoadError, Spinner } from "@/components/ui/display";
 import { ApiError, client, errorMessage, unwrap, type Message, type Page, type Schemas } from "@/lib/api";
@@ -384,7 +384,7 @@ function EvidencePeekDrawer({ uri, onClose }: { uri: string; onClose: () => void
                     isTarget && "border border-primary/50 bg-primary-soft ring-1 ring-primary/25",
                   )}
                 >
-                  <MessageItem message={message} />
+                  <MessageRow message={message} readOnly />
                 </div>
               );
             })}

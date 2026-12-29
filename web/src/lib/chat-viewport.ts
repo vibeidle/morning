@@ -61,7 +61,7 @@ export function useChatViewport(
    */
   const recordAnchor = useCallback(() => {
     const el = scroller.current;
-    const rows = content.current?.children;
+    const rows = content.current?.querySelectorAll<HTMLElement>("[data-mid]");
     if (!el || !rows?.length) return;
     const top = el.getBoundingClientRect().top;
     let lo = 0;
@@ -71,8 +71,8 @@ export function useChatViewport(
       if (rows[mid].getBoundingClientRect().bottom > top) hi = mid;
       else lo = mid + 1;
     }
-    const row = rows[lo] as HTMLElement;
-    if (row.dataset.mid) {
+    const row = rows[lo];
+    if (row?.dataset.mid) {
       anchor.current = { id: row.dataset.mid, top: row.getBoundingClientRect().top - top };
     }
   }, []);

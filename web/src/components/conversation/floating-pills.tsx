@@ -1,5 +1,6 @@
 import { ArrowDown, Undo2 } from "lucide-react";
 import { useLocale } from "@/locales/runtime";
+import { chatText } from "@/locales/chat";
 import { conversationText } from "@/locales/conversation";
 import { formatMessage } from "@/locales/format-message";
 
@@ -28,7 +29,9 @@ export function FloatingPills({
   const latestLabel =
     unreadCount > 0
       ? formatMessage(conversationText.backToLatestCount, { count: unreadCount })
-      : conversationText.backToLatest;
+      : hasNewMessages
+        ? chatText.newMessagesBackToLatest
+        : conversationText.backToLatest;
 
   return (
     <div className="pointer-events-none absolute right-4 bottom-3 z-20 flex flex-wrap items-center justify-end gap-2 docked:right-6">
@@ -47,6 +50,7 @@ export function FloatingPills({
         <button
           type="button"
           onClick={onBackToLatest}
+          aria-label={unreadCount > 0 ? latestLabel : chatText.backToLatestMessage}
           className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-pill border bg-popover px-3 text-xs font-medium text-foreground shadow-md transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring outline-none"
         >
           {(hasNewMessages || unreadCount > 0) && (

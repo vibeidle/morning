@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 import { ChevronLeft, ChevronRight, Copy, Download, ExternalLink, File, FileArchive, FileCode2, FileSpreadsheet, FileText, Film, Image as ImageIcon, Music, Trash2, Unlink, X } from "lucide-react";
 import { toast } from "sonner";
 import { StatusBadge, TechInfo } from "@/components/common";
-import { Lightbox } from "@/components/media";
+import { MediaLightbox } from "@/components/conversation/media/media-lightbox";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { KeyValue, Spinner } from "@/components/ui/display";
@@ -279,7 +279,7 @@ export function FilePreviewDrawer({
           >
             <img src={href} alt={fileName} referrerPolicy="no-referrer" className="max-h-72 max-w-full rounded-control object-contain" />
           </button>
-          {lightboxOpen && <Lightbox src={href} alt={fileName} open={lightboxOpen} onOpenChange={setLightboxOpen} />}
+          {lightboxOpen && <MediaLightbox src={href} alt={fileName} open={lightboxOpen} onOpenChange={setLightboxOpen} />}
         </div>
       );
     }

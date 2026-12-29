@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Download, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Lightbox } from "@/components/media";
+import { MediaLightbox } from "@/components/conversation/media/media-lightbox";
 import { parseFileReference } from "@/lib/file-reference";
 import { fileHref, formatBytes, mediaHref } from "@/lib/utils";
 import { shellText as t } from "@/locales/workspace";
@@ -57,7 +57,7 @@ export function DocumentImage({ reference, alt, title }: { reference: string; al
     <button type="button" aria-label={name} className="inline-block max-w-full cursor-zoom-in rounded-control outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setOpen(true)}>
       <img src={href} alt={alt || ""} title={title} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="block h-auto max-w-full" />
     </button>
-    {open && <Lightbox src={href} alt={name} open={open} onOpenChange={setOpen} closeLabel={t("DocCloseImage")} />}
+    {open && <MediaLightbox src={href} alt={name} open={open} onOpenChange={setOpen} closeLabel={t("DocCloseImage")} />}
   </>;
 }
 

@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronRight, MessagesSquare } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
 import { messageText } from "@/locales/message";
@@ -80,6 +80,7 @@ export function ForwardDialog({
 }) {
   useLocale();
   const parentLightbox = useConversationLightbox();
+  const parentMedia = useContext(MessageMedia);
   const [stack, setStack] = useState<ForwardFrame[]>([{ title, items }]);
   const [suspended, setSuspended] = useState(false);
   const [localLightbox, setLocalLightbox] = useState<{
@@ -310,7 +311,7 @@ export function ForwardDialog({
                           ) : (
                             item.content && (
                               <div className="text-sm text-foreground">
-                                <MessageMedia.Provider value={item.media?.length ? item.media : NO_MEDIA}>
+                                <MessageMedia.Provider value={item.media?.length ? item.media : parentMedia}>
                                   <ForwardMarkdown text={item.content} channelID={channelID} mediaType={item.type} />
                                 </MessageMedia.Provider>
                               </div>

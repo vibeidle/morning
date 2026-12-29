@@ -1,5 +1,6 @@
 import { useRef, type ReactNode } from "react";
 import { useLocale } from "@/locales/runtime";
+import { chatText } from "@/locales/chat";
 import { conversationText } from "@/locales/conversation";
 import type { Message } from "@/lib/api";
 import type { Contact, Quote } from "@/lib/message-payload";
@@ -39,6 +40,7 @@ export type TimelineProps = {
   readOnly?: boolean;
   highlightID?: string;
   highlightExcerpt?: string;
+  locatedID?: string;
   selectMode?: boolean;
   selectedIDs?: ReadonlySet<string>;
   onToggleSelect?: (messageID: string, shiftKey: boolean, orderedSelectableIDs: string[]) => void;
@@ -70,6 +72,7 @@ export function Timeline({
   readOnly,
   highlightID,
   highlightExcerpt,
+  locatedID,
   selectMode,
   selectedIDs,
   onToggleSelect,
@@ -96,10 +99,11 @@ export function Timeline({
     .map((r) => r.primary.id);
 
   return (
-    <div className="py-2">
+    <>
       {rows.map((row) => {
         const msgIDs = row.messages.map((m) => m.id);
         const isHighlighted = Boolean(highlightID && msgIDs.includes(highlightID));
+        const isLocated = Boolean(locatedID && msgIDs.includes(locatedID));
         const isSelected = Boolean(selectedIDs && selectedIDs.has(row.primary.id));
         const senderID = row.primary.senderID;
 
@@ -108,6 +112,8 @@ export function Timeline({
             key={row.key}
             data-mid={row.primary.id}
             data-mids={msgIDs.length > 1 ? msgIDs.join(",") : undefined}
+            data-located={isLocated ? "true" : undefined}
+            aria-label={isLocated ? chatText.locatingMessage : undefined}
           >
             {row.showDayDivider && <DayDivider time={row.primary.time} />}
             {row.showUnreadDivider && <UnreadDivider />}
@@ -148,6 +154,6 @@ export function Timeline({
           </div>
         );
       })}
-    </div>
+    </>
   );
 }

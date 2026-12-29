@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { Database, Filter, Search, TextSearch, User, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Database, Filter, Search, TextSearch, User, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { DateJumpPopover } from "@/components/channel/date-jump-popover";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,8 @@ import { isLocalAgentChannelType } from "@/lib/local-agents";
 import { modShortcut } from "@/lib/platform";
 import { cn, formatRelative } from "@/lib/utils";
 import { chatText } from "@/locales/chat";
+import { conversationText } from "@/locales/conversation";
+import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
 
 type ChannelTool = Schemas["http.ChannelToolSpecResp"];
@@ -27,13 +29,29 @@ type SearchSchema = {
   additionalProperties?: FieldSchema;
 };
 type ToolSearch = { name: string; argumentsFor: (term: string) => Record<string, string | number> };
-type SearchItem = {
+export type SearchItem = {
   id?: string;
   sessionID: string;
   senderID?: string;
   senderName?: string;
   content?: string;
   time?: string;
+};
+
+export type SessionFindState = {
+  open: boolean;
+  keyword: string;
+  submitted: boolean;
+  hits: SearchItem[];
+  activeIndex: number;
+};
+
+export const INITIAL_SESSION_FIND_STATE: SessionFindState = {
+  open: false,
+  keyword: "",
+  submitted: false,
+  hits: [],
+  activeIndex: -1,
 };
 type SearchMode =
   | { mode: "local-agent-tool" | "external-tool"; tool: ToolSearch }
@@ -373,6 +391,8 @@ export function SessionFindBar({
   source,
   localAgent = false,
   open,
+  findState,
+  onFindStateChange,
   senderID,
   senders = [],
   type,
@@ -386,6 +406,7 @@ export function SessionFindBar({
   onClearDate,
   onClearAllFilters,
   onSelectHit,
+  onStepHit,
   onClose,
 }: {
   channel: Channel;
@@ -394,6 +415,8 @@ export function SessionFindBar({
   source?: string;
   localAgent?: boolean;
   open: boolean;
+  findState?: SessionFindState;
+  onFindStateChange?: (updater: (prev: SessionFindState) => SessionFindState) => void;
   senderID?: string;
   senders?: { id: string; label: string }[];
   type?: string;
@@ -407,13 +430,48 @@ export function SessionFindBar({
   onClearDate?: () => void;
   onClearAllFilters?: () => void;
   onSelectHit: (hit: Message) => void;
+  onStepHit?: (hit: Message) => void;
   onClose: () => void;
 }) {
   useLocale();
   const inputRef = useRef<HTMLInputElement>(null);
-  const [keyword, setKeyword] = useState("");
-  const [submitted, setSubmitted] = useState(false);
+  const [localKeyword, setLocalKeyword] = useState("");
+  const [localSubmitted, setLocalSubmitted] = useState(false);
+  const [localHits, setLocalHits] = useState<SearchItem[]>([]);
+  const [localActiveIndex, setLocalActiveIndex] = useState(-1);
   const [backupNotReady, setBackupNotReady] = useState(false);
+
+  const controlled = Boolean(findState && onFindStateChange);
+  const keyword = controlled ? findState!.keyword : localKeyword;
+  const submitted = controlled ? findState!.submitted : localSubmitted;
+  const hits = controlled ? findState!.hits : localHits;
+  const activeIndex = controlled ? findState!.activeIndex : localActiveIndex;
+
+  const setKeyword = (next: string) => {
+    if (controlled) {
+      onFindStateChange!((prev) => ({ ...prev, keyword: next }));
+    } else {
+      setLocalKeyword(next);
+    }
+  };
+
+  const setSubmitted = (next: boolean) => {
+    if (controlled) {
+      onFindStateChange!((prev) => ({ ...prev, submitted: next }));
+    } else {
+      setLocalSubmitted(next);
+    }
+  };
+
+  const setHitsAndIndex = (nextHits: SearchItem[], nextIndex: number) => {
+    if (controlled) {
+      onFindStateChange!((prev) => ({ ...prev, hits: nextHits, activeIndex: nextIndex }));
+    } else {
+      setLocalHits(nextHits);
+      setLocalActiveIndex(nextIndex);
+    }
+  };
+
   const searchMode = resolveSearchMode(channel, tools, source, sessionID);
   const { mode } = searchMode;
   const unavailable = mode === "unavailable";
@@ -460,6 +518,9 @@ export function SessionFindBar({
         }
       }
       return [];
+    },
+    onSuccess: (found) => {
+      setHitsAndIndex(found, found.length > 0 ? 0 : -1);
     },
   });
 
@@ -510,7 +571,19 @@ export function SessionFindBar({
         ? chatText.searchViaChannelTool
         : chatText.searchInBackup;
 
-  const hits = search.data ?? [];
+  const selectableHits = hits.filter((h) => Boolean(h.id));
+  const stepHit = (delta: number) => {
+    if (selectableHits.length === 0) return;
+    const base = activeIndex >= 0 && activeIndex < selectableHits.length ? activeIndex : 0;
+    const nextIdx = (base + delta + selectableHits.length) % selectableHits.length;
+    setHitsAndIndex(hits, nextIdx);
+    const hit = selectableHits[nextIdx];
+    if (hit?.id) {
+      const msg = { ...hit, type: "text" } as Message;
+      if (onStepHit) onStepHit(msg);
+      else onSelectHit(msg);
+    }
+  };
 
   return (
     <div className="relative shrink-0 border-b bg-background">
@@ -554,6 +627,7 @@ export function SessionFindBar({
                 onClick={() => {
                   setKeyword("");
                   setSubmitted(false);
+                  setHitsAndIndex([], -1);
                   search.reset();
                 }}
                 className="absolute right-2 rounded p-0.5 text-faint hover:text-foreground"
@@ -575,6 +649,37 @@ export function SessionFindBar({
             </Button>
           )}
         </form>
+
+        {submitted && selectableHits.length > 0 && (
+          <div className="flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground">
+            <span className="px-1 tabular">
+              {formatMessage(conversationText.searchHitCounter, {
+                current: Math.max(1, (activeIndex >= 0 ? activeIndex : 0) + 1),
+                total: selectableHits.length,
+              })}
+            </span>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={conversationText.searchPrevHit}
+              title={conversationText.searchPrevHit}
+              onClick={() => stepHit(-1)}
+            >
+              <ChevronUp className="size-3.5" aria-hidden />
+            </Button>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={conversationText.searchNextHit}
+              title={conversationText.searchNextHit}
+              onClick={() => stepHit(1)}
+            >
+              <ChevronDown className="size-3.5" aria-hidden />
+            </Button>
+          </div>
+        )}
 
         <div className="flex shrink-0 items-center gap-1">
           {!localAgent && onChangeSender && (
@@ -629,6 +734,7 @@ export function SessionFindBar({
               aria-label={chatText.clearSearch}
               onClick={() => {
                 setSubmitted(false);
+                setHitsAndIndex([], -1);
                 search.reset();
               }}
               className="rounded p-0.5 text-faint hover:text-foreground"
@@ -644,11 +750,12 @@ export function SessionFindBar({
             ) : (
               <ul className="divide-y">
                 {hits.map((hit, index) => {
+                  const isActiveHit = index === activeIndex;
                   const content = (
                     <>
                       <div className="flex items-baseline justify-between gap-2 text-xs">
                         <span className="truncate font-medium text-foreground">{hit.senderName || hit.senderID}</span>
-                        {hit.time && <span className="shrink-0 text-[11px] text-faint tabular">{formatRelative(hit.time)}</span>}
+                        {hit.time && <span className="shrink-0 text-[11px] text-muted-foreground tabular">{formatRelative(hit.time)}</span>}
                       </div>
                       <p className="line-clamp-2 text-xs text-muted-foreground">{hit.content}</p>
                     </>
@@ -658,8 +765,14 @@ export function SessionFindBar({
                       {hit.id ? (
                         <button
                           type="button"
-                          onClick={() => onSelectHit({ ...hit, type: "text" } as Message)}
-                          className="flex w-full flex-col gap-0.5 px-3 py-2 text-left transition-colors hover:bg-hover"
+                          onClick={() => {
+                            setHitsAndIndex(hits, index);
+                            onSelectHit({ ...hit, type: "text" } as Message);
+                          }}
+                          className={cn(
+                            "flex w-full flex-col gap-0.5 px-3 py-2 text-left transition-colors hover:bg-hover",
+                            isActiveHit && "bg-selected",
+                          )}
                         >
                           {content}
                         </button>
