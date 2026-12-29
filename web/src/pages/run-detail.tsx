@@ -386,7 +386,7 @@ export default function RunDetailPage() {
   const navigate = useNavigate();
   const run = useRunDetail(runID);
   const activeRun = isActiveStatus(run.data?.status);
-  const trace = useRunTrace(runID, activeRun);
+  const trace = useRunTrace(runID, { active: activeRun, detail: run.data });
   const liveNow = useLiveNow(activeRun);
   const [deleting, setDeleting] = useState(false);
   const [followUpPrompt, setFollowUpPrompt] = useState("");
