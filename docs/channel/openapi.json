@@ -638,8 +638,8 @@
             "description": "Mentions is the message's mention list."
           },
           "payload": {
-            "description": "Payload is a source extension JSON object; omission means absent. Standard fields include quote, link, location, contact, forward, transcript, and turn. All read paths limit payload to 512 KiB; on-demand blocks use submessage.list.",
-            "type": "object"
+            "$ref": "#/components/schemas/MessagePayload",
+            "description": "Payload is a source extension JSON object; omission means absent. Standard optional fields are defined by MessagePayload. Unknown enum values and unreadable fields are treated as absent. All read paths limit payload to 512 KiB; on-demand blocks use submessage.list."
           },
           "isMentionSelf": {
             "type": "boolean",
@@ -719,8 +719,8 @@
             "description": "LastMessageTime is the source-reported last-message time; zero means unknown, not local archival progress."
           },
           "payload": {
-            "description": "Payload is a source extension JSON object; omission means absent.",
-            "type": "object"
+            "$ref": "#/components/schemas/SessionPayload",
+            "description": "Payload is a source extension JSON object; omission means absent. Standard optional fields are defined by SessionPayload."
           },
           "content": {
             "type": "string",
@@ -731,6 +731,859 @@
           "id",
           "content"
         ]
+      },
+      "MessagePayload": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Optional standard structured fields inside Message.payload. All fields are optional; consumers ignore unknown enum values or unreadable fields without discarding valid sibling fields.",
+        "properties": {
+          "quote": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "messageID": {
+                "type": "string"
+              },
+              "senderID": {
+                "type": "string"
+              },
+              "senderName": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "type": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "sessionID": {
+                "type": "string"
+              },
+              "sessionName": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "boolean"
+              },
+              "entities": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "thumbnail": {
+                "type": "string",
+                "description": "media:// reference for a quoted attachment preview."
+              },
+              "deleted": {
+                "type": "boolean"
+              }
+            }
+          },
+          "link": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "thumbnail": {
+                "type": "string",
+                "description": "media:// reference for the cover image."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "article",
+                  "video",
+                  "live",
+                  "product",
+                  "post",
+                  "music",
+                  "app"
+                ],
+                "description": "Unknown values are treated as article."
+              },
+              "author": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "handle": {
+                    "type": "string"
+                  },
+                  "avatar": {
+                    "type": "string",
+                    "description": "media:// reference."
+                  }
+                }
+              },
+              "icon": {
+                "type": "string",
+                "description": "media:// reference."
+              },
+              "durationMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "aspectRatio": {
+                "type": "number"
+              },
+              "price": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "live",
+                  "ended",
+                  "scheduled"
+                ]
+              },
+              "metrics": {
+                "type": "object",
+                "properties": {
+                  "views": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "likes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "comments": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "shares": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "viewers": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "sold": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "location": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "latitude": {
+                "type": "number"
+              },
+              "longitude": {
+                "type": "number"
+              },
+              "name": {
+                "type": "string"
+              },
+              "address": {
+                "type": "string"
+              },
+              "scale": {
+                "type": "integer"
+              },
+              "liveUntil": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "contact": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "contactID": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "avatar": {
+                "type": "string",
+                "description": "media:// reference or public HTTP(S) URL."
+              },
+              "handle": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "bot",
+                  "group",
+                  "channel",
+                  "organization"
+                ]
+              }
+            }
+          },
+          "forward": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "transcript": {
+            "type": "string"
+          },
+          "transcriptState": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "failed"
+            ]
+          },
+          "entities": {
+            "type": "array",
+            "description": "UTF-16 code-unit spans into Message.content. Omission renders content as Markdown; an empty array renders unstyled plain text.",
+            "items": {
+              "type": "object",
+              "required": [
+                "type",
+                "offset",
+                "length"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "bold",
+                    "italic",
+                    "underline",
+                    "strikethrough",
+                    "code",
+                    "pre",
+                    "blockquote",
+                    "spoiler",
+                    "link",
+                    "mention",
+                    "hashtag",
+                    "command",
+                    "emoji"
+                  ]
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "length": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "url": {
+                  "type": "string"
+                },
+                "language": {
+                  "type": "string"
+                },
+                "contactID": {
+                  "type": "string"
+                },
+                "image": {
+                  "type": "string",
+                  "description": "media:// reference."
+                }
+              }
+            }
+          },
+          "forwardOrigin": {
+            "type": "object",
+            "properties": {
+              "senderID": {
+                "type": "string"
+              },
+              "senderName": {
+                "type": "string"
+              },
+              "senderHandle": {
+                "type": "string"
+              },
+              "sessionID": {
+                "type": "string"
+              },
+              "sessionName": {
+                "type": "string"
+              },
+              "messageID": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "mediaHints": {
+            "type": "array",
+            "description": "Per-attachment display hints aligned by index with Message.media.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "presentation": {
+                  "type": "string",
+                  "enum": [
+                    "note",
+                    "animation"
+                  ]
+                },
+                "spoiler": {
+                  "type": "boolean"
+                },
+                "waveform": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                },
+                "preview": {
+                  "type": "string",
+                  "description": "media:// reference."
+                }
+              }
+            }
+          },
+          "reactions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "count"
+              ],
+              "properties": {
+                "emoji": {
+                  "type": "string"
+                },
+                "image": {
+                  "type": "string",
+                  "description": "media:// reference."
+                },
+                "name": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "chosen": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "poll": {
+            "type": "object",
+            "required": [
+              "question",
+              "options"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "question": {
+                "type": "string"
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "text"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "votes": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "chosen": {
+                      "type": "boolean"
+                    },
+                    "correct": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "multiple": {
+                "type": "boolean"
+              },
+              "quiz": {
+                "type": "boolean"
+              },
+              "anonymous": {
+                "type": "boolean"
+              },
+              "closed": {
+                "type": "boolean"
+              },
+              "closesAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "totalVoters": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "explanation": {
+                "type": "string"
+              }
+            }
+          },
+          "inlineKeyboard": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "text",
+                  "kind"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "url",
+                      "copy",
+                      "callback"
+                    ]
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "copyText": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "notice": {
+            "type": "object",
+            "properties": {
+              "appName": {
+                "type": "string"
+              },
+              "icon": {
+                "type": "string",
+                "description": "media:// reference."
+              },
+              "level": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "success",
+                  "warning",
+                  "error"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "label",
+                    "value"
+                  ],
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    },
+                    "unit": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "url": {
+                "type": "string"
+              },
+              "urlLabel": {
+                "type": "string"
+              }
+            }
+          },
+          "announcement": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              }
+            }
+          },
+          "call": {
+            "type": "object",
+            "required": [
+              "kind",
+              "status"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "voice",
+                  "video"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "missed",
+                  "declined",
+                  "canceled",
+                  "busy",
+                  "ongoing"
+                ]
+              },
+              "durationMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "participants": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "payment": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "red_packet",
+                  "transfer",
+                  "request",
+                  "refund",
+                  "payment"
+                ]
+              },
+              "amount": {
+                "type": "string"
+              },
+              "currency": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "accepted",
+                  "opened",
+                  "refunded",
+                  "expired"
+                ]
+              }
+            }
+          },
+          "post": {
+            "type": "object",
+            "properties": {
+              "views": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "forwards": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "author": {
+                "type": "string"
+              },
+              "comments": {
+                "type": "object",
+                "required": [
+                  "count"
+                ],
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "sessionID": {
+                    "type": "string"
+                  },
+                  "messageID": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "event": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "member_joined",
+                  "member_left",
+                  "member_removed",
+                  "title_changed",
+                  "photo_changed",
+                  "photo_removed",
+                  "message_pinned",
+                  "announcement_updated",
+                  "group_created",
+                  "call_started",
+                  "call_ended",
+                  "ttl_changed",
+                  "custom"
+                ],
+                "description": "Unknown values fall back to Message.content."
+              },
+              "actor": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              },
+              "targets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "title": {
+                "type": "string"
+              },
+              "messageID": {
+                "type": "string"
+              },
+              "durationMs": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "sender": {
+            "type": "object",
+            "properties": {
+              "handle": {
+                "type": "string"
+              },
+              "avatar": {
+                "type": "string",
+                "description": "media:// reference."
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "admin"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "bot": {
+                "type": "boolean"
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "editedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "delivery": {
+                "type": "string",
+                "enum": [
+                  "sending",
+                  "sent",
+                  "delivered",
+                  "read",
+                  "failed"
+                ]
+              },
+              "albumID": {
+                "type": "string"
+              },
+              "recalled": {
+                "type": "boolean"
+              }
+            }
+          },
+          "turn": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "subsessionsTruncated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SessionPayload": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Optional standard structured fields inside Session.payload.",
+        "properties": {
+          "cwd": {
+            "type": "string"
+          },
+          "chatType": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "group",
+              "channel",
+              "forum",
+              "bot"
+            ],
+            "description": "Unknown values are treated as absent; defaults to group when groupID is non-empty, else direct."
+          },
+          "handle": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "unreadCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unreadMentionsCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastReadMessageID": {
+            "type": "string"
+          },
+          "memberCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "onlineCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "pinnedMessages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "messageID"
+              ],
+              "properties": {
+                "messageID": {
+                  "type": "string"
+                },
+                "senderName": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                },
+                "time": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "readOnlyReason": {
+            "type": "string"
+          }
+        }
       },
       "ChannelIcon": {
         "description": "Optional Channel icon: either a kebab-case Lucide icon name or a sanitized single-path SVG specification rendered with currentColor.",

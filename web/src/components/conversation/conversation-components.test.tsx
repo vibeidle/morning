@@ -1,0 +1,333 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Message } from "@/lib/api";
+import { stopAllPlayback } from "@/lib/media-playback";
+import { buildTimelineRows } from "@/lib/timeline";
+import { chooseLocale } from "@/locales/locale-state";
+import {
+  AnnouncementCard,
+  CallCard,
+  ContactCard,
+  FloatingPills,
+  ForwardCard,
+  InlineKeyboard,
+  LinkCard,
+  LocationCard,
+  MessageRow,
+  NoticeCard,
+  PaymentCard,
+  PinnedBar,
+  PollCard,
+  ReactionsBar,
+  SelectionBar,
+  Timeline,
+  VoicePlayer,
+} from "./index";
+
+const IMG_URL_1 = "media://file_01jqrt5cy4e008000000000001/photo1.jpg";
+const IMG_URL_2 = "media://file_01jqrt5cy4e008000000000002/photo2.jpg";
+const VID_URL = "media://file_01jqrt5cy4e008000000000003/clip.mp4";
+const AUD_URL_1 = "media://file_01jqrt5cy4e008000000000004/voice1.ogg";
+const AUD_URL_2 = "media://file_01jqrt5cy4e008000000000005/voice2.ogg";
+
+function msg(overrides: Partial<Message> = {}): Message {
+  return {
+    id: "m1",
+    channelID: "ch_test",
+    sessionID: "s_test",
+    senderID: "u_alice",
+    senderName: "Alice",
+    type: "text",
+    content: "Hello world",
+    time: "2026-12-30T10:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("Conversation v2 standardized components", () => {
+  beforeEach(() => {
+    chooseLocale("en");
+  });
+
+  afterEach(() => {
+    cleanup();
+    stopAllPlayback();
+    vi.restoreAllMocks();
+  });
+
+  it("renders Douyin-style minimal image message without stray [图片] caption", () => {
+    const m = msg({
+      type: "image",
+      content: "[图片]",
+      media: [{ url: IMG_URL_1, type: "image", name: "photo1.jpg", width: 800, height: 600 }],
+    });
+    render(<MessageRow message={m} />);
+    expect(screen.queryByText("[图片]")).toBeNull();
+    expect(screen.getByRole("button", { name: /View full image/i })).toBeTruthy();
+  });
+
+  it("renders entities in UTF-16 mode without triggering inlineQuote and supports spoiler reveal", () => {
+    const m = msg({
+      content: "[a|b] secret",
+      payload: {
+        entities: [{ type: "spoiler", offset: 6, length: 6 }],
+      },
+    });
+    render(<MessageRow message={m} />);
+    expect(screen.getByText("[a|b]")).toBeTruthy();
+    const spoilerBtn = screen.getByRole("button", { name: /Reveal spoiler/i });
+    fireEvent.click(spoilerBtn);
+    expect(screen.getByText("secret")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Reveal spoiler/i })).toBeNull();
+  });
+
+  it("renders clickable reply quote and invokes onJumpToQuote, and non-clickable deleted quote", () => {
+    const onJump = vi.fn();
+    const { rerender } = render(
+      <MessageRow
+        message={msg({
+          content: "Got it",
+          payload: {
+            quote: { messageID: "m0", senderName: "Bob", content: "Original text" },
+          },
+        })}
+        onJumpToQuote={onJump}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Jump to message/i }));
+    expect(onJump).toHaveBeenCalledWith(expect.objectContaining({ messageID: "m0" }));
+
+    rerender(
+      <MessageRow
+        message={msg({
+          content: "Still here",
+          payload: {
+            quote: { messageID: "m0", deleted: true },
+          },
+        })}
+        onJumpToQuote={onJump}
+      />,
+    );
+    expect(screen.getByText("Original message deleted")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Jump to message/i })).toBeNull();
+  });
+
+  it("renders album video as static poster card without mounting <video> in stream", () => {
+    const messages = [
+      msg({
+        id: "m1",
+        type: "image",
+        content: "[图片]",
+        media: [{ url: IMG_URL_1, type: "image", name: "p1.jpg" }],
+        payload: { meta: { albumID: "alb1" } },
+      }),
+      msg({
+        id: "m2",
+        type: "video",
+        content: "[视频]",
+        media: [{ url: VID_URL, type: "video", thumbnail: IMG_URL_2, durationMs: 65000, name: "clip.mp4" }],
+        payload: { meta: { albumID: "alb1" } },
+      }),
+    ];
+    const { rows } = buildTimelineRows(messages);
+    const { container } = render(<Timeline rows={rows} />);
+    expect(container.querySelector("video")).toBeNull();
+    expect(screen.getByText("1:05")).toBeTruthy();
+  });
+
+  it("renders VoicePlayer without fake waveform when omitted, enforces exclusive playback, and treats AbortError as pause", async () => {
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    let callCount = 0;
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => {
+      callCount += 1;
+      if (callCount === 1) return Promise.resolve();
+      const abortErr = new Error("interrupted");
+      abortErr.name = "AbortError";
+      return Promise.reject(abortErr);
+    });
+
+    const { container } = render(
+      <div>
+        <VoicePlayer
+          href="/files/voice1.ogg"
+          media={{ url: AUD_URL_1, type: "voice", durationMs: 12000 }}
+        />
+        <VoicePlayer
+          href="/files/voice2.ogg"
+          media={{ url: AUD_URL_2, type: "voice", durationMs: 24000 }}
+          hint={{ waveform: [20, 60, 100, 40] }}
+          transcript="Hello voice"
+        />
+      </div>,
+    );
+
+    const playButtons = screen.getAllByRole("button", { name: /Play voice message/i });
+    expect(playButtons).toHaveLength(2);
+    expect(screen.getByText("Hello voice")).toBeTruthy();
+
+    fireEvent.click(playButtons[0]);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Pause voice message/i })).toBeTruthy();
+    });
+
+    fireEvent.click(playButtons[1]);
+    await waitFor(() => {
+      expect(pauseSpy).toHaveBeenCalled();
+    });
+    expect(container.textContent).not.toContain("Retry");
+  });
+
+  it("renders ForwardCard, opens ForwardDialog, navigates nested forward, and hides dialog when opening lightbox", async () => {
+    const items = [
+      {
+        id: "f1",
+        senderName: "Alice",
+        type: "image",
+        content: "Photo inside forward",
+        media: [{ url: IMG_URL_1, type: "image", name: "nested.jpg" }],
+      },
+      {
+        id: "f2",
+        senderName: "Bob",
+        type: "forward",
+        content: "Inner forward",
+        payload: { forward: { title: "Inner chat" } },
+        submessages: [{ id: "f2_1", senderName: "Carol", type: "text", content: "Deep message" }],
+      },
+    ];
+    render(<ForwardCard forward={{ title: "Release Sync", count: 2 }} items={items} />);
+    fireEvent.click(screen.getByRole("button", { name: /Open forwarded messages/i }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Photo inside forward")).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByText("Inner chat"));
+    expect(within(dialog).getByText("Deep message")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Back/i }));
+    expect(within(dialog).getByText("Photo inside forward")).toBeTruthy();
+
+    const imgBtn = within(dialog).getByRole("button", { name: /View full image/i });
+    const imgEl = imgBtn.querySelector("img");
+    if (imgEl) fireEvent.load(imgEl);
+    fireEvent.click(imgBtn);
+    await waitFor(() => {
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    });
+  });
+
+  it("renders all rich card types accurately without fabricating unknown counts", () => {
+    render(
+      <div>
+        <LinkCard link={{ kind: "video", url: "https://example.com/v", title: "Demo Video", durationMs: 120000, metrics: { likes: 12000 } }} />
+        <LinkCard link={{ kind: "live", url: "https://example.com/l", title: "Live Stream", status: "live" }} />
+        <LinkCard link={{ kind: "product", url: "https://example.com/p", title: "Widget", price: "$49", metrics: { sold: 500 } }} />
+        <LinkCard link={{ kind: "music", url: "https://example.com/m", title: "Track One", author: { name: "Artist" } }} />
+        <LinkCard link={{ kind: "app", url: "https://example.com/a", title: "Mini App" }} />
+        <LocationCard location={{ latitude: 30.25, longitude: 120.15, name: "West Lake", address: "Hangzhou" }} />
+        <ContactCard contact={{ contactID: "c1", name: "Dana", handle: "@dana", kind: "bot" }} />
+        <PollCard poll={{ question: "Ship RC3?", options: [{ id: "1", text: "Yes", chosen: true }, { id: "2", text: "Wait" }] }} />
+        <NoticeCard notice={{ appName: "CI", level: "error", title: "Build failed", fields: [{ label: "Latency", value: "412", unit: "ms" }] }} />
+        <AnnouncementCard announcement={{ title: "Maint Notice", content: "Deploying tonight" }} />
+        <CallCard call={{ kind: "video", status: "missed" }} />
+        <PaymentCard payment={{ kind: "red_packet", amount: "88.00", currency: "CNY", note: "Congrats", status: "opened" }} />
+        <ReactionsBar reactions={[{ emoji: "+1", count: 8, chosen: true }]} />
+        <InlineKeyboard rows={[[{ text: "Docs", kind: "url", url: "https://example.com" }, { text: "Approve", kind: "callback" }]]} />
+      </div>,
+    );
+
+    expect(screen.getByText("Demo Video")).toBeTruthy();
+    expect(screen.getByText("LIVE")).toBeTruthy();
+    expect(screen.getByText("$49")).toBeTruthy();
+    expect(screen.getByText("Track One")).toBeTruthy();
+    expect(screen.getByText("Mini App")).toBeTruthy();
+    expect(screen.getByText("West Lake")).toBeTruthy();
+    expect(screen.getByText("Dana")).toBeTruthy();
+    expect(screen.getByText("Ship RC3?")).toBeTruthy();
+    expect(screen.queryByText("0%")).toBeNull();
+    expect(screen.getByText("Build failed")).toBeTruthy();
+    expect(screen.getByText("Maint Notice")).toBeTruthy();
+    expect(screen.getByText("Video call")).toBeTruthy();
+    expect(screen.getByText("CNY 88.00")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("renders system events with localized template and unknown event.kind fallback to content", () => {
+    const onJump = vi.fn();
+    render(
+      <div>
+        <MessageRow
+          message={msg({
+            id: "s1",
+            type: "system",
+            content: "raw fallback",
+            payload: {
+              event: { kind: "message_pinned", actor: { name: "Alice" }, messageID: "m99" },
+            },
+          })}
+          onJumpToMessage={onJump}
+        />
+        <MessageRow
+          message={msg({
+            id: "s2",
+            type: "system",
+            content: "Custom platform notice",
+            payload: {
+              event: { kind: "future_unknown_kind" },
+            },
+          })}
+        />
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Alice pinned a message/i }));
+    expect(onJump).toHaveBeenCalledWith("m99");
+    expect(screen.getByText("Custom platform notice")).toBeTruthy();
+  });
+
+  it("renders PinnedBar cycling, FloatingPills, and SelectionBar actions", () => {
+    const onJumpPin = vi.fn();
+    const onReturn = vi.fn();
+    const onLatest = vi.fn();
+    const onCopyText = vi.fn();
+    const onCopyMd = vi.fn();
+    const onCancel = vi.fn();
+
+    render(
+      <div>
+        <PinnedBar
+          pins={[
+            { messageID: "p1", senderName: "Alice", content: "First pin" },
+            { messageID: "p2", senderName: "Bob", content: "Second pin" },
+          ]}
+          onJumpToPinned={onJumpPin}
+        />
+        <FloatingPills
+          canReturn
+          showBackToLatest
+          unreadCount={3}
+          onReturn={onReturn}
+          onBackToLatest={onLatest}
+        />
+        <SelectionBar
+          count={2}
+          onCopyText={onCopyText}
+          onCopyMarkdown={onCopyMd}
+          onCancel={onCancel}
+        />
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Next pinned/i }));
+    expect(onJumpPin).toHaveBeenCalledWith(expect.objectContaining({ messageID: "p2" }));
+
+    fireEvent.click(screen.getByRole("button", { name: /Back to previous spot/i }));
+    expect(onReturn).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /3 new messages/i }));
+    expect(onLatest).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Copy Markdown/i }));
+    expect(onCopyMd).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /Copy text/i }));
+    expect(onCopyText).toHaveBeenCalledTimes(1);
+  });
+});

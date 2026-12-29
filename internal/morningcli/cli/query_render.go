@@ -287,16 +287,9 @@ func messageBody(item channelmodel.Message) string {
 	return content.Render(item, payload)
 }
 
-// messagePayload reads standard structured fields; malformed values count as absent, falling back to Content.
+// messagePayload reads standard structured fields tolerantly; malformed fields count as absent without dropping valid siblings.
 func messagePayload(raw jsontext.Value) *content.Payload {
-	if len(raw) == 0 || raw.Kind() != '{' {
-		return nil
-	}
-	var payload content.Payload
-	if json.Unmarshal(raw, &payload) != nil {
-		return nil
-	}
-	return &payload
+	return content.DecodePayload(raw)
 }
 
 // renderSubsession separates the full multiline body from the fields with a blank line.

@@ -50,6 +50,11 @@
   --success-soft: #e2f1e7;
   --warning: #b45309;
   --warning-soft: #fbf0dc;
+  --highlight: #fdf0c4;
+  --money-soft: #fdeee1;
+  --money-foreground: #8a3b0e;
+  --media-overlay: rgb(12 12 14 / 0.62);
+  --media-overlay-foreground: #ffffff;
   --running: #2f6bd6;
   --event-message: #2f7bff;
   --event-people: #0c9a62;
@@ -145,6 +150,11 @@
   --success-soft: #16301f;
   --warning: #f2b544;
   --warning-soft: #33280f;
+  --highlight: #3a3016;
+  --money-soft: #38251a;
+  --money-foreground: #f2bd93;
+  --media-overlay: rgb(12 12 14 / 0.62);
+  --media-overlay-foreground: #ffffff;
   --running: #8fb7f5;
   --event-message: #6fa8ff;
   --event-people: #4fd6a0;
@@ -247,6 +257,11 @@
   --color-primary-soft: var(--primary-soft);
   --color-success-soft: var(--success-soft);
   --color-warning-soft: var(--warning-soft);
+  --color-highlight: var(--highlight);
+  --color-money-soft: var(--money-soft);
+  --color-money-foreground: var(--money-foreground);
+  --color-media-overlay: var(--media-overlay);
+  --color-media-overlay-foreground: var(--media-overlay-foreground);
   --color-destructive-soft: var(--destructive-soft);
   --color-scrim: var(--scrim);
   --color-option-0-bg: var(--option-0-bg); --color-option-0-fg: var(--option-0-fg);
@@ -586,4 +601,51 @@
 
 .event-row-arrive {
   animation: event-row-arrive 0.9s var(--ease-out);
+}
+
+@keyframes conv-row-flash {
+  0%, 72% {
+    background-color: var(--highlight);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.conv-row-flash {
+  animation: conv-row-flash 2.5s var(--ease-out) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conv-row-flash {
+    animation: none;
+    background-color: var(--highlight);
+  }
+}
+
+.conv-spoiler-veil {
+  background-color: var(--input);
+  background-image: radial-gradient(var(--faint) 0.75px, transparent 0.95px);
+  background-size: 5px 5px;
+}
+
+.conv-pin-ticks {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 2px;
+  height: 22px;
+  flex: none;
+}
+
+.conv-pin-ticks > i {
+  display: block;
+  flex: 1;
+  min-height: 2px;
+  border-radius: 1px;
+  background-color: var(--input);
+}
+
+.conv-pin-ticks > i.is-active {
+  background-color: var(--foreground);
 }

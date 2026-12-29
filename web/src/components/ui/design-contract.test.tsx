@@ -376,6 +376,10 @@ describe("design anti-drift contracts", () => {
       const primaryFg = tokens.get("--primary-foreground")!;
       const primarySoft = tokens.get("--primary-soft")!;
       const ring = tokens.get("--ring")!;
+      const highlight = tokens.get("--highlight")!;
+      const moneySoft = tokens.get("--money-soft")!;
+      const moneyFg = tokens.get("--money-foreground")!;
+      const mediaOverlayFg = tokens.get("--media-overlay-foreground")!;
 
       expect(contrastRatio(fg, bg), `${name} foreground/background`).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(muted, bg), `${name} muted-foreground/background`).toBeGreaterThanOrEqual(4.5);
@@ -384,6 +388,10 @@ describe("design anti-drift contracts", () => {
       expect(contrastRatio(primaryFg, primary), `${name} primary-foreground/primary`).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(primary, primarySoft), `${name} primary/primary-soft`).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(ring, bg), `${name} ring/background`).toBeGreaterThanOrEqual(3.0);
+      expect(contrastRatio(fg, highlight), `${name} foreground/highlight`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(muted, highlight), `${name} muted-foreground/highlight`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(moneyFg, moneySoft), `${name} money-foreground/money-soft`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(mediaOverlayFg, "#676769"), `${name} media-overlay-foreground over white composite`).toBeGreaterThanOrEqual(4.5);
     }
   });
 
