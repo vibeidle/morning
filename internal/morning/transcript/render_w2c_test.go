@@ -173,3 +173,36 @@ func TestSanitizeStandardPayloadWhitelist(t *testing.T) {
 		t.Fatalf("expected nil for nil input, got %s", empty)
 	}
 }
+
+func TestSanitizeSubmessagesPayloadRecursiveAndFormatMessageSubmessages(t *testing.T) {
+	t.Parallel()
+	raw := jsontext.Value(`[{"id":"n1","type":"forward","payload":{"telegram":{"raw":"p1"}},"submessages":[{"id":"n2","type":"text","content":"hello sub","payload":{"telegram":{"raw":"p2"},"link":{"title":"ok"}}}]}]`)
+	sanitized := SanitizeSubmessagesPayload(raw)
+	s := string(sanitized)
+	if strings.Contains(s, "p1") || strings.Contains(s, "p2") || strings.Contains(s, "telegram") {
+		t.Fatalf("recursive submessage sanitization leaked private keys: %s", s)
+	}
+	if !strings.Contains(s, `"ok"`) || !strings.Contains(s, `"n1"`) || !strings.Contains(s, `"n2"`) {
+		t.Fatalf("recursive submessage sanitization lost structure or standard key: %s", s)
+	}
+	if got := SanitizeSubmessagesPayload(jsontext.Value(`[]`)); string(got) != `[]` {
+		t.Fatalf("empty array should stay []: %s", got)
+	}
+
+	subField, err := sqltype.ParseJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := FormatMessageSubmessages(model.Message{
+		ID:              "m1",
+		SenderID:        "u1",
+		SubmessageCount: 1,
+		Submessages:     subField,
+	})
+	if !strings.Contains(rendered, "hello sub") {
+		t.Fatalf("FormatMessageSubmessages missing inline submessage text: %q", rendered)
+	}
+	if empty := FormatMessageSubmessages(model.Message{ID: "m2"}); empty != "" {
+		t.Fatalf("FormatMessageSubmessages on plain message should be empty, got %q", empty)
+	}
+}

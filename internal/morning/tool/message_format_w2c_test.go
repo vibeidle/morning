@@ -615,3 +615,199 @@ func TestW2CSingleMessageAndExplicitJSONPayloadSanitization(t *testing.T) {
 		checkSanitizedPayload(t, "search_json", sEnv.Groups[0].Items[0].Payload)
 	})
 }
+
+func TestW2CM1RecursiveSubmessagesPayloadSanitization(t *testing.T) {
+	t.Parallel()
+	chID := base.NewChannelID()
+	t0 := time.Date(2026, 12, 20, 16, 0, 0, 0, time.UTC)
+
+	nestedSubmessages := w2cMustJSON(t, `[
+		{
+			"id": "sub_lvl1",
+			"position": 0,
+			"senderID": "u_fwd",
+			"senderName": "Forwarder",
+			"type": "forward",
+			"content": "level 1 forward",
+			"payload": {"telegram": {"raw": "inner_private"}},
+			"submessages": [
+				{
+					"id": "sub_lvl2_a",
+					"position": 0,
+					"senderID": "u_leaf",
+					"senderName": "LeafAuthor",
+					"type": "text",
+					"content": "level 2 leaf text",
+					"payload": {"telegram": {"raw": "nested_private"}, "link": {"title": "allowed", "url": "https://example.com"}}
+				},
+				{
+					"id": "sub_lvl2_b",
+					"position": 1,
+					"type": "text",
+					"content": "second leaf keeps order"
+				}
+			]
+		}
+	]`)
+
+	rootMsg := model.Message{
+		ChannelID:       chID,
+		SessionID:       "room_m1",
+		ID:              "m_fwd_root",
+		SenderID:        "u_root",
+		SenderName:      "RootSender",
+		Time:            t0,
+		Type:            "forward",
+		Content:         "forwarded bundle",
+		SubmessageCount: 1,
+		Submessages:     nestedSubmessages,
+		Payload:         w2cMustJSON(t, `{"forward":{"title":"root_fwd"},"telegram":{"raw":"outer_private"}}`),
+	}
+
+	src := &w2cMessageSource{
+		submessageSource: submessageSource{
+			senderMessages: senderMessages{channel: model.Channel{ID: chID, Name: "TG"}},
+		},
+		singleMsg:  rootMsg,
+		pageMsgs:   []model.Message{rootMsg},
+		contextRes: model.MessageContext{Target: rootMsg, Items: []model.Message{rootMsg}, BeforeCursor: "bc1", AfterCursor: "ac1"},
+		submessagesBy: map[string][]model.Submessage{
+			"m_fwd_root": {{
+				ID:      "blk_raw",
+				Type:    "text",
+				Content: "raw block",
+				Status:  "succeeded",
+				Payload: w2cMustJSON(t, `{"telegram":{"raw":"submessage_list_kept"}}`),
+			}},
+		},
+		searchRes: model.MessageSearchResult{
+			Groups: []model.MessageSearchGroup{{
+				ChannelID:      chID,
+				Mode:           model.MessageSearchModeLive,
+				MatchSemantics: model.MessageSearchMatchLiteralSubstring,
+				Items:          []model.Message{rootMsg},
+			}},
+			Coverage: model.MessageSearchCoverage{LiveSearchedChannels: []base.ChannelID{chID}},
+		},
+	}
+
+	accounts := &testAccounts{user: auth.Principal{
+		Subject: "key",
+		Kind:    auth.LocalAdmin,
+		Admin:   true,
+	}}
+	readOp := entryByID(t, MessageEntries(accounts, src), "message.read")
+	searchOp := entryByID(t, MessageEntries(accounts, src), "message.search")
+	ctx := WithAccess(t.Context(), Access{
+		Subject:    "key",
+		Management: true,
+		Sessions:   []model.SessionRef{{ChannelID: chID, SessionID: "room_m1"}},
+	})
+
+	assertRecursiveSanitized := func(t *testing.T, label, rawOut string, msg messageOutput) {
+		t.Helper()
+		for _, sentinel := range []string{"outer_private", "inner_private", "nested_private"} {
+			if strings.Contains(rawOut, sentinel) {
+				t.Fatalf("%s leaked private payload sentinel %q:\n%s", label, sentinel, rawOut)
+			}
+		}
+		if !strings.Contains(string(msg.Payload), `"root_fwd"`) {
+			t.Fatalf("%s lost root standard forward payload: %s", label, msg.Payload)
+		}
+		var tree []struct {
+			ID          string         `json:"id"`
+			Type        string         `json:"type"`
+			SenderName  string         `json:"senderName"`
+			Content     string         `json:"content"`
+			Payload     jsontext.Value `json:"payload"`
+			Submessages []struct {
+				ID      string         `json:"id"`
+				Type    string         `json:"type"`
+				Content string         `json:"content"`
+				Payload jsontext.Value `json:"payload"`
+			} `json:"submessages"`
+		}
+		if err := json.Unmarshal(msg.Submessages, &tree); err != nil {
+			t.Fatalf("%s unmarshal submessages (%s): %v", label, msg.Submessages, err)
+		}
+		if len(tree) != 1 || tree[0].ID != "sub_lvl1" || tree[0].SenderName != "Forwarder" || len(tree[0].Payload) != 0 {
+			t.Fatalf("%s unexpected level-1 node: %+v (raw=%s)", label, tree, msg.Submessages)
+		}
+		if len(tree[0].Submessages) != 2 || tree[0].Submessages[0].ID != "sub_lvl2_a" || tree[0].Submessages[1].ID != "sub_lvl2_b" {
+			t.Fatalf("%s lost level-2 order/nodes: %+v", label, tree[0].Submessages)
+		}
+		var leafPayload map[string]jsontext.Value
+		if err := json.Unmarshal(tree[0].Submessages[0].Payload, &leafPayload); err != nil {
+			t.Fatalf("%s unmarshal leaf payload (%s): %v", label, tree[0].Submessages[0].Payload, err)
+		}
+		if _, hasTG := leafPayload["telegram"]; hasTG {
+			t.Fatalf("%s leaf still has telegram key: %s", label, tree[0].Submessages[0].Payload)
+		}
+		if !strings.Contains(string(leafPayload["link"]), `"allowed"`) {
+			t.Fatalf("%s leaf lost standard link.title=allowed: %s", label, tree[0].Submessages[0].Payload)
+		}
+	}
+
+	t.Run("page_json", func(t *testing.T) {
+		out, err := readOp.Execute(ctx, agenttool.ResolvedTool{}, []byte(`{"channelID":"`+string(chID)+`","sessionID":"room_m1","format":"json"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var page messagePage
+		if err := json.Unmarshal([]byte(out), &page); err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Items) != 1 {
+			t.Fatalf("expected 1 page item, got %d", len(page.Items))
+		}
+		assertRecursiveSanitized(t, "page_json", out, page.Items[0])
+	})
+
+	t.Run("context_json", func(t *testing.T) {
+		out, err := readOp.Execute(ctx, agenttool.ResolvedTool{}, []byte(`{"channelID":"`+string(chID)+`","sessionID":"room_m1","messageID":"m_fwd_root","contextBefore":1,"contextAfter":1,"format":"json"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var env struct {
+			Target messageOutput   `json:"target"`
+			Items  []messageOutput `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		assertRecursiveSanitized(t, "context_json_target", out, env.Target)
+		assertRecursiveSanitized(t, "context_json_item", out, env.Items[0])
+	})
+
+	t.Run("search_json", func(t *testing.T) {
+		out, err := searchOp.Execute(ctx, agenttool.ResolvedTool{}, []byte(`{"keyword":"forwarded","format":"json"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var env messageSearchOutput
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if len(env.Groups) != 1 || len(env.Groups[0].Items) != 1 {
+			t.Fatalf("unexpected search groups: %s", out)
+		}
+		assertRecursiveSanitized(t, "search_json", out, env.Groups[0].Items[0].messageOutput)
+	})
+
+	t.Run("single_and_submessages_true_unchanged", func(t *testing.T) {
+		singleOut, err := readOp.Execute(ctx, agenttool.ResolvedTool{}, []byte(`{"channelID":"`+string(chID)+`","sessionID":"room_m1","messageID":"m_fwd_root"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(singleOut, "outer_private") || !strings.Contains(singleOut, "inner_private") || !strings.Contains(singleOut, "nested_private") {
+			t.Fatalf("single messageID must preserve original payload structure: %s", singleOut)
+		}
+		subOut, err := readOp.Execute(ctx, agenttool.ResolvedTool{}, []byte(`{"channelID":"`+string(chID)+`","sessionID":"room_m1","messageID":"m_fwd_root","submessages":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(subOut, "submessage_list_kept") {
+			t.Fatalf("submessages:true must preserve original block payload structure: %s", subOut)
+		}
+	})
+}

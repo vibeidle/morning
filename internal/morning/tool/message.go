@@ -463,6 +463,7 @@ func messageValue(m model.Message) messageOutput {
 func sanitizedMessageValue(m model.Message) messageOutput {
 	out := messageValue(m)
 	out.Payload = transcript.SanitizeStandardPayload(m.Payload.Bytes())
+	out.Submessages = transcript.SanitizeSubmessagesPayload(m.Submessages.Bytes())
 	return out
 }
 

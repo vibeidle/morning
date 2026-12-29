@@ -200,9 +200,13 @@ func CompareMessages(a, b model.Message) int {
 }
 
 // EstimateMessageTokens estimates the prompt token cost of a single message including its rendered
-// media/standard payload body, cross-chunk reply cue overhead when ReplyTo is set, and line metadata overhead.
+// media/standard payload body, rendered Submessages summary lines, cross-chunk reply cue overhead
+// when ReplyTo is set, and line metadata overhead.
 func EstimateMessageTokens(m model.Message) int64 {
 	tok := llm.EstimateTokens(FormatMessageBody(m)) + 12
+	if subText := transcript.FormatMessageSubmessages(m); subText != "" {
+		tok += llm.EstimateTokens(subText)
+	}
 	if m.ReplyTo != "" {
 		tok += estimatedExternalReplyTokens
 	}
@@ -289,12 +293,19 @@ func partitionMessagesWithAnchors(msgs []model.Message, budget int64, degraded b
 		return cmp.Or(strings.TrimSpace(m.SenderName), strings.TrimSpace(m.SenderID), "unknown")
 	}
 
+	subTokens := func(m model.Message) int64 {
+		if subText := transcript.FormatMessageSubmessages(m); subText != "" {
+			return llm.EstimateTokens(subText)
+		}
+		return 0
+	}
+
 	estimateMsg := func(m model.Message) int64 {
 		if m.ReplyTo == "" {
 			return EstimateMessageTokens(m)
 		}
 		if _, inChunk := inChunkIDs[m.ReplyTo]; inChunk {
-			return llm.EstimateTokens(transcript.FormatMessageBodyWithoutQuote(m)) + 12 + 6
+			return llm.EstimateTokens(transcript.FormatMessageBodyWithoutQuote(m)) + subTokens(m) + 12 + 6
 		}
 		if replyAnchors == nil {
 			return EstimateMessageTokens(m)
@@ -314,9 +325,9 @@ func partitionMessagesWithAnchors(msgs []model.Message, budget int64, degraded b
 					extra += llm.EstimateTokens("- "+pLabel+"="+sid+"\n") + 2
 				}
 			}
-			return llm.EstimateTokens(transcript.FormatMessageBodyWithoutQuote(m)) + 12 + extra
+			return llm.EstimateTokens(transcript.FormatMessageBodyWithoutQuote(m)) + subTokens(m) + 12 + extra
 		}
-		return llm.EstimateTokens(FormatMessageBody(m)) + 12 + llm.EstimateTokens(" ↩"+m.ReplyTo)
+		return llm.EstimateTokens(FormatMessageBody(m)) + subTokens(m) + 12 + llm.EstimateTokens(" ↩"+m.ReplyTo)
 	}
 
 	for i, m := range msgs {

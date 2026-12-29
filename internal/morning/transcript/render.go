@@ -125,6 +125,52 @@ func SanitizeStandardPayload(raw jsontext.Value) jsontext.Value {
 	return jsontext.Value(out)
 }
 
+// SanitizeSubmessagesPayload recursively strips channel-private payload keys from every node
+// in an inline Submessages JSON array (including nested forward submessages), preserving the
+// tree structure, element order, standard payload keys, and all other node fields.
+func SanitizeSubmessagesPayload(raw jsontext.Value) jsontext.Value {
+	if len(raw) == 0 || raw.Kind() != '[' {
+		return raw
+	}
+	var items []jsontext.Value
+	if err := json.Unmarshal(raw, &items); err != nil || len(items) == 0 {
+		return raw
+	}
+	out := make([]jsontext.Value, len(items))
+	for i, elem := range items {
+		if elem.Kind() != '{' {
+			out[i] = elem
+			continue
+		}
+		var node map[string]jsontext.Value
+		if err := json.Unmarshal(elem, &node); err != nil {
+			out[i] = elem
+			continue
+		}
+		if payloadRaw, ok := node["payload"]; ok {
+			if clean := SanitizeStandardPayload(payloadRaw); clean != nil {
+				node["payload"] = clean
+			} else {
+				delete(node, "payload")
+			}
+		}
+		if nestedRaw, ok := node["submessages"]; ok && len(nestedRaw) > 0 && nestedRaw.Kind() == '[' {
+			node["submessages"] = SanitizeSubmessagesPayload(nestedRaw)
+		}
+		marshaled, err := json.Marshal(node, json.Deterministic(true))
+		if err != nil {
+			out[i] = elem
+			continue
+		}
+		out[i] = jsontext.Value(marshaled)
+	}
+	marshaled, err := json.Marshal(out)
+	if err != nil {
+		return raw
+	}
+	return jsontext.Value(marshaled)
+}
+
 // standardMessagePayload decodes ONLY Channel Protocol v1 standard payload keys.
 // Channel-private extension keys (e.g. payload.telegram.*) are never read by the host.
 type standardMessagePayload struct {
@@ -355,6 +401,22 @@ func FormatMessageBody(m model.Message) string {
 // (used when ReplyTo already resolves to an in-chunk or ReplyAnchors parent).
 func FormatMessageBodyWithoutQuote(m model.Message) string {
 	return formatMessageBody(m, false)
+}
+
+// FormatMessageSubmessages renders the indented Submessages summary block that BuildChunkTranscript
+// appends for m (using the same 512/3072 projection rules), or "" when m has no submessages.
+func FormatMessageSubmessages(m model.Message) string {
+	var subs []model.MessageSubmessage
+	subTrunc := false
+	if !m.Submessages.IsSQLNull() {
+		subs, subTrunc = projectInlineSubmessages(m)
+	}
+	if len(subs) == 0 && !subTrunc && m.SubmessageCount <= 0 {
+		return ""
+	}
+	var sb strings.Builder
+	appendSubmessageLines(&sb, m.SenderID, subs, subTrunc, m.SubmessageCount)
+	return sb.String()
 }
 
 func indentMultiline(s, indent string) string {
