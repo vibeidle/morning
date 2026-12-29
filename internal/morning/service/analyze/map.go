@@ -795,7 +795,6 @@ func (s *Service) runFreeMap(
 		executeChunksInPool(ctx, len(chunks), maxConc, results, runChunk)
 	}
 
-	// Phase 2 (free extraction only): after all Phase 1 chunks finish, bisect eligible poison-failed chunks.
 	anyPhase1Succeeded := false
 	for i := range results {
 		if results[i].err == nil {
@@ -2112,7 +2111,12 @@ type mapCallControls struct {
 	probeState       *poisonSplitState
 }
 
-var errProbeBudgetExhausted = errors.ErrResourceExhausted.New("poison split probe request budget exhausted")
+var errProbeBudgetExhausted = errors.Define(
+	"analyze.probe_budget_exhausted",
+	errors.ResourceExhausted,
+	"Poison split probe request budget exhausted",
+	"",
+)
 
 func (s *Service) callLLMWithCleanRetry(
 	ctx context.Context,
@@ -2660,6 +2664,8 @@ func (p *poisonSplitState) tryConsumeProbeCall() bool {
 // bisectPoisonChunk recursively bisects a poison-failed free-extraction chunk until failing leaves are <= minPoisonSplitMessages (16).
 // When Phase 1 had zero successes (state.hasSuccess == false), probing is capped at maxZeroSuccessPoisonSplitDepth (2)
 // and maxZeroSuccessPoisonSplitRequests (6) actual LLM requests across the call; any succeeding sub-chunk promotes to full bisection.
+// Overlap, cross-chunk ReplyAnchors, and external payload.quote are omitted during bisection so a poison message in one half
+// cannot contaminate the clean half via reply or quote snippets.
 func (s *Service) bisectPoisonChunk(
 	ctx context.Context,
 	resolved llm.ResolvedModel,
@@ -2704,8 +2710,6 @@ func (s *Service) bisectPoisonChunk(
 	leftCh := makeSubChunkFromMessages(chSlice.Messages[:mid], chSlice.Degraded)
 	rightCh := makeSubChunkFromMessages(chSlice.Messages[mid:], chSlice.Degraded)
 
-	// Omit overlap, cross-chunk ReplyAnchors, and external payload.quote during poison bisection so
-	// a poison message in one half cannot contaminate the clean half via reply/quote snippets.
 	leftRes := s.executeChunkWithSplit(
 		ctx, resolved, prompt, outputSchema, validationSchema,
 		leftCh, nil, nil, openRows, unitHeader,

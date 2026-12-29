@@ -713,8 +713,6 @@ func (s *Service) runMultiSessionMap(
 			u.chunkResults[comp.chunkIdx] = comp.res
 			u.chunksDone++
 			if u.chunksDone == len(u.unit.chunks) {
-				// Record eligible poison-failed chunks for Phase 2 before releaseSessionMemory clears session buffers,
-				// so Phase 2 runs only after all Phase 1 chunks finish (independent of concurrent completion order).
 				for ci, chSlice := range u.unit.chunks {
 					res := u.chunkResults[ci]
 					if res.err == nil || len(res.subFailures) > 0 || !isPoisonSplittableErr(res.err) || len(chSlice.Messages) <= minPoisonSplitMessages {

@@ -83,7 +83,6 @@ func TestW2CMessageReadDefaultTranscriptSavingsAndSubmessages(t *testing.T) {
 	chID := base.NewChannelID()
 	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 
-	// 20 group messages with large private payload.telegram blobs + out-of-page ReplyTo.
 	bigTGBlob := strings.Repeat("raw_telegram_update_metadata_", 40)
 	groupMsgs := make([]model.Message, 0, 20)
 	for i := range 20 {
@@ -109,7 +108,6 @@ func TestW2CMessageReadDefaultTranscriptSavingsAndSubmessages(t *testing.T) {
 		})
 	}
 
-	// Coding agent session message with on-demand submessages (reasoning + tool call with long args/output).
 	longArgs := `{"cmd":"` + strings.Repeat("a", 800) + `"}`
 	longOut := "HEAD_MARKER\n" + strings.Repeat("log line output\n", 300) + "\nTAIL_MARKER: build failed"
 	toolData, err := model.EncodeSubmessageData(model.SubmessageData{
@@ -143,8 +141,8 @@ func TestW2CMessageReadDefaultTranscriptSavingsAndSubmessages(t *testing.T) {
 
 	t.Run("paginated_list_default_transcript_vs_json", func(t *testing.T) {
 		src := &w2cMessageSource{
-			submessageSource: submessageSource{senderMessages: senderMessages{channel: model.Channel{ID: chID, Name: "TG"}}},
-			pageMsgs:         groupMsgs,
+			channel:  model.Channel{ID: chID, Name: "TG"},
+			pageMsgs: groupMsgs,
 		}
 		op := entryByID(t, MessageEntries(accounts, src), "message.read")
 		ctx := WithAccess(t.Context(), Access{
@@ -182,7 +180,6 @@ func TestW2CMessageReadDefaultTranscriptSavingsAndSubmessages(t *testing.T) {
 		if strings.Contains(trOut, "raw_telegram_update_metadata_") || strings.Contains(trOut, `"telegram"`) {
 			t.Fatalf("default transcript must not leak private payload.telegram: %s", trOut)
 		}
-		// Compare against legacy full JSON output (messageValue including private telegram payload).
 		legacyItems := make([]messageOutput, 0, len(groupMsgs))
 		for _, m := range groupMsgs {
 			legacyItems = append(legacyItems, messageValue(m))
@@ -201,8 +198,8 @@ func TestW2CMessageReadDefaultTranscriptSavingsAndSubmessages(t *testing.T) {
 
 	t.Run("recent_material_preserves_coding_agent_submessages_with_truncation", func(t *testing.T) {
 		src := &w2cMessageSource{
-			submessageSource: submessageSource{senderMessages: senderMessages{channel: model.Channel{ID: chID, Name: "Agent"}}},
-			pageMsgs:         []model.Message{agentMsg},
+			channel:  model.Channel{ID: chID, Name: "Agent"},
+			pageMsgs: []model.Message{agentMsg},
 			submessagesBy: map[string][]model.Submessage{
 				"a_1": {
 					{ID: "sub_1", Position: 0, Type: "reasoning", Content: "Inspecting failing unit test logs"},
@@ -247,7 +244,6 @@ func TestW2CMessageReadDefaultTranscriptSavingsAndSubmessages(t *testing.T) {
 				t.Fatalf("material transcript missing %q:\n%s", want, env.Transcript)
 			}
 		}
-		// Arguments (800 bytes) and Output (~4800 bytes) must be truncated per 512/3072 rules.
 		if strings.Contains(env.Transcript, strings.Repeat("a", 600)) {
 			t.Fatalf("submessage arguments exceeded 512 truncation:\n%s", env.Transcript)
 		}
@@ -263,7 +259,7 @@ func TestW2CMessageSearchDefaultTranscriptMultiSessionMetadata(t *testing.T) {
 	t0 := time.Date(2026, 12, 20, 14, 0, 0, 0, time.UTC)
 	backupTime := t0.Add(-5 * time.Minute)
 	src := &w2cMessageSource{
-		submessageSource: submessageSource{senderMessages: senderMessages{channel: model.Channel{ID: chID, Name: "TG"}}},
+		channel: model.Channel{ID: chID, Name: "TG"},
 		searchRes: model.MessageSearchResult{
 			Groups: []model.MessageSearchGroup{{
 				ChannelID:      chID,
@@ -381,10 +377,8 @@ func TestW2CSingleMessageAndExplicitJSONPayloadSanitization(t *testing.T) {
 	}
 
 	src := &w2cMessageSource{
-		submessageSource: submessageSource{
-			senderMessages: senderMessages{channel: model.Channel{ID: chID, Name: "TG"}},
-			block:          model.Submessage{ID: "blk_1", Type: "text", Content: "block body", Status: "succeeded"},
-		},
+		channel:    model.Channel{ID: chID, Name: "TG"},
+		block:      model.Submessage{ID: "blk_1", Type: "text", Content: "block body", Status: "succeeded"},
 		singleMsg:  msg,
 		pageMsgs:   []model.Message{msg},
 		contextRes: model.MessageContext{Target: msg, Items: []model.Message{msg}, BeforeCursor: "b1", AfterCursor: "a1"},
@@ -412,7 +406,6 @@ func TestW2CSingleMessageAndExplicitJSONPayloadSanitization(t *testing.T) {
 		Sessions:   []model.SessionRef{{ChannelID: chID, SessionID: "room"}},
 	})
 
-	// 1. Invalid format returns ArgumentFailure (correctable ErrInvalidArgument).
 	for _, tc := range []struct {
 		name string
 		op   agenttool.Entry
@@ -429,7 +422,6 @@ func TestW2CSingleMessageAndExplicitJSONPayloadSanitization(t *testing.T) {
 		})
 	}
 
-	// 2. Single messageID & submessages:true ALWAYS return structured object (even if format omitted or "transcript").
 	for _, fmtArg := range []string{"", `,"format":"transcript"`, `,"format":"json"`} {
 		singleOut, err := readOp.Execute(ctx, agenttool.ResolvedTool{}, []byte(`{"channelID":"`+string(chID)+`","sessionID":"room","messageID":"m_rich"`+fmtArg+`}`))
 		if err != nil {
@@ -477,7 +469,6 @@ func TestW2CSingleMessageAndExplicitJSONPayloadSanitization(t *testing.T) {
 		}
 	}
 
-	// 3. Explicit format="json" on page list, context, material recent, and search strips private payload keys.
 	t.Run("page_json", func(t *testing.T) {
 		out, err := readOp.Execute(ctx, agenttool.ResolvedTool{}, []byte(`{"channelID":"`+string(chID)+`","sessionID":"room","format":"json"}`))
 		if err != nil {
@@ -665,9 +656,7 @@ func TestW2CM1RecursiveSubmessagesPayloadSanitization(t *testing.T) {
 	}
 
 	src := &w2cMessageSource{
-		submessageSource: submessageSource{
-			senderMessages: senderMessages{channel: model.Channel{ID: chID, Name: "TG"}},
-		},
+		channel:    model.Channel{ID: chID, Name: "TG"},
 		singleMsg:  rootMsg,
 		pageMsgs:   []model.Message{rootMsg},
 		contextRes: model.MessageContext{Target: rootMsg, Items: []model.Message{rootMsg}, BeforeCursor: "bc1", AfterCursor: "ac1"},

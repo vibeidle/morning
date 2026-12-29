@@ -37,7 +37,7 @@ func TestW2COutOfPageReplyPreservesID(t *testing.T) {
 func TestW2CPartitionMessagesWithAnchorsUsesLookupContactRemark(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
-	longRemark := strings.Repeat("客户备注名称非常长", 12) // ~108 CJK chars -> significant token delta
+	longRemark := strings.Repeat("客户备注名称非常长", 12)
 	parent := model.Message{
 		ID:         "m_parent",
 		SenderID:   "u_vip",
@@ -60,9 +60,7 @@ func TestW2CPartitionMessagesWithAnchorsUsesLookupContactRemark(t *testing.T) {
 		})
 	}
 
-	// Without lookupContact, short senderName "A" fits in one small budget chunk.
 	withoutLookup := partitionMessagesWithAnchors(msgs, 450, false, time.UTC, anchors, nil)
-	// With long contact remark via lookupContact, the repeated cue + roster line must push partitioning into more chunks.
 	withLookup := partitionMessagesWithAnchors(msgs, 450, false, time.UTC, anchors, func(senderID string) string {
 		if senderID == "u_vip" {
 			return longRemark

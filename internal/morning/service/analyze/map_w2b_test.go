@@ -371,12 +371,7 @@ func TestW2BSmallContextWindowClampReplyAnchorsAndTruncatedOverlap(t *testing.T)
 	t.Run("small_window_clamped_and_zero_window_unclamped", func(t *testing.T) {
 		chID := base.NewChannelID()
 		t0 := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
-		// Build 20 voice messages carrying ~700 tokens each ONLY in payload.transcript (~14,000 tokens total):
-		// - If EstimateMessageTokens ignores payload.transcript, total estimate is only 20*12=240 tokens -> 1 chunk -> overflows 16k!
-		// - With EstimateMessageTokens using FormatMessageBody + 16384 clamp (~8.6k budget), must split into >= 2 chunks
-		//   and EVERY request passes req.CheckInputBudget().
-		// - With ContextWindow=0, stays 1 chunk (<= 20,000 defaultChunkBudget).
-		transcriptBody := strings.Repeat("讨论数据库迁移和索引优化细节", 30) // ~420 CJK chars ≈ 640 tokens
+		transcriptBody := strings.Repeat("讨论数据库迁移和索引优化细节", 30)
 		msgs := make([]model.Message, 0, 20)
 		for i := range 20 {
 			msgs = append(msgs, model.Message{
@@ -392,7 +387,6 @@ func TestW2BSmallContextWindowClampReplyAnchorsAndTruncatedOverlap(t *testing.T)
 			})
 		}
 
-		// Verify EstimateMessageTokens actually counts rendered payload transcript.
 		if tok := analyze.EstimateMessageTokens(msgs[0]); tok < 400 {
 			t.Fatalf("EstimateMessageTokens(%s) = %d, expected >= 400 covering rendered payload.transcript", msgs[0].ID, tok)
 		}
@@ -449,7 +443,7 @@ func TestW2BSmallContextWindowClampReplyAnchorsAndTruncatedOverlap(t *testing.T)
 	t.Run("cross_chunk_reply_anchors_and_truncated_overlap_8", func(t *testing.T) {
 		chID := base.NewChannelID()
 		t0 := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
-		longBody := strings.Repeat("这是一条超过三百字的长消息用于验证重叠上下文截断机制", 14) // > 330 runes
+		longBody := strings.Repeat("这是一条超过三百字的长消息用于验证重叠上下文截断机制", 14)
 		msgs := make([]model.Message, 0, 12)
 		for i := range 10 {
 			msgs = append(msgs, model.Message{
@@ -463,7 +457,6 @@ func TestW2BSmallContextWindowClampReplyAnchorsAndTruncatedOverlap(t *testing.T)
 				Content:    fmt.Sprintf("消息%02d：%s", i+1, longBody),
 			})
 		}
-		// Place chunk 2 after a 2-hour silence gap; reply directly to c1_01 (which is OUTSIDE the 8-message overlap c1_03..c1_10!)
 		t2 := t0.Add(2 * time.Hour)
 		msgs = append(msgs,
 			model.Message{
@@ -489,7 +482,6 @@ func TestW2BSmallContextWindowClampReplyAnchorsAndTruncatedOverlap(t *testing.T)
 			},
 		)
 
-		// Set chunk budget so Chunk 1 holds all 10 messages (~5000 tokens) and hits >= 60% before the 2h gap.
 		chunk1Tokens := int64(0)
 		for i := range 10 {
 			chunk1Tokens += analyze.EstimateMessageTokens(msgs[i])
@@ -534,11 +526,9 @@ func TestW2BSmallContextWindowClampReplyAnchorsAndTruncatedOverlap(t *testing.T)
 		if chunk2Prompt == "" {
 			t.Fatalf("did not capture chunk 2 prompt")
 		}
-		// 1. Cross-chunk reply to c1_01 (outside overlap) must render ↩(Alice 12-20 09:00「消息01：...」)
 		if !strings.Contains(chunk2Prompt, "↩(Alice 12-20 09:00「消息01：") {
 			t.Fatalf("expected cross-chunk ReplyAnchors cue ↩(Alice 12-20 09:00「消息01：...) in chunk 2:\n%s", chunk2Prompt)
 		}
-		// 2. Overlap section must contain 8 messages (c1_03..c1_10), each body <= 200 runes
 		_, afterCtx, ok := strings.Cut(chunk2Prompt, "context (read-only, not citable):\n")
 		if !ok {
 			t.Fatalf("missing overlap context header in chunk 2:\n%s", chunk2Prompt)
@@ -958,7 +948,7 @@ func TestW2BM2PoisonBisectionIsolatesExternalReplyAndQuote(t *testing.T) {
 						Content:    content,
 					}
 					if idx == 650 {
-						m.ReplyTo = "m2_0401" // msgs[400].ID
+						m.ReplyTo = "m2_0401"
 						if tc.withQuote {
 							m.Payload = mustJSON(t, `{"quote":{"messageID":"m2_0401","senderName":"Alice","content":"W2B_POISON_TOKEN quoted text"}}`)
 						}

@@ -25,6 +25,8 @@ import (
 	"github.com/vibeidle/morning/pkg/database"
 )
 
+// buildW2AChunkedMessages places each chunk on its own day separated by >4h and pads smaller chunks
+// to reach >=65% of maxChunkTokens so PartitionMessagesInLocation splits cleanly between chunks.
 func buildW2AChunkedMessages(chID base.ChannelID, sessionID string, chunkSizes []int) ([]model.Message, time.Time, time.Time, int64) {
 	t0 := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 	maxSize := 0
@@ -37,11 +39,9 @@ func buildW2AChunkedMessages(chID base.ChannelID, sessionID string, chunkSizes [
 	var maxChunkTokens int64
 	seq := 0
 	for ci, size := range chunkSizes {
-		// Place each chunk on its own day separated by >4h so PartitionMessagesInLocation splits cleanly between chunks.
 		chunkStart := t0.Add(time.Duration(ci) * 24 * time.Hour)
 		pad := ""
 		if size > 0 && size < maxSize {
-			// Ensure smaller chunks still reach >=65% of maxChunkTokens so day boundaries trigger a clean split.
 			ratio := max(maxSize/size, 1)
 			pad = " " + strings.Repeat("paddingword ", ratio*8)
 		}
@@ -197,8 +197,6 @@ func TestAnalyzeMapW2APoisonBisectionMatrix(t *testing.T) {
 				}
 
 				msgs, start, end, budget := buildW2AChunkedMessages(ch.ID, "grp_poison", tc.chunkSizes)
-				// Ensure PartitionMessagesInLocation creates exactly len(tc.chunkSizes) chunks by setting chunkBudget to fit one chunk at >=60% fill.
-				// Use 1.2x per-chunk tokens so day boundaries trigger splits between chunks while each 400-msg day stays 1 chunk.
 				chunkBudget := int64(float64(budget) * 1.15)
 
 				var llmClient analyze.LLMClient
@@ -373,7 +371,6 @@ func TestAnalyzeMapW2ASystemicAll400CircuitBreaker(t *testing.T) {
 			if extraCalls <= 0 || extraCalls > 6 {
 				t.Fatalf("Phase 2 extra calls = %d (total=%d, initial=%d), want in (0, 6]", extraCalls, calls, tc.chunkCount)
 			}
-			// 400 -> depth 1 (200) -> depth 2 (100): must probe up to depth 2 and never split below 100 msgs (depth > 2).
 			if minMsgCount != 100 {
 				t.Fatalf("zero-success probe smallest sub-chunk had %d messages (want exactly 100 for 2-level probe)", minMsgCount)
 			}
@@ -396,7 +393,6 @@ func TestAnalyzeMapW2ABudgetAndAuth400Guards(t *testing.T) {
 	t.Run("work_budget_strictly_caps_poison_splits", func(t *testing.T) {
 		t.Parallel()
 		chID := base.NewChannelID()
-		// 196 initial chunks (195 clean of 4 msgs + 1 poison chunk of 400 msgs), leaving only 4 units in 200-unit budget.
 		sizes := make([]int, 196)
 		for i := range 195 {
 			sizes[i] = 4
@@ -438,7 +434,6 @@ func TestAnalyzeMapW2ABudgetAndAuth400Guards(t *testing.T) {
 		if calls.Load() > 200 {
 			t.Fatalf("total calls = %d, exceeded maxMapWorkUnits=200", calls.Load())
 		}
-		// 4 extra units = 2 splits (400->200+200, 200->100+100), so 300 of the 400 messages are recovered and 100 fail.
 		wantSucceeded := 195*4 + 300
 		if out.Stats.SucceededMessages != wantSucceeded || out.Stats.FailedMessages != 100 {
 			t.Fatalf("expected succeeded=%d failed=100 under tight 200-unit budget, got stats=%+v", wantSucceeded, out.Stats)
@@ -510,7 +505,6 @@ func TestAnalyzeMapW2ABucketedModePreservesAtomicSemantics(t *testing.T) {
 			t.Fatalf("CreateTable: %+v %v", res, err)
 		}
 
-		// Two calendar days (64 messages each): day 0 clean, day 1 has 1 poison triggering ErrContentFilter / HTTP 400.
 		msgs, start, end, budget := buildW2AChunkedMessages(ch.ID, "grp_daily", []int{64, 64})
 
 		for _, tc := range []struct {
@@ -858,8 +852,6 @@ func TestAnalyzeMapW2AIncompleteRetryChargesWorkBudget(t *testing.T) {
 	if chunk0Calls.Load() != 2 {
 		t.Fatalf("chunk0Calls = %d, want 2 (1 incomplete retry)", chunk0Calls.Load())
 	}
-	// 196 initial + 1 incomplete retry = 197 used -> only 1 split (2 units = 199 total) allowed on chunk 195:
-	// 200 succeeded + 200 failed on chunk 195, plus 195*4=780 succeeded on chunks 0..194.
 	wantSucc := 195*4 + 200
 	if out.Stats.SucceededMessages != wantSucc || out.Stats.FailedMessages != 200 {
 		t.Fatalf("expected succeeded=%d failed=200, got stats=%+v", wantSucc, out.Stats)
@@ -884,7 +876,6 @@ func TestAnalyzeMapW2AZeroProjectionAfterBisectionAccountsAllMessages(t *testing
 			if out.RunTotals == nil || out.RunTotals.RawMessages != 128 || out.RunTotals.SucceededMessages != 64 || out.RunTotals.FailedMessages != 64 {
 				t.Fatalf("%s: RunTotals mismatch: got %+v, want Raw=128 Succeeded=64 Failed=64", label, out.RunTotals)
 			}
-			// Verify FailedChunks and NetGaps partition all 64 messages of chunk 2 without overlap or missing ranges.
 			failedCount := 0
 			for _, fc := range out.FailedChunks {
 				failedCount += fc.MessageCount
@@ -895,7 +886,6 @@ func TestAnalyzeMapW2AZeroProjectionAfterBisectionAccountsAllMessages(t *testing
 			if len(out.NetGaps) < 2 {
 				t.Fatalf("%s: expected poison sub-chunk gap + zero-projection gap in NetGaps, got %+v", label, out.NetGaps)
 			}
-			// Check exact non-overlapping coverage of m0000..m0063 across NetGaps.
 			covered := make([]bool, 64)
 			for _, g := range out.NetGaps {
 				var sIdx, eIdx int

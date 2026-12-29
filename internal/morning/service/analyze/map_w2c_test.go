@@ -30,7 +30,7 @@ func TestW2CM2SubmessageTokenEstimationPrevents16kOverflow(t *testing.T) {
 	buildForwardMessages := func(t *testing.T, chID base.ChannelID, sessID string) ([]model.Message, time.Time, time.Time) {
 		t.Helper()
 		t0 := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
-		longSubText := strings.Repeat("转发记录内联子消息正文包含关键技术方案与排查细节", 20) // ~460 CJK chars ≈ 700 tokens
+		longSubText := strings.Repeat("转发记录内联子消息正文包含关键技术方案与排查细节", 20)
 		msgs := make([]model.Message, 0, 20)
 		for i := range 20 {
 			subJSON, err := sqltype.EncodeJSON([]map[string]any{{
@@ -47,11 +47,11 @@ func TestW2CM2SubmessageTokenEstimationPrevents16kOverflow(t *testing.T) {
 			replyTo := ""
 			switch i {
 			case 1:
-				replyTo = "fwd_01" // in-chunk reply
+				replyTo = "fwd_01"
 			case 10:
-				replyTo = "fwd_01" // cross-chunk reply
+				replyTo = "fwd_01"
 			case 15:
-				replyTo = "fwd_outside_window" // out-of-page reply
+				replyTo = "fwd_outside_window"
 			}
 			msgs = append(msgs, model.Message{
 				ChannelID:       chID,

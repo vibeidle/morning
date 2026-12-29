@@ -80,7 +80,7 @@ func TestBuildChunkTranscriptInlineAndProjectedSubmessagesTruncation(t *testing.
 				Time:            t0,
 				Type:            "text",
 				Content:         "Found the failure.",
-				SubmessageCount: 3, // > 2 inline items -> truncated flag
+				SubmessageCount: 3,
 				Submessages:     inlineRaw,
 			},
 			{
@@ -90,7 +90,7 @@ func TestBuildChunkTranscriptInlineAndProjectedSubmessagesTruncation(t *testing.
 				Time:            t0.Add(30 * time.Second),
 				Type:            "text",
 				Content:         "Follow-up message",
-				SubmessageCount: 4, // on-demand only
+				SubmessageCount: 4,
 			},
 		},
 		Location: time.UTC,
@@ -112,7 +112,6 @@ func TestBuildChunkTranscriptInlineAndProjectedSubmessagesTruncation(t *testing.
 	if strings.Contains(tr, strings.Repeat("x", 600)) {
 		t.Fatalf("inline submessage args not truncated to 512:\n%s", tr)
 	}
-	// Ensure m2 did NOT burst-fold onto m1 after m1 emitted submessages.
 	if strings.Contains(tr, "m2 ··") {
 		t.Fatalf("message after submessages must not burst-fold:\n%s", tr)
 	}
@@ -144,7 +143,6 @@ func TestBuildMultiSessionTranscriptSegmentsAndReverseOrderNoFold(t *testing.T) 
 			t.Fatalf("multi-session transcript missing %q:\n%s", want, tr)
 		}
 	}
-	// Reverse-chronological hits 3 hours apart must NOT burst-fold!
 	if strings.Contains(tr, "m1 ··") {
 		t.Fatalf("reverse-chronological message must not burst-fold:\n%s", tr)
 	}

@@ -71,15 +71,15 @@ func BuildChunkTranscript(in TranscriptInput) (string, TranscriptMeta) {
 // such as ✓ U+2713, ✗ U+2717, ⌘ U+2318, and squared Latin letters U+1F130..U+1F149).
 func isStickerEmojiRune(r rune) bool {
 	switch {
-	case r == 0x200D, // ZWJ
-		r == 0xFE0E, r == 0xFE0F, // Variation selectors
-		r == 0x20E3,              // Combining enclosing keycap
-		r == 0x00A9, r == 0x00AE, // © ®
-		r == 0x203C, r == 0x2049, // ‼ ⁉
-		r == 0x2122, r == 0x2139, // ™ ℹ
-		r == 0x231A, r == 0x231B, r == 0x2328, r == 0x23CF, // ⌚ ⌛ ⌨ ⏏
-		r == 0x24C2,              // Ⓜ
-		r == 0x25B6, r == 0x25C0, // ▶ ◀
+	case r == 0x200D,
+		r == 0xFE0E, r == 0xFE0F,
+		r == 0x20E3,
+		r == 0x00A9, r == 0x00AE,
+		r == 0x203C, r == 0x2049,
+		r == 0x2122, r == 0x2139,
+		r == 0x231A, r == 0x231B, r == 0x2328, r == 0x23CF,
+		r == 0x24C2,
+		r == 0x25B6, r == 0x25C0,
 		r == 0x260E, r == 0x2611, r == 0x2618, r == 0x261D, r == 0x2620,
 		r == 0x2626, r == 0x262A, r == 0x2640, r == 0x2642,
 		r == 0x265F, r == 0x2660, r == 0x2663, r == 0x2665, r == 0x2666, r == 0x2668,
@@ -90,10 +90,10 @@ func isStickerEmojiRune(r rune) bool {
 		r == 0x274C, r == 0x274E, r == 0x2757, r == 0x27A1, r == 0x27B0, r == 0x27BF,
 		r == 0x2B50, r == 0x2B55,
 		r == 0x3030, r == 0x303D, r == 0x3297, r == 0x3299,
-		r == 0x1F004, r == 0x1F0CF, // 🀄 🃏
-		r == 0x1F170, r == 0x1F171, r == 0x1F17E, r == 0x1F17F, r == 0x1F18E, // 🅰 🅱 🅾 🅿 🆎
+		r == 0x1F004, r == 0x1F0CF,
+		r == 0x1F170, r == 0x1F171, r == 0x1F17E, r == 0x1F17F, r == 0x1F18E,
 		r == 0x1F201, r == 0x1F202, r == 0x1F21A, r == 0x1F22F, r == 0x1F250, r == 0x1F251,
-		r == 0x1F7F0: // 🟰
+		r == 0x1F7F0:
 		return true
 	case (r >= 0x2194 && r <= 0x2199),
 		(r >= 0x21A9 && r <= 0x21AA),
@@ -127,16 +127,16 @@ func isStickerEmojiRune(r rune) bool {
 		(r >= 0x2934 && r <= 0x2935),
 		(r >= 0x2B05 && r <= 0x2B07),
 		(r >= 0x2B1B && r <= 0x2B1C),
-		(r >= 0x1F191 && r <= 0x1F19A), // 🆑..🆚
-		(r >= 0x1F1E6 && r <= 0x1F1FF), // Regional Indicator Symbols (flags)
-		(r >= 0x1F232 && r <= 0x1F23A), // 🈲..🈺
-		(r >= 0x1F300 && r <= 0x1F5FF), // Misc Symbols & Pictographs (includes skin tones 1F3FB..1F3FF)
-		(r >= 0x1F600 && r <= 0x1F64F), // Emoticons
-		(r >= 0x1F680 && r <= 0x1F6FF), // Transport & Map Symbols
-		(r >= 0x1F7E0 && r <= 0x1F7EB), // Emoji colored circles/squares
-		(r >= 0x1F900 && r <= 0x1F9FF), // Supplemental Symbols & Pictographs
-		(r >= 0x1FA70 && r <= 0x1FAFF), // Symbols & Pictographs Extended-A
-		(r >= 0xE0020 && r <= 0xE007F): // Tag characters (subdivision flags)
+		(r >= 0x1F191 && r <= 0x1F19A),
+		(r >= 0x1F1E6 && r <= 0x1F1FF),
+		(r >= 0x1F232 && r <= 0x1F23A),
+		(r >= 0x1F300 && r <= 0x1F5FF),
+		(r >= 0x1F600 && r <= 0x1F64F),
+		(r >= 0x1F680 && r <= 0x1F6FF),
+		(r >= 0x1F7E0 && r <= 0x1F7EB),
+		(r >= 0x1F900 && r <= 0x1F9FF),
+		(r >= 0x1FA70 && r <= 0x1FAFF),
+		(r >= 0xE0020 && r <= 0xE007F):
 		return true
 	}
 	return false
