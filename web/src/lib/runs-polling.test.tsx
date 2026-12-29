@@ -433,3 +433,107 @@ it("runDetailTraceFingerprint reflects step, cursor, usage, and status changes",
     runDetailTraceFingerprint(makeRunDetail({ stepsPagination: { has_more_after: true, after_cursor: "cur_200" } }) as Parameters<typeof runDetailTraceFingerprint>[0]),
   ).not.toBe(baseFp);
 });
+
+it("rereads trace once when summary advances while initial slow trace request is still in flight", async () => {
+  let detailFetches = 0;
+  let traceFetches = 0;
+  let releaseFirstTrace: (() => void) | undefined;
+  let currentDetail = makeRunDetail({
+    id: "run_slow_1",
+    status: "running",
+    stage: "reading",
+    completedSteps: 1,
+    steps: [{ id: "step_1", runID: "run_slow_1", name: "read", status: "running", error: "" }],
+  });
+
+  mockRequest("GET", (requested) => {
+    if (requested === "/api/v1/runs/run_slow_1") {
+      detailFetches += 1;
+      return { data: { code: "ok", data: currentDetail }, response: new Response(null) };
+    }
+    if (requested === "/api/v1/runs/run_slow_1/trace") {
+      traceFetches += 1;
+      if (traceFetches === 1) {
+        return new Promise((resolve) => {
+          releaseFirstTrace = () =>
+            resolve({
+              data: {
+                code: "ok",
+                data: makeRunTrace({
+                  run: { id: "run_slow_1", status: "running", stage: "reading", completedSteps: 1 },
+                  timeline: [{ id: "step_1", kind: "step", name: "read", status: "running" }],
+                }),
+              },
+              response: new Response(null),
+            });
+        });
+      }
+      return {
+        data: {
+          code: "ok",
+          data: makeRunTrace({
+            run: { id: "run_slow_1", status: "running", stage: "processing", completedSteps: 2 },
+            timeline: [
+              { id: "step_1", kind: "step", name: "read", status: "succeeded" },
+              { id: "step_2", kind: "step", name: "analyze", status: "running" },
+            ],
+          }),
+        },
+        response: new Response(null),
+      };
+    }
+    throw new Error(`Unexpected GET ${requested}`);
+  });
+
+  function Harness() {
+    const run = useRunDetail("run_slow_1");
+    const trace = useRunTrace("run_slow_1", { active: isActiveStatus(run.data?.status), detail: run.data });
+    const stepIDs = (trace.data?.timeline ?? []).map((node) => node.id).join(",");
+    return <div data-testid="slow-trace-steps">{stepIDs || "loading"}</div>;
+  }
+
+  const queryClient = createProdLikeQueryClient();
+  render(
+    <QueryClientProvider client={queryClient}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(detailFetches).toBe(1);
+  expect(traceFetches).toBe(1);
+  expect(releaseFirstTrace).toBeDefined();
+  expect(screen.getByTestId("slow-trace-steps").textContent).toBe("loading");
+
+  currentDetail = makeRunDetail({
+    id: "run_slow_1",
+    status: "running",
+    stage: "processing",
+    completedSteps: 2,
+    steps: [
+      { id: "step_1", runID: "run_slow_1", name: "read", status: "succeeded", error: "", finishedAt: "2026-12-29T10:00:02Z" },
+      { id: "step_2", runID: "run_slow_1", name: "analyze", status: "running", error: "" },
+    ],
+  });
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2_100);
+  });
+  expect(detailFetches).toBe(2);
+  expect(traceFetches).toBe(1);
+
+  await act(async () => {
+    releaseFirstTrace?.();
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(traceFetches).toBe(2);
+  expect(screen.getByTestId("slow-trace-steps").textContent).toBe("step_1,step_2");
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(6_000);
+  });
+  expect(detailFetches).toBe(5);
+  expect(traceFetches).toBe(2);
+});

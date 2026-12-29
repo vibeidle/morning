@@ -7,7 +7,7 @@ import { parseWithFieldSource, type Sourced } from "./source-json";
 import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useEvents, type CloudEvent } from "./events";
-import { acquireSharedLiveRefresher, type CoalescedLiveRefresher } from "./live-cache";
+import { acquireSharedLiveRefresher, refreshLive, type CoalescedLiveRefresher } from "./live-cache";
 import { compact, retryPage } from "./query";
 
 export type RunGroupID = "active" | "failed" | "done";
@@ -638,7 +638,7 @@ export function useRunTrace(runID: string, activeOrOptions: boolean | UseRunTrac
         terminalSyncedFor: needsTerminalSync ? fingerprint : "",
       };
       if (needsTerminalSync) {
-        void queryClient.invalidateQueries({ queryKey: runKeys.trace(runID), exact: true });
+        refreshLive(queryClient, { queryKey: runKeys.trace(runID), exact: true });
       }
       return;
     }
@@ -649,7 +649,7 @@ export function useRunTrace(runID: string, activeOrOptions: boolean | UseRunTrac
         fingerprint,
         terminalSyncedFor: needsTerminalSync ? fingerprint : "",
       };
-      void queryClient.invalidateQueries({ queryKey: runKeys.trace(runID), exact: true });
+      refreshLive(queryClient, { queryKey: runKeys.trace(runID), exact: true });
       return;
     }
     if (needsTerminalSync) {
@@ -658,7 +658,7 @@ export function useRunTrace(runID: string, activeOrOptions: boolean | UseRunTrac
         fingerprint,
         terminalSyncedFor: fingerprint,
       };
-      void queryClient.invalidateQueries({ queryKey: runKeys.trace(runID), exact: true });
+      refreshLive(queryClient, { queryKey: runKeys.trace(runID), exact: true });
     }
   }, [detailStatus, fingerprint, queryClient, runID, traceStatus]);
 
