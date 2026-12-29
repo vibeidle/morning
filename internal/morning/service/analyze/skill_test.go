@@ -248,6 +248,11 @@ func TestAnalyzeSummarySkillV4MethodologySizeAndPaginationGuidance(t *testing.T)
 			`totalRows > 60`,
 			`讨论要点`,
 			`executed serially by the Runner`,
+			`format:"transcript"`,
+			`"format":"json"`,
+			`[start, actualStart]`,
+			`<= 16`,
+			`topSenders[].kind`,
 		} {
 			if !strings.Contains(seeded.Content, required) {
 				t.Fatalf("v4.2 skill missing required guidance %q", required)
