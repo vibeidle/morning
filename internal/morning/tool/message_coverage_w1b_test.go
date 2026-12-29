@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/vibeidle/morning/internal/base/auth"
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/internal/morning/transcript"
 )
 
 type slowMaterialSource struct {
@@ -397,5 +399,166 @@ func TestMessageRead48hBackup4MiBTruncationPreservesFromBackupAndLimitations(t *
 	}
 	if resp.Coverage == nil || resp.Coverage.Complete || resp.Coverage.Reason != "material_limit_reached" || resp.Coverage.ActualStart != t0.Add(time.Hour).Format(time.RFC3339Nano) {
 		t.Fatalf("expected complete=false reason=material_limit_reached actualStart=%s, got %+v", t0.Add(time.Hour).Format(time.RFC3339Nano), resp.Coverage)
+	}
+}
+
+type concurrentEstimatedToolSource struct {
+	submessageSource
+	start         time.Time
+	partitions    int
+	pagesPerPart  int
+	perPageDelay  time.Duration
+	mu            sync.Mutex
+	inFlight      int
+	maxConcurrent int
+}
+
+func (*concurrentEstimatedToolSource) DeclaresEstimate(context.Context, base.ChannelID) bool {
+	return true
+}
+
+func (s *concurrentEstimatedToolSource) EstimateMessages(_ context.Context, _ base.ChannelID, _ model.MessageEstimateQuery) (model.MessageEstimate, bool, error) {
+	items := make([]model.MessageEstimateItem, 0, s.partitions)
+	for i := range s.partitions {
+		pStart := s.start.Add(time.Duration(i) * 24 * time.Hour)
+		items = append(items, model.MessageEstimateItem{
+			Start:  pStart,
+			End:    pStart.Add(24 * time.Hour),
+			Tokens: new(int64(100000)),
+		})
+	}
+	return model.MessageEstimate{
+		Start: s.start,
+		End:   s.start.Add(time.Duration(s.partitions) * 24 * time.Hour),
+		Items: items,
+	}, true, nil
+}
+
+func (s *concurrentEstimatedToolSource) ListMessages(ctx context.Context, _ base.ChannelID, q model.MessageQuery) (model.MessagePage, error) {
+	s.mu.Lock()
+	s.inFlight++
+	if s.inFlight > s.maxConcurrent {
+		s.maxConcurrent = s.inFlight
+	}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.inFlight--
+		s.mu.Unlock()
+	}()
+
+	timer := time.NewTimer(s.perPageDelay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return model.MessagePage{}, ctx.Err()
+	}
+
+	qStart, err := time.Parse(time.RFC3339Nano, q.Start)
+	if err != nil {
+		return model.MessagePage{}, err
+	}
+	partIdx := int(qStart.Sub(s.start) / (24 * time.Hour))
+	pageIdx := s.pagesPerPart - 1
+	if q.Before != "" && q.Before != "END" {
+		_, _ = fmt.Sscanf(q.Before, "p%d", &pageIdx)
+	}
+	msgTime := qStart.Add(time.Duration(pageIdx+1) * time.Minute)
+	pag := base.Pagination{}
+	if pageIdx > 0 {
+		pag.HasMoreBefore = true
+		pag.BeforeCursor = fmt.Sprintf("p%d", pageIdx-1)
+	}
+	return model.MessagePage{
+		Items: []model.Message{{
+			ChannelID: s.channel.ID,
+			SessionID: q.SessionID,
+			ID:        fmt.Sprintf("p%02d_m%02d", partIdx, pageIdx),
+			Type:      base.MessageTypeText,
+			Content:   fmt.Sprintf("part %d msg %d", partIdx, pageIdx),
+			Time:      msgTime,
+		}},
+		Pagination: pag,
+	}, nil
+}
+
+func TestMessageReadConcurrentPartitionsUnder60sBudgetCompleteWithoutFalseExhaustion(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name         string
+		partitions   int
+		pagesPerPart int
+		perPageDelay time.Duration
+		wantCount    int
+	}{
+		{
+			name:         "5_partitions_4s_each_50_messages",
+			partitions:   5,
+			pagesPerPart: 10,
+			perPageDelay: 4 * time.Second,
+			wantCount:    50,
+		},
+		{
+			name:         "10_partitions_2s_each_100_messages",
+			partitions:   10,
+			pagesPerPart: 10,
+			perPageDelay: 2 * time.Second,
+			wantCount:    100,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				chID := base.NewChannelID()
+				start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+				end := start.Add(time.Duration(tc.partitions) * 24 * time.Hour)
+				src := &concurrentEstimatedToolSource{
+					channel:      model.Channel{ID: chID, Name: "MultiPartTG"},
+					start:        start,
+					partitions:   tc.partitions,
+					pagesPerPart: tc.pagesPerPart,
+					perPageDelay: tc.perPageDelay,
+				}
+				accounts := &testAccounts{user: auth.Principal{
+					Subject:            "key",
+					Kind:               auth.APIKey,
+					APIKeyID:           "key",
+					ChannelPermissions: []base.ChannelPermission{{ChannelID: string(chID), ReadOnly: true}},
+				}}
+				op := entryByID(t, MessageEntries(accounts, src), "message.read")
+
+				ctx60, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+				defer cancel()
+				ctx := transcript.WithRangeFetchPolicy(ctx60, transcript.RangeFetchPolicy{MaxBudget: 60 * time.Second})
+				ctx = WithAccess(ctx, Access{
+					Subject:  "key",
+					Sessions: []model.SessionRef{{ChannelID: chID, SessionID: "room"}},
+				})
+
+				in := fmt.Sprintf(`{"channelID":%q,"sessionID":"room","start":%q,"end":%q}`, string(chID), start.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano))
+				output, err := op.Execute(ctx, agenttool.ResolvedTool{}, []byte(in))
+				if err != nil {
+					t.Fatalf("message.read failed: %v", err)
+				}
+				var resp struct {
+					Status   string               `json:"status"`
+					Count    int                  `json:"count"`
+					Coverage *model.RangeCoverage `json:"coverage"`
+				}
+				if err := json.Unmarshal([]byte(output), &resp); err != nil {
+					t.Fatalf("unmarshal: %v (%s)", err, output)
+				}
+				if resp.Status != "read" || resp.Count != tc.wantCount {
+					t.Fatalf("expected status=read count=%d, got %+v", tc.wantCount, resp)
+				}
+				if resp.Coverage == nil || !resp.Coverage.Complete {
+					t.Fatalf("expected coverage.Complete=true, got %+v", resp.Coverage)
+				}
+				if src.maxConcurrent < tc.partitions {
+					t.Fatalf("expected %d concurrent partitions, observed maxConcurrent=%d", tc.partitions, src.maxConcurrent)
+				}
+			})
+		})
 	}
 }

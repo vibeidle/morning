@@ -49,10 +49,12 @@ func RangeFetchPolicyFrom(ctx context.Context) (RangeFetchPolicy, bool) {
 	return v, ok
 }
 
-// RangeFetchBudget tracks a shared fetch-and-retry time budget across pages or multiple sessions in one logical call.
+// RangeFetchBudget tracks a shared active fetch-and-retry stopwatch across pages or multiple sessions in one logical call.
 type RangeFetchBudget struct {
 	mu               sync.Mutex
 	policy           RangeFetchPolicy
+	active           int
+	activeSince      time.Time
 	used             time.Duration
 	ctxDeadline      time.Time
 	hasCtxDeadline   bool
@@ -118,6 +120,36 @@ func NewRangeFetchBudget(ctx context.Context, policy RangeFetchPolicy) *RangeFet
 	}
 }
 
+// BeginActivity starts or joins an active fetch-or-backoff interval on the shared stopwatch.
+func (b *RangeFetchBudget) BeginActivity() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.active == 0 {
+		b.activeSince = b.policy.Now()
+	}
+	b.active++
+	b.mu.Unlock()
+}
+
+// EndActivity settles elapsed active wall time and leaves an active fetch-or-backoff interval.
+func (b *RangeFetchBudget) EndActivity() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.active > 0 {
+		now := b.policy.Now()
+		if now.After(b.activeSince) {
+			b.used += now.Sub(b.activeSince)
+			b.activeSince = now
+		}
+		b.active--
+	}
+	b.mu.Unlock()
+}
+
 // Remaining returns the remaining budget duration (clamped at 0).
 func (b *RangeFetchBudget) Remaining() time.Duration {
 	if b == nil {
@@ -125,17 +157,25 @@ func (b *RangeFetchBudget) Remaining() time.Duration {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.remainingLocked(time.Time{}, false)
+	return b.remainingLocked(b.policy.Now(), time.Time{}, false)
 }
 
-// Used returns the cumulative duration consumed by message fetches and retry backoff sleeps.
+// Used returns the cumulative active duration consumed by message fetches and retry backoff sleeps.
 func (b *RangeFetchBudget) Used() time.Duration {
 	if b == nil {
 		return 0
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.used
+	return b.consumedLocked(b.policy.Now())
+}
+
+func (b *RangeFetchBudget) consumedLocked(now time.Time) time.Duration {
+	consumed := b.used
+	if b.active > 0 && now.After(b.activeSince) {
+		consumed += now.Sub(b.activeSince)
+	}
+	return consumed
 }
 
 func (b *RangeFetchBudget) remainingFor(ctx context.Context) time.Duration {
@@ -145,24 +185,24 @@ func (b *RangeFetchBudget) remainingFor(ctx context.Context) time.Duration {
 	deadline, hasDeadline := ctx.Deadline()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.remainingLocked(deadline, hasDeadline)
+	return b.remainingLocked(b.policy.Now(), deadline, hasDeadline)
 }
 
-func (b *RangeFetchBudget) remainingLocked(callDeadline time.Time, hasCallDeadline bool) time.Duration {
-	rem := max(b.policy.MaxBudget-b.used, 0)
+func (b *RangeFetchBudget) remainingLocked(now time.Time, callDeadline time.Time, hasCallDeadline bool) time.Duration {
+	rem := max(b.policy.MaxBudget-b.consumedLocked(now), 0)
 	if b.hasCtxDeadline {
-		rem = min(rem, b.ctxAvailable(b.ctxDeadline))
+		rem = min(rem, b.ctxAvailable(now, b.ctxDeadline))
 	}
 	if hasCallDeadline {
-		rem = min(rem, b.ctxAvailable(callDeadline))
+		rem = min(rem, b.ctxAvailable(now, callDeadline))
 	}
 	return max(rem, 0)
 }
 
-func (b *RangeFetchBudget) ctxAvailable(deadline time.Time) time.Duration {
+func (b *RangeFetchBudget) ctxAvailable(now, deadline time.Time) time.Duration {
 	var remaining time.Duration
 	if b.useRealCtxCap {
-		remaining = deadline.Sub(b.policy.Now())
+		remaining = deadline.Sub(now)
 	} else {
 		remaining = time.Until(deadline)
 	}
@@ -171,55 +211,6 @@ func (b *RangeFetchBudget) ctxAvailable(deadline time.Time) time.Duration {
 		hr = remaining / 4
 	}
 	return max(remaining-hr, 0)
-}
-
-func (b *RangeFetchBudget) consume(d time.Duration) {
-	if b == nil || d <= 0 {
-		return
-	}
-	b.mu.Lock()
-	b.used += d
-	b.mu.Unlock()
-}
-
-func (b *RangeFetchBudget) tryReserve(ctx context.Context, d time.Duration) bool {
-	if b == nil || d <= 0 {
-		return true
-	}
-	deadline, hasDeadline := ctx.Deadline()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	rem := b.remainingLocked(deadline, hasDeadline)
-	if rem <= 0 || d >= rem {
-		return false
-	}
-	b.used += d
-	return true
-}
-
-func (b *RangeFetchBudget) reconcileSleep(reserved, actual time.Duration, sleepErr error) {
-	if b == nil {
-		return
-	}
-	if actual < 0 {
-		actual = 0
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if sleepErr == nil {
-		if actual > reserved {
-			b.used += actual - reserved
-		}
-		return
-	}
-	if actual < reserved {
-		b.used -= reserved - actual
-		if b.used < 0 {
-			b.used = 0
-		}
-	} else if actual > reserved {
-		b.used += actual - reserved
-	}
 }
 
 func (b *RangeFetchBudget) backoff(attempt int) time.Duration {
@@ -239,8 +230,12 @@ func (b *RangeFetchBudget) callContext(ctx context.Context) (context.Context, co
 	if b == nil || !b.useRealCtxCap {
 		return ctx, func() {}
 	}
-	rem := b.remainingFor(ctx)
-	return context.WithDeadline(ctx, b.policy.Now().Add(rem))
+	deadline, hasDeadline := ctx.Deadline()
+	b.mu.Lock()
+	now := b.policy.Now()
+	rem := b.remainingLocked(now, deadline, hasDeadline)
+	b.mu.Unlock()
+	return context.WithDeadline(ctx, now.Add(rem))
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {
@@ -541,9 +536,11 @@ func fetchPageWithRetry(
 			return model.MessagePage{}, "", err
 		}
 		callCtx, cancel := budget.callContext(ctx)
-		callStart := budget.policy.Now()
-		page, err := fetch(callCtx)
-		budget.consume(budget.policy.Now().Sub(callStart))
+		page, err := func() (model.MessagePage, error) {
+			budget.BeginActivity()
+			defer budget.EndActivity()
+			return fetch(callCtx)
+		}()
 		callExpired := callCtx.Err() != nil && ctx.Err() == nil
 		cancel()
 		if err == nil {
@@ -569,12 +566,15 @@ func fetchPageWithRetry(
 				wait = retryAfter
 				stopReason = "rate_limited"
 			}
-			if !budget.tryReserve(ctx, wait) {
+			rem := budget.remainingFor(ctx)
+			if rem <= 0 || wait >= rem {
 				return model.MessagePage{}, stopReason, err
 			}
-			sleepStart := budget.policy.Now()
-			sleepErr := budget.policy.Sleep(ctx, wait)
-			budget.reconcileSleep(wait, budget.policy.Now().Sub(sleepStart), sleepErr)
+			sleepErr := func() error {
+				budget.BeginActivity()
+				defer budget.EndActivity()
+				return budget.policy.Sleep(ctx, wait)
+			}()
 			if sleepErr != nil {
 				return model.MessagePage{}, "", sleepErr
 			}

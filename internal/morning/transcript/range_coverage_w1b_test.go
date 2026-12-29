@@ -467,3 +467,151 @@ func TestRangeFetchBudgetExcludesIdleWaitAndCapsConcurrentFetches(t *testing.T) 
 		})
 	})
 }
+
+type concurrentPartitionEstimatedSource struct {
+	chID          base.ChannelID
+	start         time.Time
+	partitions    int
+	pagesPerPart  int
+	perPageDelay  time.Duration
+	mu            sync.Mutex
+	inFlight      int
+	maxConcurrent int
+}
+
+func (*concurrentPartitionEstimatedSource) ListSubmessages(context.Context, base.ChannelID, model.SubmessageQuery) (model.SubmessagePage, error) {
+	return model.SubmessagePage{}, nil
+}
+
+func (*concurrentPartitionEstimatedSource) DeclaresEstimate(context.Context, base.ChannelID) bool {
+	return true
+}
+
+func (s *concurrentPartitionEstimatedSource) EstimateMessages(_ context.Context, _ base.ChannelID, _ model.MessageEstimateQuery) (model.MessageEstimate, bool, error) {
+	items := make([]model.MessageEstimateItem, 0, s.partitions)
+	for i := range s.partitions {
+		pStart := s.start.Add(time.Duration(i) * 24 * time.Hour)
+		items = append(items, model.MessageEstimateItem{
+			Start:  pStart,
+			End:    pStart.Add(24 * time.Hour),
+			Tokens: new(int64(100000)),
+		})
+	}
+	return model.MessageEstimate{
+		Start: s.start,
+		End:   s.start.Add(time.Duration(s.partitions) * 24 * time.Hour),
+		Items: items,
+	}, true, nil
+}
+
+func (s *concurrentPartitionEstimatedSource) ListMessages(ctx context.Context, _ base.ChannelID, q model.MessageQuery) (model.MessagePage, error) {
+	s.mu.Lock()
+	s.inFlight++
+	if s.inFlight > s.maxConcurrent {
+		s.maxConcurrent = s.inFlight
+	}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.inFlight--
+		s.mu.Unlock()
+	}()
+
+	timer := time.NewTimer(s.perPageDelay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return model.MessagePage{}, ctx.Err()
+	}
+
+	qStart, err := time.Parse(time.RFC3339Nano, q.Start)
+	if err != nil {
+		return model.MessagePage{}, err
+	}
+	partIdx := int(qStart.Sub(s.start) / (24 * time.Hour))
+	pageIdx := s.pagesPerPart - 1
+	if q.Before != "" && q.Before != "END" {
+		_, _ = fmt.Sscanf(q.Before, "p%d", &pageIdx)
+	}
+	msgTime := qStart.Add(time.Duration(pageIdx+1) * time.Minute)
+	pag := base.Pagination{}
+	if pageIdx > 0 {
+		pag.HasMoreBefore = true
+		pag.BeforeCursor = fmt.Sprintf("p%d", pageIdx-1)
+	}
+	return model.MessagePage{
+		Items: []model.Message{{
+			ID:        fmt.Sprintf("p%02d_m%02d", partIdx, pageIdx),
+			ChannelID: s.chID,
+			SessionID: q.SessionID,
+			Time:      msgTime,
+			Type:      "text",
+			Content:   fmt.Sprintf("partition %d page %d", partIdx, pageIdx),
+		}},
+		Pagination: pag,
+	}, nil
+}
+
+func TestWindowConcurrentPartitionsDoNotDoubleChargeSharedBudget(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name         string
+		partitions   int
+		pagesPerPart int
+		perPageDelay time.Duration
+		wantMsgs     int
+	}{
+		{
+			name:         "5_partitions_4s_per_page_50_messages_under_60s_budget",
+			partitions:   5,
+			pagesPerPart: 10,
+			perPageDelay: 4 * time.Second,
+			wantMsgs:     50,
+		},
+		{
+			name:         "10_partitions_2s_per_page_100_messages_under_60s_budget",
+			partitions:   10,
+			pagesPerPart: 10,
+			perPageDelay: 2 * time.Second,
+			wantMsgs:     100,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				chID := base.ChannelID("chn_conc_parts")
+				start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+				end := start.Add(time.Duration(tc.partitions) * 24 * time.Hour)
+				src := &concurrentPartitionEstimatedSource{
+					chID:         chID,
+					start:        start,
+					partitions:   tc.partitions,
+					pagesPerPart: tc.pagesPerPart,
+					perPageDelay: tc.perPageDelay,
+				}
+				ctx60, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+				defer cancel()
+				ctx := WithRangeFetchPolicy(ctx60, RangeFetchPolicy{MaxBudget: 60 * time.Second})
+
+				got, err := Window(ctx, src, chID, model.MessageQuery{
+					SessionID: "room_long",
+					Start:     start.Format(time.RFC3339Nano),
+					End:       end.Format(time.RFC3339Nano),
+				}, 0)
+				if err != nil {
+					t.Fatalf("Window failed under 60s budget: %v", err)
+				}
+				if len(got.Messages) != tc.wantMsgs {
+					t.Fatalf("expected all %d messages, got %d (coverage=%+v)", tc.wantMsgs, len(got.Messages), got.Coverage)
+				}
+				if got.Coverage == nil || !got.Coverage.Complete {
+					t.Fatalf("expected coverage.Complete=true, got %+v", got.Coverage)
+				}
+				if src.maxConcurrent < tc.partitions {
+					t.Fatalf("expected %d concurrent partitions, observed maxConcurrent=%d", tc.partitions, src.maxConcurrent)
+				}
+			})
+		})
+	}
+}
