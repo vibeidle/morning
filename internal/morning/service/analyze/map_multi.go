@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -329,6 +330,7 @@ func (s *Service) runMultiSessionMap(
 	writeState := newTableWriteState(cfg.tbl, cfg.matchFields, cfg.matchFieldIDs, len(cfg.targetFieldIDs) > 0, fetchEnd)
 
 	workBudget := newWorkUnitBudget(totalPlannedUnits, maxMapWorkUnits)
+	var strictDowngraded atomic.Bool
 	plannedSteps.Store(int64(totalPlannedUnits))
 	if flow != nil && totalPlannedUnits > 0 {
 		stageMu.Lock()
@@ -554,8 +556,19 @@ func (s *Service) runMultiSessionMap(
 		}
 	}
 
+	type deferredPoisonTask struct {
+		sessIdx  int
+		unitIdx  int
+		chunkIdx int
+		chSlice  Chunk
+		contacts map[string]contactProfile
+		openRows []OpenRowHint
+	}
+
 	nextSessionIdx := 0
 	inFlight := 0
+	anyPhase1Succeeded := false
+	var deferredPoison []deferredPoisonTask
 	for {
 		for inFlight < maxConc && len(reduceQueue) > 0 && ctx.Err() == nil {
 			rt := reduceQueue[0]
@@ -582,7 +595,7 @@ func (s *Service) runMultiSessionMap(
 			}
 			sIdx, uIdx := rt.sessIdx, rt.unitIdx
 			submitLeaf(fmt.Sprintf("analyze.map/s%d_unit_reduce_%s", sIdx+1, u.unit.key), inputObj, func(stepCtx context.Context) chunkExecResult {
-				return s.executeUnitReduce(stepCtx, resolvedModel, in.Prompt, cfg, u.unit, u.unitHeader, u.chunkResults, u.resolvedSet, sess.openRows, uIdx+1)
+				return s.executeUnitReduce(stepCtx, resolvedModel, in.Prompt, cfg, u.unit, u.unitHeader, u.chunkResults, u.resolvedSet, sess.openRows, uIdx+1, workBudget, &strictDowngraded)
 			}, func(res chunkExecResult) {
 				doneCh <- taskCompletion{isReduce: true, sessIdx: sIdx, unitIdx: uIdx, res: res}
 			})
@@ -656,6 +669,8 @@ func (s *Service) runMultiSessionMap(
 					maxChunkAttempts,
 					true,
 					workBudget,
+					&strictDowngraded,
+					nil,
 					reserveReduceOnSplit,
 				)
 			}, func(res chunkExecResult) {
@@ -676,12 +691,13 @@ func (s *Service) runMultiSessionMap(
 		u := sess.units[comp.unitIdx]
 
 		if cfg.bucketizer == nil {
+			if comp.res.err == nil {
+				anyPhase1Succeeded = true
+			}
 			if comp.res.err == nil && len(comp.res.items) > 0 {
 				if countProjectableItems(comp.res.items, sess.ref.ChannelID, cfg.tbl) == 0 {
 					writeState.droppedItems += len(comp.res.items)
-					comp.res.succeededMsgIDs = nil
-					comp.res.err = errors.ErrInvalidArgument.Newf("0 of %d items matched target table columns", len(comp.res.items))
-					comp.res.stepOutput.Error = formatChunkError(comp.res.err)
+					markZeroProjectionFailure(u.unit.chunks[comp.chunkIdx], &comp.res, comp.chunkIdx+1)
 				} else {
 					sess.pendingItems = append(sess.pendingItems, comp.res.items...)
 					flushSessionWrites(sess, false)
@@ -690,6 +706,24 @@ func (s *Service) runMultiSessionMap(
 			u.chunkResults[comp.chunkIdx] = comp.res
 			u.chunksDone++
 			if u.chunksDone == len(u.unit.chunks) {
+				// Record eligible poison-failed chunks for Phase 2 before releaseSessionMemory clears session buffers,
+				// so Phase 2 runs only after all Phase 1 chunks finish (independent of concurrent completion order).
+				for ci, chSlice := range u.unit.chunks {
+					res := u.chunkResults[ci]
+					if res.err == nil || len(res.subFailures) > 0 || !isPoisonSplittableErr(res.err) || len(chSlice.Messages) <= minPoisonSplitMessages {
+						continue
+					}
+					chCopy := chSlice
+					chCopy.Messages = append([]model.Message(nil), chSlice.Messages...)
+					deferredPoison = append(deferredPoison, deferredPoisonTask{
+						sessIdx:  comp.sessIdx,
+						unitIdx:  comp.unitIdx,
+						chunkIdx: ci,
+						chSlice:  chCopy,
+						contacts: sess.contacts,
+						openRows: sess.openRows,
+					})
+				}
 				u.finished = true
 				sess.unitsDone++
 				if sess.unitsDone == len(sess.units) {
@@ -788,6 +822,66 @@ func (s *Service) runMultiSessionMap(
 					}
 				}
 			}
+		}
+	}
+
+	if cfg.bucketizer == nil && len(deferredPoison) > 0 && ctx.Err() == nil {
+		slices.SortFunc(deferredPoison, func(a, b deferredPoisonTask) int {
+			if c := cmp.Compare(a.sessIdx, b.sessIdx); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(a.unitIdx, b.unitIdx); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.chunkIdx, b.chunkIdx)
+		})
+		poisonState := &poisonSplitState{
+			hasSuccess:     anyPhase1Succeeded,
+			probeRemaining: maxZeroSuccessPoisonSplitRequests,
+		}
+		for _, task := range deferredPoison {
+			if ctx.Err() != nil {
+				break
+			}
+			sess := sessions[task.sessIdx]
+			u := sess.units[task.unitIdx]
+			origRes := u.chunkResults[task.chunkIdx]
+			recovered := s.bisectPoisonChunk(
+				ctx,
+				resolvedModel,
+				in.Prompt,
+				cfg.outputSchema,
+				cfg.validationSchema,
+				task.chSlice,
+				origRes,
+				task.openRows,
+				u.unitHeader,
+				sess.ref.ChannelID,
+				sess.ref.SessionID,
+				sess.channelLabel,
+				sess.sessionName,
+				task.contacts,
+				cfg.loc,
+				cfg.tbl,
+				cfg.nonSetIdentityFlds,
+				u.resolvedSet,
+				cfg.anchorDateFields,
+				cfg.selectOptionGuidance,
+				task.chunkIdx+1,
+				workBudget,
+				&strictDowngraded,
+				poisonState,
+				0,
+			)
+			if recovered.err == nil && len(recovered.items) > 0 {
+				if countProjectableItems(recovered.items, sess.ref.ChannelID, cfg.tbl) == 0 {
+					writeState.droppedItems += len(recovered.items)
+					markZeroProjectionFailure(task.chSlice, &recovered, task.chunkIdx+1)
+				} else if err := s.commitTableItems(ctx, writeState, sess.ref.ChannelID, recovered.items, task.contacts); err != nil && firstWriteErr == nil {
+					firstWriteErr = err
+				}
+			}
+			u.chunkResults[task.chunkIdx] = recovered
 		}
 	}
 
@@ -929,8 +1023,18 @@ func (s *Service) runMultiSessionMap(
 					if sessFirstErr == "" {
 						sessFirstErr = errMsg
 					}
-					unitSucceededCount += max(u.chunkMsgCounts[ci]-subFailedMsgs, 0)
-					unitSucceededIDs = append(unitSucceededIDs, res.succeededMsgIDs...)
+					if res.err == nil {
+						unitSucceededCount += max(u.chunkMsgCounts[ci]-subFailedMsgs, 0)
+						unitSucceededIDs = append(unitSucceededIDs, res.succeededMsgIDs...)
+					}
+					status := "failed"
+					itemCount := 0
+					if cfg.bucketizer == nil && res.err == nil {
+						status = "succeeded"
+						itemCount = len(res.rawItems)
+						out.Stats.SucceededChunks++
+						out.Stats.ExtractedItems += len(res.rawItems)
+					}
 					out.Chunks = append(out.Chunks, MapChunkSummary{
 						Index:        chunkSeq,
 						ChannelID:    sess.ref.ChannelID,
@@ -940,7 +1044,8 @@ func (s *Service) runMultiSessionMap(
 						StartMsgID:   chSlice.StartMsgID,
 						EndMsgID:     chSlice.EndMsgID,
 						MessageCount: u.chunkMsgCounts[ci],
-						Status:       "failed",
+						ItemCount:    itemCount,
+						Status:       status,
 						Summary:      res.summary,
 						Usage:        res.usage,
 						Error:        errMsg,
