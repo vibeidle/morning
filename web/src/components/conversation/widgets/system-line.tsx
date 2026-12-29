@@ -110,14 +110,18 @@ export function SystemLine({
 }) {
   useLocale();
   const payload = payloadOf(message.payload);
-  const isRecall = message.type === "recall" || payload.meta?.recalled;
+  const isRecallType = message.type === "recall";
+  const isRecalledFlag = Boolean(payload.meta?.recalled);
+  const isRecall = isRecallType || isRecalledFlag;
   const event = payload.event;
   const localizedEvent = !isRecall && event ? formatSystemEvent(event) : undefined;
+  const recallFallback = message.senderName
+    ? formatMessage(conversationText.recalledBy, { sender: message.senderName })
+    : conversationText.recalled;
   const text = isRecall
-    ? message.content ||
-      (message.senderName
-        ? formatMessage(conversationText.recalledBy, { sender: message.senderName })
-        : conversationText.recalled)
+    ? isRecallType && message.content
+      ? message.content
+      : recallFallback
     : localizedEvent || message.content || messageText.systemMessage;
 
   const canJump = Boolean(event?.kind === "message_pinned" && event.messageID && onJumpToMessage);

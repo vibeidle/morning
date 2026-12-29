@@ -95,7 +95,11 @@ function isAlbumEligible(message: Message, media: readonly EnrichedMedia[], payl
 }
 
 /** Compute the first unread message ID once on session open from session payload. */
-export function computeUnreadAnchorID(items: readonly Message[], sessionPayload: SessionPayload): string | undefined {
+export function computeUnreadAnchorID(
+  items: readonly Message[],
+  sessionPayload: SessionPayload,
+  options?: { atNewest?: boolean },
+): string | undefined {
   if (items.length === 0) return undefined;
   if (sessionPayload.lastReadMessageID) {
     const idx = items.findIndex((m) => m.id === sessionPayload.lastReadMessageID);
@@ -103,6 +107,7 @@ export function computeUnreadAnchorID(items: readonly Message[], sessionPayload:
       return idx + 1 < items.length ? items[idx + 1].id : undefined;
     }
   }
+  if (options?.atNewest === false) return undefined;
   const unread = sessionPayload.unreadCount ?? 0;
   if (unread <= 0) return undefined;
   let seenNonSelf = 0;

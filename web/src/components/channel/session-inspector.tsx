@@ -12,7 +12,7 @@ import { sessionCwd, sessionTitle } from "@/lib/chat-history";
 import { isLocalAgentChannelType } from "@/lib/local-agents";
 import { durationText, hasValidLinkCard, hostOf, httpURL, payloadOf } from "@/lib/message-payload";
 import { sessionPayloadOf } from "@/lib/session-payload";
-import { enrichedMediaOf } from "@/lib/timeline";
+import { enrichedMediaOf, isNoticeMessage, type EnrichedMedia } from "@/lib/timeline";
 import { cn, compareTime, formatBytes, formatRelative, mediaHref, parseTime } from "@/lib/utils";
 import { channelsText } from "@/locales/channels";
 import { chatText } from "@/locales/chat";
@@ -59,6 +59,7 @@ function extractURLsFromText(text?: string): string[] {
 }
 
 function matchesVisualMessage(m: Message): boolean {
+  if (isNoticeMessage(m)) return false;
   const media = enrichedMediaOf(m);
   return media.some((entry) => {
     const k = kindOfMedia(entry.media);
@@ -66,12 +67,19 @@ function matchesVisualMessage(m: Message): boolean {
   });
 }
 
-function matchesFileMessage(m: Message): boolean {
+function fileMediaOf(m: Message): EnrichedMedia[] {
+  if (isNoticeMessage(m)) return [];
   const media = enrichedMediaOf(m);
-  return media.some((entry) => kindOfMedia(entry.media) === "file");
+  if (m.type === "file") return media;
+  return media.filter((entry) => kindOfMedia(entry.media) === "file");
+}
+
+function matchesFileMessage(m: Message): boolean {
+  return fileMediaOf(m).length > 0;
 }
 
 function matchesLinkMessage(m: Message): boolean {
+  if (isNoticeMessage(m)) return false;
   const p = payloadOf(m.payload);
   if (hasValidLinkCard(p.link)) return true;
   return extractURLsFromText(m.content).length > 0;
@@ -466,8 +474,7 @@ function FilesTabPanel({
   const entries = useMemo(() => {
     const out: { key: string; message: Message; media: Media; href?: string }[] = [];
     for (const m of stream.state.items) {
-      for (const entry of enrichedMediaOf(m)) {
-        if (kindOfMedia(entry.media) !== "file") continue;
+      for (const entry of fileMediaOf(m)) {
         out.push({
           key: `${m.id}:${entry.media.url}`,
           message: m,

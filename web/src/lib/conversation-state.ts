@@ -65,6 +65,7 @@ export function useConversationSessionState({
   const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null);
   const [activeRightPanel, setActiveRightPanel] = useState<RightPanelState>({ kind: "none" });
   const [flashTarget, setFlashTarget] = useState<FlashTarget | null>(null);
+  const [pinnedIndex, setPinnedIndex] = useState(0);
   const [unreadAnchorID, setUnreadAnchorID] = useState<string | undefined>(undefined);
   const unreadComputedRef = useRef(false);
   const pendingFlashRef = useRef<{ messageID: string; excerpt?: string } | null>(null);
@@ -165,6 +166,8 @@ export function useConversationSessionState({
     triggerFlash,
     queueFlash,
     consumePendingFlash,
+    pinnedIndex,
+    setPinnedIndex,
     unreadAnchorID,
     unreadComputedRef,
     setUnreadAnchorID,
@@ -179,6 +182,8 @@ export function useConversationWindowLifecycle({
   items,
   messagesSuccess,
   hasPreviousPage,
+  atNewest,
+  filtered,
   sessionLoaded,
   sessionPayload,
   unreadComputedRef,
@@ -208,6 +213,8 @@ export function useConversationWindowLifecycle({
   items: readonly Message[];
   messagesSuccess: boolean;
   hasPreviousPage: boolean;
+  atNewest: boolean;
+  filtered: boolean;
   sessionLoaded: boolean;
   sessionPayload: SessionPayload;
   unreadComputedRef: React.MutableRefObject<boolean>;
@@ -235,11 +242,15 @@ export function useConversationWindowLifecycle({
   closeRightPanel: () => void;
 }) {
   useEffect(() => {
-    if (unreadComputedRef.current || !messagesSuccess || items.length === 0 || !sessionLoaded) return;
-    unreadComputedRef.current = true;
-    const anchorID = computeUnreadAnchorID(items, sessionPayload);
-    if (anchorID) setUnreadAnchorID(anchorID);
-  }, [messagesSuccess, items, sessionLoaded, sessionPayload, unreadComputedRef, setUnreadAnchorID]);
+    if (unreadComputedRef.current || !messagesSuccess || items.length === 0 || !sessionLoaded || filtered) return;
+    const anchorID = computeUnreadAnchorID(items, sessionPayload, { atNewest });
+    if (anchorID) {
+      unreadComputedRef.current = true;
+      setUnreadAnchorID(anchorID);
+    } else if (atNewest) {
+      unreadComputedRef.current = true;
+    }
+  }, [messagesSuccess, items, atNewest, filtered, sessionLoaded, sessionPayload, unreadComputedRef, setUnreadAnchorID]);
 
   useEffect(() => {
     if (!pendingRestore || !messagesSuccess) return;

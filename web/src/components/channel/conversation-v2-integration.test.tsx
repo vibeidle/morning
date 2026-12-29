@@ -260,4 +260,238 @@ describe("Conversation v2 integration", () => {
       queryClient.clear();
     }
   });
+
+  it("excludes recalled media/files from inspector and includes type=file image/video/pdf attachments in Files tab", async () => {
+    const latestMsg = makeMsg("m_1", "Latest", "2026-12-30T10:00:00Z");
+    const visibleImg = makeMsg("m_img_ok", "", "2026-12-30T09:50:00Z", {
+      type: "image",
+      media: [{ url: "media://file_01jqrt5cy4e008000000000010/visible.png", type: "image", mimeType: "image/png", name: "visible.png" }],
+    });
+    const recalledImg = makeMsg("m_img_rec", "", "2026-12-30T09:49:00Z", {
+      type: "image",
+      media: [{ url: "media://file_01jqrt5cy4e008000000000011/secret.png", type: "image", mimeType: "image/png", name: "secret.png" }],
+      payload: { meta: { recalled: true } },
+    });
+    const filePng = makeMsg("m_file_png", "", "2026-12-30T09:45:00Z", {
+      type: "file",
+      media: [{ url: "media://file_01jqrt5cy4e008000000000012/original.png", type: "file", mimeType: "image/png", name: "original.png" }],
+    });
+    const fileMp4 = makeMsg("m_file_mp4", "", "2026-12-30T09:44:00Z", {
+      type: "file",
+      media: [{ url: "media://file_01jqrt5cy4e008000000000013/demo.mp4", type: "file", mimeType: "video/mp4", name: "demo.mp4" }],
+    });
+    const filePdf = makeMsg("m_file_pdf", "", "2026-12-30T09:43:00Z", {
+      type: "file",
+      media: [{ url: "media://file_01jqrt5cy4e008000000000014/report.pdf", type: "file", mimeType: "application/pdf", name: "report.pdf" }],
+    });
+    const fileRecalled = makeMsg("m_file_rec", "", "2026-12-30T09:42:00Z", {
+      type: "file",
+      media: [{ url: "media://file_01jqrt5cy4e008000000000015/recalled.pdf", type: "file", mimeType: "application/pdf", name: "recalled.pdf" }],
+      payload: { meta: { recalled: true } },
+    });
+
+    mockRequest("GET", (path, query) => {
+      if (path === "/api/v1/channels") return ok({ items: [channel], pagination: {} });
+      if (path === "/api/v1/channels/ch_int/tools") {
+        return ok({ online: true, items: [{ name: "session.list", readOnly: true }] });
+      }
+      if (path === "/api/v1/channels/ch_int/sessions") return ok({ items: [session], pagination: {} });
+      if (path === "/api/v1/channels/ch_int/contacts/u_alice") return ok({ id: "u_alice", name: "Alice" });
+      if (path === "/api/v1/channels/ch_int/sessions/room_1") return ok(session);
+      if (path === "/api/v1/channels/ch_int/sessions/room_1/messages") {
+        if (query.type === "image") return ok({ items: [visibleImg, recalledImg], pagination: {} });
+        if (query.type === "video") return ok({ items: [], pagination: {} });
+        if (query.type === "file") return ok({ items: [filePng, fileMp4, filePdf, fileRecalled], pagination: {} });
+        return ok({ items: [latestMsg], pagination: {} });
+      }
+      return unexpectedRequest("GET", path);
+    });
+
+    const { queryClient } = mountChat();
+    try {
+      await screen.findByText("Latest");
+      fireEvent.click(screen.getByRole("button", { name: chatText.sessionDetails }));
+      const inspector = screen.getByRole("dialog", { name: chatText.sessionDetails });
+
+      fireEvent.click(within(inspector).getByRole("tab", { name: conversationText.inspectorMedia }));
+      await within(inspector).findByRole("button", { name: "visible.png" });
+      expect(within(inspector).queryByRole("button", { name: "secret.png" })).toBeNull();
+
+      fireEvent.click(within(inspector).getByRole("tab", { name: conversationText.inspectorFiles }));
+      await within(inspector).findByText("original.png");
+      expect(within(inspector).getByText("demo.mp4")).toBeTruthy();
+      expect(within(inspector).getByText("report.pdf")).toBeTruthy();
+      expect(within(inspector).queryByText("recalled.pdf")).toBeNull();
+    } finally {
+      queryClient.clear();
+    }
+  });
+
+  it("cycles across 4 off-window pinned messages without resetting index on URL jump", async () => {
+    const pins = [
+      { messageID: "p1", senderName: "Alice", time: "2026-12-01T10:00:00Z", content: "Pin One" },
+      { messageID: "p2", senderName: "Alice", time: "2026-12-02T10:00:00Z", content: "Pin Two" },
+      { messageID: "p3", senderName: "Alice", time: "2026-12-03T10:00:00Z", content: "Pin Three" },
+      { messageID: "p4", senderName: "Alice", time: "2026-12-04T10:00:00Z", content: "Pin Four" },
+    ];
+    const pinSession: Session = { ...session, payload: { pinnedMessages: pins } };
+    const latestMsg = makeMsg("m_latest", "Latest message", "2026-12-30T10:00:00Z");
+    const byID: Record<string, Message> = {
+      p1: makeMsg("p1", "Pin One", "2026-12-01T10:00:00Z"),
+      p2: makeMsg("p2", "Pin Two", "2026-12-02T10:00:00Z"),
+      p3: makeMsg("p3", "Pin Three", "2026-12-03T10:00:00Z"),
+      p4: makeMsg("p4", "Pin Four", "2026-12-04T10:00:00Z"),
+    };
+
+    mockRequest("GET", (path, query) => {
+      if (path === "/api/v1/channels") return ok({ items: [channel], pagination: {} });
+      if (path === "/api/v1/channels/ch_int/tools") {
+        return ok({ online: true, items: [{ name: "session.list", readOnly: true }] });
+      }
+      if (path === "/api/v1/channels/ch_int/sessions") return ok({ items: [pinSession], pagination: {} });
+      if (path === "/api/v1/channels/ch_int/contacts/u_alice") return ok({ id: "u_alice", name: "Alice" });
+      if (path === "/api/v1/channels/ch_int/sessions/room_1") return ok(pinSession);
+      for (const id of Object.keys(byID)) {
+        if (path === `/api/v1/channels/ch_int/sessions/room_1/messages/${id}`) return ok(byID[id]);
+      }
+      if (path === "/api/v1/channels/ch_int/sessions/room_1/messages") {
+        const rangeHint = `${query.start ?? ""}${query.end ?? ""}${query.before ?? ""}${query.after ?? ""}`;
+        for (const pin of pins) {
+          if (rangeHint.includes(pin.time.slice(0, 10))) return ok({ items: [byID[pin.messageID]], pagination: {} });
+        }
+        return ok({ items: [latestMsg], pagination: {} });
+      }
+      return unexpectedRequest("GET", path);
+    });
+
+    const { queryClient, history } = mountChat();
+    try {
+      await screen.findByText("Latest message");
+      expect(screen.getByText("Pinned 1/4")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: conversationText.nextPinned }));
+      await waitFor(() => expect(history.location.search).toContain("message=p2"));
+      expect(screen.getByText("Pinned 2/4")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: conversationText.nextPinned }));
+      await waitFor(() => expect(history.location.search).toContain("message=p3"));
+      expect(screen.getByText("Pinned 3/4")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: conversationText.nextPinned }));
+      await waitFor(() => expect(history.location.search).toContain("message=p4"));
+      expect(screen.getByText("Pinned 4/4")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: conversationText.nextPinned }));
+      await waitFor(() => expect(history.location.search).toContain("message=p1"));
+      expect(screen.getByText("Pinned 1/4")).toBeTruthy();
+    } finally {
+      queryClient.clear();
+    }
+  });
+
+  it("defers unreadCount divider until reaching the latest window when opening from an old-message link", async () => {
+    const unreadSession: Session = { ...session, payload: { unreadCount: 2 } };
+    const oldMsgs = [
+      makeMsg("o2", "Old two", "2026-12-01T09:59:00Z"),
+      makeMsg("o3", "Old three", "2026-12-01T10:00:00Z"),
+      makeMsg("o4", "Old four", "2026-12-01T10:01:00Z"),
+    ];
+    const latestMsgs = [
+      makeMsg("l1", "Latest one", "2026-12-30T09:58:00Z"),
+      makeMsg("l2", "Latest two", "2026-12-30T09:59:00Z"),
+      makeMsg("l3", "Latest three", "2026-12-30T10:00:00Z"),
+    ];
+
+    mockRequest("GET", (path, query) => {
+      if (path === "/api/v1/channels") return ok({ items: [channel], pagination: {} });
+      if (path === "/api/v1/channels/ch_int/tools") {
+        return ok({ online: true, items: [{ name: "session.list", readOnly: true }] });
+      }
+      if (path === "/api/v1/channels/ch_int/sessions") return ok({ items: [unreadSession], pagination: {} });
+      if (path === "/api/v1/channels/ch_int/contacts/u_alice") return ok({ id: "u_alice", name: "Alice" });
+      if (path === "/api/v1/channels/ch_int/sessions/room_1") return ok(unreadSession);
+      if (path === "/api/v1/channels/ch_int/sessions/room_1/messages/o3") return ok(oldMsgs[1]);
+      if (path === "/api/v1/channels/ch_int/sessions/room_1/messages") {
+        const rangeHint = `${query.start ?? ""}${query.end ?? ""}${query.before ?? ""}${query.after ?? ""}`;
+        if (rangeHint.includes("2026-12-01")) {
+          return ok({
+            items: oldMsgs,
+            pagination: { has_more_after: true, after_cursor: "after_o4" },
+          });
+        }
+        return ok({ items: latestMsgs, pagination: {} });
+      }
+      return unexpectedRequest("GET", path);
+    });
+
+    const { queryClient } = mountChat("/chat/ch_int/room_1?message=o3&at=2026-12-01T10:00:00Z");
+    try {
+      await screen.findByText("Old three");
+      expect(screen.queryByText(conversationText.unreadDivider)).toBeNull();
+
+      fireEvent.click(screen.getAllByRole("button", { name: chatText.backToLatestMessage })[0]);
+      await screen.findByText("Latest two");
+      await screen.findByText(conversationText.unreadDivider);
+
+      const divider = screen.getByText(conversationText.unreadDivider);
+      const l2El = screen.getByText("Latest two");
+      const l1El = screen.getByText("Latest one");
+      expect(Boolean(l1El.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+      expect(Boolean(divider.compareDocumentPosition(l2El) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    } finally {
+      queryClient.clear();
+    }
+  });
+
+  it("orders equal-timestamp thread replies across pages by server byte order (R01 before r01)", async () => {
+    const rootMsg = makeMsg("m_root", "Thread root", "2026-12-30T10:00:00Z", {
+      subsessions: [{ id: "thread_1", replyCount: 41 }],
+    });
+    const sameTime = "2026-12-30T10:05:00Z";
+    const newerPage = Array.from({ length: 40 }, (_, i) => {
+      const id = `r${String(i + 1).padStart(2, "0")}`;
+      return makeMsg(id, `Reply ${id}`, sameTime, { sessionID: "thread_1" });
+    });
+    const olderPage = [makeMsg("R01", "Reply R01", sameTime, { sessionID: "thread_1" })];
+
+    mockRequest("GET", (path, query) => {
+      if (path === "/api/v1/channels") return ok({ items: [channel], pagination: {} });
+      if (path === "/api/v1/channels/ch_int/tools") {
+        return ok({ online: true, items: [{ name: "session.list", readOnly: true }] });
+      }
+      if (path === "/api/v1/channels/ch_int/sessions") return ok({ items: [session], pagination: {} });
+      if (path === "/api/v1/channels/ch_int/contacts/u_alice") return ok({ id: "u_alice", name: "Alice" });
+      if (path === "/api/v1/channels/ch_int/sessions/room_1") return ok(session);
+      if (path === "/api/v1/channels/ch_int/sessions/room_1/messages") {
+        if (query.subsessionID === "thread_1") {
+          if (query.before === "cur_older") {
+            return ok({ items: olderPage, pagination: {} });
+          }
+          return ok({
+            items: newerPage,
+            pagination: { has_more_before: true, before_cursor: "cur_older" },
+          });
+        }
+        return ok({ items: [rootMsg], pagination: {} });
+      }
+      return unexpectedRequest("GET", path);
+    });
+
+    const { queryClient } = mountChat();
+    try {
+      await screen.findByText("Thread root");
+      fireEvent.click(screen.getByRole("button", { name: /41/ }));
+      const drawer = await screen.findByRole("region", { name: conversationText.threadTitle });
+      await within(drawer).findByText("Reply r01");
+
+      fireEvent.click(within(drawer).getByRole("button", { name: conversationText.inspectorLoadMore }));
+      await within(drawer).findByText("Reply R01");
+
+      const rUpper = within(drawer).getByText("Reply R01");
+      const rLower = within(drawer).getByText("Reply r01");
+      expect(Boolean(rUpper.compareDocumentPosition(rLower) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    } finally {
+      queryClient.clear();
+    }
+  });
 });

@@ -145,13 +145,15 @@ export function LinkCard({ link }: { link: Link }) {
       </>
     );
   } else if (kind === "live") {
+    const isLive = link.status === "live";
     const statusLabel =
       link.status === "ended"
         ? conversationText.liveEnded
         : link.status === "scheduled"
           ? conversationText.liveScheduled
-          : conversationText.liveBadge;
-    const isLive = !link.status || link.status === "live";
+          : isLive
+            ? conversationText.liveBadge
+            : conversationText.liveCard;
     inner = (
       <>
         {thumbHref && (

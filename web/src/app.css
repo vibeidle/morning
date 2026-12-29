@@ -628,24 +628,3 @@
   background-image: radial-gradient(var(--faint) 0.75px, transparent 0.95px);
   background-size: 5px 5px;
 }
-
-.conv-pin-ticks {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 2px;
-  height: 22px;
-  flex: none;
-}
-
-.conv-pin-ticks > i {
-  display: block;
-  flex: 1;
-  min-height: 2px;
-  border-radius: 1px;
-  background-color: var(--input);
-}
-
-.conv-pin-ticks > i.is-active {
-  background-color: var(--foreground);
-}

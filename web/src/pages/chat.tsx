@@ -308,6 +308,8 @@ export function Conversation({ channel, sessionID }: { channel: Channel; session
         triggerFlash={sessionState.triggerFlash}
         queueFlash={sessionState.queueFlash}
         consumePendingFlash={sessionState.consumePendingFlash}
+        pinnedIndex={sessionState.pinnedIndex}
+        setPinnedIndex={sessionState.setPinnedIndex}
         unreadAnchorID={sessionState.unreadAnchorID}
         unreadComputedRef={sessionState.unreadComputedRef}
         setUnreadAnchorID={sessionState.setUnreadAnchorID}
@@ -361,6 +363,8 @@ type ConversationProps = {
   triggerFlash: (messageID: string, excerpt?: string) => void;
   queueFlash: (messageID: string, excerpt?: string) => void;
   consumePendingFlash: (messageID: string) => string | undefined;
+  pinnedIndex: number;
+  setPinnedIndex: Dispatch<SetStateAction<number>>;
   unreadAnchorID?: string;
   unreadComputedRef: React.MutableRefObject<boolean>;
   setUnreadAnchorID: Dispatch<SetStateAction<string | undefined>>;
@@ -423,6 +427,8 @@ function ConversationWindow({
   triggerFlash,
   queueFlash,
   consumePendingFlash,
+  pinnedIndex,
+  setPinnedIndex,
   unreadAnchorID,
   unreadComputedRef,
   setUnreadAnchorID,
@@ -568,6 +574,8 @@ function ConversationWindow({
     items,
     messagesSuccess: messages.isSuccess,
     hasPreviousPage: Boolean(messages.hasPreviousPage),
+    atNewest,
+    filtered,
     sessionLoaded: Boolean(session.data),
     sessionPayload,
     unreadComputedRef,
@@ -1037,6 +1045,8 @@ function ConversationWindow({
           {!localAgent && sessionPayload.pinnedMessages && sessionPayload.pinnedMessages.length > 0 && (
             <PinnedBar
               pins={sessionPayload.pinnedMessages}
+              index={pinnedIndex}
+              onIndexChange={setPinnedIndex}
               onJumpToPinned={(pin) =>
                 jumpToTarget({
                   messageID: pin.messageID,

@@ -378,4 +378,35 @@ describe("Conversation v2 standardized components", () => {
     expect(screen.getByText("Quoted line")).toBeTruthy();
     expect(screen.getByText("After quote?")).toBeTruthy();
   });
+
+  it("hides original text when meta.recalled is set, keeps type=recall text, and shows neutral live badge without status", () => {
+    render(
+      <div>
+        <MessageRow
+          message={msg({
+            id: "m_recalled_text",
+            type: "text",
+            senderName: "Alice",
+            content: "Secret original text",
+            payload: { meta: { recalled: true } },
+          })}
+        />
+        <MessageRow
+          message={msg({
+            id: "m_recall_type",
+            type: "recall",
+            senderName: "Bob",
+            content: "Bob recalled a message (custom)",
+          })}
+        />
+        <LinkCard link={{ kind: "live", url: "https://example.com/live", title: "Archived Stream" }} />
+      </div>,
+    );
+
+    expect(screen.queryByText("Secret original text")).toBeNull();
+    expect(screen.getByText("Alice recalled a message")).toBeTruthy();
+    expect(screen.getByText("Bob recalled a message (custom)")).toBeTruthy();
+    expect(screen.queryByText("LIVE")).toBeNull();
+    expect(screen.getByText("Live")).toBeTruthy();
+  });
 });

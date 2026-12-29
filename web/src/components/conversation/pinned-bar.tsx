@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp, Pin } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
 import { formatMessage } from "@/locales/format-message";
@@ -13,21 +13,33 @@ import { cn } from "@/lib/utils";
  */
 export function PinnedBar({
   pins,
+  index: controlledIndex,
+  onIndexChange,
   onJumpToPinned,
 }: {
   pins: readonly PinnedMessageSummary[];
+  index?: number;
+  onIndexChange?: (index: number) => void;
   onJumpToPinned: (pin: PinnedMessageSummary) => void;
 }) {
   useLocale();
-  const [index, setIndex] = useState(0);
+  const [internalIndex, setInternalIndex] = useState(0);
+  const pinsKey = pins.map((p) => p.messageID).join("\0");
+  const prevPinsKeyRef = useRef(pinsKey);
+  const isControlled = controlledIndex !== undefined && onIndexChange !== undefined;
+  const rawIndex = isControlled ? controlledIndex : internalIndex;
 
   useEffect(() => {
-    setIndex(0);
-  }, [pins]);
+    if (prevPinsKeyRef.current !== pinsKey) {
+      prevPinsKeyRef.current = pinsKey;
+      if (isControlled) onIndexChange(0);
+      else setInternalIndex(0);
+    }
+  }, [pinsKey, isControlled, onIndexChange]);
 
   if (pins.length === 0) return null;
 
-  const safeIdx = Math.min(index, pins.length - 1);
+  const safeIdx = Math.min(Math.max(0, rawIndex), pins.length - 1);
   const current = pins[safeIdx];
   const preview = current.content?.trim() || (current.type ? `[${current.type}]` : messageText.message);
   const multi = pins.length > 1;
@@ -35,7 +47,8 @@ export function PinnedBar({
 
   const cycle = (delta: number) => {
     const nextIdx = (safeIdx + delta + pins.length) % pins.length;
-    setIndex(nextIdx);
+    if (isControlled) onIndexChange(nextIdx);
+    else setInternalIndex(nextIdx);
     onJumpToPinned(pins[nextIdx]);
   };
 
