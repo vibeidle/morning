@@ -61,6 +61,7 @@ import {
 import {
   exportPluginBundle,
   isPagePinned,
+  localizePluginText,
   localizePluginTitle,
   pluginJobsQuery,
   pluginKeys,
@@ -174,7 +175,13 @@ export default function PluginsInstalledPage() {
       if (statusFilter === "off" && pkg.enabled) return false;
       if (sourceFilter !== "all" && sourceKindOf(pkg) !== sourceFilter) return false;
       if (!text) return true;
-      return [pkg.name, pkg.title ?? "", pkg.description ?? ""].some((v) => v.toLowerCase().includes(text));
+      return [
+        pkg.name,
+        pkg.title ?? "",
+        pkg.description ?? "",
+        ...Object.values(pkg.titles ?? {}),
+        ...Object.values(pkg.descriptions ?? {}),
+      ].some((v) => v.toLowerCase().includes(text));
     });
   }, [allPackages, queryText, statusFilter, sourceFilter]);
 
@@ -228,7 +235,7 @@ export default function PluginsInstalledPage() {
         const targetInfo = updateSwitchTargetOf(first);
         setSwitchTarget({
           pluginName: first.name,
-          pluginTitle: first.title || first.name,
+          pluginTitle: localizePluginTitle(first.title || first.name, first.titles, locale),
           fromVersion: first.version,
           target: targetInfo.target,
           targetVersion: first.update?.revision,
@@ -364,7 +371,7 @@ export default function PluginsInstalledPage() {
         const targetInfo = updateSwitchTargetOf(pkg);
         setSwitchTarget({
           pluginName: pkg.name,
-          pluginTitle: pkg.title || pkg.name,
+          pluginTitle: localizePluginTitle(pkg.title || pkg.name, pkg.titles, locale),
           fromVersion: pkg.version,
           target: targetInfo.target,
           targetVersion: item.updateVersion,
@@ -533,7 +540,8 @@ export default function PluginsInstalledPage() {
               </thead>
               <tbody>
                 {visiblePackages.map((pkg) => {
-                  const displayTitle = pkg.title || pkg.name;
+                  const displayTitle = localizePluginTitle(pkg.title || pkg.name, pkg.titles, locale);
+                  const displayDescription = localizePluginText(pkg.description, pkg.descriptions, locale);
                   const attention = computePluginAttention(pkg);
                   const next = attention[0];
                   const nextText = next ? attentionDisplay(next) : null;
@@ -576,9 +584,9 @@ export default function PluginsInstalledPage() {
                             >
                               {displayTitle}
                             </button>
-                            {pkg.description && (
-                              <span title={pkg.description} className="truncate text-xs text-muted-foreground">
-                                {pkg.description}
+                            {displayDescription && (
+                              <span title={displayDescription} className="truncate text-xs text-muted-foreground">
+                                {displayDescription}
                               </span>
                             )}
                           </div>
@@ -720,7 +728,7 @@ export default function PluginsInstalledPage() {
                                 <DropdownMenuItem onSelect={() => void handleReload(pkg)}>
                                   <RefreshCw /> {pt("Reload")}
                                 </DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => setSourceModal({ name: pkg.name, title: pkg.title, versionKey: `${pkg.digest ?? ""}:${pkg.epoch ?? ""}` })}>
+                                <DropdownMenuItem onSelect={() => setSourceModal({ name: pkg.name, title: displayTitle, versionKey: `${pkg.digest ?? ""}:${pkg.epoch ?? ""}` })}>
                                   <Code2 /> {pt("ViewSource")}
                                 </DropdownMenuItem>
                                 {!pkg.builtin && (
@@ -762,7 +770,7 @@ export default function PluginsInstalledPage() {
                                     <RotateCcw /> {pt("UndoLastEdit")}
                                   </DropdownMenuItem>
                                 )}
-                                <DropdownMenuItem onSelect={() => setSourceModal({ name: pkg.name, title: pkg.title, versionKey: `${pkg.digest ?? ""}:${pkg.epoch ?? ""}` })}>
+                                <DropdownMenuItem onSelect={() => setSourceModal({ name: pkg.name, title: displayTitle, versionKey: `${pkg.digest ?? ""}:${pkg.epoch ?? ""}` })}>
                                   <Code2 /> {pt("ViewSource")}
                                 </DropdownMenuItem>
                                 {!pkg.builtin && (

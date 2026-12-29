@@ -19,6 +19,7 @@ import {
   canAccessPluginViews,
   exportPluginBundle,
   isPagePinned,
+  localizePluginText,
   localizePluginTitle,
   pluginKeys,
   pluginViewCatalogQuery,
@@ -40,7 +41,14 @@ function ViewerPluginList({ navigate, enabled }: { navigate: (path: string) => v
   const normalized = queryText.trim().toLowerCase();
   const visiblePackages = allPackages.filter((pkg) => {
     if (!normalized) return true;
-    return [pkg.name, pkg.description ?? "", pkg.version ?? ""].some((value) =>
+    return [
+      pkg.name,
+      pkg.title ?? "",
+      pkg.description ?? "",
+      pkg.version ?? "",
+      ...Object.values(pkg.titles ?? {}),
+      ...Object.values(pkg.descriptions ?? {}),
+    ].some((value) =>
       value.toLowerCase().includes(normalized),
     );
   });
@@ -85,18 +93,20 @@ function ViewerPluginList({ navigate, enabled }: { navigate: (path: string) => v
           {visiblePackages.map((pkg) => {
             const pages = (pkg.ui?.pages ?? []).filter((p) => !p.replaces);
             const firstPage = pages[0];
+            const displayTitle = localizePluginTitle(pkg.title || pkg.name, pkg.titles, locale);
+            const displayDescription = localizePluginText(pkg.description ?? "", pkg.descriptions, locale);
             return (
               <article key={pkg.name} className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium text-foreground">{pkg.name}</span>
+                    <span className="text-sm font-medium text-foreground">{displayTitle}</span>
                     <code className="text-xs text-muted-foreground">{pkg.version}</code>
                     {pkg.origin === "dev" && <Badge tone="primary">{pt("OriginDev")}</Badge>}
                     {pkg.origin === "local" && <Badge tone="outline">{pt("OriginLocal")}</Badge>}
                     {pkg.origin === "installed" && <Badge tone="outline">{pt("OriginInstalled")}</Badge>}
                     <StatusBadge status={pkg.enabled ? "enabled" : "disabled"} />
                   </div>
-                  {pkg.description && <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{pkg.description}</p>}
+                  {displayDescription && <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{displayDescription}</p>}
                   {pages.length > 1 && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       {pages.map((page) => (

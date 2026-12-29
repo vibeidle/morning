@@ -165,6 +165,9 @@ func (s *Service) installWithOptions(ctx context.Context, b model.PluginBundle, 
 			}
 			return model.PluginManifest{}, errors.ErrConflict.Newf("Cannot change plugin %q origin from %q to %q", row.Name, old.EffectiveOrigin(), targetOrigin)
 		}
+		if expected == nil && old.EffectiveOrigin() == model.PluginOriginInstalled && targetOrigin == model.PluginOriginInstalled && !sameCanonicalSource(old.Source.Spec, source.Spec) {
+			return model.PluginManifest{}, errCrossSourceConflict
+		}
 		if targetOrigin != model.PluginOriginDev {
 			targetDir := filepath.Join(s.directory, row.Name)
 			allRows, listErr := s.packages(ctx)
@@ -176,7 +179,7 @@ func (s *Service) installWithOptions(ctx context.Context, b model.PluginBundle, 
 			}
 		}
 		oldApproved := decodeApprovedCapabilities(old.ApprovedCapabilitiesJSON)
-		if !autoOK && hostApprover == "" && CapabilitiesExceed(newCaps, oldApproved, old.ApprovedBy == "") {
+		if !autoOK && hostApprover == "" && (CapabilitiesExceed(newCaps, oldApproved, old.ApprovedBy == "") || pinnedGitHubTagDigestChanged(old, source.Spec, digest)) {
 			return model.PluginManifest{}, ErrApprovalRequired
 		}
 		row.Epoch, row.CreatedAt, row.Enabled = old.Epoch, old.CreatedAt, old.Enabled

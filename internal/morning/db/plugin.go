@@ -118,6 +118,17 @@ func (w *WorkspaceTx) UpdatePluginSourceRevision(name, revision string) error {
 	}).Error
 }
 
+// UpdatePluginSourceRevisionIfMatch atomically refreshes source_revision only when the stored installation snapshot still matches.
+func (w *WorkspaceTx) UpdatePluginSourceRevisionIfMatch(name, expectedEpoch, expectedSpec, expectedRevision, expectedDigest, nextRevision string) (bool, error) {
+	res := w.tx.Model(&model.PluginPackage{}).
+		Where("name = ? AND epoch = ? AND source_spec = ? AND source_revision = ? AND digest = ?", name, expectedEpoch, expectedSpec, expectedRevision, expectedDigest).
+		Updates(map[string]any{
+			"source_revision": nextRevision,
+			"updated_at":      sqltype.NormalizeTime(time.Now()),
+		})
+	return res.RowsAffected > 0, res.Error
+}
+
 // SavePluginPreferences persists per-plugin autoUpdatePolicy and visibilityOverride preferences.
 func (w *WorkspaceTx) SavePluginPreferences(name string, autoUpdatePolicy, visibilityOverride *string) error {
 	updates := map[string]any{

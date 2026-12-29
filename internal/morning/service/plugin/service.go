@@ -862,34 +862,51 @@ func (s *Service) Asset(ctx context.Context, pkg, path string) ([]byte, error) {
 
 // Documents offers declared documentation under tool-lookup authority, or disabled metadata to administrators.
 func (s *Service) Documents(ctx context.Context, pkg string) ([]model.PluginDocument, error) {
-	ctx, _, err := s.adminContext(ctx)
+	b, err := s.authorizedDocumentBundle(ctx, pkg)
 	if err != nil {
 		return nil, err
 	}
-	admitted, err := s.admitCall(ctx, pkg, false)
+	return b.Documents(), nil
+}
+
+// DisplayDocuments offers declared documentation plus auto-recognized root README.<locale>.md files for UI display.
+func (s *Service) DisplayDocuments(ctx context.Context, pkg string) ([]model.PluginDocument, error) {
+	b, err := s.authorizedDocumentBundle(ctx, pkg)
 	if err != nil {
 		return nil, err
+	}
+	return b.DisplayDocuments(), nil
+}
+
+func (s *Service) authorizedDocumentBundle(ctx context.Context, pkg string) (model.PluginBundle, error) {
+	ctx, _, err := s.adminContext(ctx)
+	if err != nil {
+		return model.PluginBundle{}, err
+	}
+	admitted, err := s.admitCall(ctx, pkg, false)
+	if err != nil {
+		return model.PluginBundle{}, err
 	}
 	defer admitted.release()
 	row, err := s.packageRow(admitted.ctx, pkg)
 	if err != nil {
-		return nil, admittedCause(admitted.ctx, err)
+		return model.PluginBundle{}, admittedCause(admitted.ctx, err)
 	}
 	if !row.Enabled {
 		if _, err := s.manager(admitted.ctx); err != nil {
-			return nil, err
+			return model.PluginBundle{}, err
 		}
 		b, err := s.readBundle(row)
 		if err != nil {
-			return nil, err
+			return model.PluginBundle{}, err
 		}
-		return b.Documents(), nil
+		return b, nil
 	}
 	b, _, err := s.documentBundle(admitted.ctx, pkg)
 	if err != nil {
-		return nil, admittedCause(admitted.ctx, err)
+		return model.PluginBundle{}, admittedCause(admitted.ctx, err)
 	}
-	return b.Documents(), nil
+	return b, nil
 }
 
 // ManagementList exposes installed declarations to administrators without granting execution.
@@ -1057,6 +1074,7 @@ func (s *Service) buildPluginSummary(ctx context.Context, row model.PluginPackag
 	item := model.PluginSummary{
 		Name:               row.Name,
 		Title:              b.Manifest.DisplayTitle(),
+		Titles:             maps.Clone(b.Manifest.Titles),
 		Icon:               b.Manifest.Icon.Normalized(),
 		Author:             b.Manifest.Author,
 		Homepage:           b.Manifest.Homepage,
@@ -1067,6 +1085,7 @@ func (s *Service) buildPluginSummary(ctx context.Context, row model.PluginPackag
 		Epoch:              row.Epoch,
 		Digest:             effectiveDigest,
 		Description:        b.Manifest.Description,
+		Descriptions:       maps.Clone(b.Manifest.Descriptions),
 		Version:            b.Manifest.Version,
 		Permissions:        b.Manifest.SortedPermissions(),
 		RiskLevel:          b.Manifest.RiskLevel(),
@@ -1190,7 +1209,9 @@ func (s *Service) List(ctx context.Context) ([]model.PluginSummary, error) {
 		out = append(out, model.PluginSummary{
 			Name:         b.Manifest.Name,
 			Title:        b.Manifest.DisplayTitle(),
+			Titles:       maps.Clone(b.Manifest.Titles),
 			Description:  b.Manifest.Description,
+			Descriptions: maps.Clone(b.Manifest.Descriptions),
 			Version:      b.Manifest.Version,
 			Permissions:  b.Manifest.SortedPermissions(),
 			RiskLevel:    b.Manifest.RiskLevel(),

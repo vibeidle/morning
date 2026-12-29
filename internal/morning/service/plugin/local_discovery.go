@@ -298,7 +298,17 @@ func (s *Service) detectInstallConflict(ctx context.Context, name, rawSource str
 			existingPath = filepath.Join(s.directory, row.Name)
 		}
 		sameSource := false
-		if rawSource != "" {
+		overwriteBlocked := false
+		existingError := ""
+		existingSourceSpec := ""
+		if origin == model.PluginOriginInstalled {
+			existingSourceSpec = row.Source.Spec
+			sameSource = sameCanonicalSource(row.Source.Spec, rawSource)
+			if !sameSource {
+				overwriteBlocked = true
+				existingError = "Plugin is already installed from a different source; uninstall it first before installing from another source"
+			}
+		} else if rawSource != "" {
 			if row.Source.Spec != "" && row.Source.Spec == rawSource {
 				sameSource = true
 			} else if spec, pErr := parseSource(rawSource); pErr == nil && spec.kind == "local" {
@@ -307,8 +317,6 @@ func (s *Service) detectInstallConflict(ctx context.Context, name, rawSource str
 				}
 			}
 		}
-		overwriteBlocked := false
-		existingError := ""
 		if origin == model.PluginOriginLocal {
 			overwriteBlocked = true
 			existingError = "Local plugin already exists in plugins/; move the directory out of plugins/, uninstall the registration, and retry"
@@ -317,14 +325,15 @@ func (s *Service) detectInstallConflict(ctx context.Context, name, rawSource str
 			existingError = "Directory is in use by an active dev plugin and cannot be overwritten"
 		}
 		return &model.PluginInstallConflict{
-			Kind:             "registered",
-			ExistingOrigin:   origin,
-			ExistingVersion:  manifest.Version,
-			ExistingPath:     existingPath,
-			SameSource:       sameSource,
-			HasGit:           existingPath != "" && hasGitDir(existingPath),
-			ExistingError:    existingError,
-			OverwriteBlocked: overwriteBlocked,
+			Kind:               "registered",
+			ExistingOrigin:     origin,
+			ExistingVersion:    manifest.Version,
+			ExistingPath:       existingPath,
+			ExistingSourceSpec: existingSourceSpec,
+			SameSource:         sameSource,
+			HasGit:             existingPath != "" && hasGitDir(existingPath),
+			ExistingError:      existingError,
+			OverwriteBlocked:   overwriteBlocked,
 		}
 	}
 	if s.directory != "" && name != "" {

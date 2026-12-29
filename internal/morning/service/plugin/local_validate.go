@@ -87,6 +87,29 @@ func extractPreviewDocText(bundle model.PluginBundle, target string) string {
 	return string(raw)
 }
 
+func extractPreviewLocalizedReadmes(bundle model.PluginBundle) map[string]string {
+	paths := bundle.LocalizedReadmePaths()
+	if len(paths) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(paths))
+	for _, p := range paths {
+		locale, ok := model.ParseLocalizedReadmeLocale(p)
+		if !ok {
+			continue
+		}
+		raw := bundle.Files[p]
+		if len(raw) == 0 || len(raw) > maxPreviewDocBytes || !utf8.Valid(raw) {
+			continue
+		}
+		out[locale] = string(raw)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func buildPluginPreview(bundle model.PluginBundle, digest string, source *model.PluginSource, uiDigest string, ignoredCount int, scanRes scan.Result) model.PluginPreview {
 	manifest := bundle.Manifest
 	approvedCaps := ExtractCapabilities(bundle, digest, scanRes, nil)
@@ -98,13 +121,16 @@ func buildPluginPreview(bundle model.PluginBundle, digest string, source *model.
 		Name:                 manifest.Name,
 		Version:              manifest.Version,
 		Title:                manifest.DisplayTitle(),
+		Titles:               maps.Clone(manifest.Titles),
 		Digest:               digest,
 		Engines:              engines,
 		Permissions:          manifest.SortedPermissions(),
 		RiskLevel:            manifest.RiskLevel(),
 		Visibility:           manifest.EffectiveVisibility(),
 		Description:          manifest.Description,
+		Descriptions:         maps.Clone(manifest.Descriptions),
 		Readme:               extractPreviewDocText(bundle, "README.md"),
+		Readmes:              extractPreviewLocalizedReadmes(bundle),
 		Changelog:            extractPreviewDocText(bundle, "CHANGELOG.md"),
 		Capabilities:         manifest.Capabilities(),
 		ApprovedCapabilities: &approvedCaps,

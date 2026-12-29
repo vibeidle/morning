@@ -76,6 +76,7 @@ import {
 } from "@/lib/plugin-helpers";
 import {
   exportPluginBundle,
+  localizePluginTitle,
   pluginDetailQuery,
   pluginFilesQuery,
   pluginJobsQuery,
@@ -115,7 +116,7 @@ function extractManifestErrorLocation(
 }
 
 export default function PluginDetailPage() {
-  useLocale();
+  const locale = useLocale();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const params = useParams({ strict: false }) as { name?: string };
@@ -531,7 +532,7 @@ export default function PluginDetailPage() {
         const targetInfo = updateSwitchTargetOf(detail);
         setSwitchReq({
           pluginName: detail.name,
-          pluginTitle: detail.title || detail.name,
+          pluginTitle: localizePluginTitle(detail.title || detail.name, detail.titles, locale),
           fromVersion: detail.version,
           target: targetInfo.target,
           targetVersion: item.updateVersion,
@@ -576,7 +577,7 @@ export default function PluginDetailPage() {
     );
   }
 
-  const displayTitle = detail.title || detail.name;
+  const displayTitle = localizePluginTitle(detail.title || detail.name, detail.titles, locale);
   const level = effectiveRiskLevel(detail);
   const track = trackInfoOf(detail);
   const firstPage = detail.ui?.pages?.[0];

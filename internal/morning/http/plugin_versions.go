@@ -41,6 +41,7 @@ type PluginVersionsResp struct {
 	Pinned           bool                     `json:"pinned" binding:"required"`
 	Channels         map[string]string        `json:"channels" binding:"required"`
 	Versions         []PluginVersionEntryResp `json:"versions" binding:"required"`
+	ProbeError       string                   `json:"probeError,omitempty"`
 }
 
 // PluginSwitchVersionReq previews (dryRun=true) or switches a source-tracked plugin to a target version or channel.
@@ -183,6 +184,7 @@ func (s *Service) handleListPluginVersions(c *gin.Context) {
 		Pinned:           res.Pinned,
 		Channels:         channels,
 		Versions:         versions,
+		ProbeError:       res.ProbeError,
 	})
 }
 

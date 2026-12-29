@@ -8,7 +8,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { permissionMeta, sourceDisplayLabel } from "@/components/plugins/plugin-ui-meta";
+import { localizeScanFindingMessage, permissionMeta, sourceDisplayLabel } from "@/components/plugins/plugin-ui-meta";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Badge, Skeleton } from "@/components/ui/display";
@@ -23,9 +23,10 @@ import {
   type PluginJob,
   type PluginPackage,
 } from "@/lib/plugin-helpers";
-import { pluginInUseQuery } from "@/lib/plugins";
+import { localizePluginText, localizePluginTitle, pluginInUseQuery } from "@/lib/plugins";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
+import { useLocale } from "@/locales/runtime";
 import { shared } from "@/locales/shared";
 
 const PACKAGE_NAME_RE = /^[a-z][a-z0-9_-]{0,63}$/;
@@ -209,11 +210,12 @@ export function PluginApproveDialog({
   onConfirm,
   onViewDetail,
 }: {
-  pkg: Pick<PluginPackage, "name" | "title" | "description" | "origin" | "builtin" | "source" | "permissions" | "digest"> | null;
+  pkg: Pick<PluginPackage, "name" | "title" | "titles" | "description" | "descriptions" | "origin" | "builtin" | "source" | "permissions" | "digest"> | null;
   onClose: () => void;
   onConfirm: () => Promise<void>;
   onViewDetail?: () => void;
 }) {
+  const locale = useLocale();
   const [agreeExec, setAgreeExec] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -232,7 +234,8 @@ export function PluginApproveDialog({
   const extraPerms = (pkg.permissions ?? []).filter((k) => !(PERMISSION_ORDER as readonly string[]).includes(k));
   const allPerms = [...perms, ...extraPerms];
   const hasExec = allPerms.includes("exec");
-  const title = pkg.title || pkg.name;
+  const title = localizePluginTitle(pkg.title || pkg.name, pkg.titles, locale);
+  const description = localizePluginText(pkg.description, pkg.descriptions, locale);
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
@@ -246,7 +249,7 @@ export function PluginApproveDialog({
               </Badge>
             </span>
           }
-          description={pkg.description || undefined}
+          description={description || undefined}
         />
 
         {allPerms.length > 0 && (
@@ -632,7 +635,9 @@ function PluginSwitchVersionDialogBody({
     queryFn: async (): Promise<Schemas["http.PluginSwitchVersionResp"]> => {
       if (usePreserveSource && request.sourceSpec) {
         const validated = await unwrap<Schemas["http.PluginPreviewResp"]>(
-          client.POST("/api/v1/plugins/validate", { body: { source: request.sourceSpec } }),
+          client.POST("/api/v1/plugins/validate", {
+            body: { source: request.sourceSpec, pluginName: request.pluginName },
+          }),
         );
         const oldPerms = new Set(request.currentPermissions ?? []);
         const addedPermissions = (validated.permissions ?? []).filter((p) => !oldPerms.has(p));
@@ -663,12 +668,18 @@ function PluginSwitchVersionDialogBody({
 
   const preview = previewQuery.data;
   const displayName = request.pluginTitle && request.pluginTitle.length <= 20 ? request.pluginTitle : request.pluginName;
-  const verb = request.isUpgrade ? pt("Update") : pt("Rollback");
-  const title = request.isUpgrade
-    ? formatMessage(pt("SwitchVersionUpdateTitle"), { name: displayName })
-    : formatMessage(pt("SwitchVersionRollbackTitle"), { name: displayName });
   const toVersion = preview?.toVersion || request.targetVersion || request.target;
   const fromVersion = preview?.fromVersion || request.fromVersion || "";
+  const isTrackingOnlySwitch = Boolean(!usePreserveSource && fromVersion && toVersion && fromVersion === toVersion);
+  const isPinningTracking = Boolean(isTrackingOnlySwitch && (lock || !request.targetChannel));
+  const verb = isTrackingOnlySwitch
+    ? (isPinningTracking ? pt("SwitchVersionPinAction") : pt("SwitchVersionFollowAction"))
+    : (request.isUpgrade ? pt("Update") : pt("Rollback"));
+  const title = isTrackingOnlySwitch
+    ? formatMessage(isPinningTracking ? pt("SwitchVersionPinTitle") : pt("SwitchVersionFollowTitle"), { name: displayName })
+    : request.isUpgrade
+      ? formatMessage(pt("SwitchVersionUpdateTitle"), { name: displayName })
+      : formatMessage(pt("SwitchVersionRollbackTitle"), { name: displayName });
 
   const removedBots = preview?.removedBots ?? [];
   const removedAutos = preview?.removedAutomations ?? [];
@@ -678,9 +689,11 @@ function PluginSwitchVersionDialogBody({
     (a, b) => Number(isWarningScanFinding(b)) - Number(isWarningScanFinding(a)),
   );
   const hasExec = Boolean(preview?.preview?.permissions?.includes("exec") || preview?.preview?.execWarning);
+  const isSourceArchiveFallback = preview?.preview?.source?.resolvedFrom === "source_archive_fallback";
   const needsApproval = Boolean(
-    request.approvalRequired || preview?.approvalRequired || addedPerms.length > 0 || (hasExec && request.isUpgrade),
+    request.approvalRequired || preview?.approvalRequired || addedPerms.length > 0 || (hasExec && request.isUpgrade && !isTrackingOnlySwitch),
   );
+  const shouldSendApprovedDigest = Boolean(preview?.digest && (needsApproval || isSourceArchiveFallback));
 
   const impactRows: { icon: "pause" | "sliders"; warn: boolean; text: string; sub: string }[] = [];
   if (removedBots.length > 0) {
@@ -719,14 +732,22 @@ function PluginSwitchVersionDialogBody({
         <DialogHeader title={title} />
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {fromVersion && <span className="font-mono text-lg text-foreground">{fromVersion}</span>}
-          {fromVersion && <ChevronRight className="size-4 text-muted-foreground" aria-hidden />}
+          {fromVersion && !isTrackingOnlySwitch && (
+            <>
+              <span className="font-mono text-lg text-foreground">{fromVersion}</span>
+              <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+            </>
+          )}
           <span className="font-mono text-lg font-semibold text-foreground">{toVersion}</span>
-          {request.targetChannel && (
+          {isPinningTracking ? (
+            <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+              {pt("TrackPinned")}
+            </Badge>
+          ) : request.targetChannel ? (
             <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
               {request.targetChannel}
             </Badge>
-          )}
+          ) : null}
           {request.publishedAt && (
             <span className="text-xs tabular text-muted-foreground">{request.publishedAt.slice(0, 10)}</span>
           )}
@@ -751,6 +772,16 @@ function PluginSwitchVersionDialogBody({
           </p>
         ) : (
           <div className="grid gap-3.5">
+            {isSourceArchiveFallback && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-card bg-warning-soft px-3 py-2 text-xs text-warning"
+              >
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                <span className="wrap-anywhere">{pt("ReviewSourceArchiveFallbackWarning")}</span>
+              </div>
+            )}
+
             {impactRows.length > 0 && (
               <section className="grid gap-1.5">
                 <h3 className="text-xs font-semibold text-foreground">{pt("SwitchVersionImpactGroup")}</h3>
@@ -813,7 +844,7 @@ function PluginSwitchVersionDialogBody({
                         )}
                         <div className="min-w-0 flex-1">
                           <div className={isWarn ? "text-sm font-medium text-foreground" : "text-sm text-foreground"}>
-                            {f.message}
+                            {localizeScanFindingMessage(f.message)}
                           </div>
                           <div className="font-mono text-xs text-muted-foreground">
                             {f.file}{f.line ? `:${f.line}` : ""}
@@ -874,7 +905,7 @@ function PluginSwitchVersionDialogBody({
                     client.POST("/api/v1/plugins/update", {
                       body: {
                         names: [request.pluginName],
-                        ...(needsApproval && preview?.digest
+                        ...(shouldSendApprovedDigest && preview?.digest
                           ? { approvedDigests: { [request.pluginName]: preview.digest } }
                           : {}),
                       },
@@ -901,7 +932,7 @@ function PluginSwitchVersionDialogBody({
                     body: {
                       target: effectiveTarget,
                       dryRun: false,
-                      ...(needsApproval && preview?.digest ? { approvedDigest: preview.digest } : {}),
+                      ...(shouldSendApprovedDigest && preview?.digest ? { approvedDigest: preview.digest } : {}),
                     },
                   }),
                 );
@@ -928,10 +959,11 @@ export function PluginArchiveUpdateDialog({
   onClose,
   onUpdated,
 }: {
-  pkg: Pick<PluginPackage, "name" | "title" | "version" | "origin" | "builtin" | "permissions" | "source" | "update"> | null;
+  pkg: Pick<PluginPackage, "name" | "title" | "titles" | "version" | "origin" | "builtin" | "permissions" | "source" | "update"> | null;
   onClose: () => void;
   onUpdated: (name: string, nextVersion: string) => void;
 }) {
+  const locale = useLocale();
   const [agreedDigest, setAgreedDigest] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState("");
@@ -950,14 +982,17 @@ export function PluginArchiveUpdateDialog({
     staleTime: 0,
     queryFn: async () =>
       unwrap<Schemas["http.PluginPreviewResp"]>(
-        client.POST("/api/v1/plugins/validate", { body: { source: sourceSpec } }),
+        client.POST("/api/v1/plugins/validate", {
+          body: { source: sourceSpec, ...(pkg?.name ? { pluginName: pkg.name } : {}) },
+        }),
       ),
   });
 
   if (!pkg) return null;
 
   const preview = previewQuery.data;
-  const displayName = pkg.title && pkg.title.length <= 20 ? pkg.title : pkg.name;
+  const localizedTitle = localizePluginTitle(pkg.title || pkg.name, pkg.titles, locale);
+  const displayName = localizedTitle && localizedTitle.length <= 20 ? localizedTitle : pkg.name;
   const isLocalSource = sourceKindOf(pkg) === "local";
   const toVersion = formatDirectUpdateVersion(pkg.version, preview?.version, preview?.digest, pkg.update?.revision);
   const oldPerms = new Set(pkg.permissions ?? []);
@@ -966,6 +1001,7 @@ export function PluginArchiveUpdateDialog({
     (a, b) => Number(isWarningScanFinding(b)) - Number(isWarningScanFinding(a)),
   );
   const hasExec = Boolean(preview?.permissions?.includes("exec") || preview?.execWarning);
+  const isSourceArchiveFallback = preview?.source?.resolvedFrom === "source_archive_fallback";
   const needsApproval = Boolean(pkg.update?.approvalRequired || addedPerms.length > 0 || hasExec);
   const currentDigest = preview?.digest ?? "";
   const agree = Boolean(currentDigest) && agreedDigest === currentDigest;
@@ -995,6 +1031,16 @@ export function PluginArchiveUpdateDialog({
           </p>
         ) : (
           <div className="grid gap-3.5">
+            {isSourceArchiveFallback && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-card bg-warning-soft px-3 py-2 text-xs text-warning"
+              >
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                <span className="wrap-anywhere">{pt("ReviewSourceArchiveFallbackWarning")}</span>
+              </div>
+            )}
+
             {addedPerms.length > 0 && (
               <section className="grid gap-1.5">
                 <h3 className="text-xs font-semibold text-foreground">{pt("SwitchVersionAddedPermsGroup")}</h3>
@@ -1036,7 +1082,7 @@ export function PluginArchiveUpdateDialog({
                         )}
                         <div className="min-w-0 flex-1">
                           <div className={isWarn ? "text-sm font-medium text-foreground" : "text-sm text-foreground"}>
-                            {f.message}
+                            {localizeScanFindingMessage(f.message)}
                           </div>
                           <div className="font-mono text-xs text-muted-foreground">
                             {f.file}{f.line ? `:${f.line}` : ""}
@@ -1082,7 +1128,11 @@ export function PluginArchiveUpdateDialog({
             loading={busy}
             disabled={previewQuery.isPending || previewQuery.isFetching || previewQuery.isError || (needsApproval && !agree)}
             onClick={async () => {
-              const approvedDigest = needsApproval ? agreedDigest : null;
+              const approvedDigest = needsApproval
+                ? agreedDigest
+                : isSourceArchiveFallback && currentDigest
+                  ? currentDigest
+                  : null;
               if (needsApproval && (!approvedDigest || approvedDigest !== currentDigest)) return;
               setBusy(true);
               setSubmitError("");

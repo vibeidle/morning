@@ -1799,6 +1799,8 @@ func runPluginPack(ctx context.Context, opts pluginPackOptions) (pluginPackResul
 	outPath := strings.TrimSpace(opts.Out)
 	if outPath == "" {
 		outPath = defaultFilename
+	} else if strings.HasSuffix(outPath, "/") || strings.HasSuffix(outPath, string(filepath.Separator)) {
+		outPath = filepath.Join(outPath, defaultFilename)
 	} else if info, statErr := os.Stat(outPath); statErr == nil && info.IsDir() {
 		outPath = filepath.Join(outPath, defaultFilename)
 	}

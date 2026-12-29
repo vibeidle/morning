@@ -507,8 +507,10 @@ func (s *Service) ListViewCatalog(ctx context.Context) ([]model.PluginViewCatalo
 		out = append(out, model.PluginViewCatalogItem{
 			Name:           row.Name,
 			Title:          manifest.DisplayTitle(),
+			Titles:         maps.Clone(manifest.Titles),
 			Icon:           manifest.Icon.Normalized(),
 			Description:    manifest.Description,
+			Descriptions:   maps.Clone(manifest.Descriptions),
 			Version:        manifest.Version,
 			Permissions:    manifest.SortedPermissions(),
 			RiskLevel:      manifest.RiskLevel(),

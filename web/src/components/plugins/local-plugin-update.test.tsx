@@ -240,7 +240,7 @@ describe("local-source plugin direct update", () => {
     await waitFor(() =>
       expect(postCalls).toContainEqual({
         path: "/api/v1/plugins/validate",
-        body: { source: "/tmp/local-douyin" },
+        body: { source: "/tmp/local-douyin", pluginName: "local-douyin" },
       }),
     );
 
@@ -299,7 +299,7 @@ describe("local-source plugin direct update", () => {
     await waitFor(() =>
       expect(postCalls).toContainEqual({
         path: "/api/v1/plugins/validate",
-        body: { source: "/tmp/local-douyin" },
+        body: { source: "/tmp/local-douyin", pluginName: "local-douyin" },
       }),
     );
     expect(within(dlg).getByText(pluginsChinese.OriginLocal)).toBeTruthy();
@@ -353,7 +353,7 @@ describe("local-source plugin direct update", () => {
     await waitFor(() =>
       expect(postCalls).toContainEqual({
         path: "/api/v1/plugins/validate",
-        body: { source: "/tmp/local-douyin" },
+        body: { source: "/tmp/local-douyin", pluginName: "local-douyin" },
       }),
     );
     expect(within(dlg).getByText(pluginsChinese.OriginLocal)).toBeTruthy();

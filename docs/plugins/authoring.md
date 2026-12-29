@@ -3,7 +3,12 @@
 A **morning plugin** is a self-contained directory centered on a strictly validated `plugin.json` manifest. Plugins extend morning across six orthogonal contribution surfaces—`tools`, `skills`, `hooks`, `automation`, `templates`, and `ui`—under an explicit atomic permission model.
 
 > For packaging, Release Manifest v1, and distribution workflows, see [Publishing Plugins](publishing.md).
-> For pairing a Morning Admin Plugin with a standalone Channel Engine binary (`morning-plugin-<platform>`), see [Engine-Backed Channel Plugins](channel-engine-guide.md).
+> For pairing a morning Admin Plugin with a standalone Channel Engine binary (`morning-plugin-<platform>`), see [Engine-Backed Channel Plugins](channel-engine-guide.md) and the live reference template [`vibeidle/morning-plugin-telegram`](https://github.com/vibeidle/morning-plugin-telegram).
+
+## Brand & Naming
+
+- **Always lowercase `morning`**: The product brand name is always written in all lowercase as `morning`, even at the start of a sentence or in titles and headings (for example, `morning plugins`, `morning Desktop`, `Connect Telegram to morning`). **Never** capitalize it as `Morning` in plugin `title`/`titles`, `description`/`descriptions`, `README.md`, `CHANGELOG.md`, or UI copy.
+- **Allowed exceptions**: Only proper code, environment variable, HTTP header, or component identifiers may use different casing (for example, `MorningKit`, `MORNING_HOME`, `MORNING_PLUGIN_DATA_DIR`, `X-Morning-View-Scope`).
 
 ## 1. Manifest Contract (`plugin.json`)
 
@@ -13,25 +18,37 @@ morning decodes `plugin.json` strictly (`RejectUnknownMembers` / `additionalProp
 
 | Field | Required | Type / Format | Notes |
 | --- | --- | --- | --- |
-| `name` | Yes | Lowercase package name (`1..64` chars) | Cannot use reserved namespaces (`channel`, `catalog`, `jobs`, `settings`, `plugin-settings`, host tool namespaces, or built-in domains). |
-| `description` | Yes | Non-empty UTF-8 string | Shown in management lists, previews, and search documents. |
+| `name` | Yes | Lowercase package name (`1..64` chars) | Single-segment identifier (`^[a-z][a-z0-9_-]{0,63}$`); cannot use reserved namespaces (`channel`, `catalog`, `jobs`, `settings`, `plugin-settings`, host tool namespaces, or built-in domains). For community plugins, prefer `<author>-<name>` (for example `acme-weather`) to minimize name collisions—cross-source installs with an already-installed name are blocked with `409 plugin.source_conflict`. |
+| `description` | Yes | Non-empty UTF-8 string | Default (English) description shown in management lists, previews, and search documents. |
+| `descriptions` | No | `Record<string, string>` (max 32 locales, `1..2048` chars each, no NUL bytes) | Optional localized descriptions keyed by BCP 47 locale tag (for example `{"zh-Hans": "..."}`). **Because `plugin.json` rejects unknown fields, plugins using top-level `titles` or `descriptions` must raise `engines.morning` to at least `>=0.0.4`** so older morning hosts show a clear upgrade message instead of a schema error. |
 | `version` | Local: No<br>Remote / `pack`: Yes | SemVer (`MAJOR.MINOR.PATCH[-pre][+build]`) | Optional for local directories under `$MORNING_HOME/plugins/` and `dev` mounts; non-empty values must be valid SemVer. Required when resolving remote sources or running `morning plugin pack`. |
-| `title` | No | String | Display label; falls back to `name`. |
+| `title` | No | String | Default (English) display label; falls back to `name`. |
+| `titles` | No | `Record<string, string>` (max 32 locales, `1..2048` chars each, no NUL bytes) | Optional localized display titles keyed by BCP 47 locale tag (for example `{"zh-Hans": "..."}`). **Requires raising `engines.morning` (e.g. `>=0.0.4`)** whenever declared. |
 | `icon` | No | Lucide name or single-path SVG object | Either a lowercase Lucide name (`^[a-z0-9][a-z0-9-]{0,48}$`) or `{"path":"...","viewBox":"0 0 24 24","mode":"stroke"\|"fill"}` (`path` ≤ 2048 bytes). |
 | `author` | No | String | Author or organization name. |
 | `homepage` | No | `http(s)://` URL | Must not contain userinfo (`user:pass@`). |
 | `repository` | No | `http(s)://` URL | Must not contain userinfo. |
 | `license` | No | SPDX string | For example `"MIT"` or `"AGPL-3.0-or-later"`. |
 | `keywords` | No | `string[]` (max 10) | Non-empty discovery tags. |
-| `engines` | No | `{ "morning": ">=MAJOR.MINOR.PATCH" }` | Minimum compatible morning release version. |
+| `engines` | No | `{ "morning": ">=MAJOR.MINOR.PATCH" }` | Minimum compatible morning release version. Checked before strict schema validation so newer manifest fields produce actionable upgrade guidance on older hosts. |
 | `visibility` | No | `"admin"` \| `"workspace"` | Controls non-admin workspace access (see derivation rules below). |
-| `docs` | No | `string[]` | Package-relative UTF-8 doc files. Root `README.md` and `CHANGELOG.md` are automatically recognized even when omitted from `docs`. |
+| `docs` | No | `string[]` | Package-relative UTF-8 doc files. Root `README.md`, `CHANGELOG.md`, and up to 8 localized `README.<locale>.md` files (with ISO-639-1 primary language subtags) are automatically recognized even when omitted from `docs`. |
 | `permissions` | No | `string[]` (default `[]`) | Atomic permissions from the 11-item table below (no duplicates). |
 | `config` | No | JSON object | Default configuration values; validated against `configSchema` (ignoring top-level `required`). |
 | `configSchema` | No | JSON Schema object | Drives the admin configuration form. Supports top-level `"writeOnly": true` secrets and semantic pickers (`"format": "morning-table"` / `"morning-channel"`). |
 | `tools` / `skills` / `hooks` / `automation` / `templates` / `ui` | At least one | Contribution objects/arrays | Every plugin must declare at least one contribution. |
 
 Bundle size limit: `32 MiB` total across `plugin.json` and all non-ignored package files. Symlinks and paths escaping the package root are forbidden.
+
+### Internationalization (`titles`, `descriptions`, and `README.<locale>.md`)
+
+- **English default & product-focused `README.md`**: Author `title`, `description`, `README.md`, and `CHANGELOG.md` in English by default so plugins degrade cleanly across all locales. Keep bundled `README.md` / `README.<locale>.md` short and end-user focused (~20 lines explaining what the plugin does, quick start, and required permissions for morning's plugin detail page)—do not dump developer build commands, env vars, or internal CLI/script details into the bundled README. Keep bundled `CHANGELOG.md` English-only.
+- **Locale fallback chain**: morning matches locale keys case-insensitively with a unified fallback chain:
+  - `zh-Hans` / `zh-CN` / `zh-SG` → `zh-Hans` → `zh-CN` → `zh` → default
+  - `zh-Hant` / `zh-TW` / `zh-HK` → `zh-Hant` → `zh-TW` → `zh-HK` → `zh` → default
+  - Other `<lang>-<region>` → exact tag → `<lang>` → default
+- **Localized READMEs**: Add root-level `README.<locale>.md` files (for example `README.zh-CN.md`, `README.ja.md`). Only files matching `^README\.([a-z]{2}(?:-[a-z]{2,4})?)\.md$` whose primary language subtag is a valid ISO-639-1 code are recognized (non-locale files like `README.dev.md` or `README.old.md` are ignored for localization). Up to 8 localized READMEs are surfaced in install previews (`readmes`) and merged into a single logical **README** tab in the plugin Overview view that follows the active host locale.
+- **`engines.morning` compatibility floor**: Whenever a manifest declares top-level `titles` or `descriptions`, set `"engines": { "morning": ">=0.0.4" }` (or higher) so older hosts report an explicit version mismatch before strict schema validation runs.
 
 ## 2. Permissions, Visibility, and Risk Level
 

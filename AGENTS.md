@@ -8,7 +8,7 @@ Repository guide for contributors and coding agents working on `github.com/vibei
 - Authoritative contracts live in code, `docs/ui/form-spec.md`, `internal/morning/docs/openapi.json`, `web/src/lib/schema.d.ts`, `.golangci.yml`, `web/eslint.config.cjs`, `tools/nativecheck`, and `scripts/test-runner`.
 
 ## Public compatibility boundaries (v0.x)
-- **Channel protocol v1 (`docs/channel/openapi.json`, `pkg/channel`) and plugin manifest / Release Manifest v1 specs (`docs/plugins/`)**: evolve backward-compatibly; record any contract change in `CHANGELOG.md`.
+- **Channel protocol v1 (`docs/channel/openapi.json`, `pkg/channel`) and plugin manifest / Release Manifest v1 specs (`docs/plugins/`)**: evolve backward-compatibly; record any contract change in the PR description and Release Notes.
 - **Embedded HTTP API (`/api/v1`), CLI flags, and `internal/`**: pre-1.0 (`0.x`) and subject to iteration; regenerate OpenAPI and Web API types whenever HTTP routes or DTOs change.
 
 ## Commands & local checks

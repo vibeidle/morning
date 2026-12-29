@@ -226,6 +226,7 @@ func (m ReleaseManifestV1) selectVersion(ref string, pinned, explicitRef bool) (
 type sourceSpec struct {
 	kind, name, subdir, ref, tree string
 	pinned                        bool
+	pinnedTag                     bool
 	explicitRef                   bool
 }
 
@@ -276,7 +277,8 @@ func parseSource(raw string) (sourceSpec, error) {
 			!validSubdir || ref != "" && !validGitHubRef(ref) {
 			return invalid()
 		}
-		return sourceSpec{kind: "github", name: repo, subdir: subdir, ref: ref, pinned: commitSHA.MatchString(ref)}, nil
+		isTag := isReleaseSemverTag(ref)
+		return sourceSpec{kind: "github", name: repo, subdir: subdir, ref: ref, pinned: commitSHA.MatchString(ref) || isTag, pinnedTag: isTag}, nil
 	}
 	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
 		parsed, err := url.Parse(raw)
@@ -300,7 +302,7 @@ func parseSource(raw string) (sourceSpec, error) {
 					if err != nil {
 						return invalid()
 					}
-					if !commitSHA.MatchString(ref) && subdir != "" {
+					if !commitSHA.MatchString(ref) && !isReleaseSemverTag(ref) && subdir != "" {
 						if len(raw) > maxTreeURL {
 							return invalid()
 						}
@@ -313,7 +315,8 @@ func parseSource(raw string) (sourceSpec, error) {
 					!validSubdir || ref != "" && !validGitHubRef(ref) {
 					return invalid()
 				}
-				return sourceSpec{kind: "github", name: repo, subdir: subdir, ref: ref, tree: tree, pinned: commitSHA.MatchString(ref)}, nil
+				isTag := isReleaseSemverTag(ref)
+				return sourceSpec{kind: "github", name: repo, subdir: subdir, ref: ref, tree: tree, pinned: commitSHA.MatchString(ref) || isTag, pinnedTag: isTag}, nil
 			}
 		}
 
@@ -345,8 +348,9 @@ func parseSource(raw string) (sourceSpec, error) {
 }
 
 type sourceResolver struct {
-	githubAPI, githubArchive, npmRegistry string
-	transport                             http.RoundTripper
+	githubAPI, githubArchive, githubWeb, npmRegistry string
+	githubAssetHosts                                 []string
+	transport                                        http.RoundTripper
 }
 
 func (s sourceResolver) httpTransport() http.RoundTripper {
@@ -357,59 +361,66 @@ func (s sourceResolver) httpTransport() http.RoundTripper {
 }
 
 func (s sourceResolver) resolve(ctx context.Context, raw string) (model.PluginBundle, model.PluginSource, error) {
-	bundle, source, _, err := s.resolveWithStats(ctx, raw)
-	return bundle, source, err
+	return s.resolveWithOptionsSingle(ctx, raw, resolveOptions{})
 }
 
-func (s sourceResolver) resolveWithStats(ctx context.Context, raw string) (model.PluginBundle, model.PluginSource, int, error) {
-	bundle, source, _, ignored, err := s.resolveWithDetails(ctx, raw)
-	return bundle, source, ignored, err
+func (s sourceResolver) resolveWithOptionsSingle(ctx context.Context, raw string, opts resolveOptions) (model.PluginBundle, model.PluginSource, error) {
+	res, err := s.resolveWithOptions(ctx, raw, opts)
+	if err != nil {
+		return model.PluginBundle{}, model.PluginSource{}, err
+	}
+	if res.collection != nil {
+		return model.PluginBundle{}, model.PluginSource{}, formatCollectionSourceError(res.collection)
+	}
+	return res.bundle, res.source, nil
 }
 
-func (s sourceResolver) resolveWithDetails(ctx context.Context, raw string) (model.PluginBundle, model.PluginSource, string, int, error) {
+func (s sourceResolver) resolveWithOptions(ctx context.Context, raw string, opts resolveOptions) (resolvedSource, error) {
 	spec, err := parseSource(raw)
 	if err != nil {
-		return model.PluginBundle{}, model.PluginSource{}, "", 0, err
+		return resolvedSource{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
 	defer cancel()
-	source := model.PluginSource{Spec: raw}
-	var bundle model.PluginBundle
-	var subdir string
-	var ignored int
+	out := resolvedSource{source: model.PluginSource{Spec: raw}}
 	switch spec.kind {
 	case "http":
-		bundle, source.Revision, source.Integrity, ignored, err = s.httpSource(ctx, spec)
+		out.bundle, out.source.Revision, out.source.Integrity, out.ignored, err = s.httpSource(ctx, spec)
 		if err == nil {
-			err = ValidateRemoteVersion(bundle.Manifest.Version)
+			err = ValidateRemoteVersion(out.bundle.Manifest.Version)
 		}
 	case "github":
-		bundle, source.Revision, subdir, ignored, err = s.github(ctx, spec)
+		var ghRes resolvedSource
+		ghRes, err = s.githubWithOptions(ctx, spec, opts)
 		if err == nil {
-			err = ValidateRemoteVersion(bundle.Manifest.Version)
+			ghRes.source.Spec = raw
+			if ghRes.collection != nil {
+				ghRes.collection.Source.Spec = raw
+			}
+			out = ghRes
 		}
 	case "npm":
-		bundle, source.Revision, source.Integrity, ignored, err = s.npm(ctx, spec)
+		out.bundle, out.source.Revision, out.source.Integrity, out.ignored, err = s.npm(ctx, spec)
 		if err == nil {
-			err = ValidateRemoteVersion(bundle.Manifest.Version)
+			err = ValidateRemoteVersion(out.bundle.Manifest.Version)
 		}
 	case "local":
 		directory := spec.name
 		if relative, ok := strings.CutPrefix(directory, "~/"); ok {
 			home, homeErr := os.UserHomeDir()
 			if homeErr != nil {
-				return bundle, source, "", 0, homeErr
+				return out, homeErr
 			}
 			directory = filepath.Join(home, relative)
 		}
-		bundle, ignored, err = ReadDirectoryWithStats(directory)
+		out.bundle, out.ignored, err = ReadDirectoryWithStats(directory)
 		if err != nil {
 			err = errors.ErrInvalidArgument.Wrap(err, "Cannot read server package directory")
 		} else {
-			source.Revision = bundleDigest(bundle)
+			out.source.Revision = bundleDigest(out.bundle)
 		}
 	}
-	return bundle, source, subdir, ignored, err
+	return out, err
 }
 
 type sourceHTTPStatus int
@@ -619,42 +630,107 @@ func (s sourceResolver) httpSource(ctx context.Context, spec sourceSpec) (model.
 	return bundle, bundle.Manifest.Version, ComputeSRI256(data), ignored, nil
 }
 
-func (s sourceResolver) github(ctx context.Context, spec sourceSpec) (model.PluginBundle, string, string, int, error) {
-	var bundle model.PluginBundle
-	api := cmp.Or(s.githubAPI, githubAPI)
-	repo := api + "/repos/" + spec.name
+func (s sourceResolver) githubWithOptions(ctx context.Context, spec sourceSpec, opts resolveOptions) (resolvedSource, error) {
+	if _, err := s.effectiveGitHubWeb(); err != nil {
+		return resolvedSource{}, err
+	}
+	if spec.pinnedTag {
+		return s.resolveGitHubTag(ctx, spec, spec.name, spec.ref, opts)
+	}
+	if spec.pinned {
+		sha := strings.ToLower(spec.ref)
+		return s.resolveGitHubCommitArchive(ctx, spec, spec.name, sha, spec.subdir, opts)
+	}
+
+	effRepo := spec.name
 	ref, subdir := spec.ref, spec.subdir
+	if ref == "" || ref == "latest" {
+		tag, nextRepo, noPluginRel, err := s.detectGitHubLatestPluginRelease(ctx, spec.name)
+		if err != nil {
+			return resolvedSource{}, err
+		}
+		effRepo = nextRepo
+		if !noPluginRel {
+			return s.resolveGitHubTag(ctx, spec, effRepo, tag, opts)
+		}
+		if ref == "latest" {
+			return resolvedSource{}, errors.ErrNotFound.New("No plugin release found for GitHub repository: " + spec.name)
+		}
+		if opts.disallowBranchFallback {
+			return resolvedSource{}, errors.ErrNotFound.New("No plugin release found for GitHub repository; refusing to fall back to default branch: " + spec.name)
+		}
+		ref = ""
+	}
+
+	api := cmp.Or(s.githubAPI, githubAPI)
+	repo := api + "/repos/" + effRepo
 	if ref == "" {
-		var metadata struct {
-			Branch string `json:"default_branch"`
-		}
-		data, err := s.getSource(ctx, api, repo, "application/vnd.github+json", 1<<20)
+		branch, err := s.fetchGitHubDefaultBranch(ctx, api, repo)
 		if err != nil {
-			return bundle, "", "", 0, err
+			return resolvedSource{}, err
 		}
-		if json.Unmarshal(data, &metadata) != nil || metadata.Branch == "" {
-			return bundle, "", "", 0, errors.ErrInvalidArgument.New("GitHub returned no default branch")
-		}
-		ref = metadata.Branch
+		ref = branch
 	}
-	if !spec.pinned {
-		var err error
-		ref, _, subdir, err = s.resolveGitHubRef(ctx, api, repo, spec.tree, ref, subdir)
-		if err != nil {
-			return bundle, "", "", 0, err
-		}
-		if spec.tree != "" && subdir != "" && !validPath(subdir) {
-			return bundle, "", "", 0, errors.ErrInvalidArgument.New("Invalid package directory in GitHub tree URL")
-		}
-	}
-	ref = strings.ToLower(ref)
-	archive := cmp.Or(s.githubArchive, githubArchive)
-	data, err := s.getSource(ctx, archive, archive+"/"+spec.name+"/tar.gz/"+ref, "application/gzip", maxArchive)
+	sha, resolvedRef, resolvedSubdir, err := s.resolveGitHubRef(ctx, api, repo, spec.tree, ref, subdir)
 	if err != nil {
-		return bundle, "", "", 0, err
+		return resolvedSource{}, err
 	}
-	bundle, ignored, err := archiveBundle(ctx, data, true, subdir)
-	return bundle, ref, subdir, ignored, err
+	if spec.tree != "" && resolvedSubdir != "" && !validPath(resolvedSubdir) {
+		return resolvedSource{}, errors.ErrInvalidArgument.New("Invalid package directory in GitHub tree URL")
+	}
+	if spec.ref != "" && resolvedRef != "" {
+		spec.ref = resolvedRef
+	}
+	return s.resolveGitHubCommitArchive(ctx, spec, effRepo, strings.ToLower(sha), resolvedSubdir, opts)
+}
+
+func (s sourceResolver) fetchGitHubDefaultBranch(ctx context.Context, api, repo string) (string, error) {
+	var metadata struct {
+		Branch string `json:"default_branch"`
+	}
+	data, err := s.getSource(ctx, api, repo, "application/vnd.github+json", 1<<20)
+	if err != nil {
+		return "", err
+	}
+	if json.Unmarshal(data, &metadata) != nil || metadata.Branch == "" {
+		return "", errors.ErrInvalidArgument.New("GitHub returned no default branch")
+	}
+	return metadata.Branch, nil
+}
+
+func (s sourceResolver) resolveGitHubCommitArchive(ctx context.Context, spec sourceSpec, effRepo, sha, explicitSubdir string, opts resolveOptions) (resolvedSource, error) {
+	archive := cmp.Or(s.githubArchive, githubArchive)
+	data, err := s.getSource(ctx, archive, archive+"/"+effRepo+"/tar.gz/"+sha, "application/gzip", maxArchive)
+	if err != nil {
+		return resolvedSource{}, err
+	}
+	if explicitSubdir != "" {
+		bundle, ignored, err := archiveBundle(ctx, data, true, explicitSubdir)
+		if err != nil {
+			return resolvedSource{}, err
+		}
+		if err := ValidateRemoteVersion(bundle.Manifest.Version); err != nil {
+			return resolvedSource{}, err
+		}
+		return resolvedSource{
+			bundle:         bundle,
+			source:         model.PluginSource{Revision: sha},
+			explicitSubdir: explicitSubdir,
+			resolvedFrom:   "source_archive",
+			ignored:        ignored,
+		}, nil
+	}
+	res, _, err := discoverAndExtractGitHubArchive(ctx, data, spec, effRepo, sha, "source_archive", opts)
+	if err != nil {
+		return resolvedSource{}, err
+	}
+	if res.collection != nil {
+		return res, nil
+	}
+	if err := ValidateRemoteVersion(res.bundle.Manifest.Version); err != nil {
+		return resolvedSource{}, err
+	}
+	return res, nil
 }
 
 func (s sourceResolver) resolveGitHubRef(ctx context.Context, api, repo, tree, ref, subdir string) (string, string, string, error) {
@@ -689,68 +765,67 @@ func (s sourceResolver) resolveGitHubRef(ctx context.Context, api, repo, tree, r
 	return sha, ref, subdir, err
 }
 
-func (s sourceResolver) resolveGitHubHeadCommitConditional(ctx context.Context, spec sourceSpec, etag, lastModified string) (sha string, resolvedSubdir string, notModified bool, nextETag string, nextLM string, err error) {
+func (s sourceResolver) resolveGitHubHeadCommitConditional(ctx context.Context, spec sourceSpec, cachedBranch, etag, lastModified string) (sha, resolvedBranch, resolvedSubdir string, notModified bool, nextETag, nextLM string, err error) {
 	api := cmp.Or(s.githubAPI, githubAPI)
 	repo := api + "/repos/" + spec.name
 	ref, subdir := spec.ref, spec.subdir
 	if ref == "" {
-		var metadata struct {
-			Branch string `json:"default_branch"`
+		if cachedBranch != "" {
+			ref = cachedBranch
+		} else {
+			branch, bErr := s.fetchGitHubDefaultBranch(ctx, api, repo)
+			if bErr != nil {
+				return "", "", "", false, "", "", bErr
+			}
+			ref = branch
 		}
-		data, dErr := s.getSource(ctx, api, repo, "application/vnd.github+json", 1<<20)
-		if dErr != nil {
-			return "", "", false, "", "", dErr
-		}
-		if json.Unmarshal(data, &metadata) != nil || metadata.Branch == "" {
-			return "", "", false, "", "", errors.ErrInvalidArgument.New("GitHub returned no default branch")
-		}
-		ref = metadata.Branch
 	}
 	var resolvedTreeSHA string
 	if spec.tree != "" {
 		var rErr error
 		resolvedTreeSHA, ref, subdir, rErr = s.resolveGitHubRef(ctx, api, repo, spec.tree, ref, subdir)
 		if rErr != nil {
-			return "", "", false, "", "", rErr
+			return "", "", "", false, "", "", rErr
 		}
 		if subdir != "" && !validPath(subdir) {
-			return "", "", false, "", "", errors.ErrInvalidArgument.New("Invalid package directory in GitHub tree URL")
+			return "", "", "", false, "", "", errors.ErrInvalidArgument.New("Invalid package directory in GitHub tree URL")
 		}
 	}
+	resolvedBranch = ref
 	if subdir != "" {
 		q := url.Values{"per_page": {"1"}, "sha": {ref}, "path": {subdir}}
 		res, cErr := s.fetchConditional(ctx, api, repo+"/commits?"+q.Encode(), "application/vnd.github+json", maxPackument, etag, lastModified)
 		if cErr == nil {
 			if res.status == http.StatusNotModified {
-				return "", subdir, true, cmp.Or(res.etag, etag), cmp.Or(res.lastModified, lastModified), nil
+				return "", resolvedBranch, subdir, true, cmp.Or(res.etag, etag), cmp.Or(res.lastModified, lastModified), nil
 			}
 			var commits []struct {
 				SHA string `json:"sha"`
 			}
 			if json.Unmarshal(res.data, &commits) == nil && len(commits) > 0 && commitSHA.MatchString(commits[0].SHA) {
-				return strings.ToLower(commits[0].SHA), subdir, false, res.etag, res.lastModified, nil
+				return strings.ToLower(commits[0].SHA), resolvedBranch, subdir, false, res.etag, res.lastModified, nil
 			}
 		} else if !errors.Is(cErr, sourceHTTPStatus(http.StatusNotFound)) {
-			return "", "", false, "", "", cErr
+			return "", resolvedBranch, "", false, "", "", cErr
 		}
 	}
 	if resolvedTreeSHA != "" {
-		return strings.ToLower(resolvedTreeSHA), subdir, false, "", "", nil
+		return strings.ToLower(resolvedTreeSHA), resolvedBranch, subdir, false, "", "", nil
 	}
 	res, cErr := s.fetchConditional(ctx, api, repo+"/commits/"+url.PathEscape(ref), "application/vnd.github+json", maxPackument, etag, lastModified)
 	if cErr != nil {
-		return "", "", false, "", "", cErr
+		return "", resolvedBranch, "", false, "", "", cErr
 	}
 	if res.status == http.StatusNotModified {
-		return "", subdir, true, cmp.Or(res.etag, etag), cmp.Or(res.lastModified, lastModified), nil
+		return "", resolvedBranch, subdir, true, cmp.Or(res.etag, etag), cmp.Or(res.lastModified, lastModified), nil
 	}
 	var metadata struct {
 		SHA string `json:"sha"`
 	}
 	if json.Unmarshal(res.data, &metadata) != nil || !commitSHA.MatchString(metadata.SHA) {
-		return "", "", false, "", "", errors.ErrInvalidArgument.New("GitHub returned no commit SHA")
+		return "", resolvedBranch, "", false, "", "", errors.ErrInvalidArgument.New("GitHub returned no commit SHA")
 	}
-	return strings.ToLower(metadata.SHA), subdir, false, res.etag, res.lastModified, nil
+	return strings.ToLower(metadata.SHA), resolvedBranch, subdir, false, res.etag, res.lastModified, nil
 }
 
 func (s sourceResolver) npm(ctx context.Context, spec sourceSpec) (model.PluginBundle, string, string, int, error) {
@@ -1108,12 +1183,12 @@ func archiveBundle(ctx context.Context, data []byte, github bool, subdir string)
 				continue
 			}
 		}
+		if entry.Typeflag != tar.TypeReg {
+			return bundle, ignored, errors.ErrInvalidArgument.New("Unsafe plugin archive entry: " + name)
+		}
 		if scan.IsIgnoredPackagePath(relPath) {
 			ignored++
 			continue
-		}
-		if entry.Typeflag != tar.TypeReg {
-			return bundle, ignored, errors.ErrInvalidArgument.New("Unsafe plugin archive entry: " + name)
 		}
 		if !validPath(relPath) {
 			return bundle, ignored, errors.ErrInvalidArgument.New("Invalid package file path: " + relPath)

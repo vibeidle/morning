@@ -263,12 +263,15 @@ describe("Phase 5: Plugin Board, Export, InUse, Community Catalog, and @Plugin M
       return ok({});
     }) as typeof client.GET);
     const postSpy = vi.spyOn(client, "POST").mockImplementation((async (url: string) => {
-      if (url === "/api/v1/plugins/validate") {
+      if (url === "/api/v1/plugins/resolve-source") {
         return ok({
-          name: "morning-weather",
-          version: "1.2.0",
-          description: "Weather dashboard",
-          capabilities: ["view"],
+          kind: "plugin",
+          plugin: {
+            name: "morning-weather",
+            version: "1.2.0",
+            description: "Weather dashboard",
+            capabilities: ["view"],
+          },
         });
       }
       return ok({});
@@ -315,7 +318,7 @@ describe("Phase 5: Plugin Board, Export, InUse, Community Catalog, and @Plugin M
     );
     await waitFor(() =>
       expect(postSpy).toHaveBeenCalledWith(
-        "/api/v1/plugins/validate",
+        "/api/v1/plugins/resolve-source",
         expect.objectContaining({ body: { source: "github:vibeidle/morning-weather" } }),
       ),
     );

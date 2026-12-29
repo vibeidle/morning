@@ -31,7 +31,9 @@ export const pluginKeys = {
 export interface VisiblePluginEntry {
   name: string;
   title?: string;
+  titles?: Record<string, string>;
   description?: string;
+  descriptions?: Record<string, string>;
   version?: string;
   enabled: boolean;
   permissions?: string[];
@@ -112,23 +114,160 @@ export function useCachedMePrincipal(): Principal | null | undefined {
   return useSyncExternalStore(subscribe, getSnapshot, () => undefined);
 }
 
+const LOCALIZED_README_RE = /^readme\.([a-z]{2}(?:-[a-z]{2,4})?)\.md$/i;
+const ROOT_README_RE = /^readme\.md$/i;
+
+const ISO_639_1_LANGUAGES = new Set([
+  "aa", "ab", "ae", "af", "ak", "am", "an", "ar",
+  "as", "av", "ay", "az", "ba", "be", "bg", "bh",
+  "bi", "bm", "bn", "bo", "br", "bs", "ca", "ce",
+  "ch", "co", "cr", "cs", "cu", "cv", "cy", "da",
+  "de", "dv", "dz", "ee", "el", "en", "eo", "es",
+  "et", "eu", "fa", "ff", "fi", "fj", "fo", "fr",
+  "fy", "ga", "gd", "gl", "gn", "gu", "gv", "ha",
+  "he", "hi", "ho", "hr", "ht", "hu", "hy", "hz",
+  "ia", "id", "ie", "ig", "ii", "ik", "io", "is",
+  "it", "iu", "ja", "jv", "ka", "kg", "ki", "kj",
+  "kk", "kl", "km", "kn", "ko", "kr", "ks", "ku",
+  "kv", "kw", "ky", "la", "lb", "lg", "li", "ln",
+  "lo", "lt", "lu", "lv", "mg", "mh", "mi", "mk",
+  "ml", "mn", "mr", "ms", "mt", "my", "na", "nb",
+  "nd", "ne", "ng", "nl", "nn", "no", "nr", "nv",
+  "ny", "oc", "oj", "om", "or", "os", "pa", "pi",
+  "pl", "ps", "pt", "qu", "rm", "rn", "ro", "ru",
+  "rw", "sa", "sc", "sd", "se", "sg", "si", "sk",
+  "sl", "sm", "sn", "so", "sq", "sr", "ss", "st",
+  "su", "sv", "sw", "ta", "te", "tg", "th", "ti",
+  "tk", "tl", "tn", "to", "tr", "ts", "tt", "tw",
+  "ty", "ug", "uk", "ur", "uz", "ve", "vi", "vo",
+  "wa", "wo", "xh", "yi", "yo", "za", "zh", "zu",
+]);
+
+/** Returns the ordered locale fallback chain for plugin metadata and README localization. */
+export function localeFallbackChain(locale?: string): string[] {
+  const trimmed = locale?.trim() ?? "";
+  if (!trimmed) return [];
+  const lower = trimmed.toLowerCase();
+  if (lower === "zh-hans" || lower === "zh-cn" || lower === "zh-sg") {
+    return ["zh-Hans", "zh-CN", "zh"];
+  }
+  if (lower === "zh-hant" || lower === "zh-tw" || lower === "zh-hk") {
+    return ["zh-Hant", "zh-TW", "zh-HK", "zh"];
+  }
+  const dashIdx = trimmed.indexOf("-");
+  if (dashIdx > 0) {
+    const base = trimmed.slice(0, dashIdx);
+    return base.toLowerCase() === lower ? [trimmed] : [trimmed, base];
+  }
+  return [trimmed];
+}
+
+function lookupLocalizedValue(
+  map: Record<string, string> | undefined,
+  locale: string | undefined,
+): string | undefined {
+  if (!map || !locale) return undefined;
+  const chain = localeFallbackChain(locale);
+  if (chain.length === 0) return undefined;
+  const lowerMap = new Map<string, string>();
+  for (const [k, v] of Object.entries(map)) {
+    if (!v) continue;
+    const lk = k.toLowerCase();
+    if (!lowerMap.has(lk)) lowerMap.set(lk, v);
+  }
+  for (const candidate of chain) {
+    const exact = map[candidate];
+    if (exact) return exact;
+    const found = lowerMap.get(candidate.toLowerCase());
+    if (found) return found;
+  }
+  return undefined;
+}
+
 export function pluginTitle(name: string, title?: string) {
   const characters = Array.from(title || name);
   return characters.length > 64 ? characters.slice(0, 63).join("") + "…" : title || name;
 }
 
-/** localizePluginTitle selects the best localized title for locale, falling back to the default title. */
+/** Selects the best localized text for locale without truncating (used for descriptions and README text). */
+export function localizePluginText(
+  fallback: string,
+  map?: Record<string, string>,
+  locale?: string,
+): string {
+  return lookupLocalizedValue(map, locale) ?? fallback;
+}
+
+/** localizePluginTitle selects the best localized title for locale, falling back to the default title, and truncates to 64 chars. */
 export function localizePluginTitle(
   fallback: string,
   titles?: Record<string, string>,
   locale?: string,
 ): string {
-  if (!titles || !locale) return pluginTitle(fallback);
-  const direct = titles[locale];
-  if (direct) return pluginTitle(direct);
-  const base = locale.split("-")[0];
-  if (base && titles[base]) return pluginTitle(titles[base]);
-  return pluginTitle(fallback);
+  return pluginTitle(localizePluginText(fallback, titles, locale));
+}
+
+/** Selects the best localized README content for locale, falling back to defaultReadme. */
+export function selectLocalizedReadme(
+  defaultReadme: string | undefined,
+  readmes: Record<string, string> | undefined,
+  locale?: string,
+): string {
+  const matched = lookupLocalizedValue(readmes, locale);
+  if (matched && matched.trim()) return matched;
+  return defaultReadme ?? "";
+}
+
+/** Returns true when path is a root-level README.md filename (case-insensitive). */
+export function isRootReadmePath(path: string): boolean {
+  return !path.includes("/") && ROOT_README_RE.test(path);
+}
+
+/** Extracts the locale subtag from a root-level README.<locale>.md filename when its primary subtag is in ISO-639-1. */
+export function parseLocalizedReadmeLocale(path: string): string | null {
+  if (path.includes("/")) return null;
+  const match = LOCALIZED_README_RE.exec(path);
+  if (!match?.[1]) return null;
+  const tag = match[1];
+  const primary = (tag.split("-")[0] ?? "").toLowerCase();
+  if (!ISO_639_1_LANGUAGES.has(primary)) return null;
+  return tag;
+}
+
+/** Returns true when path is a root README.md or a valid root README.<locale>.md. */
+export function isRootLocalizedReadmePath(path: string): boolean {
+  return isRootReadmePath(path) || parseLocalizedReadmeLocale(path) !== null;
+}
+
+/** Selects the best document among root README variants for the active locale. */
+export function selectLocalizedDoc<T extends { path?: string; name: string }>(
+  docs: readonly T[],
+  locale?: string,
+): T | undefined {
+  if (docs.length === 0) return undefined;
+  const byLocale = new Map<string, T>();
+  const byLowerLocale = new Map<string, T>();
+  let defaultReadme: T | undefined;
+  for (const doc of docs) {
+    const p = doc.path || doc.name;
+    if (isRootReadmePath(p)) {
+      if (!defaultReadme) defaultReadme = doc;
+      continue;
+    }
+    const tag = parseLocalizedReadmeLocale(p);
+    if (tag) {
+      if (!byLocale.has(tag)) byLocale.set(tag, doc);
+      const lowerTag = tag.toLowerCase();
+      if (!byLowerLocale.has(lowerTag)) byLowerLocale.set(lowerTag, doc);
+    }
+  }
+  for (const candidate of localeFallbackChain(locale)) {
+    const exact = byLocale.get(candidate);
+    if (exact) return exact;
+    const found = byLowerLocale.get(candidate.toLowerCase());
+    if (found) return found;
+  }
+  return defaultReadme ?? docs[0];
 }
 
 /** matchesChannelType checks an optional channelTypes filter against the current Channel's type. */
@@ -174,7 +313,9 @@ export function pluginViewCatalogFullQuery() {
         items: (res?.items ?? []).map((item): VisiblePluginEntry => ({
           name: item.name,
           title: item.title,
+          titles: item.titles,
           description: item.description,
+          descriptions: item.descriptions,
           version: item.version,
           enabled: true,
           permissions: item.permissions,
@@ -203,7 +344,9 @@ export function pluginViewCatalogQuery() {
         .map((item) => ({
           name: item.name,
           title: item.title,
+          titles: item.titles,
           description: item.description,
+          descriptions: item.descriptions,
           version: item.version,
           enabled: true,
           permissions: item.permissions,
