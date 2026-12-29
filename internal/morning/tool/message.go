@@ -234,7 +234,8 @@ func readMaterial(ctx context.Context, source transcriptSource, in messageReadIn
 		Limitations         []string             `json:"limitations"`
 		FromBackup          bool                 `json:"fromBackup"`
 		PlanningLimitations []string             `json:"planningLimitations,omitempty"`
-	}{status, material.Messages, material.Limitations, material.FromBackup, material.PlanningLimitations}, nil
+		Coverage            *model.RangeCoverage `json:"coverage,omitempty"`
+	}{status, material.Messages, material.Limitations, material.FromBackup, material.PlanningLimitations, material.Coverage}, nil
 }
 
 func listSubmessages(ctx context.Context, channels SubmessageChannels, in messageReadInput) (any, error) {

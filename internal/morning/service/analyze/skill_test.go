@@ -239,6 +239,9 @@ func TestAnalyzeSummarySkillV4MethodologySizeAndPaginationGuidance(t *testing.T)
 			`[Name](</collections/.../Name>)`,
 			`"aggregate":[{"name":"count","op":"count"}]`,
 			`"refs":true`,
+			`runTotals`,
+			`coverage`,
+			`netGaps`,
 		} {
 			if !strings.Contains(seeded.Content, required) {
 				t.Fatalf("v4.2 skill missing required guidance %q", required)
@@ -340,6 +343,11 @@ func TestEnsureDefaultSkillsUpgradesAllHistoricalBuiltinSnapshots(t *testing.T) 
 		},
 		{
 			sha:  "b68e50bcb",
+			name: "Analyze Summary (Library Semantic Methodology)",
+			desc: "General suffixless Library semantic analysis methodology: multi-segment sampling, free/session/day/week/month grain, deterministic set stats, match upsert, gap retry, option merge, and structured reports.",
+		},
+		{
+			sha:  "de5441848",
 			name: "Analyze Summary (Library Semantic Methodology)",
 			desc: "General suffixless Library semantic analysis methodology: multi-segment sampling, free/session/day/week/month grain, deterministic set stats, match upsert, gap retry, option merge, and structured reports.",
 		},
@@ -516,8 +524,11 @@ func TestAnalyzeSummarySkillMatchesAnalyzeMapOutputJSONSchema(t *testing.T) {
 		}
 
 		sample := model.AnalyzeMapOutput{
-			Table: "/collections/demo/Topics",
-			Stats: model.AnalyzeMapStats{TotalMessages: 10, TotalChunks: 1, SucceededChunks: 1},
+			Table:     "/collections/demo/Topics",
+			Stats:     model.AnalyzeMapStats{TotalMessages: 10, TotalChunks: 1, SucceededChunks: 1, SucceededMessages: 10},
+			Coverage:  &model.RangeCoverage{Complete: true},
+			RunTotals: &model.RunCoverageTotals{RawMessages: 10, SucceededMessages: 10},
+			NetGaps:   []model.RunGap{{Start: "2026-12-01T00:00:00Z", End: "2026-12-01T01:00:00Z", Error: "sample"}},
 			Chunks: []model.AnalyzeMapChunkSummary{{
 				Index:        0,
 				Status:       "ok",
@@ -553,7 +564,7 @@ func TestAnalyzeSummarySkillMatchesAnalyzeMapOutputJSONSchema(t *testing.T) {
 		if !ok || firstChunk["summary"] != "sample summary" {
 			t.Fatalf("AnalyzeMapOutput chunks[0] missing summary field: %s", raw)
 		}
-		for _, field := range []string{"topSenders", "sampleItems", "failedChunks"} {
+		for _, field := range []string{"topSenders", "sampleItems", "failedChunks", "coverage", "runTotals", "netGaps"} {
 			if _, ok := payload[field]; !ok {
 				t.Fatalf("AnalyzeMapOutput missing %q field: %s", field, raw)
 			}

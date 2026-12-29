@@ -1,0 +1,397 @@
+package tool
+
+import (
+	"context"
+	"encoding/json/v2"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	agenttool "github.com/vibeidle/morning/internal/agent/tool"
+	"github.com/vibeidle/morning/internal/base/auth"
+	base "github.com/vibeidle/morning/internal/base/model"
+	"github.com/vibeidle/morning/internal/morning/model"
+)
+
+type slowMaterialSource struct {
+	submessageSource
+	t0 time.Time
+}
+
+func (s *slowMaterialSource) ListMessages(ctx context.Context, _ base.ChannelID, q model.MessageQuery) (model.MessagePage, error) {
+	if q.Before == "END" {
+		timer := time.NewTimer(10 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return model.MessagePage{}, ctx.Err()
+		}
+		return model.MessagePage{
+			Items: []model.Message{{
+				ChannelID: s.channel.ID,
+				SessionID: "room",
+				ID:        "m_latest",
+				Type:      base.MessageTypeText,
+				Content:   "kept before 60s timeout",
+				Time:      s.t0.Add(30 * time.Minute),
+			}},
+			Pagination: base.Pagination{
+				HasMoreBefore: true,
+				BeforeCursor:  "slow_page",
+			},
+		}, nil
+	}
+	timer := time.NewTimer(120 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return model.MessagePage{}, ctx.Err()
+	}
+	return model.MessagePage{}, nil
+}
+
+func TestMessageRead60sToolTimeoutReturnsPartialMessagesAndCoverage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chID := base.NewChannelID()
+		t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+		src := &slowMaterialSource{
+			channel: model.Channel{ID: chID, Name: "SlowTG"},
+			t0:      t0,
+		}
+		accounts := &testAccounts{user: auth.Principal{
+			Subject:            "key",
+			Kind:               auth.APIKey,
+			APIKeyID:           "key",
+			ChannelPermissions: []base.ChannelPermission{{ChannelID: string(chID), ReadOnly: true}},
+		}}
+		op := entryByID(t, MessageEntries(accounts, src), "message.read")
+
+		ctx60, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		defer cancel()
+		ctx := WithAccess(ctx60, Access{
+			Subject:  "key",
+			Sessions: []model.SessionRef{{ChannelID: chID, SessionID: "room"}},
+		})
+
+		in := []byte(`{"channelID":"` + string(chID) + `","sessionID":"room","start":"2026-12-01T10:00:00Z","end":"2026-12-01T11:00:00Z"}`)
+		output, err := op.Execute(ctx, agenttool.ResolvedTool{}, in)
+		if err != nil {
+			t.Fatalf("message.read should return partial material before 60s timeout, got err=%v", err)
+		}
+		if ctx60.Err() != nil {
+			t.Fatalf("parent 60s tool ctx expired before partial return: %v", ctx60.Err())
+		}
+		var resp struct {
+			Status      string               `json:"status"`
+			Messages    []model.MessageInput `json:"messages"`
+			Limitations []string             `json:"limitations"`
+			Coverage    *model.RangeCoverage `json:"coverage"`
+		}
+		if err := json.Unmarshal([]byte(output), &resp); err != nil {
+			t.Fatalf("unmarshal message.read output: %v (%s)", err, output)
+		}
+		if resp.Status != "read" || len(resp.Messages) != 1 || resp.Messages[0].ID != "m_latest" {
+			t.Fatalf("expected retained message m_latest, got %+v", resp)
+		}
+		if resp.Coverage == nil || resp.Coverage.Complete || resp.Coverage.Reason != "budget_exhausted" || resp.Coverage.ActualStart != t0.Add(30*time.Minute).Format(time.RFC3339Nano) {
+			t.Fatalf("expected incomplete coverage with actualStart and reason=budget_exhausted, got %+v", resp.Coverage)
+		}
+		if len(resp.Limitations) == 0 {
+			t.Fatalf("expected non-empty limitations on partial message.read, got %+v", resp)
+		}
+	})
+}
+
+type estimatedPartitionSource struct {
+	submessageSource
+	start    time.Time
+	mid      time.Time
+	end      time.Time
+	newerMsg model.Message
+}
+
+func (*estimatedPartitionSource) DeclaresEstimate(context.Context, base.ChannelID) bool {
+	return true
+}
+
+func (s *estimatedPartitionSource) EstimateMessages(_ context.Context, _ base.ChannelID, _ model.MessageEstimateQuery) (model.MessageEstimate, bool, error) {
+	return model.MessageEstimate{
+		Start: s.start,
+		End:   s.end,
+		Items: []model.MessageEstimateItem{
+			{Start: s.start, End: s.mid, Tokens: new(int64(120000))},
+			{Start: s.mid, End: s.end, Tokens: new(int64(120000))},
+		},
+	}, true, nil
+}
+
+func (s *estimatedPartitionSource) ListMessages(ctx context.Context, _ base.ChannelID, q model.MessageQuery) (model.MessagePage, error) {
+	qStart, _ := time.Parse(time.RFC3339Nano, q.Start)
+	if !qStart.Before(s.mid) {
+		return model.MessagePage{
+			Items:      []model.Message{s.newerMsg},
+			Pagination: base.Pagination{HasMoreBefore: false},
+		}, nil
+	}
+	timer := time.NewTimer(120 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return model.MessagePage{}, ctx.Err()
+	}
+	return model.MessagePage{}, nil
+}
+
+func TestMessageRead48hEstimatedPartitionsRetainNewerPartitionOnOlderTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chID := base.NewChannelID()
+		t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+		mid := t0.Add(24 * time.Hour)
+		end := t0.Add(48 * time.Hour)
+		newerAt := mid.Add(2 * time.Hour)
+		src := &estimatedPartitionSource{
+			channel: model.Channel{ID: chID, Name: "EstTG"},
+			start:   t0,
+			mid:     mid,
+			end:     end,
+			newerMsg: model.Message{
+				ChannelID: chID,
+				SessionID: "room",
+				ID:        "m_newer",
+				Type:      base.MessageTypeText,
+				Content:   "newer partition message",
+				Time:      newerAt,
+			},
+		}
+		accounts := &testAccounts{user: auth.Principal{
+			Subject:            "key",
+			Kind:               auth.APIKey,
+			APIKeyID:           "key",
+			ChannelPermissions: []base.ChannelPermission{{ChannelID: string(chID), ReadOnly: true}},
+		}}
+		op := entryByID(t, MessageEntries(accounts, src), "message.read")
+		ctx60, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		defer cancel()
+		ctx := WithAccess(ctx60, Access{
+			Subject:  "key",
+			Sessions: []model.SessionRef{{ChannelID: chID, SessionID: "room"}},
+		})
+
+		in := []byte(`{"channelID":"` + string(chID) + `","sessionID":"room","start":"2026-12-01T00:00:00Z","end":"2026-12-03T00:00:00Z"}`)
+		output, err := op.Execute(ctx, agenttool.ResolvedTool{}, in)
+		if err != nil {
+			t.Fatalf("message.read 48h failed: %v", err)
+		}
+		var resp struct {
+			Status      string               `json:"status"`
+			Messages    []model.MessageInput `json:"messages"`
+			Limitations []string             `json:"limitations"`
+			Coverage    *model.RangeCoverage `json:"coverage"`
+		}
+		if err := json.Unmarshal([]byte(output), &resp); err != nil {
+			t.Fatalf("unmarshal: %v (%s)", err, output)
+		}
+		if resp.Status != "read" || len(resp.Messages) != 1 || resp.Messages[0].ID != "m_newer" {
+			t.Fatalf("expected newer partition message m_newer retained, got %+v", resp)
+		}
+		if resp.Coverage == nil || resp.Coverage.Complete || resp.Coverage.Reason != "budget_exhausted" || resp.Coverage.ActualStart != newerAt.Format(time.RFC3339Nano) {
+			t.Fatalf("expected incomplete coverage with newer actualStart, got %+v", resp.Coverage)
+		}
+	})
+}
+
+type overLimitMaterialSource struct {
+	submessageSource
+	t0    time.Time
+	total int
+}
+
+func (s *overLimitMaterialSource) ListMessages(_ context.Context, _ base.ChannelID, q model.MessageQuery) (model.MessagePage, error) {
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	endIdx := s.total
+	if q.Before != "" && q.Before != "END" {
+		_, _ = fmt.Sscanf(q.Before, "idx:%d", &endIdx)
+	}
+	startIdx := max(0, endIdx-limit)
+	items := make([]model.Message, 0, endIdx-startIdx)
+	for i := startIdx; i < endIdx; i++ {
+		items = append(items, model.Message{
+			ChannelID: s.channel.ID,
+			SessionID: q.SessionID,
+			ID:        fmt.Sprintf("m_%05d", i),
+			Type:      base.MessageTypeText,
+			Content:   "x",
+			Time:      s.t0.Add(time.Duration(i) * time.Second),
+		})
+	}
+	pag := base.Pagination{}
+	if startIdx > 0 {
+		pag.HasMoreBefore = true
+		pag.BeforeCursor = fmt.Sprintf("idx:%d", startIdx)
+	}
+	return model.MessagePage{Items: items, Pagination: pag}, nil
+}
+
+func TestMessageReadMaterialLimit10001MarksCoverageIncomplete(t *testing.T) {
+	t.Parallel()
+	chID := base.NewChannelID()
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	src := &overLimitMaterialSource{
+		channel: model.Channel{ID: chID, Name: "BigTG"},
+		t0:      t0,
+		total:   10001,
+	}
+	accounts := &testAccounts{user: auth.Principal{
+		Subject:            "key",
+		Kind:               auth.APIKey,
+		APIKeyID:           "key",
+		ChannelPermissions: []base.ChannelPermission{{ChannelID: string(chID), ReadOnly: true}},
+	}}
+	op := entryByID(t, MessageEntries(accounts, src), "message.read")
+	ctx := WithAccess(t.Context(), Access{
+		Subject:  "key",
+		Sessions: []model.SessionRef{{ChannelID: chID, SessionID: "room"}},
+	})
+	in := []byte(`{"channelID":"` + string(chID) + `","sessionID":"room","start":"2026-12-01T00:00:00Z","end":"2026-12-02T00:00:00Z"}`)
+	output, err := op.Execute(ctx, agenttool.ResolvedTool{}, in)
+	if err != nil {
+		t.Fatalf("message.read over-limit returned err: %v", err)
+	}
+	var resp struct {
+		Status      string               `json:"status"`
+		Messages    []model.MessageInput `json:"messages"`
+		Limitations []string             `json:"limitations"`
+		Coverage    *model.RangeCoverage `json:"coverage"`
+	}
+	if err := json.Unmarshal([]byte(output), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(resp.Messages) != 10000 {
+		t.Fatalf("expected 10000 truncated messages, got %d", len(resp.Messages))
+	}
+	if resp.Coverage == nil || resp.Coverage.Complete || resp.Coverage.Reason != "material_limit_reached" || resp.Coverage.ActualStart != t0.Format(time.RFC3339Nano) {
+		t.Fatalf("expected complete=false reason=material_limit_reached actualStart=%s, got %+v", t0.Format(time.RFC3339Nano), resp.Coverage)
+	}
+}
+
+type backupOver4MiBEstimatedSource struct {
+	submessageSource
+	start   time.Time
+	mid     time.Time
+	end     time.Time
+	payload string
+}
+
+func (*backupOver4MiBEstimatedSource) DeclaresEstimate(context.Context, base.ChannelID) bool {
+	return true
+}
+
+func (s *backupOver4MiBEstimatedSource) EstimateMessages(_ context.Context, _ base.ChannelID, _ model.MessageEstimateQuery) (model.MessageEstimate, bool, error) {
+	return model.MessageEstimate{
+		Start: s.start,
+		End:   s.end,
+		Items: []model.MessageEstimateItem{
+			{Start: s.start, End: s.mid, Tokens: new(int64(120000))},
+			{Start: s.mid, End: s.end, Tokens: new(int64(120000))},
+		},
+	}, true, nil
+}
+
+func (s *backupOver4MiBEstimatedSource) ListMessages(_ context.Context, _ base.ChannelID, q model.MessageQuery) (model.MessagePage, error) {
+	qStart, _ := time.Parse(time.RFC3339Nano, q.Start)
+	if !qStart.Before(s.mid) {
+		return model.MessagePage{
+			FromBackup: true,
+			Items: []model.Message{{
+				ChannelID: s.channel.ID,
+				SessionID: q.SessionID,
+				ID:        "m_new",
+				Type:      base.MessageTypeText,
+				Content:   "small newer backup msg",
+				Time:      s.mid.Add(time.Hour),
+			}},
+		}, nil
+	}
+	pageIdx := 4
+	if q.Before != "" && q.Before != "END" {
+		_, _ = fmt.Sscanf(q.Before, "p:%d", &pageIdx)
+	}
+	item := model.Message{
+		ChannelID: s.channel.ID,
+		SessionID: q.SessionID,
+		ID:        fmt.Sprintf("m_big_%d", pageIdx),
+		Type:      base.MessageTypeText,
+		Content:   s.payload,
+		Time:      s.start.Add(time.Duration(pageIdx+1) * time.Hour),
+	}
+	pag := base.Pagination{}
+	if pageIdx > 0 {
+		pag.HasMoreBefore = true
+		pag.BeforeCursor = fmt.Sprintf("p:%d", pageIdx-1)
+	}
+	return model.MessagePage{
+		FromBackup: true,
+		Items:      []model.Message{item},
+		Pagination: pag,
+	}, nil
+}
+
+func TestMessageRead48hBackup4MiBTruncationPreservesFromBackupAndLimitations(t *testing.T) {
+	t.Parallel()
+	chID := base.NewChannelID()
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	mid := t0.Add(24 * time.Hour)
+	end := t0.Add(48 * time.Hour)
+	src := &backupOver4MiBEstimatedSource{
+		channel: model.Channel{ID: chID, Name: "BackupEstTG"},
+		start:   t0,
+		mid:     mid,
+		end:     end,
+		payload: strings.Repeat("a", 900*1024),
+	}
+	accounts := &testAccounts{user: auth.Principal{
+		Subject:            "key",
+		Kind:               auth.APIKey,
+		APIKeyID:           "key",
+		ChannelPermissions: []base.ChannelPermission{{ChannelID: string(chID), ReadOnly: true}},
+	}}
+	op := entryByID(t, MessageEntries(accounts, src), "message.read")
+	ctx := WithAccess(t.Context(), Access{
+		Subject:  "key",
+		Sessions: []model.SessionRef{{ChannelID: chID, SessionID: "room"}},
+	})
+
+	in := []byte(`{"channelID":"` + string(chID) + `","sessionID":"room","start":"2026-12-01T00:00:00Z","end":"2026-12-03T00:00:00Z"}`)
+	output, err := op.Execute(ctx, agenttool.ResolvedTool{}, in)
+	if err != nil {
+		t.Fatalf("message.read 48h backup over-4MiB failed: %v", err)
+	}
+	var resp struct {
+		Status      string               `json:"status"`
+		Messages    []model.MessageInput `json:"messages"`
+		Limitations []string             `json:"limitations"`
+		FromBackup  bool                 `json:"fromBackup"`
+		Coverage    *model.RangeCoverage `json:"coverage"`
+	}
+	if err := json.Unmarshal([]byte(output), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !resp.FromBackup {
+		t.Fatalf("expected fromBackup=true preserved on 4MiB truncation, got %+v", resp.FromBackup)
+	}
+	if !slices.Contains(resp.Limitations, "Offline backup history completeness is unknown") {
+		t.Fatalf("expected offline backup limitation preserved, got %+v", resp.Limitations)
+	}
+	if resp.Coverage == nil || resp.Coverage.Complete || resp.Coverage.Reason != "material_limit_reached" || resp.Coverage.ActualStart != t0.Add(time.Hour).Format(time.RFC3339Nano) {
+		t.Fatalf("expected complete=false reason=material_limit_reached actualStart=%s, got %+v", t0.Add(time.Hour).Format(time.RFC3339Nano), resp.Coverage)
+	}
+}

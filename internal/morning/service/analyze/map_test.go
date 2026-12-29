@@ -55,16 +55,35 @@ func (s *stubChannels) GetSession(_ context.Context, _ base.ChannelID, key strin
 
 func (s *stubChannels) ListMessages(_ context.Context, _ base.ChannelID, q model.MessageQuery) (model.MessagePage, error) {
 	s.listCalls.Add(1)
-	startIdx := 0
-	if q.After != "" {
-		_, _ = fmt.Sscanf(q.After, "idx:%d", &startIdx)
-	}
 	limit := s.pageSize
 	if limit <= 0 {
 		limit = q.Limit
 		if limit <= 0 || limit > 50 {
 			limit = 50
 		}
+	}
+	if q.Before != "" {
+		endIdx := len(s.messages)
+		if q.Before != "END" {
+			_, _ = fmt.Sscanf(q.Before, "idx:%d", &endIdx)
+		}
+		if endIdx <= 0 {
+			return model.MessagePage{}, nil
+		}
+		if endIdx > len(s.messages) {
+			endIdx = len(s.messages)
+		}
+		startIdx := max(0, endIdx-limit)
+		page := model.MessagePage{Items: s.messages[startIdx:endIdx]}
+		if startIdx > 0 {
+			page.Pagination.HasMoreBefore = true
+			page.Pagination.BeforeCursor = fmt.Sprintf("idx:%d", startIdx)
+		}
+		return page, nil
+	}
+	startIdx := 0
+	if q.After != "" {
+		_, _ = fmt.Sscanf(q.After, "idx:%d", &startIdx)
 	}
 	if startIdx >= len(s.messages) {
 		return model.MessagePage{}, nil
