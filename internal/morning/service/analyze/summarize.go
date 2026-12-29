@@ -125,10 +125,10 @@ func (s *Service) Summarize(ctx context.Context, subject string, origin model.Ru
 			Prompt:    "/" + string(SkillAnalyzeSummaryID) + "\n\n" + prompt,
 			Model:     strings.TrimSpace(in.Model),
 			Reasoning: "medium",
-			MaxSteps:  32,
+			MaxSteps:  64,
 		},
 		Sessions:    []model.SessionRef{{ChannelID: in.ChannelID, SessionID: in.SessionID}},
-		MaxSteps:    32,
+		MaxSteps:    64,
 		MaxParallel: 8,
 		EndAt:       endTime.UTC(),
 	}

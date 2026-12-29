@@ -637,6 +637,12 @@ func TestRuntimeAgentLoopRecordsAndMaxSteps(t *testing.T) {
 		if _, err := s.Run(ctx, request(`export default ()=>morning.agent.run({prompt:"loop",tools:["fixture_time"],maxSteps:2})`)); !errors.Is(err, errors.ErrResourceExhausted) {
 			t.Fatal("maxSteps not enforced", err)
 		}
+		if _, err := s.Resolve(ctx, "agent.run", jsontext.Value(`{"prompt":"allowed","maxSteps":200}`)); err != nil {
+			t.Fatalf("agent.run maxSteps=200 rejected: %v", err)
+		}
+		if _, err := s.Resolve(ctx, "agent.run", jsontext.Value(`{"prompt":"too-many","maxSteps":257}`)); !errors.Is(err, errors.ErrInvalidArgument) {
+			t.Fatalf("agent.run maxSteps=257 error = %v, want ErrInvalidArgument", err)
+		}
 		for _, input := range []string{`{prompt:"ask",tools:["ask_user"],maxSteps:2}`, `{prompt:"reuse",sessionID:"` + string(inputs[0].SessionID) + `",maxSteps:2}`} {
 			if _, err := s.Run(ctx, request(`export default ()=>morning.agent.run(`+input+`)`)); err == nil {
 				t.Fatal("unsafe Agent input accepted", input)

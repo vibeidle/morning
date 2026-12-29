@@ -223,8 +223,8 @@ type ContinueRunReq struct {
 	Prompt string `json:"prompt" binding:"required"`
 	// Model optionally overrides the model logical ID for this continuation Run.
 	Model string `json:"model,omitempty"`
-	// MaxSteps optionally overrides the step limit for this continuation Run (0 inherits parent, maximum 64).
-	MaxSteps int64 `json:"maxSteps,omitempty" minimum:"0" maximum:"64"`
+	// MaxSteps optionally overrides the step limit for this continuation Run (0 inherits parent, maximum 256).
+	MaxSteps int64 `json:"maxSteps,omitempty" minimum:"0" maximum:"256"`
 }
 
 type ExecutionTargetResp struct {

@@ -304,7 +304,7 @@ func AutomationEntries(accounts Accounts, automations Automations, executions Ex
 			}
 			return result, nil
 		}),
-		entry(accounts, builtin("run.manage", "Cancel, delete, or continue Run", "op cancel requests a running execution to stop without undoing sent messages or completed actions; read run.list afterwards for the actual terminal state. op delete removes a finished Run's records. op continue starts a follow-up Run reusing a terminal Agent Run's exact session (requires prompt; optional model and maxSteps <= 64); the chat wakes when it finishes, so do not poll.", false, true, 15, object(`"op":`+enum("cancel", "delete", "continue")+`,"runID":{"type":"string"},"prompt":{"type":"string"},"model":{"type":"string"},"maxSteps":{"type":"integer","minimum":0,"maximum":64}`, "op", "runID"), "stop", "abort", "kill", "remove", "continue", "resume", "retry", "job"), func(ctx context.Context, a Access, in runInput) (any, error) {
+		entry(accounts, builtin("run.manage", "Cancel, delete, or continue Run", "op cancel requests a running execution to stop without undoing sent messages or completed actions; read run.list afterwards for the actual terminal state. op delete removes a finished Run's records. op continue starts a follow-up Run reusing a terminal Agent Run's exact session (requires prompt; optional model and maxSteps <= 256); the chat wakes when it finishes, so do not poll.", false, true, 15, object(`"op":`+enum("cancel", "delete", "continue")+`,"runID":{"type":"string"},"prompt":{"type":"string"},"model":{"type":"string"},"maxSteps":{"type":"integer","minimum":0,"maximum":256}`, "op", "runID"), "stop", "abort", "kill", "remove", "continue", "resume", "retry", "job"), func(ctx context.Context, a Access, in runInput) (any, error) {
 			switch in.Op {
 			case "cancel":
 				if in.Prompt != "" || in.Model != "" || in.MaxSteps != 0 {
@@ -326,8 +326,8 @@ func AutomationEntries(accounts Accounts, automations Automations, executions Ex
 				if strings.TrimSpace(in.Prompt) == "" {
 					return nil, agenttool.ArgumentFailure("continue requires a non-empty prompt")
 				}
-				if in.MaxSteps < 0 || in.MaxSteps > 64 {
-					return nil, agenttool.ArgumentFailure("maxSteps must be between 0 and 64")
+				if in.MaxSteps < 0 || in.MaxSteps > 256 {
+					return nil, agenttool.ArgumentFailure("maxSteps must be between 0 and 256")
 				}
 				origin := chatOrigin(a)
 				origin.ToolEntryID = agent.EntryIDFrom(ctx)
@@ -380,7 +380,7 @@ type runInput struct {
 	Prompt string `json:"prompt"`
 	// Model optionally overrides the model logical ID for run.manage op="continue".
 	Model string `json:"model"`
-	// MaxSteps optionally overrides maxSteps (<= 64) for run.manage op="continue".
+	// MaxSteps optionally overrides maxSteps (<= 256) for run.manage op="continue".
 	MaxSteps int64 `json:"maxSteps"`
 }
 

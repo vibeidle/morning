@@ -6899,7 +6899,7 @@ export interface components {
             total?: number;
         };
         "http.ContinueRunReq": {
-            /** @description MaxSteps optionally overrides the step limit for this continuation Run (0 inherits parent, maximum 64). */
+            /** @description MaxSteps optionally overrides the step limit for this continuation Run (0 inherits parent, maximum 256). */
             maxSteps?: number;
             /** @description Model optionally overrides the model logical ID for this continuation Run. */
             model?: string;

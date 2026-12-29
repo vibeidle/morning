@@ -71,7 +71,7 @@ func (r *recording) start(ctx context.Context) error {
 	r.initial.HostMessageID = r.call.HostMessageID
 	r.initial.ID = r.active.handle.InputEntryID
 	if r.call.CheckpointHost != nil {
-		checkpoint := &agentmodel.Checkpoint{Host: r.call.CheckpointHost, Phase: agentmodel.PhaseModel, StepsLeft: cfg.MaxSteps, ToolsLeft: 32}
+		checkpoint := &agentmodel.Checkpoint{Host: r.call.CheckpointHost, Phase: agentmodel.PhaseModel, StepsLeft: cfg.MaxSteps, ToolsLeft: MaxToolCalls}
 		if cfg.TimeoutSeconds > 0 {
 			checkpoint.Deadline = r.receipt.StartedAt.Add(time.Duration(cfg.TimeoutSeconds) * time.Second)
 		}
@@ -444,7 +444,7 @@ func (r *recording) saveRawTool(ctx context.Context, row *agentmodel.Entry, raw 
 	return nil
 }
 
-func (r *recording) finishTool(ctx context.Context, row agentmodel.Entry, call llm.ToolCall, raw []byte, output ToolResult, advance bool, fatal error) error {
+func (r *recording) finishTool(ctx context.Context, row agentmodel.Entry, call llm.ToolCall, raw []byte, output ToolResult, advance, exhaustTools bool, fatal error) error {
 	row.FinishedAt = now()
 	data, err := json.Marshal([]llm.Message{toolMessage(call, output)})
 	if err != nil {
@@ -470,6 +470,9 @@ func (r *recording) finishTool(ctx context.Context, row agentmodel.Entry, call l
 		}
 		if next.NextTool == len(next.Calls) && next.Failure == "" {
 			next.Phase, next.Calls, next.NextTool = agentmodel.PhaseModel, nil, 0
+			if exhaustTools {
+				next.ToolsLeft = 0
+			}
 		}
 		return r.finishBoundary(ctx, row, next, contents...)
 	}

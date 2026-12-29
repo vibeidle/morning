@@ -581,7 +581,7 @@ it("creates a Library scriptPath automation with dedupKey and an Agent automatio
   );
 });
 
-it("rejects agent maxSteps above 64, auto-expands collapsed Advanced section on validation failure, and accepts 64", async () => {
+it("rejects agent maxSteps above 256, auto-expands collapsed Advanced section on validation failure, and accepts 200", async () => {
   vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
     if (path === "/api/v1/models") return ok({ items: [] });
     if (path === "/api/v1/skills") return ok({ items: [] });
@@ -602,19 +602,19 @@ it("rejects agent maxSteps above 64, auto-expands collapsed Advanced section on 
   const details = advSummary.closest("details")!;
   fireEvent.click(advSummary);
   const maxStepsInput = screen.getByLabelText(automationsText.agentMaxSteps);
-  expect(maxStepsInput.getAttribute("max")).toBe("64");
+  expect(maxStepsInput.getAttribute("max")).toBe("256");
 
-  fireEvent.change(maxStepsInput, { target: { value: "65" } });
+  fireEvent.change(maxStepsInput, { target: { value: "257" } });
   fireEvent.click(advSummary);
   expect(details.open).toBe(false);
 
   fireEvent.click(screen.getByRole("button", { name: automationsText.save }));
-  await waitFor(() => expect(screen.getByText(/0.*64/)).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(/0.*256/)).toBeTruthy());
   await waitFor(() => expect(details.open).toBe(true));
   await waitFor(() => expect(document.activeElement).toBe(maxStepsInput));
   expect(submitAgent).not.toHaveBeenCalled();
 
-  fireEvent.change(maxStepsInput, { target: { value: "64" } });
+  fireEvent.change(maxStepsInput, { target: { value: "200" } });
   fireEvent.click(screen.getByRole("button", { name: automationsText.save }));
   await waitFor(() =>
     expect(submitAgent).toHaveBeenCalledWith(
@@ -623,7 +623,7 @@ it("rejects agent maxSteps above 64, auto-expands collapsed Advanced section on 
         action: {
           kind: "agent",
           prompt: "执行巡检",
-          maxSteps: 64,
+          maxSteps: 200,
         },
       }),
     ),

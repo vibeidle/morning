@@ -200,7 +200,7 @@ func (s *Service) UpdateConfig(ctx context.Context, subject string, in model.Cha
 	if in.TimeoutSeconds != nil {
 		c.TimeoutSeconds = *in.TimeoutSeconds
 	}
-	if c.RecentMessages < 0 || c.RecentMessages > 10000 || c.MaxSteps < 0 || c.MaxSteps > 100 || c.TimeoutSeconds < 0 || c.TimeoutSeconds > 86400 {
+	if c.RecentMessages < 0 || c.RecentMessages > 10000 || c.MaxSteps < 0 || c.MaxSteps > 256 || c.TimeoutSeconds < 0 || c.TimeoutSeconds > 86400 {
 		return c, errors.ErrInvalidArgument
 	}
 	if err := s.validateModelRef(ctx, c.ModelID, c.Reasoning); err != nil {

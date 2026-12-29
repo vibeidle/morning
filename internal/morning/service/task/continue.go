@@ -49,8 +49,8 @@ func (s *Service) ContinueRun(ctx context.Context, subject string, origin model.
 	if strings.TrimSpace(in.Prompt) == "" || strings.ContainsRune(in.Prompt, 0) {
 		return execution.Run{}, errors.ErrInvalidArgument.New("Continuation prompt is required")
 	}
-	if in.MaxSteps < 0 || in.MaxSteps > 64 {
-		return execution.Run{}, errors.ErrInvalidArgument.New("Agent maxSteps must be between 0 and 64")
+	if in.MaxSteps < 0 || in.MaxSteps > 256 {
+		return execution.Run{}, errors.ErrInvalidArgument.New("Agent maxSteps must be between 0 and 256")
 	}
 	if strings.ContainsRune(in.Model, 0) {
 		return execution.Run{}, errors.ErrInvalidArgument.New("Invalid model ID")

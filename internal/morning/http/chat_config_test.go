@@ -45,6 +45,8 @@ func TestChatConfigHasNoToolSelection(t *testing.T) {
 			{"PUT", `{"toolIDs":["current_time"]}`, 400},
 			{"PUT", `{"toolIDs":[]}`, 400},
 			{"PUT", `{"maxSteps":12}`, 200},
+			{"PUT", `{"maxSteps":200}`, 200},
+			{"PUT", `{"maxSteps":257}`, 400},
 			{"GET", "", 200},
 		} {
 			status, envelope := callRunAPI(t, router, step.method, "/api/v1/chat/config", step.body)

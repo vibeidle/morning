@@ -96,7 +96,7 @@ type WorkspaceBindingKind = "file" | "outputDir" | "table";
 
 /** The zero time clears a time field on PUT (the API rejects null). */
 const ZERO_TIME = "0001-01-01T00:00:00Z";
-const MAX_AGENT_STEPS = 64;
+const MAX_AGENT_STEPS = 256;
 const MIN_INTERVAL_SECONDS = 60;
 const MAX_RECENT_MESSAGES = 10000;
 
@@ -838,7 +838,7 @@ function validate(
         Number(maxSteps) < 0 ||
         Number(maxSteps) > MAX_AGENT_STEPS)
     ) {
-      e.agentMaxSteps = () => automationsText.maxStepsMustBeBetween0And64;
+      e.agentMaxSteps = () => automationsText.maxStepsMustBeBetween0And256;
     }
   } else if (!editing) {
     if (!s.functionName.trim()) e.functionName = () => automationsText.chooseAnInstalledFunction;

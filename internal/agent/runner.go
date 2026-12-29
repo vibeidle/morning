@@ -17,6 +17,9 @@ import (
 	"github.com/vibeidle/morning/pkg/id"
 )
 
+// MaxToolCalls is the single safety-valve tool call budget per agent execution.
+const MaxToolCalls = 256
+
 // FinalInstructions is the fixed final-round prompt; input planning must include it in the budget.
 // It is the single deliberate change to Instructions within a call, made only on the last allowed step.
 const FinalInstructions = "\nThis is the final turn. Return the final result directly from the available information without further tool calls. State any lack of information honestly; do not invent actions taken."
@@ -106,6 +109,8 @@ type Result struct {
 	// WriteAttempted records non-read-only execution attempts, including failed or partial writes.
 	// Host-certified no-invocation failures are excluded only without context or recording errors.
 	WriteAttempted bool
+	// Partial reports that the loop finished on a budget-exhausted final turn (step or tool limit) with tools disabled.
+	Partial bool
 	// Steps is the number of model call rounds performed.
 	Steps int64
 	// Response is the actual last-round response; partial content alone does not imply success.
@@ -189,12 +194,12 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(llm.Event) erro
 			return result, err
 		}
 	}
-	toolCalls := 0
+	toolsLeft := MaxToolCalls
 	var savedPhase string
 	if r.recording != nil && r.recording.receipt.Checkpoint != nil {
 		checkpoint := r.recording.receipt.Checkpoint
 		result.Steps = req.MaxSteps - checkpoint.StepsLeft
-		toolCalls = 32 - checkpoint.ToolsLeft
+		toolsLeft = checkpoint.ToolsLeft
 		savedPhase = checkpoint.Phase
 	}
 	prepare := boundaryFrom(ctx)
@@ -202,7 +207,8 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(llm.Event) erro
 		prepare = &hookBoundary{}
 		ctx = context.WithValue(ctx, hookBoundaryKey{}, prepare)
 	}
-	for result.Steps < req.MaxSteps || savedPhase != "" && savedPhase != agentmodel.PhaseModel {
+	finalTurnDone := false
+	for (!finalTurnDone && result.Steps < req.MaxSteps) || savedPhase != "" && savedPhase != agentmodel.PhaseModel {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
@@ -220,14 +226,21 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(llm.Event) erro
 				return result, err
 			}
 			startTool = r.recording.receipt.Checkpoint.NextTool
+			if phase == agentmodel.PhaseResponse && (result.Steps == req.MaxSteps || toolsLeft <= 0) {
+				finalTurnDone = true
+			}
 		case agentmodel.PhaseInFlight:
+			if result.Steps == req.MaxSteps || toolsLeft <= 0 {
+				finalTurnDone = true
+			}
 			response, err = r.recording.retryModel(ctx, emit)
 		default:
 			req.Model.Messages = result.Messages
 			result.Steps++
 			modelRequest := req.Model
-			final := result.Steps == req.MaxSteps
+			final := result.Steps == req.MaxSteps || toolsLeft <= 0
 			if final {
+				finalTurnDone = true
 				req.Model.DisableTools = true
 				modelRequest.DisableTools = true
 				modelRequest.Instructions += FinalInstructions
@@ -314,6 +327,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(llm.Event) erro
 					return result, llm.ErrOutputSchema.Wrap(err, "Model output does not match the configured schema: "+errors.Describe(err).Detail)
 				}
 			}
+			result.Partial = result.Steps == req.MaxSteps || toolsLeft <= 0
 			return result, nil
 		}
 		if phase == agentmodel.PhaseTools {
@@ -324,18 +338,25 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(llm.Event) erro
 			switch {
 			case result.Steps == req.MaxSteps:
 				err = errors.ErrResourceExhausted.New("Agent reached its model step limit")
+			case toolsLeft <= 0:
+				err = errors.ErrResourceExhausted.Newf("Agent reached its tool call limit of %d", MaxToolCalls)
 			case req.Model.DisableTools:
 				err = errors.ErrPermissionDenied.New("Model requested tools when tool calls are disabled")
-			case len(response.ToolCalls) > 32-toolCalls:
-				err = errors.ErrResourceExhausted.New("Agent reached its tool call limit of 32")
+			case len(response.ToolCalls) > toolsLeft:
+				limitErr := errors.ErrResourceExhausted.Newf("Agent reached its tool call limit of %d", MaxToolCalls)
+				if err := r.skipOverflowBatch(ctx, req, &result, response.ToolCalls[startTool:], selected, limitErr); err != nil {
+					return result, err
+				}
+				toolsLeft = 0
+				continue
 			}
 			if err != nil {
 				return result, r.endBatch(ctx, req, &result, response.ToolCalls, selected, err)
 			}
-			toolCalls += len(response.ToolCalls)
+			toolsLeft -= len(response.ToolCalls)
 			if r.recording != nil && r.recording.receipt.Checkpoint != nil {
 				next := *r.recording.receipt.Checkpoint
-				next.Phase, next.ToolsLeft = agentmodel.PhaseTools, 32-toolCalls
+				next.Phase, next.ToolsLeft = agentmodel.PhaseTools, toolsLeft
 				if err := r.recording.advance(ctx, next); err != nil {
 					return result, err
 				}
@@ -350,7 +371,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(llm.Event) erro
 				return result, r.endBatch(ctx, req, &result, response.ToolCalls[i:], selected, err)
 			}
 			t := selected[call.Name]
-			output, err := r.callTool(ctx, &result, req.Hooks, call, t, schemas[t.ID], nil)
+			output, err := r.callTool(ctx, &result, req.Hooks, call, t, schemas[t.ID], nil, false)
 			if result.AwaitingInput && err == nil {
 				err := r.endBatch(ctx, req, &result, response.ToolCalls[i+1:], selected, errAwaitingInput)
 				if err == errAwaitingInput {
@@ -366,6 +387,9 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(llm.Event) erro
 				return result, r.endBatch(ctx, req, &result, response.ToolCalls[i+1:], selected, err)
 			}
 		}
+	}
+	if toolsLeft <= 0 {
+		return result, errors.ErrResourceExhausted.Newf("Agent reached its tool call limit of %d", MaxToolCalls)
 	}
 	return result, errors.ErrResourceExhausted.New("Agent reached its model step limit")
 }

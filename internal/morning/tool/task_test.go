@@ -132,8 +132,8 @@ func TestRunManageSchemaMaxStepsBounds(t *testing.T) {
 			t.Fatalf("unmarshal run.manage schema: %v (%s)", err, entry.Definition.InputSchema)
 		}
 		ms := schema.Properties.MaxSteps
-		if ms.Type != "integer" || ms.Minimum == nil || *ms.Minimum != 0 || ms.Maximum == nil || *ms.Maximum != 64 {
-			t.Fatalf("run.manage maxSteps schema = %+v, want integer [0, 64]", ms)
+		if ms.Type != "integer" || ms.Minimum == nil || *ms.Minimum != 0 || ms.Maximum == nil || *ms.Maximum != 256 {
+			t.Fatalf("run.manage maxSteps schema = %+v, want integer [0, 256]", ms)
 		}
 		return
 	}

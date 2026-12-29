@@ -586,3 +586,33 @@ func TestResolvePluginAutomationReadOnlySkipsDevReloadWrites(t *testing.T) {
 		}
 	})
 }
+
+func TestPluginAutomationMaxStepsBoundsAndManifestV1Locked(t *testing.T) {
+	t.Parallel()
+	perms := model.NewPluginPermissionSet([]string{model.PluginPermLLM})
+	ruleWith := func(steps int64) model.PluginAutomationRule {
+		return model.PluginAutomationRule{
+			Key: "agent_rule",
+			Action: model.PluginAutomationAction{
+				Kind:     "agent",
+				Prompt:   "Analyze session",
+				MaxSteps: steps,
+			},
+		}
+	}
+	if err := validateAutomationRuleAction(model.PluginManifest{}, ruleWith(200), perms, nil, nil, nil); err != nil {
+		t.Fatalf("internal validateAutomationRuleAction maxSteps=200 failed: %v", err)
+	}
+	if err := validateAutomationRuleAction(model.PluginManifest{}, ruleWith(257), perms, nil, nil, nil); err == nil {
+		t.Fatal("internal validateAutomationRuleAction maxSteps=257 unexpectedly succeeded")
+	}
+
+	manifest64 := []byte(`{"name":"agent-steps-v1","version":"0.1.0","engines":{"morning":">=0.9.0"},"permissions":["llm"],"visibility":"workspace","title":"Agent Steps","description":"Verify v1 maxSteps contract","automation":{"rules":[{"key":"r1","name":"R1","trigger":"manual","action":{"kind":"agent","prompt":"hi","maxSteps":64}}]}}`)
+	if err := validateManifestShape(manifest64); err != nil {
+		t.Fatalf("manifest v1 maxSteps=64 should pass: %v", err)
+	}
+	manifest65 := []byte(`{"name":"agent-steps-v1","version":"0.1.0","engines":{"morning":">=0.9.0"},"permissions":["llm"],"visibility":"workspace","title":"Agent Steps","description":"Verify v1 maxSteps contract","automation":{"rules":[{"key":"r1","name":"R1","trigger":"manual","action":{"kind":"agent","prompt":"hi","maxSteps":65}}]}}`)
+	if err := validateManifestShape(manifest65); err == nil {
+		t.Fatal("manifest v1 maxSteps=65 must remain rejected to preserve v1 contract")
+	}
+}

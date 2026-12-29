@@ -108,7 +108,7 @@ func TestLoopLimits(t *testing.T) {
 	}{
 		{"unselected", "other", `{}`, 2, false, 2},
 		{"invalid-arguments", "selected", `{"x":"wrong"}`, 2, false, 2},
-		{"tool-count", "selected", `{"x":1}`, 2, false, 1},
+		{"tool-count", "selected", `{"x":1}`, 2, false, 2},
 		{"step-limit", "selected", `{"x":1}`, 1, false, 1},
 		{"management-tool", "selected", `{"x":1}`, 2, true, 0},
 	} {
@@ -128,7 +128,7 @@ func TestLoopLimits(t *testing.T) {
 				item := map[string]any{"type": "function_call", "call_id": "c", "name": test.toolName, "arguments": test.args}
 				output := []any{item}
 				if test.name == "tool-count" {
-					for range 32 {
+					for range MaxToolCalls {
 						output = append(output, item)
 					}
 				}
@@ -161,7 +161,7 @@ func TestLoopLimits(t *testing.T) {
 			selected.InputSchema = jsontext.Value(`{"type":"object","properties":{"x":{"type":"integer"}},"required":["x"]}`)
 			selected.ManagementOnly = test.management
 			runner := New(llm.New(server.Client(), nil), tools)
-			_, err = runner.Run(t.Context(), Request{MaxSteps: test.steps, TimeoutSeconds: 5, Tools: []tool.ResolvedTool{selected}, Model: llm.Request{Model: llm.ResolvedModel{Protocol: "openai-responses", BaseURL: server.URL, ForwardID: "test", Info: llm.ModelInfo{Kind: "llm", ContextWindow: 4096, ToolCalling: true}}}}, nil)
+			_, err = runner.Run(t.Context(), Request{MaxSteps: test.steps, TimeoutSeconds: 5, Tools: []tool.ResolvedTool{selected}, Model: llm.Request{Model: llm.ResolvedModel{Protocol: "openai-responses", BaseURL: server.URL, ForwardID: "test", Info: llm.ModelInfo{Kind: "llm", ContextWindow: 128000, ToolCalling: true}}}}, nil)
 			if err == nil || !slices.Equal(toolRequests, []string{`{"x":1}`}) || requests != test.wantHTTP {
 				t.Fatalf("err=%v tool HTTP requests=%v model requests=%d", err, toolRequests, requests)
 			}

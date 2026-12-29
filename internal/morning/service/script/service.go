@@ -398,14 +398,14 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 			in.Prompt = correction
 			conversationKey = original.key
 		}
-		if (!in.Prepare && in.Prompt == "" && !(in.Decision && len(in.State) > 0)) || in.MaxSteps < 0 || in.MaxSteps > 32 || in.Prepare && name != "llm.generate" || name == "agent.run" && (in.Decision || in.ReturnErrors) {
+		if (!in.Prepare && in.Prompt == "" && !(in.Decision && len(in.State) > 0)) || in.MaxSteps < 0 || in.MaxSteps > 256 || in.Prepare && name != "llm.generate" || name == "agent.run" && (in.Decision || in.ReturnErrors) {
 			return op, agenttool.Correctable(errors.ErrInvalidArgument)
 		}
 		if name == "llm.generate" && (len(in.Tools) > 0 || in.MaxSteps > 1) {
 			return op, agenttool.Correctable(errors.ErrInvalidArgument)
 		}
 		if name == "agent.run" && in.MaxSteps == 0 {
-			return op, agenttool.Correctable(errors.ErrInvalidArgument.New("Agent maxSteps must be 1 through 32"))
+			return op, agenttool.Correctable(errors.ErrInvalidArgument.New("Agent maxSteps must be 1 through 256"))
 		}
 		selected := []agenttool.ResolvedTool{}
 		var callable []agenttool.ResolvedTool
