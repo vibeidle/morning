@@ -59,6 +59,7 @@ type multiSessionState struct {
 	prefetchedMsgs     []model.Message
 	hasPrefetched      bool
 	contacts           map[string]contactProfile
+	replyAnchors       map[string]model.Message
 	openRows           []OpenRowHint
 	units              []*multiUnitState
 	unitsDone          int
@@ -83,10 +84,7 @@ func (s *Service) runMultiSessionMap(
 		fetchStart, fetchEnd = cfg.bucketizer.ExpandRange(cfg.startTime, cfg.endTime, cfg.loc)
 	}
 
-	chunkBudget := s.chunkBudget
-	if chunkBudget <= 0 {
-		chunkBudget = defaultChunkBudget
-	}
+	chunkBudget := s.resolveEffectiveChunkBudget(resolvedModel, in.Prompt, cfg)
 	sharedFetchBudget := transcript.NewRangeFetchBudget(ctx, s.rangeFetchPolicy)
 
 	maxConc := resolveMapConcurrency(in.MaxConcurrency, max(len(cfg.sessions), 1))
@@ -120,6 +118,7 @@ func (s *Service) runMultiSessionMap(
 			return
 		}
 		sess.contacts = nil
+		sess.replyAnchors = nil
 		sess.openRows = nil
 		sess.prefetchedAll = nil
 		sess.prefetchedMsgs = nil
@@ -161,11 +160,13 @@ func (s *Service) runMultiSessionMap(
 		if retain {
 			contacts = s.preloadContacts(ctx, sess.ref.ChannelID, allMsgs)
 			sess.contacts = contacts
+			sess.replyAnchors = buildReplyAnchors(allMsgs)
 		}
 		if cfg.bucketizer != nil {
 			rawUnits := cfg.bucketizer.Bucketize(sess.ref.ChannelID, cfg.startTime, cfg.endTime, allMsgs, msgs, cfg.loc, contacts)
 			if len(rawUnits) == 0 {
 				sess.contacts = nil
+				sess.replyAnchors = nil
 				return 0, 0, nil
 			}
 			neededUnits := 0
@@ -219,6 +220,7 @@ func (s *Service) runMultiSessionMap(
 		if !retain || neededUnits == 0 {
 			if neededUnits == 0 {
 				sess.contacts = nil
+				sess.replyAnchors = nil
 			}
 			return neededUnits, totalChunks, nil
 		}
@@ -557,12 +559,13 @@ func (s *Service) runMultiSessionMap(
 	}
 
 	type deferredPoisonTask struct {
-		sessIdx  int
-		unitIdx  int
-		chunkIdx int
-		chSlice  Chunk
-		contacts map[string]contactProfile
-		openRows []OpenRowHint
+		sessIdx      int
+		unitIdx      int
+		chunkIdx     int
+		chSlice      Chunk
+		contacts     map[string]contactProfile
+		replyAnchors map[string]model.Message
+		openRows     []OpenRowHint
 	}
 
 	nextSessionIdx := 0
@@ -651,6 +654,7 @@ func (s *Service) runMultiSessionMap(
 					cfg.validationSchema,
 					chSlice,
 					overlapMsgs,
+					sess.replyAnchors,
 					sess.openRows,
 					u.unitHeader,
 					sess.ref.ChannelID,
@@ -716,12 +720,13 @@ func (s *Service) runMultiSessionMap(
 					chCopy := chSlice
 					chCopy.Messages = append([]model.Message(nil), chSlice.Messages...)
 					deferredPoison = append(deferredPoison, deferredPoisonTask{
-						sessIdx:  comp.sessIdx,
-						unitIdx:  comp.unitIdx,
-						chunkIdx: ci,
-						chSlice:  chCopy,
-						contacts: sess.contacts,
-						openRows: sess.openRows,
+						sessIdx:      comp.sessIdx,
+						unitIdx:      comp.unitIdx,
+						chunkIdx:     ci,
+						chSlice:      chCopy,
+						contacts:     sess.contacts,
+						replyAnchors: sess.replyAnchors,
+						openRows:     sess.openRows,
 					})
 				}
 				u.finished = true
@@ -854,6 +859,7 @@ func (s *Service) runMultiSessionMap(
 				cfg.validationSchema,
 				task.chSlice,
 				origRes,
+				task.replyAnchors,
 				task.openRows,
 				u.unitHeader,
 				sess.ref.ChannelID,

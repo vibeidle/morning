@@ -1094,10 +1094,8 @@ func compactSampleItem(item map[string]jsontext.Value, contacts map[string]conta
 	out := make(map[string]jsontext.Value, len(item))
 	formatIdentity := func(u string) string {
 		if _, ref, err := uri.NormalizeIdentityURI(u); err == nil {
-			if ref.Kind == model.IdentityKindContact {
-				if prof, ok := contacts[ref.SourceID]; ok && prof.preferred != "" {
-					return prof.preferred
-				}
+			if prof, ok := contacts[ref.SourceID]; ok && prof.preferred != "" {
+				return prof.preferred
 			}
 			return ref.SourceID
 		}

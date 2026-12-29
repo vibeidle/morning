@@ -137,7 +137,7 @@ func TestAnalyzeMapV061StrictOutputCacheKeyFallbackAndMissingItemsRetry(t *testi
 			if !strings.Contains(schemaStr, `"required":["主题"]`) {
 				t.Fatalf("table item schema missing primary field in required: %s", schemaStr)
 			}
-			if !strings.Contains(schemaStr, "Representative single local message anchor like #12") {
+			if !strings.Contains(schemaStr, "Representative single local message anchor like ⟦12⟧") {
 				t.Fatalf("text-kind message field lost local anchor description: %s", schemaStr)
 			}
 			if !strings.Contains(reqs[0].Instructions, `{"items": [...], "chunkSummary": "..."}`) {

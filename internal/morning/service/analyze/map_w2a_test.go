@@ -72,7 +72,7 @@ func buildW2AChunkedMessages(chID base.ChannelID, sessionID string, chunkSizes [
 func countTranscriptMessages(transcript string) int {
 	n := 0
 	for line := range strings.SplitSeq(transcript, "\n") {
-		if strings.HasPrefix(line, "#") {
+		if strings.HasPrefix(line, "⟦") {
 			n++
 		}
 	}
@@ -821,13 +821,14 @@ func TestAnalyzeMapW2AIncompleteRetryChargesWorkBudget(t *testing.T) {
 	llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
 		totalCalls.Add(1)
 		txt := req.Messages[0].Text()
-		if strings.Contains(txt, "W2A_TOKEN_00_0000") {
+		_, msgSection, _ := strings.Cut(txt, "\nmessages:\n")
+		if strings.Contains(msgSection, "W2A_TOKEN_00_0000") {
 			if chunk0Calls.Add(1) == 1 {
 				return llm.Response{}, llm.ErrResponse.New("Model response did not complete")
 			}
 			return llm.Response{Status: "completed", Text: `{"chunkSummary":"Recovered chunk 0.","items":[{"title":"ok","content":"ok"}]}`}, nil
 		}
-		if strings.Contains(txt, "W2A_TOKEN_195_0000") {
+		if strings.Contains(msgSection, "W2A_TOKEN_195_0000") {
 			return llm.Response{}, llm.ErrContentFilter.New("")
 		}
 		return llm.Response{Status: "completed", Text: `{"chunkSummary":"OK","items":[{"title":"ok","content":"ok"}]}`}, nil

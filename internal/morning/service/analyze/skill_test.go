@@ -193,6 +193,9 @@ func TestAnalyzeSummarySkillV4MethodologySizeAndPaginationGuidance(t *testing.T)
 			`"dir"`,
 			"paginating with `after`",
 			"Write the report and append the ledger entry **in parallel in the same turn**",
+			"2–3 parallel",
+			"Run independent reads in parallel",
+			"Direct Tool Signatures & Parallelism",
 		} {
 			if strings.Contains(seeded.Content, forbidden) {
 				t.Fatalf("v4 skill must not contain %q", forbidden)
@@ -242,6 +245,9 @@ func TestAnalyzeSummarySkillV4MethodologySizeAndPaginationGuidance(t *testing.T)
 			`runTotals`,
 			`coverage`,
 			`netGaps`,
+			`totalRows > 60`,
+			`讨论要点`,
+			`executed serially by the Runner`,
 		} {
 			if !strings.Contains(seeded.Content, required) {
 				t.Fatalf("v4.2 skill missing required guidance %q", required)
@@ -348,6 +354,11 @@ func TestEnsureDefaultSkillsUpgradesAllHistoricalBuiltinSnapshots(t *testing.T) 
 		},
 		{
 			sha:  "de5441848",
+			name: "Analyze Summary (Library Semantic Methodology)",
+			desc: "General suffixless Library semantic analysis methodology: multi-segment sampling, free/session/day/week/month grain, deterministic set stats, match upsert, gap retry, option merge, and structured reports.",
+		},
+		{
+			sha:  "9b2c35ed7",
 			name: "Analyze Summary (Library Semantic Methodology)",
 			desc: "General suffixless Library semantic analysis methodology: multi-segment sampling, free/session/day/week/month grain, deterministic set stats, match upsert, gap retry, option merge, and structured reports.",
 		},

@@ -54,6 +54,7 @@ var historicalAnalyzeSummaryContentSHA256 = map[string]struct{}{
 	"871c25b02d22bcc63686c4f14e1e524081b31491bdab94ff1d167b1903586f03": {},
 	"5c022511d216a6a22399c3dbaf264eeaad42fb3639a2bd61a273b401621dbd97": {},
 	"f13ff1995333bbdda3b87fab1a5cd8cb3e0b3bb8f9153975e954631d99d2416e": {},
+	"b02aa70942bf949c928165504568f9d85eaedc2c0930efef4da588f57b8590c9": {},
 }
 
 func matchesSHA256Set(value string, set map[string]struct{}) bool {
@@ -66,8 +67,8 @@ const analyzeSummarySkillContent = `# Session Semantic Analysis & Library Method
 
 Analyze one or more chat sessions over a requested time window and persist structured intelligence in Morning Library using **suffixless** document and table names (never append .md or .data).
 
-## Direct Tool Signatures & Parallelism (Skip Tool Discovery)
-Invoke core tools **directly via call** and issue independent read-only or bootstrap calls **in parallel**:
+## Direct Tool Signatures & Turn Batching (Skip Tool Discovery)
+Invoke core tools **directly via call** and batch independent read-only or bootstrap calls in one turn (the Runner executes tool calls serially, so batching saves LLM round-trips):
 
 - ` + "`doc.search`" + `: ` + "`{\"q\":\"morning://channels/...\",\"kinds\":[\"document\"]}`" + `
 - ` + "`doc.list`" + `: ` + "`{\"path\":\"/collections/...\"}" + "`" + ` (no trailing ` + "`/`" + `; only on confirmed dirs or parent channel dir when canonical URI is absent)
@@ -88,10 +89,10 @@ Invoke core tools **directly via call** and issue independent read-only or boots
 - **Cross-link sibling Library documents and tables**: write ` + "`[Document or Table Name](/collections/.../Name)`" + ` — or ` + "`[Name](</collections/.../Name>)`" + ` when paths contain spaces or parentheses.
 - **Direct entity links**: cite people/groups/sessions with ` + "`[DisplayName](identityURI)`" + ` or ` + "`<identityURI>`" + ` directly in place of the name (Morning resolves live names). **NEVER** write ` + "`Name [\u8054\u7cfb](uri)`" + ` or empty ` + "`[](uri)`" + `.
 
-## Step 1: Parallel Exploration & Multi-Segment Sampling
-- Run independent reads in parallel with **zero blind 404s**:
+## Step 1: Focused Exploration & Multi-Segment Sampling
+- Batch independent read-only calls in one turn with **zero blind 404s** (executed serially by the Runner):
   - When a canonical entity URI (` + "`morning://channels/...`" + `) is provided, call **ONLY** ` + "`doc.search({\"q\":\"<canonicalURI>\",\"kinds\":[\"document\"]})`" + ` to locate an existing ` + "`ANALYZE`" + ` directory — **never** blindly call ` + "`doc.list`" + ` on an unverified entity directory (new entities return ` + "`[]`" + `). Only use ` + "`directory.search`" + `/` + "`identity.get`" + ` or ` + "`doc.list`" + ` on ` + "`/collections/{channelName}`" + ` when canonical URI is absent. Call ` + "`doc.read`" + ` on ` + "`ANALYZE`" + ` only once confirmed present. Reuse an existing directory; otherwise default to ` + "`/collections/{channelName}/{entityName}`" + ` (no trailing slash).
-  - **Sample real messages before designing tables**: ` + "`message.read`" + ` with ` + "`recent: 20`" + ` for short windows, or 2–3 parallel ` + "`start`" + `/` + "`end`" + `/` + "`limit: 20`" + ` calls across start/middle/end for multi-day windows. Never judge content by group name alone.
+  - **Sample real messages before designing tables**: ` + "`message.read`" + ` with ` + "`recent: 20`" + ` for short windows, or 2–3 batched ` + "`start`" + `/` + "`end`" + `/` + "`limit: 20`" + ` calls across start/middle/end for multi-day windows (executed serially by the Runner). Never judge content by group name alone.
 
 ## Step 2: Choose Grain, Design Tables & Use Deterministic ` + "`set`" + `
 - **Omit ` + "`grain`" + ` (free extraction)**: 0..N consolidated threads per chunk (target **~8–20 threads/chunk** — merge follow-ups, replies, and conclusions of the same continuous discussion thread instead of splitting micro-records). Dedupes by ` + "`message`" + ` anchor or ` + "`match`" + `.
@@ -112,7 +113,7 @@ Invoke core tools **directly via call** and issue independent read-only or boots
 - *Customer CRM* (` + "`grain: \"session\"`" + `, ` + "`match: [\"Customer Group\"]`" + `): Customer Group (` + "`$session.identityURI`" + `), Session (` + "`$session.uri`" + `), Stage (select), Needs (text), Risks (text), Next Step (text), Contacts (` + "`identity[]`" + `).
 - *Engineering/ops*: Issue (text), Type (select), Root Cause (text), ` + "\u53c2\u4e0e\u8005" + ` (` + "`identity[]`" + `), ` + "\u8ba8\u8bba\u65e5\u671f" + ` (` + "`$anchor.date`" + `), Resolution (text), ` + "`message`" + `.
 
-Bootstrap ` + "`{dir}/ANALYZE`" + ` (first line: ` + "`[Entity Name](morning://channels/{channelID}/(contacts|groups)/{sourceID})`" + `), ledger table, and domain tables in parallel in Step 2 before Step 4; skip querying empty new tables.
+Bootstrap ` + "`{dir}/ANALYZE`" + ` (first line: ` + "`[Entity Name](morning://channels/{channelID}/(contacts|groups)/{sourceID})`" + `), ledger table, and domain tables together in Step 2 before Step 4; skip querying empty new tables.
 
 ## Step 3: Run ` + "`analyze.map`" + `, Retry Gaps & Review Taxonomy
 - For existing entities, check the ledger via ` + "`table.query`" + ` first. Pass ` + "`table`" + `, domain ` + "`prompt`" + ` (aligned with table options, merging continuous threads), ` + "`timezone`" + `, and ` + "`set`" + `/` + "`match`" + `.
@@ -123,6 +124,7 @@ Bootstrap ` + "`{dir}/ANALYZE`" + ` (first line: ` + "`[Entity Name](morning://c
 - ` + "`analyze.map`" + ` returns ` + "`chunks[].summary`" + `, ` + "`topSenders`" + `, ` + "`fieldStats`" + `, ` + "`coverage`" + ` (` + "`sessionCoverages`" + ` for multi-session), ` + "`runTotals`" + `, ` + "`netGaps`" + `, ` + "`totalRows`" + `, ` + "`droppedItems`" + `, ` + "`sampleTruncated`" + `, and up to 5 ` + "`sampleItems`" + `.
 - **Guard empty persistence**: if ` + "`extractedItems > 0 && totalRows == 0`" + ` (or ` + "`droppedItems > 0`" + ` with zero rows persisted), do not write a hollow report — retry or report concrete ` + "`failedChunks`" + ` diagnostics.
 - **Aggregate first, read all rows**: when ` + "`totalRows > 30`" + `, **ALWAYS call ` + "`table.aggregate`" + ` first** (by category & date). Then read detail rows via ` + "`table.query({\"table\":\"...\",\"limit\":500,\"compact\":true,\"sort\":[{\"field\":\"\u8ba8\u8bba\u65e5\u671f\"}]})`" + `; if ` + "`has_more_after: true`" + ` (e.g. 256 KiB page bound), continue with ` + "`after_cursor`" + ` verbatim as ` + "`\"cursor\"`" + ` or filter by category — **NEVER** silently abandon remaining rows!
+- **Large-table full-detail Reduce (` + "`totalRows > 60`" + `)**: **NEVER** run a script or field projection that drops key-point/detail columns (e.g. ` + "`\u8ba8\u8bba\u8981\u70b9`" + ` / Highlights) to keep only titles! Instead, query in category or date batches reading full ` + "`\u4e3b\u9898 + \u8ba8\u8bba\u8981\u70b9 + \u951a\u70b9`" + ` (title + highlights + message anchor), do a second-pass thematic merge across batches before drafting the report.
 - **Report depth & evidence**: include (a) summary aggregate table, (b) chronological evolution across all periods, (c) per-theme deep-dives with **≥2 inline message evidence links** (` + "`[Evidence](morning://channels/{channelID}/sessions/{sessionID}/messages/{messageID})`" + `) per major theme, and (d) active contributors with direct ` + "`[DisplayName](identityURI)`" + ` or ` + "`<identityURI>`" + ` links (get contributor URIs from ` + "`topSenders`" + `, or pass ` + "`\"refs\":true`" + ` on ` + "`table.query`" + ` when extra URIs are needed, since ` + "`compact: true`" + ` projects identity values to plain display names and omits ` + "`refs`" + ` by default; never ` + "`Name [\u8054\u7cfb](uri)`" + ` or ` + "`[](uri)`" + `).
 - **Strict write order (do NOT call ` + "`doc.write`" + ` and ` + "`table.upsert`" + ` in parallel in the same turn)**:
   1. Write the full Markdown report in the session language to ` + "`{dir}/reports/YYYY-MM-DD_<localized title>`" + ` via ` + "`doc.write`" + `, ending with Data Coverage Notes that quote host-authoritative ` + "`runTotals`" + ` (` + "`rawMessages`" + `, ` + "`filteredNoise`" + `, ` + "`succeededMessages`" + `, ` + "`failedMessages`" + `) and ` + "`coverage`" + ` (` + "`complete`" + `, ` + "`actualStart`" + `, ` + "`reason`" + ` — note ` + "`complete: true`" + ` means the source declared no older records in range) verbatim instead of mental arithmetic, disclosing any ` + "`netGaps`" + `/` + "`failedChunks`" + `/` + "`droppedItems`" + ` plus links ` + "`[Document or Table Name](/collections/.../Name)`" + ` or ` + "`[Name](</collections/.../Name>)`" + ` to ` + "`ANALYZE`" + `, domain tables, and ledger.

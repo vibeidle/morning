@@ -111,6 +111,7 @@ type AnalyzeMapFailedChunk struct {
 type AnalyzeMapSenderStat struct {
 	SenderID     string `json:"senderID"`
 	DisplayName  string `json:"displayName"`
+	Kind         string `json:"kind,omitempty"`
 	IdentityURI  string `json:"identityURI"`
 	MessageCount int    `json:"messageCount"`
 }

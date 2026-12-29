@@ -10,6 +10,7 @@ import (
 	"maps"
 	"strings"
 	"time"
+	"unicode"
 
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/llm"
@@ -17,12 +18,15 @@ import (
 )
 
 const (
-	shortSilenceGap    = 30 * time.Minute
-	longSilenceGap     = 4 * time.Hour
-	longHistoryWindow  = 7 * 24 * time.Hour
-	minSplitFillRatio  = 0.60
-	turnBurstWindow    = 2 * time.Minute
-	defaultChunkBudget = 20000
+	shortSilenceGap        = 30 * time.Minute
+	longSilenceGap         = 4 * time.Hour
+	longHistoryWindow      = 7 * 24 * time.Hour
+	minSplitFillRatio      = 0.60
+	turnBurstWindow        = 2 * time.Minute
+	defaultChunkBudget     = 20000
+	maxOverlapMessageRunes = 200
+	maxPayloadLinkRunes    = 120
+	maxPayloadQuoteRunes   = 80
 )
 
 // Chunk holds one partitioned slice of messages and its deterministic bounds and content digest.
@@ -75,14 +79,127 @@ type TranscriptMeta struct {
 	SessionName  string
 }
 
-// IsNoiseMessage reports whether a message is a system notice or contains neither text nor media.
+// standardMessagePayload decodes ONLY Channel Protocol v1 standard payload keys.
+// Channel-private extension keys (e.g. payload.telegram.*) are never read by the host.
+type standardMessagePayload struct {
+	Quote *struct {
+		MessageID  string `json:"messageID,omitempty"`
+		SenderID   string `json:"senderID,omitempty"`
+		SenderName string `json:"senderName,omitempty"`
+		Time       string `json:"time,omitempty"`
+		Type       string `json:"type,omitempty"`
+		Content    string `json:"content,omitempty"`
+	} `json:"quote,omitempty"`
+	Link *struct {
+		URL         string `json:"url,omitempty"`
+		Title       string `json:"title,omitempty"`
+		Description string `json:"description,omitempty"`
+		Source      string `json:"source,omitempty"`
+	} `json:"link,omitempty"`
+	Location *struct {
+		Latitude  float64 `json:"latitude,omitempty"`
+		Longitude float64 `json:"longitude,omitempty"`
+		Name      string  `json:"name,omitempty"`
+		Address   string  `json:"address,omitempty"`
+	} `json:"location,omitempty"`
+	Contact *struct {
+		ContactID string `json:"contactID,omitempty"`
+		Name      string `json:"name,omitempty"`
+	} `json:"contact,omitempty"`
+	Forward *struct {
+		Title string `json:"title,omitempty"`
+	} `json:"forward,omitempty"`
+	Transcript string `json:"transcript,omitempty"`
+}
+
+func decodeStandardPayload(m model.Message) *standardMessagePayload {
+	if m.Payload.IsSQLNull() {
+		return nil
+	}
+	raw := m.Payload.Bytes()
+	if len(raw) == 0 {
+		return nil
+	}
+	var p standardMessagePayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil
+	}
+	if p.Quote == nil && p.Link == nil && p.Location == nil && p.Contact == nil && p.Forward == nil && strings.TrimSpace(p.Transcript) == "" {
+		return nil
+	}
+	return &p
+}
+
+func isStickerEmojiRune(r rune) bool {
+	switch {
+	case r == 0x200D, // ZWJ
+		r == 0xFE0E, r == 0xFE0F, // Variation selectors
+		r == 0x20E3,              // Combining enclosing keycap
+		r == 0x00A9, r == 0x00AE, // © ®
+		r == 0x203C, r == 0x2049,
+		r == 0x2122, r == 0x2139,
+		r == 0x24C2, r == 0x3030, r == 0x303D, r == 0x3297, r == 0x3299,
+		r == 0x25B6, r == 0x25C0:
+		return true
+	case (r >= 0x1F000 && r <= 0x1FAFF), // Main emoji, pictographs, skin tones, regional indicators
+		(r >= 0x2600 && r <= 0x27BF), // Misc symbols & dingbats
+		(r >= 0x2300 && r <= 0x23FF), // Misc technical
+		(r >= 0x2B00 && r <= 0x2BFF), // Misc symbols & arrows
+		(r >= 0x2194 && r <= 0x2199),
+		(r >= 0x21A9 && r <= 0x21AA),
+		(r >= 0x25AA && r <= 0x25AB),
+		(r >= 0x25FB && r <= 0x25FE),
+		(r >= 0x2934 && r <= 0x2935),
+		(r >= 0xE0020 && r <= 0xE007F): // Tag characters (subdivision flags)
+		return true
+	}
+	return false
+}
+
+func isKeycapBase(r rune) bool {
+	return (r >= '0' && r <= '9') || r == '#' || r == '*'
+}
+
+// stripStickerEmojis removes emoji, variation selectors (FE0E/FE0F), ZWJ (200D), keycap sequences, and whitespace.
+func stripStickerEmojis(s string) string {
+	runes := []rune(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if unicode.IsSpace(r) || isStickerEmojiRune(r) {
+			continue
+		}
+		if isKeycapBase(r) {
+			if i+1 < len(runes) && runes[i+1] == 0x20E3 {
+				i++
+				continue
+			}
+			if i+2 < len(runes) && (runes[i+1] == 0xFE0F || runes[i+1] == 0xFE0E) && runes[i+2] == 0x20E3 {
+				i += 2
+				continue
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// IsNoiseMessage reports whether a message is a system notice, an emoji-only/empty sticker,
+// or contains neither text, media, nor standard payload content.
 func IsNoiseMessage(m model.Message) bool {
 	if strings.EqualFold(m.Type, "system") {
 		return true
 	}
+	if strings.EqualFold(m.Type, "sticker") {
+		return stripStickerEmojis(m.Content) == ""
+	}
 	mediaBytes := strings.TrimSpace(string(m.Media.Bytes()))
 	hasMedia := mediaBytes != "" && mediaBytes != "[]" && mediaBytes != "null"
-	return strings.TrimSpace(m.Content) == "" && !hasMedia
+	if strings.TrimSpace(m.Content) != "" || hasMedia {
+		return false
+	}
+	return decodeStandardPayload(m) == nil
 }
 
 // CompareMessages orders messages chronologically by (Time, ID).
@@ -96,9 +213,10 @@ func CompareMessages(a, b model.Message) int {
 	return strings.Compare(a.ID, b.ID)
 }
 
-// EstimateMessageTokens estimates the prompt token cost of a single message including metadata overhead.
+// EstimateMessageTokens estimates the prompt token cost of a single message including its rendered
+// media/standard payload body and line metadata overhead.
 func EstimateMessageTokens(m model.Message) int64 {
-	return llm.EstimateTokens(m.Content) + 12
+	return llm.EstimateTokens(FormatMessageBody(m)) + 12
 }
 
 // HashMessages computes a stable SHA-256 digest over a message slice.
@@ -220,19 +338,12 @@ func TruncateText(s string, maxRunes int) string {
 	return string(runes[:maxRunes-1]) + "…"
 }
 
-// FormatMessageMedia renders non-text media attachments as compact bracketed labels.
-func FormatMessageMedia(m model.Message) string {
+func formatMessageAttachments(m model.Message) string {
 	if m.Media.IsSQLNull() {
-		if strings.TrimSpace(m.Content) == "" && m.Type != "" && !strings.EqualFold(m.Type, "text") {
-			return fmt.Sprintf("[%s]", strings.ToLower(m.Type))
-		}
 		return ""
 	}
 	items, err := m.Media.Decode[[]base.Media]()
 	if err != nil || len(items) == 0 {
-		if strings.TrimSpace(m.Content) == "" && m.Type != "" && !strings.EqualFold(m.Type, "text") {
-			return fmt.Sprintf("[%s]", strings.ToLower(m.Type))
-		}
 		return ""
 	}
 	parts := make([]string, 0, len(items))
@@ -269,23 +380,122 @@ func FormatMessageMedia(m model.Message) string {
 	return strings.Join(parts, " ")
 }
 
-// FormatMessageBody formats message text and media labels with continuation-line indentation.
-func FormatMessageBody(m model.Message) string {
+// FormatMessageMedia renders non-text media attachments as compact bracketed labels.
+func FormatMessageMedia(m model.Message) string {
+	if attached := formatMessageAttachments(m); attached != "" {
+		return attached
+	}
+	if strings.TrimSpace(m.Content) == "" && m.Type != "" && !strings.EqualFold(m.Type, "text") {
+		return fmt.Sprintf("[%s]", strings.ToLower(m.Type))
+	}
+	return ""
+}
+
+func formatMessageBody(m model.Message, includeQuote bool) string {
 	text := strings.TrimSpace(m.Content)
-	media := FormatMessageMedia(m)
-	var body string
-	switch {
-	case text != "" && media != "":
-		body = text + " " + media
-	case text != "":
-		body = text
-	default:
-		body = media
+	media := formatMessageAttachments(m)
+	payload := decodeStandardPayload(m)
+
+	var parts []string
+	if payload != nil && payload.Forward != nil {
+		if title := strings.TrimSpace(payload.Forward.Title); title != "" {
+			parts = append(parts, fmt.Sprintf("[forwarded: %s]", TruncateText(title, 80)))
+		} else {
+			parts = append(parts, "[forwarded]")
+		}
+	}
+	if includeQuote && payload != nil && payload.Quote != nil {
+		qSender := TruncateText(payload.Quote.SenderName, 30)
+		qContent := TruncateText(payload.Quote.Content, maxPayloadQuoteRunes)
+		switch {
+		case qSender != "" && qContent != "":
+			parts = append(parts, fmt.Sprintf("[quote %s: %s]", qSender, qContent))
+		case qContent != "":
+			parts = append(parts, fmt.Sprintf("[quote: %s]", qContent))
+		case qSender != "":
+			parts = append(parts, fmt.Sprintf("[quote %s]", qSender))
+		}
+	}
+	if text != "" {
+		parts = append(parts, text)
+	}
+	if media != "" {
+		parts = append(parts, media)
+	}
+	if payload != nil {
+		if tr := strings.TrimSpace(payload.Transcript); tr != "" && (text == "" || !strings.Contains(text, tr)) {
+			parts = append(parts, fmt.Sprintf("[transcript: %s]", tr))
+		}
+		if payload.Link != nil {
+			title := strings.TrimSpace(payload.Link.Title)
+			desc := strings.TrimSpace(payload.Link.Description)
+			urlStr := strings.TrimSpace(payload.Link.URL)
+			var linkSummary string
+			switch {
+			case title != "" && desc != "":
+				linkSummary = TruncateText(title+" — "+desc, maxPayloadLinkRunes)
+			case title != "":
+				linkSummary = TruncateText(title, maxPayloadLinkRunes)
+			case desc != "":
+				linkSummary = TruncateText(desc, maxPayloadLinkRunes)
+			case urlStr != "":
+				linkSummary = TruncateText(urlStr, maxPayloadLinkRunes)
+			}
+			if linkSummary != "" {
+				alreadyInText := text != "" && title != "" && strings.Contains(text, title) && (desc == "" || strings.Contains(text, desc))
+				if !alreadyInText {
+					parts = append(parts, fmt.Sprintf("[link: %s]", linkSummary))
+				}
+			}
+		}
+		if payload.Location != nil {
+			name := strings.TrimSpace(payload.Location.Name)
+			addr := strings.TrimSpace(payload.Location.Address)
+			var locLabel string
+			switch {
+			case name != "" && addr != "" && addr != name:
+				locLabel = TruncateText(name+", "+addr, 80)
+			case name != "":
+				locLabel = TruncateText(name, 80)
+			case addr != "":
+				locLabel = TruncateText(addr, 80)
+			case payload.Location.Latitude != 0 || payload.Location.Longitude != 0:
+				locLabel = fmt.Sprintf("%.4f,%.4f", payload.Location.Latitude, payload.Location.Longitude)
+			}
+			if locLabel != "" {
+				parts = append(parts, fmt.Sprintf("[location: %s]", locLabel))
+			} else {
+				parts = append(parts, "[location]")
+			}
+		}
+		if payload.Contact != nil {
+			name := strings.TrimSpace(payload.Contact.Name)
+			cid := strings.TrimSpace(payload.Contact.ContactID)
+			switch {
+			case name != "":
+				parts = append(parts, fmt.Sprintf("[contact: %s]", TruncateText(name, 60)))
+			case cid != "":
+				parts = append(parts, fmt.Sprintf("[contact: %s]", TruncateText(cid, 60)))
+			default:
+				parts = append(parts, "[contact]")
+			}
+		}
+	}
+
+	body := strings.Join(parts, " ")
+	if body == "" && m.Type != "" && !strings.EqualFold(m.Type, "text") {
+		body = fmt.Sprintf("[%s]", strings.ToLower(m.Type))
 	}
 	body = strings.ReplaceAll(body, "\r\n", "\n")
 	body = strings.ReplaceAll(body, "\r", "\n")
 	body = strings.ReplaceAll(body, "\n", "\n  ")
 	return body
+}
+
+// FormatMessageBody formats message text, media labels, and standard Channel v1 payload fields
+// with continuation-line indentation.
+func FormatMessageBody(m model.Message) string {
+	return formatMessageBody(m, true)
 }
 
 func formatTimezoneOffset(t time.Time) string {
@@ -326,7 +536,7 @@ func BuildChunkTranscript(in TranscriptInput) (string, TranscriptMeta) {
 	msgIDToAnchor := make(map[string]string, len(msgs))
 	for i, m := range msgs {
 		meta.ChunkMsgs[m.ID] = m
-		anchor := fmt.Sprintf("#%d", i+1)
+		anchor := fmt.Sprintf("⟦%d⟧", i+1)
 		meta.LocalAnchors[anchor] = m
 		msgIDToAnchor[m.ID] = anchor
 	}
@@ -499,7 +709,7 @@ func BuildChunkTranscript(in TranscriptInput) (string, TranscriptMeta) {
 	if len(in.Overlap) > 0 {
 		sb.WriteString("\ncontext (read-only, not citable):\n")
 		for _, m := range in.Overlap {
-			fmt.Fprintf(&sb, "%s %s: %s\n", m.Time.In(loc).Format("15:04"), speakerLabel(m), FormatMessageBody(m))
+			fmt.Fprintf(&sb, "%s %s: %s\n", m.Time.In(loc).Format("15:04"), speakerLabel(m), TruncateText(formatMessageBody(m, false), maxOverlapMessageRunes))
 		}
 	}
 
@@ -536,6 +746,7 @@ func BuildChunkTranscript(in TranscriptInput) (string, TranscriptMeta) {
 		}
 
 		replyCue := ""
+		replyResolved := false
 		if m.ReplyTo != "" {
 			if _, inChunk := meta.ChunkMsgs[m.ReplyTo]; inChunk {
 				replyTarget := m.ReplyTo
@@ -543,15 +754,17 @@ func BuildChunkTranscript(in TranscriptInput) (string, TranscriptMeta) {
 					replyTarget = msgIDToAnchor[m.ReplyTo]
 				}
 				replyCue = " ↩" + replyTarget
+				replyResolved = true
 			} else if parent, ok := anchors[m.ReplyTo]; ok {
 				pLabel := speakerLabel(parent)
 				if !shownExternalReply[m.ReplyTo] {
 					shownExternalReply[m.ReplyTo] = true
-					snippet := TruncateText(FormatMessageBody(parent), 30)
+					snippet := TruncateText(formatMessageBody(parent, false), 30)
 					replyCue = fmt.Sprintf(" ↩(%s %s「%s」)", pLabel, parent.Time.In(loc).Format("01-02 15:04"), snippet)
 				} else {
 					replyCue = fmt.Sprintf(" ↩(%s %s)", pLabel, parent.Time.In(loc).Format("01-02 15:04"))
 				}
+				replyResolved = true
 			}
 		}
 
@@ -565,7 +778,7 @@ func BuildChunkTranscript(in TranscriptInput) (string, TranscriptMeta) {
 		if in.UseLocalAnchors {
 			msgLabel = msgIDToAnchor[m.ID]
 		}
-		body := FormatMessageBody(m)
+		body := formatMessageBody(m, !replyResolved)
 		if canFold {
 			fmt.Fprintf(&sb, "%s ·· %s\n", msgLabel, body)
 		} else {

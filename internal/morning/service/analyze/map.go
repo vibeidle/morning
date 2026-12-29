@@ -39,8 +39,11 @@ import (
 const (
 	maxMapConcurrency                 = 8
 	maxMapWorkUnits                   = 200
-	defaultContextOverlap             = 2
-	maxContextOverlap                 = 10
+	defaultContextOverlap             = 8
+	maxContextOverlap                 = 16
+	minSafeModelChunkBudget           = 4000
+	chunkPromptBaseOverhead           = 1500
+	overlapMessageTokenReserve        = 320
 	maxTopSenders                     = 10
 	maxChunkAttempts                  = 3
 	minSplitChunkMessages             = 4
@@ -230,6 +233,46 @@ type resolvedTableInfo struct {
 type contactProfile struct {
 	preferred string
 	aliases   []string
+	kind      string
+}
+
+func resolveSenderIdentityKind(sid string, contacts map[string]contactProfile) string {
+	if prof, ok := contacts[sid]; ok && prof.kind == model.IdentityKindGroup {
+		return model.IdentityKindGroup
+	}
+	return model.IdentityKindContact
+}
+
+func buildReplyAnchors(msgs []model.Message) map[string]model.Message {
+	if len(msgs) == 0 {
+		return nil
+	}
+	anchors := make(map[string]model.Message, len(msgs))
+	for _, m := range msgs {
+		if m.ID != "" {
+			anchors[m.ID] = m
+		}
+	}
+	return anchors
+}
+
+func (s *Service) resolveEffectiveChunkBudget(resolvedModel llm.ResolvedModel, prompt string, cfg *mapPreparedConfig) int64 {
+	budget := s.chunkBudget
+	if budget <= 0 {
+		budget = defaultChunkBudget
+	}
+	if resolvedModel.Info.ContextWindow <= 0 {
+		return budget
+	}
+	modelInputLimit := resolvedModel.Info.AnalysisInputLimit()
+	overhead := int64(chunkPromptBaseOverhead) + llm.EstimateTokens(prompt)
+	if cfg != nil {
+		overhead += llm.EstimateTokens(string(cfg.outputSchema))
+		overhead += llm.EstimateTokens(cfg.selectOptionGuidance)
+		overhead += int64(cfg.overlap) * overlapMessageTokenReserve
+	}
+	safeModelBudget := max(int64(minSafeModelChunkBudget), modelInputLimit-overhead)
+	return min(budget, safeModelBudget)
 }
 
 type mapPreparedConfig struct {
@@ -563,10 +606,7 @@ func (s *Service) Map(ctx context.Context, in MapInput) (MapOutput, error) {
 		sessionName = strings.TrimSpace(msgs[0].SessionName)
 	}
 
-	budget := s.chunkBudget
-	if budget <= 0 {
-		budget = defaultChunkBudget
-	}
+	budget := s.resolveEffectiveChunkBudget(resolvedModel, in.Prompt, cfg)
 
 	var writeState *tableWriteState
 	if cfg.tablePath != "" {
@@ -654,6 +694,7 @@ func (s *Service) runFreeMap(
 	maxConc := resolveMapConcurrency(in.MaxConcurrency, len(chunks))
 	parentID := parentTraceID(ctx)
 	unitHeader := formatUnitStatsHeader(overallStats)
+	replyAnchors := buildReplyAnchors(allMsgs)
 	pctx := setPlaceholderContext{
 		stats:              overallStats,
 		bucketDate:         cfg.startTime.In(cfg.loc).Format(time.DateOnly),
@@ -708,6 +749,7 @@ func (s *Service) runFreeMap(
 			cfg.validationSchema,
 			chSlice,
 			overlapMsgs,
+			replyAnchors,
 			nil,
 			unitHeader,
 			in.ChannelID,
@@ -778,6 +820,7 @@ func (s *Service) runFreeMap(
 			cfg.validationSchema,
 			chSlice,
 			res,
+			replyAnchors,
 			nil,
 			unitHeader,
 			in.ChannelID,
@@ -1039,6 +1082,7 @@ func (s *Service) runBucketedMap(
 	}
 	workBudget := newWorkUnitBudget(estimatedWorkUnits, maxMapWorkUnits)
 	var strictDowngraded atomic.Bool
+	replyAnchors := buildReplyAnchors(allMsgs)
 
 	// For grain == "session", if match hits an existing row in target table, inject previous business state via OpenRowHint.
 	var sessionOpenRows []OpenRowHint
@@ -1288,6 +1332,7 @@ func (s *Service) runBucketedMap(
 					cfg.validationSchema,
 					chSlice,
 					overlapMsgs,
+					replyAnchors,
 					sessionOpenRows,
 					st.unitHeader,
 					in.ChannelID,
@@ -1775,7 +1820,9 @@ func (s *Service) executeUnitReduce(
 		}
 	}
 	merged := maps.Clone(items[0])
+	sanitizeItemLocalAnchors(merged, cfg.tbl)
 	applySetToItem(merged, cfg.tbl, resolvedSet)
+	summary = sanitizeLocalAnchorsInText(summary)
 	raw, _ := json.Marshal(merged)
 	return chunkExecResult{
 		items:    []map[string]jsontext.Value{merged},
@@ -2204,6 +2251,7 @@ func (s *Service) executeChunkWithSplit(
 	validationSchema *jsonschema.Schema,
 	chSlice Chunk,
 	overlapMsgs []model.Message,
+	replyAnchors map[string]model.Message,
 	openRows []OpenRowHint,
 	unitHeader string,
 	channelID base.ChannelID,
@@ -2233,6 +2281,7 @@ func (s *Service) executeChunkWithSplit(
 		SessionName:     sessionName,
 		Messages:        chSlice.Messages,
 		Overlap:         overlapMsgs,
+		ReplyAnchors:    replyAnchors,
 		OpenRows:        openRows,
 		UnitStats:       unitHeader,
 		LookupContact:   func(senderID string) string { return contacts[senderID].preferred },
@@ -2253,9 +2302,10 @@ func (s *Service) executeChunkWithSplit(
 
 	instructions := "You are analyzing one chronological chunk of a chat transcript (<transcript v=2>). " +
 		"Messages in 'context (read-only, not citable)' are background overlap only; do not extract records solely from overlap context or cite overlap messages. " +
-		"Messages under 'messages:' are prefixed with local anchors #1, #2, etc. " +
-		"When an extracted record comes from one specific source message, put its local anchor (e.g. \"#12\") in the \"" + anchorFieldName + "\" field. " +
-		"If a record spans multiple messages, pick the single most representative initiating or concluding message anchor like #12 (leave empty only if truly no single message applies) — never invent or guess anchors. " +
+		"Messages under 'messages:' are prefixed with local anchors ⟦1⟧, ⟦2⟧, etc. " +
+		"When an extracted record comes from one specific source message, put its local anchor (e.g. \"⟦12⟧\") in the \"" + anchorFieldName + "\" field. " +
+		"If a record spans multiple messages, pick the single most representative initiating or concluding message anchor like ⟦12⟧ (leave empty only if truly no single message applies) — never invent or guess anchors. " +
+		"NEVER write local anchor markers like ⟦1⟧ or ⟦12⟧ inside text fields or \"chunkSummary\" (use plain prose or participant names instead). " +
 		"Always include a concrete 3-5 sentence \"chunkSummary\" retaining specific entities, numbers, disagreements, and conclusions in this chunk. "
 	if singleRow {
 		instructions += "Output strictly 1 item in \"items\" summarizing this unit. "
@@ -2304,13 +2354,13 @@ func (s *Service) executeChunkWithSplit(
 			mid := len(chSlice.Messages) / 2
 			leftCh := makeSubChunkFromMessages(chSlice.Messages[:mid], chSlice.Degraded)
 			rightCh := makeSubChunkFromMessages(chSlice.Messages[mid:], chSlice.Degraded)
-			leftRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, leftCh, overlapMsgs, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false)
+			leftRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, leftCh, overlapMsgs, replyAnchors, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false)
 			var rightOverlap []model.Message
 			if len(leftCh.Messages) > 0 && len(overlapMsgs) > 0 {
 				take := min(len(overlapMsgs), len(leftCh.Messages))
 				rightOverlap = leftCh.Messages[len(leftCh.Messages)-take:]
 			}
-			rightRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, rightCh, rightOverlap, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false)
+			rightRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, rightCh, rightOverlap, replyAnchors, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false)
 			if singleRow {
 				if leftRes.err == nil && len(leftRes.items) == 0 {
 					leftRes.err = errors.ErrInvalidArgument.New("split sub-chunk produced 0 rows (expected strictly 1 row)")
@@ -2340,11 +2390,13 @@ func (s *Service) executeChunkWithSplit(
 	if anchorLoc == nil {
 		anchorLoc = time.Local
 	}
+	summary = sanitizeLocalAnchorsInText(summary)
 	for _, item := range items {
-		resolvedItem, anchorSenderURI, anchorTime := resolveItemAnchor(item, meta, msgField)
+		resolvedItem, anchorSenderURI, anchorTime := resolveItemAnchor(item, meta, msgField, contacts)
 		if tbl != nil && len(nonSetIdentityFields) > 0 {
 			resolveItemIdentities(resolvedItem, nonSetIdentityFields, idResolver, anchorSenderURI)
 		}
+		sanitizeItemLocalAnchors(resolvedItem, tbl)
 		applySetToItem(resolvedItem, tbl, resolvedSet)
 		if len(anchorDateFields) > 0 && !anchorTime.IsZero() {
 			anchorDate := anchorTime.In(anchorLoc).Format(time.DateOnly)
@@ -2610,6 +2662,7 @@ func (s *Service) bisectPoisonChunk(
 	validationSchema *jsonschema.Schema,
 	chSlice Chunk,
 	origRes chunkExecResult,
+	replyAnchors map[string]model.Message,
 	openRows []OpenRowHint,
 	unitHeader string,
 	channelID base.ChannelID,
@@ -2650,7 +2703,7 @@ func (s *Service) bisectPoisonChunk(
 	// cannot contaminate rightCh (or leak across chunk boundaries).
 	leftRes := s.executeChunkWithSplit(
 		ctx, resolved, prompt, outputSchema, validationSchema,
-		leftCh, nil, openRows, unitHeader,
+		leftCh, nil, replyAnchors, openRows, unitHeader,
 		channelID, sessionID, channelLabel, sessionName,
 		contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
 		anchorDateFields, selectOptionGuidance,
@@ -2666,7 +2719,7 @@ func (s *Service) bisectPoisonChunk(
 	} else {
 		rightRes = s.executeChunkWithSplit(
 			ctx, resolved, prompt, outputSchema, validationSchema,
-			rightCh, nil, openRows, unitHeader,
+			rightCh, nil, replyAnchors, openRows, unitHeader,
 			channelID, sessionID, channelLabel, sessionName,
 			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
 			anchorDateFields, selectOptionGuidance,
@@ -2680,7 +2733,7 @@ func (s *Service) bisectPoisonChunk(
 	if leftRes.err != nil && ctx.Err() == nil && !errors.Is(leftRes.err, errProbeBudgetExhausted) {
 		leftRes = s.bisectPoisonChunk(
 			ctx, resolved, prompt, outputSchema, validationSchema,
-			leftCh, leftRes, openRows, unitHeader,
+			leftCh, leftRes, replyAnchors, openRows, unitHeader,
 			channelID, sessionID, channelLabel, sessionName,
 			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
 			anchorDateFields, selectOptionGuidance,
@@ -2690,7 +2743,7 @@ func (s *Service) bisectPoisonChunk(
 	if rightRes.err != nil && ctx.Err() == nil && !errors.Is(rightRes.err, errProbeBudgetExhausted) {
 		rightRes = s.bisectPoisonChunk(
 			ctx, resolved, prompt, outputSchema, validationSchema,
-			rightCh, rightRes, openRows, unitHeader,
+			rightCh, rightRes, replyAnchors, openRows, unitHeader,
 			channelID, sessionID, channelLabel, sessionName,
 			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
 			anchorDateFields, selectOptionGuidance,
@@ -2774,7 +2827,71 @@ func stripCodeFence(s string) string {
 	return strings.TrimSpace(rest)
 }
 
-func resolveItemAnchor(item map[string]jsontext.Value, meta TranscriptMeta, msgField *model.TableFieldInfo) (map[string]jsontext.Value, string, time.Time) {
+var (
+	reBracketedLocalAnchors = regexp.MustCompile(`[\(（\[]\s*⟦\d+⟧(?:\s*[,，、\-–—~]\s*⟦\d+⟧)*\s*[\)）\]]`)
+	reBareLocalAnchors      = regexp.MustCompile(`⟦\d+⟧(?:\s*[-–—~]\s*⟦\d+⟧)*`)
+	reMultiHorizSpace       = regexp.MustCompile(`[ \t]{2,}`)
+	reSpaceBeforePunct      = regexp.MustCompile(`[ \t]+([,.;:!?，。；：！？、）\)\]])`)
+)
+
+// sanitizeLocalAnchorsInText removes leaked ⟦n⟧ local anchors from prose fields and chunkSummary.
+// It NEVER strips #n patterns so genuine references like "PR #39" or "issue #12" remain intact.
+func sanitizeLocalAnchorsInText(s string) string {
+	if !strings.Contains(s, "⟦") {
+		return s
+	}
+	out := reBracketedLocalAnchors.ReplaceAllString(s, "")
+	out = reBareLocalAnchors.ReplaceAllString(out, "")
+	if out == s {
+		return s
+	}
+	lines := strings.Split(out, "\n")
+	for i, line := range lines {
+		line = reMultiHorizSpace.ReplaceAllString(line, " ")
+		line = reSpaceBeforePunct.ReplaceAllString(line, "$1")
+		lines[i] = strings.TrimSpace(line)
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+func sanitizeItemLocalAnchors(item map[string]jsontext.Value, tbl *resolvedTableInfo) {
+	for k, v := range item {
+		if v.Kind() != '"' {
+			continue
+		}
+		if tbl != nil {
+			f, ok := resolveTableField(tbl, k)
+			if !ok || f.Kind != "text" || (tbl.messageField != nil && f.ID == tbl.messageField.ID) {
+				continue
+			}
+		} else if k == "message" {
+			continue
+		}
+		var s string
+		if json.Unmarshal(v, &s) != nil {
+			continue
+		}
+		if cleaned := sanitizeLocalAnchorsInText(s); cleaned != s {
+			if encoded, err := json.Marshal(cleaned); err == nil {
+				item[k] = encoded
+			}
+		}
+	}
+}
+
+func isASCIIPositiveDigits(s string) bool {
+	if s == "" || s[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveItemAnchor(item map[string]jsontext.Value, meta TranscriptMeta, msgField *model.TableFieldInfo, contacts map[string]contactProfile) (map[string]jsontext.Value, string, time.Time) {
 	out := maps.Clone(item)
 	if out == nil {
 		out = map[string]jsontext.Value{}
@@ -2847,7 +2964,8 @@ func resolveItemAnchor(item map[string]jsontext.Value, meta TranscriptMeta, msgF
 
 	var senderURI string
 	if sid := strings.TrimSpace(anchorMsg.SenderID); sid != "" {
-		senderURI = uri.FormatIdentityURI(string(meta.ChannelID), model.IdentityKindContact, sid)
+		kind := resolveSenderIdentityKind(sid, contacts)
+		senderURI = uri.FormatIdentityURI(string(meta.ChannelID), kind, sid)
 	}
 	return out, senderURI, anchorMsg.Time
 }
@@ -2860,9 +2978,31 @@ func resolveSingleMessageAnchorWithMessage(raw string, meta TranscriptMeta) (str
 	if strings.ContainsAny(s, ",;~ \t\r\n") || strings.Contains(s, "..") {
 		return "", model.Message{}
 	}
+	if strings.HasPrefix(s, "⟦") || strings.HasSuffix(s, "⟧") {
+		if !strings.HasPrefix(s, "⟦") || !strings.HasSuffix(s, "⟧") || strings.Count(s, "⟦") != 1 || strings.Count(s, "⟧") != 1 {
+			return "", model.Message{}
+		}
+		inner := strings.TrimSuffix(strings.TrimPrefix(s, "⟦"), "⟧")
+		if !isASCIIPositiveDigits(inner) {
+			return "", model.Message{}
+		}
+		if m, ok := meta.LocalAnchors[s]; ok && m.ID != "" {
+			return uri.FormatMessageURI(string(meta.ChannelID), meta.SessionID, m.ID), m
+		}
+		if m, ok := meta.LocalAnchors["#"+inner]; ok && m.ID != "" {
+			return uri.FormatMessageURI(string(meta.ChannelID), meta.SessionID, m.ID), m
+		}
+		return "", model.Message{}
+	}
 	if strings.HasPrefix(s, "#") {
 		if strings.Count(s, "#") != 1 || strings.Contains(s, "-") {
 			return "", model.Message{}
+		}
+		inner := s[1:]
+		if isASCIIPositiveDigits(inner) {
+			if m, ok := meta.LocalAnchors["⟦"+inner+"⟧"]; ok && m.ID != "" {
+				return uri.FormatMessageURI(string(meta.ChannelID), meta.SessionID, m.ID), m
+			}
 		}
 		if m, ok := meta.LocalAnchors[s]; ok && m.ID != "" {
 			return uri.FormatMessageURI(string(meta.ChannelID), meta.SessionID, m.ID), m
@@ -2903,7 +3043,8 @@ func buildIdentityResolver(channelID base.ChannelID, meta TranscriptMeta, chunkM
 		if sid == "" {
 			return ""
 		}
-		canonical := uri.FormatIdentityURI(string(channelID), model.IdentityKindContact, sid)
+		kind := resolveSenderIdentityKind(sid, contacts)
+		canonical := uri.FormatIdentityURI(string(channelID), kind, sid)
 		r.byExactID[sid] = canonical
 		lower := strings.ToLower(sid)
 		if !slices.Contains(r.byLowerID[lower], canonical) {
@@ -3231,26 +3372,56 @@ func (s *Service) preloadContacts(ctx context.Context, channelID base.ChannelID,
 			}
 		}
 		if pref != "" || len(aliases) > 0 {
-			profiles[c.ID] = contactProfile{preferred: pref, aliases: aliases}
+			profiles[c.ID] = contactProfile{preferred: pref, aliases: aliases, kind: model.IdentityKindContact}
+		}
+	}
+	recordGroup := func(sid string, g model.Group) {
+		name := strings.TrimSpace(g.Name)
+		var aliases []string
+		if name != "" {
+			aliases = []string{name}
+		}
+		key := cmp.Or(strings.TrimSpace(g.ID), sid)
+		if key != "" {
+			profiles[key] = contactProfile{preferred: name, aliases: aliases, kind: model.IdentityKindGroup}
 		}
 	}
 	if ldr, ok := s.channels.(LocalDirectoryReader); ok {
 		if hasLocal, err := ldr.HasLocalDirectory(ctx, channelID); err == nil && hasLocal {
 			if contacts, err := ldr.LocalContactsByIDs(ctx, channelID, ids); err == nil {
+				foundContact := make(map[string]bool, len(contacts))
 				for _, c := range contacts {
+					foundContact[c.ID] = true
 					recordContact(c)
+				}
+				for _, sid := range ids {
+					if foundContact[sid] {
+						continue
+					}
+					if grp, gErr := ldr.LocalGroup(ctx, channelID, sid); gErr == nil && grp.ID != "" {
+						recordGroup(sid, grp)
+					}
 				}
 				return profiles
 			}
 		}
 	}
-	lookup, ok := s.channels.(ContactLookup)
-	if !ok {
+	contactLookup, hasContactLookup := s.channels.(ContactLookup)
+	groupLookup, hasGroupLookup := s.channels.(GroupLookup)
+	if !hasContactLookup && !hasGroupLookup {
 		return profiles
 	}
 	for _, sid := range ids {
-		if c, err := lookup.GetContact(ctx, string(channelID), sid, false); err == nil {
-			recordContact(c)
+		if hasContactLookup {
+			if c, err := contactLookup.GetContact(ctx, string(channelID), sid, false); err == nil && c.ID != "" {
+				recordContact(c)
+				continue
+			}
+		}
+		if hasGroupLookup {
+			if grp, gErr := groupLookup.GetGroup(ctx, string(channelID), sid, false); gErr == nil && grp.ID != "" {
+				recordGroup(sid, grp)
+			}
 		}
 	}
 	return profiles
@@ -3723,7 +3894,7 @@ func buildMapOutputSchema(
 				key: "message",
 				val: map[string]any{
 					"type":        "string",
-					"description": "Representative single local message anchor like #12, or empty string",
+					"description": "Representative single local message anchor like ⟦12⟧, or empty string",
 				},
 			})
 		}
@@ -3746,7 +3917,7 @@ func buildMapOutputSchema(
 		return wrapItemsEnvelope(arrSchema)
 	}
 
-	defaultArr := jsontext.Value(`{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"content":{"type":"string"},"category":{"type":"string"},"message":{"type":"string","description":"Representative single local message anchor like #12, or empty string"}},"required":["content"]}}`)
+	defaultArr := jsontext.Value(`{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"content":{"type":"string"},"category":{"type":"string"},"message":{"type":"string","description":"Representative single local message anchor like ⟦12⟧, or empty string"}},"required":["content"]}}`)
 	return wrapItemsEnvelope(defaultArr)
 }
 
@@ -3902,12 +4073,12 @@ func fieldToJSONSchema(f model.TableFieldInfo, includeSelectEnums, isMessageAnch
 			schema = map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
-				"description": "Representative single local message anchor like #12, or empty array",
+				"description": "Representative single local message anchor like ⟦12⟧, or empty array",
 			}
 		} else {
 			schema = map[string]any{
 				"type":        "string",
-				"description": "Representative single local message anchor like #12, or empty string",
+				"description": "Representative single local message anchor like ⟦12⟧, or empty string",
 			}
 		}
 	case "session", "file", "relation":
@@ -3924,7 +4095,7 @@ func fieldToJSONSchema(f model.TableFieldInfo, includeSelectEnums, isMessageAnch
 	}
 
 	if isMessageAnchorField && f.Kind != "message" {
-		const anchorHint = "Representative single local message anchor like #12, or empty string"
+		const anchorHint = "Representative single local message anchor like ⟦12⟧, or empty string"
 		if existing, ok := schema["description"].(string); ok && existing != "" {
 			schema["description"] = existing + " (" + anchorHint + ")"
 		} else {

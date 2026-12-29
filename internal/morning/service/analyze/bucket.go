@@ -63,11 +63,13 @@ func computeUnitStats(channelID base.ChannelID, msgs []model.Message, contacts m
 	ranked := make([]rankedSender, 0, len(counts))
 	for sid, cnt := range counts {
 		display := cmp.Or(contacts[sid].preferred, fallbackNames[sid], sid)
+		kind := resolveSenderIdentityKind(sid, contacts)
 		ranked = append(ranked, rankedSender{
 			stat: MapSenderStat{
 				SenderID:     sid,
 				DisplayName:  display,
-				IdentityURI:  uri.FormatIdentityURI(string(channelID), model.IdentityKindContact, sid),
+				Kind:         kind,
+				IdentityURI:  uri.FormatIdentityURI(string(channelID), kind, sid),
 				MessageCount: cnt,
 			},
 			firstIdx: firstIdx[sid],
