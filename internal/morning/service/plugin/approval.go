@@ -259,6 +259,18 @@ func permissionModeRank(mode string) int {
 	}
 }
 
+func isPinnedGitHubTagSpec(raw string) bool {
+	spec, err := parseSource(raw)
+	return err == nil && spec.kind == "github" && spec.pinnedTag
+}
+
+func pinnedGitHubTagDigestChanged(old model.PluginPackage, targetSpec, newDigest string) bool {
+	if old.ApprovedBy == "" || newDigest == "" || newDigest == old.Digest {
+		return false
+	}
+	return isPinnedGitHubTagSpec(targetSpec) || isPinnedGitHubTagSpec(old.Source.Spec)
+}
+
 // CapabilitiesExceed reports whether candidate adds or escalates any capability beyond approved (SPEC 5.1).
 // Reducing or removing capabilities never returns true.
 // neverApproved must be true when row.ApprovedBy == "" (sentinel for unapproved packages).
@@ -748,12 +760,29 @@ func (s *Service) AssessPluginToolApproval(ctx context.Context, toolID string, a
 			var oldRow *model.PluginPackage
 			var oldBundle *model.PluginBundle
 			if existing, err := s.packageRow(ctx, candidate.Manifest.Name); err == nil {
+				if existing.EffectiveOrigin() == model.PluginOriginInstalled {
+					candSpec := ""
+					if in.Source != nil {
+						candSpec = *in.Source
+					}
+					if !sameCanonicalSource(existing.Source.Spec, candSpec) {
+						return morningtool.PluginApprovalAssessment{}, errCrossSourceConflict
+					}
+				}
 				oldRow = &existing
 				if b, readErr := s.readBundleRaw(existing); readErr == nil {
 					oldBundle = &b
 				}
 			}
-			return AssessBundleChange(oldRow, oldBundle, candidate)
+			assess, err := AssessBundleChange(oldRow, oldBundle, candidate)
+			if err != nil {
+				return morningtool.PluginApprovalAssessment{}, err
+			}
+			if oldRow != nil && in.Source != nil && pinnedGitHubTagDigestChanged(*oldRow, *in.Source, bundleDigest(candidate)) {
+				assess.RequiresApproval = true
+				assess.DisableSessionAllow = true
+			}
+			return assess, nil
 		case "dev":
 			if in.Directory == "" {
 				return morningtool.PluginApprovalAssessment{}, nil
@@ -797,7 +826,10 @@ func (s *Service) AssessPluginToolApproval(ctx context.Context, toolID string, a
 				if err != nil || existing.Source.Spec == "" {
 					continue
 				}
-				candidate, _, err := s.sources.resolve(ctx, existing.Source.Spec)
+				candidate, _, err := s.sources.resolveWithOptionsSingle(ctx, existing.Source.Spec, resolveOptions{
+					expectedName:           existing.Name,
+					disallowBranchFallback: isReleaseSemverTag(existing.Source.Revision),
+				})
 				if err != nil {
 					return morningtool.PluginApprovalAssessment{}, agenttool.Correctable(err)
 				}
@@ -1176,7 +1208,11 @@ func (s *Service) ApproveWithOptions(ctx context.Context, name string, opts mode
 }
 
 func (s *Service) approveSourceUpdate(ctx context.Context, existing model.PluginPackage, approver string, opts model.PluginApproveOptions) (model.PluginApprovalResult, error) {
-	bundle, source, err := s.sources.resolve(ctx, existing.Source.Spec)
+	bundle, source, err := s.sources.resolveWithOptionsSingle(ctx, existing.Source.Spec, resolveOptions{
+		expectedName:           existing.Name,
+		disallowBranchFallback: isReleaseSemverTag(existing.Source.Revision),
+		allowSourceFallback:    opts.ExpectedDigest != "",
+	})
 	if err != nil {
 		return model.PluginApprovalResult{}, err
 	}

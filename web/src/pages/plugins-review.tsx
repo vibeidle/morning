@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { Page, PageHeader } from "@/components/layout/page";
 import {
   hostPageLabel,
+  localizeScanFindingMessage,
   permissionMeta,
   PluginIconTile,
   riskHint,
@@ -34,6 +35,7 @@ import { client, errorMessage, unwrap, type Schemas } from "@/lib/api";
 import {
   buildSpecForTarget,
   effectiveRiskLevel,
+  formatRevisionLabel,
   isArchiveSpec,
   isCommitSHA,
   isIncompatibleMorningVersion,
@@ -41,12 +43,21 @@ import {
   parseGitHubSpec,
   parsePluginSourceInput,
   PERMISSION_ORDER,
+  RELEASE_SEMVER_RE,
+  sameCanonicalPluginSource,
   specBaseOf,
   specRefOf,
-  type PluginPreview,
 } from "@/lib/plugin-helpers";
 import { adminSettingsQuery } from "@/lib/admin-queries";
-import { pluginCatalogQuery, pluginKeys, pluginSettingsQuery } from "@/lib/plugins";
+import {
+  localizePluginText,
+  localizePluginTitle,
+  pluginCatalogQuery,
+  pluginKeys,
+  pluginListQuery,
+  pluginSettingsQuery,
+  selectLocalizedReadme,
+} from "@/lib/plugins";
 import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
@@ -62,6 +73,7 @@ export default function PluginReviewPage() {
 }
 
 function PluginReviewContent({ initialSource, initialName }: { initialSource: string; initialName?: string }) {
+  const locale = useLocale();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -77,12 +89,12 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
   const [selectedChoice, setSelectedChoice] = useState<{ kind: "channel" | "pinned"; value: string }>(() => {
     const gh = parseGitHubSpec(initialSource);
     if (gh) {
-      if (gh.isTreeUrl || !gh.ref) return { kind: "channel", value: "" };
-      if (isCommitSHA(gh.ref)) return { kind: "pinned", value: gh.ref };
+      if ((gh.isTreeUrl && !gh.isPinnedTreeRef) || !gh.ref) return { kind: "channel", value: "" };
+      if (RELEASE_SEMVER_RE.test(gh.ref) || isCommitSHA(gh.ref)) return { kind: "pinned", value: gh.ref };
       return { kind: "channel", value: gh.ref };
     }
     const ref = specRefOf(initialSource);
-    if (ref && /^\d+\.\d+/.test(ref)) return { kind: "pinned", value: ref };
+    if (ref && RELEASE_SEMVER_RE.test(ref)) return { kind: "pinned", value: ref };
     if (ref) return { kind: "channel", value: ref };
     return { kind: "channel", value: "latest" };
   });
@@ -99,18 +111,62 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
   const isInsecure = parsed.state === "source" && parsed.insecure;
 
   const previewQuery = useQuery({
-    queryKey: ["plugin-validate-preview", activeSpec],
+    queryKey: ["plugin-resolve-source-preview", activeSpec],
     enabled: Boolean(activeSpec),
     retry: false,
     staleTime: 0,
     queryFn: async () =>
-      unwrap<PluginPreview>(
-        client.POST("/api/v1/plugins/validate", { body: { source: activeSpec } }),
+      unwrap<Schemas["http.PluginResolveSourceResp"]>(
+        client.POST("/api/v1/plugins/resolve-source", { body: { source: activeSpec } }),
       ),
   });
 
-  const preview = previewQuery.data;
+  const resolved = previewQuery.data;
+  const preview = resolved?.kind === "plugin" ? resolved.plugin : undefined;
+  const collection = resolved?.kind === "collection" ? resolved.collection : undefined;
+
+  const installedQuery = useQuery({
+    ...pluginListQuery(true),
+    enabled: Boolean(collection),
+  });
+
+  const installedByName = useMemo(() => {
+    const map = new Map<string, Schemas["http.PluginResp"]>();
+    for (const pkg of installedQuery.data ?? []) {
+      map.set(pkg.name, pkg);
+    }
+    return map;
+  }, [installedQuery.data]);
+
   const effectiveSubdir = preview?.source?.subdir || rememberedSubdir;
+
+  const resolvedTreeBranch = useMemo(() => {
+    const gh = parseGitHubSpec(activeSpec);
+    if (!gh?.isTreeUrl || gh.isPinnedTreeRef || !gh.ref) return "";
+    const sub = preview?.source?.subdir?.replace(/^\/+|\/+$/g, "") ?? "";
+    if (sub && gh.ref.endsWith(`/${sub}`)) {
+      return gh.ref.slice(0, -(sub.length + 1));
+    }
+    return gh.ref;
+  }, [activeSpec, preview?.source?.subdir]);
+
+  const effectiveSelectedChoice = useMemo(() => {
+    const gh = parseGitHubSpec(activeSpec);
+    if (selectedChoice.kind === "channel" && selectedChoice.value === "" && isGitHub) {
+      if (resolvedTreeBranch) {
+        return { kind: "channel" as const, value: resolvedTreeBranch };
+      }
+      if (
+        !gh?.isTreeUrl &&
+        preview?.channels &&
+        Object.prototype.hasOwnProperty.call(preview.channels, "latest")
+      ) {
+        return { kind: "channel" as const, value: "latest" };
+      }
+    }
+    return selectedChoice;
+  }, [selectedChoice, activeSpec, isGitHub, resolvedTreeBranch, preview?.channels]);
+
   const catalogEntry = useMemo(
     () =>
       catalogQuery.data?.plugins?.find(
@@ -122,18 +178,23 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
   const channelEntries = useMemo(() => {
     const entries = Object.entries(preview?.channels ?? {});
     if (entries.length > 0) {
-      return entries.sort(([a], [b]) => (a === "latest" ? -1 : b === "latest" ? 1 : a.localeCompare(b)));
+      const hasResolvedBranch = resolvedTreeBranch && entries.some(([ch]) => ch === resolvedTreeBranch);
+      const merged: [string, string][] =
+        resolvedTreeBranch && !hasResolvedBranch && preview?.version
+          ? [[resolvedTreeBranch, preview.version], ...entries]
+          : entries;
+      return merged.sort(([a], [b]) => (a === "latest" ? -1 : b === "latest" ? 1 : a.localeCompare(b)));
     }
     if (isGitHub && preview?.version) {
       const gh = parseGitHubSpec(initialSource);
-      const trackVal = gh && !gh.isTreeUrl ? gh.ref : "";
+      const trackVal = resolvedTreeBranch || (gh && !gh.isTreeUrl ? gh.ref : "");
       return [[trackVal, preview.version]] as [string, string][];
     }
     if (!isLocal && !isArchive && preview?.version) {
-      return [[selectedChoice.kind === "channel" ? selectedChoice.value : "latest", preview.version]] as [string, string][];
+      return [[effectiveSelectedChoice.kind === "channel" ? effectiveSelectedChoice.value : "latest", preview.version]] as [string, string][];
     }
     return [] as [string, string][];
-  }, [preview?.channels, preview?.version, isGitHub, initialSource, isLocal, isArchive, selectedChoice.kind, selectedChoice.value]);
+  }, [preview?.channels, preview?.version, isGitHub, initialSource, isLocal, isArchive, effectiveSelectedChoice.kind, effectiveSelectedChoice.value]);
 
   const versionEntries = useMemo(() => {
     if (preview?.availableVersions && preview.availableVersions.length > 0) {
@@ -145,6 +206,12 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
     return [];
   }, [preview?.availableVersions, preview?.version, isLocal, isArchive]);
 
+  const displayTitle = preview
+    ? localizePluginTitle(preview.title || preview.name, preview.titles, locale)
+    : initialName || pt("NavDiscover");
+  const displayDescription = preview
+    ? localizePluginText(preview.description, preview.descriptions, locale)
+    : "";
   const headingName = preview?.name || initialName || pt("NavDiscover");
   const breadcrumbs = [
     { label: pt("NavDiscover"), link: { to: "/settings/plugins/discover" as const } },
@@ -155,15 +222,8 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
     setInstalling(true);
     setInstallError("");
     try {
-      const installSource =
-        isGitHub &&
-        selectedChoice.kind === "pinned" &&
-        preview.source?.revision &&
-        isCommitSHA(preview.source.revision)
-          ? buildSpecForTarget(activeSpec, preview.source.revision.toLowerCase(), effectiveSubdir)
-          : activeSpec;
       const body: Schemas["http.PluginInstallSourceReq"] = {
-        source: installSource,
+        source: activeSpec,
         ...(isLocal && installMode === "dev" ? { mode: "dev" as const } : {}),
         ...(preview.digest ? { approvedDigest: preview.digest } : {}),
       };
@@ -239,7 +299,8 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
 
   const conflict = preview?.conflict;
   const localConflict = Boolean(conflict && conflict.existingOrigin === "local" && !conflict.sameSource);
-  const alreadyInstalled = Boolean(conflict && !localConflict);
+  const crossSourceConflict = Boolean(conflict && !localConflict && !conflict.sameSource && conflict.overwriteBlocked);
+  const alreadyInstalled = Boolean(conflict && !localConflict && !crossSourceConflict);
   const hasStandalonePages = Boolean(preview?.pages?.some((p) => !p.replaces));
 
   const includesRows: { key: string; Icon: typeof LayoutDashboard; text: string; sub?: string }[] = [];
@@ -326,6 +387,9 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
       if (preview.source?.revision) {
         checkLines.push(formatMessage(pt("ReviewCheckRevision"), { revision: preview.source.revision }));
       }
+      if (preview.source?.discoveredSubdir) {
+        checkLines.push(formatMessage(pt("ReviewCheckDiscoveredSubdir"), { subdir: preview.source.discoveredSubdir }));
+      }
       if (preview.digest) {
         checkLines.push(formatMessage(pt("ReviewCheckDigest"), { digest: preview.digest.slice(0, 16) }));
       }
@@ -335,9 +399,11 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
     }
   }
 
-  const readmeText = preview?.readme?.trim() || preview?.description || "";
+  const localizedReadme = selectLocalizedReadme(preview?.readme, preview?.readmes, locale);
+  const readmeText = localizedReadme.trim() || displayDescription || "";
   const changelogText = preview?.changelog?.trim() || catalogEntry?.changelog?.trim() || "";
   const hasChangelog = Boolean(changelogText);
+  const isSourceArchiveFallback = preview?.source?.resolvedFrom === "source_archive_fallback";
 
   const canPickVersion = !isLocal && !isArchive && (channelEntries.length > 0 || versionEntries.length > 0);
   const incompatibleMorning = isIncompatibleMorningVersion(
@@ -363,7 +429,11 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
   return (
     <Page width="settings">
       <PageHeader
-        title={formatMessage(pt("ReviewInstallHeading"), { name: headingName })}
+        title={
+          collection
+            ? pt("ReviewCollectionTitle")
+            : formatMessage(pt("ReviewInstallHeading"), { name: headingName })
+        }
         crumbs={breadcrumbs}
       />
 
@@ -388,15 +458,184 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
             </Button>
           </div>
         </div>
+      ) : collection ? (
+        <div className="grid max-w-[1080px] gap-5">
+          <header className="grid gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <span className="font-mono text-foreground wrap-anywhere">
+                {specBaseOf(collection.source?.spec || activeSpec)}
+              </span>
+              {collection.source?.revision && (
+                <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 font-mono text-xs font-normal">
+                  {collection.source.revision}
+                </Badge>
+              )}
+              {collection.truncated && (
+                <Badge tone="warning" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+                  {formatMessage(pt("ReviewCollectionTruncated"), { count: collection.items.length })}
+                </Badge>
+              )}
+            </div>
+            <p className="text-sm text-muted-foreground">
+              {formatMessage(pt("ReviewCollectionLead"), { count: collection.items.length })}
+            </p>
+            {collection.source?.resolvedFrom === "source_archive_fallback" && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-card bg-warning-soft px-3.5 py-2.5 text-sm text-warning"
+              >
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <span className="wrap-anywhere">{pt("ReviewSourceArchiveFallbackWarning")}</span>
+              </div>
+            )}
+          </header>
+
+          <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr))]">
+            {collection.items.map((item) => {
+              const itemTitle = localizePluginTitle(
+                item.title || item.name || item.subdir,
+                item.titles,
+                locale,
+              );
+              const itemDescription = localizePluginText(
+                item.description || "",
+                item.descriptions,
+                locale,
+              );
+              const installed = !item.invalidError && !item.duplicateName && item.name
+                ? installedByName.get(item.name)
+                : undefined;
+              const isSameSourceInstalled = Boolean(
+                installed &&
+                (installed.origin === "installed" || !installed.origin) &&
+                sameCanonicalPluginSource(installed.source?.spec ?? "", item.spec),
+              );
+              const isCrossSourceConflict = Boolean(installed && !isSameSourceInstalled);
+              const isDisabledItem = Boolean(item.invalidError || item.duplicateName);
+
+              return (
+                <article
+                  key={item.subdir}
+                  className="flex flex-col gap-3 rounded-card border border-border bg-card p-4"
+                >
+                  <div className="flex items-start gap-3">
+                    <PluginIconTile name={item.name || item.subdir} icon={item.icon} size="md" />
+                    <div className="grid min-w-0 flex-1 gap-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h2 className="truncate text-sm font-semibold text-foreground">{itemTitle}</h2>
+                        {item.version && (
+                          <span className="font-mono text-xs text-muted-foreground">{item.version}</span>
+                        )}
+                      </div>
+                      <span className="font-mono text-xs text-muted-foreground wrap-anywhere">{item.subdir}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {!item.invalidError && item.riskLevel && (
+                        <Badge
+                          tone={item.riskLevel === "elevated" ? "warning" : "neutral"}
+                          title={riskHint(item.riskLevel)}
+                          className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal"
+                        >
+                          {riskLabel(item.riskLevel)}
+                        </Badge>
+                      )}
+                      {isSameSourceInstalled && (
+                        <Badge tone="success" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+                          {pt("DiscoverInstalledBadge")}
+                        </Badge>
+                      )}
+                      {isCrossSourceConflict && (
+                        <Badge tone="warning" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+                          {pt("ReviewCollectionConflictBadge")}
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+
+                  {itemDescription && (
+                    <p className="text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+                      {itemDescription}
+                    </p>
+                  )}
+
+                  {item.invalidError && (
+                    <div role="alert" className="flex items-start gap-2 rounded-control bg-destructive-soft px-2.5 py-2 text-xs text-destructive">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                      <span className="wrap-anywhere">{item.invalidError}</span>
+                    </div>
+                  )}
+
+                  {!item.invalidError && item.duplicateName && (
+                    <div role="alert" className="flex items-start gap-2 rounded-control bg-warning-soft px-2.5 py-2 text-xs text-warning">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                      <span className="wrap-anywhere">{pt("ReviewCollectionDuplicateName")}</span>
+                    </div>
+                  )}
+
+                  <div className="mt-auto flex items-center justify-end gap-2 pt-1">
+                    {isDisabledItem ? (
+                      <Button size="sm" variant="outline" disabled>
+                        {pt("ReviewCollectionUnavailable")}
+                      </Button>
+                    ) : isSameSourceInstalled && installed ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          void navigate({
+                            to: "/settings/plugins/installed/$name",
+                            params: { name: installed.name },
+                            search: {},
+                          })
+                        }
+                      >
+                        {pt("ReviewCollectionViewInstalled")}
+                      </Button>
+                    ) : isCrossSourceConflict && installed ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          void navigate({
+                            to: "/settings/plugins/installed/$name",
+                            params: { name: installed.name },
+                            search: {},
+                          })
+                        }
+                      >
+                        {pt("ReviewCollectionViewConflict")}
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          void navigate({
+                            to: "/settings/plugins/review",
+                            search: {
+                              source: item.spec,
+                              ...(item.name ? { name: item.name } : {}),
+                            },
+                          })
+                        }
+                      >
+                        {pt("ReviewCollectionReviewAndInstall")}
+                      </Button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </div>
       ) : preview ? (
         <div className="grid max-w-[1120px] gap-6">
           <header className="flex flex-wrap items-center gap-4">
             <PluginIconTile name={preview.name} size="xl" />
             <div className="min-w-[240px] flex-1">
               <h2 className="text-xl font-semibold text-foreground wrap-anywhere">
-                {preview.title || preview.name}
+                {displayTitle}
               </h2>
-              <p className="text-sm text-muted-foreground">{preview.description}</p>
+              <p className="text-sm text-muted-foreground">{displayDescription}</p>
             </div>
           </header>
 
@@ -444,12 +683,14 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                         className="flex h-8 w-full items-center gap-2 rounded-control border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <span className="font-medium text-foreground">
-                          {selectedChoice.kind === "pinned"
-                            ? (preview.version || selectedChoice.value)
-                            : (selectedChoice.value || pt("TrackDefaultBranch"))}
+                          {effectiveSelectedChoice.kind === "pinned"
+                            ? (isCommitSHA(effectiveSelectedChoice.value)
+                                ? formatRevisionLabel(effectiveSelectedChoice.value)
+                                : (effectiveSelectedChoice.value || preview.version))
+                            : (effectiveSelectedChoice.value || pt("TrackDefaultBranch"))}
                         </span>
                         <span className="flex-1 text-left font-mono text-xs text-muted-foreground">
-                          {selectedChoice.kind === "pinned" ? pt("TrackPinned") : preview.version}
+                          {effectiveSelectedChoice.kind === "pinned" ? pt("TrackPinned") : preview.version}
                         </span>
                         <ChevronsUpDown className="size-3.5 text-muted-foreground" aria-hidden />
                       </button>
@@ -465,7 +706,7 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                                 {pt("ReviewVersionGroupTrack")}
                               </div>
                               {channelEntries.map(([ch, ver]) => {
-                                const selected = selectedChoice.kind === "channel" && selectedChoice.value === ch;
+                                const selected = effectiveSelectedChoice.kind === "channel" && effectiveSelectedChoice.value === ch;
                                 return (
                                   <button
                                     key={`ch:${ch}`}
@@ -492,7 +733,7 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                                 {pt("ReviewVersionGroupPin")}
                               </div>
                               {versionEntries.map((entry) => {
-                                const selected = selectedChoice.kind === "pinned" && selectedChoice.value === entry.version;
+                                const selected = effectiveSelectedChoice.kind === "pinned" && effectiveSelectedChoice.value === entry.version;
                                 return (
                                   <button
                                     key={`ver:${entry.version}`}
@@ -552,6 +793,16 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                     </Badge>
                   )}
                 </div>
+
+                {isSourceArchiveFallback && (
+                  <div
+                    role="status"
+                    className="flex items-start gap-2 rounded-card bg-warning-soft px-3 py-2 text-xs text-warning"
+                  >
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                    <span className="wrap-anywhere">{pt("ReviewSourceArchiveFallbackWarning")}</span>
+                  </div>
+                )}
 
                 {checkLines.length > 0 && (
                   <details className="text-xs">
@@ -621,7 +872,7 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                         )}
                         <div className="min-w-0 flex-1">
                           <div className={cn(isWarning ? "font-medium text-foreground" : "text-muted-foreground")}>
-                            {f.message}
+                            {localizeScanFindingMessage(f.message)}
                           </div>
                           <div className="font-mono text-xs text-muted-foreground wrap-anywhere">
                             {f.file}{f.line ? `:${f.line}` : ""}
@@ -680,6 +931,40 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                       }
                     >
                       {pt("ReviewConflictLocalView")}
+                    </Button>
+                  </>
+                ) : crossSourceConflict ? (
+                  <>
+                    <div role="alert" className="grid gap-1.5 rounded-card bg-warning-soft px-3.5 py-2.5 text-sm text-warning">
+                      <span className="font-semibold">{pt("ReviewConflictCrossSourceTitle")}</span>
+                      {(conflict?.existingSourceSpec || conflict?.existingPath || conflict?.existingOrigin) && (
+                        <div className="grid gap-0.5 text-xs">
+                          <span className="opacity-80">{pt("ReviewConflictCrossSourceExisting")}</span>
+                          <span className="font-mono wrap-anywhere">
+                            {conflict.existingSourceSpec || conflict.existingPath || conflict.existingOrigin}
+                          </span>
+                        </div>
+                      )}
+                      <div className="grid gap-0.5 text-xs">
+                        <span className="opacity-80">{pt("ReviewConflictCrossSourceCandidate")}</span>
+                        <span className="font-mono wrap-anywhere">{specBaseOf(activeSpec)}</span>
+                      </div>
+                      <span className="text-xs leading-relaxed wrap-anywhere">
+                        {formatMessage(pt("ReviewConflictCrossSourceBody"), { name: preview.name })}
+                      </span>
+                    </div>
+                    <Button disabled>{pt("Install")}</Button>
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        void navigate({
+                          to: "/settings/plugins/installed/$name",
+                          params: { name: preview.name },
+                          search: {},
+                        })
+                      }
+                    >
+                      {pt("ReviewConflictCrossSourceView")}
                     </Button>
                   </>
                 ) : alreadyInstalled ? (

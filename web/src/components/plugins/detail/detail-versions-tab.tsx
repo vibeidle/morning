@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { sourceDisplayLabel } from "@/components/plugins/plugin-ui-meta";
@@ -12,9 +13,10 @@ import {
   usesDirectSourceUpdate,
   type PluginDetail,
 } from "@/lib/plugin-helpers";
-import { pluginKeys, pluginVersionsQuery } from "@/lib/plugins";
+import { localizePluginTitle, pluginKeys, pluginVersionsQuery } from "@/lib/plugins";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
+import { useLocale } from "@/locales/runtime";
 
 export type VersionSwitchRequest = {
   pluginName: string;
@@ -43,6 +45,7 @@ export function DetailVersionsTab({
   onRequestSwitch: (req: VersionSwitchRequest) => void;
   onRequestArchiveUpdate?: () => void;
 }) {
+  const locale = useLocale();
   const queryClient = useQueryClient();
   const [checking, setChecking] = useState(false);
 
@@ -173,26 +176,41 @@ export function DetailVersionsTab({
 
   const data = versionsQuery.data;
   const versions = data?.versions ?? [];
+  const isGitHubSource = data?.sourceKind === "github" || sourceKindOf(detail) === "github";
   const currentVersion = data?.currentVersion || detail.version || "";
-  const currentIdx = versions.findIndex((v) => v.current || v.version === currentVersion);
-  const channels = Object.keys(data?.channels ?? {});
+  const currentIdx = isGitHubSource
+    ? versions.findIndex((v) => Boolean(v.current))
+    : versions.findIndex((v) => v.current || v.version === currentVersion);
+  const currentEntry = currentIdx >= 0 ? versions[currentIdx] : undefined;
+  const pinTargetVersion = isGitHubSource
+    ? (currentEntry?.version || data?.currentRevision || currentVersion)
+    : currentVersion;
+  const displayPluginTitle = localizePluginTitle(detail.title || detail.name, detail.titles, locale);
+
+  const channels = (() => {
+    const keys = Object.keys(data?.channels ?? {});
+    if (data?.tracking && !keys.includes(data.tracking)) {
+      keys.unshift(data.tracking);
+    }
+    return keys;
+  })();
   const canFollow = channels.length > 0 || Boolean(data?.tracking);
   const followValue = data?.pinned ? "pinned" : (data?.tracking || "latest");
 
   const nextTrackedVersion =
     !data?.pinned && data?.tracking
-      ? versions.find((v, idx) => (idx < currentIdx || currentIdx < 0) && v.channels?.includes(data.tracking!))
+      ? versions.find((v, idx) => !v.current && (idx < currentIdx || currentIdx < 0) && v.channels?.includes(data.tracking!))
       : undefined;
 
   const handleTrackChange = (nextValue: string) => {
     if (nextValue === "pinned") {
-      if (!currentVersion) return;
+      if (!pinTargetVersion) return;
       onRequestSwitch({
         pluginName: detail.name,
-        pluginTitle: detail.title || detail.name,
+        pluginTitle: displayPluginTitle,
         fromVersion: currentVersion,
-        target: currentVersion,
-        targetVersion: currentVersion,
+        target: pinTargetVersion,
+        targetVersion: pinTargetVersion,
         isUpgrade: true,
         defaultLock: true,
       });
@@ -203,7 +221,7 @@ export function DetailVersionsTab({
     const targetEntry = versions.find((v) => v.version === channelTargetVer);
     onRequestSwitch({
       pluginName: detail.name,
-      pluginTitle: detail.title || detail.name,
+      pluginTitle: displayPluginTitle,
       fromVersion: currentVersion,
       target: nextValue,
       targetVersion: channelTargetVer,
@@ -221,7 +239,7 @@ export function DetailVersionsTab({
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="flex min-w-[200px] flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
           <span className="text-xl font-semibold tabular text-foreground">{currentVersion}</span>
-          {!nextTrackedVersion && !data?.pinned && (
+          {!nextTrackedVersion && !data?.pinned && !data?.probeError && (
             <span className="text-sm text-muted-foreground">{pt("StatusUpToDate")}</span>
           )}
         </div>
@@ -238,9 +256,9 @@ export function DetailVersionsTab({
                 {formatMessage(pt("TrackFollow"), { channel: ch })}
               </option>
             ))}
-            {currentVersion && (
+            {pinTargetVersion && (
               <option value="pinned">
-                {formatMessage(pt("TrackPinVersion"), { version: currentVersion })}
+                {formatMessage(pt("TrackPinVersion"), { version: pinTargetVersion })}
               </option>
             )}
           </NativeSelect>
@@ -252,7 +270,7 @@ export function DetailVersionsTab({
             onClick={() =>
               onRequestSwitch({
                 pluginName: detail.name,
-                pluginTitle: detail.title || detail.name,
+                pluginTitle: displayPluginTitle,
                 fromVersion: currentVersion,
                 target: data?.tracking || nextTrackedVersion.version,
                 targetVersion: nextTrackedVersion.version,
@@ -274,14 +292,31 @@ export function DetailVersionsTab({
         )}
       </div>
 
-      {versions.length === 0 ? (
-        <div className="rounded-card border border-border bg-card px-5 py-4 text-sm text-muted-foreground">
-          {pt("VersionsEmpty")}
+      {data?.probeError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-card bg-warning-soft px-3.5 py-2.5 text-sm text-warning"
+        >
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <div className="font-medium">{pt("VersionsProbeFailedTitle")}</div>
+            <div className="text-xs wrap-anywhere">{data.probeError}</div>
+          </div>
         </div>
+      )}
+
+      {versions.length === 0 ? (
+        !data?.probeError && (
+          <div className="rounded-card border border-border bg-card px-5 py-4 text-sm text-muted-foreground">
+            {pt("VersionsEmpty")}
+          </div>
+        )
       ) : (
         <div className="divide-y divide-border-subtle rounded-card border border-border bg-card">
           {versions.map((v, idx) => {
-            const isCurrent = Boolean(v.current || v.version === currentVersion);
+            const isCurrent = isGitHubSource
+              ? Boolean(v.current)
+              : Boolean(v.current || v.version === currentVersion);
             const isNewer = currentIdx >= 0 ? idx < currentIdx : false;
             const notes = (v.changelog ?? "")
               .split("\n")
@@ -330,7 +365,7 @@ export function DetailVersionsTab({
                     onClick={() =>
                       onRequestSwitch({
                         pluginName: detail.name,
-                        pluginTitle: detail.title || detail.name,
+                        pluginTitle: displayPluginTitle,
                         fromVersion: currentVersion,
                         target: v.version,
                         targetVersion: v.version,

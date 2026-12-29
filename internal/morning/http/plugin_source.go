@@ -44,17 +44,18 @@ type PluginInstallSourceReq struct {
 	ApprovedDigest string `json:"approvedDigest,omitempty"`
 }
 
-// PluginInstallConflictResp describes an existing database registration colliding with a candidate package.
+// PluginInstallConflictResp describes an existing database registration or occupied disk path colliding with a candidate package.
 type PluginInstallConflictResp struct {
-	Kind             string `json:"kind" binding:"required" enums:"registered"`
-	ExistingOrigin   string `json:"existingOrigin,omitempty" enums:"local,installed,dev,builtin"`
-	ExistingVersion  string `json:"existingVersion,omitempty"`
-	ExistingPath     string `json:"existingPath,omitempty"`
-	SameSource       bool   `json:"sameSource,omitempty"`
-	HasGit           bool   `json:"hasGit,omitempty"`
-	IsSymlink        bool   `json:"isSymlink,omitempty"`
-	ExistingError    string `json:"existingError,omitempty"`
-	OverwriteBlocked bool   `json:"overwriteBlocked,omitempty"`
+	Kind               string `json:"kind" binding:"required" enums:"registered,disk_conflict"`
+	ExistingOrigin     string `json:"existingOrigin,omitempty" enums:"local,installed,dev,builtin"`
+	ExistingVersion    string `json:"existingVersion,omitempty"`
+	ExistingPath       string `json:"existingPath,omitempty"`
+	ExistingSourceSpec string `json:"existingSourceSpec,omitempty"`
+	SameSource         bool   `json:"sameSource,omitempty"`
+	HasGit             bool   `json:"hasGit,omitempty"`
+	IsSymlink          bool   `json:"isSymlink,omitempty"`
+	ExistingError      string `json:"existingError,omitempty"`
+	OverwriteBlocked   bool   `json:"overwriteBlocked,omitempty"`
 }
 
 // PluginValidateReq validates a plugin source or inline bundle without installing it.
@@ -63,6 +64,16 @@ type PluginValidateReq struct {
 	Source string `json:"source,omitempty"`
 	// Bundle is an inline plugin bundle object containing manifest and base64-encoded files; mutually exclusive with source.
 	Bundle jsontext.Value `json:"bundle,omitempty" swaggertype:"object"`
+	// PluginName optionally identifies the installed plugin being updated so multi-plugin evolution and release fallback constraints apply.
+	PluginName string `json:"pluginName,omitempty"`
+}
+
+// PluginResolveSourceReq resolves a plugin source into either a single validated plugin preview or a multi-plugin collection preview.
+type PluginResolveSourceReq struct {
+	// Source is an HTTP(S), GitHub, npm, or absolute server directory plugin source.
+	Source string `json:"source" binding:"required"`
+	// PluginName optionally identifies an installed plugin name for disambiguation and update constraints.
+	PluginName string `json:"pluginName,omitempty"`
 }
 
 // PluginPreviewHookResp describes a hook declared in a validated plugin package.
@@ -127,12 +138,16 @@ type PluginPreviewToolResp struct {
 type PluginPreviewSourceResp struct {
 	// Spec is the original source specification string.
 	Spec string `json:"spec" binding:"required"`
-	// Revision is the resolved commit SHA, npm version, or directory digest.
+	// Revision is the resolved release tag, commit SHA, npm version, or directory digest.
 	Revision string `json:"revision" binding:"required"`
-	// Integrity is the npm tarball integrity digest when applicable.
+	// Integrity is the archive SRI integrity digest when applicable.
 	Integrity string `json:"integrity,omitempty"`
-	// Subdir is the resolved GitHub package subdirectory when applicable (including slash-branch tree URLs).
+	// Subdir is the user-specified GitHub package subdirectory when applicable (including slash-branch tree URLs).
 	Subdir string `json:"subdir,omitempty"`
+	// DiscoveredSubdir is the automatically discovered subdirectory for a bare GitHub repository when applicable.
+	DiscoveredSubdir string `json:"discoveredSubdir,omitempty"`
+	// ResolvedFrom indicates whether a GitHub release came from a prebuilt release asset, source archive, or rate-limited source fallback.
+	ResolvedFrom string `json:"resolvedFrom,omitempty" enums:"release_asset,source_archive,source_archive_fallback"`
 }
 
 // PluginScanFindingResp represents one deterministic static security scan finding.
@@ -159,6 +174,8 @@ type PluginPreviewResp struct {
 	Version string `json:"version"`
 	// Title is the optional human-readable plugin display title.
 	Title string `json:"title,omitempty"`
+	// Titles maps locale tags to localized display titles.
+	Titles map[string]string `json:"titles,omitempty"`
 	// Digest is the SHA-256 package bundle digest used to pin host approvals.
 	Digest string `json:"digest,omitempty"`
 	// Engines declares minimum compatible Morning host version constraints.
@@ -171,8 +188,12 @@ type PluginPreviewResp struct {
 	Visibility string `json:"visibility,omitempty" enums:"admin,workspace"`
 	// Description is the package's public description.
 	Description string `json:"description" binding:"required"`
+	// Descriptions maps locale tags to localized package descriptions.
+	Descriptions map[string]string `json:"descriptions,omitempty"`
 	// Readme contains the candidate package's root README.md text when available.
 	Readme string `json:"readme,omitempty"`
+	// Readmes maps locale tags to localized root README.<locale>.md contents when available.
+	Readmes map[string]string `json:"readmes,omitempty"`
 	// Changelog contains the candidate package's CHANGELOG.md or release notes text when available.
 	Changelog string `json:"changelog,omitempty"`
 	// AvailableVersions lists available versions from a tracked multi-version remote source when applicable.
@@ -215,6 +236,39 @@ type PluginPreviewResp struct {
 	Findings []PluginScanFindingResp `json:"findings,omitempty"`
 	// Conflict describes an existing registered plugin with the same name.
 	Conflict *PluginInstallConflictResp `json:"conflict,omitempty"`
+}
+
+// PluginCollectionItemPreviewResp summarizes one discovered plugin inside a multi-plugin collection repository.
+type PluginCollectionItemPreviewResp struct {
+	Subdir        string             `json:"subdir" binding:"required"`
+	Spec          string             `json:"spec" binding:"required"`
+	Name          string             `json:"name,omitempty"`
+	Version       string             `json:"version,omitempty"`
+	Title         string             `json:"title,omitempty"`
+	Titles        map[string]string  `json:"titles,omitempty"`
+	Description   string             `json:"description,omitempty"`
+	Descriptions  map[string]string  `json:"descriptions,omitempty"`
+	Icon          *PluginIconResp    `json:"icon,omitempty"`
+	Permissions   []string           `json:"permissions,omitempty"`
+	RiskLevel     string             `json:"riskLevel,omitempty" enums:"declarative,sandboxed,standard,elevated"`
+	Capabilities  []string           `json:"capabilities,omitempty"`
+	Engines       *PluginEnginesResp `json:"engines,omitempty"`
+	DuplicateName bool               `json:"duplicateName,omitempty"`
+	InvalidError  string             `json:"invalidError,omitempty"`
+}
+
+// PluginCollectionPreviewResp summarizes a multi-plugin repository discovered from a remote source.
+type PluginCollectionPreviewResp struct {
+	Source    PluginPreviewSourceResp           `json:"source" binding:"required"`
+	Items     []PluginCollectionItemPreviewResp `json:"items" binding:"required"`
+	Truncated bool                              `json:"truncated,omitempty"`
+}
+
+// PluginResolveSourceResp returns either a single plugin preview or a multi-plugin collection preview.
+type PluginResolveSourceResp struct {
+	Kind       string                       `json:"kind" binding:"required" enums:"plugin,collection"`
+	Plugin     *PluginPreviewResp           `json:"plugin,omitempty"`
+	Collection *PluginCollectionPreviewResp `json:"collection,omitempty"`
 }
 
 func pluginApprovedCapabilitiesResp(v model.PluginApprovedCapabilities) PluginApprovedCapabilitiesResp {
@@ -267,12 +321,15 @@ func pluginPreviewResp(v model.PluginPreview) PluginPreviewResp {
 		Name:             v.Name,
 		Version:          v.Version,
 		Title:            v.Title,
+		Titles:           v.Titles,
 		Digest:           v.Digest,
 		Permissions:      v.Permissions,
 		RiskLevel:        v.RiskLevel,
 		Visibility:       v.Visibility,
 		Description:      v.Description,
+		Descriptions:     v.Descriptions,
 		Readme:           v.Readme,
+		Readmes:          v.Readmes,
 		Changelog:        v.Changelog,
 		Channels:         v.Channels,
 		Capabilities:     v.Capabilities,
@@ -307,23 +364,26 @@ func pluginPreviewResp(v model.PluginPreview) PluginPreviewResp {
 	}
 	if v.Conflict != nil {
 		resp.Conflict = &PluginInstallConflictResp{
-			Kind:             v.Conflict.Kind,
-			ExistingOrigin:   v.Conflict.ExistingOrigin,
-			ExistingVersion:  v.Conflict.ExistingVersion,
-			ExistingPath:     v.Conflict.ExistingPath,
-			SameSource:       v.Conflict.SameSource,
-			HasGit:           v.Conflict.HasGit,
-			IsSymlink:        v.Conflict.IsSymlink,
-			ExistingError:    v.Conflict.ExistingError,
-			OverwriteBlocked: v.Conflict.OverwriteBlocked,
+			Kind:               v.Conflict.Kind,
+			ExistingOrigin:     v.Conflict.ExistingOrigin,
+			ExistingVersion:    v.Conflict.ExistingVersion,
+			ExistingPath:       v.Conflict.ExistingPath,
+			ExistingSourceSpec: v.Conflict.ExistingSourceSpec,
+			SameSource:         v.Conflict.SameSource,
+			HasGit:             v.Conflict.HasGit,
+			IsSymlink:          v.Conflict.IsSymlink,
+			ExistingError:      v.Conflict.ExistingError,
+			OverwriteBlocked:   v.Conflict.OverwriteBlocked,
 		}
 	}
 	if v.Source != nil {
 		resp.Source = &PluginPreviewSourceResp{
-			Spec:      v.Source.Spec,
-			Revision:  v.Source.Revision,
-			Integrity: v.Source.Integrity,
-			Subdir:    v.Source.Subdir,
+			Spec:             v.Source.Spec,
+			Revision:         v.Source.Revision,
+			Integrity:        v.Source.Integrity,
+			Subdir:           v.Source.Subdir,
+			DiscoveredSubdir: v.Source.DiscoveredSubdir,
+			ResolvedFrom:     v.Source.ResolvedFrom,
 		}
 	}
 	for _, h := range v.Hooks {
@@ -397,7 +457,7 @@ func (s *Service) handleValidatePlugin(c *gin.Context) {
 	var preview model.PluginPreview
 	var err error
 	if hasSource {
-		preview, err = s.plugins.PreviewSource(ctx, req.Source)
+		preview, err = s.plugins.PreviewSourceForPlugin(ctx, req.Source, req.PluginName)
 	} else {
 		preview, err = s.plugins.PreviewBundleJSON(ctx, req.Bundle)
 	}
@@ -406,6 +466,100 @@ func (s *Service) handleValidatePlugin(c *gin.Context) {
 		return
 	}
 	basehttp.Success(c, pluginPreviewResp(preview))
+}
+
+func pluginCollectionPreviewResp(v model.PluginCollectionPreview) PluginCollectionPreviewResp {
+	items := make([]PluginCollectionItemPreviewResp, 0, len(v.Items))
+	for _, item := range v.Items {
+		var engines *PluginEnginesResp
+		if item.Engines != nil && strings.TrimSpace(item.Engines.Morning) != "" {
+			engines = &PluginEnginesResp{Morning: strings.TrimSpace(item.Engines.Morning)}
+		}
+		items = append(items, PluginCollectionItemPreviewResp{
+			Subdir:        item.Subdir,
+			Spec:          item.Spec,
+			Name:          item.Name,
+			Version:       item.Version,
+			Title:         item.Title,
+			Titles:        item.Titles,
+			Description:   item.Description,
+			Descriptions:  item.Descriptions,
+			Icon:          pluginIconResp(item.Icon),
+			Permissions:   item.Permissions,
+			RiskLevel:     item.RiskLevel,
+			Capabilities:  item.Capabilities,
+			Engines:       engines,
+			DuplicateName: item.DuplicateName,
+			InvalidError:  item.InvalidError,
+		})
+	}
+	return PluginCollectionPreviewResp{
+		Source: PluginPreviewSourceResp{
+			Spec:             v.Source.Spec,
+			Revision:         v.Source.Revision,
+			Integrity:        v.Source.Integrity,
+			Subdir:           v.Source.Subdir,
+			DiscoveredSubdir: v.Source.DiscoveredSubdir,
+			ResolvedFrom:     v.Source.ResolvedFrom,
+		},
+		Items:     items,
+		Truncated: v.Truncated,
+	}
+}
+
+// handleResolvePluginSource resolves a plugin source into either a single validated plugin preview or a multi-plugin collection preview.
+//
+//	@Summary		Resolve a plugin source or collection repository
+//	@Description	Administrator only. Resolve a remote or local plugin source without installing it. Returns kind="plugin" with a validated PluginPreviewResp for a single plugin, or kind="collection" with a PluginCollectionPreviewResp listing discovered plugins for multi-plugin repositories. Cookie requests require same origin.
+//	@ID				resolvePluginSource
+//	@Tags			Tool
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		PluginResolveSourceReq	true	"Plugin source"
+//	@Success		200		{object}	SuccessResp[PluginResolveSourceResp]
+//	@Failure		400		{object}	basehttp.Response	"Invalid source or manifest"
+//	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
+//	@Failure		403		{object}	basehttp.Response	"Administrator access required"
+//	@Failure		503		{object}	basehttp.Response	"Plugin service or source unavailable"
+//	@Failure		default	{object}	basehttp.Response	"Operation failed"
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/plugins/resolve-source [post]
+func (s *Service) handleResolvePluginSource(c *gin.Context) {
+	if s.plugins == nil {
+		basehttp.Fail(c, errors.ErrUnavailable)
+		return
+	}
+	ctx, ok := s.catalogContext(c)
+	if !ok {
+		return
+	}
+	var req PluginResolveSourceReq
+	if !readJSON(c, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Source) == "" {
+		basehttp.Fail(c, errors.ErrInvalidArgument.New("source is required"))
+		return
+	}
+	setPluginSourceWriteDeadline(c)
+	ctx, cancel := context.WithTimeout(ctx, pluginSourceOperationTimeout)
+	defer cancel()
+	resolved, err := s.plugins.ResolveSource(ctx, req.Source, req.PluginName)
+	if err != nil {
+		basehttp.Fail(c, err)
+		return
+	}
+	resp := PluginResolveSourceResp{Kind: resolved.Kind}
+	if resolved.Plugin != nil {
+		p := pluginPreviewResp(*resolved.Plugin)
+		resp.Plugin = &p
+	}
+	if resolved.Collection != nil {
+		col := pluginCollectionPreviewResp(*resolved.Collection)
+		resp.Collection = &col
+	}
+	basehttp.Success(c, resp)
 }
 
 type PluginInstalledResp struct {

@@ -110,6 +110,7 @@ func (s *Service) initAPIRouter() {
 	api.PUT("/plugins/:name/mounts", s.requestTimeout, s.handleUpdatePluginMounts)
 	api.DELETE("/plugins/:name", s.requestTimeout, s.handleUninstallPlugin)
 	api.POST("/plugins/validate", s.handleValidatePlugin)
+	api.POST("/plugins/resolve-source", s.handleResolvePluginSource)
 	api.POST("/plugins/install", s.handleInstallPluginSource)
 	api.POST("/plugins/check-updates", s.handleCheckPluginUpdates)
 	api.POST("/plugins/update", s.handleApplyPluginUpdates)

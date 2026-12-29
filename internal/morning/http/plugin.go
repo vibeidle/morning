@@ -22,6 +22,7 @@ type PluginService interface {
 	ManagementList(context.Context) ([]model.PluginSummary, error)
 	GetPluginDetail(context.Context, string) (model.PluginDetail, error)
 	Documents(context.Context, string) ([]model.PluginDocument, error)
+	DisplayDocuments(context.Context, string) ([]model.PluginDocument, error)
 	ListPluginFiles(context.Context, string) (model.PluginFileList, error)
 	ReadPluginFile(context.Context, string, string) (model.PluginFileContent, error)
 	GetPluginSettings(context.Context) (model.PluginSettings, error)
@@ -37,6 +38,8 @@ type PluginService interface {
 	InstallSource(context.Context, string) (model.PluginManifest, error)
 	InstallSourceWithOptions(context.Context, string, model.PluginInstallSourceOptions) (model.PluginManifest, error)
 	PreviewSource(context.Context, string) (model.PluginPreview, error)
+	PreviewSourceForPlugin(context.Context, string, string) (model.PluginPreview, error)
+	ResolveSource(context.Context, string, string) (model.PluginResolveSourceResult, error)
 	PreviewBundleJSON(context.Context, jsontext.Value) (model.PluginPreview, error)
 	CheckUpdates(context.Context) (map[string]model.PluginUpdate, error)
 	ApplyUpdates(context.Context, []string) error
@@ -80,6 +83,8 @@ type PluginResp struct {
 	Name string `json:"name" binding:"required"`
 	// Title is the optional human-readable plugin display title.
 	Title string `json:"title,omitempty"`
+	// Titles maps locale tags to localized display titles.
+	Titles map[string]string `json:"titles,omitempty"`
 	// Icon is the optional Lucide icon name or single-path SVG icon.
 	Icon *PluginIconResp `json:"icon,omitempty"`
 	// Author is the optional plugin author.
@@ -100,6 +105,8 @@ type PluginResp struct {
 	Digest string `json:"digest,omitempty"`
 	// Description is the package's public description.
 	Description string `json:"description" binding:"required"`
+	// Descriptions maps locale tags to localized package descriptions.
+	Descriptions map[string]string `json:"descriptions,omitempty"`
 	// Version is the current installed manifest version (may be empty for local plugins).
 	Version string `json:"version"`
 	// Permissions lists the declared atomic permission keys in sorted order.
@@ -325,6 +332,7 @@ func pluginSummaryToResp(row model.PluginSummary) PluginResp {
 	item := PluginResp{
 		Name:               row.Name,
 		Title:              row.Title,
+		Titles:             row.Titles,
 		Icon:               pluginIconResp(row.Icon),
 		Author:             row.Author,
 		Homepage:           row.Homepage,
@@ -335,6 +343,7 @@ func pluginSummaryToResp(row model.PluginSummary) PluginResp {
 		Epoch:              row.Epoch,
 		Digest:             row.Digest,
 		Description:        row.Description,
+		Descriptions:       row.Descriptions,
 		Version:            row.Version,
 		Permissions:        row.Permissions,
 		RiskLevel:          row.RiskLevel,

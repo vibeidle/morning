@@ -540,7 +540,7 @@ func TestWaveFR2BackendM1M8M9(t *testing.T) {
 				_, _ = w.Write([]byte(`{"sha":"` + shaRel + `"}`))
 			case "/repos/acme/demo/commits/main":
 				_, _ = w.Write([]byte(`{"sha":"` + shaMain + `"}`))
-			case "/acme/demo/tar.gz/" + shaRel, "/acme/demo/tar.gz/" + shaMain:
+			case "/acme/demo/tar.gz/refs/tags/v1.0.0", "/acme/demo/tar.gz/" + shaRel, "/acme/demo/tar.gz/" + shaMain:
 				_, _ = w.Write(relTar)
 			default:
 				http.NotFound(w, r)
@@ -550,7 +550,7 @@ func TestWaveFR2BackendM1M8M9(t *testing.T) {
 
 		tr := newPluginHTTPTransport()
 		tr.Proxy = nil
-		f.service.sources = sourceResolver{githubAPI: ghSrv.URL, githubArchive: ghSrv.URL, transport: tr}
+		f.service.sources = sourceResolver{githubAPI: ghSrv.URL, githubArchive: ghSrv.URL, githubWeb: ghSrv.URL, transport: tr}
 
 		if _, err := f.service.InstallSource(f.ctx, "github:acme/demo#v1.0.0"); err != nil {
 			t.Fatalf("InstallSource github release tag: %v", err)
@@ -559,8 +559,8 @@ func TestWaveFR2BackendM1M8M9(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PluginPackage pinned: %v", err)
 		}
-		if rowPinned.Source.Spec != "github:acme/demo#"+shaRel {
-			t.Fatalf("installing github release tag must pin to 40-char SHA, got %q", rowPinned.Source.Spec)
+		if rowPinned.Source.Spec != "github:acme/demo#v1.0.0" || rowPinned.Source.Revision != "v1.0.0" {
+			t.Fatalf("installing github release tag must keep readable tag pin, got spec=%q rev=%q", rowPinned.Source.Spec, rowPinned.Source.Revision)
 		}
 		if err := f.service.Uninstall(f.ctx, "gh-pin-demo"); err != nil {
 			t.Fatalf("uninstall gh-pin-demo: %v", err)
@@ -603,7 +603,7 @@ func TestWaveFR2BackendM1M8M9(t *testing.T) {
 			}
 		}))
 		defer ghSubSrv.Close()
-		f.service.sources = sourceResolver{githubAPI: ghSubSrv.URL, githubArchive: ghSubSrv.URL, transport: tr}
+		f.service.sources = sourceResolver{githubAPI: ghSubSrv.URL, githubArchive: ghSubSrv.URL, githubWeb: ghSubSrv.URL, transport: tr}
 
 		previewSub, err := f.service.PreviewSource(f.ctx, "https://github.com/acme/tree/tree/release/v2/plugins/sub")
 		if err != nil {

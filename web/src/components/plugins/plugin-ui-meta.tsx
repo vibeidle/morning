@@ -144,6 +144,36 @@ export function permissionMeta(key: string): {
   }
 }
 
+const STATIC_SCAN_FINDING_KEYS: Record<string, Parameters<typeof pt>[0]> = {
+  "Package requests local OS process execution (permission: exec)": "ScanFindingExec",
+  "Package declares lifecycle hooks": "ScanFindingHooks",
+  "Package replaces built-in host views": "ScanFindingReplaces",
+  "Package declares backend capabilities or permissions": "ScanFindingBackend",
+  "Package bundles agent skills": "ScanFindingSkills",
+  "Package declares automated bots or rules": "ScanFindingAutomation",
+  "Hidden zero-width, bidi override, or tag Unicode character detected": "ScanFindingHiddenChars",
+  "Suspicious hidden instruction comment detected": "ScanFindingHiddenComment",
+  "Environment variable or credential file access detected": "ScanFindingCredentials",
+  "Download-and-execute shell pattern detected": "ScanFindingDownloadExec",
+  "Dynamic code evaluation pattern detected": "ScanFindingDynamicEval",
+  "Large embedded base64 payload detected": "ScanFindingLargeBase64",
+  "Unreadable binary file included in package": "ScanFindingBinaryUnreadable",
+  "Binary media or font asset included in package": "ScanFindingBinaryMedia",
+};
+
+const EXTERNAL_NETWORK_PREFIX = "External network host referenced: ";
+
+/** Localizes deterministic static security scan finding messages from internal/plugin/scan. */
+export function localizeScanFindingMessage(message: string): string {
+  const key = STATIC_SCAN_FINDING_KEYS[message];
+  if (key) return pt(key);
+  if (message.startsWith(EXTERNAL_NETWORK_PREFIX)) {
+    const host = message.slice(EXTERNAL_NETWORK_PREFIX.length).trim();
+    if (host) return formatMessage(pt("ScanFindingExternalNetwork"), { host });
+  }
+  return message;
+}
+
 export function riskLabel(level: PluginRiskLevel): string {
   switch (level) {
     case "declarative":

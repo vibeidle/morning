@@ -1,11 +1,87 @@
 # Publishing and Distributing morning Plugins
 
-morning treats universal HTTP(S) distribution as a first-class channel alongside GitHub and npm. Every remote source requires a valid non-empty SemVer `version` in `plugin.json`.
+morning supports two first-class remote distribution tracks—**zero-config GitHub Releases** for open-source plugins and **Universal HTTP(S) Release Manifest v1** for closed-source, CDN, or intranet distribution—alongside npm and direct archive URLs. Every remote source requires a valid non-empty SemVer `version` in `plugin.json`.
 
-> For manifest fields, permissions, and local development, see [Authoring Plugins](authoring.md).
-> For two-track `engine/v*` + `plugin/v*` releases with an orphan `manifests` branch, see [Engine-Backed Channel Plugins](channel-engine-guide.md).
+> For manifest fields, permissions, i18n metadata, and local development, see [Authoring Plugins](authoring.md).
+> For two-track `v*` + `engine/v*` + `engine-latest` zero-orphan-branch releases, see [Engine-Backed Channel Plugins](channel-engine-guide.md).
 
-## 1. Universal HTTP(S) Release Manifest v1
+## 1. Zero-Config Open-Source Distribution via GitHub Releases
+
+Open-source plugins hosted on GitHub do not need a custom manifest server, CDN, or orphan `manifests` branch. Users install directly with:
+
+```sh
+morning plugin install github:<owner>/<repo>
+# Or paste https://github.com/<owner>/<repo> in Plugins → Discover
+```
+
+### Release Discovery, Tracking & Readable Tag Pinning
+
+- **Latest Release probing (0 REST API quota)**: For bare `github:owner/repo` (or `#latest`), morning sends a `HEAD` request to `/releases/latest` (following up to 2 same-host repository rename redirects). When the Latest Release tag is a stable SemVer release (`^v?MAJOR.MINOR.PATCH[+build]$`, without a `-prerelease` suffix), morning adopts it directly. If the repository's Latest Release is a prerelease or a non-plugin tag (for example `v1.0.0-rc.1` or `engine/v0.1.0`), morning falls back to `/releases.atom` and then `/releases?per_page=50` to pick the highest stable plugin SemVer release.
+- **No silent branch downgrade**: On first install of a bare `github:owner/repo`, if the repository genuinely has no plugin releases (`302 → /releases` or `404`), morning falls back to tracking the default branch. Once installed from a Release tag, update checks, `morning plugin update`, version switches, and update dialogs **never** silently downgrade back to a branch on transient `429`/`5xx` errors or deleted releases.
+- **Readable SemVer tag pinning**: Pinning to a release tag keeps the human-readable `github:owner/repo#v1.2.3` spec (preserving original tag casing such as `#v1.0.0-RC1`) instead of rewriting it to a 40-character commit SHA. Switching back to `latest` restores bare `github:owner/repo`.
+- **Automatic asset selection & SHA-256 verification**:
+  - For single-plugin repositories, morning inspects the release assets and selects the plugin archive (`.tar.gz`, `.tgz`, `.zip`, or `.morning-plugin.json`) while automatically excluding checksum/metadata files (`checksums.txt`, `SHA256SUMS`, `.sig`, `.asc`, `.pem`) and platform-specific binary archives (containing tokens such as `darwin`, `linux`, `windows`, `arm64`, `amd64`, `x86_64`, `aarch64`).
+  - Downloads are verified against GitHub's `asset.digest` (`sha256:...`) when present, or against `checksums.txt` / `SHA256SUMS` attached to the same release. Any digest mismatch aborts installation immediately.
+  - When unauthenticated GitHub REST API rate limits (`403`/`429`) occur, morning first fetches `checksums.txt` directly (0 API quota), applies the same asset selector, and enforces SHA-256 verification. If `checksums.txt` is absent (`404`), background updates and non-interactive CLI installs fail with a retryable error rather than silently switching to source archives; interactive Web previews may fall back to the tag source archive with an explicit `source_archive_fallback` warning banner and require matching `approvedDigest` on install.
+  - If a release has no prebuilt plugin archive, morning downloads the tag source archive from `codeload` and applies unified directory auto-discovery.
+
+### Example GitHub Actions Workflow (`v*` Tags)
+
+```yaml
+name: Release Plugin
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pack plugin archive
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          # Pack plugin/ (or .) into a deterministic .tar.gz
+          morning plugin pack ./plugin --format tar.gz --out "./dist/my-plugin-${TAG}.tar.gz"
+          (cd dist && sha256sum "my-plugin-${TAG}.tar.gz" > checksums.txt)
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          FLAGS="--generate-notes"
+          if [[ "$TAG" == *-* ]]; then
+            FLAGS="$FLAGS --prerelease --latest=false"
+          else
+            FLAGS="$FLAGS --latest"
+          fi
+          gh release create "$TAG" dist/* $FLAGS
+```
+
+### Unified Directory Auto-Discovery & Multi-Plugin Collection Repositories
+
+When resolving a bare GitHub repository source archive without an explicit `<subdir>`, morning discovers `plugin.json` in priority order:
+
+1. Repository root: `<top>/plugin.json` (single plugin)
+2. Standard subdirectory: `<top>/plugin/plugin.json` (single plugin)
+3. Collection directories (only when rules 1–2 do not match):
+   - `<top>/plugins/<dir>/plugin.json` and `<top>/packages/<dir>/plugin.json`
+   - Direct top-level subdirectories `<top>/<dir>/plugin.json` (excluding `.git`, `node_modules`, `dist`, `build`, `vendor`, `docs`, `scripts`, `testdata`, `examples`, `src`)
+
+- **Auto-discovered subdir is never persisted into `source_spec`**: `github:owner/repo` remains clean so single-plugin repositories can reorganize into `plugin/` or evolve into a multi-plugin collection without breaking updates.
+- **Multi-plugin collection repositories (≥ 2 matches)**:
+  - The embedded Web Console calls `POST /api/v1/plugins/resolve-source`, renders each discovered plugin card (icon, localized title/description, version, subdir, risk level, and installed/conflict status), disables malformed (`invalidError`) or duplicate-name (`duplicateName`) items, and routes each chosen plugin to its own security Review page (`github:owner/repo/<subdir>`).
+  - `morning plugin install github:owner/repo` prints each discovered plugin with copy-ready `morning plugin install github:owner/repo/<subdir>` commands.
+  - Explicit collection subdirectories (`github:owner/repo/plugins/weather`) may version independently of the repository tag (for example plugin `0.3.1` under repo tag `v2.0.0`). When the repository cuts a new tag without changing a plugin's bundle digest, morning silently advances its recorded revision without prompting a false update.
+- **Localized READMEs**: Ship `README.md` (English default) alongside optional root `README.<locale>.md` files (for example `README.zh-CN.md`, `README.ja.md`, up to 8 files with valid ISO-639-1 language codes). Keep `CHANGELOG.md` in English.
+
+## 2. Universal HTTP(S) Release Manifest v1
 
 A Release Manifest v1 JSON document lets a single static HTTPS URL publish multiple versions and release channels (such as `latest` and `beta`) with integrity verification and lightweight conditional update checks.
 
@@ -74,20 +150,23 @@ Unknown fields in the manifest or version objects are ignored for forward compat
   - Maximum archive file count: `2048` files
   - Layout: both flat archives (`plugin.json` at root) and single top-level wrapper directories (`my-plugin-1.0.0/plugin.json`) are supported.
 
-## 2. Source Spec Syntax (`source_spec`)
+## 3. Source Spec Syntax (`source_spec`)
 
 morning stores the canonical `source_spec` as the single source of truth for update tracking and version pinning:
 
 | Distribution Kind | `source_spec` Format | Tracking Behavior |
 | --- | --- | --- |
+| **GitHub Release (default)** | `github:owner/repo[/subdir]`<br>`https://github.com/owner/repo` | Prefers GitHub Latest Release (`v*` SemVer tag); falls back to `default_branch` on first install only when no plugin Release exists. Installed Release plugins never silently downgrade to a branch. |
+| **GitHub Release (strict latest)** | `github:owner/repo[/subdir]#latest` | Strictly tracks GitHub Latest Release; returns `NotFound` if no plugin Release exists. |
+| **GitHub Release (pinned tag)** | `github:owner/repo[/subdir]#v1.2.3`<br>`github:owner/repo[/subdir]#1.2.3` | Pinned to the exact SemVer Release tag (preserving original tag casing in `source_spec`; update checks report `"pinned"`). |
+| **GitHub Commit / Branch** | `github:owner/repo[/subdir]#<40-char SHA>`<br>`github:owner/repo[/subdir]#<branch>`<br>`https://github.com/owner/repo/tree/<ref>[/<subdir>]` | `#<40-char SHA>` is pinned; `#<branch>` tracks branch HEAD via `/commits`. Note: GitHub `/releases/download/...` asset URLs are handled as universal HTTP(S) sources. |
 | **HTTP(S) Release Manifest (latest)** | `https://cdn.example.com/plugins/demo/manifest.json` | Tracks `"latest"` channel (or `versions[0]`). |
 | **HTTP(S) Release Manifest (channel)** | `https://cdn.example.com/plugins/demo/manifest.json#beta` | Tracks the named non-SemVer channel. |
 | **HTTP(S) Release Manifest (pinned)** | `https://cdn.example.com/plugins/demo/manifest.json#1.2.0` | Pinned to exact SemVer; update checks report `"pinned"`. |
 | **Zero-config Direct Archive** | `https://example.com/releases/demo-1.2.0.tar.gz`<br>`https://example.com/releases/demo-1.2.0.zip`<br>`https://example.com/releases/demo.morning-plugin.json` | Detected automatically by magic bytes/content (`.tar.gz`, `.zip`, or exported `.morning-plugin.json` bundle). Does not accept `#channel`/`#version` fragments or multi-version switching. |
-| **GitHub Repository / Subdir** | `github:owner/repo[/subdir][#ref]`<br>`https://github.com/owner/repo`<br>`https://github.com/owner/repo/tree/<ref>[/<subdir>]` | Tracks branch HEAD unless `#<40-char SHA>` or a GitHub Release tag (pinned to its 40-char commit SHA). Subdir checks query `/commits?per_page=1&sha=<ref>&path=<subdir>`. Note: GitHub `/releases/download/...` asset URLs are handled as universal HTTP(S) sources. |
 | **npm Registry** | `npm:<pkg>` / `npm:<pkg>@<tag>` / `npm:<pkg>@<exact-version>` | `@<exact-version>` is pinned; `@<dist-tag>` (default `latest`) tracks that tag. SemVer ranges (`^1.0.0`, `~1.0.0`) are rejected. |
 
-## 3. CLI Packaging and Version Management
+## 4. CLI Packaging and Version Management
 
 ### Pack a Release Archive (`morning plugin pack`)
 
@@ -151,7 +230,7 @@ When switching back to an older version with `additionalProperties: false` in `c
    morning plugin install https://cdn.example.com/morning-plugins/sample-connector/manifest.json#0.2.0
    ```
 
-## 4. Discovery Catalog (`MORNING_PLUGIN_CATALOG`)
+## 5. Discovery Catalog (`MORNING_PLUGIN_CATALOG`)
 
 morning's **Plugins → Discover** tab (`GET /api/v1/plugins/catalog`) reads a lightweight JSON catalog configured via `MORNING_PLUGIN_CATALOG` (or config file):
 

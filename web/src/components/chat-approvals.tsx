@@ -13,6 +13,7 @@ import {
   ShieldX,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { localizeScanFindingMessage } from "@/components/plugins/plugin-ui-meta";
 import { Button } from "@/components/ui/button";
 import { LoadError } from "@/components/ui/display";
 import { Textarea } from "@/components/ui/form";
@@ -468,7 +469,7 @@ export function ChatApprovalCard({
                       {finding.file}{finding.line ? `:${finding.line}` : ""}
                     </code>
                   )}
-                  <span>{finding.message}</span>
+                  <span>{localizeScanFindingMessage(finding.message)}</span>
                 </li>
               ))}
             </ul>

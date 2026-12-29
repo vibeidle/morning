@@ -16,6 +16,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   hookPointLabel,
   hostPageLabel,
+  localizeScanFindingMessage,
   permissionMeta,
   riskHint,
   riskLabel,
@@ -29,13 +30,24 @@ import {
   PERMISSION_ORDER,
   type PluginDetail,
 } from "@/lib/plugin-helpers";
-import { localizePluginTitle, pluginConfigQuery, pluginDocsQuery, pluginFilesQuery } from "@/lib/plugins";
+import {
+  isRootLocalizedReadmePath,
+  isRootReadmePath,
+  localizePluginText,
+  localizePluginTitle,
+  pluginConfigQuery,
+  pluginDocsQuery,
+  pluginFilesQuery,
+  selectLocalizedDoc,
+} from "@/lib/plugins";
 import { cn, formatDateTime } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
 
 const Markdown = lazy(() => import("@/components/markdown"));
+
+const LOGICAL_README_TAB = "__readme__";
 
 export function DetailIntroTab({
   detail,
@@ -65,25 +77,71 @@ export function DetailIntroTab({
     ...pluginFilesQuery(detail.name, firstSkillFile, versionKey),
     enabled: Boolean(docs.length === 0 && !docsQuery.isPending && firstSkillFile),
   });
-  const docNames = useMemo(() => docs.map((d) => d.path || d.name), [docs]);
-  const [selectedDoc, setSelectedDoc] = useState(initialDoc || "");
+
+  const { readmeDocs, otherDocs, tabOptions } = useMemo(() => {
+    const readmes: typeof docs = [];
+    const others: typeof docs = [];
+    const options: { value: string; label: string }[] = [];
+    let addedReadmeTab = false;
+    for (const d of docs) {
+      const path = d.path || d.name;
+      if (isRootLocalizedReadmePath(path)) {
+        readmes.push(d);
+        if (!addedReadmeTab) {
+          addedReadmeTab = true;
+          options.push({ value: LOGICAL_README_TAB, label: "README" });
+        }
+      } else {
+        others.push(d);
+        options.push({
+          value: path,
+          label: path.replace(/^docs\//i, "").replace(/\.md$/i, ""),
+        });
+      }
+    }
+    return { readmeDocs: readmes, otherDocs: others, tabOptions: options };
+  }, [docs]);
+
+  const [selectedDoc, setSelectedDoc] = useState<string>(() => {
+    if (!initialDoc || isRootReadmePath(initialDoc)) return LOGICAL_README_TAB;
+    return initialDoc;
+  });
 
   useEffect(() => {
-    if (initialDoc) setSelectedDoc(initialDoc);
+    if (!initialDoc) return;
+    setSelectedDoc(isRootReadmePath(initialDoc) ? LOGICAL_README_TAB : initialDoc);
   }, [initialDoc]);
 
-  const activeDocPath = useMemo(() => {
-    if (selectedDoc && docNames.includes(selectedDoc)) return selectedDoc;
-    const readme = docNames.find((n) => /(^|\/)readme\.md$/i.test(n));
-    return readme ?? docNames[0] ?? "";
-  }, [selectedDoc, docNames]);
+  const { activeDoc, activeTabValue } = useMemo(() => {
+    if (selectedDoc && selectedDoc !== LOGICAL_README_TAB) {
+      const explicitReadme = readmeDocs.find((d) => (d.path || d.name) === selectedDoc);
+      if (explicitReadme) {
+        return { activeDoc: explicitReadme, activeTabValue: LOGICAL_README_TAB };
+      }
+      const matchedOther = otherDocs.find((d) => (d.path || d.name) === selectedDoc);
+      if (matchedOther) {
+        return { activeDoc: matchedOther, activeTabValue: matchedOther.path || matchedOther.name };
+      }
+    }
+    if (readmeDocs.length > 0) {
+      return {
+        activeDoc: selectLocalizedDoc(readmeDocs, locale),
+        activeTabValue: LOGICAL_README_TAB,
+      };
+    }
+    const first = otherDocs[0];
+    return {
+      activeDoc: first,
+      activeTabValue: first ? first.path || first.name : "",
+    };
+  }, [selectedDoc, readmeDocs, otherDocs, locale]);
 
-  const activeDoc = docs.find((d) => (d.path || d.name) === activeDocPath);
+  const localizedDescription = localizePluginText(detail.description, detail.descriptions, locale);
   const markdownContent = useMemo(() => {
     if (activeDoc?.content?.trim()) return activeDoc.content;
     if (fallbackSkillQuery.data?.content?.trim()) return fallbackSkillQuery.data.content;
-    return detail.description;
-  }, [activeDoc?.content, fallbackSkillQuery.data?.content, detail.description]);
+    return localizedDescription;
+  }, [activeDoc?.content, fallbackSkillQuery.data?.content, localizedDescription]);
 
   const level = effectiveRiskLevel(detail);
   const perms = [
@@ -260,19 +318,13 @@ export function DetailIntroTab({
   return (
     <div className="flex flex-wrap items-start gap-8 lg:gap-14">
       <section className="grid min-w-0 flex-[999_1_480px] gap-4">
-        {docs.length > 1 && (
+        {tabOptions.length > 1 && (
           <SegmentedControl<string>
             ariaLabel="Documents"
-            value={activeDocPath}
+            value={activeTabValue}
             onChange={setSelectedDoc}
             className="justify-self-start"
-            options={docs.map((d) => {
-              const path = d.path || d.name;
-              return {
-                value: path,
-                label: path.replace(/^docs\//i, "").replace(/\.md$/i, ""),
-              };
-            })}
+            options={tabOptions}
           />
         )}
 
@@ -436,7 +488,7 @@ export function DetailIntroTab({
                         {finding.file}{finding.line ? `:${finding.line}` : ""}
                       </span>
                     </div>
-                    <span className="text-foreground wrap-anywhere">{finding.message}</span>
+                    <span className="text-foreground wrap-anywhere">{localizeScanFindingMessage(finding.message)}</span>
                   </li>
                 ))}
               </ul>
