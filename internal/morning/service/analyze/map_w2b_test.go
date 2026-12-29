@@ -787,3 +787,340 @@ func TestW2BMultiSessionSmallWindowClampAndReplyAnchors(t *testing.T) {
 		}
 	})
 }
+
+// M1 regression: dense cross-chunk replies on 16k context window must account for rendered ↩(...) snippet tokens
+// and pass real req.CheckInputBudget() across both single-session and multi-session analyze.map.
+func TestW2BM1CrossChunkReplyEstimationFits16KBudget(t *testing.T) {
+	t.Parallel()
+
+	buildMessages := func(chID base.ChannelID, sessID string) ([]model.Message, time.Time, time.Time) {
+		t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+		longText := strings.Repeat("深入讨论长会话分片策略、缓存一致性与数据库索引调优细节", 4)
+		msgs := make([]model.Message, 0, 600)
+		for i := range 300 {
+			msgs = append(msgs, model.Message{
+				ChannelID:  chID,
+				SessionID:  sessID,
+				ID:         fmt.Sprintf("orig_%03d", i+1),
+				Time:       t0.Add(time.Duration(i) * time.Minute),
+				SenderID:   "u_alice",
+				SenderName: "Alice",
+				Type:       "text",
+				Content:    fmt.Sprintf("议题%03d：%s", i+1, longText),
+			})
+		}
+		replyStart := t0.Add(6 * time.Hour)
+		for i := range 300 {
+			msgs = append(msgs, model.Message{
+				ChannelID:  chID,
+				SessionID:  sessID,
+				ID:         fmt.Sprintf("rep_%03d", i+1),
+				Time:       replyStart.Add(time.Duration(i) * time.Minute),
+				SenderID:   "u_bob",
+				SenderName: "Bob",
+				Type:       "text",
+				ReplyTo:    fmt.Sprintf("orig_%03d", i+1),
+				Content:    "同意",
+			})
+		}
+		return msgs, t0.Add(-time.Minute), replyStart.Add(6 * time.Hour)
+	}
+
+	t.Run("single_session", func(t *testing.T) {
+		t.Parallel()
+		chID := base.NewChannelID()
+		msgs, start, end := buildMessages(chID, "s_m1_single")
+		var sawReplyCue bool
+		var mu sync.Mutex
+		svc := analyze.New(
+			&stubChannels{ch: model.Channel{ID: chID, Name: "TG"}, sess: model.Session{ID: "s_m1_single", ChannelID: chID}, messages: msgs, pageSize: 500},
+			w2bWindowModel{window: 16384},
+			funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+				if err := req.CheckInputBudget(); err != nil {
+					return llm.Response{}, fmt.Errorf("16k budget exceeded: %w", err)
+				}
+				if strings.Contains(req.Messages[0].Text(), "↩(Alice ") {
+					mu.Lock()
+					sawReplyCue = true
+					mu.Unlock()
+				}
+				return llm.Response{Status: "completed", Text: `{"items":[],"chunkSummary":"chunk ok"}`}, nil
+			}),
+			nil, nil, nil,
+		)
+		out, err := svc.Map(t.Context(), analyze.MapInput{
+			ChannelID: chID,
+			SessionID: "s_m1_single",
+			Start:     start.Format(time.RFC3339),
+			End:       end.Format(time.RFC3339),
+			Prompt:    "提取议题",
+			Timezone:  "UTC",
+		})
+		if err != nil {
+			t.Fatalf("single-session Map failed: %v", err)
+		}
+		if out.Stats.SucceededMessages != 600 || out.Stats.FailedMessages != 0 || len(out.FailedChunks) != 0 {
+			t.Fatalf("expected all 600 messages succeeded with 0 failures, got stats=%+v failed=%+v", out.Stats, out.FailedChunks)
+		}
+		if !sawReplyCue {
+			t.Fatalf("expected cross-chunk reply cues ↩(Alice ...) to still be rendered")
+		}
+	})
+
+	t.Run("multi_session", func(t *testing.T) {
+		t.Parallel()
+		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+			ws := workspace.New(store, nil)
+			ch, err := store.EnsureChannel(t.Context(), "telegram", "w2b-m1-multi")
+			if err != nil {
+				t.Fatalf("EnsureChannel: %v", err)
+			}
+			const tablePath = "/collections/w2b/M1MultiBudget"
+			if res, err := ws.CreateTable(adminCtx, jsontext.Value(fmt.Sprintf(`{
+				"path": %q,
+				"fields": [
+					{"name": "主题", "kind": "text", "primary": true},
+					{"name": "message", "kind": "message"}
+				]
+			}`, tablePath)), ""); err != nil || res.Status != "committed" {
+				t.Fatalf("CreateTable: %+v %v", res, err)
+			}
+
+			msgs, start, end := buildMessages(ch.ID, "s_m1_multi")
+			svc := analyze.New(
+				&stubChannels{ch: ch, sess: model.Session{ID: "s_m1_multi", ChannelID: ch.ID}, messages: msgs, pageSize: 500},
+				w2bWindowModel{window: 16384},
+				funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+					if err := req.CheckInputBudget(); err != nil {
+						return llm.Response{}, fmt.Errorf("multi 16k budget exceeded: %w", err)
+					}
+					return llm.Response{Status: "completed", Text: `{"items":[{"主题":"议题","message":"⟦1⟧"}],"chunkSummary":"chunk ok"}`}, nil
+				}),
+				ws, nil, nil,
+			)
+			out, err := svc.Map(adminCtx, analyze.MapInput{
+				Sessions: []analyze.MapSessionRef{{ChannelID: ch.ID, SessionID: "s_m1_multi"}},
+				Start:    start.Format(time.RFC3339),
+				End:      end.Format(time.RFC3339),
+				Prompt:   "提取议题",
+				Table:    tablePath,
+				Timezone: "UTC",
+			})
+			if err != nil {
+				t.Fatalf("multi-session Map failed: %v", err)
+			}
+			if out.Stats.SucceededMessages != 600 || out.Stats.FailedMessages != 0 || len(out.FailedChunks) != 0 {
+				t.Fatalf("expected all 600 multi-session messages succeeded with 0 failures, got stats=%+v failed=%+v", out.Stats, out.FailedChunks)
+			}
+		})
+	})
+}
+
+// M2 regression: poison bisection must NOT leak cross-chunk ReplyAnchors or external payload.quote
+// containing poison content into clean sub-chunks.
+func TestW2BM2PoisonBisectionIsolatesExternalReplyAndQuote(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		withQuote bool
+	}{
+		{name: "external_reply_to_poison", withQuote: false},
+		{name: "external_reply_and_quote_with_poison", withQuote: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			chID := base.NewChannelID()
+			t0 := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+			msgs := make([]model.Message, 0, 800)
+			pad := strings.Repeat(" discussion payload", 3)
+			var maxChunkTok int64
+			for ci := range 2 {
+				dayBase := t0.Add(time.Duration(ci*24) * time.Hour)
+				var chunkTok int64
+				for j := range 400 {
+					idx := ci*400 + j
+					content := fmt.Sprintf("M2_MSG_%03d%s", idx, pad)
+					if idx == 400 {
+						content = "W2B_POISON_TOKEN " + content
+					}
+					m := model.Message{
+						ChannelID:  chID,
+						SessionID:  "grp_m2_poison",
+						ID:         fmt.Sprintf("m2_%04d", idx+1),
+						Time:       dayBase.Add(time.Duration(j) * time.Second),
+						SenderID:   "u_alice",
+						SenderName: "Alice",
+						Type:       "text",
+						Content:    content,
+					}
+					if idx == 650 {
+						m.ReplyTo = "m2_0401" // msgs[400].ID
+						if tc.withQuote {
+							m.Payload = mustJSON(t, `{"quote":{"messageID":"m2_0401","senderName":"Alice","content":"W2B_POISON_TOKEN quoted text"}}`)
+						}
+					}
+					chunkTok += analyze.EstimateMessageTokens(m)
+					msgs = append(msgs, m)
+				}
+				if chunkTok > maxChunkTok {
+					maxChunkTok = chunkTok
+				}
+			}
+			chunkBudget := int64(float64(maxChunkTok+200) * 1.15)
+
+			svc := analyze.New(
+				&stubChannels{ch: model.Channel{ID: chID, Name: "TG"}, sess: model.Session{ID: "grp_m2_poison", ChannelID: chID}, messages: msgs, pageSize: 500},
+				stubModels{},
+				funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+					if strings.Contains(req.Messages[0].Text(), "W2B_POISON_TOKEN") {
+						return llm.Response{}, llm.ErrContentFilter.New("blocked by content policy")
+					}
+					return llm.Response{Status: "completed", Text: `{"items":[{"title":"ok","content":"clean"}],"chunkSummary":"clean slice"}`}, nil
+				}),
+				nil, nil, nil,
+			)
+			svc.SetChunkBudget(chunkBudget)
+			svc.SetRetryBackoffs(0, 0)
+
+			out, err := svc.Map(t.Context(), analyze.MapInput{
+				ChannelID:      chID,
+				SessionID:      "grp_m2_poison",
+				Start:          t0.Add(-time.Minute).Format(time.RFC3339),
+				End:            msgs[len(msgs)-1].Time.Add(time.Minute).Format(time.RFC3339),
+				Prompt:         "Extract",
+				MaxConcurrency: 4,
+			})
+			if err != nil {
+				t.Fatalf("Map failed: %v", err)
+			}
+			if out.Stats.SucceededMessages < 784 || out.Stats.FailedMessages > 16 || len(out.FailedChunks) != 1 {
+				t.Fatalf("poison leaked into clean replying sub-chunk: succeeded=%d (want >=784), failed=%d (want <=16), failedChunks=%+v",
+					out.Stats.SucceededMessages, out.Stats.FailedMessages, out.FailedChunks)
+			}
+		})
+	}
+}
+
+// M3 regression: non-emoji symbols like ✓, ✗, ⌘, 🅈🄴🅂 in sticker content must NOT be filtered as noise,
+// while true emoji-only stickers (😂, 👍🏻, 👨‍👩‍👧‍👦, 🇨🇳, 1️⃣) remain filtered.
+func TestW2BM3StickerNoiseFilterExcludesNonEmojiSymbols(t *testing.T) {
+	t.Parallel()
+	mediaSticker := mustJSON(t, `[{"type":"sticker","url":"media://s_m3"}]`)
+
+	keepSymbols := []string{"✓", "✗", "⌘", "🅈🄴🅂"}
+	msgs := make([]model.Message, 0, len(keepSymbols))
+	t0 := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	for i, sym := range keepSymbols {
+		for _, withMedia := range []bool{false, true} {
+			m := model.Message{
+				ID:         fmt.Sprintf("sym_%d_%v", i, withMedia),
+				Time:       t0.Add(time.Duration(i) * time.Minute),
+				SenderID:   "u_alice",
+				SenderName: "Alice",
+				Type:       "sticker",
+				Content:    sym,
+			}
+			if withMedia {
+				m.Media = mediaSticker
+			}
+			if analyze.IsNoiseMessage(m) {
+				t.Fatalf("non-emoji sticker %q (withMedia=%v) must NOT be filtered as noise", sym, withMedia)
+			}
+			if !withMedia {
+				msgs = append(msgs, m)
+			}
+		}
+	}
+
+	tr, _ := analyze.BuildChunkTranscript(analyze.TranscriptInput{
+		ChannelID:       base.ChannelID("ch_m3"),
+		SessionID:       "s_m3",
+		Messages:        msgs,
+		Location:        time.UTC,
+		UseLocalAnchors: true,
+	})
+	for _, sym := range keepSymbols {
+		if !strings.Contains(tr, sym) {
+			t.Fatalf("expected non-emoji sticker %q to enter transcript:\n%s", sym, tr)
+		}
+	}
+
+	for _, emoji := range []string{"😂", "👍🏻", "👨‍👩‍👧‍👦", "🇨🇳", "1️⃣"} {
+		if !analyze.IsNoiseMessage(model.Message{Type: "sticker", Content: emoji, Media: mediaSticker}) {
+			t.Fatalf("emoji-only sticker %q must still be filtered as noise", emoji)
+		}
+	}
+}
+
+// M4 regression: sanitizing leaked ⟦n⟧ must NEVER rewrite unrelated lines, leading indentation, or internal spacing.
+func TestW2BM4SanitizeLocalAnchorsPreservesMultilineIndentAndInternalSpaces(t *testing.T) {
+	t.Parallel()
+	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		ch, err := store.EnsureChannel(t.Context(), "telegram", "w2b-m4-indent")
+		if err != nil {
+			t.Fatalf("EnsureChannel: %v", err)
+		}
+		const tablePath = "/collections/w2b/M4IndentPreserve"
+		if res, err := ws.CreateTable(adminCtx, jsontext.Value(fmt.Sprintf(`{
+			"path": %q,
+			"fields": [
+				{"name": "主题", "kind": "text", "primary": true},
+				{"name": "讨论要点", "kind": "text"},
+				{"name": "message", "kind": "message"}
+			]
+		}`, tablePath)), ""); err != nil || res.Status != "committed" {
+			t.Fatalf("CreateTable: %+v %v", res, err)
+		}
+
+		t0 := time.Date(2026, 12, 22, 11, 0, 0, 0, time.UTC)
+		msgs := []model.Message{
+			{ChannelID: ch.ID, SessionID: "grp_m4", ID: "m1", Time: t0, SenderID: "u_alice", SenderName: "Alice", Type: "text", Content: "PR #39 issue #12"},
+		}
+		const rawMultiline = "PR #39 issue #12 ⟦3⟧\n    print('a  b')"
+		const wantMultiline = "PR #39 issue #12\n    print('a  b')"
+
+		svc := analyze.New(
+			&stubChannels{ch: ch, sess: model.Session{ID: "grp_m4", ChannelID: ch.ID}, messages: msgs},
+			stubModels{},
+			funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+				raw, _ := json.Marshal(map[string]any{
+					"chunkSummary": rawMultiline,
+					"items": []map[string]any{{
+						"主题":      "代码缩进保留验证",
+						"讨论要点":    rawMultiline,
+						"message": "⟦1⟧",
+					}},
+				})
+				return llm.Response{Status: "completed", Text: string(raw)}, nil
+			}),
+			ws, nil, nil,
+		)
+		out, err := svc.Map(adminCtx, analyze.MapInput{
+			ChannelID: ch.ID, SessionID: "grp_m4",
+			Start: t0.Add(-time.Minute).Format(time.RFC3339), End: t0.Add(time.Hour).Format(time.RFC3339),
+			Prompt: "提取记录", Table: tablePath,
+		})
+		if err != nil {
+			t.Fatalf("Map failed: %v", err)
+		}
+		if len(out.Chunks) != 1 || out.Chunks[0].Summary != wantMultiline {
+			t.Fatalf("chunkSummary mismatch:\ngot:  %q\nwant: %q", out.Chunks[0].Summary, wantMultiline)
+		}
+		targetJSON, _ := json.Marshal(tablePath)
+		page, err := ws.Rows(adminCtx, targetJSON, jsontext.Value(`{"keys":"name","limit":10}`))
+		if err != nil || len(page.Items) != 1 {
+			t.Fatalf("ws.Rows: %v len=%d", err, len(page.Items))
+		}
+		var gotPoints string
+		_ = json.Unmarshal(page.Items[0].Values["讨论要点"], &gotPoints)
+		if gotPoints != wantMultiline {
+			t.Fatalf("persisted 讨论要点 mismatch:\ngot:  %q\nwant: %q", gotPoints, wantMultiline)
+		}
+	})
+}

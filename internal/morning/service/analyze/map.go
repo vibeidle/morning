@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -681,7 +682,8 @@ func (s *Service) runFreeMap(
 	budget int64,
 	writeState *tableWriteState,
 ) (MapOutput, error) {
-	chunks := PartitionMessagesInLocation(msgs, budget, false, cfg.loc)
+	replyAnchors := buildReplyAnchors(allMsgs)
+	chunks := partitionMessagesWithAnchors(msgs, budget, false, cfg.loc, replyAnchors)
 	if len(chunks) > maxMapWorkUnits {
 		return MapOutput{}, errors.ErrInvalidArgument.Newf(
 			"analyze.map work budget exceeded: estimated %d work units exceeds limit %d; split the call into smaller time windows",
@@ -694,7 +696,6 @@ func (s *Service) runFreeMap(
 	maxConc := resolveMapConcurrency(in.MaxConcurrency, len(chunks))
 	parentID := parentTraceID(ctx)
 	unitHeader := formatUnitStatsHeader(overallStats)
-	replyAnchors := buildReplyAnchors(allMsgs)
 	pctx := setPlaceholderContext{
 		stats:              overallStats,
 		bucketDate:         cfg.startTime.In(cfg.loc).Format(time.DateOnly),
@@ -771,6 +772,7 @@ func (s *Service) runFreeMap(
 			&strictDowngraded,
 			nil,
 			false,
+			false,
 		)
 		if res.err == nil && len(res.items) > 0 && writeState != nil {
 			if countProjectableItems(res.items, in.ChannelID, cfg.tbl) == 0 {
@@ -820,7 +822,6 @@ func (s *Service) runFreeMap(
 			cfg.validationSchema,
 			chSlice,
 			res,
-			replyAnchors,
 			nil,
 			unitHeader,
 			in.ChannelID,
@@ -1064,10 +1065,11 @@ func (s *Service) runBucketedMap(
 		return out, nil
 	}
 
+	replyAnchors := buildReplyAnchors(allMsgs)
 	estimatedWorkUnits := 0
 	totalChunks := 0
 	for i := range units {
-		units[i].chunks = PartitionMessagesInLocation(units[i].filteredMsgs, budget, false, cfg.loc)
+		units[i].chunks = partitionMessagesWithAnchors(units[i].filteredMsgs, budget, false, cfg.loc, replyAnchors)
 		totalChunks += len(units[i].chunks)
 		estimatedWorkUnits += len(units[i].chunks)
 		if len(units[i].chunks) > 1 {
@@ -1082,7 +1084,6 @@ func (s *Service) runBucketedMap(
 	}
 	workBudget := newWorkUnitBudget(estimatedWorkUnits, maxMapWorkUnits)
 	var strictDowngraded atomic.Bool
-	replyAnchors := buildReplyAnchors(allMsgs)
 
 	// For grain == "session", if match hits an existing row in target table, inject previous business state via OpenRowHint.
 	var sessionOpenRows []OpenRowHint
@@ -1354,6 +1355,7 @@ func (s *Service) runBucketedMap(
 					&strictDowngraded,
 					nil,
 					len(st.unit.chunks) == 1,
+					false,
 				)
 			}, func(res chunkExecResult) {
 				doneCh <- taskCompletion{isReduce: false, unitIdx: uIdx, chunkIdx: cIdx, res: res}
@@ -2273,20 +2275,22 @@ func (s *Service) executeChunkWithSplit(
 	strictDowngraded *atomic.Bool,
 	probeState *poisonSplitState,
 	splitNeedsExtraReduce bool,
+	suppressExternalQuote bool,
 ) chunkExecResult {
 	transcript, meta := BuildChunkTranscript(TranscriptInput{
-		ChannelID:       channelID,
-		SessionID:       sessionID,
-		ChannelLabel:    channelLabel,
-		SessionName:     sessionName,
-		Messages:        chSlice.Messages,
-		Overlap:         overlapMsgs,
-		ReplyAnchors:    replyAnchors,
-		OpenRows:        openRows,
-		UnitStats:       unitHeader,
-		LookupContact:   func(senderID string) string { return contacts[senderID].preferred },
-		Location:        loc,
-		UseLocalAnchors: true,
+		ChannelID:             channelID,
+		SessionID:             sessionID,
+		ChannelLabel:          channelLabel,
+		SessionName:           sessionName,
+		Messages:              chSlice.Messages,
+		Overlap:               overlapMsgs,
+		ReplyAnchors:          replyAnchors,
+		OpenRows:              openRows,
+		UnitStats:             unitHeader,
+		LookupContact:         func(senderID string) string { return contacts[senderID].preferred },
+		Location:              loc,
+		UseLocalAnchors:       true,
+		SuppressExternalQuote: suppressExternalQuote,
 	})
 	var idResolver *chunkIdentityResolver
 	if tbl != nil && len(nonSetIdentityFields) > 0 {
@@ -2354,13 +2358,13 @@ func (s *Service) executeChunkWithSplit(
 			mid := len(chSlice.Messages) / 2
 			leftCh := makeSubChunkFromMessages(chSlice.Messages[:mid], chSlice.Degraded)
 			rightCh := makeSubChunkFromMessages(chSlice.Messages[mid:], chSlice.Degraded)
-			leftRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, leftCh, overlapMsgs, replyAnchors, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false)
+			leftRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, leftCh, overlapMsgs, replyAnchors, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false, suppressExternalQuote)
 			var rightOverlap []model.Message
 			if len(leftCh.Messages) > 0 && len(overlapMsgs) > 0 {
 				take := min(len(overlapMsgs), len(leftCh.Messages))
 				rightOverlap = leftCh.Messages[len(leftCh.Messages)-take:]
 			}
-			rightRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, rightCh, rightOverlap, replyAnchors, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false)
+			rightRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, rightCh, rightOverlap, replyAnchors, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false, suppressExternalQuote)
 			if singleRow {
 				if leftRes.err == nil && len(leftRes.items) == 0 {
 					leftRes.err = errors.ErrInvalidArgument.New("split sub-chunk produced 0 rows (expected strictly 1 row)")
@@ -2662,7 +2666,6 @@ func (s *Service) bisectPoisonChunk(
 	validationSchema *jsonschema.Schema,
 	chSlice Chunk,
 	origRes chunkExecResult,
-	replyAnchors map[string]model.Message,
 	openRows []OpenRowHint,
 	unitHeader string,
 	channelID base.ChannelID,
@@ -2699,15 +2702,15 @@ func (s *Service) bisectPoisonChunk(
 	leftCh := makeSubChunkFromMessages(chSlice.Messages[:mid], chSlice.Degraded)
 	rightCh := makeSubChunkFromMessages(chSlice.Messages[mid:], chSlice.Degraded)
 
-	// Omit overlap during poison bisection so a poison message at the boundary of leftCh
-	// cannot contaminate rightCh (or leak across chunk boundaries).
+	// Omit overlap, cross-chunk ReplyAnchors, and external payload.quote during poison bisection so
+	// a poison message in one half cannot contaminate the clean half via reply/quote snippets.
 	leftRes := s.executeChunkWithSplit(
 		ctx, resolved, prompt, outputSchema, validationSchema,
-		leftCh, nil, replyAnchors, openRows, unitHeader,
+		leftCh, nil, nil, openRows, unitHeader,
 		channelID, sessionID, channelLabel, sessionName,
 		contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
 		anchorDateFields, selectOptionGuidance,
-		false, chunkIndex, 1, false, workBudget, strictDowngraded, state, false,
+		false, chunkIndex, 1, false, workBudget, strictDowngraded, state, false, true,
 	)
 	if leftRes.err == nil {
 		state.hasSuccess = true
@@ -2719,11 +2722,11 @@ func (s *Service) bisectPoisonChunk(
 	} else {
 		rightRes = s.executeChunkWithSplit(
 			ctx, resolved, prompt, outputSchema, validationSchema,
-			rightCh, nil, replyAnchors, openRows, unitHeader,
+			rightCh, nil, nil, openRows, unitHeader,
 			channelID, sessionID, channelLabel, sessionName,
 			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
 			anchorDateFields, selectOptionGuidance,
-			false, chunkIndex, 1, false, workBudget, strictDowngraded, state, false,
+			false, chunkIndex, 1, false, workBudget, strictDowngraded, state, false, true,
 		)
 		if rightRes.err == nil {
 			state.hasSuccess = true
@@ -2733,7 +2736,7 @@ func (s *Service) bisectPoisonChunk(
 	if leftRes.err != nil && ctx.Err() == nil && !errors.Is(leftRes.err, errProbeBudgetExhausted) {
 		leftRes = s.bisectPoisonChunk(
 			ctx, resolved, prompt, outputSchema, validationSchema,
-			leftCh, leftRes, replyAnchors, openRows, unitHeader,
+			leftCh, leftRes, openRows, unitHeader,
 			channelID, sessionID, channelLabel, sessionName,
 			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
 			anchorDateFields, selectOptionGuidance,
@@ -2743,7 +2746,7 @@ func (s *Service) bisectPoisonChunk(
 	if rightRes.err != nil && ctx.Err() == nil && !errors.Is(rightRes.err, errProbeBudgetExhausted) {
 		rightRes = s.bisectPoisonChunk(
 			ctx, resolved, prompt, outputSchema, validationSchema,
-			rightCh, rightRes, replyAnchors, openRows, unitHeader,
+			rightCh, rightRes, openRows, unitHeader,
 			channelID, sessionID, channelLabel, sessionName,
 			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
 			anchorDateFields, selectOptionGuidance,
@@ -2827,31 +2830,70 @@ func stripCodeFence(s string) string {
 	return strings.TrimSpace(rest)
 }
 
-var (
-	reBracketedLocalAnchors = regexp.MustCompile(`[\(（\[]\s*⟦\d+⟧(?:\s*[,，、\-–—~]\s*⟦\d+⟧)*\s*[\)）\]]`)
-	reBareLocalAnchors      = regexp.MustCompile(`⟦\d+⟧(?:\s*[-–—~]\s*⟦\d+⟧)*`)
-	reMultiHorizSpace       = regexp.MustCompile(`[ \t]{2,}`)
-	reSpaceBeforePunct      = regexp.MustCompile(`[ \t]+([,.;:!?，。；：！？、）\)\]])`)
-)
+var reLeakedLocalAnchor = regexp.MustCompile(`[\(（\[]\s*⟦\d+⟧(?:\s*[,，、\-–—~]\s*⟦\d+⟧)*\s*[\)）\]]|⟦\d+⟧(?:\s*[-–—~]\s*⟦\d+⟧)*`)
 
-// sanitizeLocalAnchorsInText removes leaked ⟦n⟧ local anchors from prose fields and chunkSummary.
+func isHorizSpaceByte(b byte) bool {
+	return b == ' ' || b == '\t'
+}
+
+func isFollowingPunctRune(r rune) bool {
+	switch r {
+	case ',', '.', ';', ':', '!', '?', ')', ']', '，', '。', '；', '：', '！', '？', '、', '）', '】':
+		return true
+	}
+	return false
+}
+
+// sanitizeLocalAnchorsInText surgically removes leaked ⟦n⟧ local anchors (and enclosing brackets/single adjacent separator)
+// without touching unrelated lines, indentation, or internal spacing.
 // It NEVER strips #n patterns so genuine references like "PR #39" or "issue #12" remain intact.
 func sanitizeLocalAnchorsInText(s string) string {
 	if !strings.Contains(s, "⟦") {
 		return s
 	}
-	out := reBracketedLocalAnchors.ReplaceAllString(s, "")
-	out = reBareLocalAnchors.ReplaceAllString(out, "")
-	if out == s {
+	matches := reLeakedLocalAnchor.FindAllStringIndex(s, -1)
+	if len(matches) == 0 {
 		return s
 	}
-	lines := strings.Split(out, "\n")
-	for i, line := range lines {
-		line = reMultiHorizSpace.ReplaceAllString(line, " ")
-		line = reSpaceBeforePunct.ReplaceAllString(line, "$1")
-		lines[i] = strings.TrimSpace(line)
+	var b strings.Builder
+	b.Grow(len(s))
+	cursor := 0
+	atLineStart := true
+	for _, m := range matches {
+		start, end := m[0], m[1]
+		if start < cursor {
+			continue
+		}
+		seg := s[cursor:start]
+		if len(seg) > 0 {
+			last := seg[len(seg)-1]
+			atLineStart = last == '\n' || last == '\r'
+		}
+		hasLeftSpace := len(seg) > 0 && isHorizSpaceByte(seg[len(seg)-1])
+		hasRightSpace := end < len(s) && isHorizSpaceByte(s[end])
+		rightIsLineEndOrPunct := end == len(s) || s[end] == '\n' || s[end] == '\r'
+		if !rightIsLineEndOrPunct && end < len(s) {
+			r, _ := utf8.DecodeRuneInString(s[end:])
+			rightIsLineEndOrPunct = isFollowingPunctRune(r)
+		}
+
+		switch {
+		case hasLeftSpace && hasRightSpace:
+			b.WriteString(seg)
+			cursor = end + 1
+		case hasLeftSpace && rightIsLineEndOrPunct:
+			b.WriteString(seg[:len(seg)-1])
+			cursor = end
+		case atLineStart && hasRightSpace:
+			b.WriteString(seg)
+			cursor = end + 1
+		default:
+			b.WriteString(seg)
+			cursor = end
+		}
 	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
+	b.WriteString(s[cursor:])
+	return b.String()
 }
 
 func sanitizeItemLocalAnchors(item map[string]jsontext.Value, tbl *resolvedTableInfo) {

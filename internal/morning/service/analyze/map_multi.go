@@ -157,10 +157,11 @@ func (s *Service) runMultiSessionMap(
 
 	buildSessionUnits := func(sess *multiSessionState, allMsgs, msgs []model.Message, retain bool) (int, int, []*multiUnitState) {
 		var contacts map[string]contactProfile
+		replyAnchors := buildReplyAnchors(allMsgs)
 		if retain {
 			contacts = s.preloadContacts(ctx, sess.ref.ChannelID, allMsgs)
 			sess.contacts = contacts
-			sess.replyAnchors = buildReplyAnchors(allMsgs)
+			sess.replyAnchors = replyAnchors
 		}
 		if cfg.bucketizer != nil {
 			rawUnits := cfg.bucketizer.Bucketize(sess.ref.ChannelID, cfg.startTime, cfg.endTime, allMsgs, msgs, cfg.loc, contacts)
@@ -172,7 +173,7 @@ func (s *Service) runMultiSessionMap(
 			neededUnits := 0
 			totalChunks := 0
 			for ui := range rawUnits {
-				rawUnits[ui].chunks = PartitionMessagesInLocation(rawUnits[ui].filteredMsgs, chunkBudget, false, cfg.loc)
+				rawUnits[ui].chunks = partitionMessagesWithAnchors(rawUnits[ui].filteredMsgs, chunkBudget, false, cfg.loc, replyAnchors)
 				totalChunks += len(rawUnits[ui].chunks)
 				neededUnits += len(rawUnits[ui].chunks)
 				if len(rawUnits[ui].chunks) > 1 {
@@ -214,7 +215,7 @@ func (s *Service) runMultiSessionMap(
 			return neededUnits, totalChunks, units
 		}
 
-		chunks := PartitionMessagesInLocation(msgs, chunkBudget, false, cfg.loc)
+		chunks := partitionMessagesWithAnchors(msgs, chunkBudget, false, cfg.loc, replyAnchors)
 		neededUnits := len(chunks)
 		totalChunks := len(chunks)
 		if !retain || neededUnits == 0 {
@@ -559,13 +560,12 @@ func (s *Service) runMultiSessionMap(
 	}
 
 	type deferredPoisonTask struct {
-		sessIdx      int
-		unitIdx      int
-		chunkIdx     int
-		chSlice      Chunk
-		contacts     map[string]contactProfile
-		replyAnchors map[string]model.Message
-		openRows     []OpenRowHint
+		sessIdx  int
+		unitIdx  int
+		chunkIdx int
+		chSlice  Chunk
+		contacts map[string]contactProfile
+		openRows []OpenRowHint
 	}
 
 	nextSessionIdx := 0
@@ -676,6 +676,7 @@ func (s *Service) runMultiSessionMap(
 					&strictDowngraded,
 					nil,
 					reserveReduceOnSplit,
+					false,
 				)
 			}, func(res chunkExecResult) {
 				doneCh <- taskCompletion{isReduce: false, sessIdx: sIdx, unitIdx: uIdx, chunkIdx: cIdx, res: res}
@@ -720,13 +721,12 @@ func (s *Service) runMultiSessionMap(
 					chCopy := chSlice
 					chCopy.Messages = append([]model.Message(nil), chSlice.Messages...)
 					deferredPoison = append(deferredPoison, deferredPoisonTask{
-						sessIdx:      comp.sessIdx,
-						unitIdx:      comp.unitIdx,
-						chunkIdx:     ci,
-						chSlice:      chCopy,
-						contacts:     sess.contacts,
-						replyAnchors: sess.replyAnchors,
-						openRows:     sess.openRows,
+						sessIdx:  comp.sessIdx,
+						unitIdx:  comp.unitIdx,
+						chunkIdx: ci,
+						chSlice:  chCopy,
+						contacts: sess.contacts,
+						openRows: sess.openRows,
 					})
 				}
 				u.finished = true
@@ -859,7 +859,6 @@ func (s *Service) runMultiSessionMap(
 				cfg.validationSchema,
 				task.chSlice,
 				origRes,
-				task.replyAnchors,
 				task.openRows,
 				u.unitHeader,
 				sess.ref.ChannelID,
