@@ -708,9 +708,13 @@ func (s *Service) runFreeMap(
 	resolvedSet := resolveSetMap(cfg.setByFieldName, pctx)
 
 	results := make([]chunkExecResult, len(chunks))
+	chunkWrites := make([]writeCommitState, len(chunks))
+	type freePendingEntry struct {
+		chunkIdx int
+		items    []map[string]jsontext.Value
+	}
 	var pendingMu sync.Mutex
-	var pendingItems []map[string]jsontext.Value
-	var pendingChunks int
+	var pendingEntries []freePendingEntry
 	var commitMu sync.Mutex
 	var firstWriteErr error
 
@@ -719,19 +723,37 @@ func (s *Service) runFreeMap(
 			return
 		}
 		pendingMu.Lock()
-		if len(pendingItems) == 0 || (!force && pendingChunks < incrementalWriteStep) {
+		if len(pendingEntries) == 0 || (!force && len(pendingEntries) < incrementalWriteStep) {
 			pendingMu.Unlock()
 			return
 		}
-		batch := pendingItems
-		pendingItems = nil
-		pendingChunks = 0
+		entries := pendingEntries
+		pendingEntries = nil
 		pendingMu.Unlock()
+
+		totalItems := 0
+		for _, e := range entries {
+			totalItems += len(e.items)
+		}
+		batch := make([]map[string]jsontext.Value, 0, totalItems)
+		for _, e := range entries {
+			batch = append(batch, e.items...)
+		}
 
 		commitMu.Lock()
 		defer commitMu.Unlock()
-		if err := s.commitTableItems(ctx, writeState, in.ChannelID, batch, contacts); err != nil && firstWriteErr == nil {
-			firstWriteErr = err
+		err := s.commitTableItems(ctx, writeState, in.ChannelID, batch, contacts)
+		if err != nil {
+			if firstWriteErr == nil {
+				firstWriteErr = err
+			}
+			for _, e := range entries {
+				chunkWrites[e.chunkIdx] = writeCommitState{committed: false, err: err}
+			}
+			return
+		}
+		for _, e := range entries {
+			chunkWrites[e.chunkIdx] = writeCommitState{committed: true}
 		}
 	}
 
@@ -780,8 +802,7 @@ func (s *Service) runFreeMap(
 				markZeroProjectionFailure(chSlice, &res, idx+1)
 			} else {
 				pendingMu.Lock()
-				pendingItems = append(pendingItems, res.items...)
-				pendingChunks++
+				pendingEntries = append(pendingEntries, freePendingEntry{chunkIdx: idx, items: res.items})
 				pendingMu.Unlock()
 				flushPending(false)
 			}
@@ -846,8 +867,7 @@ func (s *Service) runFreeMap(
 				markZeroProjectionFailure(chSlice, &recovered, i+1)
 			} else {
 				pendingMu.Lock()
-				pendingItems = append(pendingItems, recovered.items...)
-				pendingChunks++
+				pendingEntries = append(pendingEntries, freePendingEntry{chunkIdx: i, items: recovered.items})
 				pendingMu.Unlock()
 				flushPending(false)
 			}
@@ -949,6 +969,87 @@ func (s *Service) runFreeMap(
 					Messages: extractGapMessages(chSlice.Messages),
 				})
 			}
+			continue
+		}
+		if writeState != nil && len(res.items) > 0 && (!chunkWrites[i].committed || chunkWrites[i].err != nil) {
+			writeErrMsg := formatTableWriteError(chunkWrites[i].err)
+			if len(res.subFailures) > 0 {
+				unpersistedCount := max(len(chSlice.Messages)-subFailedMsgs, 0)
+				out.Stats.FailedChunks++
+				out.Stats.FailedMessages += unpersistedCount
+				unpersistedGaps := filterGapMessagesByIDs(extractGapMessages(chSlice.Messages), res.succeededMsgIDs)
+				if len(unpersistedGaps) == 0 {
+					unpersistedGaps = extractGapMessages(chSlice.Messages)
+				}
+				gapStart, gapEnd, gapStartID, gapEndID := gapBoundsFromMessages(unpersistedGaps, startISO, endISO, chSlice.StartMsgID, chSlice.EndMsgID)
+				out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
+					Index:        i + 1,
+					Start:        gapStart,
+					End:          gapEnd,
+					StartMsgID:   gapStartID,
+					EndMsgID:     gapEndID,
+					MessageCount: unpersistedCount,
+					Error:        writeErrMsg,
+				})
+				failedGapObs = append(failedGapObs, model.RunGapObservation{
+					Gap: model.RunGap{
+						ChannelID:  in.ChannelID,
+						SessionID:  in.SessionID,
+						Start:      gapStart,
+						End:        gapEnd,
+						StartMsgID: gapStartID,
+						EndMsgID:   gapEndID,
+						Error:      writeErrMsg,
+					},
+					Messages: unpersistedGaps,
+				})
+				out.Chunks = append(out.Chunks, MapChunkSummary{
+					Index:        i + 1,
+					Start:        startISO,
+					End:          endISO,
+					StartMsgID:   chSlice.StartMsgID,
+					EndMsgID:     chSlice.EndMsgID,
+					MessageCount: len(chSlice.Messages),
+					Status:       "failed",
+					Usage:        res.usage,
+					Error:        formatSubFailureError(res.subFailures) + "; " + writeErrMsg,
+				})
+				continue
+			}
+			out.Stats.FailedChunks++
+			out.Stats.FailedMessages += len(chSlice.Messages)
+			out.Chunks = append(out.Chunks, MapChunkSummary{
+				Index:        i + 1,
+				Start:        startISO,
+				End:          endISO,
+				StartMsgID:   chSlice.StartMsgID,
+				EndMsgID:     chSlice.EndMsgID,
+				MessageCount: len(chSlice.Messages),
+				Status:       "failed",
+				Usage:        res.usage,
+				Error:        writeErrMsg,
+			})
+			out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
+				Index:        i + 1,
+				Start:        startISO,
+				End:          endISO,
+				StartMsgID:   chSlice.StartMsgID,
+				EndMsgID:     chSlice.EndMsgID,
+				MessageCount: len(chSlice.Messages),
+				Error:        writeErrMsg,
+			})
+			failedGapObs = append(failedGapObs, model.RunGapObservation{
+				Gap: model.RunGap{
+					ChannelID:  in.ChannelID,
+					SessionID:  in.SessionID,
+					Start:      startISO,
+					End:        endISO,
+					StartMsgID: chSlice.StartMsgID,
+					EndMsgID:   chSlice.EndMsgID,
+					Error:      writeErrMsg,
+				},
+				Messages: extractGapMessages(chSlice.Messages),
+			})
 			continue
 		}
 		if len(res.subFailures) > 0 {
@@ -1111,6 +1212,8 @@ func (s *Service) runBucketedMap(
 		finalItem    map[string]jsontext.Value
 		finalSummary string
 		finalErr     error
+		commitOK     bool
+		commitErr    error
 		finished     bool
 	}
 
@@ -1221,19 +1324,39 @@ func (s *Service) runBucketedMap(
 		}()
 	}
 
-	var pendingWriteItems []map[string]jsontext.Value
+	type bucketPendingWrite struct {
+		st   *unitState
+		item map[string]jsontext.Value
+	}
+	var pendingWrites []bucketPendingWrite
 	var firstWriteErr error
 	flushBucketWrites := func(force bool) {
-		if writeState == nil || len(pendingWriteItems) == 0 {
+		if writeState == nil || len(pendingWrites) == 0 {
 			return
 		}
-		if !force && len(pendingWriteItems) < incrementalWriteStep {
+		if !force && len(pendingWrites) < incrementalWriteStep {
 			return
 		}
-		batch := pendingWriteItems
-		pendingWriteItems = nil
-		if err := s.commitTableItems(ctx, writeState, in.ChannelID, batch, contacts); err != nil && firstWriteErr == nil {
-			firstWriteErr = err
+		entries := pendingWrites
+		pendingWrites = nil
+		batch := make([]map[string]jsontext.Value, len(entries))
+		for i, e := range entries {
+			batch[i] = e.item
+		}
+		err := s.commitTableItems(ctx, writeState, in.ChannelID, batch, contacts)
+		if err != nil {
+			if firstWriteErr == nil {
+				firstWriteErr = err
+			}
+			for _, e := range entries {
+				e.st.commitOK = false
+				e.st.commitErr = err
+			}
+			return
+		}
+		for _, e := range entries {
+			e.st.commitOK = true
+			e.st.commitErr = nil
 		}
 	}
 
@@ -1260,7 +1383,7 @@ func (s *Service) runBucketedMap(
 		}
 		st.finalItem = item
 		st.finalSummary = res.summary
-		pendingWriteItems = append(pendingWriteItems, item)
+		pendingWrites = append(pendingWrites, bucketPendingWrite{st: st, item: item})
 	}
 
 	inFlight := 0
@@ -1480,6 +1603,11 @@ func (s *Service) runBucketedMap(
 			out.Stats.Usage = addLLMUsage(out.Stats.Usage, st.reduceResult.usage)
 		}
 		unitFailedLogged := false
+		unitWriteFailed := writeState != nil && st.finalItem != nil && (!st.commitOK || st.commitErr != nil)
+		unitWriteErrMsg := ""
+		if unitWriteFailed {
+			unitWriteErrMsg = formatTableWriteError(st.commitErr)
+		}
 		var unitSucceededIDs []string
 		unitSucceededCount := 0
 		for ci, chSlice := range st.unit.chunks {
@@ -1489,6 +1617,44 @@ func (s *Service) runBucketedMap(
 			endISO := chSlice.RangeEnd.UTC().Format(time.RFC3339Nano)
 			if res.usage != nil {
 				out.Stats.Usage = addLLMUsage(out.Stats.Usage, res.usage)
+			}
+			if unitWriteFailed {
+				unitFailedLogged = true
+				out.Stats.FailedChunks++
+				out.Stats.FailedMessages += len(chSlice.Messages)
+				out.Chunks = append(out.Chunks, MapChunkSummary{
+					Index:        chunkSeq,
+					Start:        startISO,
+					End:          endISO,
+					StartMsgID:   chSlice.StartMsgID,
+					EndMsgID:     chSlice.EndMsgID,
+					MessageCount: len(chSlice.Messages),
+					Status:       "failed",
+					Usage:        res.usage,
+					Error:        unitWriteErrMsg,
+				})
+				out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
+					Index:        chunkSeq,
+					Start:        startISO,
+					End:          endISO,
+					StartMsgID:   chSlice.StartMsgID,
+					EndMsgID:     chSlice.EndMsgID,
+					MessageCount: len(chSlice.Messages),
+					Error:        unitWriteErrMsg,
+				})
+				failedGapObs = append(failedGapObs, model.RunGapObservation{
+					Gap: model.RunGap{
+						ChannelID:  in.ChannelID,
+						SessionID:  in.SessionID,
+						Start:      startISO,
+						End:        endISO,
+						StartMsgID: chSlice.StartMsgID,
+						EndMsgID:   chSlice.EndMsgID,
+						Error:      unitWriteErrMsg,
+					},
+					Messages: extractGapMessages(chSlice.Messages),
+				})
+				continue
 			}
 			subFailedMsgs := 0
 			for si, sf := range res.subFailures {
@@ -1600,6 +1766,9 @@ func (s *Service) runBucketedMap(
 				Summary:      chunkSummary,
 				Usage:        res.usage,
 			})
+		}
+		if unitWriteFailed {
+			continue
 		}
 		if st.finalItem != nil {
 			out.Stats.ExtractedItems++

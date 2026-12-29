@@ -993,3 +993,75 @@ func TestModelTimeoutSentinelCompatibility(t *testing.T) {
 		})
 	})
 }
+
+func TestExecuteRejectsAnalyzeMap(t *testing.T) {
+	t.Parallel()
+	databasetest.RunSQLite(t, func(t *testing.T, h *database.Handle) {
+		var analyzeMapCalls int
+		service, catalog, _, _, ctx := fixture(t, h, func(reg *agenttool.Registry, _ *morningtool.Catalog, _ *accounts) {
+			if err := reg.Register(agenttool.Entry{
+				Definition: agenttool.ToolDefinition{
+					ID:             "analyze.map",
+					Name:           "Analyze map",
+					TimeoutSeconds: 600,
+					InputSchema:    jsontext.Value(`{"type":"object","additionalProperties":true}`),
+				},
+				Execute: func(_ context.Context, _ agenttool.ResolvedTool, _ jsontext.Value) (string, error) {
+					analyzeMapCalls++
+					return `{"ok":true}`, nil
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+
+		_, err := service.Run(ctx, request(`export default () => morning.call("analyze.map", {channelID:"ch",sessionID:"s"})`))
+		if err == nil {
+			t.Fatal("expected temporary execute calling analyze.map to fail")
+		}
+		if !agenttool.IsCorrectable(err) {
+			t.Fatalf("expected Correctable error, got %v", err)
+		}
+		if !errors.Is(err, errors.ErrInvalidArgument) {
+			t.Fatalf("expected ErrInvalidArgument, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "analyze.map cannot be called inside execute (240s deadline); call analyze.map directly via call") {
+			t.Fatalf("unexpected error message: %v", err)
+		}
+		if analyzeMapCalls != 0 {
+			t.Fatalf("analyze.map must not be invoked from temporary execute, got %d calls", analyzeMapCalls)
+		}
+
+		nestedReq := request(`export default () => morning.call("execute", {code: 'export default () => morning.call("analyze.map", {})'})`)
+		nestedReq.Installed, nestedReq.RunOwned = true, true
+		_, err = service.Run(ctx, nestedReq)
+		if err == nil || !agenttool.IsCorrectable(err) || !errors.Is(err, errors.ErrInvalidArgument) {
+			t.Fatalf("expected nested execute calling analyze.map to fail with Correctable ErrInvalidArgument, got %v", err)
+		}
+		if analyzeMapCalls != 0 {
+			t.Fatalf("analyze.map must not be invoked from nested execute, got %d calls", analyzeMapCalls)
+		}
+
+		installedReq := request(`export default () => morning.call("analyze.map", {})`)
+		installedReq.Installed, installedReq.RunOwned = true, true
+		res, err := service.Run(ctx, installedReq)
+		if err != nil {
+			t.Fatalf("expected installed function calling analyze.map to succeed, got %v", err)
+		}
+		if string(res.Output) != `{"ok":true}` || analyzeMapCalls != 1 {
+			t.Fatalf("unexpected installed call result: output=%s calls=%d", res.Output, analyzeMapCalls)
+		}
+
+		resolved, callArgs, err := catalog.ResolveCall(ctx, agenttool.ResolvedTool{ID: "call"}, jsontext.Value(`{"name":"analyze.map","args":{}}`))
+		if err != nil {
+			t.Fatalf("ResolveCall(analyze.map): %v", err)
+		}
+		directOut, _, err := catalog.ExecuteWithReceipt(ctx, resolved, callArgs)
+		if err != nil {
+			t.Fatalf("direct call analyze.map failed: %v", err)
+		}
+		if directOut != `{"ok":true}` || analyzeMapCalls != 2 {
+			t.Fatalf("unexpected direct call result: out=%s calls=%d", directOut, analyzeMapCalls)
+		}
+	})
+}

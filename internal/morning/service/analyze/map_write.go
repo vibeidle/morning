@@ -28,6 +28,45 @@ const (
 	commitWriteTimeout   = 30 * time.Second
 )
 
+type writeCommitState struct {
+	committed bool
+	err       error
+}
+
+func formatTableWriteError(err error) string {
+	if err == nil {
+		return "table write failed: batch not committed"
+	}
+	return "table write failed: " + formatChunkError(err)
+}
+
+func filterGapMessagesByIDs(msgs []model.RunGapMessage, ids []string) []model.RunGapMessage {
+	if len(msgs) == 0 || len(ids) == 0 {
+		return nil
+	}
+	allow := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			allow[id] = struct{}{}
+		}
+	}
+	out := make([]model.RunGapMessage, 0, len(allow))
+	for _, m := range msgs {
+		if _, ok := allow[m.ID]; ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func gapBoundsFromMessages(msgs []model.RunGapMessage, fallbackStart, fallbackEnd, fallbackStartID, fallbackEndID string) (string, string, string, string) {
+	if len(msgs) == 0 {
+		return fallbackStart, fallbackEnd, fallbackStartID, fallbackEndID
+	}
+	first, last := msgs[0], msgs[len(msgs)-1]
+	return first.Time.UTC().Format(time.RFC3339Nano), last.Time.UTC().Format(time.RFC3339Nano), first.ID, last.ID
+}
+
 type fieldStatAccum struct {
 	filled        int
 	total         int
@@ -854,7 +893,7 @@ func (s *Service) commitTableItems(
 			unknownURIs = append(unknownURIs, pr.msgURI)
 		}
 		if len(unknownURIs) > 0 {
-			if err := s.lookupMessageAnchorsByURIs(ctx, st.tbl, unknownURIs, st.existingByURI); err != nil {
+			if err := s.lookupMessageAnchorsByURIs(commitCtx, st.tbl, unknownURIs, st.existingByURI); err != nil {
 				return err
 			}
 		}

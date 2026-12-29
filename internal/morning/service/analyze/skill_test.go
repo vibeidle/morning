@@ -253,6 +253,7 @@ func TestAnalyzeSummarySkillV4MethodologySizeAndPaginationGuidance(t *testing.T)
 			`[start, actualStart]`,
 			`<= 16`,
 			`topSenders[].kind`,
+			"never wrap it inside `execute`",
 		} {
 			if !strings.Contains(seeded.Content, required) {
 				t.Fatalf("v4.2 skill missing required guidance %q", required)

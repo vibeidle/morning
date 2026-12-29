@@ -217,6 +217,12 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 	if name == "ask_user" || name == "call" {
 		return runtime.Operation{}, errors.ErrPermissionDenied.New("Runtime calls must select a concrete capability; ask_user is unavailable")
 	}
+	if name == "analyze.map" {
+		installed, _ := ctx.Value(installedRunKey{}).(bool)
+		if !installed {
+			return runtime.Operation{}, agenttool.Correctable(errors.ErrInvalidArgument.New("analyze.map cannot be called inside execute (240s deadline); call analyze.map directly via call"))
+		}
+	}
 	if channel := runtime.CallChannel(ctx); channel != "" {
 		target, err := s.catalog.ResolveTarget(ctx, name, channel)
 		if err != nil {
