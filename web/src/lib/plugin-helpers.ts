@@ -121,11 +121,16 @@ export type TrackInfo =
   | { mode: "pinned"; ref: string }
   | { mode: "channel"; channel: string };
 
-const SEMVER_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+export const RELEASE_SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
 const SHA40_RE = /^[0-9a-f]{40}$/i;
 
 export function isCommitSHA(ref: string): boolean {
   return SHA40_RE.test(ref.trim());
+}
+
+export function isReleaseSemverTag(ref: string): boolean {
+  return RELEASE_SEMVER_RE.test(ref.trim());
 }
 
 export interface ParsedGitHubSpec {
@@ -237,13 +242,23 @@ export function trackInfoOf(pkg: Pick<PluginPackage, "origin" | "builtin" | "sou
   if (isArchiveSpec(spec) || pkg.update?.directArchive) return { mode: "archive" };
   if (kind === "github") {
     const gh = parseGitHubSpec(spec);
-    if (pkg.update?.state === "pinned" || (gh && !gh.isTreeUrl && SHA40_RE.test(gh.ref))) {
+    if (
+      pkg.update?.state === "pinned" ||
+      (gh && !gh.isTreeUrl && (RELEASE_SEMVER_RE.test(gh.ref) || SHA40_RE.test(gh.ref)))
+    ) {
       return { mode: "pinned", ref: gh?.ref || specRefOf(spec, kind) };
     }
     if (gh?.isTreeUrl) {
       return { mode: "channel", channel: "" };
     }
-    return { mode: "channel", channel: gh?.ref || "" };
+    if (gh?.ref) {
+      return { mode: "channel", channel: gh.ref };
+    }
+    const rev = pkg.source?.revision?.trim() ?? "";
+    if (rev && RELEASE_SEMVER_RE.test(rev)) {
+      return { mode: "channel", channel: "latest" };
+    }
+    return { mode: "channel", channel: "" };
   }
   if (pkg.update?.state === "pinned") {
     return { mode: "pinned", ref: specRefOf(spec, kind) };
@@ -254,6 +269,44 @@ export function trackInfoOf(pkg: Pick<PluginPackage, "origin" | "builtin" | "sou
     return { mode: "pinned", ref };
   }
   return { mode: "channel", channel: ref };
+}
+
+/**
+ * Reduces a plugin source spec to its canonical origin key (matching backend canonicalSourceKey)
+ * for same-source vs cross-source conflict detection (intentionally excluding GitHub subdir).
+ */
+export function canonicalPluginSourceKey(rawSpec: string): string {
+  const trimmed = rawSpec.trim();
+  if (!trimmed) return "";
+  if (/^(\/|~\/|[a-zA-Z]:[\\/])/.test(trimmed)) {
+    const normalized = trimmed.length > 1 ? trimmed.replace(/[\\/]+$/, "") : trimmed;
+    return `local:${normalized}`;
+  }
+  if (/^npm:/i.test(trimmed)) {
+    const base = specBaseOf(trimmed, "npm").replace(/^npm:/i, "").toLowerCase();
+    return `npm:${base}`;
+  }
+  const gh = parseGitHubSpec(trimmed);
+  if (gh) {
+    const [owner = "", rawRepo = ""] = gh.ownerRepo.split("/");
+    const repo = rawRepo.toLowerCase().replace(/\.git$/, "");
+    return `github:${owner.toLowerCase()}/${repo}`;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      parsed.search = "";
+      parsed.hash = "";
+      return parsed.toString();
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
+}
+
+export function sameCanonicalPluginSource(a: string, b: string): boolean {
+  return canonicalPluginSourceKey(a) === canonicalPluginSourceKey(b);
 }
 
 export function specBaseOf(spec: string, kind?: PluginSourceKind): string {
@@ -293,6 +346,7 @@ export function buildSpecForTarget(spec: string, target: string, resolvedSubdir?
     if (!target) return trimmed;
     const subdir = (resolvedSubdir?.trim() || gh.subdir).replace(/^\/+|\/+$/g, "");
     const base = subdir ? `github:${gh.ownerRepo}/${subdir}` : `github:${gh.ownerRepo}`;
+    if (target === "latest") return base;
     return `${base}#${target}`;
   }
   const base = specBaseOf(trimmed, "https");
@@ -541,7 +595,6 @@ export function tokenizeJson(value: unknown): JsonToken[] {
     }));
 }
 
-const RELEASE_SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
 const PSEUDO_PRERELEASE_RE = /^(?:(?:[0-9A-Za-z.-]+\.)?0\.)?\d{14}-[0-9a-f]{12}$/;
 
 function isDevRunningVersion(prerelease: string | undefined, build: string | undefined): boolean {

@@ -314,20 +314,23 @@ describe("Wave F1: Settings -> Plugins & Standalone Detail", () => {
     }) as never);
 
     vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
-      if (path === "/api/v1/plugins/validate") {
+      if (path === "/api/v1/plugins/resolve-source") {
         return ok({
-          name: "expense-log",
-          title: "报销记录",
-          description: "同步报销单",
-          version: "1.0.0",
-          permissions: ["exec"],
-          riskLevel: "elevated",
-          digest: "f".repeat(64),
-          conflict: {
-            kind: "registered",
-            existingOrigin: "local",
-            existingPath: "~/.morning/plugins/expense-log",
-            overwriteBlocked: true,
+          kind: "plugin",
+          plugin: {
+            name: "expense-log",
+            title: "报销记录",
+            description: "同步报销单",
+            version: "1.0.0",
+            permissions: ["exec"],
+            riskLevel: "elevated",
+            digest: "f".repeat(64),
+            conflict: {
+              kind: "registered",
+              existingOrigin: "local",
+              existingPath: "~/.morning/plugins/expense-log",
+              overwriteBlocked: true,
+            },
           },
         });
       }

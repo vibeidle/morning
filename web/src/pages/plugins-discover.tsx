@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/form";
 import type { Schemas } from "@/lib/api";
 import { adminSettingsQuery } from "@/lib/admin-queries";
 import { isIncompatibleMorningVersion, parsePluginSourceInput } from "@/lib/plugin-helpers";
-import { pluginCatalogQuery, pluginListQuery } from "@/lib/plugins";
+import { localizePluginText, localizePluginTitle, pluginCatalogQuery, pluginListQuery } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
@@ -36,7 +36,7 @@ function updatedTimestampOf(entry: CatalogEntry): number {
 }
 
 export default function PluginsDiscoverPage() {
-  useLocale();
+  const locale = useLocale();
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -221,6 +221,12 @@ export default function PluginsDiscoverPage() {
           <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr))]">
             {cards.map(({ entry }, idx) => {
               const installed = installedByName.get(entry.name);
+              const cardTitle = installed
+                ? localizePluginTitle(installed.title || entry.name, installed.titles, locale)
+                : localizePluginTitle(entry.name, undefined, locale);
+              const cardDescription = installed
+                ? localizePluginText(entry.description || installed.description || "", installed.descriptions, locale)
+                : localizePluginText(entry.description ?? "", undefined, locale);
               const incompatible = isIncompatibleMorningVersion(
                 entry.engines?.morning,
                 currentMorningVersion,
@@ -256,10 +262,10 @@ export default function PluginsDiscoverPage() {
                         {sort === "hot" && Boolean(entry.stars) && (
                           <span className="text-xs font-semibold tabular text-muted-foreground">{idx + 1}</span>
                         )}
-                        <span className="truncate text-sm font-semibold text-foreground">{entry.name}</span>
+                        <span className="truncate text-sm font-semibold text-foreground">{cardTitle}</span>
                       </div>
-                      {entry.description && (
-                        <span className="line-clamp-2 text-xs text-muted-foreground">{entry.description}</span>
+                      {cardDescription && (
+                        <span className="line-clamp-2 text-xs text-muted-foreground">{cardDescription}</span>
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">

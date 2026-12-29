@@ -93,36 +93,39 @@ describe("Plugin Install UX & Chat Authoring E2E regressions", () => {
     const previewDigest = "f".repeat(64);
     vi.spyOn(client, "POST").mockImplementation((async (path: string, opts?: { params?: unknown; body?: unknown }) => {
       postCalls.push({ path, params: opts?.params, body: opts?.body });
-      if (path === "/api/v1/plugins/validate") {
+      if (path === "/api/v1/plugins/resolve-source") {
         return ok({
-          name: "fresh-app",
-          version: "1.2.0",
-          digest: previewDigest,
-          riskLevel: "elevated",
-          permissions: ["exec"],
-          visibility: "admin",
-          description: "Fresh app",
-          capabilities: ["exec", "view"],
-          approvedCapabilities: {
+          kind: "plugin",
+          plugin: {
+            name: "fresh-app",
+            version: "1.2.0",
+            digest: previewDigest,
+            riskLevel: "elevated",
             permissions: ["exec"],
             visibility: "admin",
-            domains: ["api.example.com"],
-            skills: ["helper-skill"],
-            rules: [{ key: "daily-sync", trigger: "cron", actionKind: "tool" }],
-            mounts: [
-              { kind: "panel", id: "aside", slot: "channel.aside", channelTypes: ["slack", "telegram"] },
-              { kind: "action", id: "quick-act", placement: "channel.header" },
-            ],
-            tools: [
-              { name: "status", readOnly: true, agentVisible: true },
-              { name: "mutate", readOnly: false, agentVisible: true },
-            ],
+            description: "Fresh app",
+            capabilities: ["exec", "view"],
+            approvedCapabilities: {
+              permissions: ["exec"],
+              visibility: "admin",
+              domains: ["api.example.com"],
+              skills: ["helper-skill"],
+              rules: [{ key: "daily-sync", trigger: "cron", actionKind: "tool" }],
+              mounts: [
+                { kind: "panel", id: "aside", slot: "channel.aside", channelTypes: ["slack", "telegram"] },
+                { kind: "action", id: "quick-act", placement: "channel.header" },
+              ],
+              tools: [
+                { name: "status", readOnly: true, agentVisible: true },
+                { name: "mutate", readOnly: false, agentVisible: true },
+              ],
+            },
+            execWarning: "This plugin can run arbitrary programs on this machine",
+            pages: [{ id: "main", title: "Fresh Home" }],
+            panels: [{ id: "aside", slot: "channel.aside", title: "Aside Panel", channelTypes: ["slack", "telegram"] }],
+            actions: [{ id: "quick-act", placement: "channel.header", title: "Quick Action" }],
+            findings: [{ severity: "warn", category: "network", file: "index.html", line: 3, message: "Calls external URL" }],
           },
-          execWarning: "This plugin can run arbitrary programs on this machine",
-          pages: [{ id: "main", title: "Fresh Home" }],
-          panels: [{ id: "aside", slot: "channel.aside", title: "Aside Panel", channelTypes: ["slack", "telegram"] }],
-          actions: [{ id: "quick-act", placement: "channel.header", title: "Quick Action" }],
-          findings: [{ severity: "warn", category: "network", file: "index.html", line: 3, message: "Calls external URL" }],
         });
       }
       if (path === "/api/v1/plugins/install") {
@@ -254,20 +257,23 @@ describe("Plugin Install UX & Chat Authoring E2E regressions", () => {
     const postCalls: Array<{ path: string; params?: unknown; body?: unknown }> = [];
     vi.spyOn(client, "POST").mockImplementation((async (path: string, opts?: { params?: unknown; body?: unknown }) => {
       postCalls.push({ path, params: opts?.params, body: opts?.body });
-      if (path === "/api/v1/plugins/validate") {
+      if (path === "/api/v1/plugins/resolve-source") {
         return ok({
-          name: "plain-file",
-          version: "1.0.0",
-          digest: "b".repeat(64),
-          riskLevel: "sandboxed",
-          visibility: "admin",
-          description: "Plain file conflict",
-          conflict: {
-            kind: "registered",
-            existingOrigin: "local",
-            existingPath: "/Users/dev/.morning/plugins-empty/plain-file",
-            existingError: "Path exists on disk and is not a directory or symbolic link",
-            overwriteBlocked: true,
+          kind: "plugin",
+          plugin: {
+            name: "plain-file",
+            version: "1.0.0",
+            digest: "b".repeat(64),
+            riskLevel: "sandboxed",
+            visibility: "admin",
+            description: "Plain file conflict",
+            conflict: {
+              kind: "registered",
+              existingOrigin: "local",
+              existingPath: "/Users/dev/.morning/plugins-empty/plain-file",
+              existingError: "Path exists on disk and is not a directory or symbolic link",
+              overwriteBlocked: true,
+            },
           },
         });
       }

@@ -23,9 +23,10 @@ import {
   type PluginJob,
   type PluginPackage,
 } from "@/lib/plugin-helpers";
-import { pluginInUseQuery } from "@/lib/plugins";
+import { localizePluginText, localizePluginTitle, pluginInUseQuery } from "@/lib/plugins";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
+import { useLocale } from "@/locales/runtime";
 import { shared } from "@/locales/shared";
 
 const PACKAGE_NAME_RE = /^[a-z][a-z0-9_-]{0,63}$/;
@@ -209,11 +210,12 @@ export function PluginApproveDialog({
   onConfirm,
   onViewDetail,
 }: {
-  pkg: Pick<PluginPackage, "name" | "title" | "description" | "origin" | "builtin" | "source" | "permissions" | "digest"> | null;
+  pkg: Pick<PluginPackage, "name" | "title" | "titles" | "description" | "descriptions" | "origin" | "builtin" | "source" | "permissions" | "digest"> | null;
   onClose: () => void;
   onConfirm: () => Promise<void>;
   onViewDetail?: () => void;
 }) {
+  const locale = useLocale();
   const [agreeExec, setAgreeExec] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -232,7 +234,8 @@ export function PluginApproveDialog({
   const extraPerms = (pkg.permissions ?? []).filter((k) => !(PERMISSION_ORDER as readonly string[]).includes(k));
   const allPerms = [...perms, ...extraPerms];
   const hasExec = allPerms.includes("exec");
-  const title = pkg.title || pkg.name;
+  const title = localizePluginTitle(pkg.title || pkg.name, pkg.titles, locale);
+  const description = localizePluginText(pkg.description, pkg.descriptions, locale);
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
@@ -246,7 +249,7 @@ export function PluginApproveDialog({
               </Badge>
             </span>
           }
-          description={pkg.description || undefined}
+          description={description || undefined}
         />
 
         {allPerms.length > 0 && (
@@ -632,7 +635,9 @@ function PluginSwitchVersionDialogBody({
     queryFn: async (): Promise<Schemas["http.PluginSwitchVersionResp"]> => {
       if (usePreserveSource && request.sourceSpec) {
         const validated = await unwrap<Schemas["http.PluginPreviewResp"]>(
-          client.POST("/api/v1/plugins/validate", { body: { source: request.sourceSpec } }),
+          client.POST("/api/v1/plugins/validate", {
+            body: { source: request.sourceSpec, pluginName: request.pluginName },
+          }),
         );
         const oldPerms = new Set(request.currentPermissions ?? []);
         const addedPermissions = (validated.permissions ?? []).filter((p) => !oldPerms.has(p));
@@ -928,10 +933,11 @@ export function PluginArchiveUpdateDialog({
   onClose,
   onUpdated,
 }: {
-  pkg: Pick<PluginPackage, "name" | "title" | "version" | "origin" | "builtin" | "permissions" | "source" | "update"> | null;
+  pkg: Pick<PluginPackage, "name" | "title" | "titles" | "version" | "origin" | "builtin" | "permissions" | "source" | "update"> | null;
   onClose: () => void;
   onUpdated: (name: string, nextVersion: string) => void;
 }) {
+  const locale = useLocale();
   const [agreedDigest, setAgreedDigest] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState("");
@@ -950,14 +956,17 @@ export function PluginArchiveUpdateDialog({
     staleTime: 0,
     queryFn: async () =>
       unwrap<Schemas["http.PluginPreviewResp"]>(
-        client.POST("/api/v1/plugins/validate", { body: { source: sourceSpec } }),
+        client.POST("/api/v1/plugins/validate", {
+          body: { source: sourceSpec, ...(pkg?.name ? { pluginName: pkg.name } : {}) },
+        }),
       ),
   });
 
   if (!pkg) return null;
 
   const preview = previewQuery.data;
-  const displayName = pkg.title && pkg.title.length <= 20 ? pkg.title : pkg.name;
+  const localizedTitle = localizePluginTitle(pkg.title || pkg.name, pkg.titles, locale);
+  const displayName = localizedTitle && localizedTitle.length <= 20 ? localizedTitle : pkg.name;
   const isLocalSource = sourceKindOf(pkg) === "local";
   const toVersion = formatDirectUpdateVersion(pkg.version, preview?.version, preview?.digest, pkg.update?.revision);
   const oldPerms = new Set(pkg.permissions ?? []);

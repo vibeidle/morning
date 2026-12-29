@@ -654,22 +654,25 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       return ok({});
     }) as never);
     vi.spyOn(client, "POST").mockImplementation((async (path: string, opts?: { body?: { source?: string } }) => {
-      if (path === "/api/v1/plugins/validate") {
+      if (path === "/api/v1/plugins/resolve-source") {
         const isBeta = opts?.body?.source?.includes("#beta");
         return ok({
-          name: "multi-ver",
-          version: isBeta ? "2.0.0-beta.1" : "1.0.0",
-          description: "简短介绍",
-          readme: isBeta ? "# Beta Readme正文" : "# Stable Readme正文",
-          changelog: isBeta ? "## Beta 变更日志" : "## Stable 变更日志",
-          digest: isBeta ? "2".repeat(64) : "1".repeat(64),
-          permissions: ["exec"],
-          channels: { latest: "1.0.0", beta: "2.0.0-beta.1" },
-          availableVersions: [
-            { version: "2.0.0-beta.1", publishedAt: "2026-12-24", channels: ["beta"] },
-            { version: "1.0.0", publishedAt: "2026-12-20", channels: ["latest"], current: !isBeta },
-            { version: "0.9.0", publishedAt: "2026-12-10" },
-          ],
+          kind: "plugin",
+          plugin: {
+            name: "multi-ver",
+            version: isBeta ? "2.0.0-beta.1" : "1.0.0",
+            description: "简短介绍",
+            readme: isBeta ? "# Beta Readme正文" : "# Stable Readme正文",
+            changelog: isBeta ? "## Beta 变更日志" : "## Stable 变更日志",
+            digest: isBeta ? "2".repeat(64) : "1".repeat(64),
+            permissions: ["exec"],
+            channels: { latest: "1.0.0", beta: "2.0.0-beta.1" },
+            availableVersions: [
+              { version: "2.0.0-beta.1", publishedAt: "2026-12-24", channels: ["beta"] },
+              { version: "1.0.0", publishedAt: "2026-12-20", channels: ["latest"], current: !isBeta },
+              { version: "0.9.0", publishedAt: "2026-12-10" },
+            ],
+          },
         });
       }
       return ok({});
@@ -1309,7 +1312,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     await waitFor(() =>
       expect(postCalls).toContainEqual({
         path: "/api/v1/plugins/validate",
-        body: { source: "https://github.com/acme/tree/tree/release/v2/plugins/sub" },
+        body: { source: "https://github.com/acme/tree/tree/release/v2/plugins/sub", pluginName: "gh-slash" },
       }),
     );
     fireEvent.click(within(bannerDlg).getByRole("button", { name: pluginsChinese.Update }));
@@ -1336,7 +1339,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     await waitFor(() =>
       expect(postCalls).toContainEqual({
         path: "/api/v1/plugins/validate",
-        body: { source: "github:acme/tree" },
+        body: { source: "github:acme/tree", pluginName: "gh-default" },
       }),
     );
     fireEvent.click(within(listDlg).getByRole("button", { name: pluginsChinese.Update }));
@@ -1416,7 +1419,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     await waitFor(() =>
       expect(postCalls).toContainEqual({
         path: "/api/v1/plugins/validate",
-        body: { source: "https://cdn.example/download/42" },
+        body: { source: "https://cdn.example/download/42", pluginName: "extless-arch" },
       }),
     );
     fireEvent.click(within(dlg).getByRole("checkbox"));
@@ -1430,7 +1433,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     expect(postCalls.some((c) => c.path === "/api/v1/plugins/{name}/switch-version")).toBe(false);
   });
 
-  it("R2 M9: selecting a GitHub release from repo URL or shorthand previews github:o/r#tag and installs 40-char SHA", async () => {
+  it("R2 M9: selecting a GitHub release from repo URL or shorthand previews and installs readable github:o/r#tag", async () => {
     const relSha = "f".repeat(40);
     for (const startSource of ["https://github.com/acme/demo", "github:acme/demo"]) {
       cleanup();
@@ -1445,21 +1448,24 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
         return ok({});
       }) as never);
       vi.spyOn(client, "POST").mockImplementation((async (path: string, opts?: { body?: unknown }) => {
-        if (path === "/api/v1/plugins/validate") {
+        if (path === "/api/v1/plugins/resolve-source") {
           const src = (opts?.body as { source?: string })?.source ?? "";
           validateSpecs.push(src);
           const isRel = src === "github:acme/demo#v1.0.0";
           return ok({
-            name: "demo",
-            version: isRel ? "1.0.0" : "1.1.0",
-            description: "Demo",
-            readme: isRel ? "# Release v1.0.0" : "# Main",
-            digest: isRel ? "1".repeat(64) : "2".repeat(64),
-            permissions: [],
-            source: { spec: src, revision: isRel ? relSha : "9".repeat(40) },
-            availableVersions: [
-              { version: "v1.0.0", publishedAt: "2026-12-20T00:00:00Z" },
-            ],
+            kind: "plugin",
+            plugin: {
+              name: "demo",
+              version: isRel ? "1.0.0" : "1.1.0",
+              description: "Demo",
+              readme: isRel ? "# Release v1.0.0" : "# Main",
+              digest: isRel ? "1".repeat(64) : "2".repeat(64),
+              permissions: [],
+              source: { spec: src, revision: isRel ? relSha : "9".repeat(40) },
+              availableVersions: [
+                { version: "v1.0.0", publishedAt: "2026-12-20T00:00:00Z" },
+              ],
+            },
           });
         }
         if (path === "/api/v1/plugins/install") {
@@ -1480,7 +1486,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       fireEvent.click(screen.getByRole("button", { name: pluginsChinese.Install }));
       await waitFor(() =>
         expect(installBodies).toContainEqual({
-          source: `github:acme/demo#${relSha}`,
+          source: "github:acme/demo#v1.0.0",
           approvedDigest: "1".repeat(64),
         }),
       );
@@ -1765,19 +1771,22 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       return ok({});
     }) as never);
     vi.spyOn(client, "POST").mockImplementation((async (path: string, opts?: { body?: unknown }) => {
-      if (path === "/api/v1/plugins/validate") {
+      if (path === "/api/v1/plugins/resolve-source") {
         const src = (opts?.body as { source?: string })?.source ?? "";
         validateSpecs.push(src);
         const isRel = src === "github:acme/tree/plugins/sub#2.0.0";
         return ok({
-          name: "tree-pkg",
-          version: isRel ? "2.0.0" : "1.9.0",
-          description: "Tree sub pkg",
-          readme: isRel ? "# Release 2.0.0" : "# Branch tip",
-          digest: isRel ? "5".repeat(64) : "6".repeat(64),
-          permissions: [],
-          source: { spec: src, revision: isRel ? relSha : "7".repeat(40), subdir: "plugins/sub" },
-          availableVersions: [{ version: "2.0.0", publishedAt: "2026-12-20T00:00:00Z" }],
+          kind: "plugin",
+          plugin: {
+            name: "tree-pkg",
+            version: isRel ? "2.0.0" : "1.9.0",
+            description: "Tree sub pkg",
+            readme: isRel ? "# Release 2.0.0" : "# Branch tip",
+            digest: isRel ? "5".repeat(64) : "6".repeat(64),
+            permissions: [],
+            source: { spec: src, revision: isRel ? relSha : "7".repeat(40), subdir: "plugins/sub" },
+            availableVersions: [{ version: "2.0.0", publishedAt: "2026-12-20T00:00:00Z" }],
+          },
         });
       }
       if (path === "/api/v1/plugins/install") {
@@ -1800,7 +1809,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     fireEvent.click(screen.getByRole("button", { name: pluginsChinese.Install }));
     await waitFor(() =>
       expect(installBodies).toContainEqual({
-        source: `github:acme/tree/plugins/sub#${relSha}`,
+        source: "github:acme/tree/plugins/sub#2.0.0",
         approvedDigest: "5".repeat(64),
       }),
     );
@@ -1904,18 +1913,21 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
 
     cleanup();
     vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
-      if (path === "/api/v1/plugins/validate") {
+      if (path === "/api/v1/plugins/resolve-source") {
         return ok({
-          name: "note-vs-warn",
-          version: "1.0.0",
-          description: "Review findings styling",
-          readme: "# Hello",
-          digest: "8".repeat(64),
-          permissions: [],
-          findings: [
-            { severity: "note", category: "skills", file: "skills/a.md", message: "Package bundles agent skills" },
-            { severity: "warn", category: "exec", file: "tools/b.js", line: 7, message: "Executes binary helper" },
-          ],
+          kind: "plugin",
+          plugin: {
+            name: "note-vs-warn",
+            version: "1.0.0",
+            description: "Review findings styling",
+            readme: "# Hello",
+            digest: "8".repeat(64),
+            permissions: [],
+            findings: [
+              { severity: "note", category: "skills", file: "skills/a.md", message: "Package bundles agent skills" },
+              { severity: "warn", category: "exec", file: "tools/b.js", line: 7, message: "Executes binary helper" },
+            ],
+          },
         });
       }
       return ok({});
