@@ -1,14 +1,67 @@
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import { Check, Copy, Filter, Users } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
 import { messageText } from "@/locales/message";
-import { SourceAvatar } from "@/components/source-avatar";
+import { directoryRecordQuery, SourceAvatar } from "@/components/source-avatar";
 import { Avatar } from "@/components/ui/display";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
+import { client, unwrap, type Contact, type GroupMember, type Page } from "@/lib/api";
+import { channelKeys } from "@/lib/channels";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import type { Sender } from "@/lib/message-payload";
+import { contactHandleOf, memberTitleOf, type Sender } from "@/lib/message-payload";
 import { mediaHref } from "@/lib/utils";
+
+function SenderDirectoryLookup({
+  channelID,
+  senderID,
+  groupID,
+  needHandle,
+  needTitle,
+  children,
+}: {
+  channelID: string;
+  senderID: string;
+  groupID?: string;
+  needHandle: boolean;
+  needTitle: boolean;
+  children: (resolved: { handle?: string; title?: string; role?: string }) => ReactNode;
+}) {
+  const contactQuery = useQuery({
+    ...directoryRecordQuery("contact", channelID, senderID),
+    enabled: Boolean(needHandle && channelID && senderID),
+  });
+  const membersQuery = useQuery({
+    queryKey: [...channelKeys.members(channelID, groupID ?? ""), "popover"],
+    enabled: Boolean(needTitle && channelID && groupID),
+    staleTime: 10 * 60_000,
+    retry: false,
+    queryFn: async () => {
+      try {
+        return await unwrap<Page<GroupMember>>(
+          client.GET("/api/v1/channels/{channelID}/groups/{groupID}/members", {
+            params: { path: { channelID, groupID: groupID! }, query: { limit: 200 } },
+          }),
+        );
+      } catch {
+        return { items: [], pagination: { has_more_after: false, has_more_before: false } };
+      }
+    },
+  });
+
+  const contact = contactQuery.data as Contact | null | undefined;
+  const member = membersQuery.data?.items?.find((m) => m.contactID === senderID);
+  return (
+    <>
+      {children({
+        handle: contactHandleOf(contact?.payload),
+        title: member ? memberTitleOf(member.payload) : undefined,
+        role: member?.role,
+      })}
+    </>
+  );
+}
 
 /**
  * SenderPopover displays sender identity details on avatar/name click with quick actions
@@ -16,6 +69,7 @@ import { mediaHref } from "@/lib/utils";
  */
 export function SenderPopover({
   channelID,
+  groupID,
   senderID,
   senderName,
   sender,
@@ -27,6 +81,7 @@ export function SenderPopover({
   children,
 }: {
   channelID?: string;
+  groupID?: string;
   senderID?: string;
   senderName?: string;
   sender?: Sender;
@@ -38,26 +93,30 @@ export function SenderPopover({
   children: ReactNode;
 }) {
   useLocale();
+  const queryClient = useContext(QueryClientContext);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
   if (!senderID) return <>{children}</>;
 
   const displayName = senderName || senderID || messageText.unknownSender;
-  const handle = sender?.handle || extraHandle;
-  const title = sender?.title || extraTitle;
-  const roleLabel =
-    sender?.role === "owner"
-      ? conversationText.roleOwner
-      : sender?.role === "admin"
-        ? conversationText.roleAdmin
-        : undefined;
+  const baseHandle = sender?.handle || extraHandle;
+  const baseTitle = sender?.title || extraTitle;
   const customAvatarHref = mediaHref(sender?.avatar);
 
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent align="start" className="w-68 p-3">
+  const renderCard = (resolved?: { handle?: string; title?: string; role?: string }) => {
+    const handle = baseHandle || resolved?.handle;
+    const title = baseTitle || resolved?.title;
+    const effectiveRole = sender?.role || resolved?.role;
+    const roleLabel =
+      effectiveRole === "owner"
+        ? conversationText.roleOwner
+        : effectiveRole === "admin"
+          ? conversationText.roleAdmin
+          : undefined;
+
+    return (
+      <>
         <div className="flex items-start gap-3">
           {customAvatarHref ? (
             <img
@@ -143,6 +202,27 @@ export function SenderPopover({
               </button>
             )}
           </div>
+        )}
+      </>
+    );
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      <PopoverContent align="start" className="w-68 p-3">
+        {open && queryClient && channelID && (!baseHandle || (groupID && !baseTitle)) ? (
+          <SenderDirectoryLookup
+            channelID={channelID}
+            senderID={senderID}
+            groupID={groupID}
+            needHandle={!baseHandle}
+            needTitle={Boolean(groupID && !baseTitle)}
+          >
+            {(resolved) => renderCard(resolved)}
+          </SenderDirectoryLookup>
+        ) : (
+          renderCard()
         )}
       </PopoverContent>
     </Popover>

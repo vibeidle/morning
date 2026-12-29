@@ -62,8 +62,10 @@ export function messageDayKey(raw?: string): string {
 }
 
 /** Report whether a message renders as a centered system or recall notice line. */
-export function isNoticeMessage(message: Message): boolean {
-  return NOTICE_TYPES.has(message.type);
+export function isNoticeMessage(message: Message, payload?: Payload): boolean {
+  if (NOTICE_TYPES.has(message.type)) return true;
+  const p = payload ?? payloadOf(message.payload);
+  return Boolean(p.meta?.recalled);
 }
 
 /** Report whether a message carries a group announcement card (breaks continuation grouping). */
@@ -86,7 +88,7 @@ export function shouldGroupMessages(prev: Message | undefined, next: Message): b
 }
 
 function isAlbumEligible(message: Message, media: readonly EnrichedMedia[], payload: Payload): boolean {
-  if (isNoticeMessage(message) || payload.announcement) return false;
+  if (isNoticeMessage(message, payload) || payload.announcement) return false;
   if (!payload.meta?.albumID) return false;
   if (media.length === 0) return false;
   return media.every((entry) => entry.media.type === "image" || entry.media.type === "video");
@@ -97,10 +99,9 @@ export function computeUnreadAnchorID(items: readonly Message[], sessionPayload:
   if (items.length === 0) return undefined;
   if (sessionPayload.lastReadMessageID) {
     const idx = items.findIndex((m) => m.id === sessionPayload.lastReadMessageID);
-    if (idx >= 0 && idx + 1 < items.length) {
-      return items[idx + 1].id;
+    if (idx >= 0) {
+      return idx + 1 < items.length ? items[idx + 1].id : undefined;
     }
-    return undefined;
   }
   const unread = sessionPayload.unreadCount ?? 0;
   if (unread <= 0) return undefined;
@@ -156,7 +157,7 @@ export function buildTimelineRows(
     const showDayDivider = Boolean(currentDay && currentDay !== prevDay && i > 0);
     const showUnreadDivider = Boolean(unreadTarget && msg.id === unreadTarget);
 
-    if (isNoticeMessage(msg)) {
+    if (isNoticeMessage(msg, payload)) {
       pending.push({
         kind: "notice",
         primary: msg,
@@ -219,21 +220,23 @@ export function buildTimelineRows(
     let key = entry.primary.id;
 
     if (entry.kind === "album" && entry.albumBaseKey) {
-      const splitCount = baseKeyCounts.get(entry.albumBaseKey) ?? 1;
-      if (splitCount === 1 && !usedKeys.has(entry.albumBaseKey)) {
-        key = entry.albumBaseKey;
-      } else {
-        let reused: string | undefined;
-        if (prevKeys) {
-          for (const m of entry.messages) {
-            const candidate = prevKeys.get(m.id);
-            if (candidate && !usedKeys.has(candidate)) {
-              reused = candidate;
-              break;
-            }
+      let reused: string | undefined;
+      if (prevKeys) {
+        for (const m of entry.messages) {
+          const candidate = prevKeys.get(m.id);
+          if (candidate && !usedKeys.has(candidate)) {
+            reused = candidate;
+            break;
           }
         }
-        key = reused ?? `${entry.albumBaseKey}#${entry.primary.id}`;
+      }
+      const splitCount = baseKeyCounts.get(entry.albumBaseKey) ?? 1;
+      if (reused) {
+        key = reused;
+      } else if (splitCount === 1 && !usedKeys.has(entry.albumBaseKey)) {
+        key = entry.albumBaseKey;
+      } else {
+        key = `${entry.albumBaseKey}#${entry.primary.id}`;
       }
       for (const m of entry.messages) {
         albumKeyByMessageID.set(m.id, key);

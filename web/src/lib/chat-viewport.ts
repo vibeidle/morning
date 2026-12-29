@@ -35,6 +35,7 @@ export function useChatViewport(
   const stick = useRef(!anchoredStart);
   const anchor = useRef<{ id: string; top: number } | undefined>(undefined);
   const appliedRestoreSeq = useRef<number>(0);
+  const locatedRef = useRef(false);
   const [detached, setDetached] = useState(false);
   const [located, setLocated] = useState(false);
   const [browsing, setBrowsing] = useState(false);
@@ -114,13 +115,13 @@ export function useChatViewport(
     el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - restoreTarget.offsetTopPx;
     recordAnchor();
     appliedRestoreSeq.current = restoreTarget.seq;
+    locatedRef.current = true;
     setLocated(true);
     onRestoreApplied?.(restoreTarget.seq);
   }, [items, messages.isSuccess, restoreTarget, findRow, recordAnchor, onRestoreApplied]);
 
   useLayoutEffect(() => {
-    if (!anchoredStart || located || !messages.isSuccess) return;
-    if (restoreTarget && restoreTarget.seq !== appliedRestoreSeq.current) return;
+    if (!anchoredStart || located || locatedRef.current || restoreTarget || !messages.isSuccess) return;
     const el = scroller.current;
     const focusID = messageID && target.data?.message ? messageID : messages.data?.pages[0]?.boundaryID;
     const row = findRow(el, focusID);
@@ -131,9 +132,11 @@ export function useChatViewport(
         el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - (el.clientHeight - row.offsetHeight) * 0.4;
       }
       recordAnchor();
+      locatedRef.current = true;
       setLocated(true);
     } else if (!messageID || target.data?.latest || !target.data?.message) {
       recordAnchor();
+      locatedRef.current = true;
       setLocated(true);
     }
   }, [items, anchoredStart, jumpingDate, locating, located, messageID, messages.isSuccess, messages.data, target.data, restoreTarget, findRow, recordAnchor]);

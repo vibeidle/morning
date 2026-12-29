@@ -94,6 +94,7 @@ export type MessageRowProps = {
   onInvokePluginAction?: (actionKey: string, message: Message) => void;
   memberTitle?: string;
   contactHandle?: string;
+  groupID?: string;
 };
 
 /**
@@ -131,6 +132,7 @@ export const MessageRow = memo(function MessageRow({
   onInvokePluginAction,
   memberTitle,
   contactHandle,
+  groupID,
 }: MessageRowProps) {
   useLocale();
   const [actionsActive, setActionsActive] = useState(false);
@@ -247,6 +249,7 @@ export const MessageRow = memo(function MessageRow({
         ) : !readOnly && message.senderID ? (
           <SenderPopover
             channelID={message.channelID}
+            groupID={groupID}
             senderID={message.senderID}
             senderName={message.senderName}
             sender={sender}

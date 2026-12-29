@@ -137,12 +137,18 @@ function useTypedMessageStream(
           const page = await unwrap<Page<Message>>(Promise.resolve(result));
           if (reqSeqRef.current !== seq) return;
 
-          const nextSource = result.response.headers.get("X-Morning-Source") ?? "";
-          if (source && nextSource && nextSource !== source) {
-            setState({ ...EMPTY_STREAM, source: nextSource });
-            return;
+          const nextSource = result.response.headers.get("X-Morning-Source") === "backup" ? "backup" : "live";
+          if (source && nextSource !== source) {
+            source = nextSource;
+            items = [];
+            oldestRawTime = undefined;
+            cursor = undefined;
+            emptyStreak = 0;
+            hasMore = true;
+            seenIDs.clear();
+            continue;
           }
-          if (nextSource) source = nextSource;
+          source = nextSource;
 
           const rawItems = page.items ?? [];
           for (const raw of rawItems) {
@@ -379,6 +385,17 @@ function MediaTabPanel({
         </div>
       )}
 
+      {Boolean(error) && visualEntries.length > 0 && (
+        <LoadError
+          resource="messages"
+          error={error}
+          onRetry={() => {
+            if (images.state.error) void images.fetchNext(true);
+            if (videos.state.error) void videos.fetchNext(true);
+          }}
+        />
+      )}
+
       {canLoadMore && (
         <div className="flex justify-center">
           <Button type="button" variant="outline" size="sm" disabled={fetchingMore} onClick={loadMore}>
@@ -495,6 +512,10 @@ function FilesTabPanel({
             );
           })}
         </ul>
+      )}
+
+      {Boolean(stream.state.error) && entries.length > 0 && (
+        <LoadError resource="messages" error={stream.state.error} onRetry={() => void stream.fetchNext(true)} />
       )}
 
       {stream.state.hasMore && (
@@ -635,6 +656,10 @@ function LinksTabPanel({
             </li>
           ))}
         </ul>
+      )}
+
+      {Boolean(stream.state.error) && entries.length > 0 && (
+        <LoadError resource="messages" error={stream.state.error} onRetry={() => void stream.fetchNext(true)} />
       )}
 
       {stream.state.hasMore && (

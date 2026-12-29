@@ -30,9 +30,15 @@ function LightboxVideoStage({
 }) {
   useLocale();
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const lastVideoElRef = useRef<HTMLVideoElement | null>(null);
   const tokenRef = useRef<number | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
+
+  const setVideoNode = useCallback((node: HTMLVideoElement | null) => {
+    videoRef.current = node;
+    if (node) lastVideoElRef.current = node;
+  }, []);
 
   const src = attempt ? `${item.src}${item.src.includes("?") ? "&" : "?"}r=${attempt}` : item.src;
   const validSize =
@@ -51,11 +57,11 @@ function LightboxVideoStage({
 
   useEffect(() => {
     const token = claimPlayback(playbackOwner, () => {
-      videoRef.current?.pause();
+      (videoRef.current ?? lastVideoElRef.current)?.pause();
     });
     tokenRef.current = token;
     return () => {
-      videoRef.current?.pause();
+      (videoRef.current ?? lastVideoElRef.current)?.pause();
       if (tokenRef.current !== null) {
         releasePlayback(playbackOwner, tokenRef.current);
         tokenRef.current = null;
@@ -80,7 +86,7 @@ function LightboxVideoStage({
 
   return (
     <video
-      ref={videoRef}
+      ref={setVideoNode}
       key={src}
       src={src}
       poster={item.poster}
@@ -94,7 +100,7 @@ function LightboxVideoStage({
       style={videoStyle}
       onPlay={() => {
         tokenRef.current = claimPlayback(playbackOwner, () => {
-          videoRef.current?.pause();
+          (videoRef.current ?? lastVideoElRef.current)?.pause();
         });
       }}
       onPause={() => {

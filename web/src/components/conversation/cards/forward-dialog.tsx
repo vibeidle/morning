@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronRight, MessagesSquare } from "lucide-react";
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
 import { messageText } from "@/locales/message";
@@ -10,10 +10,10 @@ import {
   PAYLOAD_LIMITS,
   forwardRecordCount,
   payloadOf,
+  type MediaHint,
 } from "@/lib/message-payload";
 import { withoutCoversEnriched } from "@/lib/timeline";
 import { formatDateTime } from "@/lib/utils";
-import { MorningRefsBoundary } from "@/lib/workspace-refs";
 import {
   ConversationLightboxContext,
   useConversationLightbox,
@@ -21,9 +21,8 @@ import {
   type OpenLightboxOptions,
 } from "../lightbox-context";
 import { MediaLightbox } from "../media/media-lightbox";
-import { MediaView, MessageMedia } from "../media/media-view";
-
-const Markdown = lazy(() => import("../../markdown"));
+import { MediaView, MessageMedia, MessageMediaHints } from "../media/media-view";
+import { RichText } from "../rich-text";
 
 export type ForwardNode = NonNullable<Message["submessages"]>[number];
 
@@ -33,30 +32,6 @@ type ForwardFrame = {
 };
 
 const NO_MEDIA: Media[] = [];
-
-function ForwardMarkdown({
-  text,
-  channelID,
-  mediaType,
-}: {
-  text: string;
-  channelID?: string;
-  mediaType?: string;
-}) {
-  const texts = useMemo(() => [text], [text]);
-  return (
-    <MorningRefsBoundary texts={texts}>
-      <Suspense fallback={<p className="text-sm leading-relaxed whitespace-pre-wrap">{text}</p>}>
-        <Markdown
-          text={text}
-          channelID={channelID}
-          mediaType={mediaType}
-          className={channelID === undefined ? undefined : "prose-morning prose-chat"}
-        />
-      </Suspense>
-    </MorningRefsBoundary>
-  );
-}
 
 /**
  * ForwardDialog displays merged forwarded messages in a navigable breadcrumb modal up to depth 8.
@@ -91,6 +66,7 @@ export function ForwardDialog({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const savedScrollTopRef = useRef(0);
   const savedFocusRef = useRef<HTMLElement | null>(null);
+  const savedTriggerRef = useRef<{ itemKey: string; buttonIndex: number } | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -103,25 +79,58 @@ export function ForwardDialog({
     if (!open || suspended) return;
     const savedScroll = savedScrollTopRef.current;
     const savedFocus = savedFocusRef.current;
-    if (savedScroll === 0 && !savedFocus) return;
-    const frame = requestAnimationFrame(() => {
+    const savedTrigger = savedTriggerRef.current;
+    if (savedScroll === 0 && !savedFocus && !savedTrigger) return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
       if (scrollRef.current && savedScroll > 0) {
         scrollRef.current.scrollTop = savedScroll;
       }
-      if (savedFocus && savedFocus.isConnected) {
-        savedFocus.focus();
-      }
-      savedScrollTopRef.current = 0;
-      savedFocusRef.current = null;
+      const focusTarget = () => {
+        if (savedFocus && savedFocus.isConnected) {
+          savedFocus.focus();
+          return;
+        }
+        if (savedTrigger && scrollRef.current) {
+          const host = scrollRef.current.querySelector<HTMLElement>(
+            `[data-fwd-item="${CSS.escape(savedTrigger.itemKey)}"]`,
+          );
+          const buttons = host?.querySelectorAll<HTMLButtonElement>("button");
+          const btn = buttons?.[savedTrigger.buttonIndex] ?? buttons?.[0];
+          if (btn) {
+            btn.disabled = false;
+            btn.focus();
+          }
+        }
+      };
+      focusTarget();
+      raf2 = requestAnimationFrame(() => {
+        focusTarget();
+        savedScrollTopRef.current = 0;
+        savedFocusRef.current = null;
+        savedTriggerRef.current = null;
+      });
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
   }, [open, suspended]);
 
   const handleOpenLightbox = useCallback(
     (lbItems: LightboxMediaItem[], startIndex = 0, options?: OpenLightboxOptions) => {
       savedScrollTopRef.current = scrollRef.current?.scrollTop ?? 0;
-      savedFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      savedFocusRef.current = activeEl;
+      const itemContainer = activeEl?.closest<HTMLElement>("[data-fwd-item]");
+      const itemKey = itemContainer?.getAttribute("data-fwd-item");
+      if (itemContainer && itemKey && activeEl) {
+        const buttons = Array.from(itemContainer.querySelectorAll("button"));
+        const btnIdx = Math.max(0, buttons.indexOf(activeEl as HTMLButtonElement));
+        savedTriggerRef.current = { itemKey, buttonIndex: btnIdx };
+      } else {
+        savedTriggerRef.current = null;
+      }
       setSuspended(true);
       const restore = () => {
         options?.onClose?.();
@@ -227,7 +236,7 @@ export function ForwardDialog({
               {current.items.length === 0 ? (
                 <div className="py-6 text-sm text-muted-foreground">
                   {fallbackContent ? (
-                    <ForwardMarkdown text={fallbackContent} channelID={channelID} />
+                    <RichText text={fallbackContent} channelID={channelID} />
                   ) : (
                     conversationText.noRecordsProvided
                   )}
@@ -236,13 +245,19 @@ export function ForwardDialog({
                 <ol className="divide-y divide-border-subtle">
                   {current.items.map((item, idx) => {
                     const itemPayload = payloadOf(item.payload);
-                    const enriched = withoutCoversEnriched(
-                      (item.media ?? NO_MEDIA).map((m, mIdx) => ({
-                        messageID: item.id || `fwd-${idx}`,
-                        media: m,
-                        hint: itemPayload.mediaHints?.[mIdx],
-                      })),
-                    ).filter((entry) => !entry.media.url || !item.content?.includes(entry.media.url));
+                    const hasItemEntities = Array.isArray(itemPayload.entities);
+                    const rawBound = (item.media ?? NO_MEDIA).map((m, mIdx) => ({
+                      messageID: item.id || `fwd-${idx}`,
+                      media: m,
+                      hint: itemPayload.mediaHints?.[mIdx],
+                    }));
+                    const itemHintsMap = new Map<string, MediaHint>();
+                    for (const entry of rawBound) {
+                      if (entry.media.url && entry.hint) itemHintsMap.set(entry.media.url, entry.hint);
+                    }
+                    const enriched = withoutCoversEnriched(rawBound).filter(
+                      (entry) => hasItemEntities || !entry.media.url || !item.content?.includes(entry.media.url),
+                    );
                     const nestedItems = item.submessages ?? [];
                     const isNestedForward = item.type === "forward" || nestedItems.length > 0;
                     const nestedTitle = itemPayload.forward?.title || messageText.chatHistory;
@@ -250,9 +265,10 @@ export function ForwardDialog({
                       { submessages: nestedItems, submessageCount: item.submessageCount },
                       itemPayload.forward,
                     );
+                    const itemKey = `${depth}:${item.id || idx}`;
 
                     return (
-                      <li key={item.id || idx} className="flex gap-3 py-3">
+                      <li key={item.id || idx} data-fwd-item={itemKey} className="flex gap-3 py-3">
                         <Avatar
                           name={item.senderName || item.senderID || messageText.unknownSender}
                           id={item.senderID || item.senderName}
@@ -312,7 +328,14 @@ export function ForwardDialog({
                             item.content && (
                               <div className="text-sm text-foreground">
                                 <MessageMedia.Provider value={item.media?.length ? item.media : parentMedia}>
-                                  <ForwardMarkdown text={item.content} channelID={channelID} mediaType={item.type} />
+                                  <MessageMediaHints.Provider value={itemHintsMap}>
+                                    <RichText
+                                      text={item.content}
+                                      entities={itemPayload.entities}
+                                      channelID={channelID}
+                                      mediaType={item.type}
+                                    />
+                                  </MessageMediaHints.Provider>
                                 </MessageMedia.Provider>
                               </div>
                             )

@@ -330,4 +330,52 @@ describe("Conversation v2 standardized components", () => {
     fireEvent.click(screen.getByRole("button", { name: /Copy text/i }));
     expect(onCopyText).toHaveBeenCalledTimes(1);
   });
+
+  it("handles recalled album break, partial poll votes without 100%, mixed entities:[] attachments, and other+quote", () => {
+    const recalledAlbum = buildTimelineRows([
+      msg({ id: "a1", type: "image", media: [{ url: IMG_URL_1, type: "image" }], payload: { meta: { albumID: "g1" } } }),
+      msg({ id: "a2", type: "image", media: [{ url: IMG_URL_2, type: "image" }], payload: { meta: { albumID: "g1", recalled: true } } }),
+    ]);
+    expect(recalledAlbum.rows).toHaveLength(2);
+    expect(recalledAlbum.rows[1].kind).toBe("notice");
+
+    render(
+      <div>
+        <PollCard
+          poll={{
+            question: "Partial votes",
+            options: [
+              { id: "o1", text: "Option A", votes: 2 },
+              { id: "o2", text: "Option B" },
+            ],
+          }}
+        />
+        <MessageRow
+          message={msg({
+            id: "m_mixed_ent",
+            type: "mixed",
+            content: `![actual](${IMG_URL_1})`,
+            media: [{ url: IMG_URL_1, type: "image", name: "actual.jpg" }],
+            payload: { entities: [] },
+          })}
+        />
+        <MessageRow
+          message={msg({
+            id: "m_other_quote",
+            type: "other",
+            content: "",
+            payload: {
+              quote: { messageID: "m0", senderName: "Bob", content: "Quoted line" },
+              poll: { question: "After quote?", options: [{ id: "1", text: "Yes" }] },
+            },
+          })}
+        />
+      </div>,
+    );
+
+    expect(screen.queryByText("100%")).toBeNull();
+    expect(screen.getByRole("button", { name: /View full image: actual\.jpg/i })).toBeTruthy();
+    expect(screen.getByText("Quoted line")).toBeTruthy();
+    expect(screen.getByText("After quote?")).toBeTruthy();
+  });
 });

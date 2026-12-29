@@ -33,6 +33,7 @@ export function VoicePlayer({
   useLocale();
   const ownerId = useId();
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const lastAudioElRef = useRef<HTMLAudioElement | null>(null);
   const tokenRef = useRef<number | null>(null);
   const pendingPlayRef = useRef(false);
   const { ref, src, status: loadStatus, onLoad, onError, retry } = useMediaRetry(href);
@@ -51,16 +52,21 @@ export function VoicePlayer({
     }
   }, [ownerId]);
 
+  const setAudioNode = useCallback((node: HTMLAudioElement | null) => {
+    audioRef.current = node;
+    if (node) lastAudioElRef.current = node;
+  }, []);
+
   const stopPlayback = useCallback(() => {
     pendingPlayRef.current = false;
-    audioRef.current?.pause();
+    (audioRef.current ?? lastAudioElRef.current)?.pause();
     setPlayStatus((prev) => (prev === "playing" || prev === "loading" ? "paused" : prev));
   }, []);
 
   useEffect(() => {
     return () => {
       pendingPlayRef.current = false;
-      audioRef.current?.pause();
+      (audioRef.current ?? lastAudioElRef.current)?.pause();
       releaseClaim();
     };
   }, [releaseClaim]);
@@ -134,7 +140,7 @@ export function VoicePlayer({
   return (
     <div ref={ref} className="grid max-w-[380px] gap-1.5">
       <audio
-        ref={audioRef}
+        ref={setAudioNode}
         src={src}
         preload="metadata"
         onLoadedMetadata={(e) => {

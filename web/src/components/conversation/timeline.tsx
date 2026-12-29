@@ -60,6 +60,7 @@ export type TimelineProps = {
   renderExtra?: (message: Message) => ReactNode;
   memberTitles?: ReadonlyMap<string, string>;
   contactHandles?: ReadonlyMap<string, string>;
+  groupID?: string;
 };
 
 /**
@@ -92,6 +93,7 @@ export function Timeline({
   renderExtra,
   memberTitles,
   contactHandles,
+  groupID,
 }: TimelineProps) {
   const orderedSelectableIDsRef = useRef<string[]>([]);
   orderedSelectableIDsRef.current = rows
@@ -104,7 +106,7 @@ export function Timeline({
         const msgIDs = row.messages.map((m) => m.id);
         const isHighlighted = Boolean(highlightID && msgIDs.includes(highlightID));
         const isLocated = Boolean(locatedID && msgIDs.includes(locatedID));
-        const isSelected = Boolean(selectedIDs && selectedIDs.has(row.primary.id));
+        const isSelected = Boolean(selectedIDs && msgIDs.some((id) => selectedIDs.has(id)));
         const senderID = row.primary.senderID;
 
         return (
@@ -150,6 +152,7 @@ export function Timeline({
               extra={renderExtra?.(row.primary)}
               memberTitle={senderID ? memberTitles?.get(senderID) : undefined}
               contactHandle={senderID ? contactHandles?.get(senderID) : undefined}
+              groupID={groupID}
             />
           </div>
         );

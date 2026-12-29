@@ -247,8 +247,17 @@ export function useConversationWindowLifecycle({
     clearPendingRestore,
   ]);
 
+  const flashedUrlTargetRef = useRef<string | undefined>(undefined);
+
   useEffect(() => {
-    if (locating && located && messageID && items.some((m) => m.id === messageID)) {
+    if (
+      locating &&
+      located &&
+      messageID &&
+      flashedUrlTargetRef.current !== messageID &&
+      items.some((m) => m.id === messageID)
+    ) {
+      flashedUrlTargetRef.current = messageID;
       if (!flashTarget || flashTarget.messageID !== messageID) {
         triggerFlash(messageID);
       }

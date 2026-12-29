@@ -13,8 +13,14 @@ import { CardFrame, formatCompactCount } from "./card-frame";
 export function PollCard({ poll }: { poll: Poll }) {
   useLocale();
   const knownOptionVotes = poll.options.filter((opt) => opt.votes !== undefined);
+  const allOptionsHaveVotes = poll.options.length > 0 && knownOptionVotes.length === poll.options.length;
   const sumVotes = knownOptionVotes.reduce((acc, opt) => acc + (opt.votes ?? 0), 0);
-  const denominator = poll.totalVoters && poll.totalVoters > 0 ? poll.totalVoters : sumVotes;
+  const denominator =
+    poll.totalVoters !== undefined && poll.totalVoters > 0
+      ? poll.totalVoters
+      : allOptionsHaveVotes
+        ? sumVotes
+        : 0;
   const hasVoteStats = knownOptionVotes.length > 0 && denominator > 0;
 
   const metaParts: string[] = [];

@@ -610,7 +610,7 @@ export function SessionFindBar({
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                if (!controlled && e.key === "Escape" && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   onClose();
                 }

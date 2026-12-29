@@ -114,7 +114,7 @@ export function inlineQuote(text: string): { quote: Quote; text: string } | unde
   };
 }
 
-/** Read a short bracketed placeholder label such as [图片] or [Sticker]. */
+/** Read a short bracketed placeholder label such as [Image] or [Sticker]. */
 export function bubbleLabel(content: string): string | undefined {
   return /^\[([^\]|\n]{1,16})\]$/.exec(content.trim())?.[1];
 }
@@ -139,34 +139,27 @@ function escapeMarkdownTarget(target: string): string {
 
 function isMediaRefLine(line: string, mediaTargets: ReadonlySet<string>): boolean {
   const trimmed = line.trim();
-  if (!trimmed) return false;
+  if (!trimmed || mediaTargets.size === 0) return false;
   if (mediaTargets.has(trimmed)) return true;
-  if (/^media:\/\/\S+$/u.test(trimmed)) return true;
   const mdMatch = /^!?\[(?:\\.|[^\]])*\]\(([^)\s]+)\)$/u.exec(trimmed);
   if (!mdMatch) return false;
-  const target = mdMatch[1];
-  return mediaTargets.has(target) || target.startsWith("media://");
+  return mediaTargets.has(mdMatch[1]);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
 function stripTranscriptBlock(text: string, transcript?: string): string {
   const needle = transcript?.trim();
   if (!needle) return text;
-  const prefixes = ["Transcript: ", "Transcript:", "转写：", "转写:"];
-  for (const prefix of prefixes) {
-    const candidate = `${prefix}${needle}`;
-    const idx = text.indexOf(candidate);
-    if (idx < 0) continue;
-    const beforeOk = idx === 0 || text[idx - 1] === "\n" || text[idx - 1] === "\r";
-    const end = idx + candidate.length;
-    const afterOk = end === text.length || text[end] === "\n" || text[end] === "\r";
-    if (beforeOk && afterOk) {
-      const before = text.slice(0, idx).replace(/[\r\n]+$/u, "");
-      const after = text.slice(end).replace(/^[\r\n]+/u, "");
-      if (before && after) return `${before}\n${after}`;
-      return before || after;
-    }
-  }
-  return text;
+  const pattern = new RegExp(`(?:^|[\\r\\n]+)(?:Transcript:|转写[：:])[ \\t]*${escapeRegExp(needle)}(?=$|[\\r\\n]+)`, "u");
+  const match = pattern.exec(text);
+  if (!match) return text;
+  const before = text.slice(0, match.index).replace(/[\r\n]+$/u, "");
+  const after = text.slice(match.index + match[0].length).replace(/^[\r\n]+/u, "");
+  if (before && after) return `${before}\n${after}`;
+  return before || after;
 }
 
 export type ExtractedMediaCaption = {
@@ -290,6 +283,18 @@ export function messageSummaryText(
   return `[${typeLabelFn?.(msgType) ?? (msgType || "Message")}]`;
 }
 
+/** Format the body of one message for clipboard copy, preserving real text before card summaries. */
+export function formatMessageCopyBody(message: Message): string {
+  const payload = payloadOf(message.payload);
+  const raw = message.content?.trim() ?? "";
+  const msgType = message.type || "text";
+  if ((msgType === "text" || msgType === "mixed") && raw) {
+    const cleaned = payload.quote ? withoutQuote(raw, payload.quote).text : raw;
+    if (cleaned) return cleaned;
+  }
+  return messageSummaryText(message);
+}
+
 /** Format selected messages as chronological plain text for clipboard copy. */
 export function formatSelectionText(messages: readonly Message[], formatTime: (raw?: string) => string): string {
   return messages
@@ -297,7 +302,7 @@ export function formatSelectionText(messages: readonly Message[], formatTime: (r
       const sender = m.senderName || m.senderID || "Unknown";
       const time = formatTime(m.time);
       const header = time ? `${sender} ${time}` : sender;
-      const body = messageSummaryText(m);
+      const body = formatMessageCopyBody(m);
       return `${header}\n${body}`;
     })
     .join("\n\n");
@@ -310,7 +315,7 @@ export function formatSelectionMarkdown(messages: readonly Message[], formatTime
       const sender = m.senderName || m.senderID || "Unknown";
       const time = formatTime(m.time);
       const header = time ? `**${sender}** (${time})` : `**${sender}**`;
-      const body = messageSummaryText(m);
+      const body = formatMessageCopyBody(m);
       return `${header}\n${body}`;
     })
     .join("\n\n");

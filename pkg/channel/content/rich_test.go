@@ -184,4 +184,21 @@ func TestRenderRichCardsAndEvents(t *testing.T) {
 	if sysUnknown != "Custom server notice" {
 		t.Fatalf("unknown event render = %q, want fallback content", sysUnknown)
 	}
+
+	for _, unsafeURL := range []string{"file:///tmp/readme", "//example.invalid/1", "javascript:void(0)"} {
+		rendered := Render(
+			model.Message{Type: model.MessageTypeOther},
+			&Payload{Notice: &Notice{Title: "Help", URL: unsafeURL}},
+		)
+		if rendered != "[Notice|Help]" {
+			t.Fatalf("unsafe notice url %q rendered = %q, want [Notice|Help]", unsafeURL, rendered)
+		}
+	}
+	safeNotice := Render(
+		model.Message{Type: model.MessageTypeOther},
+		&Payload{Notice: &Notice{Title: "Help", URL: "https://example.com/docs"}},
+	)
+	if safeNotice != "[Notice|Help](https://example.com/docs)" {
+		t.Fatalf("safe notice render = %q", safeNotice)
+	}
 }

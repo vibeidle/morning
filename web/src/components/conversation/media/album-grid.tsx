@@ -4,6 +4,7 @@ import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
 import { formatMessage } from "@/locales/format-message";
 import { messageText } from "@/locales/message";
+import { kindOfMedia } from "@/lib/media-kind";
 import { useMediaRetry } from "@/lib/media-retry";
 import { durationText } from "@/lib/message-payload";
 import type { EnrichedMedia } from "@/lib/timeline";
@@ -17,7 +18,7 @@ function toLightboxItems(items: readonly EnrichedMedia[], messageTime?: string):
   for (const entry of items) {
     const src = mediaHref(entry.media.url);
     if (!src) continue;
-    const isVideo = entry.media.type === "video" || entry.media.mimeType?.startsWith("video/");
+    const isVideo = kindOfMedia(entry.media) === "video";
     out.push({
       kind: isVideo ? "video" : "image",
       src,
@@ -49,7 +50,7 @@ function AlbumCell({
   onOpen: () => void;
 }) {
   useLocale();
-  const isVideo = entry.media.type === "video" || entry.media.mimeType?.startsWith("video/");
+  const isVideo = kindOfMedia(entry.media) === "video";
   const isAnimation = entry.hint?.presentation === "animation";
   const href = mediaHref(entry.media.url);
   const posterHref = isVideo
@@ -337,70 +338,36 @@ export function AlbumGrid({
   }
 
   const count = items.length;
+  const visibleItems = count > 5 ? items.slice(0, 5) : items;
+  const cellSpanClass = (idx: number): string => {
+    if (count === 2) return "col-span-3 aspect-square";
+    if (count === 3) return idx === 0 ? "col-span-4 row-span-2" : "col-span-2";
+    if (count === 4) return "col-span-3 aspect-4/3";
+    return idx < 2 ? "col-span-3 aspect-4/3" : "col-span-2 aspect-square";
+  };
 
   return (
     <>
-      {count === 2 && (
-        <div className="grid w-[420px] max-w-full grid-cols-2 gap-[3px]">
-          {items.map((entry, idx) => (
-            <div key={`${entry.messageID}-${entry.media.url}-${idx}`} className="aspect-square">
-              <AlbumCell entry={entry} compact={compact} onOpen={() => openAt(idx)} />
+      <div
+        className={cn(
+          "grid w-[420px] max-w-full grid-cols-6 gap-[3px]",
+          count === 3 && "h-[260px] grid-rows-2",
+        )}
+      >
+        {visibleItems.map((entry, idx) => {
+          const overflow = count > 5 && idx === 4 ? count - 5 : undefined;
+          return (
+            <div key={`${entry.messageID}:${entry.media.url}`} className={cellSpanClass(idx)}>
+              <AlbumCell
+                entry={entry}
+                compact={compact}
+                overflowCount={overflow}
+                onOpen={() => openAt(idx)}
+              />
             </div>
-          ))}
-        </div>
-      )}
-
-      {count === 3 && (
-        <div className="grid h-[260px] w-[420px] max-w-full grid-cols-[2fr_1fr] grid-rows-2 gap-[3px]">
-          <div className="row-span-2">
-            <AlbumCell entry={items[0]} compact={compact} onOpen={() => openAt(0)} />
-          </div>
-          <div>
-            <AlbumCell entry={items[1]} compact={compact} onOpen={() => openAt(1)} />
-          </div>
-          <div>
-            <AlbumCell entry={items[2]} compact={compact} onOpen={() => openAt(2)} />
-          </div>
-        </div>
-      )}
-
-      {count === 4 && (
-        <div className="grid w-[420px] max-w-full grid-cols-2 gap-[3px]">
-          {items.map((entry, idx) => (
-            <div key={`${entry.messageID}-${entry.media.url}-${idx}`} className="aspect-4/3">
-              <AlbumCell entry={entry} compact={compact} onOpen={() => openAt(idx)} />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {count >= 5 && (
-        <div className="grid w-[420px] max-w-full gap-[3px]">
-          <div className="grid grid-cols-2 gap-[3px]">
-            {items.slice(0, 2).map((entry, idx) => (
-              <div key={`${entry.messageID}-${entry.media.url}-${idx}`} className="aspect-4/3">
-                <AlbumCell entry={entry} compact={compact} onOpen={() => openAt(idx)} />
-              </div>
-            ))}
-          </div>
-          <div className="grid grid-cols-3 gap-[3px]">
-            {items.slice(2, 5).map((entry, offset) => {
-              const idx = offset + 2;
-              const overflow = idx === 4 && count > 5 ? count - 5 : undefined;
-              return (
-                <div key={`${entry.messageID}-${entry.media.url}-${idx}`} className="aspect-square">
-                  <AlbumCell
-                    entry={entry}
-                    compact={compact}
-                    overflowCount={overflow}
-                    onOpen={() => openAt(idx)}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+          );
+        })}
+      </div>
 
       {!lightbox && localIndex !== null && (
         <MediaLightbox

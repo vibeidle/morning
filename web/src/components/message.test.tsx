@@ -143,8 +143,8 @@ describe("payload driven content", () => {
   });
 
   it("routes a structured link thumbnail through the media proxy", () => {
-    const { container } = render(<MessageItem message={{ ...base, type: "link", payload: { link: { url: "https://news.example.com/p", title: "标题", thumbnail: "media://file_0000000000e008000000000001" } } }} />);
-    expect(container.querySelector("img")?.getAttribute("src")).toBe("/files/file_0000000000e008000000000001");
+    render(<MessageItem message={{ ...base, type: "link", payload: { link: { url: "https://news.example.com/p", title: "标题", thumbnail: "media://file_0000000000e008000000000001" } } }} />);
+    expect(screen.getByRole("link").querySelector("img")?.getAttribute("src")).toBe("/files/file_0000000000e008000000000001");
   });
 
   it("shows a structured location on an OpenStreetMap preview", () => {

@@ -29,6 +29,7 @@ export function VideoNote({
   useLocale();
   const ownerId = useId();
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const lastVideoElRef = useRef<HTMLVideoElement | null>(null);
   const tokenRef = useRef<number | null>(null);
   const pendingRef = useRef(false);
   const [playing, setPlaying] = useState(false);
@@ -48,10 +49,15 @@ export function VideoNote({
     }
   }, [ownerId]);
 
+  const setVideoNode = useCallback((node: HTMLVideoElement | null) => {
+    videoRef.current = node;
+    if (node) lastVideoElRef.current = node;
+  }, []);
+
   useEffect(() => {
     return () => {
       pendingRef.current = false;
-      videoRef.current?.pause();
+      (videoRef.current ?? lastVideoElRef.current)?.pause();
       releaseClaim();
     };
   }, [releaseClaim]);
@@ -69,7 +75,7 @@ export function VideoNote({
     }
     const token = claimPlayback(ownerId, () => {
       pendingRef.current = false;
-      videoRef.current?.pause();
+      (videoRef.current ?? lastVideoElRef.current)?.pause();
       setPlaying(false);
     });
     tokenRef.current = token;
@@ -114,7 +120,7 @@ export function VideoNote({
     <div className="relative inline-flex items-end gap-2">
       <div className="relative size-[176px] shrink-0 overflow-hidden rounded-full border bg-muted">
         <video
-          ref={videoRef}
+          ref={setVideoNode}
           key={src}
           src={src}
           poster={poster}

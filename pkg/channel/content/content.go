@@ -16,6 +16,7 @@ package content
 import (
 	"encoding/json/jsontext"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -315,8 +316,8 @@ func (l *labels) renderNotice(notice Notice) string {
 		header += "|" + singleLineLabel(title)
 	}
 	header += "]"
-	if strings.TrimSpace(notice.URL) != "" {
-		header += "(" + markdownTarget(strings.TrimSpace(notice.URL)) + ")"
+	if safeURL := safeHTTPURL(notice.URL); safeURL != "" {
+		header += "(" + markdownTarget(safeURL) + ")"
 	}
 	lines := []string{header}
 	if body != "" {
@@ -875,6 +876,23 @@ func (l *labels) typeLabel(kind string) string {
 	default:
 		return l.message
 	}
+}
+
+// safeHTTPURL validates that raw is an absolute http or https URL with a non-empty host.
+func safeHTTPURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return ""
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if (scheme != "http" && scheme != "https") || parsed.Host == "" {
+		return ""
+	}
+	return trimmed
 }
 
 // markdownTarget preserves HTTP, media, and local paths while escaping Markdown target delimiters.

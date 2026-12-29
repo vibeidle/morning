@@ -4,7 +4,7 @@ import { Timeline, type MessageMenuActionItem } from "@/components/conversation"
 import type { Message } from "@/lib/api";
 import { isLocalAgentChannelType } from "@/lib/local-agents";
 import type { Contact, Quote } from "@/lib/message-payload";
-import { buildTimelineRows } from "@/lib/timeline";
+import { buildTimelineRows, type TimelineRow } from "@/lib/timeline";
 import { buildRows, type Live } from "@/lib/turn";
 import { MorningRefsBoundary } from "@/lib/workspace-refs";
 
@@ -31,6 +31,8 @@ export type ChatTranscriptProps = {
   /** Optional explicit builtinView from Channel uiManifest. */
   builtinView?: "conversation" | "agent-turn";
   items: Message[];
+  timelineRows?: readonly TimelineRow[];
+  groupID?: string;
   locating?: boolean;
   messageID?: string;
   highlightID?: string;
@@ -64,6 +66,8 @@ export function ChatTranscript({
   channelType,
   builtinView,
   items,
+  timelineRows,
+  groupID,
   locating = false,
   messageID,
   highlightID,
@@ -93,12 +97,12 @@ export function ChatTranscript({
   const prevAlbumKeysRef = useRef<Map<string, string>>(new Map());
 
   const timelineResult = useMemo(() => {
-    if (selected !== "im") return undefined;
+    if (selected !== "im" || timelineRows) return undefined;
     return buildTimelineRows(items, {
       unreadBeforeMessageID,
       prevAlbumKeyByMessageID: prevAlbumKeysRef.current,
     });
-  }, [selected, items, unreadBeforeMessageID]);
+  }, [selected, timelineRows, items, unreadBeforeMessageID]);
 
   useEffect(() => {
     if (timelineResult) {
@@ -119,14 +123,13 @@ export function ChatTranscript({
     );
   }
 
-  const effectiveHighlightID = highlightID || (locating ? messageID : undefined);
-
   return (
     <MorningRefsBoundary texts={visibleTexts}>
       <Timeline
-        rows={timelineResult?.rows ?? []}
+        rows={timelineRows ?? timelineResult?.rows ?? []}
         avatars
-        highlightID={effectiveHighlightID}
+        groupID={groupID}
+        highlightID={highlightID}
         highlightExcerpt={highlightExcerpt}
         locatedID={locating ? messageID : undefined}
         selectMode={selectMode}

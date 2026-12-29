@@ -23,8 +23,12 @@ export function PostFooter({
 }) {
   useLocale();
   const hasStats = Boolean(post && (post.views !== undefined || post.forwards !== undefined || post.author));
-  const subsessionCount = message.subsessions?.length ?? 0;
-  const hasThread = subsessionCount > 0 && Boolean(onOpenThread);
+  const subsessions = message.subsessions ?? [];
+  const hasThread = subsessions.length > 0 && Boolean(onOpenThread);
+  const hasReplyCounts = subsessions.some((s) => typeof s.replyCount === "number");
+  const threadReplyCount = hasReplyCounts
+    ? subsessions.reduce((sum, s) => sum + (s.replyCount ?? 0), 0)
+    : subsessions.length;
   const hasComments = Boolean(post?.comments);
 
   if (!hasStats && !hasThread && !hasComments) return null;
@@ -56,7 +60,7 @@ export function PostFooter({
           className="inline-flex items-center gap-1 rounded-pill border bg-card px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring outline-none"
         >
           <MessageSquare className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-          <span>{formatMessage(conversationText.postThread, { count: subsessionCount })}</span>
+          <span>{formatMessage(conversationText.postThread, { count: threadReplyCount })}</span>
           <ChevronRight className="size-3 shrink-0 text-muted-foreground" aria-hidden />
         </button>
       )}

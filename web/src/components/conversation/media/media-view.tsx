@@ -3,7 +3,7 @@ import { useLocale } from "@/locales/runtime";
 import { formatMessage } from "@/locales/format-message";
 import { messageText } from "@/locales/message";
 import type { Media } from "@/lib/api";
-import { parseFileReference } from "@/lib/file-reference";
+import { kindOfMedia } from "@/lib/media-kind";
 import { useMediaRetry } from "@/lib/media-retry";
 import type { MediaHint, Payload } from "@/lib/message-payload";
 import { cn, mediaHref } from "@/lib/utils";
@@ -13,46 +13,16 @@ import { MediaUnavailable } from "./media-fallback";
 import { VideoNote } from "./video-note";
 import { VoicePlayer } from "./voice-player";
 
+export { kindOfMedia } from "@/lib/media-kind";
+
 /** CompactMedia shrinks previews nested in another record, such as a quoted message. */
 export const CompactMedia = createContext(false);
 
 /** MessageMedia is the media index of the message being rendered, for references in its text. */
 export const MessageMedia = createContext<Media[]>([]);
 
-const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "m4v"]);
-const IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "svg"]);
-const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "ogg", "m4a", "aac", "flac", "opus"]);
-
-function urlExtensionKind(url?: string): "image" | "video" | "audio" | undefined {
-  if (!url) return undefined;
-  const parsed = parseFileReference(url);
-  const path = parsed ? parsed.ext || parsed.name : url.split(/[?#]/, 1)[0];
-  const ext = (
-    parsed && parsed.ext
-      ? parsed.ext.includes(".")
-        ? parsed.ext.slice(parsed.ext.lastIndexOf(".") + 1)
-        : parsed.ext
-      : path.includes(".")
-        ? path.slice(path.lastIndexOf(".") + 1)
-        : ""
-  ).toLowerCase();
-  if (VIDEO_EXTENSIONS.has(ext)) return "video";
-  if (IMAGE_EXTENSIONS.has(ext)) return "image";
-  if (AUDIO_EXTENSIONS.has(ext)) return "audio";
-  return undefined;
-}
-
-/** Classify a media attachment into image, sticker, video, audio, or file. */
-export function kindOfMedia(media: Media): "image" | "sticker" | "video" | "audio" | "file" {
-  const type = media.type ?? "";
-  const mime = media.mimeType ?? "";
-  if (type === "sticker") return "sticker";
-  if (type === "image" || mime.startsWith("image/")) return "image";
-  if (type === "video" || mime.startsWith("video/")) return "video";
-  if (type === "voice" || type === "audio" || mime.startsWith("audio/")) return "audio";
-  if (!type || type === "file") return urlExtensionKind(media.url) ?? "file";
-  return "file";
-}
+/** MessageMediaHints maps message attachment URLs to their pre-bound MediaHint metadata. */
+export const MessageMediaHints = createContext<ReadonlyMap<string, MediaHint>>(new Map());
 
 const kindLabels = {
   get image() {
@@ -128,6 +98,8 @@ export function MediaView({
 }) {
   useLocale();
   const compact = useContext(CompactMedia);
+  const hintsMap = useContext(MessageMediaHints);
+  const resolvedHint = hint ?? (media.url ? hintsMap.get(media.url) : undefined);
   const href = mediaHref(media.url);
   const kind = kindOfMedia(media);
   const name = media.name || kindLabels[kind];
@@ -141,13 +113,13 @@ export function MediaView({
   if (kind === "sticker") {
     return <StickerImage href={href} name={name} compact={compact} />;
   }
-  if (kind === "video" && hint?.presentation === "note" && !compact) {
-    return <VideoNote href={href} media={media} hint={hint} />;
+  if (kind === "video" && resolvedHint?.presentation === "note" && !compact) {
+    return <VideoNote href={href} media={media} hint={resolvedHint} />;
   }
   if (kind === "image" || kind === "video") {
     return (
       <AlbumGrid
-        items={[{ messageID: messageID ?? "", media, hint }]}
+        items={[{ messageID: messageID ?? "", media, hint: resolvedHint }]}
         compact={compact}
         messageTime={messageTime}
         onJumpToMessage={onJumpToMessage}
@@ -158,7 +130,7 @@ export function MediaView({
     <VoicePlayer
       href={href}
       media={media}
-      hint={hint}
+      hint={resolvedHint}
       transcript={transcript}
       transcriptState={transcriptState}
     />

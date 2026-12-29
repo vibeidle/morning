@@ -43,18 +43,22 @@ export function ThreadDrawer({
             query: {
               subsessionID,
               limit: 40,
-              ...(pageParam ? { after: pageParam } : {}),
+              ...(pageParam ? { before: pageParam } : {}),
             },
           },
         }),
       ),
     getNextPageParam: (lastPage) =>
-      lastPage.pagination?.has_more_after ? lastPage.pagination.after_cursor : undefined,
+      lastPage.pagination?.has_more_before ? lastPage.pagination.before_cursor : undefined,
   });
 
-  const replies = (query.data?.pages ?? [])
-    .flatMap((page) => page?.items ?? [])
-    .sort((a, b) => compareTime(a.time, b.time));
+  const repliesByID = new Map<string, Message>();
+  for (const page of query.data?.pages ?? []) {
+    for (const item of page?.items ?? []) {
+      repliesByID.set(item.id, item);
+    }
+  }
+  const replies = [...repliesByID.values()].sort((a, b) => compareTime(a.time, b.time));
 
   return (
     <>

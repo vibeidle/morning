@@ -466,14 +466,20 @@ function ConversationWindow({
   const isFilteredOrJumped = locating || filtered;
   const sessionPayload = useMemo(() => sessionPayloadOf(session.data?.payload), [session.data?.payload]);
 
-  const rowMapping = useMemo(() => {
+  const prevAlbumKeysRef = useRef<Map<string, string>>(new Map());
+  const timelineResult = useMemo(() => {
     if (transcriptStyle !== "im") return undefined;
-    return buildTimelineRows(items).rowKeyByMessageID;
-  }, [transcriptStyle, items]);
+    const res = buildTimelineRows(items, {
+      unreadBeforeMessageID: unreadAnchorID,
+      prevAlbumKeyByMessageID: prevAlbumKeysRef.current,
+    });
+    prevAlbumKeysRef.current = res.albumKeyByMessageID;
+    return res;
+  }, [transcriptStyle, items, unreadAnchorID]);
 
   const resolveRowID = useCallback(
-    (id: string) => rowMapping?.get(id) ?? id,
-    [rowMapping],
+    (id: string) => timelineResult?.rowKeyByMessageID.get(id) ?? id,
+    [timelineResult],
   );
 
   const currentSearchParams = useMemo<ChatSearchParams>(
@@ -499,17 +505,17 @@ function ConversationWindow({
     : undefined;
   const retryMessages = () => target.error || sourceConflict ? restart() : retryPage(messages, locating ? restart : messages.refetch);
 
-  const restoreTarget = useMemo(
-    () =>
-      pendingRestore
-        ? {
-            messageID: pendingRestore.spot.messageID,
-            offsetTopPx: pendingRestore.spot.offsetTopPx,
-            seq: pendingRestore.seq,
-          }
-        : null,
-    [pendingRestore],
-  );
+  const restoreTarget = useMemo(() => {
+    if (!pendingRestore) return null;
+    const onSpotWindow = sameSearchParams(pendingRestore.spot.searchParams, currentSearchParams);
+    const onFallbackLocate = locating && messageID === pendingRestore.spot.messageID;
+    if (!onSpotWindow && !onFallbackLocate) return null;
+    return {
+      messageID: pendingRestore.spot.messageID,
+      offsetTopPx: pendingRestore.spot.offsetTopPx,
+      seq: pendingRestore.seq,
+    };
+  }, [pendingRestore, currentSearchParams, locating, messageID]);
 
   const handleRestoreApplied = useCallback(() => {
     clearPendingRestore();
@@ -776,38 +782,65 @@ function ConversationWindow({
 
   const handleToggleSelect = useCallback(
     (targetID: string, shiftKey: boolean, orderedSelectableIDs: string[]) => {
+      const rowOf = (id: string) =>
+        timelineResult?.rows.find((r) => r.primary.id === id || r.messages.some((m) => m.id === id));
+      const idsOfRow = (id: string): string[] => {
+        const row = rowOf(id);
+        return row ? row.messages.map((m) => m.id) : [id];
+      };
       setSelectedIDs((prev) => {
         const next = new Set(prev);
         if (shiftKey && lastSelectedIDRef.current) {
-          const a = orderedSelectableIDs.indexOf(lastSelectedIDRef.current);
-          const b = orderedSelectableIDs.indexOf(targetID);
+          const lastPrimary = rowOf(lastSelectedIDRef.current)?.primary.id ?? lastSelectedIDRef.current;
+          const currPrimary = rowOf(targetID)?.primary.id ?? targetID;
+          const a = orderedSelectableIDs.indexOf(lastPrimary);
+          const b = orderedSelectableIDs.indexOf(currPrimary);
           if (a >= 0 && b >= 0) {
             const [lo, hi] = a < b ? [a, b] : [b, a];
             for (let i = lo; i <= hi; i += 1) {
-              next.add(orderedSelectableIDs[i]);
+              for (const memberID of idsOfRow(orderedSelectableIDs[i])) {
+                next.add(memberID);
+              }
             }
-            lastSelectedIDRef.current = targetID;
+            lastSelectedIDRef.current = currPrimary;
             return next;
           }
         }
-        if (next.has(targetID)) next.delete(targetID);
-        else next.add(targetID);
-        lastSelectedIDRef.current = targetID;
+        const rowIDs = idsOfRow(targetID);
+        const alreadySelected = rowIDs.some((id) => next.has(id));
+        if (alreadySelected) {
+          for (const id of rowIDs) next.delete(id);
+        } else {
+          for (const id of rowIDs) next.add(id);
+        }
+        lastSelectedIDRef.current = rowOf(targetID)?.primary.id ?? targetID;
         return next;
       });
     },
-    [],
+    [timelineResult],
   );
 
-  const handleEnterSelectMode = useCallback((m: Message) => {
-    setSelectMode(true);
-    setSelectedIDs(new Set([m.id]));
-    lastSelectedIDRef.current = m.id;
-  }, []);
+  const handleEnterSelectMode = useCallback(
+    (m: Message) => {
+      const row = timelineResult?.rows.find((r) => r.messages.some((item) => item.id === m.id));
+      const initialIDs = row ? row.messages.map((item) => item.id) : [m.id];
+      setSelectMode(true);
+      setSelectedIDs(new Set(initialIDs));
+      lastSelectedIDRef.current = row?.primary.id ?? m.id;
+    },
+    [timelineResult],
+  );
+
+  const selectedRows = useMemo(() => {
+    if (!timelineResult) return [];
+    return timelineResult.rows.filter(
+      (r) => r.kind !== "notice" && r.messages.some((m) => selectedIDs.has(m.id)),
+    );
+  }, [timelineResult, selectedIDs]);
 
   const selectedMessages = useMemo(
-    () => items.filter((m) => selectedIDs.has(m.id)),
-    [items, selectedIDs],
+    () => selectedRows.flatMap((r) => r.messages),
+    [selectedRows],
   );
 
   const handleCopySelected = useCallback(
@@ -1073,6 +1106,8 @@ function ConversationWindow({
                   channelType={channel.type}
                   builtinView={builtinView}
                   items={items}
+                  timelineRows={timelineResult?.rows}
+                  groupID={session.data?.groupID}
                   locating={locating}
                   messageID={messageID}
                   highlightID={flashTarget?.messageID}
@@ -1162,7 +1197,7 @@ function ConversationWindow({
 
           {selectMode ? (
             <SelectionBar
-              count={selectedMessages.length}
+              count={selectedRows.length}
               onCopyText={() => handleCopySelected(false)}
               onCopyMarkdown={() => handleCopySelected(true)}
               onCancel={() => {

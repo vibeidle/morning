@@ -15,7 +15,7 @@ export function claimPlayback(owner: string, pause: () => void): number {
   const prev = active;
   const token = ++nextToken;
   active = { owner, token, pause };
-  if (prev && (prev.owner !== owner || prev.token !== token)) {
+  if (prev && prev.owner !== owner) {
     try {
       prev.pause();
     } catch {

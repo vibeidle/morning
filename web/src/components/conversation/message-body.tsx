@@ -16,6 +16,7 @@ import {
   payloadOf,
   type Contact,
   type Entity,
+  type MediaHint,
   type Quote,
 } from "@/lib/message-payload";
 import {
@@ -38,7 +39,7 @@ import { PaymentCard } from "./cards/payment-card";
 import { PollCard } from "./cards/poll-card";
 import { ForwardOriginBar } from "./forward-origin";
 import { AlbumGrid } from "./media/album-grid";
-import { MediaView, MessageMedia, kindOfMedia } from "./media/media-view";
+import { MediaView, MessageMedia, MessageMediaHints, kindOfMedia } from "./media/media-view";
 import { ReplyQuote } from "./reply-quote";
 import { RichText } from "./rich-text";
 import { InlineKeyboard } from "./widgets/inline-keyboard";
@@ -124,13 +125,12 @@ export function MessageBody({
 
   const isTextOrMixed = type === "text" || type === "mixed";
   const isMediaType = MEDIA_TYPES.has(type);
-  const supportsQuote = isTextOrMixed || isMediaType;
 
   const parsedInline =
-    supportsQuote && !payload.quote && !hasEntities && isTextOrMixed
+    (isTextOrMixed || isMediaType) && !payload.quote && !hasEntities
       ? inlineQuote(rawContent)
       : undefined;
-  const quoted = supportsQuote ? payload.quote ?? parsedInline?.quote : undefined;
+  const quoted = payload.quote ?? parsedInline?.quote;
 
   let textBody = rawContent;
   let textEntities: Entity[] | undefined = payload.entities;
@@ -142,6 +142,15 @@ export function MessageBody({
     const stripped = withoutQuote(rawContent, quoted);
     textBody = stripped.text;
     textEntities = hasEntities ? shiftEntities(payload.entities, stripped.strippedOffset, textBody) : undefined;
+  }
+
+  const messageHintsMap = new Map<string, MediaHint>();
+  if (message.media && payload.mediaHints) {
+    for (let i = 0; i < message.media.length; i += 1) {
+      const url = message.media[i]?.url;
+      const hint = payload.mediaHints[i];
+      if (url && hint) messageHintsMap.set(url, hint);
+    }
   }
 
   const allEnriched: EnrichedMedia[] =
@@ -177,14 +186,17 @@ export function MessageBody({
     }
   }
 
-  const extraVisual = isTextOrMixed
-    ? visualMedia.filter((entry) => !entry.media.url || !textBody.includes(entry.media.url))
-    : visualMedia;
-  const extraOther = isTextOrMixed
-    ? otherMedia.filter((entry) => !entry.media.url || !textBody.includes(entry.media.url))
-    : otherMedia;
+  const extraVisual =
+    isTextOrMixed && !hasEntities
+      ? visualMedia.filter((entry) => !entry.media.url || !textBody.includes(entry.media.url))
+      : visualMedia;
+  const extraOther =
+    isTextOrMixed && !hasEntities
+      ? otherMedia.filter((entry) => !entry.media.url || !textBody.includes(entry.media.url))
+      : otherMedia;
 
   const hasAudioAttachment = extraOther.some((entry) => kindOfMedia(entry.media) === "audio");
+  const deferTranscriptBelowCaption = Boolean(hasAudioAttachment && mediaCaptionText && payload.transcript);
   const mediaFallback =
     isMediaType && allEnriched.length === 0
       ? textBody.includes("media://")
@@ -261,98 +273,100 @@ export function MessageBody({
 
   return (
     <MessageMedia.Provider value={message.media ?? []}>
-      <div className="grid min-w-0 gap-1.5">
-        {payload.forwardOrigin && <ForwardOriginBar origin={payload.forwardOrigin} />}
+      <MessageMediaHints.Provider value={messageHintsMap}>
+        <div className="grid min-w-0 gap-1.5">
+          {payload.forwardOrigin && <ForwardOriginBar origin={payload.forwardOrigin} />}
 
-        {quoted && (
-          <ReplyQuote
-            quote={quoted}
-            channelID={message.channelID}
-            selfReply={selfReply}
-            onJumpToQuote={onJumpToQuote}
+          {quoted && (
+            <ReplyQuote
+              quote={quoted}
+              channelID={message.channelID}
+              selfReply={selfReply}
+              onJumpToQuote={onJumpToQuote}
+            />
+          )}
+
+          {showPrimaryText && (
+            <RichText
+              text={textBody}
+              entities={textEntities}
+              channelID={message.channelID}
+              mediaType={type}
+              markdown={markdown}
+              highlightExcerpt={highlightExcerpt}
+              onMentionClick={onMentionClick}
+            />
+          )}
+
+          {extraVisual.length > 0 && (
+            <AlbumGrid
+              items={extraVisual}
+              messageTime={message.time}
+              onJumpToMessage={onJumpToMessage}
+            />
+          )}
+
+          {extraOther.map((entry, idx) => (
+            <MediaView
+              key={`${entry.messageID}-${entry.media.url}-${idx}`}
+              media={entry.media}
+              hint={entry.hint}
+              transcript={kindOfMedia(entry.media) === "audio" && !deferTranscriptBelowCaption ? payload.transcript : undefined}
+              transcriptState={kindOfMedia(entry.media) === "audio" && !deferTranscriptBelowCaption ? payload.transcriptState : undefined}
+              messageID={entry.messageID}
+              messageTime={message.time}
+              onJumpToMessage={onJumpToMessage}
+            />
+          ))}
+
+          {mediaFallback}
+
+          {mediaCaptionText && (
+            <RichText
+              text={mediaCaptionText}
+              entities={mediaCaptionEntities}
+              channelID={message.channelID}
+              mediaType="text"
+              markdown={markdown}
+              highlightExcerpt={highlightExcerpt}
+              onMentionClick={onMentionClick}
+            />
+          )}
+
+          {(!hasAudioAttachment || deferTranscriptBelowCaption) && payload.transcript && (
+            <p className="max-w-[380px] rounded-card border border-border-subtle bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground whitespace-pre-wrap wrap-anywhere">
+              {messageText.transcript}
+              {payload.transcript}
+            </p>
+          )}
+
+          {cardNodes}
+
+          {showEmptyFallback && (
+            <FallbackPill
+              text={
+                bubbleLabel(textBody) ||
+                (type === "text" ? messageText.emptyMessage : typeLabels[type] || messageText.unsupportedMessage)
+              }
+            />
+          )}
+
+          {payload.inlineKeyboard && payload.inlineKeyboard.length > 0 && (
+            <InlineKeyboard rows={payload.inlineKeyboard} />
+          )}
+
+          <PostFooter
+            message={message}
+            post={payload.post}
+            onOpenThread={onOpenThread}
+            onOpenComments={onOpenComments}
           />
-        )}
 
-        {showPrimaryText && (
-          <RichText
-            text={textBody}
-            entities={textEntities}
-            channelID={message.channelID}
-            mediaType={type}
-            markdown={markdown}
-            highlightExcerpt={highlightExcerpt}
-            onMentionClick={onMentionClick}
-          />
-        )}
-
-        {extraVisual.length > 0 && (
-          <AlbumGrid
-            items={extraVisual}
-            messageTime={message.time}
-            onJumpToMessage={onJumpToMessage}
-          />
-        )}
-
-        {extraOther.map((entry, idx) => (
-          <MediaView
-            key={`${entry.messageID}-${entry.media.url}-${idx}`}
-            media={entry.media}
-            hint={entry.hint}
-            transcript={kindOfMedia(entry.media) === "audio" ? payload.transcript : undefined}
-            transcriptState={kindOfMedia(entry.media) === "audio" ? payload.transcriptState : undefined}
-            messageID={entry.messageID}
-            messageTime={message.time}
-            onJumpToMessage={onJumpToMessage}
-          />
-        ))}
-
-        {mediaFallback}
-
-        {mediaCaptionText && (
-          <RichText
-            text={mediaCaptionText}
-            entities={mediaCaptionEntities}
-            channelID={message.channelID}
-            mediaType="text"
-            markdown={markdown}
-            highlightExcerpt={highlightExcerpt}
-            onMentionClick={onMentionClick}
-          />
-        )}
-
-        {!hasAudioAttachment && payload.transcript && (
-          <p className="max-w-[380px] rounded-card border border-border-subtle bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground whitespace-pre-wrap wrap-anywhere">
-            {messageText.transcript}
-            {payload.transcript}
-          </p>
-        )}
-
-        {cardNodes}
-
-        {showEmptyFallback && (
-          <FallbackPill
-            text={
-              bubbleLabel(textBody) ||
-              (type === "text" ? messageText.emptyMessage : typeLabels[type] || messageText.unsupportedMessage)
-            }
-          />
-        )}
-
-        {payload.inlineKeyboard && payload.inlineKeyboard.length > 0 && (
-          <InlineKeyboard rows={payload.inlineKeyboard} />
-        )}
-
-        <PostFooter
-          message={message}
-          post={payload.post}
-          onOpenThread={onOpenThread}
-          onOpenComments={onOpenComments}
-        />
-
-        {payload.reactions && payload.reactions.length > 0 && (
-          <ReactionsBar reactions={payload.reactions} />
-        )}
-      </div>
+          {payload.reactions && payload.reactions.length > 0 && (
+            <ReactionsBar reactions={payload.reactions} />
+          )}
+        </div>
+      </MessageMediaHints.Provider>
     </MessageMedia.Provider>
   );
 }
