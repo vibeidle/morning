@@ -18,7 +18,7 @@ export function MediaUnavailable({
   return (
     <div
       className={cn(
-        "flex items-center gap-2 rounded-card border border-dashed border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground",
+        "flex max-w-md justify-self-start items-center gap-2 rounded-card border border-dashed border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground",
         className,
       )}
     >

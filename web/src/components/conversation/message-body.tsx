@@ -81,7 +81,7 @@ const typeLabels: Record<string, string> = {
 
 function FallbackPill({ text, detail }: { text: string; detail?: string }) {
   return (
-    <div className="inline-flex max-w-full flex-col gap-0.5 rounded-card border border-dashed bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+    <div className="inline-flex max-w-sm justify-self-start flex-col gap-0.5 rounded-card border border-dashed bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
       <span className="font-medium text-foreground/80">[{text}]</span>
       {detail && <span>{detail}</span>}
     </div>

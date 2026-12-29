@@ -215,7 +215,7 @@ export const MessageRow = memo(function MessageRow({
           : undefined
       }
       className={cn(
-        "group/row relative flex items-start gap-3 px-3 transition-colors docked:px-6",
+        "group group/row relative flex items-start gap-3 px-3 transition-colors docked:px-6",
         compact ? "py-1" : "pt-3 pb-1.5",
         selectMode && "cursor-pointer",
         selected ? "bg-selected" : highlighted ? "conv-row-flash" : "hover:bg-hover/60",
