@@ -1,3 +1,4 @@
+import { Loader2 } from "lucide-react";
 import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
 import { messageText } from "@/locales/message";
@@ -196,7 +197,9 @@ export function MessageBody({
       : otherMedia;
 
   const hasAudioAttachment = extraOther.some((entry) => kindOfMedia(entry.media) === "audio");
-  const deferTranscriptBelowCaption = Boolean(hasAudioAttachment && mediaCaptionText && payload.transcript);
+  const deferTranscriptBelowCaption = Boolean(
+    hasAudioAttachment && mediaCaptionText && (payload.transcript || payload.transcriptState),
+  );
   const mediaFallback =
     isMediaType && allEnriched.length === 0
       ? textBody.includes("media://")
@@ -338,6 +341,15 @@ export function MessageBody({
               {messageText.transcript}
               {payload.transcript}
             </p>
+          )}
+          {deferTranscriptBelowCaption && !payload.transcript && payload.transcriptState === "pending" && (
+            <p className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
+              <Loader2 className="size-3 animate-spin" aria-hidden />
+              <span>{conversationText.voiceTranscriptPending}</span>
+            </p>
+          )}
+          {deferTranscriptBelowCaption && !payload.transcript && payload.transcriptState === "failed" && (
+            <p className="px-1 text-xs text-muted-foreground">{conversationText.voiceTranscriptFailed}</p>
           )}
 
           {cardNodes}

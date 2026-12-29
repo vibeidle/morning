@@ -278,6 +278,7 @@ export const MessageRow = memo(function MessageRow({
             {!readOnly && message.senderID ? (
               <SenderPopover
                 channelID={message.channelID}
+                groupID={groupID}
                 senderID={message.senderID}
                 senderName={message.senderName}
                 sender={sender}

@@ -61,11 +61,13 @@ export function useConversationSessionState({
   closeAside?: () => void;
 }) {
   const [returnStack, setReturnStack] = useState<ReturnSpot[]>([]);
+  const returnStackRef = useRef<ReturnSpot[]>([]);
   const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null);
   const [activeRightPanel, setActiveRightPanel] = useState<RightPanelState>({ kind: "none" });
   const [flashTarget, setFlashTarget] = useState<FlashTarget | null>(null);
   const [unreadAnchorID, setUnreadAnchorID] = useState<string | undefined>(undefined);
   const unreadComputedRef = useRef(false);
+  const pendingFlashRef = useRef<{ messageID: string; excerpt?: string } | null>(null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flashSeqRef = useRef(0);
   const restoreSeqRef = useRef(0);
@@ -97,6 +99,7 @@ export function useConversationSessionState({
   );
 
   const triggerFlash = useCallback((messageID: string, excerpt?: string) => {
+    pendingFlashRef.current = null;
     clearTimeout(flashTimerRef.current);
     const seq = ++flashSeqRef.current;
     setFlashTarget({ messageID, excerpt, seq });
@@ -105,21 +108,37 @@ export function useConversationSessionState({
     }, 2500);
   }, []);
 
+  const queueFlash = useCallback((messageID: string, excerpt?: string) => {
+    clearTimeout(flashTimerRef.current);
+    setFlashTarget(null);
+    pendingFlashRef.current = { messageID, excerpt };
+  }, []);
+
+  const consumePendingFlash = useCallback((messageID: string): string | undefined => {
+    const pending = pendingFlashRef.current;
+    if (!pending || pending.messageID !== messageID) return undefined;
+    pendingFlashRef.current = null;
+    return pending.excerpt;
+  }, []);
+
   const pushReturnSpot = useCallback((spot: ReturnSpot) => {
-    setReturnStack((prev) => [...prev.slice(-(MAX_RETURN_STACK - 1)), spot]);
+    const next = [...returnStackRef.current.slice(-(MAX_RETURN_STACK - 1)), spot];
+    returnStackRef.current = next;
+    setReturnStack(next);
   }, []);
 
   const popReturnSpot = useCallback((): ReturnSpot | undefined => {
-    let popped: ReturnSpot | undefined;
-    setReturnStack((prev) => {
-      if (prev.length === 0) return prev;
-      popped = prev[prev.length - 1];
-      return prev.slice(0, -1);
-    });
+    const curr = returnStackRef.current;
+    if (curr.length === 0) return undefined;
+    const popped = curr[curr.length - 1];
+    const next = curr.slice(0, -1);
+    returnStackRef.current = next;
+    setReturnStack(next);
     return popped;
   }, []);
 
   const clearReturnStack = useCallback(() => {
+    returnStackRef.current = [];
     setReturnStack([]);
   }, []);
 
@@ -144,6 +163,8 @@ export function useConversationSessionState({
     setRightPanel,
     flashTarget,
     triggerFlash,
+    queueFlash,
+    consumePendingFlash,
     unreadAnchorID,
     unreadComputedRef,
     setUnreadAnchorID,
@@ -173,6 +194,7 @@ export function useConversationWindowLifecycle({
   clearPendingRestore,
   flashTarget,
   triggerFlash,
+  consumePendingFlash,
   selectMode,
   setSelectMode,
   setSelectedIDs,
@@ -201,6 +223,7 @@ export function useConversationWindowLifecycle({
   clearPendingRestore: () => void;
   flashTarget: FlashTarget | null;
   triggerFlash: (messageID: string, excerpt?: string) => void;
+  consumePendingFlash: (messageID: string) => string | undefined;
   selectMode: boolean;
   setSelectMode: Dispatch<SetStateAction<boolean>>;
   setSelectedIDs: Dispatch<SetStateAction<Set<string>>>;
@@ -258,11 +281,12 @@ export function useConversationWindowLifecycle({
       items.some((m) => m.id === messageID)
     ) {
       flashedUrlTargetRef.current = messageID;
-      if (!flashTarget || flashTarget.messageID !== messageID) {
-        triggerFlash(messageID);
+      const excerpt = consumePendingFlash(messageID);
+      if (!flashTarget || flashTarget.messageID !== messageID || excerpt !== undefined) {
+        triggerFlash(messageID, excerpt);
       }
     }
-  }, [locating, located, messageID, items, flashTarget, triggerFlash]);
+  }, [locating, located, messageID, items, flashTarget, triggerFlash, consumePendingFlash]);
 
   useEffect(() => {
     if (!selectMode) return;

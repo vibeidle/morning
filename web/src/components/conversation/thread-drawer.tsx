@@ -58,7 +58,9 @@ export function ThreadDrawer({
       repliesByID.set(item.id, item);
     }
   }
-  const replies = [...repliesByID.values()].sort((a, b) => compareTime(a.time, b.time));
+  const replies = [...repliesByID.values()].sort(
+    (a, b) => compareTime(a.time, b.time) || a.id.localeCompare(b.id),
+  );
 
   return (
     <>

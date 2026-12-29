@@ -33,15 +33,15 @@ function SenderDirectoryLookup({
     enabled: Boolean(needHandle && channelID && senderID),
   });
   const membersQuery = useQuery({
-    queryKey: [...channelKeys.members(channelID, groupID ?? ""), "popover"],
-    enabled: Boolean(needTitle && channelID && groupID),
+    queryKey: [...channelKeys.members(channelID, groupID ?? ""), "popover", senderID],
+    enabled: Boolean(needTitle && channelID && groupID && senderID),
     staleTime: 10 * 60_000,
     retry: false,
     queryFn: async () => {
       try {
         return await unwrap<Page<GroupMember>>(
           client.GET("/api/v1/channels/{channelID}/groups/{groupID}/members", {
-            params: { path: { channelID, groupID: groupID! }, query: { limit: 200 } },
+            params: { path: { channelID, groupID: groupID! }, query: { contactID: senderID, limit: 1 } },
           }),
         );
       } catch {

@@ -6,7 +6,7 @@ import { useConversationLightbox, type LightboxMediaItem } from "@/components/co
 import { kindOfMedia } from "@/components/conversation/media/media-view";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, KeyValue, LoadError, Skeleton, Spinner } from "@/components/ui/display";
-import { client, unwrap, type Channel, type Media, type Message, type Page, type Session } from "@/lib/api";
+import { ApiError, client, unwrap, type Channel, type Media, type Message, type Page, type Session } from "@/lib/api";
 import type { ChannelTraits } from "@/lib/channels";
 import { sessionCwd, sessionTitle } from "@/lib/chat-history";
 import { isLocalAgentChannelType } from "@/lib/local-agents";
@@ -83,6 +83,7 @@ function useTypedMessageStream(
   queryType: "image" | "video" | "file" | "link",
   enabled: boolean,
   predicate: (m: Message) => boolean,
+  options?: { resetEpoch?: number; onSourceSwitch?: () => void },
 ) {
   const [state, setState] = useState<StreamState>(EMPTY_STREAM);
   const stateRef = useRef(state);
@@ -90,6 +91,9 @@ function useTypedMessageStream(
   const reqSeqRef = useRef(0);
   const predicateRef = useRef(predicate);
   predicateRef.current = predicate;
+  const onSourceSwitchRef = useRef(options?.onSourceSwitch);
+  onSourceSwitchRef.current = options?.onSourceSwitch;
+  const resetEpoch = options?.resetEpoch ?? 0;
 
   const reset = useCallback(() => {
     reqSeqRef.current += 1;
@@ -98,7 +102,7 @@ function useTypedMessageStream(
 
   useEffect(() => {
     reset();
-  }, [channelID, sessionID, queryType, reset]);
+  }, [channelID, sessionID, queryType, resetEpoch, reset]);
 
   const fetchNext = useCallback(
     async (resetEmptyStreak = false) => {
@@ -114,6 +118,7 @@ function useTypedMessageStream(
       let emptyStreak = resetEmptyStreak ? 0 : current.emptyStreak;
       let hasMore = current.hasMore;
       const seenIDs = new Set(items.map((m) => m.id));
+      let retriedConflict = false;
 
       setState((prev) => ({
         ...prev,
@@ -124,56 +129,80 @@ function useTypedMessageStream(
 
       try {
         while (emptyStreak < MAX_EMPTY_PAGES) {
-          const result = await client.GET("/api/v1/channels/{channelID}/sessions/{sessionID}/messages", {
-            params: {
-              path: { channelID, sessionID },
-              query: {
-                type: queryType,
-                limit: 30,
-                ...(cursor ? { before: cursor } : { before: "END" }),
+          let result;
+          try {
+            result = await client.GET("/api/v1/channels/{channelID}/sessions/{sessionID}/messages", {
+              params: {
+                path: { channelID, sessionID },
+                query: {
+                  type: queryType,
+                  limit: 30,
+                  ...(cursor ? { before: cursor } : { before: "END" }),
+                },
               },
-            },
-          });
-          const page = await unwrap<Page<Message>>(Promise.resolve(result));
-          if (reqSeqRef.current !== seq) return;
+            });
+            const page = await unwrap<Page<Message>>(Promise.resolve(result));
+            if (reqSeqRef.current !== seq) return;
 
-          const nextSource = result.response.headers.get("X-Morning-Source") === "backup" ? "backup" : "live";
-          if (source && nextSource !== source) {
-            source = nextSource;
-            items = [];
-            oldestRawTime = undefined;
-            cursor = undefined;
-            emptyStreak = 0;
-            hasMore = true;
-            seenIDs.clear();
-            continue;
-          }
-          source = nextSource;
-
-          const rawItems = page.items ?? [];
-          for (const raw of rawItems) {
-            if (raw.time && (!oldestRawTime || compareTime(raw.time, oldestRawTime) < 0)) {
-              oldestRawTime = raw.time;
+            const nextSource = result.response.headers.get("X-Morning-Source") === "backup" ? "backup" : "live";
+            if (source && nextSource !== source) {
+              if (onSourceSwitchRef.current) {
+                onSourceSwitchRef.current();
+                return;
+              }
+              source = nextSource;
+              items = [];
+              oldestRawTime = undefined;
+              cursor = undefined;
+              emptyStreak = 0;
+              hasMore = true;
+              seenIDs.clear();
+              continue;
             }
-          }
+            source = nextSource;
 
-          let added = 0;
-          for (const raw of rawItems) {
-            if (seenIDs.has(raw.id)) continue;
-            if (!predicateRef.current(raw)) continue;
-            seenIDs.add(raw.id);
-            items.push(raw);
-            added += 1;
-          }
+            const rawItems = page.items ?? [];
+            for (const raw of rawItems) {
+              if (raw.time && (!oldestRawTime || compareTime(raw.time, oldestRawTime) < 0)) {
+                oldestRawTime = raw.time;
+              }
+            }
 
-          hasMore = Boolean(page.pagination?.has_more_before && page.pagination.before_cursor);
-          cursor = hasMore ? page.pagination?.before_cursor : undefined;
+            let added = 0;
+            for (const raw of rawItems) {
+              if (seenIDs.has(raw.id)) continue;
+              if (!predicateRef.current(raw)) continue;
+              seenIDs.add(raw.id);
+              items.push(raw);
+              added += 1;
+            }
 
-          if (added > 0 || !hasMore) {
-            emptyStreak = added > 0 ? 0 : emptyStreak + 1;
-            break;
+            hasMore = Boolean(page.pagination?.has_more_before && page.pagination.before_cursor);
+            cursor = hasMore ? page.pagination?.before_cursor : undefined;
+
+            if (added > 0 || !hasMore) {
+              emptyStreak = added > 0 ? 0 : emptyStreak + 1;
+              break;
+            }
+            emptyStreak += 1;
+          } catch (innerErr) {
+            if (innerErr instanceof ApiError && innerErr.status === 409 && cursor && !retriedConflict) {
+              retriedConflict = true;
+              if (onSourceSwitchRef.current) {
+                onSourceSwitchRef.current();
+                return;
+              }
+              source = "";
+              items = [];
+              oldestRawTime = undefined;
+              cursor = undefined;
+              emptyStreak = 0;
+              hasMore = true;
+              seenIDs.clear();
+              continue;
+            }
+            throw innerErr;
           }
-          emptyStreak += 1;
         }
 
         if (reqSeqRef.current !== seq) return;
@@ -225,8 +254,18 @@ function MediaTabPanel({
 }) {
   useLocale();
   const lightbox = useConversationLightbox();
-  const images = useTypedMessageStream(channelID, sessionID, "image", active, matchesVisualMessage);
-  const videos = useTypedMessageStream(channelID, sessionID, "video", active, matchesVisualMessage);
+  const [mediaResetEpoch, setMediaResetEpoch] = useState(0);
+  const triggerMediaReset = useCallback(() => {
+    setMediaResetEpoch((n) => n + 1);
+  }, []);
+  const images = useTypedMessageStream(channelID, sessionID, "image", active, matchesVisualMessage, {
+    resetEpoch: mediaResetEpoch,
+    onSourceSwitch: triggerMediaReset,
+  });
+  const videos = useTypedMessageStream(channelID, sessionID, "video", active, matchesVisualMessage, {
+    resetEpoch: mediaResetEpoch,
+    onSourceSwitch: triggerMediaReset,
+  });
 
   const isBackup = images.state.source === "backup" || videos.state.source === "backup";
   const loadingInitial =

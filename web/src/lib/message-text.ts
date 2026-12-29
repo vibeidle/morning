@@ -153,7 +153,7 @@ function escapeRegExp(text: string): string {
 function stripTranscriptBlock(text: string, transcript?: string): string {
   const needle = transcript?.trim();
   if (!needle) return text;
-  const pattern = new RegExp(`(?:^|[\\r\\n]+)(?:Transcript:|转写[：:])[ \\t]*${escapeRegExp(needle)}(?=$|[\\r\\n]+)`, "u");
+  const pattern = new RegExp(`(?:^|[\\r\\n]+)(?:Transcript:|转写[：:])\\s*${escapeRegExp(needle)}(?=$|[\\r\\n]+)`, "u");
   const match = pattern.exec(text);
   if (!match) return text;
   const before = text.slice(0, match.index).replace(/[\r\n]+$/u, "");

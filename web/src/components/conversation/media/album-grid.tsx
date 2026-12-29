@@ -318,28 +318,10 @@ export function AlbumGrid({
     }
   };
 
-  if (items.length === 1) {
-    return (
-      <>
-        <AlbumCell entry={items[0]} compact={compact} single onOpen={() => openAt(0)} />
-        {!lightbox && localIndex !== null && (
-          <MediaLightbox
-            open
-            onOpenChange={(open) => {
-              if (!open) setLocalIndex(null);
-            }}
-            items={lightboxItems}
-            startIndex={localIndex}
-            onJumpToMessage={onJumpToMessage}
-          />
-        )}
-      </>
-    );
-  }
-
   const count = items.length;
   const visibleItems = count > 5 ? items.slice(0, 5) : items;
   const cellSpanClass = (idx: number): string => {
+    if (count === 1) return "";
     if (count === 2) return "col-span-3 aspect-square";
     if (count === 3) return idx === 0 ? "col-span-4 row-span-2" : "col-span-2";
     if (count === 4) return "col-span-3 aspect-4/3";
@@ -349,10 +331,14 @@ export function AlbumGrid({
   return (
     <>
       <div
-        className={cn(
-          "grid w-[420px] max-w-full grid-cols-6 gap-[3px]",
-          count === 3 && "h-[260px] grid-rows-2",
-        )}
+        className={
+          count === 1
+            ? "block"
+            : cn(
+                "grid w-[420px] max-w-full grid-cols-6 gap-[3px]",
+                count === 3 && "h-[260px] grid-rows-2",
+              )
+        }
       >
         {visibleItems.map((entry, idx) => {
           const overflow = count > 5 && idx === 4 ? count - 5 : undefined;
@@ -361,6 +347,7 @@ export function AlbumGrid({
               <AlbumCell
                 entry={entry}
                 compact={compact}
+                single={count === 1}
                 overflowCount={overflow}
                 onOpen={() => openAt(idx)}
               />

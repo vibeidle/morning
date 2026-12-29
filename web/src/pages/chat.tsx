@@ -306,6 +306,8 @@ export function Conversation({ channel, sessionID }: { channel: Channel; session
         setRightPanel={sessionState.setRightPanel}
         flashTarget={sessionState.flashTarget}
         triggerFlash={sessionState.triggerFlash}
+        queueFlash={sessionState.queueFlash}
+        consumePendingFlash={sessionState.consumePendingFlash}
         unreadAnchorID={sessionState.unreadAnchorID}
         unreadComputedRef={sessionState.unreadComputedRef}
         setUnreadAnchorID={sessionState.setUnreadAnchorID}
@@ -357,6 +359,8 @@ type ConversationProps = {
   setRightPanel: (updater: RightPanelState | ((prev: RightPanelState) => RightPanelState)) => void;
   flashTarget: FlashTarget | null;
   triggerFlash: (messageID: string, excerpt?: string) => void;
+  queueFlash: (messageID: string, excerpt?: string) => void;
+  consumePendingFlash: (messageID: string) => string | undefined;
   unreadAnchorID?: string;
   unreadComputedRef: React.MutableRefObject<boolean>;
   setUnreadAnchorID: Dispatch<SetStateAction<string | undefined>>;
@@ -417,6 +421,8 @@ function ConversationWindow({
   setRightPanel,
   flashTarget,
   triggerFlash,
+  queueFlash,
+  consumePendingFlash,
   unreadAnchorID,
   unreadComputedRef,
   setUnreadAnchorID,
@@ -577,6 +583,7 @@ function ConversationWindow({
     clearPendingRestore,
     flashTarget,
     triggerFlash,
+    consumePendingFlash,
     selectMode,
     setSelectMode,
     setSelectedIDs,
@@ -649,7 +656,7 @@ function ConversationWindow({
         return;
       }
 
-      triggerFlash(opts.messageID, opts.excerpt);
+      queueFlash(opts.messageID, opts.excerpt);
       void navigate({
         ...chatLink({ channelID, sessionID, messageID: opts.messageID, at: opts.time }),
         replace: true,
@@ -667,6 +674,7 @@ function ConversationWindow({
       currentSearchParams,
       scrollToMessage,
       triggerFlash,
+      queueFlash,
     ],
   );
 
