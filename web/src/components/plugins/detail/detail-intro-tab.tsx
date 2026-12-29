@@ -16,6 +16,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   hookPointLabel,
   hostPageLabel,
+  localizeScanFindingMessage,
   permissionMeta,
   riskHint,
   riskLabel,
@@ -487,7 +488,7 @@ export function DetailIntroTab({
                         {finding.file}{finding.line ? `:${finding.line}` : ""}
                       </span>
                     </div>
-                    <span className="text-foreground wrap-anywhere">{finding.message}</span>
+                    <span className="text-foreground wrap-anywhere">{localizeScanFindingMessage(finding.message)}</span>
                   </li>
                 ))}
               </ul>

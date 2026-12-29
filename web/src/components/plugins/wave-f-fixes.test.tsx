@@ -1800,7 +1800,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       `/settings/plugins/review?source=${encodeURIComponent("https://github.com/acme/tree/tree/release/v2/plugins/sub")}`,
     );
     expect(await screen.findByText("Branch tip")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(pluginsChinese.TrackDefaultBranch) }));
+    fireEvent.click(screen.getByRole("button", { name: /release\/v2/ }));
     fireEvent.click(screen.getByRole("option", { name: /2\.0\.0/ }));
     expect(await screen.findByText("Release 2.0.0")).toBeTruthy();
     expect(validateSpecs).toContain("github:acme/tree/plugins/sub#2.0.0");
@@ -1934,7 +1934,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     }) as never);
 
     renderWithRouter(`/settings/plugins/review?source=${encodeURIComponent("https://example.com/pkg/manifest.json")}`);
-    const noteText = await screen.findByText("Package bundles agent skills");
+    const noteText = await screen.findByText(pluginsChinese.ScanFindingSkills);
     const warnText = screen.getByText("Executes binary helper");
     const noteLi = noteText.closest("li");
     const warnLi = warnText.closest("li");
@@ -2019,7 +2019,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
         />
       </QueryClientProvider>,
     );
-    const noteInDialog = await screen.findByText("Package bundles agent skills");
+    const noteInDialog = await screen.findByText(pluginsChinese.ScanFindingSkills);
     expect(noteInDialog).toBeTruthy();
     expect(noteInDialog.closest("div.flex")?.querySelector("svg")?.getAttribute("class")).not.toContain("text-warning");
   });

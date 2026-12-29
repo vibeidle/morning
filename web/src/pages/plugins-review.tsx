@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { Page, PageHeader } from "@/components/layout/page";
 import {
   hostPageLabel,
+  localizeScanFindingMessage,
   permissionMeta,
   PluginIconTile,
   riskHint,
@@ -139,20 +140,32 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
 
   const effectiveSubdir = preview?.source?.subdir || rememberedSubdir;
 
+  const resolvedTreeBranch = useMemo(() => {
+    const gh = parseGitHubSpec(activeSpec);
+    if (!gh?.isTreeUrl || gh.isPinnedTreeRef || !gh.ref) return "";
+    const sub = preview?.source?.subdir?.replace(/^\/+|\/+$/g, "") ?? "";
+    if (sub && gh.ref.endsWith(`/${sub}`)) {
+      return gh.ref.slice(0, -(sub.length + 1));
+    }
+    return gh.ref;
+  }, [activeSpec, preview?.source?.subdir]);
+
   const effectiveSelectedChoice = useMemo(() => {
     const gh = parseGitHubSpec(activeSpec);
-    if (
-      selectedChoice.kind === "channel" &&
-      selectedChoice.value === "" &&
-      isGitHub &&
-      !gh?.isTreeUrl &&
-      preview?.channels &&
-      Object.prototype.hasOwnProperty.call(preview.channels, "latest")
-    ) {
-      return { kind: "channel" as const, value: "latest" };
+    if (selectedChoice.kind === "channel" && selectedChoice.value === "" && isGitHub) {
+      if (resolvedTreeBranch) {
+        return { kind: "channel" as const, value: resolvedTreeBranch };
+      }
+      if (
+        !gh?.isTreeUrl &&
+        preview?.channels &&
+        Object.prototype.hasOwnProperty.call(preview.channels, "latest")
+      ) {
+        return { kind: "channel" as const, value: "latest" };
+      }
     }
     return selectedChoice;
-  }, [selectedChoice, activeSpec, isGitHub, preview?.channels]);
+  }, [selectedChoice, activeSpec, isGitHub, resolvedTreeBranch, preview?.channels]);
 
   const catalogEntry = useMemo(
     () =>
@@ -165,11 +178,16 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
   const channelEntries = useMemo(() => {
     const entries = Object.entries(preview?.channels ?? {});
     if (entries.length > 0) {
-      return entries.sort(([a], [b]) => (a === "latest" ? -1 : b === "latest" ? 1 : a.localeCompare(b)));
+      const hasResolvedBranch = resolvedTreeBranch && entries.some(([ch]) => ch === resolvedTreeBranch);
+      const merged: [string, string][] =
+        resolvedTreeBranch && !hasResolvedBranch && preview?.version
+          ? [[resolvedTreeBranch, preview.version], ...entries]
+          : entries;
+      return merged.sort(([a], [b]) => (a === "latest" ? -1 : b === "latest" ? 1 : a.localeCompare(b)));
     }
     if (isGitHub && preview?.version) {
       const gh = parseGitHubSpec(initialSource);
-      const trackVal = gh && !gh.isTreeUrl ? gh.ref : "";
+      const trackVal = resolvedTreeBranch || (gh && !gh.isTreeUrl ? gh.ref : "");
       return [[trackVal, preview.version]] as [string, string][];
     }
     if (!isLocal && !isArchive && preview?.version) {
@@ -854,7 +872,7 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                         )}
                         <div className="min-w-0 flex-1">
                           <div className={cn(isWarning ? "font-medium text-foreground" : "text-muted-foreground")}>
-                            {f.message}
+                            {localizeScanFindingMessage(f.message)}
                           </div>
                           <div className="font-mono text-xs text-muted-foreground wrap-anywhere">
                             {f.file}{f.line ? `:${f.line}` : ""}

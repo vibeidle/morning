@@ -8,7 +8,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { permissionMeta, sourceDisplayLabel } from "@/components/plugins/plugin-ui-meta";
+import { localizeScanFindingMessage, permissionMeta, sourceDisplayLabel } from "@/components/plugins/plugin-ui-meta";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Badge, Skeleton } from "@/components/ui/display";
@@ -668,12 +668,18 @@ function PluginSwitchVersionDialogBody({
 
   const preview = previewQuery.data;
   const displayName = request.pluginTitle && request.pluginTitle.length <= 20 ? request.pluginTitle : request.pluginName;
-  const verb = request.isUpgrade ? pt("Update") : pt("Rollback");
-  const title = request.isUpgrade
-    ? formatMessage(pt("SwitchVersionUpdateTitle"), { name: displayName })
-    : formatMessage(pt("SwitchVersionRollbackTitle"), { name: displayName });
   const toVersion = preview?.toVersion || request.targetVersion || request.target;
   const fromVersion = preview?.fromVersion || request.fromVersion || "";
+  const isTrackingOnlySwitch = Boolean(!usePreserveSource && fromVersion && toVersion && fromVersion === toVersion);
+  const isPinningTracking = Boolean(isTrackingOnlySwitch && (lock || !request.targetChannel));
+  const verb = isTrackingOnlySwitch
+    ? (isPinningTracking ? pt("SwitchVersionPinAction") : pt("SwitchVersionFollowAction"))
+    : (request.isUpgrade ? pt("Update") : pt("Rollback"));
+  const title = isTrackingOnlySwitch
+    ? formatMessage(isPinningTracking ? pt("SwitchVersionPinTitle") : pt("SwitchVersionFollowTitle"), { name: displayName })
+    : request.isUpgrade
+      ? formatMessage(pt("SwitchVersionUpdateTitle"), { name: displayName })
+      : formatMessage(pt("SwitchVersionRollbackTitle"), { name: displayName });
 
   const removedBots = preview?.removedBots ?? [];
   const removedAutos = preview?.removedAutomations ?? [];
@@ -685,7 +691,7 @@ function PluginSwitchVersionDialogBody({
   const hasExec = Boolean(preview?.preview?.permissions?.includes("exec") || preview?.preview?.execWarning);
   const isSourceArchiveFallback = preview?.preview?.source?.resolvedFrom === "source_archive_fallback";
   const needsApproval = Boolean(
-    request.approvalRequired || preview?.approvalRequired || addedPerms.length > 0 || (hasExec && request.isUpgrade),
+    request.approvalRequired || preview?.approvalRequired || addedPerms.length > 0 || (hasExec && request.isUpgrade && !isTrackingOnlySwitch),
   );
   const shouldSendApprovedDigest = Boolean(preview?.digest && (needsApproval || isSourceArchiveFallback));
 
@@ -726,14 +732,22 @@ function PluginSwitchVersionDialogBody({
         <DialogHeader title={title} />
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {fromVersion && <span className="font-mono text-lg text-foreground">{fromVersion}</span>}
-          {fromVersion && <ChevronRight className="size-4 text-muted-foreground" aria-hidden />}
+          {fromVersion && !isTrackingOnlySwitch && (
+            <>
+              <span className="font-mono text-lg text-foreground">{fromVersion}</span>
+              <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+            </>
+          )}
           <span className="font-mono text-lg font-semibold text-foreground">{toVersion}</span>
-          {request.targetChannel && (
+          {isPinningTracking ? (
+            <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+              {pt("TrackPinned")}
+            </Badge>
+          ) : request.targetChannel ? (
             <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
               {request.targetChannel}
             </Badge>
-          )}
+          ) : null}
           {request.publishedAt && (
             <span className="text-xs tabular text-muted-foreground">{request.publishedAt.slice(0, 10)}</span>
           )}
@@ -830,7 +844,7 @@ function PluginSwitchVersionDialogBody({
                         )}
                         <div className="min-w-0 flex-1">
                           <div className={isWarn ? "text-sm font-medium text-foreground" : "text-sm text-foreground"}>
-                            {f.message}
+                            {localizeScanFindingMessage(f.message)}
                           </div>
                           <div className="font-mono text-xs text-muted-foreground">
                             {f.file}{f.line ? `:${f.line}` : ""}
@@ -1068,7 +1082,7 @@ export function PluginArchiveUpdateDialog({
                         )}
                         <div className="min-w-0 flex-1">
                           <div className={isWarn ? "text-sm font-medium text-foreground" : "text-sm text-foreground"}>
-                            {f.message}
+                            {localizeScanFindingMessage(f.message)}
                           </div>
                           <div className="font-mono text-xs text-muted-foreground">
                             {f.file}{f.line ? `:${f.line}` : ""}

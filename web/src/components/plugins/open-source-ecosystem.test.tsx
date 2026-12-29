@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DetailIntroTab } from "@/components/plugins/detail/detail-intro-tab";
 import { DetailVersionsTab } from "@/components/plugins/detail/detail-versions-tab";
+import { localizeScanFindingMessage } from "@/components/plugins/plugin-ui-meta";
 import { PluginArchiveUpdateDialog, PluginSwitchVersionDialog } from "@/components/plugins/plugin-dialogs";
 import PluginsInstalledView from "@/components/plugins/plugins-installed-view";
 import { client, type Schemas } from "@/lib/api";
@@ -877,7 +878,7 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     );
 
     expect(await screen.findByText(pluginsEnglish.ReviewSourceArchiveFallbackWarning)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: pluginsEnglish.Update }));
+    fireEvent.click(screen.getByRole("button", { name: pluginsEnglish.SwitchVersionPinAction }));
     await waitFor(() =>
       expect(switchCalls).toContainEqual({
         target: "v1.0.0",
@@ -1082,8 +1083,73 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
       `/settings/plugins/review?source=${encodeURIComponent("https://github.com/org/demo/tree/feature/one/plugin")}`,
     );
     const branchPickerBtn = await screen.findByRole("button", {
-      name: new RegExp(pluginsEnglish.TrackDefaultBranch),
+      name: /feature\/one/,
     });
+    expect(branchPickerBtn.textContent).toContain("feature/one");
     expect(branchPickerBtn.textContent).not.toContain("latest");
+  });
+
+  it("UI polish: localizes static scan findings in zh-Hans and distinguishes same-version pin/follow dialogs", async () => {
+    chooseLocale("zh-Hans");
+    expect(localizeScanFindingMessage("Package requests local OS process execution (permission: exec)")).toBe(
+      "插件申请了本机命令执行权限（exec）",
+    );
+    expect(localizeScanFindingMessage("External network host referenced: api.telegram.org")).toBe(
+      "引用了外部网络域名：api.telegram.org",
+    );
+    expect(localizeScanFindingMessage("Custom unknown finding")).toBe("Custom unknown finding");
+
+    chooseLocale("en");
+    expect(localizeScanFindingMessage("Package requests local OS process execution (permission: exec)")).toBe(
+      "Package requests local OS process execution (permission: exec)",
+    );
+
+    vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/plugins/{name}/switch-version") {
+        return ok({
+          name: "telegram",
+          dryRun: true,
+          switched: false,
+          fromVersion: "0.0.1",
+          toVersion: "0.0.1",
+          target: "latest",
+          sourceSpec: "github:vibeidle/morning-plugin-telegram",
+          revision: "v0.0.1",
+          digest: "c".repeat(64),
+          approvalRequired: false,
+          preview: {
+            name: "telegram",
+            version: "0.0.1",
+            description: "Telegram plugin",
+            digest: "c".repeat(64),
+            permissions: ["exec"],
+          },
+        });
+      }
+      return ok({});
+    }) as never);
+
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <PluginSwitchVersionDialog
+          request={{
+            pluginName: "telegram",
+            pluginTitle: "Telegram",
+            fromVersion: "0.0.1",
+            target: "latest",
+            targetVersion: "0.0.1",
+            targetChannel: "latest",
+            isUpgrade: true,
+            defaultLock: false,
+          }}
+          onClose={vi.fn()}
+          onSwitched={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Switch Telegram tracking" })).toBeTruthy();
+    const confirmBtn = screen.getByRole("button", { name: pluginsEnglish.SwitchVersionFollowAction });
+    await waitFor(() => expect((confirmBtn as HTMLButtonElement).disabled).toBe(false));
   });
 });
