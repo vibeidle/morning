@@ -49,15 +49,32 @@ type AnalyzeMapInput struct {
 	ContextOverlap *int            `json:"contextOverlap,omitempty"`
 }
 
+// RangeCoverage reports whether a time-window message read reached the source's declared start boundary.
+// Complete=true only means the source declared no older messages in the requested range.
+type RangeCoverage struct {
+	Complete    bool   `json:"complete"`
+	ActualStart string `json:"actualStart,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// AnalyzeMapSessionCoverage reports per-session range coverage for a multi-session analyze.map call.
+type AnalyzeMapSessionCoverage struct {
+	ChannelID base.ChannelID `json:"channelID"`
+	SessionID string         `json:"sessionID"`
+	Coverage  RangeCoverage  `json:"coverage"`
+}
+
 // AnalyzeMapStats summarizes message, chunk, item, and token counts for an analyze.map call.
 type AnalyzeMapStats struct {
-	TotalMessages    int        `json:"totalMessages"`
-	FilteredMessages int        `json:"filteredMessages"`
-	TotalChunks      int        `json:"totalChunks"`
-	SucceededChunks  int        `json:"succeededChunks"`
-	FailedChunks     int        `json:"failedChunks"`
-	ExtractedItems   int        `json:"extractedItems"`
-	Usage            *llm.Usage `json:"usage,omitempty"`
+	TotalMessages     int        `json:"totalMessages"`
+	FilteredMessages  int        `json:"filteredMessages"`
+	SucceededMessages int        `json:"succeededMessages"`
+	FailedMessages    int        `json:"failedMessages"`
+	TotalChunks       int        `json:"totalChunks"`
+	SucceededChunks   int        `json:"succeededChunks"`
+	FailedChunks      int        `json:"failedChunks"`
+	ExtractedItems    int        `json:"extractedItems"`
+	Usage             *llm.Usage `json:"usage,omitempty"`
 }
 
 // AnalyzeMapChunkSummary records the per-chunk bounds, item count, summary, and outcome.
@@ -117,6 +134,10 @@ type AnalyzeMapFieldStat struct {
 type AnalyzeMapOutput struct {
 	Table            string                         `json:"table,omitempty"`
 	Stats            AnalyzeMapStats                `json:"stats"`
+	Coverage         *RangeCoverage                 `json:"coverage,omitempty"`
+	SessionCoverages []AnalyzeMapSessionCoverage    `json:"sessionCoverages,omitempty"`
+	RunTotals        *RunCoverageTotals             `json:"runTotals,omitempty"`
+	NetGaps          []RunGap                       `json:"netGaps,omitempty"`
 	InsertedRows     *int                           `json:"insertedRows,omitempty"`
 	UpdatedRows      *int                           `json:"updatedRows,omitempty"`
 	TotalRows        *int                           `json:"totalRows,omitempty"`

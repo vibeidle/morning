@@ -27,6 +27,7 @@ import (
 	"github.com/vibeidle/morning/internal/base/uri"
 	"github.com/vibeidle/morning/internal/llm"
 	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/internal/morning/transcript"
 	"github.com/vibeidle/morning/internal/trace"
 	"github.com/vibeidle/morning/internal/workflow"
 	"github.com/vibeidle/morning/pkg/database/sqltype"
@@ -71,6 +72,12 @@ type MapSessionRef = model.MapSessionRef
 // MapFailedSession aliases model.AnalyzeMapFailedSession for package callers.
 type MapFailedSession = model.AnalyzeMapFailedSession
 
+// RangeCoverage aliases model.RangeCoverage for package callers.
+type RangeCoverage = model.RangeCoverage
+
+// MapSessionCoverage aliases model.AnalyzeMapSessionCoverage for package callers.
+type MapSessionCoverage = model.AnalyzeMapSessionCoverage
+
 type chunkStepInput struct {
 	ParentID     string `json:"parentID,omitempty"`
 	ChunkIndex   int    `json:"chunkIndex"`
@@ -97,16 +104,61 @@ type chunkStepOutput struct {
 }
 
 type chunkExecResult struct {
-	items          []map[string]jsontext.Value
-	itemSummaries  []string
-	rawItems       []jsontext.Value
-	summary        string
-	usage          *llm.Usage
-	stepOutput     chunkStepOutput
-	subFailures    []MapFailedChunk
-	reduceReserved bool
-	droppedItems   int
-	err            error
+	items           []map[string]jsontext.Value
+	itemSummaries   []string
+	rawItems        []jsontext.Value
+	summary         string
+	usage           *llm.Usage
+	stepOutput      chunkStepOutput
+	subFailures     []MapFailedChunk
+	subFailureMsgs  [][]model.RunGapMessage
+	succeededMsgIDs []string
+	reduceReserved  bool
+	droppedItems    int
+	err             error
+}
+
+func extractMsgIDs(msgs []model.Message) []string {
+	if len(msgs) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		if m.ID != "" {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
+}
+
+func extractGapMessages(msgs []model.Message) []model.RunGapMessage {
+	if len(msgs) == 0 {
+		return nil
+	}
+	out := make([]model.RunGapMessage, 0, len(msgs))
+	for _, m := range msgs {
+		if m.ID != "" {
+			out = append(out, model.RunGapMessage{ID: m.ID, Time: m.Time})
+		}
+	}
+	return out
+}
+
+func splitRawAndNoiseIDs(allMsgs []model.Message) (rawIDs, noiseIDs []string) {
+	if len(allMsgs) == 0 {
+		return nil, nil
+	}
+	rawIDs = make([]string, 0, len(allMsgs))
+	for _, m := range allMsgs {
+		if m.ID == "" {
+			continue
+		}
+		rawIDs = append(rawIDs, m.ID)
+		if IsNoiseMessage(m) {
+			noiseIDs = append(noiseIDs, m.ID)
+		}
+	}
+	return rawIDs, noiseIDs
 }
 
 type workUnitBudget struct {
@@ -456,26 +508,40 @@ func (s *Service) Map(ctx context.Context, in MapInput) (MapOutput, error) {
 		}
 	}
 
-	allMsgs, msgs, err := s.fetchRangeMessages(ctx, in.ChannelID, in.SessionID, fetchStart, fetchEnd, startMsgID, afterMsgID, endMsgID)
+	allMsgs, msgs, coverage, err := s.fetchRangeMessages(ctx, in.ChannelID, in.SessionID, fetchStart, fetchEnd, startMsgID, afterMsgID, endMsgID)
 	if err != nil {
-		return MapOutput{}, err
+		cov := coverage
+		return MapOutput{Coverage: &cov}, err
 	}
 	contacts := s.preloadContacts(ctx, in.ChannelID, allMsgs)
 	overallStats := computeUnitStats(in.ChannelID, allMsgs, contacts)
 	topSenders := overallStats.topSenders
 
 	if len(msgs) == 0 {
-		if cfg.tbl != nil && cfg.tbl.nodeID != "" {
-			if collector := model.RunCollectorFrom(ctx); collector != nil {
-				collector.RecordTableTarget(cfg.tbl.nodeID, cfg.tablePath)
-			}
-		}
+		cov := coverage
 		out := MapOutput{
 			Table:        cfg.tablePath,
 			Stats:        MapStats{TotalMessages: len(allMsgs)},
+			Coverage:     &cov,
 			Chunks:       []MapChunkSummary{},
 			TopSenders:   topSenders,
 			FailedChunks: []MapFailedChunk{},
+		}
+		if collector := model.RunCollectorFrom(ctx); collector != nil {
+			if cfg.tbl != nil && cfg.tbl.nodeID != "" {
+				collector.RecordTableTarget(cfg.tbl.nodeID, cfg.tablePath)
+			}
+			rawIDs, noiseIDs := splitRawAndNoiseIDs(allMsgs)
+			collector.RecordAnalyzeCoverage(model.RunAnalyzeCoverageObservation{
+				ChannelID:   in.ChannelID,
+				SessionID:   in.SessionID,
+				RawMsgIDs:   rawIDs,
+				NoiseMsgIDs: noiseIDs,
+				Complete:    coverage.Complete,
+				RangeStart:  fetchStart,
+				RangeEnd:    fetchEnd,
+			})
+			out.RunTotals, out.NetGaps = collector.CoverageSnapshot()
 		}
 		if cfg.tablePath != "" {
 			zero := 0
@@ -504,9 +570,9 @@ func (s *Service) Map(ctx context.Context, in MapInput) (MapOutput, error) {
 	}
 
 	if cfg.bucketizer != nil {
-		return s.runBucketedMap(ctx, in, cfg, resolvedModel, channelLabel, sessionName, sessionURI, sessionIdentityURI, allMsgs, msgs, contacts, topSenders, budget, writeState)
+		return s.runBucketedMap(ctx, in, cfg, resolvedModel, channelLabel, sessionName, sessionURI, sessionIdentityURI, allMsgs, msgs, coverage, fetchStart, fetchEnd, contacts, topSenders, budget, writeState)
 	}
-	return s.runFreeMap(ctx, in, cfg, resolvedModel, channelLabel, sessionName, sessionURI, sessionIdentityURI, allMsgs, msgs, contacts, overallStats, topSenders, budget, writeState)
+	return s.runFreeMap(ctx, in, cfg, resolvedModel, channelLabel, sessionName, sessionURI, sessionIdentityURI, allMsgs, msgs, coverage, fetchStart, fetchEnd, contacts, overallStats, topSenders, budget, writeState)
 }
 
 func (s *Service) resolveSessionIdentityURI(ctx context.Context, channelID base.ChannelID, sessionID string, sess model.Session, sessionName *string) string {
@@ -563,6 +629,8 @@ func (s *Service) runFreeMap(
 	resolvedModel llm.ResolvedModel,
 	channelLabel, sessionName, sessionURI, sessionIdentityURI string,
 	allMsgs, msgs []model.Message,
+	coverage model.RangeCoverage,
+	fetchStart, fetchEnd time.Time,
 	contacts map[string]contactProfile,
 	overallStats unitStats,
 	topSenders []MapSenderStat,
@@ -658,6 +726,7 @@ func (s *Service) runFreeMap(
 		if res.err == nil && len(res.items) > 0 && writeState != nil {
 			if countProjectableItems(res.items, in.ChannelID, cfg.tbl) == 0 {
 				res.droppedItems = len(res.items)
+				res.succeededMsgIDs = nil
 				res.err = errors.ErrInvalidArgument.Newf("0 of %d items matched target table columns", len(res.items))
 				res.stepOutput.Error = formatChunkError(res.err)
 			} else {
@@ -679,6 +748,7 @@ func (s *Service) runFreeMap(
 
 	flushPending(true)
 
+	cov := coverage
 	out := MapOutput{
 		Table: cfg.tablePath,
 		Stats: MapStats{
@@ -686,13 +756,15 @@ func (s *Service) runFreeMap(
 			FilteredMessages: len(msgs),
 			TotalChunks:      len(chunks),
 		},
+		Coverage:     &cov,
 		Chunks:       make([]MapChunkSummary, 0, len(chunks)),
 		TopSenders:   topSenders,
 		FailedChunks: []MapFailedChunk{},
 	}
 
 	var allRawItems []jsontext.Value
-	var gaps []model.RunGap
+	var succeededIDs []string
+	var failedGapObs []model.RunGapObservation
 	for i, chSlice := range chunks {
 		res := results[i]
 		if res.droppedItems > 0 && writeState != nil {
@@ -703,18 +775,28 @@ func (s *Service) runFreeMap(
 		if res.usage != nil {
 			out.Stats.Usage = addLLMUsage(out.Stats.Usage, res.usage)
 		}
-		for _, sf := range res.subFailures {
+		subFailedMsgs := 0
+		for si, sf := range res.subFailures {
 			sf.Index = i + 1
 			out.Stats.FailedChunks++
+			out.Stats.FailedMessages += sf.MessageCount
+			subFailedMsgs += sf.MessageCount
 			out.FailedChunks = append(out.FailedChunks, sf)
-			gaps = append(gaps, model.RunGap{
-				ChannelID:  in.ChannelID,
-				SessionID:  in.SessionID,
-				Start:      sf.Start,
-				End:        sf.End,
-				StartMsgID: sf.StartMsgID,
-				EndMsgID:   sf.EndMsgID,
-				Error:      sf.Error,
+			var gapMsgs []model.RunGapMessage
+			if si < len(res.subFailureMsgs) {
+				gapMsgs = res.subFailureMsgs[si]
+			}
+			failedGapObs = append(failedGapObs, model.RunGapObservation{
+				Gap: model.RunGap{
+					ChannelID:  in.ChannelID,
+					SessionID:  in.SessionID,
+					Start:      sf.Start,
+					End:        sf.End,
+					StartMsgID: sf.StartMsgID,
+					EndMsgID:   sf.EndMsgID,
+					Error:      sf.Error,
+				},
+				Messages: gapMsgs,
 			})
 		}
 		if res.err != nil {
@@ -735,6 +817,7 @@ func (s *Service) runFreeMap(
 			})
 			if len(res.subFailures) == 0 {
 				out.Stats.FailedChunks++
+				out.Stats.FailedMessages += len(chSlice.Messages)
 				out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
 					Index:        i + 1,
 					Start:        startISO,
@@ -744,17 +827,28 @@ func (s *Service) runFreeMap(
 					MessageCount: len(chSlice.Messages),
 					Error:        errMsg,
 				})
-				gaps = append(gaps, model.RunGap{
-					ChannelID:  in.ChannelID,
-					SessionID:  in.SessionID,
-					Start:      startISO,
-					End:        endISO,
-					StartMsgID: chSlice.StartMsgID,
-					EndMsgID:   chSlice.EndMsgID,
-					Error:      errMsg,
+				failedGapObs = append(failedGapObs, model.RunGapObservation{
+					Gap: model.RunGap{
+						ChannelID:  in.ChannelID,
+						SessionID:  in.SessionID,
+						Start:      startISO,
+						End:        endISO,
+						StartMsgID: chSlice.StartMsgID,
+						EndMsgID:   chSlice.EndMsgID,
+						Error:      errMsg,
+					},
+					Messages: extractGapMessages(chSlice.Messages),
 				})
 			}
 			continue
+		}
+		if len(res.subFailures) > 0 {
+			succCount := max(len(chSlice.Messages)-subFailedMsgs, 0)
+			out.Stats.SucceededMessages += succCount
+			succeededIDs = append(succeededIDs, res.succeededMsgIDs...)
+		} else {
+			out.Stats.SucceededMessages += len(chSlice.Messages)
+			succeededIDs = append(succeededIDs, extractMsgIDs(chSlice.Messages)...)
 		}
 		out.Stats.SucceededChunks++
 		out.Stats.ExtractedItems += len(res.rawItems)
@@ -784,9 +878,19 @@ func (s *Service) runFreeMap(
 		if out.Stats.Usage != nil {
 			collector.AddUsage(out.Stats.Usage)
 		}
-		if len(gaps) > 0 {
-			collector.AddGaps(gaps...)
-		}
+		rawIDs, noiseIDs := splitRawAndNoiseIDs(allMsgs)
+		collector.RecordAnalyzeCoverage(model.RunAnalyzeCoverageObservation{
+			ChannelID:    in.ChannelID,
+			SessionID:    in.SessionID,
+			RawMsgIDs:    rawIDs,
+			NoiseMsgIDs:  noiseIDs,
+			SucceededIDs: succeededIDs,
+			FailedGaps:   failedGapObs,
+			Complete:     coverage.Complete,
+			RangeStart:   fetchStart,
+			RangeEnd:     fetchEnd,
+		})
+		out.RunTotals, out.NetGaps = collector.CoverageSnapshot()
 	}
 
 	if writeState != nil {
@@ -810,6 +914,8 @@ func (s *Service) runBucketedMap(
 	resolvedModel llm.ResolvedModel,
 	channelLabel, sessionName, sessionURI, sessionIdentityURI string,
 	allMsgs, msgs []model.Message,
+	coverage model.RangeCoverage,
+	fetchStart, fetchEnd time.Time,
 	contacts map[string]contactProfile,
 	topSenders []MapSenderStat,
 	budget int64,
@@ -817,15 +923,12 @@ func (s *Service) runBucketedMap(
 ) (MapOutput, error) {
 	units := cfg.bucketizer.Bucketize(in.ChannelID, cfg.startTime, cfg.endTime, allMsgs, msgs, cfg.loc, contacts)
 	if len(units) == 0 {
-		if cfg.tbl != nil && cfg.tbl.nodeID != "" {
-			if collector := model.RunCollectorFrom(ctx); collector != nil {
-				collector.RecordTableTarget(cfg.tbl.nodeID, cfg.tablePath)
-			}
-		}
+		cov := coverage
 		zero := 0
-		return MapOutput{
+		out := MapOutput{
 			Table:        cfg.tablePath,
 			Stats:        MapStats{TotalMessages: len(allMsgs), FilteredMessages: len(msgs)},
+			Coverage:     &cov,
 			InsertedRows: &zero,
 			UpdatedRows:  &zero,
 			TotalRows:    &zero,
@@ -833,7 +936,24 @@ func (s *Service) runBucketedMap(
 			TopSenders:   topSenders,
 			FailedChunks: []MapFailedChunk{},
 			SampleItems:  []jsontext.Value{},
-		}, nil
+		}
+		if collector := model.RunCollectorFrom(ctx); collector != nil {
+			if cfg.tbl != nil && cfg.tbl.nodeID != "" {
+				collector.RecordTableTarget(cfg.tbl.nodeID, cfg.tablePath)
+			}
+			rawIDs, noiseIDs := splitRawAndNoiseIDs(allMsgs)
+			collector.RecordAnalyzeCoverage(model.RunAnalyzeCoverageObservation{
+				ChannelID:   in.ChannelID,
+				SessionID:   in.SessionID,
+				RawMsgIDs:   rawIDs,
+				NoiseMsgIDs: noiseIDs,
+				Complete:    coverage.Complete,
+				RangeStart:  fetchStart,
+				RangeEnd:    fetchEnd,
+			})
+			out.RunTotals, out.NetGaps = collector.CoverageSnapshot()
+		}
+		return out, nil
 	}
 
 	estimatedWorkUnits := 0
@@ -1222,6 +1342,7 @@ func (s *Service) runBucketedMap(
 
 	flushBucketWrites(true)
 
+	cov := coverage
 	out := MapOutput{
 		Table: cfg.tablePath,
 		Stats: MapStats{
@@ -1229,18 +1350,22 @@ func (s *Service) runBucketedMap(
 			FilteredMessages: len(msgs),
 			TotalChunks:      totalChunks,
 		},
+		Coverage:     &cov,
 		Chunks:       make([]MapChunkSummary, 0, totalChunks),
 		TopSenders:   topSenders,
 		FailedChunks: []MapFailedChunk{},
 	}
 
-	var gaps []model.RunGap
+	var succeededIDs []string
+	var failedGapObs []model.RunGapObservation
 	chunkSeq := 0
 	for _, st := range states {
 		if st.reduceResult != nil && st.reduceResult.usage != nil {
 			out.Stats.Usage = addLLMUsage(out.Stats.Usage, st.reduceResult.usage)
 		}
 		unitFailedLogged := false
+		var unitSucceededIDs []string
+		unitSucceededCount := 0
 		for ci, chSlice := range st.unit.chunks {
 			chunkSeq++
 			res := st.chunkResults[ci]
@@ -1249,22 +1374,34 @@ func (s *Service) runBucketedMap(
 			if res.usage != nil {
 				out.Stats.Usage = addLLMUsage(out.Stats.Usage, res.usage)
 			}
-			for _, sf := range res.subFailures {
+			subFailedMsgs := 0
+			for si, sf := range res.subFailures {
 				sf.Index = chunkSeq
 				out.Stats.FailedChunks++
+				out.Stats.FailedMessages += sf.MessageCount
+				subFailedMsgs += sf.MessageCount
 				out.FailedChunks = append(out.FailedChunks, sf)
-				gaps = append(gaps, model.RunGap{
-					ChannelID:  in.ChannelID,
-					SessionID:  in.SessionID,
-					Start:      sf.Start,
-					End:        sf.End,
-					StartMsgID: sf.StartMsgID,
-					EndMsgID:   sf.EndMsgID,
-					Error:      sf.Error,
+				var gapMsgs []model.RunGapMessage
+				if si < len(res.subFailureMsgs) {
+					gapMsgs = res.subFailureMsgs[si]
+				}
+				failedGapObs = append(failedGapObs, model.RunGapObservation{
+					Gap: model.RunGap{
+						ChannelID:  in.ChannelID,
+						SessionID:  in.SessionID,
+						Start:      sf.Start,
+						End:        sf.End,
+						StartMsgID: sf.StartMsgID,
+						EndMsgID:   sf.EndMsgID,
+						Error:      sf.Error,
+					},
+					Messages: gapMsgs,
 				})
 			}
 			if len(res.subFailures) > 0 {
 				unitFailedLogged = true
+				unitSucceededCount += max(len(chSlice.Messages)-subFailedMsgs, 0)
+				unitSucceededIDs = append(unitSucceededIDs, res.succeededMsgIDs...)
 				out.Chunks = append(out.Chunks, MapChunkSummary{
 					Index:        chunkSeq,
 					Start:        startISO,
@@ -1287,6 +1424,7 @@ func (s *Service) runBucketedMap(
 				unitFailedLogged = true
 				errMsg := formatChunkError(chunkErr)
 				out.Stats.FailedChunks++
+				out.Stats.FailedMessages += len(chSlice.Messages)
 				out.Chunks = append(out.Chunks, MapChunkSummary{
 					Index:        chunkSeq,
 					Start:        startISO,
@@ -1307,18 +1445,23 @@ func (s *Service) runBucketedMap(
 					MessageCount: len(chSlice.Messages),
 					Error:        errMsg,
 				})
-				gaps = append(gaps, model.RunGap{
-					ChannelID:  in.ChannelID,
-					SessionID:  in.SessionID,
-					Start:      startISO,
-					End:        endISO,
-					StartMsgID: chSlice.StartMsgID,
-					EndMsgID:   chSlice.EndMsgID,
-					Error:      errMsg,
+				failedGapObs = append(failedGapObs, model.RunGapObservation{
+					Gap: model.RunGap{
+						ChannelID:  in.ChannelID,
+						SessionID:  in.SessionID,
+						Start:      startISO,
+						End:        endISO,
+						StartMsgID: chSlice.StartMsgID,
+						EndMsgID:   chSlice.EndMsgID,
+						Error:      errMsg,
+					},
+					Messages: extractGapMessages(chSlice.Messages),
 				})
 				continue
 			}
 			out.Stats.SucceededChunks++
+			unitSucceededCount += len(chSlice.Messages)
+			unitSucceededIDs = append(unitSucceededIDs, extractMsgIDs(chSlice.Messages)...)
 			itemCount := 0
 			if len(st.unit.chunks) == 1 && st.finalItem != nil {
 				itemCount = 1
@@ -1344,6 +1487,8 @@ func (s *Service) runBucketedMap(
 		}
 		if st.finalItem != nil {
 			out.Stats.ExtractedItems++
+			out.Stats.SucceededMessages += unitSucceededCount
+			succeededIDs = append(succeededIDs, unitSucceededIDs...)
 		} else if st.finalErr != nil && !unitFailedLogged && len(st.unit.chunks) > 1 {
 			firstCh := st.unit.chunks[0]
 			lastCh := st.unit.chunks[len(st.unit.chunks)-1]
@@ -1351,6 +1496,7 @@ func (s *Service) runBucketedMap(
 			endISO := lastCh.RangeEnd.UTC().Format(time.RFC3339Nano)
 			errMsg := formatChunkError(st.finalErr)
 			out.Stats.FailedChunks++
+			out.Stats.FailedMessages += len(st.unit.filteredMsgs)
 			out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
 				Index:        chunkSeq,
 				Start:        startISO,
@@ -1360,15 +1506,21 @@ func (s *Service) runBucketedMap(
 				MessageCount: len(st.unit.filteredMsgs),
 				Error:        errMsg,
 			})
-			gaps = append(gaps, model.RunGap{
-				ChannelID:  in.ChannelID,
-				SessionID:  in.SessionID,
-				Start:      startISO,
-				End:        endISO,
-				StartMsgID: firstCh.StartMsgID,
-				EndMsgID:   lastCh.EndMsgID,
-				Error:      errMsg,
+			failedGapObs = append(failedGapObs, model.RunGapObservation{
+				Gap: model.RunGap{
+					ChannelID:  in.ChannelID,
+					SessionID:  in.SessionID,
+					Start:      startISO,
+					End:        endISO,
+					StartMsgID: firstCh.StartMsgID,
+					EndMsgID:   lastCh.EndMsgID,
+					Error:      errMsg,
+				},
+				Messages: extractGapMessages(st.unit.filteredMsgs),
 			})
+		} else {
+			out.Stats.SucceededMessages += unitSucceededCount
+			succeededIDs = append(succeededIDs, unitSucceededIDs...)
 		}
 	}
 
@@ -1383,9 +1535,19 @@ func (s *Service) runBucketedMap(
 		if out.Stats.Usage != nil {
 			collector.AddUsage(out.Stats.Usage)
 		}
-		if len(gaps) > 0 {
-			collector.AddGaps(gaps...)
-		}
+		rawIDs, noiseIDs := splitRawAndNoiseIDs(allMsgs)
+		collector.RecordAnalyzeCoverage(model.RunAnalyzeCoverageObservation{
+			ChannelID:    in.ChannelID,
+			SessionID:    in.SessionID,
+			RawMsgIDs:    rawIDs,
+			NoiseMsgIDs:  noiseIDs,
+			SucceededIDs: succeededIDs,
+			FailedGaps:   failedGapObs,
+			Complete:     coverage.Complete,
+			RangeStart:   fetchStart,
+			RangeEnd:     fetchEnd,
+		})
+		out.RunTotals, out.NetGaps = collector.CoverageSnapshot()
 	}
 
 	applyWriteStateToOutput(&out, writeState)
@@ -2021,6 +2183,8 @@ func (s *Service) executeChunkWithSplit(
 			var combinedRaw []jsontext.Value
 			var summaries []string
 			var subFailures []MapFailedChunk
+			var subFailureMsgs [][]model.RunGapMessage
+			var combinedSucceededIDs []string
 			if leftRes.err == nil {
 				combinedItems = append(combinedItems, leftRes.items...)
 				for range leftRes.items {
@@ -2030,6 +2194,7 @@ func (s *Service) executeChunkWithSplit(
 				if leftRes.summary != "" {
 					summaries = append(summaries, leftRes.summary)
 				}
+				combinedSucceededIDs = append(combinedSucceededIDs, leftRes.succeededMsgIDs...)
 			} else {
 				subFailures = append(subFailures, MapFailedChunk{
 					Index:        chunkIndex,
@@ -2040,6 +2205,7 @@ func (s *Service) executeChunkWithSplit(
 					MessageCount: len(leftCh.Messages),
 					Error:        formatChunkError(leftRes.err),
 				})
+				subFailureMsgs = append(subFailureMsgs, extractGapMessages(leftCh.Messages))
 			}
 			if rightRes.err == nil {
 				combinedItems = append(combinedItems, rightRes.items...)
@@ -2050,6 +2216,7 @@ func (s *Service) executeChunkWithSplit(
 				if rightRes.summary != "" {
 					summaries = append(summaries, rightRes.summary)
 				}
+				combinedSucceededIDs = append(combinedSucceededIDs, rightRes.succeededMsgIDs...)
 			} else {
 				subFailures = append(subFailures, MapFailedChunk{
 					Index:        chunkIndex,
@@ -2060,6 +2227,7 @@ func (s *Service) executeChunkWithSplit(
 					MessageCount: len(rightCh.Messages),
 					Error:        formatChunkError(rightRes.err),
 				})
+				subFailureMsgs = append(subFailureMsgs, extractGapMessages(rightCh.Messages))
 			}
 			reduceReserved := false
 			if splitNeedsExtraReduce {
@@ -2076,14 +2244,16 @@ func (s *Service) executeChunkWithSplit(
 			mergedSummary := strings.Join(summaries, " ")
 			stepErr := formatSubFailureError(subFailures)
 			return chunkExecResult{
-				items:          combinedItems,
-				itemSummaries:  itemSummaries,
-				rawItems:       combinedRaw,
-				summary:        mergedSummary,
-				usage:          combinedUsage,
-				subFailures:    subFailures,
-				reduceReserved: reduceReserved,
-				err:            splitErr,
+				items:           combinedItems,
+				itemSummaries:   itemSummaries,
+				rawItems:        combinedRaw,
+				summary:         mergedSummary,
+				usage:           combinedUsage,
+				subFailures:     subFailures,
+				subFailureMsgs:  subFailureMsgs,
+				succeededMsgIDs: combinedSucceededIDs,
+				reduceReserved:  reduceReserved,
+				err:             splitErr,
 				stepOutput: chunkStepOutput{
 					ChunkIndex: chunkIndex,
 					ItemCount:  len(combinedRaw),
@@ -2134,10 +2304,11 @@ func (s *Service) executeChunkWithSplit(
 		rawItems = append(rawItems, raw)
 	}
 	return chunkExecResult{
-		items:    normalized,
-		rawItems: rawItems,
-		summary:  summary,
-		usage:    totalUsage,
+		items:           normalized,
+		rawItems:        rawItems,
+		summary:         summary,
+		usage:           totalUsage,
+		succeededMsgIDs: extractMsgIDs(chSlice.Messages),
 		stepOutput: chunkStepOutput{
 			ChunkIndex: chunkIndex,
 			ItemCount:  len(rawItems),
@@ -2516,72 +2687,65 @@ func resolveItemIdentities(item map[string]jsontext.Value, fields []model.TableF
 	}
 }
 
-// fetchRangeMessages loads messages in the inclusive [start, end] window.
+// fetchRangeMessages loads messages in the inclusive [start, end] window using backward Before:"END" paging.
 // MessageQuery.End is an exclusive upper bound (< End) normalized to microsecond precision in storage,
 // so the storage query expands End by 1ms and Go enforces exact <= end filtering.
-func (s *Service) fetchRangeMessages(ctx context.Context, channelID base.ChannelID, sessionID string, start, end time.Time, startMsgID, afterMsgID, endMsgID string) ([]model.Message, []model.Message, error) {
+func (s *Service) fetchRangeMessages(
+	ctx context.Context,
+	channelID base.ChannelID,
+	sessionID string,
+	start, end time.Time,
+	startMsgID, afterMsgID, endMsgID string,
+) ([]model.Message, []model.Message, model.RangeCoverage, error) {
+	budget := transcript.NewRangeFetchBudget(ctx, s.rangeFetchPolicy)
+	return s.fetchRangeMessagesWithBudget(ctx, budget, channelID, sessionID, start, end, startMsgID, afterMsgID, endMsgID)
+}
+
+func (s *Service) fetchRangeMessagesWithBudget(
+	ctx context.Context,
+	budget *transcript.RangeFetchBudget,
+	channelID base.ChannelID,
+	sessionID string,
+	start, end time.Time,
+	startMsgID, afterMsgID, endMsgID string,
+) ([]model.Message, []model.Message, model.RangeCoverage, error) {
 	startISO := start.UTC().Format(time.RFC3339Nano)
 	endISO := end.UTC().Add(time.Millisecond).Format(time.RFC3339Nano)
-	cursor := ""
-	seenCursors := map[string]bool{}
-	seenIDs := map[string]bool{}
-	var allMsgs []model.Message
 
-	completed := false
-	for range maxMessagePages {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
-		page, err := s.channels.ListMessages(ctx, channelID, model.MessageQuery{
+	fetched, err := transcript.FetchRange(ctx, func(callCtx context.Context, q model.MessageQuery) (model.MessagePage, error) {
+		return s.channels.ListMessages(callCtx, channelID, q)
+	}, transcript.RangeFetchOptions{
+		Query: model.MessageQuery{
 			SessionID: sessionID,
 			Start:     startISO,
 			End:       endISO,
-			After:     cursor,
-			Limit:     messagePageLimit,
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, m := range page.Items {
-			if m.ID != "" {
-				if seenIDs[m.ID] {
-					continue
-				}
-				seenIDs[m.ID] = true
-			}
-			if !m.Time.IsZero() && (m.Time.Before(start) || m.Time.After(end)) {
-				continue
-			}
-			allMsgs = append(allMsgs, m)
-		}
-		if !page.Pagination.HasMoreAfter || page.Pagination.AfterCursor == "" || len(page.Items) == 0 {
-			completed = true
-			break
-		}
-		next := page.Pagination.AfterCursor
-		if next == cursor || seenCursors[next] {
-			completed = true
-			break
-		}
-		seenCursors[next] = true
-		cursor = next
+		},
+		Limit:    messagePageLimit,
+		MaxPages: maxMessagePages,
+		Budget:   budget,
+		Policy:   s.rangeFetchPolicy,
+		FilterMessage: func(m model.Message) bool {
+			return m.Time.IsZero() || (!m.Time.Before(start) && !m.Time.After(end))
+		},
+	})
+	if err != nil {
+		return nil, nil, fetched.Coverage, err
 	}
-	if !completed {
-		return nil, nil, errors.ErrInvalidArgument.Newf(
+	if fetched.Coverage.Reason == "max_pages_exceeded" {
+		return nil, nil, fetched.Coverage, errors.ErrInvalidArgument.Newf(
 			"Message range exceeds the maximum of %d pages; narrow start/end and retry",
 			maxMessagePages,
 		)
 	}
 
-	slices.SortStableFunc(allMsgs, CompareMessages)
-
+	allMsgs := fetched.Messages
 	if startMsgID != "" || afterMsgID != "" || endMsgID != "" {
 		lo := 0
 		hi := len(allMsgs)
 		if startMsgID != "" {
 			found := slices.IndexFunc(allMsgs, func(m model.Message) bool { return m.ID == startMsgID })
 			if found < 0 {
-				return nil, nil, nil
+				return nil, nil, fetched.Coverage, nil
 			}
 			lo = found
 		} else if afterMsgID != "" {
@@ -2592,7 +2756,7 @@ func (s *Service) fetchRangeMessages(ctx context.Context, channelID base.Channel
 		if endMsgID != "" {
 			found := slices.IndexFunc(allMsgs[lo:], func(m model.Message) bool { return m.ID == endMsgID })
 			if found < 0 {
-				return nil, nil, nil
+				return nil, nil, fetched.Coverage, nil
 			}
 			hi = lo + found + 1
 		}
@@ -2606,7 +2770,7 @@ func (s *Service) fetchRangeMessages(ctx context.Context, channelID base.Channel
 		}
 		filtered = append(filtered, m)
 	}
-	return allMsgs, filtered, nil
+	return allMsgs, filtered, fetched.Coverage, nil
 }
 
 func (s *Service) preloadContacts(ctx context.Context, channelID base.ChannelID, msgs []model.Message) map[string]contactProfile {

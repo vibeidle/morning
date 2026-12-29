@@ -16,6 +16,7 @@ import (
 	"github.com/vibeidle/morning/internal/base/uri"
 	"github.com/vibeidle/morning/internal/llm"
 	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/internal/morning/transcript"
 	"github.com/vibeidle/morning/internal/trace"
 	"github.com/vibeidle/morning/internal/workflow"
 	"github.com/vibeidle/morning/pkg/database/sqltype"
@@ -27,6 +28,8 @@ type multiUnitState struct {
 	unitIdx        int
 	unit           workUnit
 	chunkMsgCounts []int
+	chunkGapMsgs   [][]model.RunGapMessage
+	unitGapMsgs    []model.RunGapMessage
 	filteredCount  int
 	resolvedSet    map[string]any
 	unitHeader     string
@@ -48,6 +51,9 @@ type multiSessionState struct {
 	sessionIdentityURI string
 	totalMessages      int
 	filteredMessages   int
+	coverage           model.RangeCoverage
+	rawMsgIDs          []string
+	noiseMsgIDs        []string
 	contacts           map[string]contactProfile
 	openRows           []OpenRowHint
 	units              []*multiUnitState
@@ -77,6 +83,7 @@ func (s *Service) runMultiSessionMap(
 	if chunkBudget <= 0 {
 		chunkBudget = defaultChunkBudget
 	}
+	sharedFetchBudget := transcript.NewRangeFetchBudget(ctx, s.rangeFetchPolicy)
 
 	maxConc := resolveMapConcurrency(in.MaxConcurrency, max(len(cfg.sessions), 1))
 	maxLoaded := maxConc
@@ -178,14 +185,18 @@ func (s *Service) runMultiSessionMap(
 					sessionIdentityURI: sess.sessionIdentityURI,
 				}
 				chunkCounts := make([]int, len(u.chunks))
+				chunkGaps := make([][]model.RunGapMessage, len(u.chunks))
 				for ci, ch := range u.chunks {
 					chunkCounts[ci] = len(ch.Messages)
+					chunkGaps[ci] = extractGapMessages(ch.Messages)
 				}
 				units[ui] = &multiUnitState{
 					sessIdx:        sess.idx,
 					unitIdx:        ui,
 					unit:           u,
 					chunkMsgCounts: chunkCounts,
+					chunkGapMsgs:   chunkGaps,
+					unitGapMsgs:    extractGapMessages(u.filteredMsgs),
 					filteredCount:  len(u.filteredMsgs),
 					resolvedSet:    resolveSetMap(cfg.setByFieldName, pctx),
 					unitHeader:     formatUnitStatsHeader(u.stats),
@@ -223,14 +234,18 @@ func (s *Service) runMultiSessionMap(
 			chunks:       chunks,
 		}
 		chunkCounts := make([]int, len(chunks))
+		chunkGaps := make([][]model.RunGapMessage, len(chunks))
 		for ci, ch := range chunks {
 			chunkCounts[ci] = len(ch.Messages)
+			chunkGaps[ci] = extractGapMessages(ch.Messages)
 		}
 		units := []*multiUnitState{{
 			sessIdx:        sess.idx,
 			unitIdx:        0,
 			unit:           u,
 			chunkMsgCounts: chunkCounts,
+			chunkGapMsgs:   chunkGaps,
+			unitGapMsgs:    extractGapMessages(msgs),
 			filteredCount:  len(msgs),
 			resolvedSet:    resolveSetMap(cfg.setByFieldName, pctx),
 			unitHeader:     formatUnitStatsHeader(overallStats),
@@ -252,10 +267,12 @@ func (s *Service) runMultiSessionMap(
 		}
 		if err := fetchSessionMeta(sess); err != nil {
 			sess.fetchErr = err
+			sess.coverage = model.RangeCoverage{Complete: false, Reason: "meta_failed"}
 			sess.finished = true
 			continue
 		}
-		allMsgs, msgs, err := s.fetchRangeMessages(ctx, sess.ref.ChannelID, sess.ref.SessionID, fetchStart, fetchEnd, "", "", "")
+		allMsgs, msgs, cov, err := s.fetchRangeMessagesWithBudget(ctx, sharedFetchBudget, sess.ref.ChannelID, sess.ref.SessionID, fetchStart, fetchEnd, "", "", "")
+		sess.coverage = cov
 		if err != nil {
 			sess.fetchErr = err
 			sess.finished = true
@@ -263,6 +280,7 @@ func (s *Service) runMultiSessionMap(
 		}
 		sess.totalMessages = len(allMsgs)
 		sess.filteredMessages = len(msgs)
+		sess.rawMsgIDs, sess.noiseMsgIDs = splitRawAndNoiseIDs(allMsgs)
 		if len(msgs) == 0 {
 			sess.finished = true
 			continue
@@ -454,10 +472,12 @@ func (s *Service) runMultiSessionMap(
 		if err := fetchSessionMeta(sess); err != nil {
 			workBudget.Release(sess.plannedUnits)
 			sess.fetchErr = err
+			sess.coverage = model.RangeCoverage{Complete: false, Reason: "meta_failed"}
 			sess.finished = true
 			return
 		}
-		allMsgs, msgs, err := s.fetchRangeMessages(ctx, sess.ref.ChannelID, sess.ref.SessionID, fetchStart, fetchEnd, "", "", "")
+		allMsgs, msgs, cov, err := s.fetchRangeMessagesWithBudget(ctx, sharedFetchBudget, sess.ref.ChannelID, sess.ref.SessionID, fetchStart, fetchEnd, "", "", "")
+		sess.coverage = cov
 		if err != nil {
 			workBudget.Release(sess.plannedUnits)
 			sess.fetchErr = err
@@ -466,6 +486,7 @@ func (s *Service) runMultiSessionMap(
 		}
 		sess.totalMessages = len(allMsgs)
 		sess.filteredMessages = len(msgs)
+		sess.rawMsgIDs, sess.noiseMsgIDs = splitRawAndNoiseIDs(allMsgs)
 		if len(msgs) == 0 {
 			workBudget.Release(sess.plannedUnits)
 			sess.totalChunks = 0
@@ -637,6 +658,7 @@ func (s *Service) runMultiSessionMap(
 			if comp.res.err == nil && len(comp.res.items) > 0 {
 				if countProjectableItems(comp.res.items, sess.ref.ChannelID, cfg.tbl) == 0 {
 					writeState.droppedItems += len(comp.res.items)
+					comp.res.succeededMsgIDs = nil
 					comp.res.err = errors.ErrInvalidArgument.Newf("0 of %d items matched target table columns", len(comp.res.items))
 					comp.res.stepOutput.Error = formatChunkError(comp.res.err)
 				} else {
@@ -776,17 +798,30 @@ func (s *Service) runMultiSessionMap(
 	}
 
 	out := MapOutput{
-		Table:        cfg.tablePath,
-		Chunks:       []MapChunkSummary{},
-		FailedChunks: []MapFailedChunk{},
+		Table:            cfg.tablePath,
+		SessionCoverages: make([]MapSessionCoverage, 0, len(sessions)),
+		Chunks:           []MapChunkSummary{},
+		FailedChunks:     []MapFailedChunk{},
 	}
 
-	var gaps []model.RunGap
+	aggCov := model.RangeCoverage{Complete: len(sessions) > 0}
+	var sessionObs []model.RunAnalyzeCoverageObservation
 	chunkSeq := 0
 	for _, sess := range sessions {
 		out.Stats.TotalMessages += sess.totalMessages
 		out.Stats.FilteredMessages += sess.filteredMessages
 		out.Stats.TotalChunks += sess.totalChunks
+		out.SessionCoverages = append(out.SessionCoverages, MapSessionCoverage{
+			ChannelID: sess.ref.ChannelID,
+			SessionID: sess.ref.SessionID,
+			Coverage:  sess.coverage,
+		})
+		if !sess.coverage.Complete || sess.fetchErr != nil || sess.budgetErr != nil {
+			aggCov.Complete = false
+			if aggCov.Reason == "" {
+				aggCov.Reason = sess.coverage.Reason
+			}
+		}
 
 		if sess.fetchErr != nil || sess.budgetErr != nil {
 			errVal := sess.fetchErr
@@ -799,22 +834,37 @@ func (s *Service) runMultiSessionMap(
 				SessionID: sess.ref.SessionID,
 				Error:     errMsg,
 			})
-			gaps = append(gaps, model.RunGap{
-				ChannelID: sess.ref.ChannelID,
-				SessionID: sess.ref.SessionID,
-				Start:     fetchStart.UTC().Format(time.RFC3339Nano),
-				End:       fetchEnd.UTC().Format(time.RFC3339Nano),
-				Error:     errMsg,
+			sessionObs = append(sessionObs, model.RunAnalyzeCoverageObservation{
+				ChannelID:   sess.ref.ChannelID,
+				SessionID:   sess.ref.SessionID,
+				RawMsgIDs:   sess.rawMsgIDs,
+				NoiseMsgIDs: sess.noiseMsgIDs,
+				FailedGaps: []model.RunGapObservation{{
+					Gap: model.RunGap{
+						ChannelID: sess.ref.ChannelID,
+						SessionID: sess.ref.SessionID,
+						Start:     fetchStart.UTC().Format(time.RFC3339Nano),
+						End:       fetchEnd.UTC().Format(time.RFC3339Nano),
+						Error:     errMsg,
+					},
+				}},
+				Complete:   false,
+				RangeStart: fetchStart,
+				RangeEnd:   fetchEnd,
 			})
 			continue
 		}
 
 		sessFirstErr := ""
+		var sessSucceededIDs []string
+		var sessFailedGapObs []model.RunGapObservation
 		for _, u := range sess.units {
 			if u.reduceResult != nil && u.reduceResult.usage != nil {
 				out.Stats.Usage = addLLMUsage(out.Stats.Usage, u.reduceResult.usage)
 			}
 			unitFailedLogged := false
+			var unitSucceededIDs []string
+			unitSucceededCount := 0
 			for ci, chSlice := range u.unit.chunks {
 				chunkSeq++
 				res := u.chunkResults[ci]
@@ -823,23 +873,33 @@ func (s *Service) runMultiSessionMap(
 				if res.usage != nil {
 					out.Stats.Usage = addLLMUsage(out.Stats.Usage, res.usage)
 				}
-				for _, sf := range res.subFailures {
+				subFailedMsgs := 0
+				for si, sf := range res.subFailures {
 					sf.Index = chunkSeq
 					sf.ChannelID = sess.ref.ChannelID
 					sf.SessionID = sess.ref.SessionID
 					out.Stats.FailedChunks++
+					out.Stats.FailedMessages += sf.MessageCount
+					subFailedMsgs += sf.MessageCount
 					out.FailedChunks = append(out.FailedChunks, sf)
 					if sessFirstErr == "" {
 						sessFirstErr = sf.Error
 					}
-					gaps = append(gaps, model.RunGap{
-						ChannelID:  sess.ref.ChannelID,
-						SessionID:  sess.ref.SessionID,
-						Start:      sf.Start,
-						End:        sf.End,
-						StartMsgID: sf.StartMsgID,
-						EndMsgID:   sf.EndMsgID,
-						Error:      sf.Error,
+					var gapMsgs []model.RunGapMessage
+					if si < len(res.subFailureMsgs) {
+						gapMsgs = res.subFailureMsgs[si]
+					}
+					sessFailedGapObs = append(sessFailedGapObs, model.RunGapObservation{
+						Gap: model.RunGap{
+							ChannelID:  sess.ref.ChannelID,
+							SessionID:  sess.ref.SessionID,
+							Start:      sf.Start,
+							End:        sf.End,
+							StartMsgID: sf.StartMsgID,
+							EndMsgID:   sf.EndMsgID,
+							Error:      sf.Error,
+						},
+						Messages: gapMsgs,
 					})
 				}
 				if len(res.subFailures) > 0 {
@@ -848,6 +908,8 @@ func (s *Service) runMultiSessionMap(
 					if sessFirstErr == "" {
 						sessFirstErr = errMsg
 					}
+					unitSucceededCount += max(u.chunkMsgCounts[ci]-subFailedMsgs, 0)
+					unitSucceededIDs = append(unitSucceededIDs, res.succeededMsgIDs...)
 					out.Chunks = append(out.Chunks, MapChunkSummary{
 						Index:        chunkSeq,
 						ChannelID:    sess.ref.ChannelID,
@@ -875,6 +937,7 @@ func (s *Service) runMultiSessionMap(
 						sessFirstErr = errMsg
 					}
 					out.Stats.FailedChunks++
+					out.Stats.FailedMessages += u.chunkMsgCounts[ci]
 					out.Chunks = append(out.Chunks, MapChunkSummary{
 						Index:        chunkSeq,
 						ChannelID:    sess.ref.ChannelID,
@@ -899,18 +962,31 @@ func (s *Service) runMultiSessionMap(
 						MessageCount: u.chunkMsgCounts[ci],
 						Error:        errMsg,
 					})
-					gaps = append(gaps, model.RunGap{
-						ChannelID:  sess.ref.ChannelID,
-						SessionID:  sess.ref.SessionID,
-						Start:      startISO,
-						End:        endISO,
-						StartMsgID: chSlice.StartMsgID,
-						EndMsgID:   chSlice.EndMsgID,
-						Error:      errMsg,
+					var gapMsgs []model.RunGapMessage
+					if ci < len(u.chunkGapMsgs) {
+						gapMsgs = u.chunkGapMsgs[ci]
+					}
+					sessFailedGapObs = append(sessFailedGapObs, model.RunGapObservation{
+						Gap: model.RunGap{
+							ChannelID:  sess.ref.ChannelID,
+							SessionID:  sess.ref.SessionID,
+							Start:      startISO,
+							End:        endISO,
+							StartMsgID: chSlice.StartMsgID,
+							EndMsgID:   chSlice.EndMsgID,
+							Error:      errMsg,
+						},
+						Messages: gapMsgs,
 					})
 					continue
 				}
 				out.Stats.SucceededChunks++
+				unitSucceededCount += u.chunkMsgCounts[ci]
+				if ci < len(u.chunkGapMsgs) {
+					for _, gm := range u.chunkGapMsgs[ci] {
+						unitSucceededIDs = append(unitSucceededIDs, gm.ID)
+					}
+				}
 				itemCount := len(res.rawItems)
 				chunkSummary := res.summary
 				if cfg.bucketizer != nil {
@@ -944,6 +1020,8 @@ func (s *Service) runMultiSessionMap(
 			if cfg.bucketizer != nil {
 				if u.finalItem != nil {
 					out.Stats.ExtractedItems++
+					out.Stats.SucceededMessages += unitSucceededCount
+					sessSucceededIDs = append(sessSucceededIDs, unitSucceededIDs...)
 				} else if u.finalErr != nil && !unitFailedLogged && len(u.unit.chunks) > 1 {
 					firstCh := u.unit.chunks[0]
 					lastCh := u.unit.chunks[len(u.unit.chunks)-1]
@@ -954,6 +1032,7 @@ func (s *Service) runMultiSessionMap(
 						sessFirstErr = errMsg
 					}
 					out.Stats.FailedChunks++
+					out.Stats.FailedMessages += u.filteredCount
 					out.FailedChunks = append(out.FailedChunks, MapFailedChunk{
 						Index:        chunkSeq,
 						ChannelID:    sess.ref.ChannelID,
@@ -965,16 +1044,25 @@ func (s *Service) runMultiSessionMap(
 						MessageCount: u.filteredCount,
 						Error:        errMsg,
 					})
-					gaps = append(gaps, model.RunGap{
-						ChannelID:  sess.ref.ChannelID,
-						SessionID:  sess.ref.SessionID,
-						Start:      startISO,
-						End:        endISO,
-						StartMsgID: firstCh.StartMsgID,
-						EndMsgID:   lastCh.EndMsgID,
-						Error:      errMsg,
+					sessFailedGapObs = append(sessFailedGapObs, model.RunGapObservation{
+						Gap: model.RunGap{
+							ChannelID:  sess.ref.ChannelID,
+							SessionID:  sess.ref.SessionID,
+							Start:      startISO,
+							End:        endISO,
+							StartMsgID: firstCh.StartMsgID,
+							EndMsgID:   lastCh.EndMsgID,
+							Error:      errMsg,
+						},
+						Messages: u.unitGapMsgs,
 					})
+				} else {
+					out.Stats.SucceededMessages += unitSucceededCount
+					sessSucceededIDs = append(sessSucceededIDs, unitSucceededIDs...)
 				}
+			} else {
+				out.Stats.SucceededMessages += unitSucceededCount
+				sessSucceededIDs = append(sessSucceededIDs, unitSucceededIDs...)
 			}
 		}
 		if sessFirstErr != "" {
@@ -984,7 +1072,22 @@ func (s *Service) runMultiSessionMap(
 				Error:     sessFirstErr,
 			})
 		}
+		sessionObs = append(sessionObs, model.RunAnalyzeCoverageObservation{
+			ChannelID:    sess.ref.ChannelID,
+			SessionID:    sess.ref.SessionID,
+			RawMsgIDs:    sess.rawMsgIDs,
+			NoiseMsgIDs:  sess.noiseMsgIDs,
+			SucceededIDs: sessSucceededIDs,
+			FailedGaps:   sessFailedGapObs,
+			Complete:     sess.coverage.Complete,
+			RangeStart:   fetchStart,
+			RangeEnd:     fetchEnd,
+		})
 	}
+	if !aggCov.Complete && aggCov.Reason == "" {
+		aggCov.Reason = "partial_sessions"
+	}
+	out.Coverage = &aggCov
 
 	if writeState != nil && firstWriteErr == nil {
 		s.consolidateTableTaxonomy(ctx, resolvedModel, writeState, &out)
@@ -997,9 +1100,10 @@ func (s *Service) runMultiSessionMap(
 		if out.Stats.Usage != nil {
 			collector.AddUsage(out.Stats.Usage)
 		}
-		if len(gaps) > 0 {
-			collector.AddGaps(gaps...)
+		for _, obs := range sessionObs {
+			collector.RecordAnalyzeCoverage(obs)
 		}
+		out.RunTotals, out.NetGaps = collector.CoverageSnapshot()
 	}
 
 	applyWriteStateToOutput(&out, writeState)

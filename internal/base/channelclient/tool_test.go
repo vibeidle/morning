@@ -360,7 +360,7 @@ func TestToolWireErrorPassthroughAndRedaction(t *testing.T) {
 			readOnly:   true,
 			wantTarget: errors.ErrUnavailable,
 			wantDetail: "账号需要重新登录",
-			wantData:   map[string]any{"reason": "action_required", "errorCode": "source.login_required", "hint": "请扫码"},
+			wantData:   map[string]any{"reason": "action_required", "errorCode": "source.login_required", "hint": "请扫码", "retryAfterSeconds": int64(30)},
 		},
 		{
 			name:       "413-content-too-large",

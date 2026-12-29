@@ -250,7 +250,7 @@ func TestAnalyzeMapMultiSessionFaultIsolationAndValidation(t *testing.T) {
 			sessions: map[model.SessionRef]model.Session{},
 			messages: map[model.SessionRef][]model.Message{},
 			failSess: map[model.SessionRef]error{
-				{ChannelID: ch.ID, SessionID: "bad_offline"}: errors.ErrUnavailable.New("channel offline"),
+				{ChannelID: ch.ID, SessionID: "bad_offline"}: model.ErrChannelOffline.Wrap(errors.ErrUnavailable, "channel offline"),
 			},
 		}
 		var refs []analyze.MapSessionRef

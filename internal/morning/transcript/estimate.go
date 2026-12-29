@@ -22,6 +22,7 @@ type EstimateSource interface {
 // Window retains serial recent/short reads and uses declared source estimates only to partition long reads.
 // It sends and compares time bounds at the same microsecond precision as source messages and progress.
 func Window(ctx context.Context, source Source, channel base.ChannelID, query model.MessageQuery, recent int) (Material, error) {
+	sharedBudget := NewRangeFetchBudget(ctx, RangeFetchPolicy{})
 	for _, bound := range []*string{&query.Start, &query.End} {
 		if at, err := time.Parse(time.RFC3339Nano, *bound); err == nil {
 			*bound = sqltype.NormalizeTime(at).Format(time.RFC3339Nano)
@@ -31,7 +32,7 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 	start, startErr := time.Parse(time.RFC3339Nano, query.Start)
 	end, endErr := time.Parse(time.RFC3339Nano, query.End)
 	if !ok || recent != 0 || startErr != nil || endErr != nil || end.Sub(start) <= 24*time.Hour || !estimator.DeclaresEstimate(ctx, channel) {
-		return window(ctx, source, channel, query, recent)
+		return window(ctx, source, channel, query, recent, sharedBudget)
 	}
 	g := estimateGranularity(start, end)
 	estimate, declared, err := estimator.EstimateMessages(ctx, channel, model.MessageEstimateQuery{SessionID: query.SessionID, SubsessionID: query.SubsessionID, Start: query.Start, End: query.End, G: g})
@@ -42,7 +43,7 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 		return Material{}, err
 	}
 	if err != nil || !declared || estimate.Start.After(start) || estimate.End.Before(end) {
-		result, err := window(ctx, source, channel, query, recent)
+		result, err := window(ctx, source, channel, query, recent, sharedBudget)
 		result.PlanningLimitations = []string{"The source did not provide complete partition estimates; reading sequentially"}
 		return result, err
 	}
@@ -51,7 +52,7 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 	last := start
 	for _, bucket := range estimate.Items {
 		if !bucket.Start.Before(bucket.End) || bucket.Start.Before(last) {
-			result, err := window(ctx, source, channel, query, recent)
+			result, err := window(ctx, source, channel, query, recent, sharedBudget)
 			result.PlanningLimitations = []string{"Source estimate buckets are incomplete or unordered; reading sequentially"}
 			return result, err
 		}
@@ -72,7 +73,7 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 	}
 	cuts = append(cuts, end)
 	if len(cuts) == 2 {
-		return window(ctx, source, channel, query, recent)
+		return window(ctx, source, channel, query, recent, sharedBudget)
 	}
 	results := make([]Material, len(cuts)-1)
 	failures := make([]error, len(results))
@@ -82,12 +83,13 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 			q := query
 			q.Start = cuts[i].Format(time.RFC3339Nano)
 			q.End = cuts[i+1].Format(time.RFC3339Nano)
-			results[i], failures[i] = window(ctx, source, channel, q, 0)
+			results[i], failures[i] = window(ctx, source, channel, q, 0, sharedBudget)
 		})
 	}
 	work.Wait()
 	out := Material{Messages: []model.MessageInput{}, Limitations: []string{}}
 	bytes := 0
+	cov := model.RangeCoverage{Complete: true}
 	for i, result := range results {
 		out.Messages = append(out.Messages, result.Messages...)
 		out.FromBackup = out.FromBackup || result.FromBackup
@@ -96,7 +98,15 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 				out.Limitations = append(out.Limitations, limit)
 			}
 		}
+		if result.Coverage != nil && !result.Coverage.Complete {
+			cov.Complete = false
+			if cov.Reason == "" {
+				cov.Reason = result.Coverage.Reason
+			}
+		}
 		if failures[i] != nil {
+			cov.Complete = false
+			out.Coverage = &cov
 			return out, failures[i]
 		}
 		raw, err := json.Marshal(result.Messages)
@@ -108,6 +118,21 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 			return Material{}, errors.ErrResourceExhausted.New("Transcript exceeds the material budget; coverage is incomplete")
 		}
 	}
+	if out.FromBackup {
+		cov.Complete = false
+		if cov.Reason == "" {
+			cov.Reason = "from_backup"
+		}
+	}
+	if !cov.Complete {
+		for _, m := range out.Messages {
+			if !m.Time.IsZero() {
+				cov.ActualStart = m.Time.UTC().Format(time.RFC3339Nano)
+				break
+			}
+		}
+	}
+	out.Coverage = &cov
 	return out, nil
 }
 

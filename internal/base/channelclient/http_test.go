@@ -20,12 +20,12 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-// TestRemoteErrorRetainsReason retains only agreed reason/maxBytes fields without propagating other data.
+// TestRemoteErrorRetainsReason retains only agreed safe fields without propagating other data.
 func TestRemoteErrorRetainsReason(t *testing.T) {
 	t.Parallel()
 	failure := remoteError(http.StatusServiceUnavailable, jsontext.Value(`{"reason":"action_required","maxBytes":16777216,"retryAfterSeconds":30,"secret":"leak"}`))
 	remote, ok := errors.AsType[*RemoteError](failure)
-	if !ok || len(remote.Data()) != 2 || remote.Data()["reason"] != "action_required" || remote.Data()["maxBytes"] != int64(16777216) {
+	if !ok || len(remote.Data()) != 3 || remote.Data()["reason"] != "action_required" || remote.Data()["maxBytes"] != int64(16777216) || remote.Data()["retryAfterSeconds"] != int64(30) {
 		t.Fatal(failure)
 	}
 	if !errors.Is(failure, errors.ErrUnavailable) || errors.Describe(failure).Kind != errors.Unavailable {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/llm"
@@ -48,13 +49,47 @@ type RunGap struct {
 	Error      string         `json:"error"`
 }
 
+// RunCoverageTotals summarizes deduplicated message coverage across all analyze.map calls within one Run.
+type RunCoverageTotals struct {
+	RawMessages       int `json:"rawMessages"`
+	FilteredNoise     int `json:"filteredNoise"`
+	SucceededMessages int `json:"succeededMessages"`
+	FailedMessages    int `json:"failedMessages"`
+}
+
+// RunGapMessage identifies one message belonging to a failed chunk/sub-chunk for in-memory gap reduction.
+type RunGapMessage struct {
+	ID   string
+	Time time.Time
+}
+
+// RunGapObservation carries a RunGap alongside its ordered message IDs (if message-scoped).
+type RunGapObservation struct {
+	Gap      RunGap
+	Messages []RunGapMessage
+}
+
+// RunAnalyzeCoverageObservation reports one (channelID, sessionID) analyze.map pass to RunCollector.
+type RunAnalyzeCoverageObservation struct {
+	ChannelID    base.ChannelID
+	SessionID    string
+	RawMsgIDs    []string
+	NoiseMsgIDs  []string
+	SucceededIDs []string
+	FailedGaps   []RunGapObservation
+	Complete     bool
+	RangeStart   time.Time
+	RangeEnd     time.Time
+}
+
 // RunFacts holds authoritative system-collected facts persisted independently of business return values.
 type RunFacts struct {
-	Outputs            []RunOutput `json:"outputs,omitempty"`
-	InsertedRows       int64       `json:"insertedRows,omitzero"`
-	Usage              *llm.Usage  `json:"usage,omitempty"`
-	Gaps               []RunGap    `json:"gaps,omitempty"`
-	AgentLoopSessionID string      `json:"agentLoopSessionID,omitempty"`
+	Outputs            []RunOutput        `json:"outputs,omitempty"`
+	InsertedRows       int64              `json:"insertedRows,omitzero"`
+	Usage              *llm.Usage         `json:"usage,omitempty"`
+	Gaps               []RunGap           `json:"gaps,omitempty"`
+	CoverageTotals     *RunCoverageTotals `json:"runTotals,omitempty"`
+	AgentLoopSessionID string             `json:"agentLoopSessionID,omitempty"`
 }
 
 // RunWriteObservation captures one committed workspace write item resolved against its node inside the write transaction.
@@ -68,22 +103,47 @@ type RunWriteObservation struct {
 	Deleted bool
 }
 
-// RunCollector aggregates committed workspace outputs, unique inserted rows, and cumulative LLM usage for a single Run.
+type trackedRunGap struct {
+	gap  RunGap
+	msgs []RunGapMessage
+}
+
+type runSessionCoverage struct {
+	rawIDs       map[string]struct{}
+	noiseIDs     map[string]struct{}
+	succeededIDs map[string]struct{}
+	failedIDs    map[string]struct{}
+	activeGaps   []trackedRunGap
+}
+
+func newRunSessionCoverage() *runSessionCoverage {
+	return &runSessionCoverage{
+		rawIDs:       make(map[string]struct{}),
+		noiseIDs:     make(map[string]struct{}),
+		succeededIDs: make(map[string]struct{}),
+		failedIDs:    make(map[string]struct{}),
+	}
+}
+
+// RunCollector aggregates committed workspace outputs, unique inserted rows, deduplicated analysis coverage, and cumulative LLM usage for a single Run.
 type RunCollector struct {
 	mu                 sync.Mutex
 	order              []base.WorkspaceNodeID
 	outputs            map[base.WorkspaceNodeID]*RunOutput
 	seenInserted       map[[2]string]struct{}
 	usage              *llm.Usage
-	gaps               []RunGap
+	windowGaps         []RunGap
+	sessionOrder       []SessionRef
+	sessionCoverage    map[SessionRef]*runSessionCoverage
 	agentLoopSessionID string
 }
 
 // NewRunCollector constructs an empty RunCollector.
 func NewRunCollector() *RunCollector {
 	return &RunCollector{
-		outputs:      make(map[base.WorkspaceNodeID]*RunOutput),
-		seenInserted: make(map[[2]string]struct{}),
+		outputs:         make(map[base.WorkspaceNodeID]*RunOutput),
+		seenInserted:    make(map[[2]string]struct{}),
+		sessionCoverage: make(map[SessionRef]*runSessionCoverage),
 	}
 }
 
@@ -259,27 +319,211 @@ func (c *RunCollector) AddUsage(u *llm.Usage) {
 	c.usage = llm.AddUsage(c.usage, u)
 }
 
-// AddGaps records unrecovered analysis chunk/unit failures for trace coverage reporting.
+// AddGaps records unrecovered window-level analysis failures for trace coverage reporting.
 func (c *RunCollector) AddGaps(gaps ...RunGap) {
 	if c == nil || len(gaps) == 0 {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.gaps = append(c.gaps, gaps...)
+	for _, g := range gaps {
+		c.appendWindowGapLocked(g)
+	}
 }
 
-// Gaps returns a snapshot of recorded unrecovered gaps.
+func sameGapBounds(a, b RunGap) bool {
+	return a.ChannelID == b.ChannelID &&
+		a.SessionID == b.SessionID &&
+		a.Start == b.Start &&
+		a.End == b.End &&
+		a.StartMsgID == b.StartMsgID &&
+		a.EndMsgID == b.EndMsgID
+}
+
+func (c *RunCollector) appendWindowGapLocked(g RunGap) {
+	for i := range c.windowGaps {
+		if sameGapBounds(c.windowGaps[i], g) {
+			c.windowGaps[i] = g
+			return
+		}
+	}
+	c.windowGaps = append(c.windowGaps, g)
+}
+
+func subtractTrackedGap(g trackedRunGap, remove map[string]struct{}) []trackedRunGap {
+	if len(g.msgs) == 0 || len(remove) == 0 {
+		return []trackedRunGap{g}
+	}
+	var remaining []trackedRunGap
+	var cur []RunGapMessage
+	flush := func() {
+		if len(cur) == 0 {
+			return
+		}
+		nextGap := g.gap
+		nextGap.StartMsgID = cur[0].ID
+		nextGap.EndMsgID = cur[len(cur)-1].ID
+		if !cur[0].Time.IsZero() {
+			nextGap.Start = cur[0].Time.UTC().Format(time.RFC3339Nano)
+		}
+		if !cur[len(cur)-1].Time.IsZero() {
+			nextGap.End = cur[len(cur)-1].Time.UTC().Format(time.RFC3339Nano)
+		}
+		remaining = append(remaining, trackedRunGap{
+			gap:  nextGap,
+			msgs: slices.Clone(cur),
+		})
+		cur = cur[:0]
+	}
+	for _, m := range g.msgs {
+		if _, drop := remove[m.ID]; drop {
+			flush()
+			continue
+		}
+		cur = append(cur, m)
+	}
+	flush()
+	return remaining
+}
+
+// RecordAnalyzeCoverage records deduplicated message-ID coverage and reduces net unrecovered gaps for one session pass.
+func (c *RunCollector) RecordAnalyzeCoverage(obs RunAnalyzeCoverageObservation) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	ref := SessionRef{ChannelID: obs.ChannelID, SessionID: obs.SessionID}
+	sc, ok := c.sessionCoverage[ref]
+	if !ok {
+		sc = newRunSessionCoverage()
+		c.sessionCoverage[ref] = sc
+		c.sessionOrder = append(c.sessionOrder, ref)
+	}
+
+	for _, id := range obs.RawMsgIDs {
+		if id != "" {
+			sc.rawIDs[id] = struct{}{}
+		}
+	}
+	for _, id := range obs.NoiseMsgIDs {
+		if id != "" {
+			sc.rawIDs[id] = struct{}{}
+			sc.noiseIDs[id] = struct{}{}
+		}
+	}
+	for _, id := range obs.SucceededIDs {
+		if id != "" {
+			sc.rawIDs[id] = struct{}{}
+			sc.succeededIDs[id] = struct{}{}
+			delete(sc.failedIDs, id)
+		}
+	}
+
+	pruneIDs := make(map[string]struct{}, len(sc.succeededIDs))
+	for id := range sc.succeededIDs {
+		pruneIDs[id] = struct{}{}
+	}
+	for _, fg := range obs.FailedGaps {
+		for _, m := range fg.Messages {
+			if m.ID == "" {
+				continue
+			}
+			sc.rawIDs[m.ID] = struct{}{}
+			if _, ok := sc.succeededIDs[m.ID]; !ok {
+				sc.failedIDs[m.ID] = struct{}{}
+				pruneIDs[m.ID] = struct{}{}
+			}
+		}
+	}
+
+	if len(sc.activeGaps) > 0 && len(pruneIDs) > 0 {
+		nextActive := make([]trackedRunGap, 0, len(sc.activeGaps))
+		for _, existing := range sc.activeGaps {
+			nextActive = append(nextActive, subtractTrackedGap(existing, pruneIDs)...)
+		}
+		sc.activeGaps = nextActive
+	}
+
+	if obs.Complete && !obs.RangeStart.IsZero() && !obs.RangeEnd.IsZero() && len(c.windowGaps) > 0 {
+		c.windowGaps = slices.DeleteFunc(c.windowGaps, func(g RunGap) bool {
+			if g.ChannelID != obs.ChannelID || g.SessionID != obs.SessionID || g.StartMsgID != "" || g.EndMsgID != "" {
+				return false
+			}
+			gs, errS := time.Parse(time.RFC3339Nano, g.Start)
+			ge, errE := time.Parse(time.RFC3339Nano, g.End)
+			if errS != nil || errE != nil {
+				return false
+			}
+			return !obs.RangeStart.After(gs) && !obs.RangeEnd.Before(ge)
+		})
+	}
+
+	for _, fg := range obs.FailedGaps {
+		if len(fg.Messages) == 0 {
+			c.appendWindowGapLocked(fg.Gap)
+			continue
+		}
+		filtered := subtractTrackedGap(trackedRunGap{gap: fg.Gap, msgs: fg.Messages}, sc.succeededIDs)
+		sc.activeGaps = append(sc.activeGaps, filtered...)
+	}
+}
+
+func (c *RunCollector) coverageTotalsLocked() *RunCoverageTotals {
+	if len(c.sessionCoverage) == 0 {
+		return nil
+	}
+	var totals RunCoverageTotals
+	for _, sc := range c.sessionCoverage {
+		totals.RawMessages += len(sc.rawIDs)
+		totals.FilteredNoise += len(sc.noiseIDs)
+		totals.SucceededMessages += len(sc.succeededIDs)
+		totals.FailedMessages += len(sc.failedIDs)
+	}
+	return &totals
+}
+
+func (c *RunCollector) netGapsLocked() []RunGap {
+	total := len(c.windowGaps)
+	for _, ref := range c.sessionOrder {
+		if sc, ok := c.sessionCoverage[ref]; ok {
+			total += len(sc.activeGaps)
+		}
+	}
+	if total == 0 {
+		return nil
+	}
+	out := make([]RunGap, 0, total)
+	out = append(out, c.windowGaps...)
+	for _, ref := range c.sessionOrder {
+		if sc, ok := c.sessionCoverage[ref]; ok {
+			for _, g := range sc.activeGaps {
+				out = append(out, g.gap)
+			}
+		}
+	}
+	return out
+}
+
+// CoverageSnapshot returns the current deduplicated RunCoverageTotals and net unrecovered gaps.
+func (c *RunCollector) CoverageSnapshot() (*RunCoverageTotals, []RunGap) {
+	if c == nil {
+		return nil, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.coverageTotalsLocked(), c.netGapsLocked()
+}
+
+// Gaps returns a snapshot of recorded net unrecovered gaps.
 func (c *RunCollector) Gaps() []RunGap {
 	if c == nil {
 		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.gaps) == 0 {
-		return nil
-	}
-	return slices.Clone(c.gaps)
+	return c.netGapsLocked()
 }
 
 // SetAgentLoopSessionID records the underlying Agent session executing this Run's loop.
@@ -345,7 +589,7 @@ func (c *RunCollector) Outputs() []RunOutput {
 	return out
 }
 
-// Facts returns a consistent authoritative snapshot of outputs, inserted row count, and cumulative LLM usage.
+// Facts returns a consistent authoritative snapshot of outputs, inserted row count, deduplicated coverage totals, net gaps, and cumulative LLM usage.
 func (c *RunCollector) Facts() RunFacts {
 	if c == nil {
 		return RunFacts{}
@@ -366,15 +610,12 @@ func (c *RunCollector) Facts() RunFacts {
 		cp := *c.usage
 		usage = &cp
 	}
-	var gaps []RunGap
-	if len(c.gaps) > 0 {
-		gaps = slices.Clone(c.gaps)
-	}
 	return RunFacts{
 		Outputs:            outputs,
 		InsertedRows:       int64(len(c.seenInserted)),
 		Usage:              usage,
-		Gaps:               gaps,
+		Gaps:               c.netGapsLocked(),
+		CoverageTotals:     c.coverageTotalsLocked(),
 		AgentLoopSessionID: c.agentLoopSessionID,
 	}
 }
