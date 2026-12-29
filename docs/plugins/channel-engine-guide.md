@@ -1,6 +1,6 @@
 # Building and Distributing Engine-Backed Channel Plugins
 
-This guide documents the recommended architecture, packaging, release, and cross-platform supervision conventions for external **Channel plugins** that pair a morning Admin Plugin with a standalone local **Engine** executable (for example, `vibeidle/morning-plugin-telegram`).
+This guide documents the recommended architecture, packaging, release, and cross-platform supervision conventions for external **Channel plugins** that pair a morning Admin Plugin with a standalone local **Engine** executable. See [`vibeidle/morning-plugin-telegram`](https://github.com/vibeidle/morning-plugin-telegram) as the live public reference template.
 
 > For the Channel wire protocol, see [Channel Developer Guide](../channel/README.md).
 > For `plugin.json` fields and `morning.exec` managed services, see [Authoring Plugins](authoring.md).
@@ -23,15 +23,18 @@ morning-plugin-<platform>/
 │   ├── install.ps1               # Windows engine installer
 │   ├── update-manifest.py        # Deterministic plugin packer + engine-manifest.json builder
 │   └── build-local.sh            # Local developer build helper
-└── .github/workflows/
-    ├── release-engine.yml        # Triggered by engine/v* tags (updates rolling engine-latest pointer)
-    └── release-plugin.yml        # Triggered by v* tags (publishes GitHub Latest Release for morning)
+├── .github/
+│   ├── release.yml               # Categorizes GitHub Release notes (no duplicate root CHANGELOG.md)
+│   └── workflows/
+│       ├── ci.yml                # Go, Web, plugin, and deterministic pack checks
+│       ├── release-engine.yml    # Triggered by engine/v* tags (updates rolling engine-latest pointer)
+│       └── release-plugin.yml    # Triggered by v* tags (publishes GitHub Latest Release for morning)
 ```
 
 | Layer | Owns | Does Not Own |
 | --- | --- | --- |
 | **Engine (`<platform>-engine`)** | Upstream protocol connection(s), local SQLite/media storage, `pkg/channel` yamux tunnel & tools, optional embedded `ui://` Channel View, local control IPC server, `ctl` CLI (including `ctl update check\|apply`) | morning host lifecycle supervision or plugin manifest packaging |
-| **Admin Plugin (`plugin/`)** | Installing and updating `<platform>-engine`, supervising the singleton daemon via `morning.exec.{startService,stopService,listServices}`, account onboarding/management UI, global proxy/storage/doctor screens | Protocol sync loops, direct SQLite writes, or secret persistence |
+| **Admin Plugin (`plugin/`)** | Installing and updating `<platform>-engine`, supervising the singleton daemon via `morning.exec.{startService,stopService,listServices}`, overview dashboard (engine status, connection pipeline, version, storage, account summary), account onboarding/management UI, proxy, storage cleanup, and optional `channel.header` shortcut action (only add a Doctor screen when the plugin depends on external host tools/environment) | Protocol sync loops, direct SQLite writes, or secret persistence |
 
 ### Independent Versioning & Compatibility Floors
 
@@ -43,25 +46,27 @@ Decouple Engine and Plugin release cadences starting from **`v0.0.1`**:
 - **Compatibility floors**:
   - The Admin Plugin declares `engines.morning` in `plugin/plugin.json` (use `>=0.0.4` when declaring top-level `titles`/`descriptions`, or `>=0.0.3` for `morning.exec.startService`).
   - The Admin Plugin defines a `MIN_ENGINE_VERSION` constant and prompts the operator with a one-click engine update action when the installed binary is older; `release-plugin.yml` validates `MIN_ENGINE_VERSION <= engine-latest.channels.latest` before publishing.
+- **Local development version**: Default the engine binary's embedded version to `0.0.0-dev` when built without release `-ldflags` (rather than a raw git SHA), and treat `0.0.0-dev` as a local dev build in the Admin Plugin UI so local builds do not trigger false "engine outdated" banners.
+- **Recommended prebuilt target matrix**: Build for the same 4 targets morning ships — `darwin/arm64` (Apple Silicon), `linux/amd64`, `linux/arm64`, and `windows/amd64` (skip legacy `darwin/amd64`).
 - **Public Go dependency hygiene**: `go.mod` must require a published `github.com/vibeidle/morning` version (never commit a local `replace github.com/vibeidle/morning => ../morning`). Use an ignored local `go.work` file during concurrent host+engine development, and verify `GOWORK=off go vet ./...` and `GOWORK=off go test -race -count=1 ./...` in CI.
 
 ## 2. Two-Track Zero-Orphan-Branch GitHub Releases (and CDN Option)
 
 For open-source repositories, use **standard GitHub Releases with zero orphan branches**:
 
-| Track | Git Tag | GitHub Release Flags | Attached Assets | Consumer |
-| --- | --- | --- | --- | --- |
-| **Plugin** | `v0.x.y` (`v0.x.y-beta.1`) | Stable: `--latest` when no plugin Latest exists or strictly newer than current plugin Latest, else `--latest=false`; prerelease: `--prerelease --latest=false` | `morning-plugin-<platform>-v<ver>.tar.gz` + `checksums.txt` | morning host (`github:<owner>/morning-plugin-<platform>`) |
-| **Engine** | `engine/v0.x.y` | **Always `--latest=false`** (`--prerelease` for prereleases) | Platform binary archives + `checksums.txt` | Users / `install.sh` / `ctl update` |
-| **Engine pointer** | `engine-latest` | **Always `--latest=false`** | `engine-manifest.json` (`latest` & `beta` channels) | `install.sh`, `install.ps1`, `internal/updater` |
+| Track | Git Tag | Recommended Release Title | GitHub Release Flags | Attached Assets | Consumer |
+| --- | --- | --- | --- | --- | --- |
+| **Plugin** | `v0.x.y` (`v0.x.y-beta.1`) | `v0.x.y` | Stable: `--latest` when no plugin Latest exists or strictly newer than current plugin Latest, else `--latest=false`; prerelease: `--prerelease --latest=false` | `morning-plugin-<platform>-v<ver>.tar.gz` + `checksums.txt` | morning host (`github:<owner>/morning-plugin-<platform>`) |
+| **Engine** | `engine/v0.x.y` | `engine v0.x.y` | **Always `--latest=false`** (`--prerelease` for prereleases) | 4-target binary archives + `checksums.txt` | Users / `install.sh` / `ctl update` |
+| **Engine pointer** | `engine-latest` | `engine manifests` | **Always `--latest=false`** | `engine-manifest.json` (`latest` & `beta` channels) | `install.sh`, `install.ps1`, `internal/updater` |
 
 > **Closed-source / private / CDN distribution**: Repositories that cannot publish public GitHub Releases—or repositories with GitHub **Immutable Releases** enabled where rolling `engine-latest` `--clobber` uploads are disallowed—continue to host `plugin/manifest.json` ([Release Manifest v1](publishing.md#2-universal-https-release-manifest-v1)) and `engine-manifest.json` on static HTTPS object storage or a CDN.
 
 ### Release Tag Rules & Self-Healing `engine-latest` Pointer
 
 1. **Engine workflow (`engine/v*`)**:
-   - Job 1 (`build-and-release`): verifies embedded Channel View tests/lint/build and Go `vet`/`-race` tests; cross-compiles pure-Go (`CGO_ENABLED=0`) platform archives; creates or updates the `engine/v<ver>` GitHub Release with **`--latest=false`** (calling `gh release edit` on re-runs to preserve flags), attaching platform archives and `checksums.txt`. URL-encode slashes in tag download URLs (`engine%2Fv0.0.1`).
-   - Job 2 (`update-engine-pointer`): runs in a serialized concurrency group (`concurrency: { group: engine-manifest-pointer, cancel-in-progress: false }`) and **deterministically rebuilds `engine-manifest.json` from all non-draft `engine/v*` Releases and their `checksums.txt`** (skipping incomplete releases with a warning, retaining the 20 newest versions **plus all versions referenced by `channels.latest` / `channels.beta`**). Uploads to the `engine-latest` release (`--latest=false`) with `--clobber` and re-downloads to verify SHA-256.
+   - Job 1 (`build-and-release`): verifies embedded Channel View tests/lint/build and Go `vet`/`-race` tests; cross-compiles pure-Go (`CGO_ENABLED=0`) platform archives; creates or updates the `engine/v<ver>` GitHub Release with **`--latest=false`** (calling `gh release edit` on re-runs to preserve flags), attaching platform archives and `checksums.txt`. Prefer each asset's `browser_download_url` from the GitHub Releases API (or URL-encode slashes as `engine%2Fv0.0.1` when constructing download URLs manually).
+   - Job 2 (`update-engine-pointer`): runs in a serialized concurrency group (`concurrency: { group: engine-manifest-pointer, cancel-in-progress: false }`) and **deterministically rebuilds `engine-manifest.json` from all non-draft `engine/v*` Releases and their `checksums.txt`** (skipping incomplete releases with a warning, retaining the 20 newest versions **plus all versions referenced by `channels.latest` / `channels.beta`**). When downloading `checksums.txt` with `GITHUB_TOKEN`, never forward `Authorization` across GitHub's cross-host `302` redirect to `objects.githubusercontent.com` (for example, use `urllib.request.Request.add_unredirected_header` in Python). Uploads to the `engine-latest` release (`--latest=false`) with `--clobber` and re-downloads to verify SHA-256.
    - Because `--clobber` briefly replaces the release asset, `install.sh`, `install.ps1`, and `internal/updater` perform 1 short retry (`1.5s`) on HTTP `404` when fetching `https://github.com/<owner>/morning-plugin-<platform>/releases/download/engine-latest/engine-manifest.json`.
 2. **Plugin workflow (`v*`)**:
    - Runs plugin backend/UI tests (`node --test`) and verifies `plugin/plugin.json`'s `version` matches the tag.
@@ -81,15 +86,15 @@ Unlike morning's plugin Release Manifest v1, the engine index is owned by the pl
   "versions": {
     "0.0.1": {
       "publishedAt": "2026-12-27T12:00:00Z",
-      "changelog": "<platform>-engine v0.0.1",
+      "changelog": "engine v0.0.1",
       "assets": {
         "darwin/arm64": {
-          "url": "https://github.com/<owner>/morning-plugin-<platform>/releases/download/engine%2Fv0.0.1/<platform>-engine_0.0.1_darwin_arm64.tar.gz",
+          "url": "https://github.com/<owner>/morning-plugin-<platform>/releases/download/engine/v0.0.1/<platform>-engine_0.0.1_darwin_arm64.tar.gz",
           "sha256": "<64-char lowercase hex>",
           "size": 12345678
         },
         "windows/amd64": {
-          "url": "https://github.com/<owner>/morning-plugin-<platform>/releases/download/engine%2Fv0.0.1/<platform>-engine_0.0.1_windows_amd64.zip",
+          "url": "https://github.com/<owner>/morning-plugin-<platform>/releases/download/engine/v0.0.1/<platform>-engine_0.0.1_windows_amd64.zip",
           "sha256": "<64-char lowercase hex>",
           "size": 12345678
         }
