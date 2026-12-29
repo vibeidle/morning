@@ -83,7 +83,12 @@ func normalizeLimit(limit int) (int, error) {
 }
 
 func validatePage(p base.Pagination, total *int64, count, limit int, after, before string, currentMore bool) error {
-	if p.HasMoreBefore != (p.BeforeCursor != "") || p.HasMoreAfter != (p.AfterCursor != "") || p.BeforeCursor == "END" || p.AfterCursor == "END" || len(p.BeforeCursor) > 4096 || len(p.AfterCursor) > 4096 || total != nil && (*total < 0 || *total < int64(count)) || count > cmp.Or(limit, 100) || count == 0 && currentMore || after != "" && p.AfterCursor == after || before != "" && p.BeforeCursor == before {
+	return validatePageWithOptions(p, total, count, limit, after, before, currentMore, false)
+}
+
+func validatePageWithOptions(p base.Pagination, total *int64, count, limit int, after, before string, currentMore, allowEmptyBeforeAdvance bool) error {
+	emptyBeforeAdvance := allowEmptyBeforeAdvance && before != "" && p.HasMoreBefore && p.BeforeCursor != "" && p.BeforeCursor != "END" && p.BeforeCursor != before
+	if p.HasMoreBefore != (p.BeforeCursor != "") || p.HasMoreAfter != (p.AfterCursor != "") || p.BeforeCursor == "END" || p.AfterCursor == "END" || len(p.BeforeCursor) > 4096 || len(p.AfterCursor) > 4096 || total != nil && (*total < 0 || *total < int64(count)) || count > cmp.Or(limit, 100) || count == 0 && currentMore && !emptyBeforeAdvance || after != "" && p.AfterCursor == after || before != "" && p.BeforeCursor == before {
 		return InvalidPagination(errors.ErrUpstream.New("Channel returned invalid page metadata."))
 	}
 	return nil

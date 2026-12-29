@@ -89,7 +89,7 @@ func TestWindowBackwardPaging2000MessagesEmptyPageSameSecondOrderAndHalfOpen(t *
 
 	all := make([]model.Message, 0, 2000)
 	sameSecTime := t0.Add(999 * time.Second)
-	for i := 1; i <= 2000; i++ {
+	for i := range 2000 {
 		ts := t0.Add(time.Duration(i) * time.Second)
 		if i == 999 || i == 1000 {
 			ts = sameSecTime
@@ -103,9 +103,9 @@ func TestWindowBackwardPaging2000MessagesEmptyPageSameSecondOrderAndHalfOpen(t *
 			Content:   fmt.Sprintf("msg %d", i),
 		})
 	}
-	endTime := t0.Add(2001 * time.Second)
+	endTime := t0.Add(2000 * time.Second)
 	atEnd := model.Message{
-		ID:        "2001",
+		ID:        "2000",
 		ChannelID: chID,
 		SessionID: "room_2k",
 		Time:      endTime,
@@ -113,18 +113,33 @@ func TestWindowBackwardPaging2000MessagesEmptyPageSameSecondOrderAndHalfOpen(t *
 		Content:   "at end excluded",
 	}
 
-	pageEnd := append(append([]model.Message{}, all[1500:2000]...), atEnd)
-	src := newBackwardScriptedSource(map[string][]backwardMockPage{
-		"END": {{items: pageEnd, hasMore: true, beforeCursor: "c3"}},
-		"c3":  {{items: []model.Message{}, hasMore: true, beforeCursor: "c2"}},
-		"c2":  {{items: all[1000:1500], hasMore: true, beforeCursor: "c1"}},
-		"c1":  {{items: all[500:1000], hasMore: true, beforeCursor: "c0"}},
-		"c0":  {{items: all[0:500], hasMore: false}},
-	})
+	pages := map[string][]backwardMockPage{}
+	const pageSize = 100
+	cursor := "END"
+	for start := 2000 - pageSize; start >= 0; start -= pageSize {
+		chunk := append([]model.Message{}, all[start:start+pageSize]...)
+		if start == 2000-pageSize {
+			chunk = append(chunk, atEnd)
+		}
+		if start == 1000 {
+			pages[cursor] = []backwardMockPage{{items: chunk, hasMore: true, beforeCursor: "empty_mid"}}
+			pages["empty_mid"] = []backwardMockPage{{items: []model.Message{}, hasMore: true, beforeCursor: "p_900"}}
+			cursor = "p_900"
+			continue
+		}
+		if start == 0 {
+			pages[cursor] = []backwardMockPage{{items: chunk, hasMore: false}}
+			continue
+		}
+		nextCursor := fmt.Sprintf("p_%d", start-pageSize)
+		pages[cursor] = []backwardMockPage{{items: chunk, hasMore: true, beforeCursor: nextCursor}}
+		cursor = nextCursor
+	}
+	src := newBackwardScriptedSource(pages)
 
 	q := model.MessageQuery{
 		SessionID: "room_2k",
-		Start:     t0.Add(time.Second).Format(time.RFC3339Nano),
+		Start:     t0.Format(time.RFC3339Nano),
 		End:       endTime.Format(time.RFC3339Nano),
 	}
 	got, err := Window(t.Context(), src, chID, q, 0)
@@ -137,11 +152,11 @@ func TestWindowBackwardPaging2000MessagesEmptyPageSameSecondOrderAndHalfOpen(t *
 	if len(got.Messages) != 2000 {
 		t.Fatalf("expected 2000 messages in half-open [start, end), got %d", len(got.Messages))
 	}
-	if got.Messages[0].ID != "1" || got.Messages[1999].ID != "2000" {
+	if got.Messages[0].ID != "0" || got.Messages[1999].ID != "1999" {
 		t.Fatalf("unexpected boundary IDs: first=%q last=%q", got.Messages[0].ID, got.Messages[1999].ID)
 	}
-	if got.Messages[998].ID != "999" || got.Messages[999].ID != "1000" {
-		t.Fatalf("same-second numeric ID order broken: [998]=%q [999]=%q, want 999 then 1000", got.Messages[998].ID, got.Messages[999].ID)
+	if got.Messages[999].ID != "999" || got.Messages[1000].ID != "1000" {
+		t.Fatalf("cross-page same-second numeric ID order broken: [999]=%q [1000]=%q, want 999 then 1000", got.Messages[999].ID, got.Messages[1000].ID)
 	}
 	if got.Coverage == nil || !got.Coverage.Complete {
 		t.Fatalf("expected coverage.complete=true, got %+v", got.Coverage)

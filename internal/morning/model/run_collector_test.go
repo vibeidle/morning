@@ -235,3 +235,83 @@ func TestRunCollectorPartialRecoveryShrinksExistingGapWithoutReFailing(t *testin
 		t.Fatalf("expected gap shrunken to m1..m2, got %+v", netGaps)
 	}
 }
+
+func TestRunCollectorWindowGapIntervalSubtraction(t *testing.T) {
+	t.Parallel()
+	chID := base.NewChannelID()
+	t1000 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	t1020 := t1000.Add(20 * time.Minute)
+	t1030 := t1000.Add(30 * time.Minute)
+	t1040 := t1000.Add(40 * time.Minute)
+	t1100 := t1000.Add(60 * time.Minute)
+
+	t.Run("split_left_then_right_shrinks_and_clears", func(t *testing.T) {
+		t.Parallel()
+		c := model.NewRunCollector()
+		c.RecordAnalyzeCoverage(model.RunAnalyzeCoverageObservation{
+			ChannelID: chID,
+			SessionID: "s1",
+			FailedGaps: []model.RunGapObservation{{
+				Gap: model.RunGap{
+					ChannelID: chID,
+					SessionID: "s1",
+					Start:     t1000.Format(time.RFC3339Nano),
+					End:       t1100.Format(time.RFC3339Nano),
+					Error:     "channel offline",
+				},
+			}},
+			Complete:   false,
+			RangeStart: t1000,
+			RangeEnd:   t1100,
+		})
+
+		c.RecordAnalyzeCoverage(model.RunAnalyzeCoverageObservation{
+			ChannelID:  chID,
+			SessionID:  "s1",
+			Complete:   true,
+			RangeStart: t1000,
+			RangeEnd:   t1030,
+		})
+		_, gaps := c.CoverageSnapshot()
+		if len(gaps) != 1 || gaps[0].Start != t1030.Format(time.RFC3339Nano) || gaps[0].End != t1100.Format(time.RFC3339Nano) {
+			t.Fatalf("after 10:00-10:30 expected [10:30, 11:00], got %+v", gaps)
+		}
+
+		c.RecordAnalyzeCoverage(model.RunAnalyzeCoverageObservation{
+			ChannelID:  chID,
+			SessionID:  "s1",
+			Complete:   true,
+			RangeStart: t1030,
+			RangeEnd:   t1100,
+		})
+		_, gaps = c.CoverageSnapshot()
+		if len(gaps) != 0 || len(c.Facts().Gaps) != 0 {
+			t.Fatalf("after 10:30-11:00 expected empty gaps, got snapshot=%+v facts=%+v", gaps, c.Facts().Gaps)
+		}
+	})
+
+	t.Run("middle_coverage_splits_into_two_remaining_intervals", func(t *testing.T) {
+		t.Parallel()
+		c := model.NewRunCollector()
+		c.AddGaps(model.RunGap{
+			ChannelID: chID,
+			SessionID: "s2",
+			Start:     t1000.Format(time.RFC3339Nano),
+			End:       t1100.Format(time.RFC3339Nano),
+			Error:     "offline",
+		})
+		c.RecordAnalyzeCoverage(model.RunAnalyzeCoverageObservation{
+			ChannelID:  chID,
+			SessionID:  "s2",
+			Complete:   true,
+			RangeStart: t1020,
+			RangeEnd:   t1040,
+		})
+		gaps := c.Gaps()
+		if len(gaps) != 2 ||
+			gaps[0].Start != t1000.Format(time.RFC3339Nano) || gaps[0].End != t1020.Format(time.RFC3339Nano) ||
+			gaps[1].Start != t1040.Format(time.RFC3339Nano) || gaps[1].End != t1100.Format(time.RFC3339Nano) {
+			t.Fatalf("expected split [10:00,10:20] and [10:40,11:00], got %+v", gaps)
+		}
+	})
+}

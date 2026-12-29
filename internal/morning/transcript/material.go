@@ -38,6 +38,20 @@ func appendLimitation(limitations []string, msg string) []string {
 	return append(limitations, msg)
 }
 
+func setTruncatedCoverage(result *Material) {
+	cov := model.RangeCoverage{
+		Complete: false,
+		Reason:   "material_limit_reached",
+	}
+	for _, m := range result.Messages {
+		if !m.Time.IsZero() {
+			cov.ActualStart = m.Time.UTC().Format(time.RFC3339Nano)
+			break
+		}
+	}
+	result.Coverage = &cov
+}
+
 // window reads a complete time range or the requested recent count, preserving
 // source order at equal timestamps. Limits reject excess rather than cover it.
 func window(ctx context.Context, source Source, channel base.ChannelID, query model.MessageQuery, recent int, budget *RangeFetchBudget) (Material, error) {
@@ -139,6 +153,7 @@ func windowTimeRange(
 		}
 		bytes += len(raw)
 		if bytes > 4<<20 || len(result.Messages) >= 10000 {
+			setTruncatedCoverage(&result)
 			return result, errors.ErrResourceExhausted.New("Transcript exceeds the material budget; coverage is incomplete")
 		}
 		result.Messages = append(result.Messages, projected)
@@ -221,6 +236,8 @@ func windowRecent(
 			}
 			bytes += len(raw)
 			if bytes > 4<<20 || len(result.Messages) >= 10000 {
+				slices.Reverse(result.Messages)
+				setTruncatedCoverage(&result)
 				return result, errors.ErrResourceExhausted.New("Transcript exceeds the material budget; coverage is incomplete")
 			}
 			result.Messages = append(result.Messages, projected)

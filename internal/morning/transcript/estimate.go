@@ -3,7 +3,7 @@ package transcript
 import (
 	"context"
 	"encoding/json/v2"
-	"slices"
+	stderrors "errors"
 	"sync"
 	"time"
 
@@ -90,32 +90,72 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 	out := Material{Messages: []model.MessageInput{}, Limitations: []string{}}
 	bytes := 0
 	cov := model.RangeCoverage{Complete: true}
+	anySucceeded := false
+	var firstDegradableErr error
 	for i, result := range results {
-		out.Messages = append(out.Messages, result.Messages...)
-		out.FromBackup = out.FromBackup || result.FromBackup
-		for _, limit := range result.Limitations {
-			if !slices.Contains(out.Limitations, limit) {
-				out.Limitations = append(out.Limitations, limit)
+		if failures[i] != nil && !isDegradablePartitionError(ctx, failures[i]) {
+			if result.Coverage != nil && result.Coverage.Reason == "material_limit_reached" {
+				for _, msg := range result.Messages {
+					raw, err := json.Marshal(msg)
+					if err != nil {
+						return out, err
+					}
+					bytes += len(raw)
+					if bytes > 4<<20 || len(out.Messages) >= 10000 {
+						break
+					}
+					out.Messages = append(out.Messages, msg)
+				}
+				setTruncatedCoverage(&out)
+				return out, failures[i]
 			}
-		}
-		if result.Coverage != nil && !result.Coverage.Complete {
-			cov.Complete = false
-			if cov.Reason == "" {
-				cov.Reason = result.Coverage.Reason
-			}
-		}
-		if failures[i] != nil {
 			cov.Complete = false
 			out.Coverage = &cov
 			return out, failures[i]
 		}
-		raw, err := json.Marshal(result.Messages)
-		if err != nil {
-			return out, err
+		out.FromBackup = out.FromBackup || result.FromBackup
+		for _, limit := range result.Limitations {
+			out.Limitations = appendLimitation(out.Limitations, limit)
 		}
-		bytes += len(raw)
-		if bytes > 4<<20 || len(out.Messages) > 10000 {
-			return Material{}, errors.ErrResourceExhausted.New("Transcript exceeds the material budget; coverage is incomplete")
+		if failures[i] != nil {
+			cov.Complete = false
+			reason := ""
+			if result.Coverage != nil {
+				reason = result.Coverage.Reason
+			}
+			if reason == "" {
+				_, reason = ClassifyRangeFetchError(failures[i])
+			}
+			if reason == "" {
+				reason = "budget_exhausted"
+			}
+			if cov.Reason == "" {
+				cov.Reason = reason
+			}
+			out.Limitations = appendLimitation(out.Limitations, "Message history coverage is incomplete ("+reason+")")
+			if firstDegradableErr == nil {
+				firstDegradableErr = failures[i]
+			}
+		} else {
+			anySucceeded = true
+			if result.Coverage != nil && !result.Coverage.Complete {
+				cov.Complete = false
+				if cov.Reason == "" {
+					cov.Reason = result.Coverage.Reason
+				}
+			}
+		}
+		for _, msg := range result.Messages {
+			raw, err := json.Marshal(msg)
+			if err != nil {
+				return out, err
+			}
+			bytes += len(raw)
+			if bytes > 4<<20 || len(out.Messages) >= 10000 {
+				setTruncatedCoverage(&out)
+				return out, errors.ErrResourceExhausted.New("Transcript exceeds the material budget; coverage is incomplete")
+			}
+			out.Messages = append(out.Messages, msg)
 		}
 	}
 	if out.FromBackup {
@@ -133,7 +173,21 @@ func Window(ctx context.Context, source Source, channel base.ChannelID, query mo
 		}
 	}
 	out.Coverage = &cov
+	if !anySucceeded && len(out.Messages) == 0 && firstDegradableErr != nil {
+		return out, firstDegradableErr
+	}
 	return out, nil
+}
+
+func isDegradablePartitionError(ctx context.Context, err error) bool {
+	if err == nil || ctx.Err() != nil {
+		return false
+	}
+	action, _ := ClassifyRangeFetchError(err)
+	if action == RangeErrorConflict || action == RangeErrorNonRetryable || action == RangeErrorRetryable {
+		return true
+	}
+	return stderrors.Is(err, context.DeadlineExceeded) || errors.Is(err, errors.ErrUpstreamTimeout)
 }
 
 func estimateGranularity(start, end time.Time) string {

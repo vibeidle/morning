@@ -121,7 +121,7 @@ func TestAnalyzeMapW1BBackwardPaging2000MessagesEmptyPageAndSameSecondNumericOrd
 	sameSec := t0.Add(999 * time.Second)
 
 	all := make([]model.Message, 0, 2000)
-	for i := 1; i <= 2000; i++ {
+	for i := range 2000 {
 		ts := t0.Add(time.Duration(i) * time.Second)
 		if i == 999 || i == 1000 {
 			ts = sameSec
@@ -138,25 +138,25 @@ func TestAnalyzeMapW1BBackwardPaging2000MessagesEmptyPageAndSameSecondNumericOrd
 		})
 	}
 	afterEnd := model.Message{
-		ID:         "2001",
+		ID:         "2000",
 		ChannelID:  chID,
 		SessionID:  "tg_2k",
 		SenderID:   "u1",
 		SenderName: "Alice",
-		Time:       t0.Add(2000*time.Second + 500*time.Microsecond),
+		Time:       t0.Add(1999*time.Second + 500*time.Microsecond),
 		Type:       "text",
-		Content:    "LINE_2001_EXCLUDED",
+		Content:    "LINE_2000_EXCLUDED",
 	}
 
 	stub := newSingleTelegramStub(
 		model.Channel{ID: chID, Name: "Telegram"},
 		model.Session{ID: "tg_2k", ChannelID: chID, Name: "Big Group"},
 		map[string][]telegramRangePage{
-			"END": {{items: append(append([]model.Message{}, all[1500:2000]...), afterEnd), hasMore: true, beforeCursor: "b3"}},
-			"b3":  {{items: []model.Message{}, hasMore: true, beforeCursor: "b2"}},
-			"b2":  {{items: all[1000:1500], hasMore: true, beforeCursor: "b1"}},
-			"b1":  {{items: all[500:1000], hasMore: true, beforeCursor: "b0"}},
-			"b0":  {{items: all[0:500], hasMore: false}},
+			"END":      {{items: append(append([]model.Message{}, all[1500:2000]...), afterEnd), hasMore: true, beforeCursor: "b3"}},
+			"b3":       {{items: all[1000:1500], hasMore: true, beforeCursor: "b2_empty"}},
+			"b2_empty": {{items: []model.Message{}, hasMore: true, beforeCursor: "b1"}},
+			"b1":       {{items: all[500:1000], hasMore: true, beforeCursor: "b0"}},
+			"b0":       {{items: all[0:500], hasMore: false}},
 		},
 	)
 
@@ -176,8 +176,8 @@ func TestAnalyzeMapW1BBackwardPaging2000MessagesEmptyPageAndSameSecondNumericOrd
 	out, err := svc.Map(t.Context(), analyze.MapInput{
 		ChannelID: chID,
 		SessionID: "tg_2k",
-		Start:     t0.Add(time.Second).Format(time.RFC3339Nano),
-		End:       t0.Add(2000 * time.Second).Format(time.RFC3339Nano),
+		Start:     t0.Format(time.RFC3339Nano),
+		End:       t0.Add(1999 * time.Second).Format(time.RFC3339Nano),
 		Prompt:    "Extract",
 	})
 	if err != nil {
@@ -194,7 +194,7 @@ func TestAnalyzeMapW1BBackwardPaging2000MessagesEmptyPageAndSameSecondNumericOrd
 	}
 
 	joined := strings.Join(transcripts, "\n")
-	if strings.Contains(joined, "LINE_2001_EXCLUDED") {
+	if strings.Contains(joined, "LINE_2000_EXCLUDED") {
 		t.Fatalf("closed interval [start, end] included afterEnd message")
 	}
 	idx999 := strings.Index(joined, "LINE_999")
@@ -709,6 +709,294 @@ func TestAnalyzeMapW1BBackwardVsForwardParityOnRealBackupDB(t *testing.T) {
 			if res.Messages[i].ID != fwdIDs[i] {
 				t.Fatalf("order mismatch at index %d: backward=%q forward=%q", i, res.Messages[i].ID, fwdIDs[i])
 			}
+		}
+	})
+}
+
+func TestAnalyzeMapW1BMultiSessionMaxConcurrencyOnePreservesRateLimitedSecondSession(t *testing.T) {
+	t.Parallel()
+	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		ch, err := store.EnsureChannel(t.Context(), "telegram", "w1b-m2-maxconc1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tablePath := "/collections/TG/W1BM2"
+		if res, err := ws.CreateTable(adminCtx, jsontext.Value(fmt.Sprintf(`{
+			"path": %q,
+			"fields": [
+				{"name": "Topic", "kind": "text", "primary": true},
+				{"name": "message", "kind": "message"}
+			]
+		}`, tablePath)), ""); err != nil || res.Status != "committed" {
+			t.Fatalf("CreateTable: %+v %v", res, err)
+		}
+
+		t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+		ref1 := model.SessionRef{ChannelID: ch.ID, SessionID: "s_first"}
+		ref2 := model.SessionRef{ChannelID: ch.ID, SessionID: "s_second"}
+		rate20 := channelclient.RemoteHTTPError(http.StatusServiceUnavailable, "common.unavailable", jsontext.Value(`{"retryAfterSeconds":20}`), "wait 20s")
+
+		stub := &telegramEngineStub{
+			channels: map[base.ChannelID]model.Channel{ch.ID: ch},
+			sessions: map[model.SessionRef]model.Session{
+				ref1: {ID: "s_first", ChannelID: ch.ID, Name: "First"},
+				ref2: {ID: "s_second", ChannelID: ch.ID, Name: "Second"},
+			},
+			pages: map[model.SessionRef]map[string][]telegramRangePage{
+				ref1: {
+					"END": {
+						{err: rate20},
+						{items: []model.Message{{ID: "1", ChannelID: ch.ID, SessionID: "s_first", SenderID: "u1", Time: t0.Add(time.Minute), Type: "text", Content: "first msg"}}},
+					},
+				},
+				ref2: {
+					"END": {{
+						items:        []model.Message{{ID: "2", ChannelID: ch.ID, SessionID: "s_second", SenderID: "u1", Time: t0.Add(2 * time.Minute), Type: "text", Content: "second first-page msg"}},
+						hasMore:      true,
+						beforeCursor: "c1",
+					}},
+					"c1": {{err: rate20}},
+				},
+			},
+		}
+		var llmCount atomic.Int32
+		okLLM := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+			n := llmCount.Add(1)
+			return llm.Response{Status: "completed", Text: fmt.Sprintf(`{"items":[{"Topic":"T%d","message":"#1"}],"chunkSummary":"ok"}`, n)}, nil
+		})
+		policy, sleeps := fakeClockPolicy(t0, 25*time.Second)
+		svc := analyze.New(stub, stubModels{}, okLLM, ws, nil, nil)
+		svc.SetRangeFetchPolicy(policy)
+
+		out, err := svc.Map(adminCtx, analyze.MapInput{
+			Sessions: []analyze.MapSessionRef{
+				{ChannelID: ch.ID, SessionID: "s_first"},
+				{ChannelID: ch.ID, SessionID: "s_second"},
+			},
+			Start:          t0.Format(time.RFC3339Nano),
+			End:            t0.Add(time.Hour).Format(time.RFC3339Nano),
+			Prompt:         "Extract",
+			Table:          tablePath,
+			MaxConcurrency: 1,
+		})
+		if err != nil {
+			t.Fatalf("Map failed: %v", err)
+		}
+		if len(*sleeps) != 1 || (*sleeps)[0] != 20*time.Second {
+			t.Fatalf("expected exactly one 20s sleep, got %v", *sleeps)
+		}
+		s2Queries := 0
+		for _, q := range stub.queries {
+			if q.SessionID == "s_second" {
+				s2Queries++
+			}
+		}
+		if s2Queries != 2 {
+			t.Fatalf("s_second must not be re-fetched on slot activation; expected 2 queries (END + c1), got %d", s2Queries)
+		}
+		if out.Stats.SucceededMessages != 2 || out.InsertedRows == nil || *out.InsertedRows != 2 {
+			t.Fatalf("expected both s_first and s_second first-page messages processed, got stats=%+v inserted=%v", out.Stats, out.InsertedRows)
+		}
+		if len(out.SessionCoverages) != 2 || out.SessionCoverages[1].Coverage.Complete || out.SessionCoverages[1].Coverage.Reason != "rate_limited" || out.SessionCoverages[1].Coverage.ActualStart != t0.Add(2*time.Minute).Format(time.RFC3339Nano) {
+			t.Fatalf("s_second coverage lost rate_limited/actualStart: %+v", out.SessionCoverages)
+		}
+	})
+}
+
+func TestAnalyzeMapW1BExactRetryMidConflictRetainsStrictSuffixAndReducesGap(t *testing.T) {
+	t.Parallel()
+	chID := base.NewChannelID()
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	msgs := make([]model.Message, 0, 501)
+	msgs = append(msgs, model.Message{
+		ID: "999", ChannelID: chID, SessionID: "s_m3",
+		SenderID: "u1", SenderName: "Alice", Time: t0, Type: "text", Content: "msg 999",
+	})
+	for i := 1000; i <= 1499; i++ {
+		msgs = append(msgs, model.Message{
+			ID:         fmt.Sprintf("%d", i),
+			ChannelID:  chID,
+			SessionID:  "s_m3",
+			SenderID:   "u1",
+			SenderName: "Alice",
+			Time:       t0.Add(time.Duration(i-999) * time.Second),
+			Type:       "text",
+			Content:    fmt.Sprintf("msg %d", i),
+		})
+	}
+
+	collector := model.NewRunCollector()
+	ctx := model.WithRunCollector(t.Context(), collector)
+
+	stub1 := newSingleTelegramStub(
+		model.Channel{ID: chID, Name: "Telegram"},
+		model.Session{ID: "s_m3", ChannelID: chID},
+		map[string][]telegramRangePage{
+			"END": {{items: msgs[1:], hasMore: true, beforeCursor: "p0"}},
+			"p0":  {{items: msgs[:1], hasMore: false}},
+		},
+	)
+	failLLM := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+		return llm.Response{}, errors.ErrInternal.New("chunk failed")
+	})
+	svc1 := analyze.New(stub1, stubModels{}, failLLM, nil, nil, nil)
+	svc1.SetChunkBudget(200000)
+
+	out1, err := svc1.Map(ctx, analyze.MapInput{
+		ChannelID: chID, SessionID: "s_m3",
+		Start: t0.Format(time.RFC3339Nano), End: t0.Add(500 * time.Second).Format(time.RFC3339Nano),
+		Prompt: "Extract",
+	})
+	if err != nil {
+		t.Fatalf("pass 1 failed: %v", err)
+	}
+	if len(out1.FailedChunks) != 1 || out1.FailedChunks[0].StartMsgID != "999" || out1.FailedChunks[0].EndMsgID != "1499" {
+		t.Fatalf("pass 1 unexpected failedChunks: %+v", out1.FailedChunks)
+	}
+	gap := out1.FailedChunks[0]
+
+	outOfBoundSameSec := model.Message{
+		ID: "998", ChannelID: chID, SessionID: "s_m3",
+		SenderID: "u1", SenderName: "Alice", Time: t0, Type: "text", Content: "msg 998 out of bounds",
+	}
+	page1WithSameSec := append([]model.Message{outOfBoundSameSec}, msgs[1:]...)
+	stub2 := newSingleTelegramStub(
+		model.Channel{ID: chID, Name: "Telegram"},
+		model.Session{ID: "s_m3", ChannelID: chID},
+		map[string][]telegramRangePage{
+			"END": {{items: page1WithSameSec, hasMore: true, beforeCursor: "p0"}},
+			"p0":  {{err: errors.ErrConflict.New("Message source changed")}},
+		},
+	)
+	var seenTranscript string
+	okLLM := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+		seenTranscript += req.Messages[0].Text()
+		return llm.Response{Status: "completed", Text: `{"items":[],"chunkSummary":"recovered 500"}`}, nil
+	})
+	svc2 := analyze.New(stub2, stubModels{}, okLLM, nil, nil, nil)
+	svc2.SetChunkBudget(200000)
+
+	out2, err := svc2.Map(ctx, analyze.MapInput{
+		ChannelID:  chID,
+		SessionID:  "s_m3",
+		Start:      gap.Start,
+		End:        gap.End,
+		StartMsgID: gap.StartMsgID,
+		EndMsgID:   gap.EndMsgID,
+		Prompt:     "Extract retry",
+	})
+	if err != nil {
+		t.Fatalf("pass 2 retry failed: %v", err)
+	}
+	if strings.Contains(seenTranscript, "msg 998 out of bounds") {
+		t.Fatalf("same-second out-of-bounds message 998 must not be included when startMsgID 999 was not reached")
+	}
+	if out2.Stats.SucceededMessages != 500 || out2.Stats.FailedMessages != 0 {
+		t.Fatalf("expected 500 strict-suffix messages succeeded, got %+v", out2.Stats)
+	}
+	if out2.Coverage == nil || out2.Coverage.Complete || out2.Coverage.Reason != "source_conflict" || out2.Coverage.ActualStart != t0.Add(time.Second).Format(time.RFC3339Nano) {
+		t.Fatalf("unexpected retry coverage: %+v", out2.Coverage)
+	}
+	if out2.RunTotals == nil || out2.RunTotals.SucceededMessages != 500 || out2.RunTotals.FailedMessages != 1 {
+		t.Fatalf("expected runTotals 500 succeeded / 1 failed, got %+v", out2.RunTotals)
+	}
+	if len(out2.NetGaps) != 1 || out2.NetGaps[0].StartMsgID != "999" || out2.NetGaps[0].EndMsgID != "999" {
+		t.Fatalf("expected netGaps reduced to single message 999..999, got %+v", out2.NetGaps)
+	}
+}
+
+func TestAnalyzeMapW1BMultiSessionWindowGapShrinksAndClearsAcrossSplitRetries(t *testing.T) {
+	t.Parallel()
+	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		ch, err := store.EnsureChannel(t.Context(), "telegram", "w1b-m6")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tablePath := "/collections/TG/W1BM6"
+		if res, err := ws.CreateTable(adminCtx, jsontext.Value(fmt.Sprintf(`{
+			"path": %q,
+			"fields": [
+				{"name": "Topic", "kind": "text", "primary": true},
+				{"name": "message", "kind": "message"}
+			]
+		}`, tablePath)), ""); err != nil || res.Status != "committed" {
+			t.Fatalf("CreateTable: %+v %v", res, err)
+		}
+
+		t1000 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+		t1030 := t1000.Add(30 * time.Minute)
+		t1100 := t1000.Add(60 * time.Minute)
+		ref := model.SessionRef{ChannelID: ch.ID, SessionID: "s_offline_split"}
+
+		var step atomic.Int32
+		stub := &telegramEngineStub{
+			channels: map[base.ChannelID]model.Channel{ch.ID: ch},
+			sessions: map[model.SessionRef]model.Session{ref: {ID: "s_offline_split", ChannelID: ch.ID, Name: "Split"}},
+		}
+		okLLM := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+			n := step.Add(1)
+			return llm.Response{Status: "completed", Text: fmt.Sprintf(`{"items":[{"Topic":"T%d","message":"#1"}],"chunkSummary":"ok"}`, n)}, nil
+		})
+		collector := model.NewRunCollector()
+		ctx := model.WithRunCollector(adminCtx, collector)
+
+		stub.pages = map[model.SessionRef]map[string][]telegramRangePage{
+			ref: {"END": {{err: model.ErrChannelOffline.Wrap(errors.ErrUnavailable, "offline")}}},
+		}
+		svc := analyze.New(stub, stubModels{}, okLLM, ws, nil, nil)
+		out1, err := svc.Map(ctx, analyze.MapInput{
+			Sessions: []analyze.MapSessionRef{{ChannelID: ch.ID, SessionID: "s_offline_split"}},
+			Start:    t1000.Format(time.RFC3339Nano),
+			End:      t1100.Format(time.RFC3339Nano),
+			Prompt:   "Extract",
+			Table:    tablePath,
+		})
+		if err != nil {
+			t.Fatalf("pass 1 failed: %v", err)
+		}
+		if len(out1.NetGaps) != 1 || out1.NetGaps[0].Start != t1000.Format(time.RFC3339Nano) || out1.NetGaps[0].End != t1100.Format(time.RFC3339Nano) {
+			t.Fatalf("pass 1 expected full window gap [10:00, 11:00], got %+v", out1.NetGaps)
+		}
+
+		stub.callIdx = nil
+		stub.pages = map[model.SessionRef]map[string][]telegramRangePage{
+			ref: {"END": {{items: []model.Message{{ID: "m_a", ChannelID: ch.ID, SessionID: "s_offline_split", SenderID: "u1", Time: t1000.Add(10 * time.Minute), Type: "text", Content: "first half"}}}}},
+		}
+		out2, err := svc.Map(ctx, analyze.MapInput{
+			Sessions: []analyze.MapSessionRef{{ChannelID: ch.ID, SessionID: "s_offline_split"}},
+			Start:    t1000.Format(time.RFC3339Nano),
+			End:      t1030.Format(time.RFC3339Nano),
+			Prompt:   "Extract",
+			Table:    tablePath,
+		})
+		if err != nil {
+			t.Fatalf("pass 2 failed: %v", err)
+		}
+		if len(out2.NetGaps) != 1 || out2.NetGaps[0].Start != t1030.Format(time.RFC3339Nano) || out2.NetGaps[0].End != t1100.Format(time.RFC3339Nano) {
+			t.Fatalf("pass 2 expected gap shrunk to [10:30, 11:00], got %+v", out2.NetGaps)
+		}
+
+		stub.callIdx = nil
+		stub.pages = map[model.SessionRef]map[string][]telegramRangePage{
+			ref: {"END": {{items: []model.Message{{ID: "m_b", ChannelID: ch.ID, SessionID: "s_offline_split", SenderID: "u1", Time: t1030.Add(10 * time.Minute), Type: "text", Content: "second half"}}}}},
+		}
+		out3, err := svc.Map(ctx, analyze.MapInput{
+			Sessions: []analyze.MapSessionRef{{ChannelID: ch.ID, SessionID: "s_offline_split"}},
+			Start:    t1030.Format(time.RFC3339Nano),
+			End:      t1100.Format(time.RFC3339Nano),
+			Prompt:   "Extract",
+			Table:    tablePath,
+		})
+		if err != nil {
+			t.Fatalf("pass 3 failed: %v", err)
+		}
+		if len(out3.NetGaps) != 0 || len(collector.Facts().Gaps) != 0 {
+			t.Fatalf("pass 3 expected all window gaps cleared, got netGaps=%+v facts=%+v", out3.NetGaps, collector.Facts().Gaps)
 		}
 	})
 }

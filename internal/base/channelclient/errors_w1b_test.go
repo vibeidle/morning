@@ -53,3 +53,46 @@ func TestSafeDataWhitelistsRetryAfterSeconds(t *testing.T) {
 		}
 	})
 }
+
+func TestListMessagesAllowsEmptyPageWithAdvancingBeforeCursor(t *testing.T) {
+	t.Parallel()
+
+	t.Run("explicit_before_empty_page_with_advancing_cursor_allowed", func(t *testing.T) {
+		t.Parallel()
+		for _, before := range []string{"END", "b2"} {
+			client := testClient(t, http.StatusOK, envelope([]any{}, map[string]any{
+				"has_more_before": true,
+				"before_cursor":   "b1",
+				"has_more_after":  false,
+			}, nil))
+			page, err := client.ListMessages(t.Context(), MessageQuery{SessionID: "s", Before: before})
+			if err != nil {
+				t.Fatalf("before=%q: empty page with advancing before_cursor rejected: %v", before, err)
+			}
+			if !page.Pagination.HasMoreBefore || page.Pagination.BeforeCursor != "b1" {
+				t.Fatalf("before=%q: unexpected pagination %+v", before, page.Pagination)
+			}
+		}
+	})
+
+	t.Run("explicit_before_empty_page_with_same_or_missing_cursor_still_rejected", func(t *testing.T) {
+		t.Parallel()
+		sameCursor := testClient(t, http.StatusOK, envelope([]any{}, map[string]any{
+			"has_more_before": true,
+			"before_cursor":   "b2",
+			"has_more_after":  false,
+		}, nil))
+		if _, err := sameCursor.ListMessages(t.Context(), MessageQuery{SessionID: "s", Before: "b2"}); !errors.Is(err, errors.ErrUpstream) {
+			t.Fatalf("same before_cursor on empty page must be rejected, got %v", err)
+		}
+
+		endCursor := testClient(t, http.StatusOK, envelope([]any{}, map[string]any{
+			"has_more_before": true,
+			"before_cursor":   "END",
+			"has_more_after":  false,
+		}, nil))
+		if _, err := endCursor.ListMessages(t.Context(), MessageQuery{SessionID: "s", Before: "b2"}); !errors.Is(err, errors.ErrUpstream) {
+			t.Fatalf("END before_cursor on empty page must be rejected, got %v", err)
+		}
+	})
+}

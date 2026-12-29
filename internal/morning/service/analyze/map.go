@@ -2739,28 +2739,55 @@ func (s *Service) fetchRangeMessagesWithBudget(
 	}
 
 	allMsgs := fetched.Messages
+	cov := fetched.Coverage
 	if startMsgID != "" || afterMsgID != "" || endMsgID != "" {
 		lo := 0
 		hi := len(allMsgs)
 		if startMsgID != "" {
 			found := slices.IndexFunc(allMsgs, func(m model.Message) bool { return m.ID == startMsgID })
 			if found < 0 {
-				return nil, nil, fetched.Coverage, nil
+				if cov.Complete {
+					return nil, nil, cov, nil
+				}
+				strictIdx := slices.IndexFunc(allMsgs, func(m model.Message) bool {
+					return !m.Time.IsZero() && m.Time.After(start)
+				})
+				if strictIdx < 0 {
+					return nil, nil, cov, nil
+				}
+				lo = strictIdx
+			} else {
+				lo = found
 			}
-			lo = found
 		} else if afterMsgID != "" {
 			if found := slices.IndexFunc(allMsgs, func(m model.Message) bool { return m.ID == afterMsgID }); found >= 0 {
 				lo = found + 1
+			} else if !cov.Complete {
+				strictIdx := slices.IndexFunc(allMsgs, func(m model.Message) bool {
+					return !m.Time.IsZero() && m.Time.After(start)
+				})
+				if strictIdx < 0 {
+					return nil, nil, cov, nil
+				}
+				lo = strictIdx
 			}
 		}
 		if endMsgID != "" {
 			found := slices.IndexFunc(allMsgs[lo:], func(m model.Message) bool { return m.ID == endMsgID })
 			if found < 0 {
-				return nil, nil, fetched.Coverage, nil
+				return nil, nil, cov, nil
 			}
 			hi = lo + found + 1
 		}
 		allMsgs = allMsgs[lo:hi]
+		if !cov.Complete && len(allMsgs) > 0 {
+			for _, m := range allMsgs {
+				if !m.Time.IsZero() {
+					cov.ActualStart = m.Time.UTC().Format(time.RFC3339Nano)
+					break
+				}
+			}
+		}
 	}
 
 	filtered := make([]model.Message, 0, len(allMsgs))
@@ -2770,7 +2797,7 @@ func (s *Service) fetchRangeMessagesWithBudget(
 		}
 		filtered = append(filtered, m)
 	}
-	return allMsgs, filtered, fetched.Coverage, nil
+	return allMsgs, filtered, cov, nil
 }
 
 func (s *Service) preloadContacts(ctx context.Context, channelID base.ChannelID, msgs []model.Message) map[string]contactProfile {

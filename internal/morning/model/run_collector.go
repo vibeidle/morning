@@ -446,18 +446,42 @@ func (c *RunCollector) RecordAnalyzeCoverage(obs RunAnalyzeCoverageObservation) 
 		sc.activeGaps = nextActive
 	}
 
-	if obs.Complete && !obs.RangeStart.IsZero() && !obs.RangeEnd.IsZero() && len(c.windowGaps) > 0 {
-		c.windowGaps = slices.DeleteFunc(c.windowGaps, func(g RunGap) bool {
+	if obs.Complete && len(obs.FailedGaps) == 0 && !obs.RangeStart.IsZero() && !obs.RangeEnd.IsZero() && len(c.windowGaps) > 0 {
+		s := obs.RangeStart.UTC()
+		e := obs.RangeEnd.UTC()
+		nextWindowGaps := make([]RunGap, 0, len(c.windowGaps))
+		for _, g := range c.windowGaps {
 			if g.ChannelID != obs.ChannelID || g.SessionID != obs.SessionID || g.StartMsgID != "" || g.EndMsgID != "" {
-				return false
+				nextWindowGaps = append(nextWindowGaps, g)
+				continue
 			}
 			gs, errS := time.Parse(time.RFC3339Nano, g.Start)
 			ge, errE := time.Parse(time.RFC3339Nano, g.End)
 			if errS != nil || errE != nil {
-				return false
+				nextWindowGaps = append(nextWindowGaps, g)
+				continue
 			}
-			return !obs.RangeStart.After(gs) && !obs.RangeEnd.Before(ge)
-		})
+			gs = gs.UTC()
+			ge = ge.UTC()
+			if !s.After(gs) && !e.Before(ge) {
+				continue
+			}
+			if !e.After(gs) || !s.Before(ge) {
+				nextWindowGaps = append(nextWindowGaps, g)
+				continue
+			}
+			if s.After(gs) {
+				left := g
+				left.End = s.Format(time.RFC3339Nano)
+				nextWindowGaps = append(nextWindowGaps, left)
+			}
+			if e.Before(ge) {
+				right := g
+				right.Start = e.Format(time.RFC3339Nano)
+				nextWindowGaps = append(nextWindowGaps, right)
+			}
+		}
+		c.windowGaps = nextWindowGaps
 	}
 
 	for _, fg := range obs.FailedGaps {

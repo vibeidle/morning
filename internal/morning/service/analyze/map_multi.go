@@ -54,6 +54,9 @@ type multiSessionState struct {
 	coverage           model.RangeCoverage
 	rawMsgIDs          []string
 	noiseMsgIDs        []string
+	prefetchedAll      []model.Message
+	prefetchedMsgs     []model.Message
+	hasPrefetched      bool
 	contacts           map[string]contactProfile
 	openRows           []OpenRowHint
 	units              []*multiUnitState
@@ -117,6 +120,9 @@ func (s *Service) runMultiSessionMap(
 		}
 		sess.contacts = nil
 		sess.openRows = nil
+		sess.prefetchedAll = nil
+		sess.prefetchedMsgs = nil
+		sess.hasPrefetched = false
 		for _, u := range sess.units {
 			u.unit.allMsgs = nil
 			u.unit.filteredMsgs = nil
@@ -313,6 +319,10 @@ func (s *Service) runMultiSessionMap(
 			sess.units = units
 			sess.loaded = true
 			loadedSessions++
+		} else if !cov.Complete {
+			sess.prefetchedAll = allMsgs
+			sess.prefetchedMsgs = msgs
+			sess.hasPrefetched = true
 		}
 	}
 
@@ -476,17 +486,28 @@ func (s *Service) runMultiSessionMap(
 			sess.finished = true
 			return
 		}
-		allMsgs, msgs, cov, err := s.fetchRangeMessagesWithBudget(ctx, sharedFetchBudget, sess.ref.ChannelID, sess.ref.SessionID, fetchStart, fetchEnd, "", "", "")
-		sess.coverage = cov
-		if err != nil {
-			workBudget.Release(sess.plannedUnits)
-			sess.fetchErr = err
-			sess.finished = true
-			return
+		var allMsgs, msgs []model.Message
+		if sess.hasPrefetched {
+			allMsgs = sess.prefetchedAll
+			msgs = sess.prefetchedMsgs
+			sess.prefetchedAll = nil
+			sess.prefetchedMsgs = nil
+			sess.hasPrefetched = false
+		} else {
+			var cov model.RangeCoverage
+			var err error
+			allMsgs, msgs, cov, err = s.fetchRangeMessagesWithBudget(ctx, sharedFetchBudget, sess.ref.ChannelID, sess.ref.SessionID, fetchStart, fetchEnd, "", "", "")
+			sess.coverage = cov
+			if err != nil {
+				workBudget.Release(sess.plannedUnits)
+				sess.fetchErr = err
+				sess.finished = true
+				return
+			}
+			sess.totalMessages = len(allMsgs)
+			sess.filteredMessages = len(msgs)
+			sess.rawMsgIDs, sess.noiseMsgIDs = splitRawAndNoiseIDs(allMsgs)
 		}
-		sess.totalMessages = len(allMsgs)
-		sess.filteredMessages = len(msgs)
-		sess.rawMsgIDs, sess.noiseMsgIDs = splitRawAndNoiseIDs(allMsgs)
 		if len(msgs) == 0 {
 			workBudget.Release(sess.plannedUnits)
 			sess.totalChunks = 0
