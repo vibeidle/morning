@@ -521,11 +521,63 @@ export function useLiveNow(active: boolean): number {
   return now;
 }
 
+export const RUN_DETAIL_POLL_MS = 2000;
+export const RUN_TRACE_FALLBACK_POLL_MS = 15_000;
+
+/**
+ * runDetailTraceFingerprint summarizes the lightweight RunDetail fields whose changes indicate
+ * new trace steps, progress, usage, produced attention, artifacts, or terminal state transitions.
+ */
+export function runDetailTraceFingerprint(detail?: RunDetail): string {
+  if (!detail) return "";
+  const steps = (detail.steps ?? [])
+    .map((step) => {
+      const sessions = (step.agentSessions ?? [])
+        .map((session) => `${session.sessionID ?? ""}:${session.inputEntryID ?? ""}:${session.status ?? ""}`)
+        .join(",");
+      return `${step.id}:${step.status}:${step.finishedAt ?? ""}:${step.error}:${sessions}`;
+    })
+    .join("|");
+  const attention = (detail.producedAttention ?? [])
+    .map((item) => `${item.kind}:${item.id}:${item.status}:${item.bucket ?? ""}`)
+    .join("|");
+  const usage = detail.usage
+    ? [
+        detail.usage.input ?? 0,
+        detail.usage.output ?? 0,
+        detail.usage.total ?? 0,
+        detail.usage.reasoning ?? 0,
+        detail.usage.cacheRead ?? 0,
+        detail.usage.cacheWrite ?? 0,
+      ].join(":")
+    : "";
+  return JSON.stringify([
+    detail.id,
+    detail.status,
+    detail.stage,
+    detail.completedSteps,
+    detail.totalSteps,
+    detail.finishedAt ?? "",
+    detail.error,
+    detail.summary ?? "",
+    detail.insertedRows ?? "",
+    detail.hasPrimaryReport ?? "",
+    detail.scriptReceiptID ?? "",
+    detail.agentLoopSessionID ?? "",
+    detail.stepsPagination?.has_more_after ?? false,
+    detail.stepsPagination?.after_cursor ?? "",
+    usage,
+    steps,
+    attention,
+  ]);
+}
+
 export function useRunDetail(runID: string) {
   return useQuery({
     ...runDetailQuery(runID),
-    refetchInterval: (q) => (isActiveStatus(q.state.data?.status) ? 2000 : false),
-    refetchIntervalInBackground: true,
+    refetchInterval: (q) => (isActiveStatus(q.state.data?.status) ? RUN_DETAIL_POLL_MS : false),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: (q) => (isActiveStatus(q.state.data?.status) ? "always" : false),
   });
 }
 
@@ -536,12 +588,81 @@ export function runTraceQuery(runID: string) {
   });
 }
 
-export function useRunTrace(runID: string, active = false) {
-  return useQuery({
+export type UseRunTraceOptions = {
+  /** Whether the owning Run is currently active; used when no RunDetail summary drives refresh. */
+  active?: boolean;
+  /** Lightweight RunDetail snapshot whose fingerprint changes trigger an immediate trace refresh. */
+  detail?: RunDetail;
+  /** Disables blind interval polling so trace refreshes follow RunDetail summary changes. */
+  summaryDriven?: boolean;
+};
+
+export function useRunTrace(runID: string, activeOrOptions: boolean | UseRunTraceOptions = false) {
+  const queryClient = useQueryClient();
+  const options: UseRunTraceOptions = typeof activeOrOptions === "boolean" ? { active: activeOrOptions } : activeOrOptions;
+  const active = Boolean(options.active);
+  const summaryDriven = options.summaryDriven ?? ("detail" in options);
+  const matchingDetail = options.detail && (!options.detail.id || options.detail.id === runID) ? options.detail : undefined;
+  const detailStatus = matchingDetail?.status;
+  const fingerprint = runDetailTraceFingerprint(matchingDetail);
+
+  const query = useQuery({
     ...runTraceQuery(runID),
-    refetchInterval: (q) => (active || isActiveStatus(q.state.data?.run?.status) ? 2000 : false),
-    refetchIntervalInBackground: true,
+    refetchInterval: (q) =>
+      !summaryDriven && (active || isActiveStatus(q.state.data?.run?.status)) ? RUN_TRACE_FALLBACK_POLL_MS : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: (q) =>
+      !summaryDriven && (active || isActiveStatus(q.state.data?.run?.status)) ? "always" : false,
   });
+
+  const traceStatus = query.data?.run?.status;
+  const lastFingerprintRef = useRef<{ runID: string; fingerprint: string; terminalSyncedFor: string }>({
+    runID,
+    fingerprint: "",
+    terminalSyncedFor: "",
+  });
+
+  useEffect(() => {
+    const prev = lastFingerprintRef.current;
+    const needsTerminalSync = Boolean(
+      fingerprint &&
+      detailStatus &&
+      !isActiveStatus(detailStatus) &&
+      isActiveStatus(traceStatus) &&
+      prev.terminalSyncedFor !== fingerprint,
+    );
+    if (prev.runID !== runID || !prev.fingerprint) {
+      lastFingerprintRef.current = {
+        runID,
+        fingerprint,
+        terminalSyncedFor: needsTerminalSync ? fingerprint : "",
+      };
+      if (needsTerminalSync) {
+        void queryClient.invalidateQueries({ queryKey: runKeys.trace(runID), exact: true });
+      }
+      return;
+    }
+    if (!fingerprint) return;
+    if (prev.fingerprint !== fingerprint) {
+      lastFingerprintRef.current = {
+        runID,
+        fingerprint,
+        terminalSyncedFor: needsTerminalSync ? fingerprint : "",
+      };
+      void queryClient.invalidateQueries({ queryKey: runKeys.trace(runID), exact: true });
+      return;
+    }
+    if (needsTerminalSync) {
+      lastFingerprintRef.current = {
+        runID,
+        fingerprint,
+        terminalSyncedFor: fingerprint,
+      };
+      void queryClient.invalidateQueries({ queryKey: runKeys.trace(runID), exact: true });
+    }
+  }, [detailStatus, fingerprint, queryClient, runID, traceStatus]);
+
+  return query;
 }
 
 /** buildRetryGapsPrompt formats failed analysis gaps into an explicit retry instruction for analyze.map. */
