@@ -683,7 +683,8 @@ func (s *Service) runFreeMap(
 	writeState *tableWriteState,
 ) (MapOutput, error) {
 	replyAnchors := buildReplyAnchors(allMsgs)
-	chunks := partitionMessagesWithAnchors(msgs, budget, false, cfg.loc, replyAnchors)
+	lookupContact := func(senderID string) string { return contacts[senderID].preferred }
+	chunks := partitionMessagesWithAnchors(msgs, budget, false, cfg.loc, replyAnchors, lookupContact)
 	if len(chunks) > maxMapWorkUnits {
 		return MapOutput{}, errors.ErrInvalidArgument.Newf(
 			"analyze.map work budget exceeded: estimated %d work units exceeds limit %d; split the call into smaller time windows",
@@ -1066,10 +1067,11 @@ func (s *Service) runBucketedMap(
 	}
 
 	replyAnchors := buildReplyAnchors(allMsgs)
+	lookupContact := func(senderID string) string { return contacts[senderID].preferred }
 	estimatedWorkUnits := 0
 	totalChunks := 0
 	for i := range units {
-		units[i].chunks = partitionMessagesWithAnchors(units[i].filteredMsgs, budget, false, cfg.loc, replyAnchors)
+		units[i].chunks = partitionMessagesWithAnchors(units[i].filteredMsgs, budget, false, cfg.loc, replyAnchors, lookupContact)
 		totalChunks += len(units[i].chunks)
 		estimatedWorkUnits += len(units[i].chunks)
 		if len(units[i].chunks) > 1 {

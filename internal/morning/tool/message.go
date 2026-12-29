@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"time"
@@ -30,10 +31,10 @@ type MessageChannels interface {
 }
 
 // messageReadSchema leaves the root open; strict decoding still rejects unknown members.
-const messageReadSchema = `{"type":"object","required":["channelID","sessionID"],"properties":{"channelID":{"type":"string"},"sessionID":{"type":"string"},"messageID":{"type":"string"},"messageIDs":{"type":"array"},"submessages":{"type":"boolean"},"subsessionID":{},"start":{},"end":{},"keyword":{},"senderID":{},"source":{"enum":["backup"]},"recent":{"type":"integer"},"after":{},"before":{},"limit":{"type":"integer"},"contextBefore":{"type":"integer"},"contextAfter":{"type":"integer"}}}`
+const messageReadSchema = `{"type":"object","required":["channelID","sessionID"],"properties":{"channelID":{"type":"string"},"sessionID":{"type":"string"},"messageID":{"type":"string"},"messageIDs":{"type":"array"},"submessages":{"type":"boolean"},"subsessionID":{},"start":{},"end":{},"keyword":{},"senderID":{},"source":{"enum":["backup"]},"recent":{"type":"integer"},"after":{},"before":{},"limit":{"type":"integer"},"contextBefore":{"type":"integer"},"contextAfter":{"type":"integer"},"format":{"enum":["transcript","json"]}}}`
 
 // messageSearchSchema uses compact JSON without $defs; strict decoding still rejects unknown members.
-const messageSearchSchema = `{"type":"object","required":["keyword"],"properties":{"keyword":{"type":"string"},"channelIDs":{"type":"array"},"sessionID":{"type":"string"},"subsessionID":{"type":"string"},"senderID":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},"type":{"type":"string"},"source":{"enum":["auto","live","backup"]},"limit":{"type":"integer"},"cursor":{"type":"object","properties":{"channelID":{"type":"string"},"mode":{"enum":["live","backup"]},"after":{"type":"string"}}}}}`
+const messageSearchSchema = `{"type":"object","required":["keyword"],"properties":{"keyword":{"type":"string"},"channelIDs":{"type":"array"},"sessionID":{"type":"string"},"subsessionID":{"type":"string"},"senderID":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},"type":{"type":"string"},"source":{"enum":["auto","live","backup"]},"limit":{"type":"integer"},"cursor":{"type":"object","properties":{"channelID":{"type":"string"},"mode":{"enum":["live","backup"]},"after":{"type":"string"}}},"format":{"enum":["transcript","json"]}}}`
 
 type messageSearchCursorInput struct {
 	ChannelID base.ChannelID `json:"channelID"`
@@ -53,6 +54,7 @@ type messageSearchInput struct {
 	Source       string                    `json:"source"`
 	Limit        int                       `json:"limit"`
 	Cursor       *messageSearchCursorInput `json:"cursor"`
+	Format       string                    `json:"format"`
 }
 
 // maxRecentMessages bounds a recent-material read.
@@ -77,16 +79,32 @@ type messageReadInput struct {
 	Limit         int            `json:"limit"`
 	ContextBefore *int           `json:"contextBefore"`
 	ContextAfter  *int           `json:"contextAfter"`
+	Format        string         `json:"format"`
+}
+
+func parseMessageFormat(format string) (wantJSON bool, err error) {
+	switch format {
+	case "", "transcript":
+		return false, nil
+	case "json":
+		return true, nil
+	default:
+		return false, agenttool.ArgumentFailure("format must be transcript or json")
+	}
 }
 
 // MessageEntries exposes source message reads selectable in business Automations.
 func MessageEntries(accounts Accounts, channels MessageChannels) []agenttool.Entry {
-	read := builtin("message.read", "Read chat messages", "Read original messages of one session authorized for this execution. Modes: a page of messages (default the latest page, or the earliest when start is given; continue with pagination after_cursor/before_cursor as after/before; before=END selects the last page; filter by start/end RFC3339 [start,end), subsessionID, senderID, source (\"backup\" to read local backups while online), or keyword which works on local backups or offline backups); one message by messageID (optionally pass contextBefore/contextAfter 0..50 to attach surrounding messages, or submessages:true for its original blocks); material by recent message count (1 to 10000), frozen messageIDs or a start/end window including all submessages, with limitations when incomplete. Offline sources fall back to backups (fromBackup) or are unreadable. One page is not the entire history; an incomplete scan cannot establish absence.", true, false, 60, messageReadSchema, "history", "conversation", "chat", "transcript", "messages", "thread", "replies")
-	search := builtin("message.search", "Search messages", "Channel-first literal substring search across authorized Channels (or frozen automation sessions for non-management executions). Prioritizes live online Channel search, falls back to local backup.db when enabled, and discloses all unsearched Channels in coverage. Use cursor {channelID, mode, after} to continue paging one Channel group without switching source modes.", true, false, 60, messageSearchSchema, "search", "find", "keyword", "messages", "history", "transcript", "chat")
+	read := builtin("message.read", "Read chat messages", "Read original messages of one session authorized for this execution. Modes: a page of messages (default the latest page, or the earliest when start is given; continue with pagination after_cursor/before_cursor as after/before; before=END selects the last page; filter by start/end RFC3339 [start,end), subsessionID, senderID, source (\"backup\" to read local backups while online), or keyword which works on local backups or offline backups); one message by messageID (optionally pass contextBefore/contextAfter 0..50 to attach surrounding messages, or submessages:true for its original blocks); material by recent message count (1 to 10000), frozen messageIDs or a start/end window including all submessages, with limitations when incomplete. Multi-message reads (page, context, material) default to format=\"transcript\" (compact <transcript v=2> envelope) and accept format=\"json\" for structured items/messages with only standard payload keys; single messageID (without context) and submessages:true always return structured JSON (ignoring format). Offline sources fall back to backups (fromBackup) or are unreadable. One page is not the entire history; an incomplete scan cannot establish absence.", true, false, 60, messageReadSchema, "history", "conversation", "chat", "transcript", "messages", "thread", "replies")
+	search := builtin("message.search", "Search messages", "Channel-first literal substring search across authorized Channels (or frozen automation sessions for non-management executions). Prioritizes live online Channel search, falls back to local backup.db when enabled, and discloses all unsearched Channels in coverage. Defaults to format=\"transcript\" (multi-session <transcript v=2> per Channel group with sessionID and message URI base headers); pass format=\"json\" for structured items[] with standard payload keys only. Use cursor {channelID, mode, after} to continue paging one Channel group without switching source modes.", true, false, 60, messageSearchSchema, "search", "find", "keyword", "messages", "history", "transcript", "chat")
 	estimate := builtin("message.estimate", "Estimate message volume", "Count a session's messages per hour or day (g) between start and end without reading bodies, to plan sampling of long sessions; requires source estimate support. probe:true instead reports only the latest message identity and time.", true, false, 15, object(`"channelID":{"type":"string"},"sessionID":{"type":"string"},"subsessionID":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},"g":`+enum("hour", "day")+`,"probe":{"type":"boolean"}`, "channelID", "sessionID"), "count", "volume", "density", "histogram", "latest", "probe")
 	return []agenttool.Entry{
 		entry(accounts, read, func(ctx context.Context, a Access, in messageReadInput) (any, error) {
 			if err := a.readSession(ctx, channels, model.SessionRef{ChannelID: in.ChannelID, SessionID: in.SessionID}); err != nil {
+				return nil, err
+			}
+			wantJSON, err := parseMessageFormat(in.Format)
+			if err != nil {
 				return nil, err
 			}
 			source := transcriptSource{accounts: accounts, channels: channels}
@@ -105,7 +123,7 @@ func MessageEntries(accounts Accounts, channels MessageChannels) []agenttool.Ent
 				if in.MessageIDs != nil || in.Recent != 0 || window || in.SubsessionID != "" || in.Keyword != "" || in.SenderID != "" || in.Source != "" || in.Before != "" || !in.Submessages && paging || in.Submessages && hasContext {
 					return nil, agenttool.ArgumentFailure("messageID reads one message; only submessages (with after/limit) or contextBefore/contextAfter apply")
 				}
-				return readMessage(ctx, channels, in)
+				return readMessage(ctx, channels, in, wantJSON)
 			case hasContext:
 				return nil, agenttool.ArgumentFailure("contextBefore and contextAfter require messageID")
 			case in.Submessages:
@@ -114,9 +132,9 @@ func MessageEntries(accounts Accounts, channels MessageChannels) []agenttool.Ent
 				if listing {
 					return nil, agenttool.ArgumentFailure("Material reads take recent, messageIDs or a start/end window only")
 				}
-				return readMaterial(ctx, source, in)
+				return readMaterial(ctx, source, in, wantJSON)
 			}
-			return listMessages(ctx, channels, in)
+			return listMessages(ctx, channels, in, wantJSON)
 		}),
 		entry(accounts, search, func(ctx context.Context, a Access, in messageSearchInput) (any, error) {
 			return searchMessages(ctx, a, channels, in)
@@ -144,7 +162,7 @@ func MessageEntries(accounts Accounts, channels MessageChannels) []agenttool.Ent
 	}
 }
 
-func listMessages(ctx context.Context, channels Channels, in messageReadInput) (any, error) {
+func listMessages(ctx context.Context, channels Channels, in messageReadInput, wantJSON bool) (any, error) {
 	q, err := messageQuery{ChannelID: in.ChannelID, SessionID: in.SessionID, SubsessionID: in.SubsessionID, Start: in.Start, End: in.End, After: in.After, Before: in.Before, Limit: in.Limit, Keyword: in.Keyword, SenderID: in.SenderID, Source: in.Source}.query()
 	if err != nil {
 		return nil, err
@@ -153,14 +171,29 @@ func listMessages(ctx context.Context, channels Channels, in messageReadInput) (
 	if err != nil {
 		return nil, err
 	}
+	if !wantJSON {
+		tr, _ := transcript.BuildChunkTranscript(transcript.TranscriptInput{
+			ChannelID: in.ChannelID,
+			SessionID: in.SessionID,
+			Messages:  page.Items,
+			Location:  time.Local,
+		})
+		return messagePageTranscript{
+			FromBackup: page.FromBackup,
+			Transcript: tr,
+			Count:      len(page.Items),
+			Pagination: page.Pagination,
+			Total:      page.Total,
+		}, nil
+	}
 	result := messagePage{FromBackup: page.FromBackup, Items: make([]messageOutput, 0, len(page.Items)), Pagination: page.Pagination, Total: page.Total}
 	for _, m := range page.Items {
-		result.Items = append(result.Items, messageValue(m))
+		result.Items = append(result.Items, sanitizedMessageValue(m))
 	}
 	return result, nil
 }
 
-func readMessage(ctx context.Context, channels MessageChannels, in messageReadInput) (any, error) {
+func readMessage(ctx context.Context, channels MessageChannels, in messageReadInput, wantJSON bool) (any, error) {
 	if !base.ValidKey(in.MessageID) {
 		return nil, errors.ErrInvalidArgument
 	}
@@ -182,9 +215,32 @@ func readMessage(ctx context.Context, channels MessageChannels, in messageReadIn
 		if err != nil {
 			return nil, err
 		}
+		if !wantJSON {
+			tr, _ := transcript.BuildChunkTranscript(transcript.TranscriptInput{
+				ChannelID: in.ChannelID,
+				SessionID: in.SessionID,
+				Messages:  res.Items,
+				Location:  time.Local,
+			})
+			return struct {
+				TargetID     string `json:"targetID"`
+				Transcript   string `json:"transcript"`
+				Count        int    `json:"count"`
+				BeforeCursor string `json:"beforeCursor,omitempty"`
+				AfterCursor  string `json:"afterCursor,omitempty"`
+				FromBackup   bool   `json:"fromBackup,omitempty"`
+			}{
+				TargetID:     cmp.Or(res.Target.ID, in.MessageID),
+				Transcript:   tr,
+				Count:        len(res.Items),
+				BeforeCursor: res.BeforeCursor,
+				AfterCursor:  res.AfterCursor,
+				FromBackup:   res.FromBackup,
+			}, nil
+		}
 		items := make([]messageOutput, 0, len(res.Items))
 		for _, m := range res.Items {
-			items = append(items, messageValue(m))
+			items = append(items, sanitizedMessageValue(m))
 		}
 		return struct {
 			Target       messageOutput   `json:"target"`
@@ -193,7 +249,7 @@ func readMessage(ctx context.Context, channels MessageChannels, in messageReadIn
 			AfterCursor  string          `json:"afterCursor,omitempty"`
 			FromBackup   bool            `json:"fromBackup,omitempty"`
 		}{
-			Target:       messageValue(res.Target),
+			Target:       sanitizedMessageValue(res.Target),
 			Items:        items,
 			BeforeCursor: res.BeforeCursor,
 			AfterCursor:  res.AfterCursor,
@@ -208,7 +264,7 @@ func readMessage(ctx context.Context, channels MessageChannels, in messageReadIn
 }
 
 // readMaterial projects bounded transcript material, reporting an unreadable source as a limitation rather than a failure.
-func readMaterial(ctx context.Context, source transcriptSource, in messageReadInput) (any, error) {
+func readMaterial(ctx context.Context, source transcriptSource, in messageReadInput, wantJSON bool) (any, error) {
 	var material transcript.Material
 	var err error
 	if in.MessageIDs != nil {
@@ -227,6 +283,29 @@ func readMaterial(ctx context.Context, source transcriptSource, in messageReadIn
 		}
 		status = "unreadable"
 		material.Limitations = append(material.Limitations, errors.Describe(err).Message)
+	}
+	if !wantJSON {
+		tr := ""
+		if len(material.Messages) > 0 || status == "read" {
+			tr, _ = transcript.BuildMaterialTranscript(transcript.MaterialTranscriptInput{
+				ChannelID: in.ChannelID,
+				SessionID: in.SessionID,
+				Messages:  material.Messages,
+				Location:  time.Local,
+			})
+		}
+		return struct {
+			Status              string               `json:"status"`
+			Transcript          string               `json:"transcript"`
+			Count               int                  `json:"count"`
+			Limitations         []string             `json:"limitations"`
+			FromBackup          bool                 `json:"fromBackup,omitempty"`
+			PlanningLimitations []string             `json:"planningLimitations,omitempty"`
+			Coverage            *model.RangeCoverage `json:"coverage,omitempty"`
+		}{status, tr, len(material.Messages), material.Limitations, material.FromBackup, material.PlanningLimitations, material.Coverage}, nil
+	}
+	for i := range material.Messages {
+		material.Messages[i].Payload = transcript.SanitizeStandardPayload(material.Messages[i].Payload)
 	}
 	return struct {
 		Status              string               `json:"status"`
@@ -308,6 +387,19 @@ func (in messageQuery) query() (model.MessageQuery, error) {
 	return q, nil
 }
 
+type messagePageTranscript struct {
+	// FromBackup marks a page from a potentially incomplete offline backup.
+	FromBackup bool `json:"fromBackup,omitzero"`
+	// Transcript contains the compact Transcript v2 rendering of this page's messages.
+	Transcript string `json:"transcript"`
+	// Count is the number of messages in this page.
+	Count int `json:"count"`
+	// Pagination contains both boundary positions and continuation flags, not sync checkpoints.
+	Pagination base.Pagination `json:"pagination"`
+	// Total is the source-reported count, omitted when unknown.
+	Total *int64 `json:"total,omitempty"`
+}
+
 type messagePage struct {
 	// FromBackup marks a page from a potentially incomplete offline backup.
 	FromBackup bool `json:"fromBackup,omitzero"`
@@ -368,6 +460,12 @@ func messageValue(m model.Message) messageOutput {
 	return messageOutput{FromBackup: m.FromBackup, ID: m.ID, ChannelID: m.ChannelID, SessionID: m.SessionID, SessionName: m.SessionName, SenderID: m.SenderID, SenderName: m.SenderName, IsSelf: m.IsSelf, IsMentionSelf: m.IsMentionSelf, Time: m.Time.Local(), Type: m.Type, Content: m.Content, ReplyTo: m.ReplyTo, Status: m.Status, SubsessionID: m.SubsessionID, Subsessions: m.Subsessions.Bytes(), SubmessageCount: m.SubmessageCount, Submessages: m.Submessages.Bytes(), Media: m.Media.Bytes(), Mentions: m.Mentions.Bytes(), Payload: m.Payload.Bytes()}
 }
 
+func sanitizedMessageValue(m model.Message) messageOutput {
+	out := messageValue(m)
+	out.Payload = transcript.SanitizeStandardPayload(m.Payload.Bytes())
+	return out
+}
+
 type messageSearchItemOutput struct {
 	messageOutput
 	URI string `json:"uri"`
@@ -388,6 +486,17 @@ type messageSearchGroupOutput struct {
 	Pagination     messageSearchPaginationOutput `json:"pagination"`
 }
 
+type messageSearchTranscriptGroupOutput struct {
+	ChannelID      base.ChannelID                `json:"channelID"`
+	Mode           string                        `json:"mode"`
+	MatchSemantics string                        `json:"matchSemantics"`
+	BackupAsOf     *time.Time                    `json:"backupAsOf,omitempty"`
+	DegradedFrom   string                        `json:"degradedFrom,omitempty"`
+	Transcript     string                        `json:"transcript"`
+	Count          int                           `json:"count"`
+	Pagination     messageSearchPaginationOutput `json:"pagination"`
+}
+
 type messageSearchUnsearchedOutput struct {
 	ChannelID base.ChannelID `json:"channelID"`
 	Reason    string         `json:"reason"`
@@ -405,7 +514,16 @@ type messageSearchOutput struct {
 	Coverage messageSearchCoverageOutput `json:"coverage"`
 }
 
+type messageSearchTranscriptOutput struct {
+	Groups   []messageSearchTranscriptGroupOutput `json:"groups"`
+	Coverage messageSearchCoverageOutput          `json:"coverage"`
+}
+
 func searchMessages(ctx context.Context, a Access, channels MessageChannels, in messageSearchInput) (any, error) {
+	wantJSON, err := parseMessageFormat(in.Format)
+	if err != nil {
+		return nil, err
+	}
 	var cursor *model.MessageSearchCursor
 	if in.Cursor != nil {
 		cursor = &model.MessageSearchCursor{
@@ -436,28 +554,6 @@ func searchMessages(ctx context.Context, a Access, channels MessageChannels, in 
 	if err != nil {
 		return nil, err
 	}
-	groups := make([]messageSearchGroupOutput, 0, len(result.Groups))
-	for _, g := range result.Groups {
-		items := make([]messageSearchItemOutput, 0, len(g.Items))
-		for _, m := range g.Items {
-			items = append(items, messageSearchItemOutput{
-				messageOutput: messageValue(m),
-				URI:           uri.FormatMessageURI(string(m.ChannelID), m.SessionID, m.ID),
-			})
-		}
-		groups = append(groups, messageSearchGroupOutput{
-			ChannelID:      g.ChannelID,
-			Mode:           g.Mode,
-			MatchSemantics: g.MatchSemantics,
-			BackupAsOf:     g.BackupAsOf,
-			DegradedFrom:   g.DegradedFrom,
-			Items:          items,
-			Pagination: messageSearchPaginationOutput{
-				AfterCursor: g.Pagination.AfterCursor,
-				HasMore:     g.Pagination.HasMore,
-			},
-		})
-	}
 	live := result.Coverage.LiveSearchedChannels
 	if live == nil {
 		live = []base.ChannelID{}
@@ -474,12 +570,62 @@ func searchMessages(ctx context.Context, a Access, channels MessageChannels, in 
 			Error:     u.Error,
 		})
 	}
+	coverage := messageSearchCoverageOutput{
+		LiveSearchedChannels:   live,
+		BackupSearchedChannels: backup,
+		UnsearchedChannels:     unsearched,
+	}
+	if !wantJSON {
+		groups := make([]messageSearchTranscriptGroupOutput, 0, len(result.Groups))
+		for _, g := range result.Groups {
+			tr := transcript.BuildMultiSessionTranscript(transcript.MultiSessionTranscriptInput{
+				ChannelID: g.ChannelID,
+				Messages:  g.Items,
+				Location:  time.Local,
+			})
+			groups = append(groups, messageSearchTranscriptGroupOutput{
+				ChannelID:      g.ChannelID,
+				Mode:           g.Mode,
+				MatchSemantics: g.MatchSemantics,
+				BackupAsOf:     g.BackupAsOf,
+				DegradedFrom:   g.DegradedFrom,
+				Transcript:     tr,
+				Count:          len(g.Items),
+				Pagination: messageSearchPaginationOutput{
+					AfterCursor: g.Pagination.AfterCursor,
+					HasMore:     g.Pagination.HasMore,
+				},
+			})
+		}
+		return messageSearchTranscriptOutput{
+			Groups:   groups,
+			Coverage: coverage,
+		}, nil
+	}
+	groups := make([]messageSearchGroupOutput, 0, len(result.Groups))
+	for _, g := range result.Groups {
+		items := make([]messageSearchItemOutput, 0, len(g.Items))
+		for _, m := range g.Items {
+			items = append(items, messageSearchItemOutput{
+				messageOutput: sanitizedMessageValue(m),
+				URI:           uri.FormatMessageURI(string(m.ChannelID), m.SessionID, m.ID),
+			})
+		}
+		groups = append(groups, messageSearchGroupOutput{
+			ChannelID:      g.ChannelID,
+			Mode:           g.Mode,
+			MatchSemantics: g.MatchSemantics,
+			BackupAsOf:     g.BackupAsOf,
+			DegradedFrom:   g.DegradedFrom,
+			Items:          items,
+			Pagination: messageSearchPaginationOutput{
+				AfterCursor: g.Pagination.AfterCursor,
+				HasMore:     g.Pagination.HasMore,
+			},
+		})
+	}
 	return messageSearchOutput{
-		Groups: groups,
-		Coverage: messageSearchCoverageOutput{
-			LiveSearchedChannels:   live,
-			BackupSearchedChannels: backup,
-			UnsearchedChannels:     unsearched,
-		},
+		Groups:   groups,
+		Coverage: coverage,
 	}, nil
 }

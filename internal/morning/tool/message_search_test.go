@@ -256,6 +256,39 @@ func TestBuiltinMessageSearchBusinessSessionIsolationAC3(t *testing.T) {
 		if err != nil {
 			t.Fatalf("business message.search failed: %v", err)
 		}
+		var parsedTr struct {
+			Groups []struct {
+				ChannelID  base.ChannelID `json:"channelID"`
+				Mode       string         `json:"mode"`
+				Transcript string         `json:"transcript"`
+				Count      int            `json:"count"`
+			} `json:"groups"`
+			Coverage struct {
+				LiveSearchedChannels   []base.ChannelID `json:"liveSearchedChannels"`
+				BackupSearchedChannels []base.ChannelID `json:"backupSearchedChannels"`
+				UnsearchedChannels     []struct {
+					ChannelID base.ChannelID `json:"channelID"`
+				} `json:"unsearchedChannels"`
+			} `json:"coverage"`
+		}
+		if err := json.Unmarshal([]byte(out), &parsedTr); err != nil {
+			t.Fatal(err)
+		}
+		if len(parsedTr.Groups) != 1 || parsedTr.Groups[0].ChannelID != chAgent || parsedTr.Groups[0].Count != 1 {
+			t.Fatalf("business search leaked scope: %s", out)
+		}
+		wantURIBase := uri.FormatMessageURI(string(chAgent), "s_vip", "")
+		if !strings.Contains(parsedTr.Groups[0].Transcript, "vip_1") || !strings.Contains(parsedTr.Groups[0].Transcript, wantURIBase) || strings.Contains(parsedTr.Groups[0].Transcript, "leak_1") {
+			t.Fatalf("business search transcript = %s", parsedTr.Groups[0].Transcript)
+		}
+		if !slices.Equal(parsedTr.Coverage.LiveSearchedChannels, []base.ChannelID{chAgent}) || len(parsedTr.Coverage.BackupSearchedChannels) != 0 || len(parsedTr.Coverage.UnsearchedChannels) != 0 {
+			t.Fatalf("business coverage leaked other channels: %+v", parsedTr.Coverage)
+		}
+
+		outJSON, err := searchEntry.Execute(bizCtx, resolved, jsontext.Value(`{"keyword":"违约金","format":"json"}`))
+		if err != nil {
+			t.Fatalf("business message.search format=json failed: %v", err)
+		}
 		var parsed struct {
 			Groups []struct {
 				ChannelID base.ChannelID `json:"channelID"`
@@ -266,27 +299,17 @@ func TestBuiltinMessageSearchBusinessSessionIsolationAC3(t *testing.T) {
 					URI       string `json:"uri"`
 				} `json:"items"`
 			} `json:"groups"`
-			Coverage struct {
-				LiveSearchedChannels   []base.ChannelID `json:"liveSearchedChannels"`
-				BackupSearchedChannels []base.ChannelID `json:"backupSearchedChannels"`
-				UnsearchedChannels     []struct {
-					ChannelID base.ChannelID `json:"channelID"`
-				} `json:"unsearchedChannels"`
-			} `json:"coverage"`
 		}
-		if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		if err := json.Unmarshal([]byte(outJSON), &parsed); err != nil {
 			t.Fatal(err)
 		}
 		if len(parsed.Groups) != 1 || parsed.Groups[0].ChannelID != chAgent || len(parsed.Groups[0].Items) != 1 {
-			t.Fatalf("business search leaked scope: %s", out)
+			t.Fatalf("business search json leaked scope: %s", outJSON)
 		}
 		gotItem := parsed.Groups[0].Items[0]
 		wantURI := uri.FormatMessageURI(string(chAgent), "s_vip", "vip_1")
 		if gotItem.ID != "vip_1" || gotItem.SessionID != "s_vip" || gotItem.URI != wantURI {
 			t.Fatalf("business search item = %+v, want vip_1/s_vip/%s", gotItem, wantURI)
-		}
-		if !slices.Equal(parsed.Coverage.LiveSearchedChannels, []base.ChannelID{chAgent}) || len(parsed.Coverage.BackupSearchedChannels) != 0 || len(parsed.Coverage.UnsearchedChannels) != 0 {
-			t.Fatalf("business coverage leaked other channels: %+v", parsed.Coverage)
 		}
 
 		if _, err := searchEntry.Execute(bizCtx, resolved, jsontext.Value(`{"keyword":"违约金","sessionID":"s_secret"}`)); !errors.Is(err, errors.ErrPermissionDenied) {
@@ -510,7 +533,7 @@ func TestBuiltinMessageSearchMultiSessionPaginationLiveAndRemote(t *testing.T) {
 			cur := ""
 			mode := ""
 			for page := 1; page <= 10; page++ {
-				reqMap := map[string]any{"keyword": "项目进度", "limit": limit}
+				reqMap := map[string]any{"keyword": "项目进度", "limit": limit, "format": "json"}
 				if start != "" {
 					reqMap["start"] = start
 				}

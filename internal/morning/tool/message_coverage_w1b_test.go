@@ -88,14 +88,15 @@ func TestMessageRead60sToolTimeoutReturnsPartialMessagesAndCoverage(t *testing.T
 		}
 		var resp struct {
 			Status      string               `json:"status"`
-			Messages    []model.MessageInput `json:"messages"`
+			Transcript  string               `json:"transcript"`
+			Count       int                  `json:"count"`
 			Limitations []string             `json:"limitations"`
 			Coverage    *model.RangeCoverage `json:"coverage"`
 		}
 		if err := json.Unmarshal([]byte(output), &resp); err != nil {
 			t.Fatalf("unmarshal message.read output: %v (%s)", err, output)
 		}
-		if resp.Status != "read" || len(resp.Messages) != 1 || resp.Messages[0].ID != "m_latest" {
+		if resp.Status != "read" || resp.Count != 1 || !strings.Contains(resp.Transcript, "m_latest") {
 			t.Fatalf("expected retained message m_latest, got %+v", resp)
 		}
 		if resp.Coverage == nil || resp.Coverage.Complete || resp.Coverage.Reason != "budget_exhausted" || resp.Coverage.ActualStart != t0.Add(30*time.Minute).Format(time.RFC3339Nano) {
@@ -190,14 +191,15 @@ func TestMessageRead48hEstimatedPartitionsRetainNewerPartitionOnOlderTimeout(t *
 		}
 		var resp struct {
 			Status      string               `json:"status"`
-			Messages    []model.MessageInput `json:"messages"`
+			Transcript  string               `json:"transcript"`
+			Count       int                  `json:"count"`
 			Limitations []string             `json:"limitations"`
 			Coverage    *model.RangeCoverage `json:"coverage"`
 		}
 		if err := json.Unmarshal([]byte(output), &resp); err != nil {
 			t.Fatalf("unmarshal: %v (%s)", err, output)
 		}
-		if resp.Status != "read" || len(resp.Messages) != 1 || resp.Messages[0].ID != "m_newer" {
+		if resp.Status != "read" || resp.Count != 1 || !strings.Contains(resp.Transcript, "m_newer") {
 			t.Fatalf("expected newer partition message m_newer retained, got %+v", resp)
 		}
 		if resp.Coverage == nil || resp.Coverage.Complete || resp.Coverage.Reason != "budget_exhausted" || resp.Coverage.ActualStart != newerAt.Format(time.RFC3339Nano) {
@@ -268,15 +270,16 @@ func TestMessageReadMaterialLimit10001MarksCoverageIncomplete(t *testing.T) {
 	}
 	var resp struct {
 		Status      string               `json:"status"`
-		Messages    []model.MessageInput `json:"messages"`
+		Transcript  string               `json:"transcript"`
+		Count       int                  `json:"count"`
 		Limitations []string             `json:"limitations"`
 		Coverage    *model.RangeCoverage `json:"coverage"`
 	}
 	if err := json.Unmarshal([]byte(output), &resp); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(resp.Messages) != 10000 {
-		t.Fatalf("expected 10000 truncated messages, got %d", len(resp.Messages))
+	if resp.Count != 10000 || !strings.Contains(resp.Transcript, "<transcript v=2>") {
+		t.Fatalf("expected 10000 truncated messages, got count=%d", resp.Count)
 	}
 	if resp.Coverage == nil || resp.Coverage.Complete || resp.Coverage.Reason != "material_limit_reached" || resp.Coverage.ActualStart != t0.Format(time.RFC3339Nano) {
 		t.Fatalf("expected complete=false reason=material_limit_reached actualStart=%s, got %+v", t0.Format(time.RFC3339Nano), resp.Coverage)
@@ -377,7 +380,8 @@ func TestMessageRead48hBackup4MiBTruncationPreservesFromBackupAndLimitations(t *
 	}
 	var resp struct {
 		Status      string               `json:"status"`
-		Messages    []model.MessageInput `json:"messages"`
+		Transcript  string               `json:"transcript"`
+		Count       int                  `json:"count"`
 		Limitations []string             `json:"limitations"`
 		FromBackup  bool                 `json:"fromBackup"`
 		Coverage    *model.RangeCoverage `json:"coverage"`

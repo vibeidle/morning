@@ -15,6 +15,12 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
+const (
+	maxSubmessageArgBytes    = 512
+	maxSubmessageOutputBytes = 3072
+	toolBodyFoldedMarker     = "\n[tool body folded]\n"
+)
+
 // Reader supplies original blocks under the caller's current source authority.
 type Reader interface {
 	ListSubmessages(context.Context, base.ChannelID, model.SubmessageQuery) (model.SubmessagePage, error)
@@ -24,7 +30,24 @@ type Reader interface {
 // a readable projection; incomplete source reads are never proof of coverage.
 func Read(ctx context.Context, reader Reader, message model.Message, backup bool) (model.MessageInput, []string, error) {
 	seenBlocks := map[string]bool{}
-	out := model.MessageInput{ID: message.ID, ChannelID: message.ChannelID, SessionID: message.SessionID, SenderID: message.SenderID, SenderName: message.SenderName, IsSelf: message.IsSelf, IsMentionSelf: message.IsMentionSelf, Time: message.Time, Type: message.Type, Content: fold(message.Content, seenBlocks), Media: message.Media.Bytes(), Mentions: message.Mentions.Bytes(), SubmessageCount: int(message.SubmessageCount)}
+	out := model.MessageInput{
+		ID:              message.ID,
+		ChannelID:       message.ChannelID,
+		SessionID:       message.SessionID,
+		SessionName:     message.SessionName,
+		SenderID:        message.SenderID,
+		SenderName:      message.SenderName,
+		IsSelf:          message.IsSelf,
+		IsMentionSelf:   message.IsMentionSelf,
+		Time:            message.Time,
+		Type:            message.Type,
+		Content:         fold(message.Content, seenBlocks),
+		ReplyTo:         message.ReplyTo,
+		Media:           message.Media.Bytes(),
+		Mentions:        message.Mentions.Bytes(),
+		Payload:         SanitizeStandardPayload(message.Payload.Bytes()),
+		SubmessageCount: int(message.SubmessageCount),
+	}
 	limits := []string{}
 	media := []base.Media{}
 	if !message.Media.IsSQLNull() {
@@ -70,7 +93,7 @@ func Read(ctx context.Context, reader Reader, message model.Message, backup bool
 		if (item.Type == "text" || item.Type == "reasoning") && content != "" && (item.SenderID == "" || item.SenderID == message.SenderID) && strings.Contains(out.Content, content) {
 			content = ""
 		}
-		projected := model.MessageSubmessage{SenderID: item.SenderID, SenderName: item.SenderName, Time: item.Time, Position: item.Position, Type: item.Type, Status: item.Status, Name: data.Name, Arguments: excerpt(Fold(string(data.Arguments)), 512), Output: excerpt(Fold(data.Output), 3072), Error: Fold(data.Error), Content: content, Truncated: item.Truncated}
+		projected := model.MessageSubmessage{SenderID: item.SenderID, SenderName: item.SenderName, Time: item.Time, Position: item.Position, Type: item.Type, Status: item.Status, Name: data.Name, Arguments: excerpt(Fold(string(data.Arguments)), maxSubmessageArgBytes), Output: excerpt(Fold(data.Output), maxSubmessageOutputBytes), Error: Fold(data.Error), Content: content, Truncated: item.Truncated}
 		if content != "" || data.Name != "" || data.Output != "" || data.Error != "" || item.Status == model.MessageStatusFailed {
 			out.Submessages = append(out.Submessages, projected)
 		}
@@ -229,5 +252,75 @@ func excerpt(text string, budget int) string {
 	for start < len(text) && !utf8.RuneStart(text[start]) {
 		start++
 	}
-	return text[:head] + "\n[tool body folded]\n" + text[start:]
+	return text[:head] + toolBodyFoldedMarker + text[start:]
+}
+
+// projectInlineSubmessages projects inline submessages from a model.Message using the same
+// folding and 512/3072 truncation rules as Read, without invoking on-demand submessage RPCs.
+func projectInlineSubmessages(message model.Message) ([]model.MessageSubmessage, bool) {
+	if message.Submessages.IsSQLNull() {
+		return nil, false
+	}
+	items, err := message.Submessages.Decode[[]channelclient.SubmessageResp]()
+	if err != nil || len(items) == 0 {
+		return nil, false
+	}
+	seenBlocks := map[string]bool{}
+	foldedParent := fold(message.Content, seenBlocks)
+	seen := map[string]bool{}
+	var out []model.MessageSubmessage
+	truncated := int64(len(items)) < message.SubmessageCount
+
+	var walk func([]channelclient.SubmessageResp, string)
+	walk = func(list []channelclient.SubmessageResp, scope string) {
+		for idx, item := range list {
+			if item.ID != "" {
+				key := scope + "\x00" + item.ID
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+			}
+			if item.Truncated {
+				truncated = true
+			}
+			var data model.SubmessageData
+			if len(item.Data) > 0 {
+				if parsed, err := sqltype.ParseJSON(item.Data); err == nil {
+					if decoded, err := (model.Submessage{Data: parsed}).DecodeSubmessageData(); err == nil {
+						data = decoded
+					}
+				}
+			}
+			content := fold(item.Content, seenBlocks)
+			if (item.Type == "text" || item.Type == "reasoning") && content != "" && (item.SenderID == "" || item.SenderID == message.SenderID) && strings.Contains(foldedParent, content) {
+				content = ""
+			}
+			projected := model.MessageSubmessage{
+				SenderID:   item.SenderID,
+				SenderName: item.SenderName,
+				Time:       item.Time,
+				Position:   int64(item.Position),
+				Type:       item.Type,
+				Status:     item.Status,
+				Name:       data.Name,
+				Arguments:  excerpt(Fold(string(data.Arguments)), maxSubmessageArgBytes),
+				Output:     excerpt(Fold(data.Output), maxSubmessageOutputBytes),
+				Error:      Fold(data.Error),
+				Content:    content,
+				Truncated:  item.Truncated,
+			}
+			if content != "" || data.Name != "" || data.Output != "" || data.Error != "" || item.Status == model.MessageStatusFailed {
+				out = append(out, projected)
+			}
+			if item.SubmessageCount > len(item.Submessages) {
+				truncated = true
+			}
+			if len(item.Submessages) > 0 {
+				walk(item.Submessages, scope+"/"+strconv.Itoa(idx))
+			}
+		}
+	}
+	walk(items, "inline")
+	return out, truncated
 }

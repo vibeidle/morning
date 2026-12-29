@@ -158,10 +158,12 @@ func (s *Service) runMultiSessionMap(
 	buildSessionUnits := func(sess *multiSessionState, allMsgs, msgs []model.Message, retain bool) (int, int, []*multiUnitState) {
 		var contacts map[string]contactProfile
 		replyAnchors := buildReplyAnchors(allMsgs)
+		var lookupContact func(senderID string) string
 		if retain {
 			contacts = s.preloadContacts(ctx, sess.ref.ChannelID, allMsgs)
 			sess.contacts = contacts
 			sess.replyAnchors = replyAnchors
+			lookupContact = func(senderID string) string { return contacts[senderID].preferred }
 		}
 		if cfg.bucketizer != nil {
 			rawUnits := cfg.bucketizer.Bucketize(sess.ref.ChannelID, cfg.startTime, cfg.endTime, allMsgs, msgs, cfg.loc, contacts)
@@ -173,7 +175,7 @@ func (s *Service) runMultiSessionMap(
 			neededUnits := 0
 			totalChunks := 0
 			for ui := range rawUnits {
-				rawUnits[ui].chunks = partitionMessagesWithAnchors(rawUnits[ui].filteredMsgs, chunkBudget, false, cfg.loc, replyAnchors)
+				rawUnits[ui].chunks = partitionMessagesWithAnchors(rawUnits[ui].filteredMsgs, chunkBudget, false, cfg.loc, replyAnchors, lookupContact)
 				totalChunks += len(rawUnits[ui].chunks)
 				neededUnits += len(rawUnits[ui].chunks)
 				if len(rawUnits[ui].chunks) > 1 {
@@ -215,7 +217,7 @@ func (s *Service) runMultiSessionMap(
 			return neededUnits, totalChunks, units
 		}
 
-		chunks := partitionMessagesWithAnchors(msgs, chunkBudget, false, cfg.loc, replyAnchors)
+		chunks := partitionMessagesWithAnchors(msgs, chunkBudget, false, cfg.loc, replyAnchors, lookupContact)
 		neededUnits := len(chunks)
 		totalChunks := len(chunks)
 		if !retain || neededUnits == 0 {

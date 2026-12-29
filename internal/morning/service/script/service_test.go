@@ -657,7 +657,7 @@ func TestRuntimeOuterAgentStickyEffectsAndRetryEligibility(t *testing.T) {
 		for _, write := range []bool{false, true} {
 			t.Run(map[bool]string{false: "read_only", true: "caught_after_write"}[write], func(t *testing.T) {
 				s, catalog, _, c, ctx := fixture(t, h)
-				code := `export default function(){const rows=morning.call('message.read',{channelID:"` + string(c.id) + `",sessionID:"outside"}).items.filter(x=>x.content==="keep");return rows.length}`
+				code := `export default function(){const rows=morning.call('message.read',{channelID:"` + string(c.id) + `",sessionID:"outside",format:"json"}).items.filter(x=>x.content==="keep");return rows.length}`
 				if write {
 					code = `export default function(){morning.call('outbox.send',{channelID:"` + string(c.id) + `",sessionID:"room",contents:[{type:"text",content:"ok"}]});try{throw Error("caught")}catch(e){}return "done"}`
 				}
