@@ -41,6 +41,7 @@ import (
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/database/sqltype"
+	"github.com/vibeidle/morning/pkg/errors"
 	"github.com/vibeidle/morning/pkg/xlog"
 )
 
@@ -373,6 +374,14 @@ func (traceTestAuth) Revalidate(*http.Request) (*auth.Principal, error) {
 type traceTestChannels struct{ morninghttp.ChannelService }
 
 func (traceTestChannels) SetHandler(http.Handler) {}
+
+func (traceTestChannels) GetChannel(context.Context, string) (model.Channel, error) {
+	return model.Channel{}, errors.ErrNotFound
+}
+
+func (traceTestChannels) GetSession(context.Context, base.ChannelID, string) (model.Session, error) {
+	return model.Session{}, errors.ErrNotFound
+}
 
 type traceTestJWT struct{ morninghttp.JWTService }
 
