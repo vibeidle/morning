@@ -143,6 +143,22 @@ func TestPrimaryReportIndexAndHasPrimaryReport(t *testing.T) {
 			wantHas:   false,
 		},
 		{
+			name: "analyze_uppercase_md_only",
+			outputs: []RunOutput{
+				{NodeID: node1, Kind: "document", Path: "/collections/Telegram/LongGroup/ANALYZE.MD"},
+			},
+			wantIndex: -1,
+			wantHas:   false,
+		},
+		{
+			name: "analyze_mixed_case_md_only",
+			outputs: []RunOutput{
+				{NodeID: node1, Kind: "document", Path: "/collections/Telegram/LongGroup/aNaLyZe.Md"},
+			},
+			wantIndex: -1,
+			wantHas:   false,
+		},
+		{
 			name: "analyze_then_formal_report",
 			outputs: []RunOutput{
 				{NodeID: node1, Kind: "document", Path: "/collections/Telegram/LongGroup/ANALYZE"},
@@ -156,6 +172,16 @@ func TestPrimaryReportIndexAndHasPrimaryReport(t *testing.T) {
 			outputs: []RunOutput{
 				{NodeID: node1, Kind: "document", Path: "/collections/Telegram/LongGroup/reports/2026-12-29_summary"},
 				{NodeID: node2, Kind: "document", Path: "/collections/Telegram/LongGroup/ANALYZE"},
+			},
+			wantIndex: 0,
+			wantHas:   true,
+		},
+		{
+			name: "formal_report_then_uppercase_and_mixed_case_analyze_md_update",
+			outputs: []RunOutput{
+				{NodeID: node1, Kind: "document", Path: "/collections/Telegram/LongGroup/reports/2026-12-29_summary"},
+				{NodeID: node2, Kind: "document", Path: "/collections/Telegram/LongGroup/ANALYZE.MD"},
+				{NodeID: node3, Kind: "document", Path: "/collections/Telegram/LongGroup/aNaLyZe.Md"},
 			},
 			wantIndex: 0,
 			wantHas:   true,

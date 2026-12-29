@@ -542,3 +542,200 @@ func TestW2DFailedAnalyzeOnlyRunAndContinuedReportHasPrimaryReport(t *testing.T)
 		}
 	})
 }
+
+func TestW2DAnalyzeMixedCaseExtensionDoesNotShadowFormalReport(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
+		ctx := t.Context()
+		agentStore := agentdb.New(h)
+		if err := agentStore.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		agents := agent.NewService(agentStore)
+		t.Cleanup(agents.Close)
+
+		keys := apikey.New(store)
+		accounts, err := admin.New(ctx, store, nil, keys, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
+		service.accounts = accounts
+		ws := workspace.New(store, nil)
+		if err := ws.Initialize(ctx); err != nil {
+			t.Fatal(err)
+		}
+		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		if err != nil {
+			t.Fatal(err)
+		}
+		aiSvc := ai.New(store, nil, registry, nil)
+		catalog := morningtool.NewCatalog(accounts, aiSvc, registry, nil)
+		if err := registry.Register(catalog.Entries()...); err != nil {
+			t.Fatal(err)
+		}
+
+		const analyzeUpperPath = "/collections/Telegram/CaseGroup/ANALYZE.MD"
+		const analyzeMixedPath = "/collections/Telegram/CaseGroup/aNaLyZe.Md"
+		const reportPath = "/collections/Telegram/CaseGroup/reports/2026-12-29_case_report"
+		const reportBody = "# Case Report\nFormal report body."
+
+		var step atomic.Int32
+		modelFn := historyModelFunc(func(_ context.Context, _ llm.Request, _ func(llm.Event) error) (llm.Response, error) {
+			switch step.Add(1) {
+			case 1:
+				argsJSON, _ := json.Marshal(map[string]any{
+					"name": "doc.write",
+					"args": map[string]any{
+						"path":    analyzeUpperPath,
+						"content": "# CaseGroup Index",
+					},
+				})
+				call := llm.ToolCall{
+					ID:        "call_upper_1",
+					Name:      "call",
+					Arguments: jsontext.Value(argsJSON),
+				}
+				return llm.Response{
+					Status:    "completed",
+					ToolCalls: []llm.ToolCall{call},
+					Message: llm.Message{
+						Role:  llm.RoleAssistant,
+						Parts: []llm.Part{{Type: llm.PartToolCall, ToolCall: &call}},
+					},
+				}, nil
+			case 2:
+				return llm.Response{}, errors.ErrResourceExhausted.New("simulated failure after ANALYZE.MD")
+			case 3:
+				argsJSON, _ := json.Marshal(map[string]any{
+					"name": "doc.write",
+					"args": map[string]any{
+						"path":    reportPath,
+						"content": reportBody,
+					},
+				})
+				call := llm.ToolCall{
+					ID:        "call_case_report_1",
+					Name:      "call",
+					Arguments: jsontext.Value(argsJSON),
+				}
+				return llm.Response{
+					Status:    "completed",
+					ToolCalls: []llm.ToolCall{call},
+					Message: llm.Message{
+						Role:  llm.RoleAssistant,
+						Parts: []llm.Part{{Type: llm.PartToolCall, ToolCall: &call}},
+					},
+				}, nil
+			case 4:
+				argsJSON, _ := json.Marshal(map[string]any{
+					"name": "doc.write",
+					"args": map[string]any{
+						"path":    analyzeMixedPath,
+						"content": "# Mixed-case Index\n- [Case Report](" + reportPath + ")",
+					},
+				})
+				call := llm.ToolCall{
+					ID:        "call_mixed_2",
+					Name:      "call",
+					Arguments: jsontext.Value(argsJSON),
+				}
+				return llm.Response{
+					Status:    "completed",
+					ToolCalls: []llm.ToolCall{call},
+					Message: llm.Message{
+						Role:  llm.RoleAssistant,
+						Parts: []llm.Part{{Type: llm.PartToolCall, ToolCall: &call}},
+					},
+				}, nil
+			default:
+				return llm.Response{
+					Status:  "completed",
+					Text:    "Case report committed.",
+					Message: llm.TextMessage(llm.RoleAssistant, "Case report committed."),
+				}, nil
+			}
+		})
+
+		fixedModel := llm.ResolvedModel{
+			ModelID:   "fixture",
+			Protocol:  "openai-responses",
+			ForwardID: "fixture",
+			Info:      llm.ModelInfo{Kind: llm.KindLLM, ContextWindow: 32000, ToolCalling: true},
+		}
+		service.SetAgentRuntime(catalog, fixedResources{model: fixedModel}, modelFn, agents, nil)
+		execSvc := execution.New(store, service.records, service.engine, agents)
+		execSvc.SetWorkspaceReader(ws)
+		handler := newContinueTestHandler(t, accounts, keys, execSvc, service)
+
+		chID := retryChannel(t, store, "w2d-case-ch")
+		parentID := base.NewRunID()
+		rawParentCfg, err := sqltype.EncodeJSON(model.RunConfig{
+			Name:    "Analyze Summary · CaseGroup",
+			Subject: auth.LocalAdmin,
+			Origin: model.RunOrigin{
+				Kind:      model.RunOriginAPI,
+				Subject:   auth.LocalAdmin,
+				ChannelID: chID,
+				SessionID: "s_case",
+			},
+			RunKind:        model.RunKindAnalysis,
+			PermissionMode: model.ChatPermissionStandard,
+			Action:         &model.AutomationAction{Kind: "agent", Prompt: "Analyze case group.", MaxSteps: 8},
+			Sessions:       []model.SessionRef{{ChannelID: chID, SessionID: "s_case"}},
+			MaxSteps:       8,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.AdmitOneOff(ctx, model.RunAssignment{
+			ID:         parentID,
+			Lane:       string(parentID),
+			Subject:    auth.LocalAdmin,
+			OriginKind: model.RunOriginAPI,
+			Config:     rawParentCfg,
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := service.engine.Wait(ctx, parentID); err != nil {
+			t.Fatal(err)
+		}
+
+		parentDetail := fetchRunDetail(t, handler, parentID)
+		if parentDetail.Status != "failed" || parentDetail.HasPrimaryReport {
+			t.Fatalf("failed ANALYZE.MD-only parent: status=%q hasPrimaryReport=%v, want failed/false", parentDetail.Status, parentDetail.HasPrimaryReport)
+		}
+		parentTrace := fetchRunTrace(t, handler, parentID)
+		if len(parentTrace.Artifacts) != 1 || parentTrace.Artifacts[0].Path != analyzeUpperPath || parentTrace.Artifacts[0].IsPrimary {
+			t.Fatalf("parent trace must keep %s non-primary, got %+v", analyzeUpperPath, parentTrace.Artifacts)
+		}
+
+		code, contResp, rawBody := postContinueRun(t, handler, parentID, `{"prompt":"Write formal report and update index."}`)
+		if code != http.StatusOK {
+			t.Fatalf("POST /continue = %d: %s", code, rawBody)
+		}
+		childID := base.RunID(contResp.ID)
+		if err := service.engine.Wait(ctx, childID); err != nil {
+			t.Fatal(err)
+		}
+
+		childDetail := fetchRunDetail(t, handler, childID)
+		if childDetail.Status != "succeeded" || !childDetail.HasPrimaryReport {
+			t.Fatalf("continued run: status=%q hasPrimaryReport=%v, want succeeded/true", childDetail.Status, childDetail.HasPrimaryReport)
+		}
+		childTrace := fetchRunTrace(t, handler, childID)
+		if len(childTrace.Artifacts) != 2 {
+			t.Fatalf("child trace artifacts = %+v, want 2 (report + aNaLyZe.Md)", childTrace.Artifacts)
+		}
+		byPath := map[string]morninghttp.TraceArtifactResp{}
+		for _, art := range childTrace.Artifacts {
+			byPath[art.Path] = art
+		}
+		if rep := byPath[reportPath]; !rep.IsPrimary || rep.Content != reportBody {
+			t.Fatalf("formal report must remain primary even after aNaLyZe.Md write: %+v", rep)
+		}
+		if idx := byPath[analyzeMixedPath]; idx.Path == "" || idx.IsPrimary {
+			t.Fatalf("aNaLyZe.Md must not be primary: %+v", idx)
+		}
+	})
+}

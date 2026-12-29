@@ -60,6 +60,20 @@ func ArtifactDisplayName(p, kind string) string {
 	return baseName
 }
 
+// IsAnalyzeIndexDocument reports whether a document path refers to an ANALYZE index page,
+// matching "ANALYZE" with an optional case-insensitive ".md" suffix.
+func IsAnalyzeIndexDocument(p string) bool {
+	trimmed := strings.TrimSpace(p)
+	baseName := path.Base(strings.TrimSuffix(trimmed, "/"))
+	if baseName == "" || baseName == "." || baseName == "/" {
+		baseName = trimmed
+	}
+	if len(baseName) > 3 && strings.EqualFold(baseName[len(baseName)-3:], ".md") {
+		baseName = baseName[:len(baseName)-3]
+	}
+	return strings.EqualFold(baseName, "ANALYZE")
+}
+
 // PrimaryReportIndex selects the primary document report index from Run outputs.
 // It returns the latest document whose display name is not "ANALYZE", or -1 when no formal report document exists.
 func PrimaryReportIndex(outputs []RunOutput) int {
@@ -77,7 +91,7 @@ func PrimaryReportIndex(outputs []RunOutput) int {
 		if displayPath == "" {
 			displayPath = nodeID
 		}
-		if !strings.EqualFold(ArtifactDisplayName(displayPath, item.Kind), "ANALYZE") {
+		if !IsAnalyzeIndexDocument(displayPath) {
 			primaryIdx = idx
 		}
 	}
