@@ -1194,7 +1194,7 @@ func TestExecuteRejectsAnalyzeReduce(t *testing.T) {
 			if err := reg.Register(agenttool.Entry{
 				Definition: agenttool.ToolDefinition{
 					ID:             "analyze.reduce",
-					Name:           "Hierarchical table reduction",
+					Name:           "Execute hierarchical table reduction",
 					ReadOnly:       true,
 					TimeoutSeconds: 1800,
 					InputSchema:    jsontext.Value(`{"type":"object","additionalProperties":true}`),

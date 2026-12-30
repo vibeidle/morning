@@ -93,7 +93,7 @@ func AnalyzeEntries(accounts Accounts, analyzer Analyzer, channels AnalyzeChanne
 		}),
 		entry(accounts, builtin(
 			"analyze.reduce",
-			"Hierarchical table reduction",
+			"Execute hierarchical table reduction",
 			"Read 100% of rows from a Library table (with optional typed filter), cluster related rows via groupByField and reply union-find, rank by peak weightField, and run host-orchestrated Stage 1 batch extraction + Stage 2 consolidation with short handles (zero hallucinated URIs) to produce Event Cards, omitted Top-N cluster audit, and host coverage.",
 			true,
 			false,
