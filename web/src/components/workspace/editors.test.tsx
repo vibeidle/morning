@@ -124,7 +124,6 @@ it("keeps edits made after confirming Load latest and stays in conflict", async 
     error: { code: "workspace.etag_conflict", message: "Changed", data: { code: "etag_conflict" } },
     response: new Response(null, { status: 409 }),
   });
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   let reply!: () => void;
   const get = vi.spyOn(client, "GET").mockImplementation(() => new Promise(resolve => {
     reply = () => resolve(result({ ...node, content: "Other client.", etag: "latest" }));
@@ -137,6 +136,8 @@ it("keeps edits made after confirming Load latest and stays in conflict", async 
   save();
   const loadLatest = await screen.findByRole<HTMLButtonElement>("button", { name: t("LoadLatest") });
   fireEvent.click(loadLatest);
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: t("DocLoadLatestConfirm") }));
   expect(get).toHaveBeenCalledTimes(1);
   fireEvent.change(source, { target: { value: "Draft. NEW" } });
   await act(async () => reply());
@@ -162,6 +163,36 @@ it.each(["/plugins/example/demo.md"])(
     expect(put).not.toHaveBeenCalled();
   },
 );
+
+it("distinguishes Unsaved during debounce from Saving in-flight, renders TOC outline, and wraps GFM tables in scroll container", async () => {
+  const md = [
+    "## Section One",
+    "",
+    "| A | B | C |",
+    "| --- | --- | --- |",
+    "| 1 | 2 | 3 |",
+    "",
+    "### Subsection",
+    "",
+    "```md",
+    "## Not A Heading",
+    "```",
+  ].join("\n");
+  render(<Editor initial={{ id: "doc_toc", kind: "document", path: "/notes/Guide", content: md, etag: "e1", updatedAt: "2026-12-30T10:00:00Z" }} navigate={() => {}} />);
+  const toc = await screen.findByRole("navigation", { name: t("DocTableOfContents") });
+  expect(toc.textContent).toContain("Section One");
+  expect(toc.textContent).toContain("Subsection");
+  expect(toc.textContent).not.toContain("Not A Heading");
+
+  await vi.waitFor(() => {
+    expect(document.querySelector(".document-table-scroll table")).not.toBeNull();
+  });
+
+  sourceMode();
+  const source = screen.getByRole<HTMLTextAreaElement>("textbox", { name: t("Document") });
+  fireEvent.change(source, { target: { value: md + "\nMore" } });
+  expect(screen.getByText(t("Unsaved"))).toBeTruthy();
+});
 
 it("renders an external document image with no referrer", async () => {
   const src = "https://example.invalid/logo.png";

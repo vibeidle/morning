@@ -12,6 +12,7 @@ import (
 	"github.com/vibeidle/morning/internal/agent"
 	agenttool "github.com/vibeidle/morning/internal/agent/tool"
 	"github.com/vibeidle/morning/internal/base/auth"
+	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/pkg/errors"
 )
@@ -24,6 +25,7 @@ type Workspace interface {
 	List(context.Context, model.WorkspaceTarget, string, int) ([]model.WorkspaceNodeView, error)
 	ApplyPatch(context.Context, string) (model.WorkspaceWriteResult, error)
 	FindNodes(context.Context, string, int) ([]model.WorkspaceNodeMatch, error)
+	FindNodesQuery(context.Context, model.WorkspaceNodeQuery) ([]model.WorkspaceNodeMatch, error)
 	DeleteSubtree(context.Context, model.WorkspaceSubtreeDelete, string) (*model.WorkspaceSubtreePreview, model.WorkspaceWriteResult, error)
 	WriteFile(context.Context, model.WorkspaceFileWrite) (model.WorkspaceWriteResult, error)
 	EditDocument(context.Context, model.WorkspaceDocumentEdit) (model.WorkspaceWriteResult, error)
@@ -128,21 +130,38 @@ func WorkspaceEntries(accounts Accounts, w Workspace) []agenttool.Entry {
 			}
 			return out, nil
 		}),
-		workspaceEntry(accounts, builtin("doc.list", "List documents", "List the direct children of a directory (at most 100; cursor is the last returned name), or with query find nodes anywhere whose name contains the text. Missing folders fail without creating storage.", true, false, 15, object(docTargetProperties+`,"query":{"type":"string"},`+page), "browse", "folder", "directory", "files", "find"), func(ctx context.Context, a Access, in struct {
+		workspaceEntry(accounts, builtin("doc.list", "List documents", "List direct children of a directory (at most 100; cursor is the last returned name), or with query/kind find matching nodes anywhere (cursor is the last returned id). Returns updatedAt, sizeBytes, and itemCount. Document entries omit etag; call doc.read to obtain etag before writing or editing a document. Missing folders fail without creating storage.", true, false, 15, object(docTargetProperties+`,"query":{"type":"string"},"kind":`+enum("directory", "document", "table", "dashboard")+`,`+page), "browse", "folder", "directory", "files", "find"), func(ctx context.Context, a Access, in struct {
 			docTarget
 			Query  string `json:"query"`
+			Kind   string `json:"kind"`
 			Cursor string `json:"cursor"`
 			Limit  int    `json:"limit"`
 		}) (any, error) {
 			ctx = workspaceContext(ctx, a)
-			if in.Query != "" {
-				rows, e := w.FindNodes(ctx, in.Query, cmp.Or(in.Limit, 20))
+			if in.Query != "" || in.Kind != "" {
+				defaultLimit := 20
+				if in.Query == "" {
+					defaultLimit = 100
+				}
+				rows, e := w.FindNodesQuery(ctx, model.WorkspaceNodeQuery{
+					Kind:         in.Kind,
+					NameContains: in.Query,
+					After:        base.WorkspaceNodeID(in.Cursor),
+					Limit:        min(cmp.Or(in.Limit, defaultLimit), 200),
+				})
 				if e != nil {
 					return nil, e
 				}
-				out := []workspaceNodeView{}
+				out := make([]workspaceNodeView, 0, len(rows))
 				for _, row := range rows {
-					out = append(out, workspaceNodeView{Path: row.Path, Kind: row.Kind})
+					out = append(out, workspaceNodeView{
+						ID:        string(row.NodeID),
+						Path:      row.Path,
+						Kind:      row.Kind,
+						UpdatedAt: row.UpdatedAt,
+						SizeBytes: row.SizeBytes,
+						ItemCount: row.ItemCount,
+					})
 				}
 				return out, nil
 			}
@@ -157,7 +176,7 @@ func WorkspaceEntries(accounts Accounts, w Workspace) []agenttool.Entry {
 			if e != nil {
 				return nil, e
 			}
-			out := []workspaceNodeView{}
+			out := make([]workspaceNodeView, 0, len(rows))
 			for _, row := range rows {
 				item := workspaceNodeOutput(row)
 				item.Content = nil

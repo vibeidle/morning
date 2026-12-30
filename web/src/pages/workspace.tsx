@@ -1,13 +1,45 @@
 import { useCallback, useContext, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, CircleAlert, Ellipsis, FilePlus, FileText, Folder, FolderKanban, FolderPlus, LayoutDashboard, Link as LinkIcon, Move, Table2, Trash2 } from "lucide-react";
+import {
+  ArrowDownWideNarrow,
+  AtSign,
+  BookOpen,
+  Check,
+  ChevronDown,
+  CircleAlert,
+  Ellipsis,
+  FilePlus,
+  FileText,
+  Folder,
+  FolderKanban,
+  FolderOpen,
+  FolderPlus,
+  LayoutDashboard,
+  Link as LinkIcon,
+  Move,
+  Plus,
+  SearchX,
+  SquarePen,
+  Star,
+  Table2,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
+import { WorkbenchTableToolbar } from "@/components/automations/workbench-ui";
 import { Page, PageHeader } from "@/components/layout/app-layout";
 import { DefaultViewBypassBanner, ReplacedPageView } from "@/components/plugins/replaced-page-view";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
-import { EmptyState, LoadError, Spinner } from "@/components/ui/display";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/menu";
+import { EmptyState, LoadError, Spinner, Timestamp } from "@/components/ui/display";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/menu";
 import {
   Dialog,
   DialogContent,
@@ -22,11 +54,14 @@ import { useChatSession } from "@/lib/chat-session";
 import { validTypeID } from "@/lib/file-reference";
 import { listReplacementCandidates, resolveReplacement, useServerReplacementOrder } from "@/lib/plugin-replacements";
 import { pluginListQuery } from "@/lib/plugins";
+import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
 import { cn } from "@/lib/utils";
 import {
   basename,
+  formatWorkspaceAtReference,
   libraryName,
+  moveTarget,
   parentPath,
   object,
   readReceipt,
@@ -37,14 +72,24 @@ import {
 import {
   afterCursor,
   useWorkspaceListing,
+  useWorkspaceNodes,
   useWorkspacePages,
+  workspaceKeys,
+  type WorkspaceNodeMatch,
 } from "@/lib/workspace-listing";
+import {
+  LIBRARY_DRAG_MIME,
+  readDraggedLibraryNode,
+  setDraggedLibraryNode,
+  usePinnedFolders,
+} from "@/lib/workspace-pins";
 import { shellText, wt } from "@/locales/workspace";
 import {
   DocumentEditor,
   type DocumentLeave,
 } from "@/components/workspace/document";
 import { DashboardPage } from "@/components/dashboard/dashboard-page";
+import { LibraryMoveNodeContext, useLibraryLeafMode } from "@/components/workspace/library-shell";
 import { CreateLibraryChild, LibraryNewTable, RequestLibraryAction } from "@/components/workspace/library-tree";
 import { useLibraryRename } from "@/components/workspace/library-rename";
 import { useRememberLibraryNode } from "@/components/workspace/quick-open";
@@ -56,6 +101,51 @@ import {
   WriteView,
 } from "@/components/workspace/write";
 
+type LibraryListView = "all" | "recent" | "document" | "table";
+type LibrarySort = "updated_desc" | "name_asc";
+
+type LibraryRowItem = {
+  id: string;
+  path: string;
+  kind: "directory" | "document" | "table" | "dashboard";
+  name: string;
+  etag?: string;
+  updatedAt?: string;
+  sizeBytes?: number;
+  itemCount?: number;
+};
+
+function toLibraryRowFromNode(entry: WorkspaceNode): LibraryRowItem {
+  return {
+    id: entry.id ?? entry.path ?? "",
+    path: entry.path ?? "/",
+    kind: (entry.kind as LibraryRowItem["kind"]) ?? "document",
+    name: libraryName(entry),
+    etag: entry.etag,
+    updatedAt: entry.updatedAt,
+    sizeBytes: entry.sizeBytes,
+    itemCount: entry.itemCount,
+  };
+}
+
+function toLibraryRowFromMatch(match: WorkspaceNodeMatch): LibraryRowItem {
+  return {
+    id: match.nodeID,
+    path: match.path,
+    kind: (match.kind as LibraryRowItem["kind"]) ?? "document",
+    name: match.name,
+    updatedAt: match.updatedAt,
+    sizeBytes: match.sizeBytes,
+    itemCount: match.itemCount,
+  };
+}
+
+function displayParentPath(fullPath: string): string {
+  const parent = parentPath(fullPath);
+  if (parent === "/") return "";
+  return parent.slice(1).split("/").join(" / ");
+}
+
 function useWorkspaceTitle(node?: WorkspaceNode) {
   const name = node?.path ? basename(node.path) : "";
   const sessionID = node?.kind === "directory" && node.path === `/Chat/${name}` && validTypeID(name, "session") ? name : undefined;
@@ -64,6 +154,16 @@ function useWorkspaceTitle(node?: WorkspaceNode) {
   return node?.definition?.name || (node && libraryName(node)) || shellText("ShellLibrary");
 }
 
+const SEARCH_KIND_OPTIONS = [
+  { id: "all", labelKey: "LibrarySearchKindAll" },
+  { id: "document", labelKey: "Document" },
+  { id: "table", labelKey: "Table" },
+  { id: "row", labelKey: "LibrarySearchKindRow" },
+  { id: "plugin", labelKey: "Plugins" },
+] as const;
+
+type SearchKindFilter = (typeof SEARCH_KIND_OPTIONS)[number]["id"];
+
 export function WorkspaceSearch({
   navigate,
   initialQuery = "",
@@ -71,15 +171,18 @@ export function WorkspaceSearch({
   navigate: (path: string) => void;
   initialQuery?: string;
 }) {
-  const [text, setText] = useState(initialQuery),
-    [path, setPath] = useState(""),
-    [submitted, setSubmitted] = useState(!!initialQuery);
+  useLocale();
+  const [text, setText] = useState(initialQuery);
+  const [path, setPath] = useState("");
+  const [kindFilter, setKindFilter] = useState<SearchKindFilter>("all");
+  const [submitted, setSubmitted] = useState(!!initialQuery);
+  const kinds = kindFilter === "all" ? undefined : [kindFilter];
   const search = useWorkspacePages(
-    ["workspace-search", text, path],
+    ["workspace-search", text, path, kindFilter],
     (after, signal) =>
       unwrap<Schemas["http.WorkspaceSearchResp"]>(
         client.POST("/api/v1/workspace/search", {
-          body: { query: text, path: path || undefined, after, limit: 100 },
+          body: { query: text, path: path || undefined, kinds, after, limit: 100 },
           signal,
         }),
       ),
@@ -90,7 +193,7 @@ export function WorkspaceSearch({
   const items = pages?.length ? pages.flatMap((page) => page.items) : undefined;
   const loading = submitted && search.isFetching;
   return (
-    <section className="space-y-3">
+    <section className="space-y-4">
       <p className="text-sm text-muted-foreground">{wt("SearchHint")}</p>
       <form
         className="flex flex-wrap gap-2"
@@ -123,38 +226,71 @@ export function WorkspaceSearch({
           {wt("Search")}
         </Button>
       </form>
+      <div role="group" aria-label={wt("Type")} className="flex flex-wrap items-center gap-1.5">
+        {SEARCH_KIND_OPTIONS.map((option) => {
+          const active = kindFilter === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setKindFilter(option.id)}
+              className={cn(
+                "inline-flex h-7 items-center rounded-control px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                active
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted text-muted-foreground hover:bg-hover hover:text-foreground",
+              )}
+            >
+              {shellText(option.labelKey)}
+            </button>
+          );
+        })}
+      </div>
       {submitted && search.error && (
         <LoadError resource="search" error={search.error} disabled={loading} onRetry={() => search.isFetchNextPageError ? search.fetchNextPage() : search.refresh()} />
       )}
-      {items?.map((item) => {
-        const displayPath = item.path?.replace(/\.(data|md)$/, "");
-        const kindLabel = item.kind === "document" ? wt("Document") : item.kind === "table" ? wt("Table") : item.kind === "dashboard" ? wt("Dashboard") : item.kind === "row" ? wt("Row") : item.kind === "plugin" ? wt("Plugins") : item.kind;
-        return <article key={item.reference} className="space-y-2 border-b py-3">
-          <div className="flex flex-wrap items-baseline gap-2">
-            <strong>{item.title}</strong>
-            <span className="text-xs text-muted-foreground">{kindLabel}</span>
-            {displayPath && <span className="break-all text-xs text-muted-foreground">{displayPath}</span>}
-          </div>
-          {item.hits.map((hit, i) => (
-            <div key={i} className="text-sm">
-              {hit.field && <span className="font-medium text-muted-foreground">{hit.field}</span>}
-              <p>{hit.snippet}</p>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!workspaceLink(item.reference)}
-                onClick={() => {
-                  const href = workspaceLink(item.reference);
-                  const field = hit.fieldID ?? (item.kind === "table" && hit.field === "name" ? "name" : undefined);
-                  if (href) navigate(field ? href + "&" + new URLSearchParams({ field }) : href);
-                }}
-              >
-                {wt("Locate")}
-              </Button>
-            </div>
-          ))}
-        </article>;
-      })}
+      {items && items.length > 0 && (
+        <div className="divide-y divide-border-subtle rounded-card border border-border-subtle bg-card">
+          {items.map((item) => {
+            const displayPath = item.path?.replace(/\.(data|md)$/, "");
+            const kindLabel = item.kind === "document" ? wt("Document") : item.kind === "table" ? wt("Table") : item.kind === "dashboard" ? wt("Dashboard") : item.kind === "row" ? wt("Row") : item.kind === "plugin" ? wt("Plugins") : item.kind;
+            const Icon = item.kind === "table" || item.kind === "row" ? Table2 : item.kind === "dashboard" ? LayoutDashboard : FileText;
+            return (
+              <article key={item.reference} className="space-y-2 px-4 py-3 transition-colors hover:bg-hover/65">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-control bg-muted text-sidebar-foreground">
+                    <Icon aria-hidden className="size-3.5" />
+                  </span>
+                  <strong className="text-[13px] font-medium text-foreground">{item.title}</strong>
+                  <span className="rounded-chip bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{kindLabel}</span>
+                  {displayPath && <span className="break-all text-xs text-muted-foreground">{displayPath}</span>}
+                </div>
+                {item.hits.map((hit, i) => (
+                  <div key={i} className="flex flex-wrap items-start justify-between gap-2 pl-8 text-sm">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      {hit.field && <span className="text-xs font-medium text-muted-foreground">{hit.field}</span>}
+                      <p className="text-[13px] text-foreground">{hit.snippet}</p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!workspaceLink(item.reference)}
+                      onClick={() => {
+                        const href = workspaceLink(item.reference);
+                        const field = hit.fieldID ?? (item.kind === "table" && hit.field === "name" ? "name" : undefined);
+                        if (href) navigate(field ? href + "&" + new URLSearchParams({ field }) : href);
+                      }}
+                    >
+                      {wt("Locate")}
+                    </Button>
+                  </div>
+                ))}
+              </article>
+            );
+          })}
+        </div>
+      )}
       {loading && <p role="status">{wt("Loading")}</p>}
       {items?.length === 0 && !search.error && !loading && (
         <EmptyState title={wt("NoMatches")} />
@@ -253,7 +389,8 @@ export default function WorkspacePage() {
   const navigate = useNavigate();
   const search = new URLSearchParams(location.searchStr);
   const query = search.get("search");
-  const isIndexRoute = !search.has("receipt") && query === null && !search.has("nodeID") && !search.has("path");
+  const viewParam = search.get("view");
+  const isIndexRoute = !search.has("receipt") && query === null && !search.has("nodeID") && !search.has("path") && !viewParam;
   const defaultViewBypassed = search.get("defaultView") === "1";
   const pending = useWorkspacePending();
   const [tablePendingCount, setTablePendingCount] = useState(0);
@@ -411,15 +548,19 @@ function WorkspaceContent({
   tableActiveCount: number;
   tablePendingChange: (unresolved: number, active: number) => void;
 }) {
-  const location = useLocation(),
-    nav = useNavigate();
+  useLocale();
+  const location = useLocation();
+  const nav = useNavigate();
   const navigate = (href: string) => {
     void nav({ href });
   };
   const params = new URLSearchParams(location.searchStr);
-  for (const key of [...params.keys()])
+  for (const key of [...params.keys()]) {
     if (!["nodeID", "path", "view", "viewETag", "row", "field"].includes(key)) params.delete(key);
+  }
   const nodeID = params.get("nodeID") ?? "";
+  const pathParam = params.get("path") ?? "";
+  const rawView = params.get("view") ?? "";
   const tableRowID = params.get("row") ?? undefined;
   const openTableRow = (rowID?: string) => {
     const query = new URLSearchParams(params);
@@ -428,12 +569,23 @@ function WorkspaceContent({
     if (rowID !== tableRowID) query.delete("field");
     navigate("/workspace?" + query);
   };
+
   const listing = useWorkspaceListing(params);
   const queryClient = useQueryClient();
   const createChild = useContext(CreateLibraryChild);
   const newTable = useContext(LibraryNewTable);
   const requestAction = useContext(RequestLibraryAction);
+  const moveNodeWithUndo = useContext(LibraryMoveNodeContext);
+  const { isPinned, togglePin } = usePinnedFolders();
+
   const [tableRowTitle, setTableRowTitle] = useState("");
+  const [searchFilter, setSearchFilter] = useState("");
+  const [sortOrder, setSortOrder] = useState<LibrarySort>("updated_desc");
+  const [dropTargetPath, setDropTargetPath] = useState<string>();
+  const [inlineRename, setInlineRename] = useState<{ item: LibraryRowItem; value: string; error?: string }>();
+  const [openMenuID, setOpenMenuID] = useState<string>();
+  const [copyError, setCopyError] = useState(false);
+
   const node = listing.node ?? (tableActiveCount > 0 ? listing.table : undefined);
   useRememberLibraryNode(node?.path && node.path !== "/" ? node : undefined);
   const nodeTitle = useWorkspaceTitle(node);
@@ -443,145 +595,778 @@ function WorkspaceContent({
   const currentRowTitle = tableRowTitle || shellText("Row");
   const documentNode = listing.document;
   const dashboardNode = listing.dashboard;
+  const isLeafView = Boolean(documentNode || tableOpen || dashboardNode);
+  useLibraryLeafMode(isLeafView);
+
   const loadedNodes = queryClient.getQueriesData({ queryKey: ["workspace-children"] }).flatMap(([, value]) => {
     const pages = (value as { pages?: WorkspaceNode[][] } | undefined)?.pages;
     return pages?.flat() ?? [];
   });
+
   const folder = node?.kind === "directory" ? node : undefined;
-  const empty = listing.entries?.length === 0 && !listing.isFetching && !listing.error;
-  const emptyLibrary = folder?.path === "/" && empty;
-  const [copyError, setCopyError] = useState(false);
+  const isRootList = !nodeID && !pathParam;
+  const listView: LibraryListView =
+    isRootList && (rawView === "recent" || rawView === "document" || rawView === "table")
+      ? rawView
+      : "all";
+  const isFlatBrowse = isRootList && Boolean(folder);
+  const effectiveSort: LibrarySort = listView === "recent" ? "updated_desc" : sortOrder;
+
+  const nodesKind = listView === "document" ? "document" : listView === "table" ? "table" : undefined;
+  const flatNodesQuery = useWorkspaceNodes(
+    { kind: nodesKind, sort: effectiveSort },
+    isFlatBrowse,
+    100,
+  );
+
+  const locationKey = `${nodeID}|${pathParam}|${listView}`;
+  const [trackedLocationKey, setTrackedLocationKey] = useState(locationKey);
+  if (trackedLocationKey !== locationKey) {
+    setTrackedLocationKey(locationKey);
+    setSearchFilter("");
+    setInlineRename(undefined);
+  }
+
   const principal = useCachedPrincipal();
-  const readOnlySession = Boolean(principal && !principal.admin);
-  const { rename: renameNode, write: renameWrite } = useLibraryRename();
-  const folderActions = !readOnlySession && folder && <div className={emptyLibrary ? "flex flex-wrap justify-center gap-2" : "flex flex-wrap gap-2"}>
-    {(["Document", "Table", "Folder"] as const).map(kind => {
-      const Icon = kind === "Document" ? FilePlus : kind === "Table" ? Table2 : FolderPlus;
-      return <Button key={kind} icon={<Icon className={emptyLibrary ? "size-3.5" : undefined} />} variant="outline"
-        className={cn(emptyLibrary && "gap-1.5 px-3.5 text-base leading-[1.45] shadow-none border-0 bg-transparent shadow-[inset_0_0_0_1px_var(--input)] hover:bg-hover hover:shadow-[inset_0_0_0_1px_var(--input)]")}
-        onClick={() => createChild({ parent: folder, kind })}>{shellText(`New${kind}`)}</Button>;
-    })}
-  </div>;
-  const open = (entry: WorkspaceNode) => navigate("/workspace?" + new URLSearchParams(entry.id ? { nodeID: entry.id } : { path: entry.path! }));
-  const back = node?.path && node.path !== "/" ? { onClick: () => navigate(parentPath(node.path!) === "/" ? "/workspace" : "/workspace?" + new URLSearchParams({ path: parentPath(node.path!) })) } : undefined;
+  const readOnlySession = principal?.admin === false;
+  const { rename: renameNode, write: renameWrite, busy: renameBusy } = useLibraryRename();
+
+  const rawRows = useMemo<LibraryRowItem[]>(() => {
+    if (!folder) return [];
+    if (isFlatBrowse) {
+      const flatItems = flatNodesQuery.data?.pages.flat().filter((item): item is WorkspaceNodeMatch => Boolean(item && item.nodeID)) ?? [];
+      if (flatItems.length > 0) {
+        const mapped = flatItems.map(toLibraryRowFromMatch);
+        if (listView === "all") {
+          const topDirs = mapped.filter(item => item.kind === "directory" && parentPath(item.path) === "/");
+          const leaves = mapped.filter(item => item.kind === "document" || item.kind === "table");
+          return [...topDirs, ...leaves];
+        }
+        if (listView === "recent") {
+          return mapped.filter(item => item.kind === "document" || item.kind === "table");
+        }
+        return mapped;
+      }
+      if (listView === "all" && listing.entries?.length) {
+        return listing.entries.map(toLibraryRowFromNode);
+      }
+      return [];
+    }
+    return (listing.entries ?? []).map(toLibraryRowFromNode);
+  }, [folder, isFlatBrowse, flatNodesQuery.data, listView, listing.entries]);
+
+  const visibleRows = useMemo(() => {
+    const q = searchFilter.trim().toLowerCase();
+    const filtered = q
+      ? rawRows.filter(item => item.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q))
+      : rawRows;
+    const compare = (a: LibraryRowItem, b: LibraryRowItem) => {
+      if (effectiveSort === "name_asc") {
+        return a.name.localeCompare(b.name);
+      }
+      const ta = a.updatedAt ? Date.parse(a.updatedAt) : 0;
+      const tb = b.updatedAt ? Date.parse(b.updatedAt) : 0;
+      if (tb !== ta) return tb - ta;
+      return a.name.localeCompare(b.name);
+    };
+    return [...filtered].sort((a, b) => {
+      const aDir = a.kind === "directory" ? 0 : 1;
+      const bDir = b.kind === "directory" ? 0 : 1;
+      if (aDir !== bDir) return aDir - bDir;
+      return compare(a, b);
+    });
+  }, [rawRows, searchFilter, effectiveSort]);
+
+  const listIsFetching = isFlatBrowse ? (listing.isFetching || flatNodesQuery.isFetching) : listing.isFetching;
+  const listHasNextPage = isFlatBrowse && (flatNodesQuery.data?.pages.flat().length ?? 0) > 0
+    ? flatNodesQuery.hasNextPage
+    : listing.hasNextPage;
+  const fetchNextListPage = () => {
+    if (isFlatBrowse && (flatNodesQuery.data?.pages.flat().length ?? 0) > 0) {
+      void flatNodesQuery.fetchNextPage();
+    } else {
+      void listing.fetchNextPage();
+    }
+  };
+
+  const hasFilterActive = searchFilter.trim().length > 0;
+  const emptyUnfiltered = Boolean(folder) && rawRows.length === 0 && !listIsFetching && !listing.error;
+  const emptyLibrary = isRootList && listView === "all" && emptyUnfiltered;
+  const emptyFolder = !isRootList && emptyUnfiltered;
+  const emptyFiltered = Boolean(folder) && rawRows.length > 0 && visibleRows.length === 0 && hasFilterActive;
+
+  const emptyCreateActions = !readOnlySession && folder && (
+    <div className="flex flex-wrap justify-center gap-2">
+      {(["Document", "Table", "Folder"] as const).map(kind => {
+        const Icon = kind === "Document" ? FilePlus : kind === "Table" ? Table2 : FolderPlus;
+        return (
+          <Button
+            key={kind}
+            icon={<Icon className="size-3.5" />}
+            variant="outline"
+            onClick={() => createChild({ parent: folder, kind })}
+          >
+            {shellText(`New${kind}`)}
+          </Button>
+        );
+      })}
+    </div>
+  );
+
+  const openItem = (item: Pick<LibraryRowItem, "id" | "path">) => {
+    navigate("/workspace?" + new URLSearchParams(item.id ? { nodeID: item.id } : { path: item.path }));
+  };
+
+  const back = node?.path && node.path !== "/"
+    ? { onClick: () => navigate(parentPath(node.path!) === "/" ? "/workspace" : "/workspace?" + new URLSearchParams({ path: parentPath(node.path!) })) }
+    : undefined;
+
   const segments = node?.path?.split("/").filter(Boolean) ?? [];
   const folders = segments.slice(0, -1).map((name, index) => ({ name, path: "/" + segments.slice(0, index + 1).join("/") }));
-  const openFolder = (folder: typeof folders[number]) => navigate("/workspace?" + new URLSearchParams({ path: folder.path }));
+  const openFolder = (target: { path: string }) => navigate("/workspace?" + new URLSearchParams({ path: target.path }));
+
+  const viewHeaderLabel =
+    listView === "recent" ? shellText("LibraryRecent")
+      : listView === "document" ? shellText("LibraryDocuments")
+        : listView === "table" ? shellText("LibraryTables")
+          : undefined;
+
   const pageCrumbs: NonNullable<ComponentProps<typeof PageHeader>["crumbs"]> = [
     { label: shellText("ShellLibrary"), onClick: () => navigate("/workspace"), icon: <BookOpen aria-hidden className="size-3.5" /> },
-    ...folders.map(folder => ({ label: folder.name, onClick: () => openFolder(folder), icon: <Folder aria-hidden className="size-3.5" /> })),
+    ...folders.map(f => ({ label: f.name, onClick: () => openFolder(f), icon: <Folder aria-hidden className="size-3.5" /> })),
     ...(rowPage ? [{ label: nodeTitle, onClick: () => openTableRow() }] : []),
   ];
+
+  const handleDropOnPath = (destPath: string, event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setDropTargetPath(undefined);
+    const dragged = readDraggedLibraryNode(event.dataTransfer);
+    setDraggedLibraryNode(undefined);
+    if (!dragged || readOnlySession) return;
+    void moveNodeWithUndo(
+      { id: dragged.id, path: dragged.path, kind: dragged.kind, etag: dragged.etag },
+      { path: destPath, kind: "directory" },
+    );
+  };
+
+  const canDropOnPath = (destPath: string, dataTransfer: DataTransfer | null) => {
+    if (readOnlySession) return false;
+    const dragged = readDraggedLibraryNode(dataTransfer);
+    return Boolean(dragged && moveTarget({ id: dragged.id, path: dragged.path, kind: dragged.kind }, { path: destPath, kind: "directory" }));
+  };
+
   const crumb = "app-no-drag flex h-[26px] min-w-0 items-center gap-1.5 rounded-control px-1.5";
   const crumbButton = cn(crumb, "hover:bg-hover hover:text-foreground");
   const leafHeading = rowPage || (!tableOpen && !documentNode && !dashboardNode);
-  const leafTitle = rowPage ? currentRowTitle : nodeTitle;
-  const breadcrumb = segments.length > 0 || rowPage ? <nav aria-label={shellText("ShellBreadcrumb")} className="flex min-w-0 items-center gap-0.5 text-sm leading-[1.45] text-muted-foreground">
-    <span className="flex shrink-0 items-center gap-0.5">
-      <button type="button" className={crumbButton} title={shellText("ShellLibrary")} onClick={() => navigate("/workspace")}><BookOpen aria-hidden className="size-3.5 shrink-0" /><span className="truncate">{shellText("ShellLibrary")}</span></button>
-      <span aria-hidden className="text-faint">/</span>
-    </span>
-    {folders.map((folder, index) => {
-      if (folders.length > 2 && index > 0 && index < folders.length - 1) return index === 1 && <span key={folder.path} className="flex shrink-0 items-center gap-0.5">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label={shellText("ShellParentFolders")}><Ellipsis /></Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="start">{folders.slice(1, -1).map(parent => <DropdownMenuItem key={parent.path} onSelect={() => openFolder(parent)}>{parent.name}</DropdownMenuItem>)}</DropdownMenuContent>
-        </DropdownMenu><span aria-hidden className="text-faint">/</span>
-      </span>;
-      return <span key={folder.path} className="flex min-w-0 items-center gap-0.5">
-        <button type="button" className={crumbButton} title={folder.name} onClick={() => openFolder(folder)}><Folder aria-hidden className="size-3.5 shrink-0" /><span className="truncate">{folder.name}</span></button><span aria-hidden className="text-faint">/</span>
-      </span>;
-    })}
-    {rowPage && <><button type="button" className={crumbButton} title={nodeTitle} onClick={() => openTableRow()}><span className="truncate">{nodeTitle}</span></button><span aria-hidden className="text-faint">/</span></>}
-    <span aria-current="page" className={cn(crumb, "text-foreground")} title={leafTitle}>
-      {node?.kind === "directory" ? <Folder aria-hidden className="size-3.5 shrink-0" /> : node?.kind === "table" ? <Table2 aria-hidden className="size-3.5 shrink-0" /> : node?.kind === "dashboard" ? <LayoutDashboard aria-hidden className="size-3.5 shrink-0" /> : <FileText aria-hidden className="size-3.5 shrink-0" />}
-      {leafHeading ? <h1 className="truncate text-sm font-semibold">{leafTitle}</h1> : <span className="truncate font-medium">{leafTitle}</span>}
-    </span>
-  </nav> : undefined;
+  const leafTitle = rowPage ? currentRowTitle : (viewHeaderLabel ?? nodeTitle);
+
+  const breadcrumb = segments.length > 0 || rowPage || viewHeaderLabel ? (
+    <nav aria-label={shellText("ShellBreadcrumb")} className="flex min-w-0 items-center gap-0.5 text-sm leading-[1.45] text-muted-foreground">
+      <span className="flex shrink-0 items-center gap-0.5">
+        <button
+          type="button"
+          className={cn(crumbButton, dropTargetPath === "/" && "bg-selected ring-1 ring-inset ring-ring")}
+          title={shellText("ShellLibrary")}
+          onClick={() => navigate("/workspace")}
+          onDragOver={(e) => {
+            if (canDropOnPath("/", e.dataTransfer)) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              if (dropTargetPath !== "/") setDropTargetPath("/");
+            }
+          }}
+          onDragLeave={() => { if (dropTargetPath === "/") setDropTargetPath(undefined); }}
+          onDrop={(e) => handleDropOnPath("/", e)}
+        >
+          <BookOpen aria-hidden className="size-3.5 shrink-0" />
+          <span className="truncate">{shellText("ShellLibrary")}</span>
+        </button>
+        <span aria-hidden className="text-faint">/</span>
+      </span>
+      {folders.map((f, index) => {
+        if (folders.length > 2 && index > 0 && index < folders.length - 1) {
+          return index === 1 && (
+            <span key={f.path} className="flex shrink-0 items-center gap-0.5">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label={shellText("ShellParentFolders")}>
+                    <Ellipsis />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  {folders.slice(1, -1).map(parent => (
+                    <DropdownMenuItem key={parent.path} onSelect={() => openFolder(parent)}>
+                      {parent.name}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <span aria-hidden className="text-faint">/</span>
+            </span>
+          );
+        }
+        return (
+          <span key={f.path} className="flex min-w-0 items-center gap-0.5">
+            <button
+              type="button"
+              className={cn(crumbButton, dropTargetPath === f.path && "bg-selected ring-1 ring-inset ring-ring")}
+              title={f.name}
+              onClick={() => openFolder(f)}
+              onDragOver={(e) => {
+                if (canDropOnPath(f.path, e.dataTransfer)) {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dropTargetPath !== f.path) setDropTargetPath(f.path);
+                }
+              }}
+              onDragLeave={() => { if (dropTargetPath === f.path) setDropTargetPath(undefined); }}
+              onDrop={(e) => handleDropOnPath(f.path, e)}
+            >
+              <Folder aria-hidden className="size-3.5 shrink-0" />
+              <span className="truncate">{f.name}</span>
+            </button>
+            <span aria-hidden className="text-faint">/</span>
+          </span>
+        );
+      })}
+      {rowPage && (
+        <>
+          <button type="button" className={crumbButton} title={nodeTitle} onClick={() => openTableRow()}>
+            <span className="truncate">{nodeTitle}</span>
+          </button>
+          <span aria-hidden className="text-faint">/</span>
+        </>
+      )}
+      <span aria-current="page" className={cn(crumb, "text-foreground")} title={leafTitle}>
+        {!viewHeaderLabel && (
+          node?.kind === "directory" ? <Folder aria-hidden className="size-3.5 shrink-0" />
+            : node?.kind === "table" ? <Table2 aria-hidden className="size-3.5 shrink-0" />
+              : node?.kind === "dashboard" ? <LayoutDashboard aria-hidden className="size-3.5 shrink-0" />
+                : <FileText aria-hidden className="size-3.5 shrink-0" />
+        )}
+        {leafHeading ? <h1 className="truncate text-sm font-semibold">{leafTitle}</h1> : <span className="truncate font-medium">{leafTitle}</span>}
+      </span>
+    </nav>
+  ) : undefined;
+
+  const copyNodeLink = (target: { id?: string; path?: string }) => {
+    const query = new URLSearchParams(target.id ? { nodeID: target.id } : { path: target.path ?? "/" });
+    void copyTextToClipboard(`${window.location.origin}/workspace?${query}`)
+      .then(() => toast.success(shellText("LibraryLinkCopied")))
+      .catch(() => setCopyError(true));
+  };
+
+  const copyNodeAtRef = (target: { name: string; path: string }) => {
+    void copyTextToClipboard(formatWorkspaceAtReference(target))
+      .then(() => toast.success(shellText("LibraryAtRefCopied")))
+      .catch(() => setCopyError(true));
+  };
+
   const pageActions: NonNullable<ComponentProps<typeof PageHeader>["more"]> = node?.id
     ? readOnlySession
       ? [
-          { label: shellText("CopyLink"), icon: LinkIcon, onClick: () => void copyTextToClipboard(`${window.location.origin}/workspace?${new URLSearchParams({ nodeID: node.id! })}`).catch(() => setCopyError(true)) },
+          { label: shellText("CopyLink"), icon: LinkIcon, onClick: () => copyNodeLink(node) },
+          ...(node.path ? [{ label: shellText("LibraryCopyAtRef"), icon: AtSign, onClick: () => copyNodeAtRef({ name: nodeTitle, path: node.path! }) }] : []),
         ]
       : [
           { label: shellText("MoveTo"), icon: Move, onClick: () => requestAction({ op: "move", node }) },
-          { label: shellText("CopyLink"), icon: LinkIcon, onClick: () => void copyTextToClipboard(`${window.location.origin}/workspace?${new URLSearchParams({ nodeID: node.id! })}`).catch(() => setCopyError(true)) },
+          { label: shellText("CopyLink"), icon: LinkIcon, onClick: () => copyNodeLink(node) },
+          ...(node.path ? [{ label: shellText("LibraryCopyAtRef"), icon: AtSign, onClick: () => copyNodeAtRef({ name: nodeTitle, path: node.path! }) }] : []),
           { label: shellText("DeleteEllipsis"), icon: Trash2, destructive: true, separatorBefore: true, onClick: () => requestAction({ op: "delete", node }) },
         ]
     : [];
+
   const rename = !readOnlySession && node && !folder && !rowPage ? async (name: string) => (await renameNode(node, name)).error : undefined;
   const renamePhase = renameWrite.state.phase;
-  const saveStatus = (body?: React.ReactNode) => <span className="text-sm text-faint" aria-live="polite">{renamePhase === "sending" || renamePhase === "checking" ? shellText("Sending") : renamePhase === "unknown" ? shellText("Failed") : body}</span>;
+  const saveStatus = (body?: React.ReactNode) => (
+    <span className="text-sm text-faint" aria-live="polite">
+      {renamePhase === "sending" || renamePhase === "checking" ? shellText("Sending") : renamePhase === "unknown" ? shellText("Failed") : body}
+    </span>
+  );
+
+  const commitInlineRename = async (commit: boolean) => {
+    if (!inlineRename || renameBusy()) return;
+    const { item, value } = inlineRename;
+    if (!commit) {
+      setInlineRename(undefined);
+      return;
+    }
+    const targetNode: WorkspaceNode = { id: item.id, path: item.path, kind: item.kind, etag: item.etag };
+    const result = await renameNode(targetNode, value);
+    if (result.error) {
+      setInlineRename({ item, value, error: result.error });
+    } else {
+      setInlineRename(undefined);
+      void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+      void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
+    }
+  };
+
+  const countForSummary = useMemo(() => {
+    if (!isFlatBrowse) return visibleRows.length;
+    if (listView === "all" && !hasFilterActive) {
+      return visibleRows.filter(r => r.kind !== "directory").length || visibleRows.length;
+    }
+    return visibleRows.length;
+  }, [isFlatBrowse, listView, hasFilterActive, visibleRows]);
+
+  const showTwoLineTable = Boolean(folder && !emptyLibrary && !emptyFolder && (visibleRows.length > 0 || hasFilterActive));
+
   return (
-    <Page width={tableOpen || documentNode || dashboardNode ? "workspace" : undefined} className={tableOpen ? "h-full grid-rows-[minmax(0,1fr)] gap-0 px-0 py-0 docked:py-0" : documentNode || dashboardNode ? "gap-0 px-0 py-0 docked:py-0" : emptyLibrary ? "gap-0 py-0 docked:py-0" : undefined}>
-      {!tableOpen && !documentNode && !dashboardNode && <PageHeader compact title={nodeTitle} breadcrumb={emptyLibrary ? <span className="flex items-center gap-1.5 px-1.5 text-sm"><FolderKanban aria-hidden className="size-3.5 shrink-0" /><h1 className="truncate text-sm font-semibold">{nodeTitle}</h1></span> : breadcrumb} back={back}
-        more={folder?.path !== "/" ? pageActions : []} hideTitle={emptyLibrary} />}
-      <div className={tableOpen ? "relative flex min-h-0 min-w-0 flex-col overflow-hidden" : "min-w-0"}>
-              {listing.isFetching && !node && <p role="status">{wt("Loading")}</p>}
-              {folder && (
-                <>
-                  {!emptyLibrary && folderActions}
-                  {listing.entries?.map((entry) => (
-                    <div
-                      key={entry.id ?? entry.path}
-                      className="flex min-w-0 items-center gap-3 border-b py-2"
-                    >
-                      <Button className="min-w-0 flex-1 justify-start" variant="ghost" onClick={() => open(entry)}>
-                        {entry.kind === "directory" ? <Folder /> : entry.kind === "table" ? <Table2 /> : entry.kind === "dashboard" ? <LayoutDashboard /> : <FileText />}
-                        <span className="truncate">{libraryName(entry)}</span>
-                      </Button>
-                      <span className="text-sm text-muted-foreground">{shellText(entry.kind === "directory" ? "Folder" : entry.kind === "table" ? "Table" : entry.kind === "dashboard" ? "Dashboard" : "Document")}</span>
-                    </div>
-                  ))}
-                  {emptyLibrary ? <div className="mx-auto mt-[18vh] max-w-[460px] text-center">
-                    <div className="mx-auto mb-4 grid size-12 place-items-center rounded-dialog bg-muted text-muted-foreground"><BookOpen aria-hidden className="size-5" /></div>
-                    <h2 className="mb-1.5 text-lg leading-[1.45] font-semibold">{shellText("LibraryEmpty")}</h2>
-                    <p className="mb-[18px] leading-[1.45] text-muted-foreground">{shellText("LibraryEmptyDescription")}</p>
-                    {folderActions}
-                  </div> : empty && <p className="py-4 text-sm text-muted-foreground">{shellText("ThisFolderEmpty")}</p>}
-                  {listing.hasNextPage && (
-                    <Button
-                      disabled={listing.isFetching}
-                      onClick={() => void listing.fetchNextPage()}
-                    >
-                      {wt("More")}
-                    </Button>
-                  )}
-                </>
+    <Page
+      width={tableOpen || documentNode || dashboardNode ? "workspace" : "workspace"}
+      className={
+        tableOpen
+          ? "h-full grid-rows-[minmax(0,1fr)] gap-0 px-0 py-0 docked:py-0"
+          : documentNode || dashboardNode
+            ? "h-full grid-rows-[minmax(0,1fr)] gap-0 px-0 py-0 docked:py-0"
+            : "h-full grid-rows-[minmax(0,1fr)] gap-0 px-0 py-0 docked:py-0"
+      }
+    >
+      {!tableOpen && !documentNode && !dashboardNode && (
+        <PageHeader
+          compact
+          title={leafTitle}
+          breadcrumb={
+            emptyLibrary
+              ? (
+                <span className="flex items-center gap-1.5 px-1.5 text-sm">
+                  <FolderKanban aria-hidden className="size-3.5 shrink-0" />
+                  <h1 className="truncate text-sm font-semibold">{shellText("ShellLibrary")}</h1>
+                </span>
+              )
+              : breadcrumb
+          }
+          back={back}
+          more={folder && folder.path !== "/" ? pageActions : []}
+          hideTitle={emptyLibrary}
+        />
+      )}
+      <div className={tableOpen ? "relative flex min-h-0 min-w-0 flex-col overflow-hidden" : documentNode || dashboardNode ? "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" : "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"}>
+        {listing.isFetching && !node && <p role="status" className="px-6 py-4 text-sm text-muted-foreground">{wt("Loading")}</p>}
+
+        {folder && (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {!emptyLibrary && (
+              <WorkbenchTableToolbar
+                searchValue={searchFilter}
+                onSearchChange={setSearchFilter}
+                searchPlaceholder={isRootList ? shellText("LibrarySearchPlaceholder") : shellText("LibrarySearchInFolderPlaceholder")}
+                summary={formatMessage(shellText("LibraryItemsCount"), { count: countForSummary })}
+                action={
+                  <div className="flex shrink-0 items-center gap-2">
+                    {listView !== "recent" && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2.5 text-muted-foreground hover:text-foreground">
+                            <ArrowDownWideNarrow aria-hidden className="size-3.5 shrink-0" />
+                            <span className="hidden sm:inline">
+                              {sortOrder === "name_asc" ? shellText("LibrarySortName") : shellText("LibrarySortRecent")}
+                            </span>
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-40">
+                          <DropdownMenuItem onSelect={() => setSortOrder("updated_desc")}>
+                            <span className="flex-1">{shellText("LibrarySortRecent")}</span>
+                            {sortOrder === "updated_desc" && <Check aria-hidden className="size-3.5" />}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => setSortOrder("name_asc")}>
+                            <span className="flex-1">{shellText("LibrarySortName")}</span>
+                            {sortOrder === "name_asc" && <Check aria-hidden className="size-3.5" />}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                    {!readOnlySession && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button size="sm" className="h-8 gap-1.5 px-3">
+                            <Plus aria-hidden className="size-3.5 shrink-0" />
+                            <span>{shellText("New")}</span>
+                            <ChevronDown aria-hidden className="size-3 shrink-0 opacity-75" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-48">
+                          <DropdownMenuItem onSelect={() => createChild({ parent: folder, kind: "Document" })}>
+                            <FileText aria-hidden className="size-4 text-muted-foreground" />
+                            <span>{shellText("Document")}</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => createChild({ parent: folder, kind: "Table" })}>
+                            <Table2 aria-hidden className="size-4 text-muted-foreground" />
+                            <span>{shellText("Table")}</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => createChild({ parent: folder, kind: "Folder" })}>
+                            <Folder aria-hidden className="size-4 text-muted-foreground" />
+                            <span>{shellText("Folder")}</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem onSelect={() => navigate("/uploads")}>
+                            <Upload aria-hidden className="size-4 text-muted-foreground" />
+                            <span>{shellText("LibraryUploadFile")}</span>
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </div>
+                }
+              />
+            )}
+
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              {listIsFetching && visibleRows.length === 0 && !listing.error && (
+                <p role="status" className="px-6 py-4 text-sm text-muted-foreground">{wt("Loading")}</p>
               )}
-              {documentNode && (
-                <DocumentEditor
-                  key={documentNode.id ?? documentNode.path}
-                  initial={documentNode}
-                  loadedNodes={loadedNodes}
-                  unavailable={!listing.node}
-                  read={listing.documentRead}
-                  leave={draft}
-                  renderHeader={({ status, more }) => <PageHeader compact title={nodeTitle}
-                    crumbs={pageCrumbs} status={saveStatus(status)} more={[...pageActions.slice(0, 2), ...(more ?? []).map((action, index) => ({ ...action, separatorBefore: index === 0 })), ...pageActions.slice(2)]}
-                    onTitleRename={rename} />}
-                  navigate={navigate}
-                />
+
+              {showTwoLineTable && !emptyFiltered && (
+                <table className="w-full table-fixed border-separate border-spacing-0" aria-label={shellText("ShellLibrary")}>
+                  <thead>
+                    <tr className="h-8 bg-sidebar/95">
+                      <th scope="col" className="sticky top-0 z-10 h-8 border-b border-border-subtle bg-sidebar/95 pr-2 pl-6 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground backdrop-blur-xs">
+                        {shellText("Name")}
+                      </th>
+                      <th scope="col" className="sticky top-0 z-10 hidden h-8 w-[144px] border-b border-border-subtle bg-sidebar/95 px-2 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground backdrop-blur-xs sm:table-cell">
+                        {shellText("Type")}
+                      </th>
+                      <th scope="col" className="sticky top-0 z-10 h-8 w-[124px] border-b border-border-subtle bg-sidebar/95 pr-6 pl-2 text-right text-[11px] font-medium whitespace-nowrap text-muted-foreground backdrop-blur-xs">
+                        {shellText("LibraryUpdatedColumn")}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleRows.map((item) => {
+                      const isDir = item.kind === "directory";
+                      const Icon = isDir ? Folder : item.kind === "table" ? Table2 : item.kind === "dashboard" ? LayoutDashboard : FileText;
+                      const parentSubtitle = isFlatBrowse ? displayParentPath(item.path) : "";
+                      const isRenaming = inlineRename?.item.id === item.id;
+                      const isDropOver = isDir && dropTargetPath === item.path;
+                      const pinned = isDir && isPinned(item.id);
+                      const menuOpen = openMenuID === item.id;
+                      const typeLabel = isDir
+                        ? shellText("Folder")
+                        : item.kind === "table"
+                          ? shellText("Table")
+                          : item.kind === "dashboard"
+                            ? shellText("Dashboard")
+                            : shellText("Document");
+                      const countSuffix = isDir && item.itemCount !== undefined
+                        ? formatMessage(shellText("LibraryItemsCount"), { count: item.itemCount })
+                        : item.kind === "table" && item.itemCount !== undefined
+                          ? formatMessage(shellText("LibraryRowsShort"), { count: item.itemCount })
+                          : "";
+                      return (
+                        <tr
+                          key={item.id || item.path}
+                          draggable={!readOnlySession && !isRenaming}
+                          data-library-list-row={item.id}
+                          onDragStart={(e) => {
+                            if (readOnlySession || isRenaming) return;
+                            const payload = { id: item.id, path: item.path, kind: item.kind, name: item.name, etag: item.etag };
+                            setDraggedLibraryNode(payload);
+                            e.dataTransfer.effectAllowed = "move";
+                            e.dataTransfer.setData(LIBRARY_DRAG_MIME, JSON.stringify(payload));
+                            e.dataTransfer.setData("text/plain", item.name);
+                          }}
+                          onDragEnd={() => {
+                            setDraggedLibraryNode(undefined);
+                            setDropTargetPath(undefined);
+                          }}
+                          onDragOver={(e) => {
+                            if (!isDir) return;
+                            if (canDropOnPath(item.path, e.dataTransfer)) {
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = "move";
+                              if (dropTargetPath !== item.path) setDropTargetPath(item.path);
+                            }
+                          }}
+                          onDragLeave={(e) => {
+                            if (isDir && !e.currentTarget.contains(e.relatedTarget as Node | null) && dropTargetPath === item.path) {
+                              setDropTargetPath(undefined);
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (!isDir) return;
+                            handleDropOnPath(item.path, e);
+                          }}
+                          className={cn(
+                            "group/row h-[56px] transition-colors",
+                            isDropOver ? "bg-selected" : menuOpen ? "bg-hover/65" : "hover:bg-hover/65",
+                          )}
+                        >
+                          <td className="h-[56px] border-b border-border-subtle pr-2 pl-6 align-middle">
+                            <div className="flex min-w-0 items-center gap-3">
+                              <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-control bg-muted text-sidebar-foreground">
+                                <Icon aria-hidden className="size-4 shrink-0" />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                {isRenaming ? (
+                                  <div className="flex flex-col gap-0.5">
+                                    <Input
+                                      autoFocus
+                                      aria-label={shellText("Name")}
+                                      value={inlineRename.value}
+                                      onFocus={(e) => e.currentTarget.select()}
+                                      onChange={(e) => setInlineRename({ ...inlineRename, value: e.target.value, error: undefined })}
+                                      onBlur={() => void commitInlineRename(true)}
+                                      onKeyDown={(e) => {
+                                        if (e.nativeEvent.isComposing) return;
+                                        if (e.key === "Enter") {
+                                          e.preventDefault();
+                                          void commitInlineRename(true);
+                                        } else if (e.key === "Escape") {
+                                          e.preventDefault();
+                                          void commitInlineRename(false);
+                                        }
+                                      }}
+                                      className="h-7 max-w-[420px] px-2 text-[13px] font-medium"
+                                    />
+                                    {inlineRename.error && (
+                                      <span role="alert" className="text-[11px] text-destructive">{inlineRename.error}</span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    title={item.name}
+                                    onClick={() => openItem(item)}
+                                    className="block max-w-full truncate text-left text-[13px] leading-5 font-medium text-foreground underline-offset-3 hover:underline focus-visible:underline focus-visible:outline-none"
+                                  >
+                                    {item.name}
+                                  </button>
+                                )}
+                                {parentSubtitle && !isRenaming && (
+                                  <div title={parentSubtitle} className="truncate text-xs leading-[18px] text-muted-foreground">
+                                    {parentSubtitle}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="hidden h-[56px] border-b border-border-subtle px-2 align-middle text-xs whitespace-nowrap text-muted-foreground sm:table-cell">
+                            <span>{typeLabel}</span>
+                            {countSuffix && <span className="ml-1.5 text-faint tabular">{countSuffix}</span>}
+                          </td>
+                          <td className="h-[56px] border-b border-border-subtle pr-6 pl-2 align-middle">
+                            <div className="relative flex h-7 items-center justify-end">
+                              <span
+                                className={cn(
+                                  "text-xs whitespace-nowrap text-muted-foreground tabular transition-opacity duration-100",
+                                  menuOpen
+                                    ? "opacity-0"
+                                    : "group-hover/row:opacity-0 group-focus-within/row:opacity-0",
+                                )}
+                              >
+                                {item.updatedAt ? <Timestamp value={item.updatedAt} /> : "—"}
+                              </span>
+                              <div
+                                className={cn(
+                                  "absolute right-0 transition-opacity duration-100",
+                                  menuOpen
+                                    ? "opacity-100"
+                                    : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100",
+                                )}
+                              >
+                                <DropdownMenu open={menuOpen} onOpenChange={(open) => setOpenMenuID(open ? item.id : undefined)}>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      aria-label={`${shellText("Actions")} ${item.name}`}
+                                      title={shellText("Actions")}
+                                      className="size-7 text-muted-foreground hover:text-foreground"
+                                    >
+                                      <Ellipsis className="size-4" />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end" className="w-48">
+                                    {isDir && (
+                                      <DropdownMenuItem onSelect={() => togglePin(item.id)}>
+                                        <Star aria-hidden className={cn("size-4", pinned && "fill-current")} />
+                                        <span>{shellText(pinned ? "LibraryUnpinFolder" : "LibraryPinFolder")}</span>
+                                      </DropdownMenuItem>
+                                    )}
+                                    {!readOnlySession && (
+                                      <>
+                                        <DropdownMenuItem onSelect={() => setInlineRename({ item, value: item.name })}>
+                                          <SquarePen aria-hidden className="size-4" />
+                                          <span>{shellText("Rename")}</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem onSelect={() => requestAction({ op: "move", node: { id: item.id, path: item.path, kind: item.kind, etag: item.etag } })}>
+                                          <Move aria-hidden className="size-4" />
+                                          <span>{shellText("MoveTo")}</span>
+                                        </DropdownMenuItem>
+                                      </>
+                                    )}
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem onSelect={() => copyNodeLink({ id: item.id, path: item.path })}>
+                                      <LinkIcon aria-hidden className="size-4" />
+                                      <span>{shellText("CopyLink")}</span>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => copyNodeAtRef({ name: item.name, path: item.path })}>
+                                      <AtSign aria-hidden className="size-4" />
+                                      <span>{shellText("LibraryCopyAtRef")}</span>
+                                    </DropdownMenuItem>
+                                    {!readOnlySession && (
+                                      <>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                          destructive
+                                          onSelect={() => requestAction({ op: "delete", node: { id: item.id, path: item.path, kind: item.kind, etag: item.etag } })}
+                                        >
+                                          <Trash2 aria-hidden className="size-4" />
+                                          <span>{shellText("DeleteEllipsis")}</span>
+                                        </DropdownMenuItem>
+                                      </>
+                                    )}
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               )}
-              {dashboardNode && (
-                <DashboardPage
-                  key={dashboardNode.id ?? dashboardNode.path}
-                  node={dashboardNode}
-                  crumbs={pageCrumbs}
-                  pageActions={pageActions}
-                  onTitleRename={rename}
-                  navigate={navigate}
-                />
+
+              {emptyLibrary && (
+                <div className="mx-auto mt-[18vh] max-w-[460px] px-6 text-center">
+                  <div className="mx-auto mb-4 grid size-12 place-items-center rounded-dialog bg-muted text-muted-foreground">
+                    <BookOpen aria-hidden className="size-5" />
+                  </div>
+                  <h2 className="mb-1.5 text-lg leading-[1.45] font-semibold">{shellText("LibraryEmpty")}</h2>
+                  <p className="mb-[18px] leading-[1.45] text-muted-foreground">{shellText("LibraryEmptyDescription")}</p>
+                  {emptyCreateActions}
+                </div>
               )}
-              {node?.kind === "table" && <>
-                <PageHeader key={node.id} compact title={rowPage ? currentRowTitle : nodeTitle} crumbs={pageCrumbs} status={saveStatus(tablePendingCount ? <span className="inline-flex items-center gap-1 text-destructive"><CircleAlert aria-hidden className="size-3.5" />{shellText("Failed")}</span> : shellText(tableActiveCount ? "Sending" : "Saved"))} more={pageActions} onTitleRename={rowPage ? undefined : rename} />
-                {(!handoff || handoff.ready) && <TableCoreGrid key={node.id} node={node} editNewTable={handoff?.ready} viewID={params.get("view") ?? undefined} viewETag={params.get("viewETag") ?? undefined} rowID={tableRowID} fieldPath={params.get("field") ?? undefined} onRowTitleChange={setTableRowTitle} onPendingChange={tablePendingChange} onViewChange={id => { const query = new URLSearchParams(params); query.set("view", id); query.delete("viewETag"); navigate("/workspace?" + query); }} closeRow={openTableRow} openRow={openTableRow} />}
-              </>}
+
+              {emptyFolder && (
+                <div className="mx-auto mt-[14vh] max-w-[420px] space-y-3 px-6 text-center">
+                  <div className="mx-auto grid size-10 place-items-center rounded-pill bg-muted text-muted-foreground">
+                    <FolderOpen aria-hidden className="size-5" />
+                  </div>
+                  <p className="text-sm text-muted-foreground">{shellText("ThisFolderEmpty")}</p>
+                  {emptyCreateActions}
+                </div>
+              )}
+
+              {emptyFiltered && (
+                <div className="mx-auto mt-[12vh] flex max-w-[420px] flex-col items-center gap-2 px-6 text-center">
+                  <span className="inline-flex size-10 items-center justify-center rounded-pill bg-muted text-muted-foreground">
+                    <SearchX aria-hidden className="size-5" />
+                  </span>
+                  <p className="text-sm font-medium text-foreground">{shellText("LibraryEmptyFilter")}</p>
+                  <p className="text-xs text-muted-foreground">{shellText("LibraryEmptyFilterHint")}</p>
+                  <Button variant="outline" size="sm" className="mt-2" onClick={() => setSearchFilter("")}>
+                    {shellText("LibraryClearFilters")}
+                  </Button>
+                </div>
+              )}
+
+              {listHasNextPage && (
+                <div className="px-6 py-4">
+                  <Button variant="outline" size="sm" disabled={listIsFetching} onClick={fetchNextListPage}>
+                    {wt("More")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {documentNode && (
+          <DocumentEditor
+            key={documentNode.id ?? documentNode.path}
+            initial={documentNode}
+            loadedNodes={loadedNodes}
+            readOnly={readOnlySession}
+            unavailable={!listing.node}
+            read={listing.documentRead}
+            leave={draft}
+            onTitleRename={rename}
+            renderHeader={({ status, more }) => (
+              <PageHeader
+                compact
+                title={nodeTitle}
+                crumbs={pageCrumbs}
+                status={saveStatus(status)}
+                more={[
+                  ...pageActions.slice(0, 3),
+                  ...(more ?? []).map((action, index) => ({ ...action, separatorBefore: index === 0 })),
+                  ...pageActions.slice(3),
+                ]}
+                onTitleRename={rename}
+              />
+            )}
+            navigate={navigate}
+          />
+        )}
+
+        {dashboardNode && (
+          <DashboardPage
+            key={dashboardNode.id ?? dashboardNode.path}
+            node={dashboardNode}
+            crumbs={pageCrumbs}
+            pageActions={pageActions}
+            onTitleRename={rename}
+            navigate={navigate}
+          />
+        )}
+
+        {node?.kind === "table" && (
+          <>
+            <PageHeader
+              key={node.id}
+              compact
+              title={rowPage ? currentRowTitle : nodeTitle}
+              crumbs={pageCrumbs}
+              status={saveStatus(
+                tablePendingCount
+                  ? <span className="inline-flex items-center gap-1 text-destructive"><CircleAlert aria-hidden className="size-3.5" />{shellText("Failed")}</span>
+                  : shellText(tableActiveCount ? "Sending" : "Saved"),
+              )}
+              more={pageActions}
+              onTitleRename={rowPage ? undefined : rename}
+            />
+            {(!handoff || handoff.ready) && (
+              <TableCoreGrid
+                key={node.id}
+                node={node}
+                editNewTable={handoff?.ready}
+                viewID={params.get("view") ?? undefined}
+                viewETag={params.get("viewETag") ?? undefined}
+                rowID={tableRowID}
+                fieldPath={params.get("field") ?? undefined}
+                onRowTitleChange={setTableRowTitle}
+                onPendingChange={tablePendingChange}
+                onViewChange={id => {
+                  const query = new URLSearchParams(params);
+                  query.set("view", id);
+                  query.delete("viewETag");
+                  navigate("/workspace?" + query);
+                }}
+                closeRow={openTableRow}
+                openRow={openTableRow}
+              />
+            )}
+          </>
+        )}
+
         {copyError && <p role="alert" className="px-4 text-sm text-destructive">{shellText("CopyPageLinkFailed")}</p>}
         {renameWrite.state.phase === "unknown" && <WriteView write={renameWrite} />}
-        {listing.error instanceof ApiError && (nodeID || params.has("path")) && !listing.node && object(listing.error.data).code === "not_found" ? <EmptyState title={shellText("ThisPageDeleted")} action={<Button variant="outline" onClick={() => navigate("/workspace")}>{shellText("BackToLibrary")}</Button>} /> : listing.error && (
-          <LoadError resource="directory" error={listing.error} disabled={listing.isFetching} onRetry={() => listing.isFetchNextPageError ? listing.fetchNextPage() : listing.refetch()}>
-          </LoadError>
+        {listing.error instanceof ApiError && (nodeID || params.has("path")) && !listing.node && object(listing.error.data).code === "not_found" ? (
+          <EmptyState
+            title={shellText("ThisPageDeleted")}
+            action={<Button variant="outline" onClick={() => navigate("/workspace")}>{shellText("BackToLibrary")}</Button>}
+          />
+        ) : listing.error && (
+          <LoadError
+            resource="directory"
+            error={listing.error}
+            disabled={listing.isFetching}
+            onRetry={() => listing.isFetchNextPageError ? listing.fetchNextPage() : listing.refetch()}
+          />
         )}
       </div>
     </Page>

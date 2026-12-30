@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"time"
 
+	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/workspace/table"
@@ -216,18 +217,28 @@ func (s *Service) Read(ctx context.Context, target model.WorkspaceTarget) (model
 				return err
 			}
 			view.Definition = &definition
-		} else if node.Kind == "document" {
-			set := newRefSet()
-			set.AddLinks(view.Links)
-			set.AddURIs(extractBareMorningURIsWithSpans(node.Content, spans))
-			if indexed, idxErr := tx.WorkspaceDocumentIdentityRefURIs(node.ID); idxErr == nil && len(indexed) > 0 {
-				set.AddURIs(indexed)
+			if counts, cErr := tx.WorkspaceNodeItemCounts(nil, []base.WorkspaceNodeID{node.ID}); cErr == nil {
+				view.ItemCount = new(counts[node.ID])
 			}
-			if !set.empty() {
-				p := s.projection(transactionTables(tx), principal)
-				view.Refs, err = p.Resolve(set)
-				if err != nil {
-					return err
+		} else if node.Kind == "directory" {
+			if counts, cErr := tx.WorkspaceNodeItemCounts([]base.WorkspaceNodeID{node.ID}, nil); cErr == nil {
+				view.ItemCount = new(counts[node.ID])
+			}
+		} else if node.Kind == "document" || node.Kind == "dashboard" {
+			view.SizeBytes = new(int64(len(node.Content)))
+			if node.Kind == "document" {
+				set := newRefSet()
+				set.AddLinks(view.Links)
+				set.AddURIs(extractBareMorningURIsWithSpans(node.Content, spans))
+				if indexed, idxErr := tx.WorkspaceDocumentIdentityRefURIs(node.ID); idxErr == nil && len(indexed) > 0 {
+					set.AddURIs(indexed)
+				}
+				if !set.empty() {
+					p := s.projection(transactionTables(tx), principal)
+					view.Refs, err = p.Resolve(set)
+					if err != nil {
+						return err
+					}
 				}
 			}
 		}

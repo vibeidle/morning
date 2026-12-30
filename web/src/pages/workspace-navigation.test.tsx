@@ -720,7 +720,7 @@ it.each(["discard", "save", "reject", "unknown"])(
       await screen.findByRole("button", { name: shellText("LoadLatest") });
       expect(screen.getByDisplayValue(draft)).toBeTruthy();
     } else {
-      await screen.findByRole("button", { name: shellText("NewDocument") });
+      await screen.findByRole("button", { name: shellText("New") });
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.queryByRole("textbox", { name: shellText("Document") })).toBeNull();
       expect(await screen.findByRole("button", { name: "a" })).toBeTruthy();

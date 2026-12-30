@@ -282,8 +282,8 @@ func TestBatch1DocumentReadRefsListNoLinksAndEditRoundtrip(t *testing.T) {
 		for _, child := range listed {
 			if child.Path == "/reports/Weekly.md" {
 				foundWeekly = true
-				if child.ETag != readAdmin.ETag {
-					t.Fatalf("List ETag = %q, Read ETag = %q", child.ETag, readAdmin.ETag)
+				if child.ETag != "" {
+					t.Fatalf("List document ETag = %q, want empty (call Read before writing)", child.ETag)
 				}
 				if len(child.Links) != 0 || child.Refs != nil || child.Node.Content != "" {
 					t.Fatalf("List child must omit content/links/refs: %+v", child)

@@ -462,3 +462,31 @@ it("keeps the search alert visible while the same search is retrying", async () 
   expect(await screen.findByText(wt("NoMatches"))).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("filters full-text search by kind chips and renders non-admin documents read-only", async () => {
+  const postSpy = vi.spyOn(client, "POST").mockResolvedValue({
+    data: { code: "ok", data: { items: [], pagination: { has_more_before: false, has_more_after: false } } },
+    response: new Response(),
+  } as never);
+  page(<WorkspaceSearch navigate={() => {}} />);
+  fireEvent.change(screen.getByRole("textbox", { name: wt("SearchText") }), { target: { value: "spec" } });
+  fireEvent.click(screen.getByRole("button", { name: shellText("Document") }));
+  fireEvent.click(screen.getByRole("button", { name: wt("Search") }));
+  await waitFor(() => expect(postSpy).toHaveBeenCalled());
+  const body = (postSpy.mock.calls[0]?.[1] as { body?: { kinds?: string[] } } | undefined)?.body;
+  expect(body?.kinds).toEqual(["document"]);
+  cleanup();
+
+  route.searchStr = "?nodeID=doc_ro";
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queries.setQueryData(["me"], { kind: "api_key", admin: false, workspaceRead: true });
+  vi.spyOn(client, "GET").mockImplementation(async (endpoint) => reply(
+    endpoint === "/api/v1/workspace/files"
+      ? { id: "doc_ro", path: "/notes/Spec", kind: "document", content: "## Hello\n\nRead only body.", etag: "e1", updatedAt: "2026-12-30T10:00:00Z" }
+      : [],
+  ) as never);
+  page(<WorkspacePage />, queries);
+  expect(await screen.findByText("Read only body.")).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: shellText("DocVisualBody") })).toBeNull();
+  expect(screen.getByText(shellText("ReadOnly"))).toBeTruthy();
+});

@@ -33,11 +33,24 @@ type WorkspaceNode struct {
 func (WorkspaceNode) TableName() string { return "workspace_nodes" }
 
 type WorkspaceNodeMatch struct {
-	NodeID   base.WorkspaceNodeID
-	ParentID base.WorkspaceNodeID
-	Path     string
-	Kind     string
-	Name     string
+	NodeID    base.WorkspaceNodeID
+	ParentID  base.WorkspaceNodeID
+	Path      string
+	Kind      string
+	Name      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	SizeBytes *int64
+	ItemCount *int64
+}
+
+// WorkspaceNodeQuery filters and pages Library node metadata without reading document bodies.
+type WorkspaceNodeQuery struct {
+	Kind         string
+	NameContains string
+	Sort         string
+	After        base.WorkspaceNodeID
+	Limit        int
 }
 
 // WorkspaceBinding freezes an accepted target's identity and original path; resolution never falls back to that path.
@@ -74,8 +87,12 @@ type WorkspaceNodeView struct {
 	Node WorkspaceNode
 	// Path is the current virtual path.
 	Path string
-	// ETag guards identity and the displayed representation.
+	// ETag guards identity and the displayed representation; omitted for documents/dashboards in directory listings.
 	ETag string
+	// SizeBytes is the UTF-8 byte length of stored content for document and dashboard nodes.
+	SizeBytes *int64
+	// ItemCount is the direct child count for directories or row count for tables.
+	ItemCount *int64
 	// Definition contains table metadata, never row contents.
 	Links      []WorkspaceLink
 	Refs       *WorkspaceRefs

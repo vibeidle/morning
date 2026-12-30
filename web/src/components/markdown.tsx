@@ -1,14 +1,19 @@
-import { Children, isValidElement, useContext, useMemo, type MouseEvent, type ReactNode } from "react";
+import { Children, cloneElement, isValidElement, useContext, useMemo, type MouseEvent, type ReactNode } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
+import { AlertCircle, AlertTriangle, Copy, Flame, Info, Lightbulb } from "lucide-react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import { toast } from "sonner";
 import { useChatPluginPeek } from "@/components/chat-plugin-peek";
 import { EntityMentionChip, type EntityMentionKind } from "@/components/entity-mention-chip";
 import { useEvidencePeek } from "@/components/evidence-peek";
 import { MediaView, MessageMedia } from "@/components/conversation/media/media-view";
+import { Button } from "@/components/ui/button";
+import { codeLanguageLabel, highlightCodeText } from "@/components/workspace/document-code";
 import { DocumentFile, DocumentImage } from "@/components/workspace/document-file";
 import type { Media } from "@/lib/api";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import { cn, externalHref, fileHref } from "@/lib/utils";
 import {
   parseChannelReference,
@@ -26,6 +31,7 @@ import {
   type WorkspaceRefs,
 } from "@/lib/workspace-refs";
 import { messageText } from "@/locales/message";
+import { shellText as t } from "@/locales/workspace";
 
 export type MarkdownVariant = "document" | "prose" | "im";
 
@@ -570,6 +576,111 @@ function imComponents(media: Media[], refs: WorkspaceRefs | undefined, mediaType
   };
 }
 
+const CALLOUT_MARKER_RE = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s*\n|\s+|$)/i;
+
+type CalloutKind = "note" | "tip" | "important" | "warning" | "caution";
+
+const CALLOUT_META: Record<CalloutKind, { icon: typeof Info; labelKey: "DocCalloutNote" | "DocCalloutTip" | "DocCalloutImportant" | "DocCalloutWarning" | "DocCalloutCaution"; accentClass: string }> = {
+  note: { icon: Info, labelKey: "DocCalloutNote", accentClass: "text-running" },
+  tip: { icon: Lightbulb, labelKey: "DocCalloutTip", accentClass: "text-success" },
+  important: { icon: AlertCircle, labelKey: "DocCalloutImportant", accentClass: "text-event-run" },
+  warning: { icon: AlertTriangle, labelKey: "DocCalloutWarning", accentClass: "text-warning" },
+  caution: { icon: Flame, labelKey: "DocCalloutCaution", accentClass: "text-destructive" },
+};
+
+function extractCallout(children: ReactNode): { kind: CalloutKind; body: ReactNode } | undefined {
+  const list = Children.toArray(children);
+  const firstIdx = list.findIndex((child) => isValidElement(child));
+  if (firstIdx < 0) return undefined;
+  const first = list[firstIdx];
+  if (!isValidElement<{ children?: ReactNode }>(first)) return undefined;
+  const pChildren = Children.toArray(first.props.children);
+  if (pChildren.length === 0) return undefined;
+  const head = pChildren[0];
+  if (typeof head !== "string") return undefined;
+  const match = CALLOUT_MARKER_RE.exec(head);
+  if (!match) return undefined;
+  const kind = match[1].toLowerCase() as CalloutKind;
+  const restHead = head.slice(match[0].length);
+  const nextPChildren = restHead ? [restHead, ...pChildren.slice(1)] : pChildren.slice(1);
+  const nextList = [...list];
+  if (nextPChildren.length > 0) {
+    nextList[firstIdx] = cloneElement(first, { key: first.key }, nextPChildren);
+  } else {
+    nextList.splice(firstIdx, 1);
+  }
+  return { kind, body: nextList };
+}
+
+function renderHighlightedCode(code: string, language: string): ReactNode {
+  const tokens = highlightCodeText(code, language);
+  if (tokens.length === 0) return code;
+  const out: ReactNode[] = [];
+  let cursor = 0;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok.from > cursor) out.push(code.slice(cursor, tok.from));
+    out.push(
+      <span key={i} className={tok.className}>
+        {code.slice(tok.from, tok.to)}
+      </span>,
+    );
+    cursor = tok.to;
+  }
+  if (cursor < code.length) out.push(code.slice(cursor));
+  return out;
+}
+
+function extractTextFromChildren(children: ReactNode): string {
+  let out = "";
+  for (const child of Children.toArray(children)) {
+    if (typeof child === "string" || typeof child === "number") out += String(child);
+    else if (isValidElement<{ children?: ReactNode }>(child)) out += extractTextFromChildren(child.props.children);
+  }
+  return out;
+}
+
+function DocumentCodePre({ children }: { children?: ReactNode }) {
+  const codeEl = Children.toArray(children).find(
+    (child): child is React.ReactElement<{ className?: string; children?: ReactNode }> =>
+      isValidElement(child),
+  );
+  const className = codeEl?.props?.className ?? "";
+  const langMatch = /language-([^\s]+)/.exec(className);
+  const language = langMatch ? langMatch[1] : "";
+  const rawCode = extractTextFromChildren(codeEl?.props?.children ?? children).replace(/\n$/, "");
+  const tokens = highlightCodeText(rawCode, language);
+  const label = codeLanguageLabel(language, t("DocCodeBlock"));
+  return (
+    <pre className={cn("pt-9", tokens.length > 0 && "document-code-highlighted")}>
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex h-8 items-center justify-between px-3.5 font-sans select-none">
+        <span className="truncate text-xs font-medium text-faint">{label}</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("DocCopyCode")}
+          title={t("DocCopyCode")}
+          className="pointer-events-auto size-6 text-muted-foreground hover:bg-hover hover:text-foreground"
+          onClick={async () => {
+            try {
+              await copyTextToClipboard(rawCode);
+              toast.success(t("DocCodeCopied"));
+            } catch {
+              toast.error(t("DocCopyCodeFailed"));
+            }
+          }}
+        >
+          <Copy aria-hidden className="icon-size-compact" />
+        </Button>
+      </div>
+      <code className={className || undefined}>
+        {tokens.length > 0 ? renderHighlightedCode(rawCode, language) : rawCode}
+      </code>
+    </pre>
+  );
+}
+
 function proseComponents({
   variant,
   workspaceLinks,
@@ -586,6 +697,32 @@ function proseComponents({
   onNavigate?: (path: string) => void;
 }): Components {
   const isDoc = variant === "document";
+  let headingCounter = 0;
+  const docHeading = (Tag: "h2" | "h3" | "h4", level: number) =>
+    ({ children }: { children?: ReactNode }) => {
+      const id = `doc-h-${headingCounter++}`;
+      const copyAnchor = () => {
+        const url = new URL(window.location.href);
+        url.hash = id;
+        void copyTextToClipboard(url.toString())
+          .then(() => toast.success(t("DocHeadingLinkCopied")))
+          .catch(() => {});
+      };
+      return (
+        <Tag id={id} data-doc-heading-level={level} className="group/heading relative">
+          {children}
+          <button
+            type="button"
+            aria-label={t("DocCopyHeadingLink")}
+            title={t("DocCopyHeadingLink")}
+            onClick={copyAnchor}
+            className="ml-1.5 inline-flex align-baseline font-normal text-faint opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/heading:opacity-100"
+          >
+            #
+          </button>
+        </Tag>
+      );
+    };
   return {
     p: ({ node, children, ...props }) => {
       if (isDoc) {
@@ -630,8 +767,29 @@ function proseComponents({
     },
     ...(isDoc
       ? {
+          h1: docHeading("h2", 1),
+          h2: docHeading("h2", 2),
+          h3: docHeading("h3", 3),
+          pre: ({ children }) => <DocumentCodePre>{children}</DocumentCodePre>,
+          blockquote: ({ children, ...props }) => {
+            const callout = extractCallout(children);
+            if (!callout) return <blockquote {...props}>{children}</blockquote>;
+            const meta = CALLOUT_META[callout.kind];
+            const Icon = meta.icon;
+            return (
+              <aside data-callout={callout.kind} className={cn("doc-callout", `doc-callout-${callout.kind}`)}>
+                <div className="flex items-start gap-2.5">
+                  <Icon aria-hidden className={cn("mt-1 size-4 shrink-0", meta.accentClass)} />
+                  <div className="min-w-0 flex-1">
+                    <div className={cn("text-sm font-semibold", meta.accentClass)}>{t(meta.labelKey)}</div>
+                    <div className="mt-0.5 [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">{callout.body}</div>
+                  </div>
+                </div>
+              </aside>
+            );
+          },
           table: ({ children }) => (
-            <div className="overflow-x-auto">
+            <div className="document-table-scroll">
               <table>{children}</table>
             </div>
           ),

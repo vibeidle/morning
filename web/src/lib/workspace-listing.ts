@@ -7,7 +7,7 @@ import {
   type QueryFunctionContext,
   type QueryKey,
 } from "@tanstack/react-query";
-import { ApiError, client, unwrap, type Pagination } from "./api";
+import { ApiError, client, unwrap, type Pagination, type Schemas } from "./api";
 import { useEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { basename, readNode, type WorkspaceNode } from "./workspace";
@@ -16,10 +16,20 @@ export const workspaceKeys = {
   childrenPrefix: () => ["workspace-children"] as const,
   childrenPath: (path: string) => ["workspace-children", path] as const,
   children: (path: string, id: string | undefined, pageSize: 100 | 200) => ["workspace-children", path, path === "/" ? undefined : id, pageSize] as const,
+  nodesPrefix: () => ["workspace-nodes"] as const,
+  railNodes: () => ["workspace-nodes", "rail"] as const,
+  nodes: (query: WorkspaceNodesQuery) => ["workspace-nodes", "list", query] as const,
   nodePrefix: () => ["workspace-node"] as const,
   node: (target: { path?: string; nodeID?: string }) => ["workspace-node", target] as const,
   quickOpenPrefix: () => ["workspace-quick-open"] as const,
   quickOpen: (text: string) => ["workspace-quick-open", text] as const,
+};
+
+export type WorkspaceNodeMatch = Schemas["http.WorkspaceNodeMatchResp"];
+export type WorkspaceNodesQuery = {
+  kind?: "directory" | "document" | "table" | "dashboard";
+  nameContains?: string;
+  sort?: "updated_desc" | "name_asc";
 };
 
 const readOptions = {
@@ -83,6 +93,38 @@ export const readWorkspaceChildren = (path: string, after?: string, signal?: Abo
 );
 export const childContinuation = (entries: WorkspaceNode[], limit = childLimit) =>
   entries.length === limit && entries.at(-1)?.path ? basename(entries.at(-1)!.path!) : undefined;
+
+export const readWorkspaceNodes = (
+  query: WorkspaceNodesQuery & { after?: string; limit?: number },
+  signal?: AbortSignal,
+) =>
+  unwrap<WorkspaceNodeMatch[]>(
+    client.GET("/api/v1/workspace/nodes", {
+      params: {
+        query: {
+          ...(query.kind ? { kind: query.kind } : {}),
+          ...(query.nameContains ? { nameContains: query.nameContains } : {}),
+          ...(query.sort ? { sort: query.sort } : {}),
+          ...(query.after ? { after: query.after } : {}),
+          limit: query.limit ?? 100,
+        },
+      },
+      signal,
+    }),
+  );
+
+export function useWorkspaceNodes(
+  query: WorkspaceNodesQuery,
+  enabled = true,
+  pageSize = 100,
+) {
+  return useWorkspacePages(
+    workspaceKeys.nodes(query),
+    (after, signal) => readWorkspaceNodes({ ...query, after, limit: pageSize }, signal),
+    (entries) => (entries.length === pageSize ? entries.at(-1)?.nodeID : undefined),
+    { enabled, gcTime: undefined },
+  );
+}
 
 export function useWorkspaceChildren(
   path: string,

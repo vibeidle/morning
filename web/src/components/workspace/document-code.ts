@@ -15,9 +15,63 @@ import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 
 const grammars = new Map(Object.entries({ bash, css, go, javascript, json, python, sql, typescript, xml, yaml }));
-const aliases = new Map(Object.entries({ ts: "typescript", js: "javascript", sh: "bash", py: "python", html: "xml", yml: "yaml" }));
+const aliases = new Map(Object.entries({
+  ts: "typescript",
+  tsx: "typescript",
+  js: "javascript",
+  jsx: "javascript",
+  sh: "bash",
+  shell: "bash",
+  zsh: "bash",
+  py: "python",
+  html: "xml",
+  svg: "xml",
+  yml: "yaml",
+}));
 const highlighter = hljs.newInstance();
 for (const [language, grammar] of grammars) highlighter.registerLanguage(language, grammar);
+
+export const CODE_LANGUAGE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "", label: "" },
+  { value: "go", label: "Go" },
+  { value: "typescript", label: "TypeScript" },
+  { value: "javascript", label: "JavaScript" },
+  { value: "json", label: "JSON" },
+  { value: "sql", label: "SQL" },
+  { value: "python", label: "Python" },
+  { value: "bash", label: "Bash" },
+  { value: "yaml", label: "YAML" },
+  { value: "css", label: "CSS" },
+  { value: "xml", label: "HTML / XML" },
+];
+
+const displayLabels = new Map<string, string>([
+  ["go", "Go"],
+  ["ts", "TypeScript"],
+  ["tsx", "TypeScript"],
+  ["typescript", "TypeScript"],
+  ["js", "JavaScript"],
+  ["jsx", "JavaScript"],
+  ["javascript", "JavaScript"],
+  ["json", "JSON"],
+  ["sql", "SQL"],
+  ["py", "Python"],
+  ["python", "Python"],
+  ["sh", "Bash"],
+  ["shell", "Bash"],
+  ["bash", "Bash"],
+  ["yml", "YAML"],
+  ["yaml", "YAML"],
+  ["css", "CSS"],
+  ["html", "HTML"],
+  ["xml", "XML"],
+]);
+
+export function codeLanguageLabel(language: string | undefined, fallback: string): string {
+  const trimmed = (language ?? "").trim();
+  if (!trimmed) return fallback;
+  return displayLabels.get(trimmed.toLowerCase()) ?? trimmed;
+}
 
 function syntaxClass(element: Element | null) {
   if (!element) return;
@@ -27,18 +81,17 @@ function syntaxClass(element: Element | null) {
   if (element.matches(".hljs-comment")) return "document-code-comment";
 }
 
-type Highlight = { from: number; to: number; className: string };
+export type HighlightToken = { from: number; to: number; className: string };
 
-function highlights(node: ProseNode): Highlight[] {
-  const label = String(node.attrs.language).toLowerCase();
+export function highlightCodeText(text: string, rawLanguage: string): HighlightToken[] {
+  const label = rawLanguage.trim().toLowerCase();
   const language = aliases.get(label) ?? label;
-  if (!grammars.has(language) || !node.textContent) return [];
-  const text = node.textContent;
-  if (text.includes("\r")) return [];
+  if (!grammars.has(language) || !text || text.includes("\r")) return [];
+  if (typeof document === "undefined") return [];
   const template = document.createElement("template");
   template.innerHTML = highlighter.highlight(text, { language }).value;
   if (template.content.textContent !== text) return [];
-  const tokens: Highlight[] = [];
+  const tokens: HighlightToken[] = [];
   const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
   let offset = 0;
   for (let textNode = walker.nextNode(); textNode; textNode = walker.nextNode()) {
@@ -60,14 +113,14 @@ function highlights(node: ProseNode): Highlight[] {
 }
 
 export const documentCodeColors = $prose(() => {
-  const cache = new WeakMap<ProseNode, Highlight[]>();
+  const cache = new WeakMap<ProseNode, HighlightToken[]>();
   const decorate = (doc: ProseNode) => {
     const decorations: Decoration[] = [];
     doc.descendants((node, position) => {
       if (node.type.name !== "code_block") return;
       let tokens = cache.get(node);
       if (!tokens) {
-        tokens = highlights(node);
+        tokens = highlightCodeText(node.textContent, String(node.attrs.language ?? ""));
         cache.set(node, tokens);
       }
       if (tokens.length) decorations.push(Decoration.node(position, position + node.nodeSize, { class: "document-code-highlighted" }));
