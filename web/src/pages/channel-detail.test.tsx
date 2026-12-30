@@ -169,7 +169,7 @@ it("retries the failed contacts continuation instead of rereading page one", asy
 it("opens a granted Channel with only the sharing APIs", async () => {
   const paths = mount(() => [], false, false, undefined, undefined, "/channels/ch_tasks/info");
   expect(await screen.findByText(channelsText.noTasks)).toBeTruthy();
-  expect(screen.queryByText(channelsText.accountNames)).toBeNull();
+  expect(screen.queryByText(channelsText.basicInfoSection)).toBeNull();
   expect(paths).toEqual(new Set(["/api/v1/channels/{channelID}", "/api/v1/channels/{channelID}/tasks", "/api/v1/channels/{channelID}/tools"]));
 });
 
