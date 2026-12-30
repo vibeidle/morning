@@ -2001,3 +2001,252 @@ func (w *workspaceErrorInsertStub) Insert(ctx context.Context, target, input jso
 	}
 	return w.WorkspaceTables.Insert(ctx, target, input, headerID)
 }
+
+type milliValidatingLedgerChannels struct {
+	mu   sync.Mutex
+	ch   model.Channel
+	msgs map[string][]model.Message
+}
+
+func (c *milliValidatingLedgerChannels) GetChannel(_ context.Context, _ string) (model.Channel, error) {
+	return c.ch, nil
+}
+
+func (c *milliValidatingLedgerChannels) GetSession(_ context.Context, _ base.ChannelID, key string) (model.Session, error) {
+	return model.Session{ID: key, ChannelID: c.ch.ID, Name: key}, nil
+}
+
+func (c *milliValidatingLedgerChannels) ListMessages(_ context.Context, _ base.ChannelID, q model.MessageQuery) (model.MessagePage, error) {
+	c.mu.Lock()
+	all := slices.Clone(c.msgs[q.SessionID])
+	c.mu.Unlock()
+
+	var origStart, origEnd time.Time
+	var milliStart, milliEnd time.Time
+	if q.Start != "" {
+		origStart, _ = time.Parse(time.RFC3339Nano, q.Start)
+		milliStart = time.UnixMilli(origStart.UnixMilli()).UTC()
+	}
+	if q.End != "" {
+		origEnd, _ = time.Parse(time.RFC3339Nano, q.End)
+		milliEnd = time.UnixMilli(origEnd.UnixMilli()).UTC()
+	}
+	var items []model.Message
+	for _, m := range all {
+		mt := time.UnixMilli(m.Time.UnixMilli()).UTC()
+		if !milliStart.IsZero() && mt.Before(milliStart) {
+			continue
+		}
+		if !milliEnd.IsZero() && !mt.Before(milliEnd) {
+			continue
+		}
+		items = append(items, m)
+	}
+	for _, item := range items {
+		if !origStart.IsZero() && item.Time.Before(origStart) {
+			return model.MessagePage{}, errors.ErrUpstream.New("Channel returned a message outside the requested time range.")
+		}
+		if !origEnd.IsZero() && !item.Time.Before(origEnd) {
+			return model.MessagePage{}, errors.ErrUpstream.New("Channel returned a message outside the requested time range.")
+		}
+	}
+	return model.MessagePage{Items: items}, nil
+}
+
+func TestAnalyzeMapV09WaveB_SubMillisecondStartAlignedForMillisecondChannel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("new_message_after_boundary", func(t *testing.T) {
+		t.Parallel()
+		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+			ws := workspace.New(store, nil)
+			ch, err := store.EnsureChannel(t.Context(), "telegram", "v09-milli-edge")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ledgerPath := "/collections/Telegram/V09Milli/Ledger"
+			createLegacy7ColLedgerTable(t, adminCtx, ws, ledgerPath)
+			tablePath := "/collections/Telegram/V09Milli/Topics"
+			createPerspectiveTable(t, adminCtx, ws, tablePath)
+
+			tStart := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+			tEdge := time.Date(2026, 12, 30, 12, 41, 51, 0, time.UTC)
+			tNow1 := time.Date(2026, 12, 30, 12, 42, 0, 0, time.UTC)
+			tNew := time.Date(2026, 12, 30, 12, 43, 0, 0, time.UTC)
+			tNow2 := time.Date(2026, 12, 30, 12, 49, 0, 0, time.UTC)
+
+			var nowMu sync.Mutex
+			nowTime := tNow1
+			getNow := func() time.Time {
+				nowMu.Lock()
+				defer nowMu.Unlock()
+				return nowTime
+			}
+
+			chStub := &milliValidatingLedgerChannels{
+				ch: ch,
+				msgs: map[string][]model.Message{
+					"tg_1": {
+						{ChannelID: ch.ID, SessionID: "tg_1", ID: "m_edge", Time: tEdge, SenderID: "u1", SenderName: "Alice", Type: "text", Content: "EDGE_BOUNDARY_MSG"},
+					},
+				},
+			}
+			var seenPrompts []string
+			var promptMu sync.Mutex
+			llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+				txt := req.Messages[0].Text()
+				promptMu.Lock()
+				seenPrompts = append(seenPrompts, txt)
+				promptMu.Unlock()
+				topic := "Edge"
+				if strings.Contains(txt, "TAIL_NEW_MSG") {
+					topic = "NewTail"
+				}
+				raw, _ := json.Marshal(map[string]any{
+					"chunkSummary": topic,
+					"items":        []map[string]any{{"Topic": topic, "message": "⟦1⟧"}},
+				})
+				return llm.Response{Status: "completed", Text: string(raw)}, nil
+			})
+
+			svc := analyze.New(chStub, stubModels{}, llmStub, ws, nil, nil)
+			svc.SetRangeFetchPolicy(transcript.RangeFetchPolicy{Now: getNow})
+
+			out1, err := svc.Map(adminCtx, analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "tg_1",
+				Start: tStart.Format(time.RFC3339), End: tNow1.Format(time.RFC3339),
+				Prompt: "Extract", Table: tablePath, Ledger: ledgerPath,
+				Set: map[string]any{"讨论日期": "$anchor.date"},
+			})
+			if err != nil {
+				t.Fatalf("pass1 failed: %v", err)
+			}
+			if out1.Incremental == nil || !out1.Incremental.LedgerUpdated || len(out1.Incremental.MappedRanges) != 1 || out1.Incremental.MappedRanges[0].End != tEdge.Format(time.RFC3339Nano) {
+				t.Fatalf("pass1 expected coverage up to %s, got %+v", tEdge.Format(time.RFC3339Nano), out1.Incremental)
+			}
+
+			chStub.mu.Lock()
+			chStub.msgs["tg_1"] = append(chStub.msgs["tg_1"], model.Message{
+				ChannelID: ch.ID, SessionID: "tg_1", ID: "m_new", Time: tNew, SenderID: "u2", SenderName: "Bob", Type: "text", Content: "TAIL_NEW_MSG",
+			})
+			chStub.mu.Unlock()
+			nowMu.Lock()
+			nowTime = tNow2
+			nowMu.Unlock()
+			promptMu.Lock()
+			seenPrompts = nil
+			promptMu.Unlock()
+
+			out2, err := svc.Map(adminCtx, analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "tg_1",
+				Start: tStart.Format(time.RFC3339), End: tNow2.Format(time.RFC3339),
+				Prompt: "Extract", Table: tablePath, Ledger: ledgerPath,
+				Set: map[string]any{"讨论日期": "$anchor.date"},
+			})
+			if err != nil {
+				t.Fatalf("pass2 failed with upstream error on 1ns subStart: %v", err)
+			}
+			if out2.Coverage == nil || !out2.Coverage.Complete {
+				t.Fatalf("pass2 expected coverage.complete=true, got %+v", out2.Coverage)
+			}
+			if out2.Stats.TotalMessages != 1 {
+				t.Fatalf("pass2 expected only 1 new message (m_edge filtered out), got TotalMessages=%d", out2.Stats.TotalMessages)
+			}
+			promptMu.Lock()
+			for _, p := range seenPrompts {
+				if strings.Contains(p, "EDGE_BOUNDARY_MSG") {
+					t.Fatalf("pass2 must not re-extract already covered boundary message m_edge")
+				}
+			}
+			promptMu.Unlock()
+			if out2.Incremental == nil || !out2.Incremental.LedgerUpdated || len(out2.Incremental.MappedRanges) != 1 || out2.Incremental.MappedRanges[0].End != tNew.Format(time.RFC3339Nano) {
+				t.Fatalf("pass2 expected ledger coverage advanced to %s, got %+v", tNew.Format(time.RFC3339Nano), out2.Incremental)
+			}
+			tableTargetJSON, _ := json.Marshal(tablePath)
+			rows, err := ws.Rows(adminCtx, tableTargetJSON, jsontext.Value(`{"keys":"name","compact":false}`))
+			if err != nil || len(rows.Items) != 2 {
+				t.Fatalf("expected 2 distinct rows (Edge + NewTail), got len=%d err=%v", len(rows.Items), err)
+			}
+		})
+	})
+
+	t.Run("zero_new_messages_after_boundary", func(t *testing.T) {
+		t.Parallel()
+		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+			ws := workspace.New(store, nil)
+			ch, err := store.EnsureChannel(t.Context(), "telegram", "v09-milli-zero")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ledgerPath := "/collections/Telegram/V09Milli/ZeroLedger"
+			createLegacy7ColLedgerTable(t, adminCtx, ws, ledgerPath)
+			tablePath := "/collections/Telegram/V09Milli/ZeroTopics"
+			createPerspectiveTable(t, adminCtx, ws, tablePath)
+
+			tStart := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+			tEdge := time.Date(2026, 12, 30, 12, 41, 51, 0, time.UTC)
+			tNow1 := time.Date(2026, 12, 30, 12, 42, 0, 0, time.UTC)
+			tNow2 := time.Date(2026, 12, 30, 12, 49, 0, 0, time.UTC)
+
+			var nowMu sync.Mutex
+			nowTime := tNow1
+			getNow := func() time.Time {
+				nowMu.Lock()
+				defer nowMu.Unlock()
+				return nowTime
+			}
+
+			chStub := &milliValidatingLedgerChannels{
+				ch: ch,
+				msgs: map[string][]model.Message{
+					"tg_z": {
+						{ChannelID: ch.ID, SessionID: "tg_z", ID: "m_edge", Time: tEdge, SenderID: "u1", SenderName: "Alice", Type: "text", Content: "ONLY_EDGE_MSG"},
+					},
+				},
+			}
+			var llmCalls atomic.Int32
+			llmStub := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+				llmCalls.Add(1)
+				return llm.Response{Status: "completed", Text: `{"chunkSummary":"Edge","items":[{"Topic":"Edge","message":"⟦1⟧"}]}`}, nil
+			})
+
+			svc := analyze.New(chStub, stubModels{}, llmStub, ws, nil, nil)
+			svc.SetRangeFetchPolicy(transcript.RangeFetchPolicy{Now: getNow})
+
+			if _, err := svc.Map(adminCtx, analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "tg_z",
+				Start: tStart.Format(time.RFC3339), End: tNow1.Format(time.RFC3339),
+				Prompt: "Extract", Table: tablePath, Ledger: ledgerPath,
+				Set: map[string]any{"讨论日期": "$anchor.date"},
+			}); err != nil {
+				t.Fatalf("pass1 failed: %v", err)
+			}
+
+			nowMu.Lock()
+			nowTime = tNow2
+			nowMu.Unlock()
+			llmBefore := llmCalls.Load()
+
+			out2, err := svc.Map(adminCtx, analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "tg_z",
+				Start: tStart.Format(time.RFC3339), End: tNow2.Format(time.RFC3339),
+				Prompt: "Extract", Table: tablePath, Ledger: ledgerPath,
+				Set: map[string]any{"讨论日期": "$anchor.date"},
+			})
+			if err != nil {
+				t.Fatalf("pass2 with 0 new messages failed: %v", err)
+			}
+			if out2.Coverage == nil || !out2.Coverage.Complete {
+				t.Fatalf("pass2 expected coverage.complete=true, got %+v", out2.Coverage)
+			}
+			if out2.Stats.TotalMessages != 0 || llmCalls.Load() != llmBefore {
+				t.Fatalf("pass2 expected 0 new messages and 0 LLM calls, got total=%d llmDelta=%d", out2.Stats.TotalMessages, llmCalls.Load()-llmBefore)
+			}
+			if out2.Incremental == nil || out2.Incremental.LedgerUpdated || len(out2.Incremental.MappedRanges) != 0 {
+				t.Fatalf("pass2 with 0 new messages in near-now tail must not fabricate coverage, got %+v", out2.Incremental)
+			}
+		})
+	})
+}

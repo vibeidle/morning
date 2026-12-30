@@ -4181,8 +4181,8 @@ func resolveItemIdentities(item map[string]jsontext.Value, fields []model.TableF
 }
 
 // fetchRangeMessages loads messages in the inclusive [start, end] window using backward Before:"END" paging.
-// MessageQuery.End is an exclusive upper bound (< End) normalized to microsecond precision in storage,
-// so the storage query expands End by 1ms and Go enforces exact <= end filtering.
+// Upstream channels may truncate timestamps to millisecond precision and enforce strict query-range checks,
+// so the outbound query aligns Start downward and End upward to millisecond boundaries while Go enforces exact [start, end] filtering.
 func (s *Service) fetchRangeMessages(
 	ctx context.Context,
 	channelID base.ChannelID,
@@ -4202,8 +4202,10 @@ func (s *Service) fetchRangeMessagesWithBudget(
 	start, end time.Time,
 	startMsgID, afterMsgID, endMsgID string,
 ) ([]model.Message, []model.Message, model.RangeCoverage, error) {
-	startISO := start.UTC().Format(time.RFC3339Nano)
-	endISO := end.UTC().Add(time.Millisecond).Format(time.RFC3339Nano)
+	queryStart := start.UTC().Truncate(time.Millisecond)
+	queryEnd := end.UTC().Truncate(time.Millisecond).Add(time.Millisecond)
+	startISO := queryStart.Format(time.RFC3339Nano)
+	endISO := queryEnd.Format(time.RFC3339Nano)
 
 	fetched, err := transcript.FetchRange(ctx, func(callCtx context.Context, q model.MessageQuery) (model.MessagePage, error) {
 		return s.channels.ListMessages(callCtx, channelID, q)
