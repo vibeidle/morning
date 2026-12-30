@@ -2,13 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ChevronRight,
-  Info,
   PauseCircle,
   SlidersHorizontal,
   Terminal,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { localizeScanFindingMessage, permissionMeta, sourceDisplayLabel } from "@/components/plugins/plugin-ui-meta";
+import { PluginScanFindingsList } from "@/components/plugins/scan-findings";
+import { permissionMeta, sourceDisplayLabel } from "@/components/plugins/plugin-ui-meta";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Badge, Skeleton } from "@/components/ui/display";
@@ -826,34 +826,13 @@ function PluginSwitchVersionDialogBody({
             {(hasExec || findings.length > 0) && needsApproval && (
               <section className="grid gap-1.5">
                 <h3 className="text-xs font-semibold text-foreground">{pt("SwitchVersionExecGroup")}</h3>
-                <div className="divide-y divide-border-subtle rounded-card border bg-card">
-                  {hasExec && (
-                    <div className="flex items-start gap-2.5 px-3.5 py-2.5">
-                      <Terminal className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                      <div className="text-sm font-medium text-foreground">{pt("PermExec")}</div>
-                    </div>
-                  )}
-                  {findings.map((f, idx) => {
-                    const isWarn = isWarningScanFinding(f);
-                    return (
-                      <div key={idx} className="flex items-start gap-2.5 px-3.5 py-2.5">
-                        {isWarn ? (
-                          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                        ) : (
-                          <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className={isWarn ? "text-sm font-medium text-foreground" : "text-sm text-foreground"}>
-                            {localizeScanFindingMessage(f.message)}
-                          </div>
-                          <div className="font-mono text-xs text-muted-foreground">
-                            {f.file}{f.line ? `:${f.line}` : ""}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                {hasExec && (
+                  <div className="flex items-start gap-2.5 rounded-card border bg-card px-3.5 py-2.5">
+                    <Terminal className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+                    <div className="text-sm font-medium text-foreground">{pt("PermExec")}</div>
+                  </div>
+                )}
+                {findings.length > 0 && <PluginScanFindingsList findings={findings} />}
               </section>
             )}
 
@@ -1064,34 +1043,13 @@ export function PluginArchiveUpdateDialog({
             {(hasExec || findings.length > 0) && needsApproval && (
               <section className="grid gap-1.5">
                 <h3 className="text-xs font-semibold text-foreground">{pt("SwitchVersionExecGroup")}</h3>
-                <div className="divide-y divide-border-subtle rounded-card border bg-card">
-                  {hasExec && (
-                    <div className="flex items-start gap-2.5 px-3.5 py-2.5">
-                      <Terminal className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                      <div className="text-sm font-medium text-foreground">{pt("PermExec")}</div>
-                    </div>
-                  )}
-                  {findings.map((f, idx) => {
-                    const isWarn = isWarningScanFinding(f);
-                    return (
-                      <div key={idx} className="flex items-start gap-2.5 px-3.5 py-2.5">
-                        {isWarn ? (
-                          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                        ) : (
-                          <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className={isWarn ? "text-sm font-medium text-foreground" : "text-sm text-foreground"}>
-                            {localizeScanFindingMessage(f.message)}
-                          </div>
-                          <div className="font-mono text-xs text-muted-foreground">
-                            {f.file}{f.line ? `:${f.line}` : ""}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                {hasExec && (
+                  <div className="flex items-start gap-2.5 rounded-card border bg-card px-3.5 py-2.5">
+                    <Terminal className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+                    <div className="text-sm font-medium text-foreground">{pt("PermExec")}</div>
+                  </div>
+                )}
+                {findings.length > 0 && <PluginScanFindingsList findings={findings} />}
               </section>
             )}
 

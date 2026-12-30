@@ -74,7 +74,7 @@ it("lists installed plugin metadata and opens standalone detail with rendered Ma
   });
 
   renderAt("/settings/plugins");
-  expect(await screen.findByText("Allowed package description")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "local.allowed" })).toBeTruthy();
   expect(screen.getByText("1.2.0")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "local.allowed" }));
   expect(await screen.findByRole("heading", { name: "Guide Heading" })).toBeTruthy();
@@ -93,7 +93,7 @@ it("shows retryable error state when plugin list fails and recovers on retry", a
   expect(await screen.findByRole("alert")).toBeTruthy();
   fail = false;
   fireEvent.click(screen.getByRole("button", { name: wt("Retry") }));
-  expect(await screen.findByText("Allowed package description")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "local.allowed" })).toBeTruthy();
 });
 
 it("keeps disabled rows manageable and toggles lifecycle + uninstall", async () => {
@@ -102,6 +102,11 @@ it("keeps disabled rows manageable and toggles lifecycle + uninstall", async () 
   const calls: string[] = [];
   vi.spyOn(client, "GET").mockImplementation(async (path) => {
     if (path === "/api/v1/plugins/jobs") return result({ items: [] });
+    if (path === "/api/v1/plugin-services") return result({ items: [] });
+    if (path === "/api/v1/plugins/{name}") {
+      return result({ ...basePkg, enabled, automationGroups: [], standaloneRules: [], skills: [] });
+    }
+    if (path === "/api/v1/plugins/{name}/docs") return result({ name: "local.allowed", documents: [] });
     if (path === "/api/v1/plugins/{name}/in-use") {
       return result({ acceptedMounts: 0, activeAutomations: 0, ownTables: 0, pinnedPages: 0 });
     }
@@ -127,7 +132,8 @@ it("keeps disabled rows manageable and toggles lifecycle + uninstall", async () 
   fireEvent.click(screen.getByRole("switch", { name: /启用 local\.allowed|Enable local\.allowed/i }));
   await waitFor(() => expect(calls).toEqual(["disable", "enable"]));
 
-  fireEvent.keyDown(screen.getByRole("button", { name: /local\.allowed.*更多操作|More actions for local\.allowed/i }), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("button", { name: /设置|Settings/i }));
+  fireEvent.keyDown(await screen.findByRole("button", { name: /更多操作|More actions/i }), { key: "ArrowDown" });
   fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: /卸载|Uninstall/i }));
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /卸载|Uninstall/i }));
   await waitFor(() => expect(calls).toEqual(["disable", "enable", "uninstall"]));

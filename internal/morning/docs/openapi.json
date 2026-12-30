@@ -14232,19 +14232,51 @@
                 ],
                 "type": "object"
             },
+            "http.PluginScanFindingLocationResp": {
+                "properties": {
+                    "file": {
+                        "description": "File is the package-relative path of the occurrence.",
+                        "type": "string"
+                    },
+                    "line": {
+                        "description": "Line is the 1-indexed line number when applicable.",
+                        "type": "integer"
+                    },
+                    "snippet": {
+                        "description": "Snippet is a bounded excerpt of the matched line.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "file"
+                ],
+                "type": "object"
+            },
             "http.PluginScanFindingResp": {
                 "properties": {
                     "category": {
                         "description": "Category classifies the static finding type.",
                         "type": "string"
                     },
+                    "count": {
+                        "description": "Count is the total deduplicated occurrence count for this finding.",
+                        "type": "integer"
+                    },
                     "file": {
-                        "description": "File is the package-relative path of the finding.",
+                        "description": "File is the package-relative path of the first occurrence.",
                         "type": "string"
                     },
                     "line": {
-                        "description": "Line is the 1-indexed line number when applicable.",
+                        "description": "Line is the 1-indexed line number of the first occurrence when applicable.",
                         "type": "integer"
+                    },
+                    "locations": {
+                        "description": "Locations lists sorted, deduplicated file/line occurrences.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.PluginScanFindingLocationResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     },
                     "message": {
                         "description": "Message describes the finding.",
@@ -14259,7 +14291,11 @@
                         "type": "string"
                     },
                     "snippet": {
-                        "description": "Snippet is a bounded excerpt of the matched line.",
+                        "description": "Snippet is a bounded excerpt of the first matched line.",
+                        "type": "string"
+                    },
+                    "target": {
+                        "description": "Target is the normalized aggregation key (for example an external hostname or binary path).",
                         "type": "string"
                     }
                 },

@@ -246,10 +246,17 @@ describe("Wave F1: Settings -> Plugins & Standalone Detail", () => {
       tools: [],
     };
 
+    const byName = new Map([gitLocalPkg, devPkg, brokenPkg, pendingPkg].map((p) => [p.name, p]));
     const deleteSpy = vi.spyOn(client, "DELETE").mockResolvedValue(ok({ name: "expense-log", uninstalled: true }) as never);
-    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    vi.spyOn(client, "GET").mockImplementation((async (path: string, opts?: { params?: { path?: { name?: string } } }) => {
       if (path === "/api/v1/plugins") return ok({ items: [gitLocalPkg, devPkg, brokenPkg, pendingPkg] });
+      if (path === "/api/v1/plugins/{name}") {
+        const target = byName.get(opts?.params?.path?.name ?? "");
+        return ok(target ? { ...target, automationGroups: [], standaloneRules: [], skills: [] } : {});
+      }
+      if (path === "/api/v1/plugins/{name}/docs") return ok({ name: opts?.params?.path?.name ?? "", documents: [] });
       if (path === "/api/v1/plugins/jobs") return ok({ items: [] });
+      if (path === "/api/v1/plugin-services") return ok({ items: [] });
       if (path === "/api/v1/views/plugins") return ok({ items: [], sidebarOrder: [] });
       if (path === "/api/v1/plugin-settings") {
         return ok({ checkUpdatesEnabled: true, defaultAutoUpdate: "manual", pinNewPagesDefault: true, sidebarOrder: [], replacementOrder: {} });
@@ -260,7 +267,7 @@ describe("Wave F1: Settings -> Plugins & Standalone Detail", () => {
       return ok({ items: [] });
     }) as never);
 
-    renderApp("/settings/plugins");
+    const { router } = renderApp("/settings/plugins");
 
     expect(await screen.findByText("报销记录")).toBeTruthy();
     const settingsNav = within(screen.getByRole("navigation", { name: "设置" }));
@@ -270,7 +277,8 @@ describe("Wave F1: Settings -> Plugins & Standalone Detail", () => {
     expect(screen.getByText(pluginsChinese.StatusLoadFailed)).toBeTruthy();
     expect(screen.getByText(pluginsChinese.StatusPendingApproval)).toBeTruthy();
 
-    fireEvent.keyDown(screen.getByRole("button", { name: "expense-log 的更多操作" }), { key: "ArrowDown" });
+    await router.navigate({ to: "/settings/plugins/installed/$name", params: { name: "expense-log" }, search: {} });
+    fireEvent.keyDown(await screen.findByRole("button", { name: pluginsChinese.MoreActions }), { key: "ArrowDown" });
     fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: pluginsChinese.Uninstall }));
     let dlg = within(await screen.findByRole("dialog"));
     expect(dlg.getByRole("alert").textContent).toContain("包含 Git 仓库");
@@ -283,13 +291,15 @@ describe("Wave F1: Settings -> Plugins & Standalone Detail", () => {
       }),
     );
 
-    fireEvent.keyDown(screen.getByRole("button", { name: "dev-helper 的更多操作" }), { key: "ArrowDown" });
+    await router.navigate({ to: "/settings/plugins/installed/$name", params: { name: "dev-helper" }, search: {} });
+    fireEvent.keyDown(await screen.findByRole("button", { name: pluginsChinese.MoreActions }), { key: "ArrowDown" });
     fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: pluginsChinese.Uninstall }));
     dlg = within(await screen.findByRole("dialog"));
     expect(dlg.getByText(/仅解除挂载，不删除外部源码目录 \/Users\/dev\/helper/)).toBeTruthy();
     fireEvent.click(dlg.getByRole("button", { name: "取消" }));
 
-    fireEvent.keyDown(screen.getByRole("button", { name: "broken-pkg 的更多操作" }), { key: "ArrowDown" });
+    await router.navigate({ to: "/settings/plugins/installed/$name", params: { name: "broken-pkg" }, search: {} });
+    fireEvent.keyDown(await screen.findByRole("button", { name: pluginsChinese.MoreActions }), { key: "ArrowDown" });
     fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: pluginsChinese.Uninstall }));
     dlg = within(await screen.findByRole("dialog"));
     expect(dlg.getByText(pluginsChinese.UninstallDirMissingLead)).toBeTruthy();

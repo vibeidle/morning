@@ -874,8 +874,15 @@ func (s *Service) AssessPluginToolApproval(ctx context.Context, toolID string, a
 						var pkgFindings []scan.Finding
 						if json.Unmarshal(assess.Findings, &pkgFindings) == nil {
 							for _, f := range pkgFindings {
-								if len(in.Names) > 1 && f.File != "" {
-									f.File = existing.Name + ":" + f.File
+								if len(in.Names) > 1 {
+									if f.File != "" {
+										f.File = existing.Name + ":" + f.File
+									}
+									for i := range f.Locations {
+										if f.Locations[i].File != "" {
+											f.Locations[i].File = existing.Name + ":" + f.Locations[i].File
+										}
+									}
 								}
 								mergedFindings = append(mergedFindings, f)
 							}

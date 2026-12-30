@@ -10567,13 +10567,25 @@ export interface components {
             kv: components["schemas"]["http.PluginRuntimeKVEntryResp"][];
             name: string;
         };
-        "http.PluginScanFindingResp": {
-            /** @description Category classifies the static finding type. */
-            category: string;
-            /** @description File is the package-relative path of the finding. */
+        "http.PluginScanFindingLocationResp": {
+            /** @description File is the package-relative path of the occurrence. */
             file: string;
             /** @description Line is the 1-indexed line number when applicable. */
             line?: number;
+            /** @description Snippet is a bounded excerpt of the matched line. */
+            snippet?: string;
+        };
+        "http.PluginScanFindingResp": {
+            /** @description Category classifies the static finding type. */
+            category: string;
+            /** @description Count is the total deduplicated occurrence count for this finding. */
+            count?: number;
+            /** @description File is the package-relative path of the first occurrence. */
+            file: string;
+            /** @description Line is the 1-indexed line number of the first occurrence when applicable. */
+            line?: number;
+            /** @description Locations lists sorted, deduplicated file/line occurrences. */
+            locations?: components["schemas"]["http.PluginScanFindingLocationResp"][];
             /** @description Message describes the finding. */
             message: string;
             /**
@@ -10581,8 +10593,10 @@ export interface components {
              * @enum {string}
              */
             severity: "warn" | "note";
-            /** @description Snippet is a bounded excerpt of the matched line. */
+            /** @description Snippet is a bounded excerpt of the first matched line. */
             snippet?: string;
+            /** @description Target is the normalized aggregation key (for example an external hostname or binary path). */
+            target?: string;
         };
         "http.PluginServiceResp": {
             argv: string[];

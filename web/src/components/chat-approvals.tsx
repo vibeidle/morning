@@ -13,7 +13,7 @@ import {
   ShieldX,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { localizeScanFindingMessage } from "@/components/plugins/plugin-ui-meta";
+import { PluginScanFindingsList, type PluginScanFindingItem, type PluginScanFindingLocation } from "@/components/plugins/scan-findings";
 import { Button } from "@/components/ui/button";
 import { LoadError } from "@/components/ui/display";
 import { Textarea } from "@/components/ui/form";
@@ -50,13 +50,6 @@ function formatArgsPreview(args: Record<string, unknown> | undefined): string {
 type ApprovalCapabilityItem = {
   label: string;
   detail: string;
-};
-
-type ApprovalFindingItem = {
-  severity: string;
-  file?: string;
-  line?: number;
-  message: string;
 };
 
 function summarizeCapabilityObject(raw: Record<string, unknown>): string[] {
@@ -98,19 +91,37 @@ function parseApprovalCapabilities(raw: unknown): ApprovalCapabilityItem[] {
   return summary.length > 0 ? [{ label: "", detail: summary.join(" · ") }] : [];
 }
 
-function parseApprovalFindings(raw: unknown): ApprovalFindingItem[] {
+function parseApprovalFindings(raw: unknown): PluginScanFindingItem[] {
   if (!Array.isArray(raw)) return [];
-  const items: ApprovalFindingItem[] = [];
+  const items: PluginScanFindingItem[] = [];
   for (const entry of raw) {
     if (!entry || typeof entry !== "object") continue;
     const rec = entry as Record<string, unknown>;
     const message = typeof rec.message === "string" ? rec.message : "";
     if (!message) continue;
+    const locations: PluginScanFindingLocation[] = [];
+    if (Array.isArray(rec.locations)) {
+      for (const rawLoc of rec.locations) {
+        if (!rawLoc || typeof rawLoc !== "object") continue;
+        const loc = rawLoc as Record<string, unknown>;
+        if (typeof loc.file !== "string" || !loc.file) continue;
+        locations.push({
+          file: loc.file,
+          line: typeof loc.line === "number" ? loc.line : undefined,
+          snippet: typeof loc.snippet === "string" ? loc.snippet : undefined,
+        });
+      }
+    }
     items.push({
       severity: typeof rec.severity === "string" ? rec.severity : "note",
+      category: typeof rec.category === "string" ? rec.category : undefined,
       file: typeof rec.file === "string" ? rec.file : undefined,
       line: typeof rec.line === "number" ? rec.line : undefined,
+      snippet: typeof rec.snippet === "string" ? rec.snippet : undefined,
       message,
+      count: typeof rec.count === "number" ? rec.count : undefined,
+      target: typeof rec.target === "string" ? rec.target : undefined,
+      locations: locations.length > 0 ? locations : undefined,
     });
   }
   return items;
@@ -456,23 +467,12 @@ export function ChatApprovalCard({
         )}
 
         {findingItems.length > 0 && (
-          <div data-approval-findings="" className="space-y-1 rounded-lg border border-border-subtle px-2.5 py-2 text-xs">
-            <div className="font-medium text-foreground">{assistantText.approvalFindings}</div>
-            <ul className="space-y-0.5 text-muted-foreground">
-              {findingItems.map((finding, idx) => (
-                <li key={idx} className="break-words">
-                  <span className={cn("mr-1.5 font-mono text-[11px] uppercase", finding.severity === "warn" ? "text-warning" : "text-muted-foreground")}>
-                    {finding.severity}
-                  </span>
-                  {finding.file && (
-                    <code className="mr-1.5 font-mono text-[11px]">
-                      {finding.file}{finding.line ? `:${finding.line}` : ""}
-                    </code>
-                  )}
-                  <span>{localizeScanFindingMessage(finding.message)}</span>
-                </li>
-              ))}
-            </ul>
+          <div data-approval-findings="">
+            <PluginScanFindingsList
+              findings={findingItems}
+              title={assistantText.approvalFindings}
+              compact
+            />
           </div>
         )}
 

@@ -6,7 +6,6 @@ import {
   Bot,
   Check,
   ChevronsUpDown,
-  Info,
   LayoutDashboard,
   ListChecks,
   MoreHorizontal,
@@ -20,7 +19,6 @@ import { toast } from "sonner";
 import { Page, PageHeader } from "@/components/layout/page";
 import {
   hostPageLabel,
-  localizeScanFindingMessage,
   permissionMeta,
   PluginIconTile,
   riskHint,
@@ -28,6 +26,7 @@ import {
   SegmentedControl,
   slotLabel,
 } from "@/components/plugins/plugin-ui-meta";
+import { PluginScanFindingsList } from "@/components/plugins/scan-findings";
 import { Button } from "@/components/ui/button";
 import { Badge, LoadError, Skeleton } from "@/components/ui/display";
 import { Checkbox } from "@/components/ui/form";
@@ -39,7 +38,6 @@ import {
   isArchiveSpec,
   isCommitSHA,
   isIncompatibleMorningVersion,
-  isWarningScanFinding,
   parseGitHubSpec,
   parsePluginSourceInput,
   PERMISSION_ORDER,
@@ -861,27 +859,8 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                       );
                     })
                   )}
-                  {(preview.findings ?? []).map((f, idx) => {
-                    const isWarning = isWarningScanFinding(f);
-                    return (
-                      <li key={idx} className="flex items-start gap-2.5 text-sm">
-                        {isWarning ? (
-                          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                        ) : (
-                          <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className={cn(isWarning ? "font-medium text-foreground" : "text-muted-foreground")}>
-                            {localizeScanFindingMessage(f.message)}
-                          </div>
-                          <div className="font-mono text-xs text-muted-foreground wrap-anywhere">
-                            {f.file}{f.line ? `:${f.line}` : ""}
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
                   {!perms.includes("net") &&
+                    !(preview.findings ?? []).some((f) => f.category === "external_network") &&
                     ((preview.domains?.length ?? 0) > 0 || (preview.approvedCapabilities?.domains?.length ?? 0) > 0) && (
                       <li className="flex items-start gap-2.5 text-sm">
                         <AlertTriangle className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -894,6 +873,10 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                       </li>
                     )}
                 </ul>
+
+                {(preview.findings?.length ?? 0) > 0 && (
+                  <PluginScanFindingsList findings={preview.findings} className="mt-1" />
+                )}
               </div>
 
               {includesRows.length > 0 && (
