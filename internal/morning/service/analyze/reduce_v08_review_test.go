@@ -22,7 +22,11 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
 	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/workflow"
+	workflowdb "github.com/vibeidle/morning/internal/workflow/db"
+	execution "github.com/vibeidle/morning/internal/workflow/model"
 	"github.com/vibeidle/morning/pkg/database"
+	"github.com/vibeidle/morning/pkg/database/sqltype"
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
@@ -1363,6 +1367,120 @@ func TestAnalyzeReduceV08_ReviewR2_ColonAtSessionIDsInM2AndM4(t *testing.T) {
 		}
 		if out.OmittedTopClusters[0].AnchorURI != anchor2 {
 			t.Fatalf("omitted anchorURI = %q, want %q", out.OmittedTopClusters[0].AnchorURI, anchor2)
+		}
+	})
+}
+
+func TestAnalyzeReduceV08_FinalGateM1_WorkflowBatchPanicCountsFailure(t *testing.T) {
+	t.Parallel()
+	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, h *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		tablePath := "/collections/Test/FinalGateM1_FlowPanic"
+		body := fmt.Sprintf(`{
+			"path": %q,
+			"fields": [
+				{"name": "Topic", "kind": "text", "primary": true},
+				{"name": "Body", "kind": "text"}
+			]
+		}`, tablePath)
+		if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
+			t.Fatalf("CreateTable: %+v %v", res, err)
+		}
+
+		pad := strings.Repeat("alpha beta gamma delta ", 35)
+		rows := make([]map[string]any, 0, 24)
+		for i := range 24 {
+			rows = append(rows, map[string]any{
+				"Topic": fmt.Sprintf("Item %02d", i+1),
+				"Body":  pad,
+			})
+		}
+		mustInsertRows(t, adminCtx, ws, tablePath, rows)
+
+		var panickedOnce atomic.Bool
+		llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+			txt := req.Messages[0].Text()
+			if strings.Contains(txt, "STAGE1_CANDIDATES:") {
+				cands := extractHandles(txt, reCandidateHandle)
+				raw, _ := json.Marshal(map[string]any{
+					"events": []map[string]any{{
+						"title":         "Surviving Batches Event",
+						"pool":          "hot",
+						"candidateRefs": cands[:min(2, len(cands))],
+						"facts":         []string{"Built from surviving batches"},
+					}},
+					"omittedTopClusters": []map[string]any{},
+				})
+				return llm.Response{Status: "completed", Text: string(raw)}, nil
+			}
+			if panickedOnce.CompareAndSwap(false, true) {
+				panic("injected stage1 batch panic")
+			}
+			rowRefs := extractHandles(txt, reRowHandle)
+			raw, _ := json.Marshal(map[string]any{
+				"candidates": []map[string]any{{
+					"pool":     "hot",
+					"title":    "Batch " + rowRefs[0],
+					"rowRefs":  rowRefs[:1],
+					"keyFacts": []string{"Fact"},
+				}},
+			})
+			return llm.Response{Status: "completed", Text: string(raw)}, nil
+		})
+
+		svc := analyze.New(nil, fixedModels{resolved: llm.ResolvedModel{
+			ModelID: "big", Protocol: llm.ProtocolCompletions,
+			Info: llm.ModelInfo{Kind: llm.KindLLM, ContextWindow: 128000},
+		}}, llmStub, ws, nil, nil)
+		svc.SetChunkBudget(1200)
+
+		wfStore := workflowdb.New(h)
+		if err := wfStore.Migrate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		engine, err := workflow.New(t.Context(), wfStore, 2, 4, func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(engine.Close)
+
+		runID := base.NewRunID()
+		var out analyze.ReduceOutput
+		var reduceErr error
+		done := make(chan struct{})
+		_, err = engine.ClaimForeground(t.Context(), func() (execution.Run, error) {
+			cfgRaw, _ := sqltype.EncodeJSON(model.RunConfig{})
+			return execution.Run{
+				ID:          runID,
+				OriginKind:  model.RunOriginAPI,
+				MaxParallel: 4,
+				Config:      cfgRaw,
+			}, nil
+		}, func(ctx context.Context, _ execution.Run, flow *workflow.Flow) (workflow.Outcome, error) {
+			ctx = workflow.WithFlow(ctx, flow)
+			ctx = auth.WithPrincipal(ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+			out, reduceErr = svc.Reduce(ctx, analyze.ReduceInput{
+				Table:  tablePath,
+				Prompt: "Synthesize",
+			})
+			return workflow.Outcome{Status: "succeeded"}, reduceErr
+		}, func(_ context.Context, _ execution.Run) error {
+			close(done)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		if reduceErr != nil {
+			t.Fatalf("Reduce failed: %v", reduceErr)
+		}
+		if out.Coverage.BatchCount < 3 {
+			t.Fatalf("expected >=3 batches, got %d", out.Coverage.BatchCount)
+		}
+		if out.Coverage.FailedBatches != 1 || out.Coverage.FailedRowCount <= 0 || out.Coverage.Complete {
+			t.Fatalf("panicking workflow Stage 1 batch must report failedBatches=1 failedRowCount>0 complete=false, got %+v", out.Coverage)
 		}
 	})
 }

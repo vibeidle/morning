@@ -1733,6 +1733,7 @@ func (s *Service) runReduceStage1(
 		}
 
 		idx := i
+		results[idx] = reduceStage1Result{failedBatches: 1, failedRowCount: len(batch.rows)}
 		runBatch := func(stepCtx context.Context) reduceStage1Result {
 			return s.executeReduceStage1Batch(stepCtx, prompt, resolved, batch, 0, workBudget, strictDowngraded, recordUsage)
 		}
