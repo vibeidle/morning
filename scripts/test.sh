@@ -341,7 +341,7 @@ gorace_value() {
     *) printf '%s' "${value:+$value }atexit_sleep_ms=0" ;;
   esac
 }
-# Share the workspace PostgreSQL network; mount test source read-only and reuse host Go caches.
+# Share the workspace PostgreSQL network; mount test source read-only, isolate Linux build cache in a named volume, and reuse host module cache.
 run_postgres() (
   local requested="${MORNING_TEST_POSTGRES_DSN:-}" exports network image cgo=0
   local -a extra_env=()
@@ -371,7 +371,7 @@ run_postgres() (
   docker run --rm --init --network "$network" --user "$(id -u):$(id -g)" \
     --tmpfs /tmp:exec -w /src \
     -v "$ROOT:/src:ro" -v /etc/localtime:/etc/localtime:ro \
-    -v "$(go env GOCACHE):/gocache" -v "$(go env GOMODCACHE):/gomodcache" \
+    -v "morning-gocache:/gocache" -v "$(go env GOMODCACHE):/gomodcache" \
     -e HOME=/tmp -e USER="$(id -un)" -e TZ -e GOCACHE=/gocache -e GOMODCACHE=/gomodcache \
     -e CGO_ENABLED="$cgo" -e GOFLAGS=-buildvcs=false \
     -e MORNING_TEST_POSTGRES_DSN -e MORNING_TEST_REQUIRE_POSTGRES=1 \
