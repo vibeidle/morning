@@ -409,7 +409,7 @@ export function AlbumGrid({
   const count = items.length;
   const visibleItems = count > 5 ? items.slice(0, 5) : items;
   const cellSpanClass = (idx: number): string => {
-    if (count === 1) return "";
+    if (count === 1) return "min-w-0";
     if (count === 2) return "col-span-3 aspect-square";
     if (count === 3) return idx === 0 ? "col-span-4 row-span-2" : "col-span-2";
     if (count === 4) return "col-span-3 aspect-4/3";
@@ -421,7 +421,7 @@ export function AlbumGrid({
       <div
         className={
           count === 1
-            ? "block"
+            ? "block min-w-0"
             : cn(
                 "grid w-[460px] max-w-full grid-cols-6 gap-[3px]",
                 count === 3 && "h-[260px] grid-rows-2",

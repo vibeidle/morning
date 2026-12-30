@@ -614,6 +614,11 @@ describe("Conversation v2 standardized components", () => {
 
     const btn = screen.getByRole("button", { name: /View full image: square\.png/i });
     const card = btn.parentElement as HTMLElement;
+    const cellWrapper = card.parentElement as HTMLElement;
+    const albumWrapper = cellWrapper.parentElement as HTMLElement;
+    expect(albumWrapper.classList.contains("block")).toBe(true);
+    expect(albumWrapper.classList.contains("min-w-0")).toBe(true);
+    expect(cellWrapper.classList.contains("min-w-0")).toBe(true);
     expect(card.className).toContain("w-fit");
     expect(card.className).toContain("max-w-full");
     expect(card.style.width).toBe("");
