@@ -97,6 +97,9 @@ var (
 		".lua": true, ".html": true, ".htm": true, ".css": true, ".svg": true, ".json": true,
 		".yaml": true, ".yml": true, ".toml": true, ".xml": true, ".sql": true, ".wasm": true,
 	}
+	docFileExts = map[string]bool{
+		".md": true, ".markdown": true, ".txt": true, ".rst": true, ".adoc": true,
+	}
 	ignoredNetworkHosts = map[string]bool{
 		"localhost":                  true,
 		"127.0.0.1":                  true,
@@ -301,7 +304,7 @@ func isDocFile(relPath string) bool {
 		return false
 	}
 	if strings.HasPrefix(lower, "docs/") {
-		return true
+		return docFileExts[path.Ext(lower)]
 	}
 	base := path.Base(lower)
 	if (strings.HasPrefix(base, "readme") || strings.HasPrefix(base, "changelog") || strings.HasPrefix(base, "contributing")) && strings.HasSuffix(base, ".md") {
