@@ -406,12 +406,12 @@ it("streamlines installed plugins table to 4 calm columns with inline blocking h
     pluginsChinese.ColSettings,
   ]);
 
-  expect(within(table).queryByText(pluginsChinese.ColRisk)).toBeNull();
-  expect(within(table).queryByText(pluginsChinese.ColStatus)).toBeNull();
-  expect(within(table).queryByText(pluginsChinese.ColPrimaryMenu)).toBeNull();
+  expect(within(table).queryByText("风险等级")).toBeNull();
+  expect(within(table).queryByText("状态")).toBeNull();
+  expect(within(table).queryByText("一级菜单")).toBeNull();
   expect(within(table).queryByText(pluginsChinese.RiskElevated)).toBeNull();
   expect(within(table).queryByText(pluginsChinese.StatusUpToDate)).toBeNull();
-  expect(within(table).queryByText(pluginsChinese.StatusDisabled)).toBeNull();
+  expect(within(table).queryByText("已停用")).toBeNull();
   expect(within(table).queryByText("Hidden noisy description")).toBeNull();
 
   expect(within(table).getByText(pluginsChinese.StatusLoadFailed)).toBeTruthy();

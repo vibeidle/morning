@@ -36331,7 +36331,7 @@
                         "CookieAuth": []
                     }
                 ],
-                "summary": "Search Channel sessions",
+                "summary": "List matching Channel sessions",
                 "tags": [
                     "Channel"
                 ]

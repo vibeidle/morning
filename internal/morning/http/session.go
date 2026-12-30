@@ -93,7 +93,7 @@ func (s *Service) handleSessions(c *gin.Context) {
 
 // handleSearchSessions searches sessions within a single Channel across backup, L1 directory, and bounded online results.
 //
-//	@Summary		Search Channel sessions
+//	@Summary		List matching Channel sessions
 //	@Description	Lightweight single-channel session lookup merging local backup sessions, L1 directory contacts and groups (with remark and pinyin matching), and a bounded online first-page fallback when needed. Requires read permission on the target Channel.
 //	@ID				searchSourceSessions
 //	@Tags			Channel

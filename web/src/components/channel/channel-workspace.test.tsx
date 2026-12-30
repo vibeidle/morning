@@ -800,7 +800,7 @@ it("disables writable tools and hides account names form for a read-only scoped 
 
   const { history } = mountWorkspace("/channels/ch_ro/info", false, ["ch_ro"]);
   await screen.findByText(channelsText.noTasks);
-  expect(screen.queryByText(channelsText.accountNames)).toBeNull();
+  expect(screen.queryByText(channelsText.basicInfoSection)).toBeNull();
 
   history.push("/channels/ch_ro/tools?tool=rpa.click");
   await screen.findByText(channelsText.writeToolRequiresWritePermission);
