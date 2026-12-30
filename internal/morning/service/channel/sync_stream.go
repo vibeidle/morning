@@ -20,16 +20,27 @@ import (
 	"github.com/vibeidle/morning/pkg/xlog"
 )
 
+var syncRetryBackoffs = []time.Duration{
+	time.Second,
+	5 * time.Second,
+	30 * time.Second,
+	time.Minute,
+	5 * time.Minute,
+}
+
 // RunConnected establishes a full sync baseline, then periodically reconciles it.
 // Connection and recovery reuse source metadata; periodic sync refreshes it, and manual callers can request a refresh.
 // Invalidations during cooldown coalesce into the next sync.
 func (s *Service) RunConnected(ctx context.Context, info model.Channel) {
 	s.wakeBackup(info.ID)
-	wake := make(chan struct{}, 1)
+	wake := newSyncWake()
 	s.syncMu.Lock()
 	if ctx.Err() != nil {
 		s.syncMu.Unlock()
 		return
+	}
+	if s.wake == nil {
+		s.wake = make(map[string]*syncWake)
 	}
 	s.wake[string(info.ID)] = wake
 	s.syncMu.Unlock()
@@ -47,57 +58,104 @@ func (s *Service) RunConnected(ctx context.Context, info model.Channel) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-wake:
+			case <-wake.ch:
+				s.takeWake(wake)
 				continue
 			}
 		}
-		started := time.Now()
-		select {
-		case <-wake:
-		default:
-		}
+		s.takeWake(wake)
 		_, err := s.Sync(ctx, string(info.ID), refresh)
+		finished := time.Now()
 		if ctx.Err() != nil {
 			return
 		}
-		wait := time.Until(nextPeriodicSync(time.Now(), string(info.ID)))
 		if err != nil {
 			xlog.WithError(zerolog.Ctx(ctx).Warn().Str("channel_id", string(info.ID)), err).Msg("sync failed; retry scheduled")
-			retries := []time.Duration{time.Second, 5 * time.Second, 30 * time.Second, time.Minute}
-			if attempt < len(retries) {
-				wait = retries[attempt]
+			wait := syncRetryBackoffs[min(attempt, len(syncRetryBackoffs)-1)]
+			if attempt < len(syncRetryBackoffs)-1 {
 				attempt++
-			} else {
-				attempt = 0
 			}
-		} else {
-			attempt = 0
+			timer := time.NewTimer(wait)
+			waiting := true
+			for waiting {
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+					refresh = false
+					waiting = false
+				case <-wake.ch:
+					ev := s.takeWake(wake)
+					if !ev.toolsChanged {
+						continue
+					}
+					timer.Stop()
+					attempt = 0
+					refresh = false
+					if !s.waitSyncCooldown(ctx, finished) {
+						return
+					}
+					waiting = false
+				}
+			}
+			continue
 		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-			if err == nil || attempt == 0 {
-				refresh = true
-			}
-		case <-wake:
-			timer.Stop()
-			attempt = 0
-			refresh = false
-			delay := s.toolConfig.SyncCooldown
-			if delay == 0 {
-				delay = 30 * time.Second
-			}
-			cooldown := time.NewTimer(max(0, delay-time.Since(started)))
+		attempt = 0
+		timer := time.NewTimer(time.Until(nextPeriodicSync(finished, string(info.ID))))
+		waiting := true
+		for waiting {
 			select {
 			case <-ctx.Done():
-				cooldown.Stop()
+				timer.Stop()
 				return
-			case <-cooldown.C:
+			case <-timer.C:
+				refresh = true
+				waiting = false
+			case <-wake.ch:
+				ev := s.takeWake(wake)
+				if !ev.toolsChanged && (!ev.conflict || (!ev.conflictUnconditional && s.conflictCovered(ctx, info.ID, ev.conflictSeq))) {
+					continue
+				}
+				timer.Stop()
+				attempt = 0
+				refresh = false
+				if !s.waitSyncCooldown(ctx, finished) {
+					return
+				}
+				waiting = false
 			}
 		}
+	}
+}
+
+func (s *Service) conflictCovered(ctx context.Context, id base.ChannelID, conflictSeq int64) bool {
+	if s.store == nil {
+		return false
+	}
+	state, err := s.store.SyncState(ctx, id)
+	if err != nil {
+		return false
+	}
+	return state.LastAppliedSeq >= conflictSeq
+}
+
+func (s *Service) waitSyncCooldown(ctx context.Context, finished time.Time) bool {
+	delay := s.toolConfig.SyncCooldown
+	if delay <= 0 {
+		delay = 30 * time.Second
+	}
+	remaining := delay - time.Since(finished)
+	if remaining <= 0 {
+		return ctx.Err() == nil
+	}
+	cooldown := time.NewTimer(remaining)
+	defer cooldown.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-cooldown.C:
+		return true
 	}
 }
 
@@ -255,7 +313,7 @@ func (s *Service) applySyncDelta(ctx context.Context, id string, delta model.Syn
 	}()
 	defer func() {
 		if errors.Is(err, base.ErrSyncInvalid) || errors.Is(err, errors.ErrConflict) {
-			s.Invalidate(id)
+			s.invalidateDeltaConflict(id, delta.Seq)
 		}
 	}()
 	if delta.FullSyncRequired {
