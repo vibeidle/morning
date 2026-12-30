@@ -652,14 +652,20 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 		}
 	}
 
-	outputSchema, err := buildMapOutputSchema(in.Schema, tbl, setFieldIDs, targetFieldIDs, matchFieldIDSet, bucketizer != nil, true)
+	outputSchema, err := buildMapOutputSchema(in.Schema, tbl, setFieldIDs, targetFieldIDs, matchFieldIDSet, bucketizer != nil, true, true)
 	if err != nil {
 		return nil, err
 	}
 	valSchemaRaw := outputSchema
-	if tbl != nil && !(len(in.Schema) > 0 && in.Schema.Kind() != 'n') {
-		if relaxed, rErr := buildMapOutputSchema(in.Schema, tbl, setFieldIDs, targetFieldIDs, matchFieldIDSet, bucketizer != nil, false); rErr == nil {
-			valSchemaRaw = relaxed
+	if tbl != nil {
+		if hasCustomSchema {
+			if relaxed, rErr := buildMapOutputSchema(in.Schema, tbl, setFieldIDs, targetFieldIDs, matchFieldIDSet, bucketizer != nil, true, false); rErr == nil {
+				valSchemaRaw = relaxed
+			}
+		} else {
+			if relaxed, rErr := buildMapOutputSchema(in.Schema, tbl, setFieldIDs, targetFieldIDs, matchFieldIDSet, bucketizer != nil, false, true); rErr == nil {
+				valSchemaRaw = relaxed
+			}
 		}
 	}
 	compiledValSchema, err := agenttool.CompileSchema(valSchemaRaw)
@@ -2272,6 +2278,20 @@ func (s *Service) executeUnitReduce(
 	sanitizeItemLocalAnchors(merged, cfg.tbl)
 	stripSetFieldsFromItem(merged, cfg.tbl)
 	applySetToItem(merged, cfg.tbl, resolvedSet)
+	if len(cfg.anchorDateFields) > 0 {
+		if anchorTime := resolveReducedAnchorTime(merged, cfg.tbl, u); !anchorTime.IsZero() {
+			anchorLoc := cfg.loc
+			if anchorLoc == nil {
+				anchorLoc = time.Local
+			}
+			anchorDate := anchorTime.In(anchorLoc).Format(time.DateOnly)
+			anchorSet := make(map[string]any, len(cfg.anchorDateFields))
+			for _, fieldName := range cfg.anchorDateFields {
+				anchorSet[fieldName] = anchorDate
+			}
+			applySetToItem(merged, cfg.tbl, anchorSet)
+		}
+	}
 	var fallbackMask []bool
 	if cfg.writeParticipantCount && len(cfg.participantCountFields) > 0 {
 		count := countValidIdentityURIs(merged, cfg.nonSetIdentityFlds)
@@ -2314,6 +2334,78 @@ func (s *Service) executeUnitReduce(
 			Usage:      usage,
 		},
 	}
+}
+
+func resolveReducedAnchorTime(merged map[string]jsontext.Value, tbl *resolvedTableInfo, u workUnit) time.Time {
+	msgTimeByURI := map[string]time.Time{}
+	recordMsgs := func(msgs []model.Message) {
+		for _, m := range msgs {
+			if m.ID == "" || m.Time.IsZero() {
+				continue
+			}
+			uStr := uri.FormatMessageURI(string(m.ChannelID), m.SessionID, m.ID)
+			if _, exists := msgTimeByURI[uStr]; !exists {
+				msgTimeByURI[uStr] = m.Time
+			}
+		}
+	}
+	recordMsgs(u.allMsgs)
+	recordMsgs(u.filteredMsgs)
+	for _, ch := range u.chunks {
+		recordMsgs(ch.Messages)
+	}
+
+	firstFieldTime := func(f model.TableFieldInfo) time.Time {
+		_, rawVal, ok := findItemFieldValue(merged, f)
+		if !ok {
+			return time.Time{}
+		}
+		for _, cand := range DecodeStringOrSlice(rawVal) {
+			ref, err := uri.ParseMessageURI(strings.TrimSpace(cand))
+			if err != nil {
+				continue
+			}
+			canonical := uri.FormatMessageURI(ref.ChannelID, ref.SessionID, ref.MessageID)
+			if t, found := msgTimeByURI[canonical]; found && !t.IsZero() {
+				return t
+			}
+		}
+		return time.Time{}
+	}
+
+	if tbl != nil && tbl.messageField != nil {
+		if t := firstFieldTime(*tbl.messageField); !t.IsZero() {
+			return t
+		}
+	}
+	if tbl != nil {
+		for _, ef := range tbl.extraMessageFields {
+			if t := firstFieldTime(ef); !t.IsZero() {
+				return t
+			}
+		}
+	}
+	for _, ch := range u.chunks {
+		for _, m := range ch.Messages {
+			if !m.Time.IsZero() {
+				return m.Time
+			}
+		}
+		if !ch.RangeStart.IsZero() {
+			return ch.RangeStart
+		}
+	}
+	for _, m := range u.filteredMsgs {
+		if !m.Time.IsZero() {
+			return m.Time
+		}
+	}
+	for _, m := range u.allMsgs {
+		if !m.Time.IsZero() {
+			return m.Time
+		}
+	}
+	return time.Time{}
 }
 
 func resolveMapConcurrency(requested, chunkCount int) int {
@@ -4652,6 +4744,77 @@ func coerceTableCellValue(f model.TableFieldInfo, channelID base.ChannelID, val 
 	}
 }
 
+func stripSetFieldsFromItemSchema(
+	itemSchemaRaw jsontext.Value,
+	tbl *resolvedTableInfo,
+	setFieldIDs map[base.WorkspaceFieldID]bool,
+	stripProperties bool,
+) jsontext.Value {
+	if tbl == nil || len(setFieldIDs) == 0 || len(itemSchemaRaw) == 0 || itemSchemaRaw.Kind() != '{' {
+		return itemSchemaRaw
+	}
+	var obj map[string]jsontext.Value
+	if json.Unmarshal(itemSchemaRaw, &obj) != nil {
+		return itemSchemaRaw
+	}
+	isSetKey := func(k string) bool {
+		f, ok := resolveTableField(tbl, k)
+		return ok && setFieldIDs[f.ID]
+	}
+	changed := false
+	if stripProperties {
+		if propsRaw, ok := obj["properties"]; ok && propsRaw.Kind() == '{' {
+			var props map[string]jsontext.Value
+			if json.Unmarshal(propsRaw, &props) == nil {
+				propsChanged := false
+				for k := range props {
+					if isSetKey(k) {
+						delete(props, k)
+						propsChanged = true
+					}
+				}
+				if propsChanged {
+					if encoded, err := json.Marshal(props, json.Deterministic(true)); err == nil {
+						obj["properties"] = encoded
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	if reqRaw, ok := obj["required"]; ok && reqRaw.Kind() == '[' {
+		var req []string
+		if json.Unmarshal(reqRaw, &req) == nil {
+			filtered := make([]string, 0, len(req))
+			reqChanged := false
+			for _, r := range req {
+				if isSetKey(r) {
+					reqChanged = true
+					continue
+				}
+				filtered = append(filtered, r)
+			}
+			if reqChanged {
+				if len(filtered) == 0 {
+					delete(obj, "required")
+					changed = true
+				} else if encoded, err := json.Marshal(filtered); err == nil {
+					obj["required"] = encoded
+					changed = true
+				}
+			}
+		}
+	}
+	if !changed {
+		return itemSchemaRaw
+	}
+	encoded, err := json.Marshal(obj, json.Deterministic(true))
+	if err != nil {
+		return itemSchemaRaw
+	}
+	return encoded
+}
+
 func buildMapOutputSchema(
 	userSchema jsontext.Value,
 	tbl *resolvedTableInfo,
@@ -4660,6 +4823,7 @@ func buildMapOutputSchema(
 	matchFieldIDSet map[base.WorkspaceFieldID]bool,
 	singleRow bool,
 	includeSelectEnums bool,
+	stripCustomSetProps bool,
 ) (jsontext.Value, error) {
 	if len(userSchema) > 0 && userSchema.Kind() != 'n' {
 		var root map[string]jsontext.Value
@@ -4671,6 +4835,15 @@ func buildMapOutputSchema(
 			_ = json.Unmarshal(tRaw, &typ)
 		}
 		if typ == "array" {
+			if itemsRaw, ok := root["items"]; ok && itemsRaw.Kind() == '{' {
+				stripped := stripSetFieldsFromItemSchema(itemsRaw, tbl, setFieldIDs, stripCustomSetProps)
+				if string(stripped) != string(itemsRaw) {
+					root["items"] = stripped
+					if reencoded, mErr := json.Marshal(root, json.Deterministic(true)); mErr == nil {
+						userSchema = reencoded
+					}
+				}
+			}
 			return wrapItemsEnvelope(userSchema)
 		}
 		if propsRaw, ok := root["properties"]; ok && propsRaw.Kind() == '{' {
@@ -4684,15 +4857,28 @@ func buildMapOutputSchema(
 							_ = json.Unmarshal(t, &itemType)
 						}
 						if itemType == "array" {
+							if innerItems, ok := ip["items"]; ok && innerItems.Kind() == '{' {
+								stripped := stripSetFieldsFromItemSchema(innerItems, tbl, setFieldIDs, stripCustomSetProps)
+								if string(stripped) != string(innerItems) {
+									ip["items"] = stripped
+									if encIP, mErr := json.Marshal(ip, json.Deterministic(true)); mErr == nil {
+										props["items"] = encIP
+										if encProps, pErr := json.Marshal(props, json.Deterministic(true)); pErr == nil {
+											root["properties"] = encProps
+										}
+									}
+								}
+							}
 							return ensureEnvelopeChunkSummary(root, props)
 						}
 					}
 				}
 			}
 		}
+		cleanedUserSchema := stripSetFieldsFromItemSchema(userSchema, tbl, setFieldIDs, stripCustomSetProps)
 		arrSchema, err := json.Marshal(orderedObject{
 			{key: "type", val: "array"},
-			{key: "items", val: userSchema},
+			{key: "items", val: cleanedUserSchema},
 		})
 		if err != nil {
 			return nil, err

@@ -358,14 +358,24 @@ func TestAnalyzeReduceV09WaveA_ACA3_WeightFieldNameEverywhere(t *testing.T) {
 		if strings.Contains(allStage1, "peakWindowWeight=") {
 			t.Fatalf("stage1 must not emit generic peakWindowWeight= when weightField is set")
 		}
-		if !strings.Contains(consolidatePrompt, "TOP_CLUSTERS_TO_AUDIT (weightField: 线程消息数):") {
-			t.Fatalf("consolidate prompt missing weightField header:\n%s", consolidatePrompt)
+		candSection, auditSection, hasAuditSplit := strings.Cut(consolidatePrompt, "TOP_CLUSTERS_TO_AUDIT")
+		if !hasAuditSplit {
+			t.Fatalf("consolidate prompt missing TOP_CLUSTERS_TO_AUDIT section:\n%s", consolidatePrompt)
 		}
-		if !strings.Contains(consolidatePrompt, "weight(线程消息数)=108") {
-			t.Fatalf("consolidate prompt missing weight(线程消息数)=108:\n%s", consolidatePrompt)
+		if !strings.Contains(candSection, "STAGE1_CANDIDATES:") || !strings.Contains(candSection, "weight(线程消息数)=108") {
+			t.Fatalf("STAGE1_CANDIDATES section missing weight(线程消息数)=108:\n%s", candSection)
 		}
-		if strings.Contains(consolidatePrompt, "peakWindowWeight=") {
-			t.Fatalf("consolidate prompt must not emit generic peakWindowWeight=:\n%s", consolidatePrompt)
+		if strings.Contains(candSection, "peakWindowWeight=") {
+			t.Fatalf("STAGE1_CANDIDATES section must not emit generic peakWindowWeight=:\n%s", candSection)
+		}
+		if !strings.Contains("TOP_CLUSTERS_TO_AUDIT"+auditSection, "TOP_CLUSTERS_TO_AUDIT (weightField: 线程消息数):") {
+			t.Fatalf("consolidate audit section missing weightField header:\n%s", auditSection)
+		}
+		if !strings.Contains(auditSection, "weight(线程消息数)=108") {
+			t.Fatalf("consolidate audit section missing weight(线程消息数)=108:\n%s", auditSection)
+		}
+		if strings.Contains(auditSection, "peakWindowWeight=") {
+			t.Fatalf("consolidate audit section must not emit generic peakWindowWeight=:\n%s", auditSection)
 		}
 		if !strings.Contains(consolidateInstructions, "线程消息数") {
 			t.Fatalf("consolidate instructions must reference weightField name 线程消息数:\n%s", consolidateInstructions)
