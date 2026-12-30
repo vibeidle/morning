@@ -10,15 +10,15 @@ morning supports two first-class remote distribution tracks—**zero-config GitH
 Open-source plugins hosted on GitHub do not need a custom manifest server, CDN, or orphan `manifests` branch. Users install directly with:
 
 ```sh
-morning plugin install github:<owner>/<repo>
-# Or paste https://github.com/<owner>/<repo> in Plugins → Discover
+morning plugin install vibeidle/morning-plugin-telegram
+# Or paste vibeidle/morning-plugin-telegram or https://github.com/vibeidle/morning-plugin-telegram in Plugins → Discover
 ```
 
 ### Release Discovery, Tracking & Readable Tag Pinning
 
-- **Latest Release probing (0 REST API quota)**: For bare `github:owner/repo` (or `#latest`), morning sends a `HEAD` request to `/releases/latest` (following up to 2 same-host repository rename redirects). When the Latest Release tag is a stable SemVer release (`^v?MAJOR.MINOR.PATCH[+build]$`, without a `-prerelease` suffix), morning adopts it directly. If the repository's Latest Release is a prerelease or a non-plugin tag (for example `v1.0.0-rc.1` or `engine/v0.1.0`), morning falls back to `/releases.atom` and then `/releases?per_page=50` to pick the highest stable plugin SemVer release.
-- **No silent branch downgrade**: On first install of a bare `github:owner/repo`, if the repository genuinely has no plugin releases (`302 → /releases` or `404`), morning falls back to tracking the default branch. Once installed from a Release tag, update checks, `morning plugin update`, version switches, and update dialogs **never** silently downgrade back to a branch on transient `429`/`5xx` errors or deleted releases.
-- **Readable SemVer tag pinning**: Pinning to a release tag keeps the human-readable `github:owner/repo#v1.2.3` spec (preserving original tag casing such as `#v1.0.0-RC1`) instead of rewriting it to a 40-character commit SHA. Switching back to `latest` restores bare `github:owner/repo`.
+- **Latest Release probing (0 REST API quota)**: For bare `<owner>/<repo>` (or `#latest`, `github:<owner>/<repo>`, or `https://github.com/<owner>/<repo>`), morning sends a `HEAD` request to `/releases/latest` (following up to 2 same-host repository rename redirects). When the Latest Release tag is a stable SemVer release (`^v?MAJOR.MINOR.PATCH[+build]$`, without a `-prerelease` suffix), morning adopts it directly. If the repository's Latest Release is a prerelease or a non-plugin tag (for example `v1.0.0-rc.1` or `engine/v0.1.0`), morning falls back to `/releases.atom` and then `/releases?per_page=50` to pick the highest stable plugin SemVer release.
+- **No silent branch downgrade**: On first install of a bare `<owner>/<repo>`, if the repository genuinely has no plugin releases (`302 → /releases` or `404`), morning falls back to tracking the default branch. Once installed from a Release tag, update checks, `morning plugin update`, version switches, and update dialogs **never** silently downgrade back to a branch on transient `429`/`5xx` errors or deleted releases.
+- **Readable SemVer tag pinning**: Pinning to a release tag keeps the human-readable `<owner>/<repo>#v1.2.3` spec (preserving original tag casing such as `#v1.0.0-RC1`) instead of rewriting it to a 40-character commit SHA. Switching back to `latest` restores bare `<owner>/<repo>`.
 - **Automatic asset selection & SHA-256 verification**:
   - For single-plugin repositories, morning inspects the release assets and selects the plugin archive (`.tar.gz`, `.tgz`, `.zip`, or `.morning-plugin.json`) while automatically excluding checksum/metadata files (`checksums.txt`, `SHA256SUMS`, `.sig`, `.asc`, `.pem`) and platform-specific binary archives (containing tokens such as `darwin`, `linux`, `windows`, `arm64`, `amd64`, `x86_64`, `aarch64`).
   - Downloads are verified against GitHub's `asset.digest` (`sha256:...`) when present, or against `checksums.txt` / `SHA256SUMS` attached to the same release. Any digest mismatch aborts installation immediately.
@@ -79,11 +79,11 @@ When resolving a bare GitHub repository source archive without an explicit `<sub
    - `<top>/plugins/<dir>/plugin.json` and `<top>/packages/<dir>/plugin.json`
    - Direct top-level subdirectories `<top>/<dir>/plugin.json` (excluding `.git`, `node_modules`, `dist`, `build`, `vendor`, `docs`, `scripts`, `testdata`, `examples`, `src`)
 
-- **Auto-discovered subdir is never persisted into `source_spec`**: `github:owner/repo` remains clean so single-plugin repositories can reorganize into `plugin/` or evolve into a multi-plugin collection without breaking updates.
+- **Auto-discovered subdir is never persisted into `source_spec`**: `owner/repo` remains clean so single-plugin repositories can reorganize into `plugin/` or evolve into a multi-plugin collection without breaking updates.
 - **Multi-plugin collection repositories (≥ 2 matches)**:
-  - The embedded Web Console calls `POST /api/v1/plugins/resolve-source`, renders each discovered plugin card (icon, localized title/description, version, subdir, risk level, and installed/conflict status), disables malformed (`invalidError`) or duplicate-name (`duplicateName`) items, and routes each chosen plugin to its own security Review page (`github:owner/repo/<subdir>`).
-  - `morning plugin install github:owner/repo` prints each discovered plugin with copy-ready `morning plugin install github:owner/repo/<subdir>` commands.
-  - Explicit collection subdirectories (`github:owner/repo/plugins/weather`) may version independently of the repository tag (for example plugin `0.3.1` under repo tag `v2.0.0`). When the repository cuts a new tag without changing a plugin's bundle digest, morning silently advances its recorded revision without prompting a false update.
+  - The embedded Web Console calls `POST /api/v1/plugins/resolve-source`, renders each discovered plugin card (icon, localized title/description, version, subdir, risk level, and installed/conflict status), disables malformed (`invalidError`) or duplicate-name (`duplicateName`) items, and routes each chosen plugin to its own security Review page (`owner/repo/<subdir>`).
+  - `morning plugin install owner/repo` prints each discovered plugin with copy-ready `morning plugin install owner/repo/<subdir>` commands.
+  - Explicit collection subdirectories (`owner/repo/plugins/weather`) may version independently of the repository tag (for example plugin `0.3.1` under repo tag `v2.0.0`). When the repository cuts a new tag without changing a plugin's bundle digest, morning silently advances its recorded revision without prompting a false update.
 - **Localized READMEs**: Ship `README.md` (English default) alongside optional root `README.<locale>.md` files (for example `README.zh-CN.md`, `README.ja.md`, up to 8 files with valid ISO-639-1 language codes). Keep `CHANGELOG.md` in English.
 
 ## 2. Universal HTTP(S) Release Manifest v1
@@ -161,15 +161,17 @@ morning stores the canonical `source_spec` as the single source of truth for upd
 
 | Distribution Kind | `source_spec` Format | Tracking Behavior |
 | --- | --- | --- |
-| **GitHub Release (default)** | `github:owner/repo[/subdir]`<br>`https://github.com/owner/repo` | Prefers GitHub Latest Release (`v*` SemVer tag); falls back to `default_branch` on first install only when no plugin Release exists. Installed Release plugins never silently downgrade to a branch. |
-| **GitHub Release (strict latest)** | `github:owner/repo[/subdir]#latest` | Strictly tracks GitHub Latest Release; returns `NotFound` if no plugin Release exists. |
-| **GitHub Release (pinned tag)** | `github:owner/repo[/subdir]#v1.2.3`<br>`github:owner/repo[/subdir]#1.2.3` | Pinned to the exact SemVer Release tag (preserving original tag casing in `source_spec`; update checks report `"pinned"`). |
-| **GitHub Commit / Branch** | `github:owner/repo[/subdir]#<40-char SHA>`<br>`github:owner/repo[/subdir]#<branch>`<br>`https://github.com/owner/repo/tree/<ref>[/<subdir>]` | `#<40-char SHA>` is pinned; `#<branch>` tracks branch HEAD via `/commits`. Note: GitHub `/releases/download/...` asset URLs are handled as universal HTTP(S) sources. |
+| **GitHub Release (default)** | `owner/repo[/subdir]` (canonical)<br>`github:owner/repo[/subdir]`<br>`https://github.com/owner/repo` | Prefers GitHub Latest Release (`v*` SemVer tag); falls back to `default_branch` on first install only when no plugin Release exists. Installed Release plugins never silently downgrade to a branch. Stored canonically as bare `owner/repo[/subdir]`. |
+| **GitHub Release (strict latest)** | `owner/repo[/subdir]#latest`<br>`github:owner/repo[/subdir]#latest` | Strictly tracks GitHub Latest Release; returns `NotFound` if no plugin Release exists. |
+| **GitHub Release (pinned tag)** | `owner/repo[/subdir]#v1.2.3`<br>`owner/repo[/subdir]#1.2.3` | Pinned to the exact SemVer Release tag (preserving original tag casing in `source_spec`; update checks report `"pinned"`). Compatible with `github:` prefix. |
+| **GitHub Commit / Branch** | `owner/repo[/subdir]#<40-char SHA>`<br>`owner/repo[/subdir]#<branch>`<br>`https://github.com/owner/repo/tree/<ref>[/<subdir>]` | `#<40-char SHA>` is pinned; `#<branch>` tracks branch HEAD via `/commits`. Note: GitHub `/releases/download/...` asset URLs are handled as universal HTTP(S) sources. |
 | **HTTP(S) Release Manifest (latest)** | `https://cdn.example.com/plugins/demo/manifest.json` | Tracks `"latest"` channel (or `versions[0]`). |
 | **HTTP(S) Release Manifest (channel)** | `https://cdn.example.com/plugins/demo/manifest.json#beta` | Tracks the named non-SemVer channel. |
 | **HTTP(S) Release Manifest (pinned)** | `https://cdn.example.com/plugins/demo/manifest.json#1.2.0` | Pinned to exact SemVer; update checks report `"pinned"`. |
 | **Zero-config Direct Archive** | `https://example.com/releases/demo-1.2.0.tar.gz`<br>`https://example.com/releases/demo-1.2.0.zip`<br>`https://example.com/releases/demo.morning-plugin.json` | Detected automatically by magic bytes/content (`.tar.gz`, `.zip`, or exported `.morning-plugin.json` bundle). Does not accept `#channel`/`#version` fragments or multi-version switching. |
-| **npm Registry** | `npm:<pkg>` / `npm:<pkg>@<tag>` / `npm:<pkg>@<exact-version>` | `@<exact-version>` is pinned; `@<dist-tag>` (default `latest`) tracks that tag. SemVer ranges (`^1.0.0`, `~1.0.0`) are rejected. |
+| **npm Registry** | `npm:<pkg>` / `npm:<pkg>@<tag>` / `npm:<pkg>@<exact-version>` | Explicit `npm:` prefix is required (`npm://...` and bare `@scope/pkg` are rejected). `@<exact-version>` is pinned; `@<dist-tag>` (default `latest`) tracks that tag. SemVer ranges (`^1.0.0`, `~1.0.0`) are rejected. |
+
+> **CLI local path precedence**: When running `morning plugin install|validate|inspect <arg>`, if `<arg>` exists on disk (`os.Stat`), the CLI always treats it as a local directory before interpreting bare `owner/repo` as a remote GitHub source.
 
 ## 4. CLI Packaging and Version Management
 
@@ -249,7 +251,7 @@ morning's **Plugins → Discover** tab (`GET /api/v1/plugins/catalog`) reads a l
 | Field | Required | Type | Notes |
 | --- | --- | --- | --- |
 | `name` | Yes | Valid package name | Deduplicated by `name`; invalid names are skipped. |
-| `spec` | Yes | `http(s)://`, `github:...`, or `npm:...` | Remote specs only; local filesystem paths are rejected. |
+| `spec` | Yes | `owner/repo[/subdir][#ref]`, `http(s)://`, `github:...`, or `npm:...` | Remote specs only; GitHub specs normalize to bare `owner/repo[/subdir][#ref]`; `npm://`, bare npm names, and local paths are rejected. |
 | `title` | No | String | Optional display title (trimmed; ≤ `2048` runes, no NUL bytes). |
 | `titles` | No | `Record<string, string>` | Optional localized display titles (up to 32 locale keys, `1..2048` runes, no NUL bytes); malformed entries are dropped gracefully. |
 | `description` | No | String | Short summary for discovery cards. |
@@ -303,7 +305,7 @@ morning's **Plugins → Discover** tab (`GET /api/v1/plugins/catalog`) reads a l
     {
       "name": "daily-chat-analyst",
       "repo": "example-org/daily-chat-analyst",
-      "spec": "github:example-org/daily-chat-analyst",
+      "spec": "example-org/daily-chat-analyst",
       "title": "Daily Chat Analyst",
       "titles": {
         "zh-Hans": "每日聊天洞察"

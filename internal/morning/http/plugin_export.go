@@ -186,7 +186,7 @@ func (s *Service) handleGetPluginInUse(c *gin.Context) {
 // handleListPluginCatalog returns validated community plugins from the morning-plugin topic catalog.
 //
 //	@Summary		List community plugin catalog
-//	@Description	Administrator only. Fetches and validates the lightweight morning-plugin community catalog from the official catalog by default or from MORNING_PLUGIN_CATALOG (or returns disabled=true when set to "off"). Valid HTTP(S), github:owner/repo, and npm specs are returned; unsupported schemes and local paths are filtered out.
+//	@Description	Administrator only. Fetches and validates the lightweight morning-plugin community catalog from the official catalog by default or from MORNING_PLUGIN_CATALOG (or returns disabled=true when set to "off"). Valid owner/repo (default GitHub), http(s)://, github:owner/repo, and npm: specs are returned; unsupported schemes, bare npm names, and local paths are filtered out.
 //	@ID				listPluginCatalog
 //	@Tags			Tool
 //	@Produce		json

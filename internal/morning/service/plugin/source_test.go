@@ -347,7 +347,11 @@ func TestPluginCatalogSourcesAndUpdates(t *testing.T) {
 		assertCall("local-sample", "git-one")
 		local := t.TempDir()
 		sourceFixtureDirectory(t, local, sourceFixtureBundle("local-sample", "local-one"))
-		for i, test := range []struct{ spec, resolved, output string }{{gitSpec, oldSHA, "git-one"}, {npmSpec, "1.0.0", "npm-one"}, {local, "", "local-one"}} {
+		for i, test := range []struct{ spec, wantSpec, resolved, output string }{
+			{gitSpec, "acme/tools/plugins/sample#main", oldSHA, "git-one"},
+			{npmSpec, npmSpec, "1.0.0", "npm-one"},
+			{local, local, "", "local-one"},
+		} {
 			var validated struct {
 				Valid bool   `json:"valid"`
 				Name  string `json:"name"`
@@ -365,7 +369,7 @@ func TestPluginCatalogSourcesAndUpdates(t *testing.T) {
 			installSource(test.spec)
 			assertCall("local-sample", test.output)
 			info := find("local-sample")
-			if info.Source == nil || info.Source.Spec != test.spec || info.Source.InstalledAt.IsZero() || info.Source.Revision == "" || test.resolved != "" && info.Source.Revision != test.resolved || test.spec == npmSpec && info.Source.Integrity != integrity(npmOld) {
+			if info.Source == nil || info.Source.Spec != test.wantSpec || info.Source.InstalledAt.IsZero() || info.Source.Revision == "" || test.resolved != "" && info.Source.Revision != test.resolved || test.spec == npmSpec && info.Source.Integrity != integrity(npmOld) {
 				t.Fatalf("incorrect source record: %+v", info.Source)
 			}
 		}
@@ -559,4 +563,107 @@ func TestDevMountAndPreviewOverHTTP(t *testing.T) {
 		sourceFixtureDirectory(t, directory, sourceFixtureBundle("local-dev", "changed"))
 		call("fixture-admin-key", "local-dev.add", map[string]string{"text": "fixture", "requestID": "test"}, 200, "changed")
 	})
+}
+
+func TestBareGitHubCanonicalSourceSpecAndStrictRejection(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		raw       string
+		kind      string
+		name      string
+		subdir    string
+		ref       string
+		pinned    bool
+		pinnedTag bool
+	}{
+		{"vibeidle/morning-plugin-telegram", "github", "vibeidle/morning-plugin-telegram", "", "", false, false},
+		{"vibeidle/morning-plugins/plugins/weather", "github", "vibeidle/morning-plugins", "plugins/weather", "", false, false},
+		{"vibeidle/morning-plugin-telegram#v0.0.1", "github", "vibeidle/morning-plugin-telegram", "", "v0.0.1", true, true},
+		{"vibeidle/morning-plugin-telegram#main", "github", "vibeidle/morning-plugin-telegram", "", "main", false, false},
+		{"vibeidle/morning-plugins/plugins/p001#feature/one", "github", "vibeidle/morning-plugins", "plugins/p001", "feature/one", false, false},
+		{"github:vibeidle/morning-plugin-telegram#v0.0.1", "github", "vibeidle/morning-plugin-telegram", "", "v0.0.1", true, true},
+		{"https://github.com/vibeidle/morning-plugin-telegram", "github", "vibeidle/morning-plugin-telegram", "", "", false, false},
+		{"npm:demo", "npm", "demo", "", "latest", false, false},
+		{"npm:@scope/demo@1.2.3", "npm", "@scope/demo", "", "1.2.3", true, false},
+	} {
+		spec, err := parseSource(tc.raw)
+		if err != nil {
+			t.Errorf("parseSource(%q) unexpected error: %v", tc.raw, err)
+			continue
+		}
+		if spec.kind != tc.kind || spec.name != tc.name || spec.subdir != tc.subdir || spec.ref != tc.ref || spec.pinned != tc.pinned || spec.pinnedTag != tc.pinnedTag {
+			t.Errorf("parseSource(%q) = %+v, want kind=%q name=%q subdir=%q ref=%q pinned=%v pinnedTag=%v", tc.raw, spec, tc.kind, tc.name, tc.subdir, tc.ref, tc.pinned, tc.pinnedTag)
+		}
+	}
+
+	for _, bad := range []string{
+		"npm://foo",
+		"npm://@scope/foo",
+		"@scope/pkg",
+		"@scope/pkg@1.0.0",
+		"pkg",
+		"./rel",
+		"../rel",
+		"owner/repo/",
+		"owner/repo#",
+		"owner/.",
+		"owner/..",
+		"owner/repo/../escape",
+		"owner/repo with space",
+		"owner//repo",
+		"ftp:owner/repo",
+	} {
+		if spec, err := parseSource(bad); !errors.Is(err, errors.ErrInvalidArgument) {
+			t.Errorf("parseSource(%q) = %+v, %v; want ErrInvalidArgument", bad, spec, err)
+		}
+	}
+
+	if !sameCanonicalSource("vibeidle/morning-plugin-telegram", "github:VibeIdle/morning-plugin-telegram.git#v0.1.0") {
+		t.Fatal("bare owner/repo and github: prefixed spec must share canonical source")
+	}
+	if !sameCanonicalSource("vibeidle/morning-plugin-telegram/plugins/a", "https://github.com/vibeidle/morning-plugin-telegram/tree/main/plugins/b") {
+		t.Fatal("bare owner/repo and https://github.com URL must share canonical source")
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want string
+		ok   bool
+	}{
+		{"vibeidle/morning-plugin-telegram", "vibeidle/morning-plugin-telegram", true},
+		{"github:vibeidle/morning-plugin-telegram", "vibeidle/morning-plugin-telegram", true},
+		{"github:vibeidle/morning-plugins/plugins/weather#v1.0.0", "vibeidle/morning-plugins/plugins/weather#v1.0.0", true},
+		{"https://github.com/vibeidle/morning-plugin-telegram", "vibeidle/morning-plugin-telegram", true},
+		{"https://cdn.example.com/plugins/demo/manifest.json", "https://cdn.example.com/plugins/demo/manifest.json", true},
+		{"npm:@scope/demo@1.0.0", "npm:@scope/demo@1.0.0", true},
+		{"npm://foo", "", false},
+		{"npm://@scope/foo", "", false},
+		{"@scope/pkg", "", false},
+		{"pkg", "", false},
+		{"./rel", "", false},
+		{"../rel", "", false},
+	} {
+		got, ok := normalizeCatalogSpec(tc.raw)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("normalizeCatalogSpec(%q) = (%q, %v), want (%q, %v)", tc.raw, got, ok, tc.want, tc.ok)
+		}
+	}
+
+	if got := buildCollectionItemSpec("org/suite", "plugins/weather", ""); got != "org/suite/plugins/weather" {
+		t.Fatalf("buildCollectionItemSpec bare = %q, want org/suite/plugins/weather", got)
+	}
+	if got := buildCollectionItemSpec("org/suite", "plugins/weather", "v1.2.0"); got != "org/suite/plugins/weather#v1.2.0" {
+		t.Fatalf("buildCollectionItemSpec ref = %q, want org/suite/plugins/weather#v1.2.0", got)
+	}
+
+	baseGH := sourceSpec{kind: "github", name: "acme/ver"}
+	if got, err := buildSwitchTargetSpec(baseGH, "v0.1.0"); err != nil || got != "acme/ver#v0.1.0" {
+		t.Fatalf("buildSwitchTargetSpec pin = (%q, %v), want acme/ver#v0.1.0", got, err)
+	}
+	if got, err := buildSwitchTargetSpec(baseGH, "develop"); err != nil || got != "acme/ver#develop" {
+		t.Fatalf("buildSwitchTargetSpec branch = (%q, %v), want acme/ver#develop", got, err)
+	}
+	if got, err := buildSwitchTargetSpec(baseGH, "latest"); err != nil || got != "acme/ver" {
+		t.Fatalf("buildSwitchTargetSpec latest = (%q, %v), want acme/ver", got, err)
+	}
 }

@@ -620,8 +620,10 @@ func TestPhase5InUseCatalogAndInspectVisibility(t *testing.T) {
 				"generated": "2026-12-24T00:00:00Z",
 				"plugins": [
 					{"name":"good-gh","repo":"vibeidle/good-gh","spec":"github:vibeidle/good-gh","description":"GitHub plugin","version":"1.2.0","stars":42,"changelog":"Added weekly chart"},
-					{"name":"good-npm","spec":"@morning/weather@1.0.0","description":"NPM plugin","version":"1.0.0","stars":7},
+					{"name":"good-npm","spec":"npm:@morning/weather@1.0.0","description":"NPM plugin","version":"1.0.0","stars":7},
 					{"name":"good-https","spec":"https://plugins.example/release.json","description":"HTTP(S) manifest plugin","version":"2.0.0","stars":11},
+					{"name":"bad-bare-npm","spec":"@morning/weather@1.0.0","description":"Should drop bare scoped npm"},
+					{"name":"bad-npm-scheme","spec":"npm://weather","description":"Should drop npm://"},
 					{"name":"bad-scheme","spec":"ftp://evil.example/plugin.tar.gz","description":"Should drop"},
 					{"name":"bad-userinfo","spec":"https://user:pass@evil.example/plugin.tar.gz","description":"Should drop"},
 					{"name":"bad-local","spec":"/etc/passwd","description":"Should drop"},
@@ -639,7 +641,7 @@ func TestPhase5InUseCatalogAndInspectVisibility(t *testing.T) {
 		if cat.Disabled || len(cat.Plugins) != 3 {
 			t.Fatalf("expected 3 validated catalog plugins, got %+v", cat)
 		}
-		if cat.Plugins[0].Name != "good-gh" || cat.Plugins[0].Spec != "github:vibeidle/good-gh" || cat.Plugins[0].Changelog != "Added weekly chart" {
+		if cat.Plugins[0].Name != "good-gh" || cat.Plugins[0].Spec != "vibeidle/good-gh" || cat.Plugins[0].Changelog != "Added weekly chart" {
 			t.Fatalf("unexpected first catalog entry: %+v", cat.Plugins[0])
 		}
 		if cat.Plugins[1].Name != "good-npm" || cat.Plugins[1].Spec != "npm:@morning/weather@1.0.0" {

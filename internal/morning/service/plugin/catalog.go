@@ -87,7 +87,7 @@ func normalizeCatalogSpec(raw string) (string, bool) {
 	if trimmed == "" || strings.ContainsAny(trimmed, "\x00\r\n \t") {
 		return "", false
 	}
-	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "~/") {
+	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, ".") {
 		return "", false
 	}
 	lower := strings.ToLower(trimmed)
@@ -96,30 +96,26 @@ func normalizeCatalogSpec(raw string) (string, bool) {
 		if err != nil || (parsed.kind != "http" && parsed.kind != "github") {
 			return "", false
 		}
+		if parsed.kind == "github" {
+			return canonicalGitHubSpec(parsed, trimmed), true
+		}
 		return trimmed, true
 	}
 	if strings.Contains(lower, "://") {
 		return "", false
 	}
-	if strings.HasPrefix(trimmed, "github:") {
+	if strings.HasPrefix(trimmed, "npm:") {
 		parsed, err := parseSource(trimmed)
-		if err != nil || parsed.kind != "github" {
+		if err != nil || parsed.kind != "npm" {
 			return "", false
 		}
 		return trimmed, true
 	}
-	candidate := trimmed
-	if !strings.HasPrefix(trimmed, "npm:") {
-		if strings.Contains(trimmed, ":") {
-			return "", false
-		}
-		candidate = "npm:" + trimmed
-	}
-	parsed, err := parseSource(candidate)
-	if err != nil || parsed.kind != "npm" {
+	parsed, err := parseSource(trimmed)
+	if err != nil || parsed.kind != "github" {
 		return "", false
 	}
-	return candidate, true
+	return canonicalGitHubSpec(parsed, trimmed), true
 }
 
 func sanitizeCatalogText(raw string, maxRunes int) string {

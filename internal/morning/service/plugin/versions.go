@@ -328,7 +328,7 @@ func buildSwitchTargetSpec(currentSpec sourceSpec, target string) (string, error
 		}
 		return next, nil
 	case "github":
-		baseSpec := "github:" + currentSpec.name
+		baseSpec := currentSpec.name
 		if currentSpec.subdir != "" {
 			baseSpec += "/" + currentSpec.subdir
 		}

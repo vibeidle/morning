@@ -1433,9 +1433,9 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     expect(postCalls.some((c) => c.path === "/api/v1/plugins/{name}/switch-version")).toBe(false);
   });
 
-  it("R2 M9: selecting a GitHub release from repo URL or shorthand previews and installs readable github:o/r#tag", async () => {
+  it("R2 M9: selecting a GitHub release from repo URL or shorthand previews and installs readable owner/repo#tag", async () => {
     const relSha = "f".repeat(40);
-    for (const startSource of ["https://github.com/acme/demo", "github:acme/demo"]) {
+    for (const startSource of ["https://github.com/acme/demo", "github:acme/demo", "acme/demo"]) {
       cleanup();
       const validateSpecs: string[] = [];
       const installBodies: unknown[] = [];
@@ -1451,7 +1451,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
         if (path === "/api/v1/plugins/resolve-source") {
           const src = (opts?.body as { source?: string })?.source ?? "";
           validateSpecs.push(src);
-          const isRel = src === "github:acme/demo#v1.0.0";
+          const isRel = src === "acme/demo#v1.0.0";
           return ok({
             kind: "plugin",
             plugin: {
@@ -1480,13 +1480,13 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       fireEvent.click(screen.getByRole("button", { name: new RegExp(pluginsChinese.TrackDefaultBranch) }));
       fireEvent.click(screen.getByRole("option", { name: /v1\.0\.0/ }));
       expect(await screen.findByText("Release v1.0.0")).toBeTruthy();
-      expect(validateSpecs).toContain("github:acme/demo#v1.0.0");
+      expect(validateSpecs).toContain("acme/demo#v1.0.0");
       expect(validateSpecs.some((s) => s.startsWith("https://github.com/acme/demo#"))).toBe(false);
 
       fireEvent.click(screen.getByRole("button", { name: pluginsChinese.Install }));
       await waitFor(() =>
         expect(installBodies).toContainEqual({
-          source: "github:acme/demo#v1.0.0",
+          source: "acme/demo#v1.0.0",
           approvedDigest: "1".repeat(64),
         }),
       );
@@ -1774,7 +1774,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       if (path === "/api/v1/plugins/resolve-source") {
         const src = (opts?.body as { source?: string })?.source ?? "";
         validateSpecs.push(src);
-        const isRel = src === "github:acme/tree/plugins/sub#2.0.0";
+        const isRel = src === "acme/tree/plugins/sub#2.0.0";
         return ok({
           kind: "plugin",
           plugin: {
@@ -1803,13 +1803,13 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     fireEvent.click(screen.getByRole("button", { name: /release\/v2/ }));
     fireEvent.click(screen.getByRole("option", { name: /2\.0\.0/ }));
     expect(await screen.findByText("Release 2.0.0")).toBeTruthy();
-    expect(validateSpecs).toContain("github:acme/tree/plugins/sub#2.0.0");
-    expect(validateSpecs).not.toContain("github:acme/tree#2.0.0");
+    expect(validateSpecs).toContain("acme/tree/plugins/sub#2.0.0");
+    expect(validateSpecs).not.toContain("acme/tree#2.0.0");
 
     fireEvent.click(screen.getByRole("button", { name: pluginsChinese.Install }));
     await waitFor(() =>
       expect(installBodies).toContainEqual({
-        source: "github:acme/tree/plugins/sub#2.0.0",
+        source: "acme/tree/plugins/sub#2.0.0",
         approvedDigest: "5".repeat(64),
       }),
     );

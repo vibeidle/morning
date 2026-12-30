@@ -704,7 +704,7 @@ func TestWaveB2GitHubSlashBranchAndReleasePinning(t *testing.T) {
 		if err != nil || len(versBefore.Versions) != 1 || versBefore.Versions[0].Version != "2.0.0" || versBefore.Pinned {
 			t.Fatalf("ListPluginVersions before switch: %+v err=%v", versBefore, err)
 		}
-		wantPinnedSpec := "github:acme/tree/plugins/sub#2.0.0"
+		wantPinnedSpec := "acme/tree/plugins/sub#2.0.0"
 		dryRes, err := f.service.SwitchPluginVersion(f.ctx, "tree-pkg", model.PluginSwitchVersionOptions{Target: "2.0.0", DryRun: true})
 		if err != nil || dryRes.SourceSpec != wantPinnedSpec || dryRes.Revision != "2.0.0" {
 			t.Fatalf("dryRun GitHub Release switch must preview readable tag pin: got %+v want spec %q err=%v", dryRes, wantPinnedSpec, err)
@@ -726,7 +726,7 @@ func TestWaveB2GitHubSlashBranchAndReleasePinning(t *testing.T) {
 		}
 
 		swBranch, err := f.service.SwitchPluginVersion(f.ctx, "tree-pkg", model.PluginSwitchVersionOptions{Target: "main"})
-		if err != nil || !swBranch.Switched || swBranch.SourceSpec != "github:acme/tree/plugins/sub#main" {
+		if err != nil || !swBranch.Switched || swBranch.SourceSpec != "acme/tree/plugins/sub#main" {
 			t.Fatalf("explicit branch switch failed: %+v err=%v", swBranch, err)
 		}
 		versTracked, err := f.service.ListPluginVersions(f.ctx, "tree-pkg")

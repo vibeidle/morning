@@ -1664,3 +1664,137 @@ func TestPhase3AM9CLIApprovalRequiredExitCode3(t *testing.T) {
 		t.Fatalf("plugin update approval_required exit code = %d, want 3 (stderr=%q)", code, errOut.String())
 	}
 }
+
+func TestPluginBareGitHubAndLocalPrecedence(t *testing.T) {
+	work := t.TempDir()
+	localRel := filepath.Join("plugins", "demo")
+	localFull := filepath.Join(work, localRel)
+	if err := os.MkdirAll(localFull, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localFull, "plugin.json"), []byte(`{"name":"local-demo","version":"0.1.0","description":"Local relative plugin","skills":[{"id":"help","name":"Help","file":"SKILL.md"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localFull, "SKILL.md"), []byte("# Help\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(work)
+
+	var lastTool string
+	var lastArgs string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Name string         `json:"name"`
+			Args jsontext.Value `json:"args"`
+		}
+		if err := json.UnmarshalRead(r.Body, &in); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		lastTool = in.Name
+		lastArgs = string(in.Args)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":"ok","data":{"output":"{\"ok\":true}"}}`))
+	}))
+	defer server.Close()
+
+	run := func(args ...string) (string, error) {
+		lastTool = ""
+		lastArgs = ""
+		var out bytes.Buffer
+		cmd := pluginCommands(func() (*platform.Client, error) { return platform.New(server.URL, "test") })
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		err := cmd.ExecuteContext(t.Context())
+		return out.String(), err
+	}
+
+	if _, err := run("install", "vibeidle/morning-plugin-telegram"); err != nil {
+		t.Fatalf("bare GitHub install failed: %v", err)
+	}
+	if lastTool != "plugin.install" || lastArgs != `{"op":"install","source":"vibeidle/morning-plugin-telegram"}` {
+		t.Fatalf("bare GitHub install sent (%q, %s)", lastTool, lastArgs)
+	}
+
+	if _, err := run("validate", "vibeidle/morning-plugins/plugins/weather#v1.0.0"); err != nil {
+		t.Fatalf("bare GitHub validate failed: %v", err)
+	}
+	if lastTool != "plugin.install" || lastArgs != `{"op":"validate","source":"vibeidle/morning-plugins/plugins/weather#v1.0.0"}` {
+		t.Fatalf("bare GitHub validate sent (%q, %s)", lastTool, lastArgs)
+	}
+
+	if _, err := run("inspect", "vibeidle/morning-plugin-telegram"); err != nil {
+		t.Fatalf("bare GitHub inspect failed: %v", err)
+	}
+	if lastTool != "plugin.install" || lastArgs != `{"op":"validate","source":"vibeidle/morning-plugin-telegram"}` {
+		t.Fatalf("bare GitHub inspect sent (%q, %s)", lastTool, lastArgs)
+	}
+
+	if _, err := run("install", localRel); err != nil {
+		t.Fatalf("existing local relative dir install failed: %v", err)
+	}
+	if lastTool != "plugin.install" || strings.Contains(lastArgs, `"source"`) || !strings.Contains(lastArgs, `"bundle"`) {
+		t.Fatalf("existing local relative dir must upload local bundle, not remote source: tool=%q args=%s", lastTool, lastArgs)
+	}
+
+	if _, err := run("validate", localRel); err != nil {
+		t.Fatalf("existing local relative dir validate failed: %v", err)
+	}
+	if lastTool != "plugin.install" || strings.Contains(lastArgs, `"source"`) || !strings.Contains(lastArgs, `"bundle"`) {
+		t.Fatalf("existing local relative dir validate must send bundle, not remote source: tool=%q args=%s", lastTool, lastArgs)
+	}
+
+	neverConnect := func() (*platform.Client, error) {
+		t.Fatal("command should not connect to daemon")
+		return nil, nil
+	}
+	{
+		var out bytes.Buffer
+		cmd := pluginCommands(neverConnect)
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"validate", "--offline", localRel})
+		if err := cmd.ExecuteContext(t.Context()); err != nil || !strings.Contains(out.String(), `"local-demo"`) {
+			t.Fatalf("validate --offline existing local relative dir failed: out=%q err=%v", out.String(), err)
+		}
+	}
+	{
+		cmd := pluginCommands(neverConnect)
+		cmd.SetArgs([]string{"validate", "--offline", "vibeidle/morning-plugin-telegram"})
+		if err := cmd.ExecuteContext(t.Context()); err == nil || !strings.Contains(strings.ToLower(err.Error()), "offline") {
+			t.Fatalf("validate --offline bare GitHub must reject remote source, got %v", err)
+		}
+	}
+	{
+		var out bytes.Buffer
+		cmd := pluginCommands(neverConnect)
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"inspect", localRel})
+		if err := cmd.ExecuteContext(t.Context()); err != nil || !strings.Contains(out.String(), `"local-demo"`) {
+			t.Fatalf("inspect existing local relative dir failed: out=%q err=%v", out.String(), err)
+		}
+	}
+	{
+		cmd := pluginCommands(neverConnect)
+		cmd.SetArgs([]string{"inspect", "--offline", "vibeidle/morning-plugin-telegram"})
+		if err := cmd.ExecuteContext(t.Context()); err == nil || !strings.Contains(strings.ToLower(err.Error()), "offline") {
+			t.Fatalf("inspect --offline bare GitHub must reject remote source, got %v", err)
+		}
+	}
+
+	for _, args := range [][]string{
+		{"install", "npm://foo"},
+		{"install", "npm://@scope/foo"},
+		{"validate", "npm://foo"},
+		{"inspect", "npm://foo"},
+		{"install", "@scope/pkg"},
+		{"install", "pkg"},
+	} {
+		cmd := pluginCommands(neverConnect)
+		cmd.SetArgs(args)
+		if err := cmd.ExecuteContext(t.Context()); err == nil {
+			t.Fatalf("expected CLI rejection for %v", args)
+		}
+	}
+}

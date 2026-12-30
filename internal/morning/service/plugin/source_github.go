@@ -854,7 +854,7 @@ func scanGitHubArchiveCandidates(ctx context.Context, data []byte) ([]string, ma
 }
 
 func buildCollectionItemSpec(effRepo, subdir, ref string) string {
-	itemSpec := "github:" + effRepo + "/" + subdir
+	itemSpec := effRepo + "/" + subdir
 	if ref != "" {
 		itemSpec += "#" + ref
 	}

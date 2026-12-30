@@ -247,7 +247,7 @@ func TestReviewR1M2SilentRevisionAdvanceAtomicSnapshot(t *testing.T) {
 			if err != nil {
 				t.Fatalf("reload row: %v", err)
 			}
-			if row.Source.Spec != "github:org/demo/plugin#v1.0.0" || row.Source.Revision != "v1.0.0" {
+			if row.Source.Spec != "org/demo/plugin#v1.0.0" || row.Source.Revision != "v1.0.0" {
 				t.Fatalf("stale CheckUpdates clobbered pinned row: spec=%q rev=%q", row.Source.Spec, row.Source.Revision)
 			}
 			if st := f.service.updateState(row); st.State != "pinned" || st.Current != "v1.0.0" {
@@ -326,7 +326,7 @@ func TestReviewR1M2SilentRevisionAdvanceAtomicSnapshot(t *testing.T) {
 			if err != nil {
 				t.Fatalf("reload row: %v", err)
 			}
-			wantSpec := "github:org/demo/plugin#" + sha1
+			wantSpec := "org/demo/plugin#" + sha1
 			if row.Source.Spec != wantSpec || row.Source.Revision != sha1 {
 				t.Fatalf("stale branch CheckUpdates clobbered pinned row: spec=%q rev=%q", row.Source.Spec, row.Source.Revision)
 			}
@@ -562,8 +562,8 @@ func TestReviewR1M5SlashBranchTreeCollectionPreservesFullBranch(t *testing.T) {
 			t.Fatalf("ResolveSource slash branch collection failed: %+v err=%v", resolved, err)
 		}
 		gotSpec := resolved.Collection.Items[1].Spec
-		if gotSpec != "github:org/demo/plugins/p001#feature/one" {
-			t.Fatalf("collection item spec = %q, want github:org/demo/plugins/p001#feature/one", gotSpec)
+		if gotSpec != "org/demo/plugins/p001#feature/one" {
+			t.Fatalf("collection item spec = %q, want org/demo/plugins/p001#feature/one", gotSpec)
 		}
 		preview, err := f.service.PreviewSource(f.ctx, gotSpec)
 		if err != nil || preview.Name != "p001" || preview.Source == nil || preview.Source.Subdir != "plugins/p001" {
@@ -680,7 +680,7 @@ func TestReviewR1M6SourceArchiveFallbackSwitchAndUpdateDigestConfirmation(t *tes
 			Target:         "v1.0.0",
 			ApprovedDigest: swPreview.Digest,
 		})
-		if err != nil || !swPin.Switched || swPin.SourceSpec != "github:org/demo#v1.0.0" {
+		if err != nil || !swPin.Switched || swPin.SourceSpec != "org/demo#v1.0.0" {
 			t.Fatalf("SwitchPluginVersion with confirmed fallback digest failed: %+v err=%v", swPin, err)
 		}
 	})

@@ -10,6 +10,13 @@ import {
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { client, type Schemas } from "@/lib/api";
+import {
+  buildSpecForTarget,
+  parseGitHubSpec,
+  parsePluginSourceInput,
+  sameCanonicalPluginSource,
+  sourceKindOf,
+} from "@/lib/plugin-helpers";
 import { chooseLocale } from "@/locales/locale-state";
 import { pluginsChinese, pluginsEnglish } from "@/locales/plugins";
 import PluginsDiscoverPage from "@/pages/plugins-discover";
@@ -312,5 +319,136 @@ describe("Plugin Discover Catalog & Review Icon", () => {
     );
     expect(await screen.findByText("Telegram 个人号")).toBeTruthy();
     expect(container.querySelector(`svg path[d="${TELEGRAM_SVG_PATH}"]`)).toBeTruthy();
+  });
+
+  it("supports bare owner/repo as canonical GitHub spec, rejects npm:// and bare @scope/pkg, and handles Discover paste and legacy conflict equivalence", async () => {
+    expect(parsePluginSourceInput("vibeidle/morning-plugin-telegram")).toMatchObject({
+      state: "source",
+      kind: "github",
+      base: "vibeidle/morning-plugin-telegram",
+      wanted: "",
+    });
+    expect(parsePluginSourceInput("vibeidle/morning-plugins/plugins/weather#v1.2.3")).toMatchObject({
+      state: "source",
+      kind: "github",
+      base: "vibeidle/morning-plugins/plugins/weather",
+      wanted: "v1.2.3",
+    });
+    expect(parsePluginSourceInput("github:vibeidle/morning-plugin-telegram#main")).toMatchObject({
+      state: "source",
+      kind: "github",
+      wanted: "main",
+    });
+    expect(parsePluginSourceInput("npm:@scope/demo@1.0.0")).toMatchObject({
+      state: "source",
+      kind: "npm",
+      wanted: "1.0.0",
+    });
+
+    for (const nonSource of [
+      "npm://foo",
+      "npm://@scope/foo",
+      "@scope/pkg",
+      "pkg",
+      "./rel",
+      "../rel",
+      "owner/repo/",
+      "owner/repo#",
+      "owner/.",
+      "owner/..",
+      "owner/repo/../escape",
+      "owner/repo with space",
+      "owner//repo",
+    ]) {
+      expect(parsePluginSourceInput(nonSource).state, `input ${nonSource} must not be installable`).toBe("search");
+    }
+
+    expect(parseGitHubSpec("vibeidle/morning-plugins/plugins/weather#v1.2.3")).toEqual({
+      ownerRepo: "vibeidle/morning-plugins",
+      subdir: "plugins/weather",
+      ref: "v1.2.3",
+      isTreeUrl: false,
+      isPinnedTreeRef: false,
+    });
+    expect(
+      sourceKindOf({
+        origin: "installed",
+        builtin: false,
+        source: { spec: "vibeidle/morning-plugin-telegram", revision: "v0.1.0", installedAt: "" },
+      }),
+    ).toBe("github");
+    expect(buildSpecForTarget("github:vibeidle/demo#v0.1.0", "latest")).toBe("vibeidle/demo");
+    expect(buildSpecForTarget("vibeidle/demo/plugins/a#v0.1.0", "latest")).toBe("vibeidle/demo/plugins/a");
+    expect(buildSpecForTarget("vibeidle/demo", "v0.2.0")).toBe("vibeidle/demo#v0.2.0");
+    expect(sameCanonicalPluginSource("vibeidle/morning-plugin-telegram", "github:VibeIdle/morning-plugin-telegram.git")).toBe(true);
+    expect(sameCanonicalPluginSource("vibeidle/morning-plugin-telegram", "https://github.com/vibeidle/morning-plugin-telegram")).toBe(true);
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/system-settings") return ok({ version: "0.1.0" });
+      if (path === "/api/v1/plugins") {
+        return ok({
+          items: [
+            {
+              name: "telegram",
+              title: "Telegram",
+              description: "Legacy github: stored source",
+              version: "0.1.0",
+              origin: "installed",
+              enabled: true,
+              builtin: false,
+              source: {
+                spec: "github:vibeidle/morning-plugin-telegram",
+                revision: "v0.1.0",
+                installedAt: "2026-12-20T00:00:00Z",
+              },
+            },
+          ],
+        });
+      }
+      if (path === "/api/v1/plugins/catalog") {
+        return ok({
+          version: 1,
+          plugins: [
+            {
+              ...SAMPLE_CATALOG[0]!,
+              spec: "vibeidle/morning-plugin-telegram",
+            },
+          ],
+        });
+      }
+      return ok({});
+    }) as never);
+    vi.spyOn(client, "POST").mockResolvedValue(
+      ok({
+        kind: "plugin",
+        plugin: {
+          name: "telegram",
+          title: "Telegram",
+          description: "Connect personal Telegram accounts.",
+        },
+      }) as never,
+    );
+
+    const { router } = renderWithRouter("/settings/plugins/discover");
+    const telegramCard = (await screen.findByText("Telegram 个人号")).closest("button");
+    expect(telegramCard).toBeTruthy();
+    expect(within(telegramCard!).getByText(pluginsChinese.DiscoverInstalledBadge)).toBeTruthy();
+    expect(within(telegramCard!).queryByText(pluginsChinese.ReviewCollectionConflictBadge)).toBeNull();
+
+    const input = screen.getByRole("textbox", { name: pluginsChinese.DiscoverInputLabel });
+    fireEvent.change(input, { target: { value: "npm://foo" } });
+    expect(screen.getByRole("button", { name: pluginsChinese.SearchAction })).toBeTruthy();
+    fireEvent.change(input, { target: { value: "@scope/pkg" } });
+    expect(screen.getByRole("button", { name: pluginsChinese.SearchAction })).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: "vibeidle/morning-plugin-telegram#v0.0.1" } });
+    const installBtn = screen.getByRole("button", { name: pluginsChinese.Install });
+    fireEvent.click(installBtn);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/settings/plugins/review");
+      expect(router.state.location.search).toMatchObject({
+        source: "vibeidle/morning-plugin-telegram#v0.0.1",
+      });
+    });
   });
 });

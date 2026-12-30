@@ -234,9 +234,55 @@ func validGitHubRef(ref string) bool {
 	return validPath(ref) && !strings.Contains(ref, "..") && !strings.ContainsAny(ref, " #?~^:*[")
 }
 
+func parseGitHubShorthand(raw string) (sourceSpec, bool) {
+	if raw == "" || strings.ContainsAny(raw, " \t\x00\r\n:") || strings.HasPrefix(raw, ".") || strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "~") || strings.HasPrefix(raw, "@") {
+		return sourceSpec{}, false
+	}
+	repo, ref, explicit := strings.Cut(raw, "#")
+	if explicit && ref == "" {
+		return sourceSpec{}, false
+	}
+	var subdir string
+	parts := strings.SplitN(repo, "/", 3)
+	if len(parts) == 3 {
+		repo, subdir = strings.Join(parts[:2], "/"), parts[2]
+		if subdir == "" {
+			return sourceSpec{}, false
+		}
+	}
+	validSubdir := subdir == "" || validPath(subdir)
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || !githubOwner.MatchString(owner) || !githubRepo.MatchString(name) || name == "." || name == ".." ||
+		!validSubdir || (ref != "" && !validGitHubRef(ref)) {
+		return sourceSpec{}, false
+	}
+	isTag := isReleaseSemverTag(ref)
+	return sourceSpec{kind: "github", name: repo, subdir: subdir, ref: ref, pinned: commitSHA.MatchString(ref) || isTag, pinnedTag: isTag}, true
+}
+
+// IsBareGitHubSource reports whether raw matches the canonical unprefixed GitHub owner/repo[/subdir][#ref] syntax.
+func IsBareGitHubSource(raw string) bool {
+	_, ok := parseGitHubShorthand(raw)
+	return ok
+}
+
+func canonicalGitHubSpec(spec sourceSpec, raw string) string {
+	if spec.kind != "github" || spec.tree != "" {
+		return raw
+	}
+	out := spec.name
+	if spec.subdir != "" {
+		out += "/" + spec.subdir
+	}
+	if spec.ref != "" {
+		out += "#" + spec.ref
+	}
+	return out
+}
+
 func parseSource(raw string) (sourceSpec, error) {
 	invalid := func() (sourceSpec, error) {
-		return sourceSpec{}, errors.ErrInvalidArgument.New("Use an http(s) URL, github:owner/repo[/subdir][#ref], a GitHub repository URL, npm:name[@version|@tag], or an absolute server directory")
+		return sourceSpec{}, errors.ErrInvalidArgument.New("Use owner/repo[/subdir][#ref], github:owner/repo[/subdir][#ref], a GitHub repository URL, an http(s) URL, npm:name[@version|@tag], or an absolute server directory")
 	}
 	if raw == "" || strings.ContainsAny(raw, "\x00\r\n") {
 		return invalid()
@@ -259,26 +305,11 @@ func parseSource(raw string) (sourceSpec, error) {
 		return sourceSpec{kind: "npm", name: name, ref: cmp.Or(ref, "latest"), pinned: pinned}, nil
 	}
 	if after, ok := strings.CutPrefix(raw, "github:"); ok {
-		repo, ref, explicit := strings.Cut(after, "#")
-		if explicit && ref == "" {
+		spec, valid := parseGitHubShorthand(after)
+		if !valid {
 			return invalid()
 		}
-		var subdir string
-		parts := strings.SplitN(repo, "/", 3)
-		if len(parts) == 3 {
-			repo, subdir = strings.Join(parts[:2], "/"), parts[2]
-			if subdir == "" {
-				return invalid()
-			}
-		}
-		validSubdir := subdir == "" || validPath(subdir)
-		owner, name, ok := strings.Cut(repo, "/")
-		if !ok || !githubOwner.MatchString(owner) || !githubRepo.MatchString(name) || name == "." || name == ".." ||
-			!validSubdir || ref != "" && !validGitHubRef(ref) {
-			return invalid()
-		}
-		isTag := isReleaseSemverTag(ref)
-		return sourceSpec{kind: "github", name: repo, subdir: subdir, ref: ref, pinned: commitSHA.MatchString(ref) || isTag, pinnedTag: isTag}, nil
+		return spec, nil
 	}
 	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
 		parsed, err := url.Parse(raw)
@@ -344,6 +375,9 @@ func parseSource(raw string) (sourceSpec, error) {
 		}
 		return sourceSpec{kind: "http", name: baseURLStr, ref: ref, pinned: pinned, explicitRef: hasFrag}, nil
 	}
+	if spec, ok := parseGitHubShorthand(raw); ok {
+		return spec, nil
+	}
 	return invalid()
 }
 
@@ -393,9 +427,10 @@ func (s sourceResolver) resolveWithOptions(ctx context.Context, raw string, opts
 		var ghRes resolvedSource
 		ghRes, err = s.githubWithOptions(ctx, spec, opts)
 		if err == nil {
-			ghRes.source.Spec = raw
+			canonical := canonicalGitHubSpec(spec, raw)
+			ghRes.source.Spec = canonical
 			if ghRes.collection != nil {
-				ghRes.collection.Source.Spec = raw
+				ghRes.collection.Source.Spec = canonical
 			}
 			out = ghRes
 		}
