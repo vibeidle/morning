@@ -5005,8 +5005,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List workspace node name matches
-         * @description Match a literal case-insensitive substring of a Library node name, or list nodes filtered by kind (such as kind=table). Requires administrator authority or an API key with workspaceRead (instance links are denied). Returns prefix matches first, then name order, without content or table details.
+         * List workspace nodes or name matches
+         * @description List Library nodes with optional case-insensitive substring filter, kind filter, sort order, and nodeID cursor without reading document bodies. Requires administrator authority or an API key with workspaceRead (instance links are denied).
          */
         get: operations["listWorkspaceNodeNameMatches"];
         put?: never;
@@ -16025,21 +16025,32 @@ export interface components {
             requestID?: string;
         };
         "http.WorkspaceNodeMatchResp": {
+            itemCount?: number;
             kind: string;
             name: string;
-            nodeID?: string;
+            nodeID: string;
             parentID?: string;
             path: string;
+            sizeBytes?: number;
+            /** Format: date-time */
+            updatedAt?: string;
         };
         "http.WorkspaceNodeResp": {
             /** @description Content contains displayed Markdown or DashboardSpec JSON, including an empty document. */
             content?: string;
+            /**
+             * Format: date-time
+             * @description CreatedAt records host creation time.
+             */
+            createdAt?: string;
             /** @description Definition is a bounded logical table description. */
             definition?: components["schemas"]["http.TableReadResp"];
-            /** @description ETag guards the displayed representation. */
+            /** @description ETag guards the displayed representation. Omitted for document and dashboard entries in directory listings; read the node first before writing. */
             etag?: string;
             /** @description ID is stable across moves. */
             id?: string;
+            /** @description ItemCount is the direct child count for directories or row count for tables. */
+            itemCount?: number;
             /** @description Kind is directory, document, table, or dashboard. */
             kind?: string;
             /** @description Links reports current formal targets and unresolved paths. */
@@ -16048,6 +16059,13 @@ export interface components {
             path?: string;
             /** @description Refs contains deduplicated reference summaries for links and channel URIs in this document. */
             refs?: components["schemas"]["http.WorkspaceRefsResp"];
+            /** @description SizeBytes is the UTF-8 byte length of stored content for document and dashboard nodes. */
+            sizeBytes?: number;
+            /**
+             * Format: date-time
+             * @description UpdatedAt records last modification time.
+             */
+            updatedAt?: string;
         };
         "http.WorkspacePatchCandidateResp": {
             /** @description Kind is ambiguous_anchor or ambiguous_context. */
@@ -37507,13 +37525,17 @@ export interface operations {
     listWorkspaceNodeNameMatches: {
         parameters: {
             query?: {
-                /** @description Literal substring of the suffixless node name (required when kind is omitted) */
+                /** @description Literal substring of the suffixless node name */
                 nameContains?: string;
                 /** @description Alias for nameContains */
                 q?: string;
                 /** @description Optional node kind filter */
                 kind?: "directory" | "document" | "table" | "dashboard";
-                /** @description Maximum results (1..20 without kind, 1..100 with kind) */
+                /** @description Sort order (defaults to updated_desc when nameContains is empty) */
+                sort?: "updated_desc" | "name_asc";
+                /** @description Exclusive last returned nodeID cursor */
+                after?: string;
+                /** @description Maximum results (1..200) */
                 limit?: number;
             };
             header?: never;

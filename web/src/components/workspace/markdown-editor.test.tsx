@@ -403,4 +403,164 @@ describe("MarkdownEditor formatting shortcuts, link popover, and document Cmd+F 
     expect(pm.querySelector("a")).toBeNull();
     cache.clear();
   });
+
+  it("aligns TOC with Setext and ATX headings, binds IntersectionObserver after editor mount, and scrolls to initial #doc-h-1 hash", async () => {
+    const observedIDs: string[] = [];
+    const OriginalIO = globalThis.IntersectionObserver;
+    const scrolled: string[] = [];
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function () {
+      if (this.id) scrolled.push(this.id);
+    };
+    globalThis.IntersectionObserver = class {
+      observe(el: Element) {
+        if (el.id) observedIDs.push(el.id);
+      }
+      unobserve() {}
+      disconnect() {}
+    } as never;
+
+    const prevHash = window.location.hash;
+    window.history.replaceState(null, "", "#doc-h-1");
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      const { container } = render(
+        <QueryClientProvider client={cache}>
+          <EvidencePeekProvider>
+            <DocumentEditor
+              initial={{
+                id: "doc_toc",
+                path: "/Notes/TOC.md",
+                kind: "document",
+                etag: "e1",
+                content: "Alpha Setext\n============\n\nIntro paragraph.\n\n## Beta Section\n\nDetails here.\n",
+              }}
+              navigate={() => {}}
+              renderHeader={() => <div data-testid="doc-header" />}
+            />
+          </EvidencePeekProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => expect(container.querySelector("#doc-h-1")).not.toBeNull());
+      await waitFor(() => expect(observedIDs).toEqual(expect.arrayContaining(["doc-h-0", "doc-h-1"])));
+      const tocLinks = Array.from(container.querySelectorAll('[data-doc-toc] a'));
+      expect(tocLinks.map(a => [a.getAttribute("href"), a.textContent])).toEqual([
+        ["#doc-h-0", "Alpha Setext"],
+        ["#doc-h-1", "Beta Section"],
+      ]);
+      expect(scrolled).toContain("doc-h-1");
+      expect(tocLinks[1]?.getAttribute("aria-current")).toBe("location");
+    } finally {
+      window.history.replaceState(null, "", prevHash || window.location.pathname);
+      globalThis.IntersectionObserver = OriginalIO;
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      cache.clear();
+    }
+  });
+
+  it("preserves all five GitHub callout markers unescaped after editing an unrelated paragraph", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const latest = { markdown: "" };
+    const initial = [
+      "Opening paragraph.",
+      "",
+      "> [!NOTE]",
+      "> Note body.",
+      "",
+      "> [!TIP]",
+      "> Tip body.",
+      "",
+      "> [!IMPORTANT]",
+      "> Important body.",
+      "",
+      "> [!WARNING]",
+      "> Warning body.",
+      "",
+      "> [!CAUTION]",
+      "> Caution body.",
+      "",
+    ].join("\n");
+
+    const { container } = render(
+      <QueryClientProvider client={cache}>
+        <RefsProvider refs={{}}>
+          <EvidencePeekProvider>
+            <MarkdownEditor
+              value={initial}
+              onChange={(value) => { latest.markdown = value; }}
+              onBlur={() => {}}
+              onSource={() => {}}
+              navigate={() => {}}
+              resolveLink={(href) => workspaceLink(href)}
+            />
+          </EvidencePeekProvider>
+        </RefsProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(container.querySelector(".ProseMirror p")?.textContent).toBe("Opening paragraph."));
+    const firstP = container.querySelector(".ProseMirror p")!;
+    firstP.textContent = "Edited opening paragraph.";
+    fireEvent.input(container.querySelector(".ProseMirror")!);
+    await waitFor(() => expect(latest.markdown).toContain("Edited opening paragraph."));
+
+    for (const kind of ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]) {
+      expect(latest.markdown).toContain(`> [!${kind}]`);
+      expect(latest.markdown).not.toContain(`\\[!${kind}]`);
+    }
+    cache.clear();
+  });
+
+  it("keeps the block actions menu mounted across editor mouseLeave so Duplicate and Delete work", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const latest = { markdown: "" };
+    const { container } = render(
+      <QueryClientProvider client={cache}>
+        <RefsProvider refs={{}}>
+          <EvidencePeekProvider>
+            <MarkdownEditor
+              value={"First block\n\nSecond block\n"}
+              onChange={(value) => { latest.markdown = value; }}
+              onBlur={() => {}}
+              onSource={() => {}}
+              navigate={() => {}}
+              resolveLink={(href) => workspaceLink(href)}
+            />
+          </EvidencePeekProvider>
+        </RefsProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(container.querySelectorAll(".ProseMirror > p")).toHaveLength(2));
+    const editorHost = container.querySelector<HTMLElement>("[data-document-editor]")!;
+    const blocks = container.querySelectorAll<HTMLElement>(".ProseMirror > p");
+    vi.spyOn(editorHost, "getBoundingClientRect").mockReturnValue({ top: 0, left: 0, right: 800, bottom: 200, width: 800, height: 200, x: 0, y: 0, toJSON: () => ({}) });
+    vi.spyOn(blocks[0], "getBoundingClientRect").mockReturnValue({ top: 10, left: 0, right: 800, bottom: 30, width: 800, height: 20, x: 0, y: 10, toJSON: () => ({}) });
+    vi.spyOn(blocks[1], "getBoundingClientRect").mockReturnValue({ top: 50, left: 0, right: 800, bottom: 70, width: 800, height: 20, x: 0, y: 50, toJSON: () => ({}) });
+
+    fireEvent.mouseMove(editorHost, { clientY: 20 });
+    const actionsBtn = await screen.findByRole("button", { name: t("DocBlockActions") });
+    fireEvent.pointerDown(actionsBtn);
+    fireEvent.click(actionsBtn);
+    const duplicateItem = await screen.findByRole("menuitem", { name: t("DocBlockDuplicate") });
+    fireEvent.mouseLeave(editorHost);
+    expect(screen.getByRole("menuitem", { name: t("DocBlockDuplicate") })).toBeTruthy();
+
+    fireEvent.click(duplicateItem);
+    await waitFor(() => expect(container.querySelectorAll(".ProseMirror > p")).toHaveLength(3));
+    expect(latest.markdown).toContain("First block\n\nFirst block");
+
+    const updatedBlocks = container.querySelectorAll<HTMLElement>(".ProseMirror > p");
+    vi.spyOn(updatedBlocks[0], "getBoundingClientRect").mockReturnValue({ top: 10, left: 0, right: 800, bottom: 30, width: 800, height: 20, x: 0, y: 10, toJSON: () => ({}) });
+    fireEvent.mouseMove(editorHost, { clientY: 20 });
+    const actionsBtn2 = await screen.findByRole("button", { name: t("DocBlockActions") });
+    fireEvent.pointerDown(actionsBtn2);
+    fireEvent.click(actionsBtn2);
+    const deleteItem = await screen.findByRole("menuitem", { name: t("DocBlockDelete") });
+    fireEvent.mouseLeave(editorHost);
+    fireEvent.click(deleteItem);
+    await waitFor(() => expect(container.querySelectorAll(".ProseMirror > p")).toHaveLength(2));
+    cache.clear();
+  });
 });

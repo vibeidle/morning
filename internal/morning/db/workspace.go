@@ -628,52 +628,56 @@ func (w *WorkspaceTx) FindNodesQuery(q model.WorkspaceNodeQuery) ([]model.Worksp
 		}
 		matches = matches[idx+1:]
 	}
-	count := min(q.Limit, len(matches))
-	if count == 0 {
+	if q.Limit <= 0 || len(matches) == 0 {
 		return []model.WorkspaceNodeMatch{}, nil
 	}
-	page := matches[:count]
-	pageIDs := make([]base.WorkspaceNodeID, 0, len(page))
-	var dirIDs, tableIDs []base.WorkspaceNodeID
-	for _, m := range page {
-		pageIDs = append(pageIDs, m.node.ID)
-		switch m.node.Kind {
-		case "directory":
-			dirIDs = append(dirIDs, m.node.ID)
-		case "table":
-			tableIDs = append(tableIDs, m.node.ID)
+	out := make([]model.WorkspaceNodeMatch, 0, min(q.Limit, len(matches)))
+	for offset := 0; offset < len(matches) && len(out) < q.Limit; {
+		need := q.Limit - len(out)
+		end := min(offset+need, len(matches))
+		chunk := matches[offset:end]
+		offset = end
+		chunkIDs := make([]base.WorkspaceNodeID, 0, len(chunk))
+		var dirIDs, tableIDs []base.WorkspaceNodeID
+		for _, m := range chunk {
+			chunkIDs = append(chunkIDs, m.node.ID)
+			switch m.node.Kind {
+			case "directory":
+				dirIDs = append(dirIDs, m.node.ID)
+			case "table":
+				tableIDs = append(tableIDs, m.node.ID)
+			}
 		}
-	}
-	summaries, err := w.WorkspaceNodesWithPaths(pageIDs)
-	if err != nil {
-		return nil, err
-	}
-	counts, err := w.WorkspaceNodeItemCounts(dirIDs, tableIDs)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]model.WorkspaceNodeMatch, 0, len(page))
-	for _, m := range page {
-		summary, ok := summaries[m.node.ID]
-		if !ok {
-			continue
+		summaries, err := w.WorkspaceNodesWithPaths(chunkIDs)
+		if err != nil {
+			return nil, err
 		}
-		item := model.WorkspaceNodeMatch{
-			NodeID:    m.node.ID,
-			ParentID:  m.node.ParentID,
-			Path:      summary.Path,
-			Kind:      m.node.Kind,
-			Name:      m.name,
-			CreatedAt: m.node.CreatedAt,
-			UpdatedAt: m.node.UpdatedAt,
+		counts, err := w.WorkspaceNodeItemCounts(dirIDs, tableIDs)
+		if err != nil {
+			return nil, err
 		}
-		switch m.node.Kind {
-		case "document", "dashboard":
-			item.SizeBytes = new(m.node.SizeBytes)
-		case "directory", "table":
-			item.ItemCount = new(counts[m.node.ID])
+		for _, m := range chunk {
+			summary, ok := summaries[m.node.ID]
+			if !ok {
+				continue
+			}
+			item := model.WorkspaceNodeMatch{
+				NodeID:    m.node.ID,
+				ParentID:  m.node.ParentID,
+				Path:      summary.Path,
+				Kind:      m.node.Kind,
+				Name:      m.name,
+				CreatedAt: m.node.CreatedAt,
+				UpdatedAt: m.node.UpdatedAt,
+			}
+			switch m.node.Kind {
+			case "document", "dashboard":
+				item.SizeBytes = new(m.node.SizeBytes)
+			case "directory", "table":
+				item.ItemCount = new(counts[m.node.ID])
+			}
+			out = append(out, item)
 		}
-		out = append(out, item)
 	}
 	return out, nil
 }

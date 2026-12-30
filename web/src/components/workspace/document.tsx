@@ -22,7 +22,7 @@ import {
 import { formatMessage } from "@/locales/format-message";
 import { shellText as t } from "@/locales/workspace";
 import { useWorkspaceWrite, WriteView } from "./write";
-import { markdownRoundTrips } from "@/lib/markdown-roundtrip";
+import { extractDocumentHeadings, markdownRoundTrips } from "@/lib/markdown-roundtrip";
 
 const MarkdownEditor = lazy(() => import("./markdown-editor").then((module) => ({ default: module.MarkdownEditor })));
 const writeConflict = (code?: string) => code === "etag_conflict" || code === "key_conflict";
@@ -34,43 +34,6 @@ function downloadMarkdown(path: string, text: string) {
   anchor.download = basename(path);
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
-type TocHeading = { id: string; level: 1 | 2 | 3; text: string };
-
-function extractHeadings(markdown: string): TocHeading[] {
-  const headings: TocHeading[] = [];
-  const lines = markdown.split(/\r?\n/);
-  let inFence = false;
-  let fenceChar = "";
-  let index = 0;
-  for (const line of lines) {
-    const fence = /^\s*(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      if (!inFence) {
-        inFence = true;
-        fenceChar = fence[1][0];
-      } else if (fence[1][0] === fenceChar) {
-        inFence = false;
-        fenceChar = "";
-      }
-      continue;
-    }
-    if (inFence) continue;
-    const match = /^(#{1,3})\s+(.+?)\s*#*\s*$/.exec(line);
-    if (!match) continue;
-    const clean = match[2]
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-      .replace(/[`*_~]/g, "")
-      .trim();
-    if (!clean) continue;
-    headings.push({
-      id: `doc-h-${index++}`,
-      level: match[1].length as 1 | 2 | 3,
-      text: clean,
-    });
-  }
-  return headings;
 }
 
 function estimateWordCount(markdown: string): number {
@@ -160,6 +123,8 @@ export function DocumentEditor({
   const [resolving, setResolving] = useState(false);
   const [editorVersion, setEditorVersion] = useState(0);
   const [editorSync, setEditorSync] = useState(0);
+  const [editorReadySeq, setEditorReadySeq] = useState(0);
+  const handledHashRef = useRef("");
   const uploadPendingRef = useRef(false);
   const incoming = read?.completed ?? initial;
   const [snapshot, setSnapshot] = useState(incoming);
@@ -366,19 +331,31 @@ export function DocumentEditor({
     el.style.height = `${Math.max(320, el.scrollHeight)}px`;
   }, [text, source, locked]);
 
-  const headings = useMemo(() => extractHeadings(text), [text]);
+  const headings = useMemo(() => extractDocumentHeadings(text), [text]);
   const wordCount = useMemo(() => estimateWordCount(text), [text]);
   const docTitle = node.path ? libraryName(node) : t("Untitled");
 
   useEffect(() => {
-    if (source || headings.length === 0 || typeof IntersectionObserver === "undefined") return;
+    if (source || headings.length === 0) return;
     const container = scrollContainerRef.current;
     if (!container) return;
     const elements = headings
-      .map((h) => container.querySelector<HTMLElement>(`#${CSS.escape(h.id)}`))
+      .map((h) => container.querySelector<HTMLElement>(`[id="${h.id}"]`))
       .filter((el): el is HTMLElement => Boolean(el));
     if (elements.length === 0) return;
-    setActiveHeadingID((prev) => (prev && headings.some((h) => h.id === prev) ? prev : headings[0].id));
+
+    const rawHash = typeof window !== "undefined" ? window.location.hash.replace(/^#/, "") : "";
+    const hashTarget = rawHash ? elements.find((el) => el.id === rawHash) : undefined;
+    const hashKey = `${node.id ?? node.path ?? ""}:${rawHash}`;
+    if (hashTarget && handledHashRef.current !== hashKey) {
+      handledHashRef.current = hashKey;
+      hashTarget.scrollIntoView?.({ block: "start" });
+      setActiveHeadingID(hashTarget.id);
+    } else {
+      setActiveHeadingID((prev) => (prev && headings.some((h) => h.id === prev) ? prev : elements[0].id));
+    }
+
+    if (typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
         const visible = entries
@@ -392,13 +369,13 @@ export function DocumentEditor({
     );
     for (const el of elements) observer.observe(el);
     return () => observer.disconnect();
-  }, [headings, source, editorVersion]);
+  }, [headings, source, locked, editorVersion, editorReadySeq, node.id, node.path]);
 
   const scrollToHeading = (id: string) => {
     setActiveHeadingID(id);
     setTocOpen(false);
-    const el = scrollContainerRef.current?.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
-    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const el = scrollContainerRef.current?.querySelector<HTMLElement>(`[id="${id}"]`);
+    el?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   };
 
   const commitTitleRename = async () => {
@@ -750,6 +727,7 @@ export function DocumentEditor({
                   findActiveIndex={safeFindIndex >= 0 ? safeFindIndex : 0}
                   findScrollTrigger={findScrollTrigger}
                   onFindMatchesChange={setEditorFindCount}
+                  onContentReady={() => setEditorReadySeq(n => n + 1)}
                   editorFocusRef={editorFocusRef}
                 />
               </Suspense>

@@ -8,7 +8,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { ApiError, client, unwrap, type Pagination, type Schemas } from "./api";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { basename, readNode, type WorkspaceNode } from "./workspace";
 
@@ -18,6 +18,11 @@ export const workspaceKeys = {
   children: (path: string, id: string | undefined, pageSize: 100 | 200) => ["workspace-children", path, path === "/" ? undefined : id, pageSize] as const,
   nodesPrefix: () => ["workspace-nodes"] as const,
   railNodes: () => ["workspace-nodes", "rail"] as const,
+  railDirectories: () => ["workspace-nodes", "rail", "directory"] as const,
+  railDocuments: () => ["workspace-nodes", "rail", "document"] as const,
+  railTables: () => ["workspace-nodes", "rail", "table"] as const,
+  pinnedFolders: (ids: readonly string[]) => ["workspace-nodes", "pinned", ...ids] as const,
+  moveFolders: (query: string) => ["workspace-nodes", "move-folders", query] as const,
   nodes: (query: WorkspaceNodesQuery) => ["workspace-nodes", "list", query] as const,
   nodePrefix: () => ["workspace-node"] as const,
   node: (target: { path?: string; nodeID?: string }) => ["workspace-node", target] as const,
@@ -112,6 +117,19 @@ export const readWorkspaceNodes = (
       signal,
     }),
   );
+
+export function useDebouncedValue<T>(value: T, delayMs = 150): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    if (delayMs <= 0) {
+      setDebounced(value);
+      return;
+    }
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
 
 export function useWorkspaceNodes(
   query: WorkspaceNodesQuery,

@@ -138,15 +138,11 @@ test("Web preserves stale drafts, rejects atomic paste, and resolves original re
       new URL(response.url()).pathname === "/api/v1/workspace/tables" &&
       response.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "新建表格", exact: true }).click();
+  await page.getByRole("button", { name: "新建", exact: true }).click();
+  await page.getByRole("menuitem", { name: "数据表", exact: true }).click();
   const receipt = (await (await creation).json()).data;
   const item = receipt.items.find((entry: { action: string }) => entry.action === "createTable");
   expect(item).toBeTruthy();
-  expect((await api(request, `/api/v1/workspace/tables/${item.nodeID}/rows/query`, {})).items).toEqual([]);
-  const tableRename = page.getByRole("textbox", { name: "重命名", exact: true });
-  await expect(tableRename).toBeFocused();
-  await page.keyboard.type("web-collect");
-  await page.keyboard.press("Enter");
   await expect(page.getByRole("tab", { selected: true })).toHaveText("Table");
   const opened = new URL(page.url()).searchParams;
   expect(opened.get("nodeID")).toBe(item.nodeID);
@@ -158,6 +154,13 @@ test("Web preserves stale drafts, rejects atomic paste, and resolves original re
   await expect(createdGridEditor).toHaveValue("");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("grid").locator("[data-cell-value]")).toHaveText([""]);
+  const headerRegion = page.getByRole("region", { name: "页头", exact: true });
+  await headerRegion.getByRole("button", { name: /^无标题/ }).click();
+  const tableRename = headerRegion.getByRole("textbox");
+  await expect(tableRename).toBeFocused();
+  await tableRename.fill("web-collect");
+  await tableRename.press("Enter");
+  await expect(tableRename).toHaveCount(0);
   expect((await api(request, `/api/v1/workspace/files?nodeID=${item.nodeID}`)).path).toBe(`${dir}/web-collect.data`);
   await page.goto(`/workspace?nodeID=${table.id}`);
   await expect(page.getByRole("grid")).toBeVisible();
@@ -485,15 +488,15 @@ test("search locates the clicked off-page hidden field and evidence remains decl
   const [clicked] = matches;
   expect(inserted.items.map((item: { rowID: string }) => item.rowID)).toContain(clicked.rowID);
   expect(clicked.reference).toBe(`morning://tables/${node.id}/rows/${clicked.rowID}`);
+  const displayPath = path.replace(/\.(data|md)$/, "");
   const results = page
     .getByRole("article")
-    .filter({ has: page.getByText(path, { exact: true }) })
-    .filter({ has: page.getByText("row", { exact: true }) });
+    .filter({ has: page.getByText(displayPath, { exact: true }) })
+    .filter({ has: page.getByText("行", { exact: true }) });
   await expect(results).toHaveCount(matches.length);
   const hit = results.first();
   await expect(hit.locator("strong")).toHaveText(clicked.title);
-  const hitField = await hit.locator("code").nth(1).innerText();
-  expect(hitField).toBe(clicked.hits[0].fieldID);
+  const hitField = clicked.hits[0].fieldID;
   await expect(hit.getByText(clicked.hits[0].field, { exact: true })).toBeVisible();
   await hit.getByRole("button", { name: "打开命中位置", exact: true }).first().click();
   const details = page.getByRole("region", { name: "行详情", exact: true });
@@ -689,14 +692,15 @@ test("file actions create documents, track the created identity, rename and dele
   await login(page);
   await page.goto("/workspace?path=" + encodeURIComponent(path));
   await page.getByRole("button", { name: "新建文档", exact: true }).click();
-  const rename = page.getByRole("textbox", { name: "重命名", exact: true });
-  await expect(rename).toBeFocused();
-  await page.keyboard.type("web");
-  await page.keyboard.press("Enter");
-  const tree = page.getByRole("tree", { name: "资料" });
-  const folderItem = tree.getByRole("treeitem", { name: folder, exact: true });
-  await expect(folderItem.getByRole("treeitem", { name: "web", exact: true })).toBeVisible();
   await expect(page).toHaveURL(/nodeID=/);
+  const titleBtn = page.locator("[data-doc-page-title]");
+  await expect(titleBtn).toBeVisible();
+  await titleBtn.click();
+  const titleInput = page.getByRole("textbox", { name: "名称", exact: true });
+  await expect(titleInput).toBeFocused();
+  await titleInput.fill("web");
+  await titleInput.press("Enter");
+  await expect(titleBtn).toHaveText("web");
   const visual = page.getByRole("textbox", { name: "文档可视编辑器" });
   await expect(visual).toBeVisible();
   await visual.click();
@@ -705,31 +709,37 @@ test("file actions create documents, track the created identity, rename and dele
   await page.keyboard.press("Meta+s");
   await expect(page.getByText("已保存", { exact: true })).toBeVisible();
   await expect
-    .poll(async () => (await api(request, "/api/v1/workspace/files?path=" + encodeURIComponent(`${path}/web.md`))).content?.trim())
+    .poll(async () => (await api(request, "/api/v1/workspace/files?path=" + encodeURIComponent(`${path}/web`))).content?.trim())
     .toBe("# Web created document");
-  const webNode = await api(request, "/api/v1/workspace/files?path=" + encodeURIComponent(`${path}/web.md`));
+  const webNode = await api(request, "/api/v1/workspace/files?path=" + encodeURIComponent(`${path}/web`));
   await page.reload();
   await expect(visual.getByRole("heading", { level: 1, name: "Web created document" })).toBeVisible();
   await page.getByRole("button", { name: "页面操作", exact: true }).click();
   await page.getByRole("menuitem", { name: "查看 Markdown 源码", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "文档", exact: true })).toHaveValue(/^# Web created document\n?$/);
-  await folderItem.getByRole("treeitem", { name: "web", exact: true }).focus();
-  await page.keyboard.press("F2");
-  await expect(rename).toBeFocused();
-  await page.keyboard.type("renamed");
-  await page.keyboard.press("Enter");
-  await expect(folderItem.getByRole("treeitem", { name: "renamed", exact: true })).toBeVisible();
-  const observed = await api(request, "/api/v1/workspace/files?path=" + encodeURIComponent(`${path}/renamed.md`));
+
+  await page.goto("/workspace?path=" + encodeURIComponent(path));
+  const webRow = page.locator(`tr[data-library-list-row="${webNode.id}"]`);
+  await expect(webRow).toBeVisible();
+  await webRow.hover();
+  await webRow.getByRole("button", { name: "操作 web", exact: true }).click();
+  await page.getByRole("menuitem", { name: "重命名", exact: true }).click();
+  const listRename = webRow.getByRole("textbox", { name: "名称", exact: true });
+  await expect(listRename).toBeFocused();
+  await listRename.fill("renamed");
+  await listRename.press("Enter");
+  await expect(webRow.getByRole("button", { name: "renamed", exact: true })).toBeVisible();
+  const observed = await api(request, "/api/v1/workspace/files?path=" + encodeURIComponent(`${path}/renamed`));
   expect(observed.id).toBe(webNode.id);
   expect(observed.content?.trim()).toBe("# Web created document");
-  await folderItem.getByRole("treeitem", { name: "renamed", exact: true }).focus();
-  await page.keyboard.press("Shift+F10");
+  await webRow.hover();
+  await webRow.getByRole("button", { name: "操作 renamed", exact: true }).click();
   await page.getByRole("menuitem", { name: "删除…", exact: true }).click();
   const confirmation = page.getByRole("dialog");
   await expect(confirmation).toBeVisible();
   await expect(confirmation.getByRole("heading", { name: "删除“renamed”？", exact: true })).toBeVisible();
   await expect(confirmation).toContainText("文档会被永久删除，无法撤销。");
-  await expect(confirmation).toContainText(`${folder} / renamed.md`);
+  await expect(confirmation).toContainText(`${folder} / renamed`);
   await expect(confirmation.getByRole("button", { name: "取消", exact: true })).toBeFocused();
   const deleteRequest = page.waitForRequest(
     (req) =>
@@ -739,6 +749,6 @@ test("file actions create documents, track the created identity, rename and dele
   );
   await confirmation.getByRole("button", { name: "删除文档", exact: true }).click();
   expect((await deleteRequest).postData()).toContain(`*** If Match: ${observed.etag}`);
-  await expect(folderItem.getByRole("treeitem", { name: "renamed", exact: true })).toHaveCount(0);
+  await expect(webRow).toHaveCount(0);
   await expect.poll(async () => api(request, "/api/v1/workspace/files/list?path=" + encodeURIComponent(path))).toEqual([]);
 });

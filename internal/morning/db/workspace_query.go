@@ -590,27 +590,29 @@ func (w *WorkspaceTx) WorkspaceNodesWithPaths(ids []base.WorkspaceNodeID) (map[b
 	if len(ids) == 0 {
 		return out, nil
 	}
-	const query = `WITH RECURSIVE tree(root_id, id, parent_id, name, kind, rel_path, depth) AS (
-	SELECT id, id, parent_id, name, kind, name, 0
+	const query = `WITH RECURSIVE tree(root_id, id, parent_id, name, kind, rel_path, visited) AS (
+	SELECT id, id, parent_id, name, kind, name, ',' || id || ','
 	FROM workspace_nodes
 	WHERE id IN ?
 	UNION ALL
 	SELECT t.root_id, p.id, p.parent_id, p.name, t.kind,
 		CASE WHEN p.parent_id = '' THEN t.rel_path ELSE p.name || '/' || t.rel_path END,
-		t.depth + 1
+		t.visited || p.id || ','
 	FROM tree t
 	JOIN workspace_nodes p ON p.id = t.parent_id
-	WHERE t.parent_id <> '' AND t.depth < 64
+	WHERE t.parent_id <> '' AND t.visited NOT LIKE '%,' || p.id || ',%'
 )
 SELECT root_id AS id, kind, CASE WHEN rel_path = '' THEN '/' ELSE '/' || rel_path END AS path
 FROM tree
 WHERE parent_id = ''`
-	var rows []WorkspaceNodeSummary
-	if err := w.tx.Raw(query, ids).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	for _, r := range rows {
-		out[r.ID] = r
+	for chunk := range slices.Chunk(ids, 500) {
+		var rows []WorkspaceNodeSummary
+		if err := w.tx.Raw(query, chunk).Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out[r.ID] = r
+		}
 	}
 	return out, nil
 }

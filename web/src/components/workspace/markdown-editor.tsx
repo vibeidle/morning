@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Avatar, Badge } from "@/components/ui/display";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
 import { Progress } from "@/components/ui/progress";
-import { documentMarkdownOptions, markdownRoundTrips } from "@/lib/markdown-roundtrip";
+import { documentMarkdownOptions, markdownRoundTrips, unescapeGitHubCallouts } from "@/lib/markdown-roundtrip";
 import { client, errorMessage, unwrap, type Channel, type DirectoryExcludedChannel, type DirectoryItem, type DirectoryPage, type Schemas } from "@/lib/api";
 import { channelKeys, channelLabel } from "@/lib/channels";
 import { formatDirectoryChannelContext } from "@/lib/entities";
@@ -177,6 +177,7 @@ type Props = {
   findActiveIndex?: number;
   findScrollTrigger?: number;
   onFindMatchesChange?: (count: number) => void;
+  onContentReady?: () => void;
   editorFocusRef?: RefObject<(() => void) | null>;
 };
 
@@ -683,55 +684,46 @@ function CodeBlockToolbar({
   onSelectLanguage: (lang: string) => void;
   onCopy: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const label = codeLanguageLabel(language, t("DocCodePlainText"));
   return (
     <div className="pointer-events-none flex h-8 items-center justify-between px-2 font-sans select-none">
       <div className="pointer-events-auto relative">
-        <button
-          type="button"
-          aria-haspopup="listbox"
-          aria-expanded={open}
-          aria-label={t("DocCodeLanguage")}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => setOpen((value) => !value)}
-          className="inline-flex h-6 items-center gap-1 rounded-control px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-        >
-          <span className="max-w-36 truncate">{label}</span>
-          <ChevronDown aria-hidden className="size-3 shrink-0 opacity-75" />
-        </button>
-        {open && (
-          <div
-            role="listbox"
-            aria-label={t("DocCodeLanguage")}
-            className="absolute top-7 left-0 z-40 max-h-56 w-40 overflow-y-auto rounded-card border border-border-subtle bg-popover p-1 shadow-popover"
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={t("DocCodeLanguage")}
+              onMouseDown={(event) => event.preventDefault()}
+              className="inline-flex h-6 items-center gap-1 rounded-control px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+            >
+              <span className="max-w-36 truncate">{label}</span>
+              <ChevronDown aria-hidden className="size-3 shrink-0 opacity-75" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            className="max-h-56 w-40 overflow-y-auto p-1"
+            onCloseAutoFocus={(event) => event.preventDefault()}
           >
             {CODE_LANGUAGE_OPTIONS.map((option) => {
               const active = option.value === language.trim().toLowerCase();
               const optLabel = option.label || t("DocCodePlainText");
               return (
-                <button
+                <DropdownMenuItem
                   key={option.value || "__plain"}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    setOpen(false);
-                    onSelectLanguage(option.value);
-                  }}
+                  onSelect={() => onSelectLanguage(option.value)}
                   className={cn(
-                    "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs transition-colors hover:bg-hover",
+                    "flex h-7 items-center gap-2 px-2 text-xs",
                     active ? "font-medium text-foreground" : "text-muted-foreground",
                   )}
                 >
                   <span className="min-w-0 flex-1 truncate">{optLabel}</span>
                   {active && <Check aria-hidden className="size-3.5 shrink-0" />}
-                </button>
+                </DropdownMenuItem>
               );
             })}
-          </div>
-        )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       <Button
         variant="ghost"
@@ -892,6 +884,7 @@ export function MarkdownEditor(props: Props) {
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
   const [tableActive, setTableActive] = useState<{ top: number; left: number } | undefined>(undefined);
   const [hoveredBlock, setHoveredBlock] = useState<{ index: number; top: number } | undefined>(undefined);
+  const [blockMenuOpen, setBlockMenuOpen] = useState(false);
   const [selected, select] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [mentionPortals, setMentionPortals] = useState<MentionPortalEntry[]>([]);
@@ -1626,7 +1619,7 @@ export function MarkdownEditor(props: Props) {
         const docChanged = !previous.doc.eq(view.state.doc);
         if (docChanged) {
           linkRangeRef.current = null;
-          const value = ctx.get(serializerCtx)(view.state.doc);
+          const value = unescapeGitHubCallouts(ctx.get(serializerCtx)(view.state.doc));
           const ending = initial.current.match(/[\r\n]*$/)?.[0] || (initial.current ? "" : "\n");
           latest.current.onChange(value.replace(/[\r\n]*$/, ending));
         }
@@ -1703,7 +1696,7 @@ export function MarkdownEditor(props: Props) {
     })));
     void instance.create().then(created => {
       if (!alive) { void created.destroy(); return; }
-      if (!markdownRoundTrips(initial.current, () => created.action(getMarkdown()))) {
+      if (!markdownRoundTrips(initial.current, () => unescapeGitHubCallouts(created.action(getMarkdown())))) {
         latest.current.onSource(true);
         void created.destroy();
         return;
@@ -1717,6 +1710,7 @@ export function MarkdownEditor(props: Props) {
       });
       editor.current = created;
       admitted = true;
+      latest.current.onContentReady?.();
       if (latest.current.editorFocusRef) {
         latest.current.editorFocusRef.current = () => {
           editor.current?.action(ctx => ctx.get(editorViewCtx).focus());
@@ -1839,6 +1833,8 @@ export function MarkdownEditor(props: Props) {
       view.dispatch(tr.scrollIntoView());
       view.focus();
     });
+    setBlockMenuOpen(false);
+    setHoveredBlock(undefined);
   };
 
   const deleteTopBlock = (index: number) => {
@@ -1853,10 +1849,12 @@ export function MarkdownEditor(props: Props) {
       view.dispatch(tr.scrollIntoView());
       view.focus();
     });
+    setBlockMenuOpen(false);
     setHoveredBlock(undefined);
   };
 
   const handleBlockPointerMove = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (blockMenuOpen) return;
     const pm = root.current?.querySelector<HTMLElement>(".ProseMirror");
     if (!pm || !root.current) return;
     const hostBounds = root.current.getBoundingClientRect();
@@ -1884,7 +1882,9 @@ export function MarkdownEditor(props: Props) {
     data-document-editor=""
     className="relative min-h-40"
     onMouseMove={handleBlockPointerMove}
-    onMouseLeave={() => setHoveredBlock(undefined)}
+    onMouseLeave={() => {
+      if (!blockMenuOpen) setHoveredBlock(undefined);
+    }}
     onKeyDownCapture={event => {
     if (event.nativeEvent.isComposing || !popup || popup.mode === "format" || popup.mode === "link" || popup.mode === "image") return;
     if (popup.mode === "slash") {
@@ -1923,7 +1923,13 @@ export function MarkdownEditor(props: Props) {
         >
           <Plus aria-hidden className="size-3.5" />
         </Button>
-        <DropdownMenu>
+        <DropdownMenu
+          open={blockMenuOpen}
+          onOpenChange={(open) => {
+            setBlockMenuOpen(open);
+            if (!open) setHoveredBlock(undefined);
+          }}
+        >
           <DropdownMenuTrigger asChild>
             <Button
               type="button"

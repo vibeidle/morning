@@ -22,6 +22,57 @@ function hasUnsupportedNode(node: { type: string; value?: string; children?: rea
     !!node.children?.some(child => hasUnsupportedNode(child as Parameters<typeof hasUnsupportedNode>[0]));
 }
 
+export type DocumentHeading = {
+  id: string;
+  level: 1 | 2 | 3;
+  text: string;
+};
+
+type MarkdownAstNode = {
+  type: string;
+  depth?: number;
+  value?: string;
+  children?: readonly MarkdownAstNode[];
+};
+
+const ESCAPED_CALLOUT_RE = /^((?:[ \t]*>[ \t]*)+)\\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?=\s|$)/gim;
+
+export function unescapeGitHubCallouts(markdown: string): string {
+  return markdown.replace(ESCAPED_CALLOUT_RE, "$1[!$2]");
+}
+
+function headingPlainText(node: MarkdownAstNode): string {
+  if (typeof node.value === "string") return node.value;
+  if (!node.children?.length) return "";
+  return node.children.map(headingPlainText).join("");
+}
+
+export function extractDocumentHeadings(markdown: string): DocumentHeading[] {
+  const headings: DocumentHeading[] = [];
+  let index = 0;
+  const walk = (node: MarkdownAstNode) => {
+    if (node.type === "heading") {
+      const depth = Number(node.depth ?? 0);
+      if (depth >= 1 && depth <= 3) {
+        const text = headingPlainText(node).trim();
+        const id = `doc-h-${index++}`;
+        if (text) {
+          headings.push({ id, level: depth as 1 | 2 | 3, text });
+        }
+      }
+      return;
+    }
+    if (!node.children?.length) return;
+    for (const child of node.children) walk(child);
+  };
+  try {
+    walk(processor.parse(markdown) as unknown as MarkdownAstNode);
+  } catch {
+    return [];
+  }
+  return headings;
+}
+
 export function markdownRoundTrips(source: string, serialize = (text: string) => processor.stringify(processor.parse(text))): boolean {
   if (/^\uFEFF?---[ \t]*\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.test(source)) return false;
   try {

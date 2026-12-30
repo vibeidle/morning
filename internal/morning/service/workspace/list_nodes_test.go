@@ -2,6 +2,8 @@ package workspace_test
 
 import (
 	"encoding/json/jsontext"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -177,6 +179,71 @@ func TestWorkspaceFindNodesQuerySortAfterAndCounts(t *testing.T) {
 		}
 		if len(page2) != 1 || page2[0].Name != "folder" {
 			t.Fatalf("name_asc page2 = %+v", page2)
+		}
+	})
+}
+
+func TestWorkspaceFindNodesQueryDeepPathPagination(t *testing.T) {
+	t.Parallel()
+	dbtest.RunEmpty(t, func(t *testing.T, store *db.Store, h *database.Handle) {
+		s := workspace.New(store, nil)
+		const depth = 65
+		parts := make([]string, 0, depth)
+		var deepID, rootID string
+		if err := store.WorkspaceWrite(t.Context(), func(tx *db.WorkspaceTx) error {
+			cur := ""
+			for i := 1; i <= depth; i++ {
+				seg := fmt.Sprintf("d%02d", i)
+				parts = append(parts, seg)
+				cur += "/" + seg
+				if _, err := tx.CreateNode(cur, "directory", ""); err != nil {
+					return err
+				}
+			}
+			deep, err := tx.CreateNode(cur+"/Alpha.md", "document", "deep content")
+			if err != nil {
+				return err
+			}
+			rootDoc, err := tx.CreateNode("/Beta.md", "document", "root content")
+			if err != nil {
+				return err
+			}
+			deepID, rootID = string(deep.ID), string(rootDoc.ID)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		baseTime := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+		if err := h.Write().Table("workspace_nodes").Where("id = ?", deepID).Update("updated_at", baseTime.Add(2*time.Hour)).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Write().Table("workspace_nodes").Where("id = ?", rootID).Update("updated_at", baseTime.Add(1*time.Hour)).Error; err != nil {
+			t.Fatal(err)
+		}
+		wantDeepPath := "/" + strings.Join(parts, "/") + "/Alpha.md"
+
+		for _, sortMode := range []string{"name_asc", "updated_desc"} {
+			page1, err := s.FindNodesQuery(admin(t), model.WorkspaceNodeQuery{Kind: "document", Sort: sortMode, Limit: 1})
+			if err != nil {
+				t.Fatalf("%s page1: %v", sortMode, err)
+			}
+			if len(page1) != 1 || page1[0].Name != "Alpha" || page1[0].Path != wantDeepPath {
+				t.Fatalf("%s page1 = %+v, want Alpha at %s", sortMode, page1, wantDeepPath)
+			}
+			page2, err := s.FindNodesQuery(admin(t), model.WorkspaceNodeQuery{Kind: "document", Sort: sortMode, After: page1[0].NodeID, Limit: 1})
+			if err != nil {
+				t.Fatalf("%s page2: %v", sortMode, err)
+			}
+			if len(page2) != 1 || page2[0].Name != "Beta" || page2[0].Path != "/Beta.md" {
+				t.Fatalf("%s page2 = %+v, want Beta at /Beta.md", sortMode, page2)
+			}
+			page3, err := s.FindNodesQuery(admin(t), model.WorkspaceNodeQuery{Kind: "document", Sort: sortMode, After: page2[0].NodeID, Limit: 1})
+			if err != nil {
+				t.Fatalf("%s page3: %v", sortMode, err)
+			}
+			if len(page3) != 0 {
+				t.Fatalf("%s page3 = %+v, want empty", sortMode, page3)
+			}
 		}
 	})
 }

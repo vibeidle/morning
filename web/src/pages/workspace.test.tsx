@@ -490,3 +490,52 @@ it("filters full-text search by kind chips and renders non-admin documents read-
   expect(screen.queryByRole("textbox", { name: shellText("DocVisualBody") })).toBeNull();
   expect(screen.getByText(shellText("ReadOnly"))).toBeTruthy();
 });
+
+it("keeps top-level folders visible in All items, searches server nodes, uses 数据表 in Chinese, and hides plugin chip for non-admin", async () => {
+  chooseLocale("zh-Hans");
+  const nodeRequests: Array<Record<string, unknown>> = [];
+  vi.spyOn(client, "GET").mockImplementation(async (endpoint, options) => {
+    const q = (options as { params?: { query?: Record<string, unknown> } } | undefined)?.params?.query ?? {};
+    if (endpoint === "/api/v1/workspace/files") {
+      return reply({ id: "root", path: "/", kind: "directory", etag: "r1" }) as never;
+    }
+    if (endpoint === "/api/v1/workspace/files/list") {
+      return reply([
+        { id: "dir_top", path: "/产品手册", kind: "directory", etag: "d1", itemCount: 3, updatedAt: "2026-12-01T00:00:00Z" },
+      ]) as never;
+    }
+    if (endpoint === "/api/v1/workspace/nodes") {
+      nodeRequests.push(q);
+      if (q.nameContains === "远端") {
+        return reply([
+          { nodeID: "doc_far", parentID: "dir_top", path: "/产品手册/远端规范", kind: "document", name: "远端规范", updatedAt: "2026-12-30T10:00:00Z" },
+        ]) as never;
+      }
+      return reply([
+        { nodeID: "tbl_1", parentID: "dir_top", path: "/产品手册/里程碑", kind: "table", name: "里程碑", itemCount: 4, updatedAt: "2026-12-30T12:00:00Z" },
+      ]) as never;
+    }
+    return reply([]) as never;
+  });
+
+  route.searchStr = "";
+  const adminQueries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  adminQueries.setQueryData(["me"], { kind: "admin", admin: true });
+  page(<WorkspacePage />, adminQueries);
+
+  expect(await screen.findByRole("button", { name: "产品手册" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "里程碑" })).toBeTruthy();
+  expect(screen.getByText("数据表")).toBeTruthy();
+
+  const filterInput = screen.getByPlaceholderText(shellText("LibrarySearchPlaceholder"));
+  fireEvent.change(filterInput, { target: { value: "远端" } });
+  expect(await screen.findByRole("button", { name: "远端规范" })).toBeTruthy();
+  expect(nodeRequests.some((q) => q.nameContains === "远端")).toBe(true);
+  cleanup();
+
+  const roQueries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  roQueries.setQueryData(["me"], { kind: "api_key", admin: false, workspaceRead: true });
+  page(<WorkspaceSearch navigate={() => {}} />, roQueries);
+  expect(screen.queryByRole("button", { name: shellText("Plugins") })).toBeNull();
+  expect(screen.getByRole("button", { name: "数据表" })).toBeTruthy();
+});

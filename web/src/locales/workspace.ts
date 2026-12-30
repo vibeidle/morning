@@ -566,6 +566,8 @@ export const workspaceEnglish = {
   DocCalloutCaution: "Caution",
   DocFileTooLargePreview: "File exceeds 1 MiB inline preview limit; download to view.",
   DocCsvTruncated: "Showing first 200 rows. Download to view the complete CSV.",
+  LibraryTableSingular: "Table",
+  LibraryFolderSortMoreHint: "Sorting loaded items. Load more to include the rest of this folder.",
 } as const;
 export const workspaceChinese: Record<keyof typeof workspaceEnglish, string> = {
   ShellChat: "聊天", ShellAutomations: "自动化", ShellRuns: "运行记录", ShellPeople: "人与群", ShellLibraryGroup: "资料", ShellFilesAttachments: "文件与附件", ShellExtensions: "插件",
@@ -1127,6 +1129,8 @@ export const workspaceChinese: Record<keyof typeof workspaceEnglish, string> = {
   DocCalloutCaution: "警告",
   DocFileTooLargePreview: "文件超过 1 MiB 在线预览上限，请下载后查看。",
   DocCsvTruncated: "仅预览前 200 行，下载后可查看完整 CSV。",
+  LibraryTableSingular: "数据表",
+  LibraryFolderSortMoreHint: "当前仅对已加载项排序，点击「加载更多」可纳入此文件夹其余内容。",
 };
 export type WorkspaceCopyKey = keyof typeof workspaceEnglish;
 export type WorkspaceNotice = { key: WorkspaceCopyKey } | { code: string; message?: string } | { message: string };

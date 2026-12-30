@@ -13,7 +13,7 @@ import { useSession } from "@/lib/auth";
 import { isPrimaryModifier } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { basename, libraryName, moveTarget, moveWorkspaceNode, observedNode, parentPath, readNode, requestID, type Receipt, type WorkspaceNode } from "@/lib/workspace";
-import { readWorkspaceNodes, workspaceKeys, type WorkspaceNodeMatch } from "@/lib/workspace-listing";
+import { readWorkspaceNodes, useDebouncedValue, workspaceKeys, type WorkspaceNodeMatch } from "@/lib/workspace-listing";
 import { LIBRARY_DRAG_MIME, readDraggedLibraryNode, setDraggedLibraryNode, usePinnedFolders } from "@/lib/workspace-pins";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
@@ -109,7 +109,8 @@ type ActiveDialogAction = {
 
 type PendingWrite =
   | { kind: "Document" | "Table" | "Folder"; path: string; parent?: WorkspaceNode; number: number }
-  | { kind: "move" | "delete"; path: string; parentPath?: string };
+  | { kind: "move"; path: string; parentPath?: string; movedID?: string; oldParentID?: string; targetLabel?: string }
+  | { kind: "delete"; path: string; parentPath?: string };
 
 /**
  * LibraryShell renders the automation-grade 216px Library subnav rail below the 44px PageHeader:
@@ -216,35 +217,111 @@ export function LibraryShell() {
     };
   }, [canReadWorkspace, refreshLibrary]);
 
-  const allNodesQuery = useQuery({
-    queryKey: workspaceKeys.railNodes(),
-    queryFn: ({ signal }) => readWorkspaceNodes({ sort: "updated_desc", limit: 200 }, signal),
+  const railDirectoriesQuery = useQuery({
+    queryKey: workspaceKeys.railDirectories(),
+    queryFn: ({ signal }) => readWorkspaceNodes({ kind: "directory", sort: "name_asc", limit: 200 }, signal),
     enabled: canReadWorkspace,
     staleTime: 10_000,
     retry: false,
   });
 
-  const allNodes = useMemo(() => {
-    const raw = allNodesQuery.data;
-    return Array.isArray(raw) ? raw : [];
-  }, [allNodesQuery.data]);
-  const counts = useMemo(() => {
-    let docs = 0;
-    let tables = 0;
-    for (const node of allNodes) {
-      if (node.kind === "document") docs++;
-      else if (node.kind === "table") tables++;
-    }
-    return { all: docs + tables, document: docs, table: tables };
-  }, [allNodes]);
+  const railDocumentsQuery = useQuery({
+    queryKey: workspaceKeys.railDocuments(),
+    queryFn: ({ signal }) => readWorkspaceNodes({ kind: "document", sort: "updated_desc", limit: 200 }, signal),
+    enabled: canReadWorkspace,
+    staleTime: 10_000,
+    retry: false,
+  });
 
-  const directories = useMemo(
+  const railTablesQuery = useQuery({
+    queryKey: workspaceKeys.railTables(),
+    queryFn: ({ signal }) => readWorkspaceNodes({ kind: "table", sort: "updated_desc", limit: 200 }, signal),
+    enabled: canReadWorkspace,
+    staleTime: 10_000,
+    retry: false,
+  });
+
+  const railDocs = useMemo(
+    () => (Array.isArray(railDocumentsQuery.data) ? railDocumentsQuery.data : []).filter((node) => node.kind === "document"),
+    [railDocumentsQuery.data],
+  );
+  const railTables = useMemo(
+    () => (Array.isArray(railTablesQuery.data) ? railTablesQuery.data : []).filter((node) => node.kind === "table"),
+    [railTablesQuery.data],
+  );
+
+  const counts = useMemo(() => {
+    const docsCapped = railDocs.length >= 200;
+    const tablesCapped = railTables.length >= 200;
+    const total = railDocs.length + railTables.length;
+    return {
+      all: docsCapped || tablesCapped ? "200+" : String(total),
+      document: docsCapped ? "200+" : String(railDocs.length),
+      table: tablesCapped ? "200+" : String(railTables.length),
+    };
+  }, [railDocs.length, railTables.length]);
+
+  const loadedDirectories = useMemo(
     () =>
-      allNodes
+      (Array.isArray(railDirectoriesQuery.data) ? railDirectoriesQuery.data : [])
         .filter((node) => node.kind === "directory")
         .sort((a, b) => a.name.localeCompare(b.name)),
-    [allNodes],
+    [railDirectoriesQuery.data],
   );
+
+  const missingPinnedIDs = useMemo(() => {
+    const loadedIDs = new Set(loadedDirectories.map((dir) => dir.nodeID));
+    return pinnedIDs.filter((id) => !loadedIDs.has(id));
+  }, [pinnedIDs, loadedDirectories]);
+
+  const pinnedResolveQuery = useQuery({
+    queryKey: workspaceKeys.pinnedFolders(missingPinnedIDs),
+    queryFn: async ({ signal }): Promise<WorkspaceNodeMatch[]> => {
+      const resolved = await Promise.all(
+        missingPinnedIDs.map(async (id): Promise<WorkspaceNodeMatch | undefined> => {
+          try {
+            const node = await readNode({ nodeID: id }, signal);
+            if (node.kind !== "directory" || !node.id || !node.path) return undefined;
+            return {
+              nodeID: node.id,
+              path: node.path,
+              kind: "directory",
+              name: libraryName(node),
+              updatedAt: node.updatedAt ?? "",
+              itemCount: node.itemCount,
+            };
+          } catch {
+            return undefined;
+          }
+        }),
+      );
+      return resolved.filter((item): item is WorkspaceNodeMatch => item !== undefined);
+    },
+    enabled: canReadWorkspace && missingPinnedIDs.length > 0 && !railDirectoriesQuery.isLoading,
+    staleTime: 10_000,
+    retry: false,
+  });
+
+  const directories = useMemo(() => {
+    const extra = pinnedResolveQuery.data ?? [];
+    if (extra.length === 0) return loadedDirectories;
+    const byID = new Map<string, WorkspaceNodeMatch>();
+    for (const dir of loadedDirectories) byID.set(dir.nodeID, dir);
+    for (const dir of extra) {
+      if (!byID.has(dir.nodeID)) byID.set(dir.nodeID, dir);
+    }
+    return [...byID.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [loadedDirectories, pinnedResolveQuery.data]);
+
+  const debouncedMoveQuery = useDebouncedValue(moveQuery.trim(), 150);
+  const moveSearchQuery = useQuery({
+    queryKey: workspaceKeys.moveFolders(debouncedMoveQuery),
+    queryFn: ({ signal }) =>
+      readWorkspaceNodes({ kind: "directory", nameContains: debouncedMoveQuery, sort: "name_asc", limit: 100 }, signal),
+    enabled: canReadWorkspace && action?.op === "move" && debouncedMoveQuery.length > 0,
+    staleTime: 5_000,
+    retry: false,
+  });
 
   const dirByID = useMemo(() => {
     const map = new Map<string, WorkspaceNodeMatch>();
@@ -445,6 +522,34 @@ export function LibraryShell() {
       }
       if (["move", "delete"].includes(current.kind)) {
         setAction(undefined);
+        if (current.kind === "move" && current.targetLabel) {
+          const movedID = current.movedID;
+          const oldParentID = current.oldParentID;
+          toast.success(
+            formatMessage(shellText("LibraryMovedTo"), { target: current.targetLabel }),
+            movedID && oldParentID
+              ? {
+                  action: {
+                    label: shellText("LibraryUndo"),
+                    onClick: () => {
+                      void (async () => {
+                        try {
+                          const latest = await readNode({ nodeID: movedID });
+                          const back = await readNode({ nodeID: oldParentID });
+                          if (!latest.etag) return;
+                          const undoReceipt = await moveWorkspaceNode(latest, back, basename(latest.path!), requestID())();
+                          if (undoReceipt.status === "committed") invalidateAllLibrary();
+                          else toast.error(undoReceipt.error?.message || shellText("WriteFailed"));
+                        } catch (err) {
+                          toast.error(errorMessage(err));
+                        }
+                      })();
+                    },
+                  },
+                }
+              : undefined,
+          );
+        }
         if (current.kind === "delete" && activePath === current.path) {
           const back = parentPath(current.path);
           void navigate({ href: back === "/" ? "/workspace" : "/workspace?" + new URLSearchParams({ path: back }) });
@@ -595,28 +700,17 @@ export function LibraryShell() {
         const targetLabel = resolvedDest.path === "/" ? shellText("ShellLibrary") : libraryName(resolvedDest);
         const oldParentPath = parentPath(action.node.path!);
         const oldParent = await readNode({ path: oldParentPath }).catch(() => undefined);
-        await sendWrite({ kind: "move", path: action.node.path!, parentPath: resolvedDest.path }, id => moveWorkspaceNode(action.node, resolvedDest, basename(action.node.path!), id));
-        if (oldParent?.id) {
-          const movedID = action.node.id!;
-          toast.success(formatMessage(shellText("LibraryMovedTo"), { target: targetLabel }), {
-            action: {
-              label: shellText("LibraryUndo"),
-              onClick: () => {
-                void (async () => {
-                  try {
-                    const current = await readNode({ nodeID: movedID });
-                    const back = await readNode({ nodeID: oldParent.id! });
-                    if (!current.etag) return;
-                    const undoReceipt = await moveWorkspaceNode(current, back, basename(current.path!), requestID())();
-                    if (undoReceipt.status === "committed") invalidateAllLibrary();
-                  } catch (err) {
-                    toast.error(errorMessage(err));
-                  }
-                })();
-              },
-            },
-          });
-        }
+        await sendWrite(
+          {
+            kind: "move",
+            path: action.node.path!,
+            parentPath: resolvedDest.path,
+            movedID: action.node.id,
+            oldParentID: oldParent?.id,
+            targetLabel,
+          },
+          id => moveWorkspaceNode(action.node, resolvedDest, basename(action.node.path!), id),
+        );
         return;
       }
       if (action.subtree) {
@@ -668,20 +762,28 @@ export function LibraryShell() {
     if (!action || action.op !== "move") return [];
     const q = moveQuery.trim().toLowerCase();
     const candidates: Array<{ id?: string; path: string; name: string; parentDisplay: string }> = [];
-    if (moveTarget(action.node, { path: "/", kind: "directory" })) {
+    const seen = new Set<string>();
+    if (moveTarget(action.node, { path: "/", kind: "directory" }) && (!q || shellText("ShellLibrary").toLowerCase().includes(q))) {
       candidates.push({ path: "/", name: shellText("ShellLibrary"), parentDisplay: "" });
+      seen.add("/");
     }
-    for (const dir of directories) {
+    const serverDirs = debouncedMoveQuery.length > 0 && Array.isArray(moveSearchQuery.data)
+      ? moveSearchQuery.data.filter((node) => node.kind === "directory")
+      : [];
+    const sourceDirs = serverDirs.length > 0 ? [...serverDirs, ...directories] : directories;
+    for (const dir of sourceDirs) {
+      if (seen.has(dir.path)) continue;
       const asNode: WorkspaceNode = { id: dir.nodeID, path: dir.path, kind: "directory" };
       if (!moveTarget(action.node, asNode)) continue;
       const p = parentPath(dir.path);
       const parentDisplay = p === "/" ? "" : p.slice(1).split("/").join(" / ");
       if (!q || dir.name.toLowerCase().includes(q) || dir.path.toLowerCase().includes(q)) {
+        seen.add(dir.path);
         candidates.push({ id: dir.nodeID, path: dir.path, name: dir.name, parentDisplay });
       }
     }
     return candidates;
-  }, [action, directories, moveQuery]);
+  }, [action, directories, moveQuery, debouncedMoveQuery, moveSearchQuery.data]);
 
   const panelContent = (isDrawer: boolean) => (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-sidebar text-sidebar-foreground">
@@ -894,6 +996,24 @@ export function LibraryShell() {
                   </>
                 )}
                 <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-contain">
+                  {!action && (error || write.state.phase === "unknown") && (
+                    <div
+                      data-library-write-status=""
+                      className="shrink-0 space-y-2 border-b border-border-subtle bg-sidebar px-4 py-2.5 text-sm"
+                    >
+                      {error && (
+                        <div className="flex items-center justify-between gap-2">
+                          <p role="alert" className="text-destructive">{error}</p>
+                          {write.state.phase !== "unknown" && (
+                            <Button type="button" variant="ghost" size="sm" onClick={() => setError("")}>
+                              {shellText("Close")}
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                      {write.state.phase === "unknown" && <WriteView write={write} />}
+                    </div>
+                  )}
                   <Outlet />
                 </div>
               </div>

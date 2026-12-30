@@ -71,6 +71,7 @@ import {
 } from "@/lib/workspace";
 import {
   afterCursor,
+  useDebouncedValue,
   useWorkspaceListing,
   useWorkspaceNodes,
   useWorkspacePages,
@@ -157,7 +158,7 @@ function useWorkspaceTitle(node?: WorkspaceNode) {
 const SEARCH_KIND_OPTIONS = [
   { id: "all", labelKey: "LibrarySearchKindAll" },
   { id: "document", labelKey: "Document" },
-  { id: "table", labelKey: "Table" },
+  { id: "table", labelKey: "LibraryTableSingular" },
   { id: "row", labelKey: "LibrarySearchKindRow" },
   { id: "plugin", labelKey: "Plugins" },
 ] as const;
@@ -172,13 +173,19 @@ export function WorkspaceSearch({
   initialQuery?: string;
 }) {
   useLocale();
+  const principal = useCachedPrincipal();
+  const readOnlySession = principal?.admin === false;
+  const visibleKindOptions = readOnlySession
+    ? SEARCH_KIND_OPTIONS.filter((option) => option.id !== "plugin")
+    : SEARCH_KIND_OPTIONS;
   const [text, setText] = useState(initialQuery);
   const [path, setPath] = useState("");
   const [kindFilter, setKindFilter] = useState<SearchKindFilter>("all");
   const [submitted, setSubmitted] = useState(!!initialQuery);
-  const kinds = kindFilter === "all" ? undefined : [kindFilter];
+  const effectiveKindFilter = readOnlySession && kindFilter === "plugin" ? "all" : kindFilter;
+  const kinds = effectiveKindFilter === "all" ? undefined : [effectiveKindFilter];
   const search = useWorkspacePages(
-    ["workspace-search", text, path, kindFilter],
+    ["workspace-search", text, path, effectiveKindFilter],
     (after, signal) =>
       unwrap<Schemas["http.WorkspaceSearchResp"]>(
         client.POST("/api/v1/workspace/search", {
@@ -227,8 +234,8 @@ export function WorkspaceSearch({
         </Button>
       </form>
       <div role="group" aria-label={wt("Type")} className="flex flex-wrap items-center gap-1.5">
-        {SEARCH_KIND_OPTIONS.map((option) => {
-          const active = kindFilter === option.id;
+        {visibleKindOptions.map((option) => {
+          const active = effectiveKindFilter === option.id;
           return (
             <button
               key={option.id}
@@ -254,7 +261,7 @@ export function WorkspaceSearch({
         <div className="divide-y divide-border-subtle rounded-card border border-border-subtle bg-card">
           {items.map((item) => {
             const displayPath = item.path?.replace(/\.(data|md)$/, "");
-            const kindLabel = item.kind === "document" ? wt("Document") : item.kind === "table" ? wt("Table") : item.kind === "dashboard" ? wt("Dashboard") : item.kind === "row" ? wt("Row") : item.kind === "plugin" ? wt("Plugins") : item.kind;
+            const kindLabel = item.kind === "document" ? wt("Document") : item.kind === "table" ? shellText("LibraryTableSingular") : item.kind === "dashboard" ? wt("Dashboard") : item.kind === "row" ? wt("Row") : item.kind === "plugin" ? wt("Plugins") : item.kind;
             const Icon = item.kind === "table" || item.kind === "row" ? Table2 : item.kind === "dashboard" ? LayoutDashboard : FileText;
             return (
               <article key={item.reference} className="space-y-2 px-4 py-3 transition-colors hover:bg-hover/65">
@@ -613,9 +620,16 @@ function WorkspaceContent({
   const effectiveSort: LibrarySort = listView === "recent" ? "updated_desc" : sortOrder;
 
   const nodesKind = listView === "document" ? "document" : listView === "table" ? "table" : undefined;
+  const trimmedSearch = searchFilter.trim();
+  const debouncedSearch = useDebouncedValue(trimmedSearch, 150);
   const flatNodesQuery = useWorkspaceNodes(
-    { kind: nodesKind, sort: effectiveSort },
+    { kind: nodesKind, nameContains: debouncedSearch || undefined, sort: effectiveSort },
     isFlatBrowse,
+    100,
+  );
+  const folderSearchQuery = useWorkspaceNodes(
+    { nameContains: debouncedSearch, sort: effectiveSort },
+    Boolean(!isRootList && folder && debouncedSearch.length > 0),
     100,
   );
 
@@ -635,28 +649,59 @@ function WorkspaceContent({
     if (!folder) return [];
     if (isFlatBrowse) {
       const flatItems = flatNodesQuery.data?.pages.flat().filter((item): item is WorkspaceNodeMatch => Boolean(item && item.nodeID)) ?? [];
-      if (flatItems.length > 0) {
-        const mapped = flatItems.map(toLibraryRowFromMatch);
-        if (listView === "all") {
-          const topDirs = mapped.filter(item => item.kind === "directory" && parentPath(item.path) === "/");
-          const leaves = mapped.filter(item => item.kind === "document" || item.kind === "table");
-          return [...topDirs, ...leaves];
-        }
+      const mapped = flatItems.map(toLibraryRowFromMatch);
+      if (debouncedSearch.length > 0) {
         if (listView === "recent") {
           return mapped.filter(item => item.kind === "document" || item.kind === "table");
         }
         return mapped;
       }
-      if (listView === "all" && listing.entries?.length) {
-        return listing.entries.map(toLibraryRowFromNode);
+      if (listView === "all") {
+        const rootEntries = listing.entries ?? [];
+        const rootDirs = listing.entries !== undefined
+          ? rootEntries.filter(entry => entry.kind === "directory").map(toLibraryRowFromNode)
+          : mapped.filter(item => item.kind === "directory" && parentPath(item.path) === "/");
+        const leaves = mapped.length > 0
+          ? mapped.filter(item => item.kind === "document" || item.kind === "table")
+          : rootEntries.filter(entry => entry.kind !== "directory").map(toLibraryRowFromNode);
+        const merged: LibraryRowItem[] = [];
+        const seen = new Set<string>();
+        for (const item of [...rootDirs, ...leaves]) {
+          const key = item.id || item.path;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          merged.push(item);
+        }
+        return merged;
       }
-      return [];
+      if (listView === "recent") {
+        return mapped.filter(item => item.kind === "document" || item.kind === "table");
+      }
+      return mapped;
     }
-    return (listing.entries ?? []).map(toLibraryRowFromNode);
-  }, [folder, isFlatBrowse, flatNodesQuery.data, listView, listing.entries]);
+    const directRows = (listing.entries ?? []).map(toLibraryRowFromNode);
+    if (debouncedSearch.length > 0) {
+      const serverMatches = (folderSearchQuery.data?.pages.flat() ?? [])
+        .filter((item): item is WorkspaceNodeMatch => Boolean(item && item.nodeID && parentPath(item.path) === folder.path))
+        .map(toLibraryRowFromMatch);
+      if (serverMatches.length > 0) {
+        const merged = [...directRows];
+        const seen = new Set(directRows.map(item => item.id || item.path));
+        for (const match of serverMatches) {
+          const key = match.id || match.path;
+          if (!seen.has(key)) {
+            seen.add(key);
+            merged.push(match);
+          }
+        }
+        return merged;
+      }
+    }
+    return directRows;
+  }, [folder, isFlatBrowse, flatNodesQuery.data, folderSearchQuery.data, debouncedSearch, listView, listing.entries]);
 
   const visibleRows = useMemo(() => {
-    const q = searchFilter.trim().toLowerCase();
+    const q = trimmedSearch.toLowerCase();
     const filtered = q
       ? rawRows.filter(item => item.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q))
       : rawRows;
@@ -675,25 +720,31 @@ function WorkspaceContent({
       if (aDir !== bDir) return aDir - bDir;
       return compare(a, b);
     });
-  }, [rawRows, searchFilter, effectiveSort]);
+  }, [rawRows, trimmedSearch, effectiveSort]);
 
-  const listIsFetching = isFlatBrowse ? (listing.isFetching || flatNodesQuery.isFetching) : listing.isFetching;
+  const listIsFetching = isFlatBrowse
+    ? (listing.isFetching || flatNodesQuery.isFetching)
+    : (listing.isFetching || (debouncedSearch.length > 0 && folderSearchQuery.isFetching));
   const listHasNextPage = isFlatBrowse && (flatNodesQuery.data?.pages.flat().length ?? 0) > 0
     ? flatNodesQuery.hasNextPage
-    : listing.hasNextPage;
+    : !isFlatBrowse && debouncedSearch.length > 0 && (folderSearchQuery.data?.pages.flat().length ?? 0) > 0
+      ? folderSearchQuery.hasNextPage
+      : listing.hasNextPage;
   const fetchNextListPage = () => {
     if (isFlatBrowse && (flatNodesQuery.data?.pages.flat().length ?? 0) > 0) {
       void flatNodesQuery.fetchNextPage();
+    } else if (!isFlatBrowse && debouncedSearch.length > 0 && (folderSearchQuery.data?.pages.flat().length ?? 0) > 0) {
+      void folderSearchQuery.fetchNextPage();
     } else {
       void listing.fetchNextPage();
     }
   };
 
-  const hasFilterActive = searchFilter.trim().length > 0;
-  const emptyUnfiltered = Boolean(folder) && rawRows.length === 0 && !listIsFetching && !listing.error;
+  const hasFilterActive = trimmedSearch.length > 0;
+  const emptyUnfiltered = Boolean(folder) && rawRows.length === 0 && !hasFilterActive && !listIsFetching && !listing.error;
   const emptyLibrary = isRootList && listView === "all" && emptyUnfiltered;
   const emptyFolder = !isRootList && emptyUnfiltered;
-  const emptyFiltered = Boolean(folder) && rawRows.length > 0 && visibleRows.length === 0 && hasFilterActive;
+  const emptyFiltered = Boolean(folder) && visibleRows.length === 0 && hasFilterActive && !listIsFetching && !listing.error;
 
   const emptyCreateActions = !readOnlySession && folder && (
     <div className="flex flex-wrap justify-center gap-2">
@@ -994,7 +1045,7 @@ function WorkspaceContent({
                           </DropdownMenuItem>
                           <DropdownMenuItem onSelect={() => createChild({ parent: folder, kind: "Table" })}>
                             <Table2 aria-hidden className="size-4 text-muted-foreground" />
-                            <span>{shellText("Table")}</span>
+                            <span>{shellText("LibraryTableSingular")}</span>
                           </DropdownMenuItem>
                           <DropdownMenuItem onSelect={() => createChild({ parent: folder, kind: "Folder" })}>
                             <Folder aria-hidden className="size-4 text-muted-foreground" />
@@ -1022,13 +1073,13 @@ function WorkspaceContent({
                 <table className="w-full table-fixed border-separate border-spacing-0" aria-label={shellText("ShellLibrary")}>
                   <thead>
                     <tr className="h-8 bg-sidebar/95">
-                      <th scope="col" className="sticky top-0 z-10 h-8 border-b border-border-subtle bg-sidebar/95 pr-2 pl-6 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground backdrop-blur-xs">
+                      <th scope="col" className="sticky top-0 z-10 h-8 border-b border-border-subtle bg-sidebar/95 pr-2 pl-4 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground backdrop-blur-xs">
                         {shellText("Name")}
                       </th>
-                      <th scope="col" className="sticky top-0 z-10 hidden h-8 w-[144px] border-b border-border-subtle bg-sidebar/95 px-2 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground backdrop-blur-xs sm:table-cell">
+                      <th scope="col" className="sticky top-0 z-10 hidden h-8 w-[112px] border-b border-border-subtle bg-sidebar/95 px-2 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground backdrop-blur-xs sm:table-cell">
                         {shellText("Type")}
                       </th>
-                      <th scope="col" className="sticky top-0 z-10 h-8 w-[124px] border-b border-border-subtle bg-sidebar/95 pr-6 pl-2 text-right text-[11px] font-medium whitespace-nowrap text-muted-foreground backdrop-blur-xs">
+                      <th scope="col" className="sticky top-0 z-10 h-8 w-[104px] border-b border-border-subtle bg-sidebar/95 pr-4 pl-2 text-right text-[11px] font-medium whitespace-nowrap text-muted-foreground backdrop-blur-xs">
                         {shellText("LibraryUpdatedColumn")}
                       </th>
                     </tr>
@@ -1045,7 +1096,7 @@ function WorkspaceContent({
                       const typeLabel = isDir
                         ? shellText("Folder")
                         : item.kind === "table"
-                          ? shellText("Table")
+                          ? shellText("LibraryTableSingular")
                           : item.kind === "dashboard"
                             ? shellText("Dashboard")
                             : shellText("Document");
@@ -1093,7 +1144,7 @@ function WorkspaceContent({
                             isDropOver ? "bg-selected" : menuOpen ? "bg-hover/65" : "hover:bg-hover/65",
                           )}
                         >
-                          <td className="h-[56px] border-b border-border-subtle pr-2 pl-6 align-middle">
+                          <td className="min-h-[56px] border-b border-border-subtle py-2 pr-2 pl-4 align-middle">
                             <div className="flex min-w-0 items-center gap-3">
                               <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-control bg-muted text-sidebar-foreground">
                                 <Icon aria-hidden className="size-4 shrink-0" />
@@ -1129,7 +1180,7 @@ function WorkspaceContent({
                                     type="button"
                                     title={item.name}
                                     onClick={() => openItem(item)}
-                                    className="block max-w-full truncate text-left text-[13px] leading-5 font-medium text-foreground underline-offset-3 hover:underline focus-visible:underline focus-visible:outline-none"
+                                    className="line-clamp-2 block max-w-full break-words text-left text-[13px] leading-5 font-medium text-foreground underline-offset-3 hover:underline focus-visible:underline focus-visible:outline-none"
                                   >
                                     {item.name}
                                   </button>
@@ -1146,7 +1197,7 @@ function WorkspaceContent({
                             <span>{typeLabel}</span>
                             {countSuffix && <span className="ml-1.5 text-faint tabular">{countSuffix}</span>}
                           </td>
-                          <td className="h-[56px] border-b border-border-subtle pr-6 pl-2 align-middle">
+                          <td className="h-[56px] border-b border-border-subtle pr-4 pl-2 align-middle">
                             <div className="relative flex h-7 items-center justify-end">
                               <span
                                 className={cn(
@@ -1265,10 +1316,13 @@ function WorkspaceContent({
               )}
 
               {listHasNextPage && (
-                <div className="px-6 py-4">
+                <div className="flex flex-wrap items-center gap-3 px-4 py-4">
                   <Button variant="outline" size="sm" disabled={listIsFetching} onClick={fetchNextListPage}>
                     {wt("More")}
                   </Button>
+                  {!isFlatBrowse && !hasFilterActive && effectiveSort === "updated_desc" && (
+                    <span className="text-xs text-muted-foreground">{shellText("LibraryFolderSortMoreHint")}</span>
+                  )}
                 </div>
               )}
             </div>

@@ -34,7 +34,7 @@ export function useLibraryRename(registry?: WorkspaceWriteRegistry) {
   };
 
   const rename = async (node: WorkspaceNode, value: string): Promise<RenameResult> => {
-    if (!node.id || !node.path || !node.etag || active.current || write.blocked) return { node, error: shellText("WriteFailed") };
+    if (!node.id || !node.path || active.current || write.blocked) return { node, error: shellText("WriteFailed") };
     const input = value.trim();
     const label = libraryName({ kind: node.kind, path: input });
     if (!validBasename(input) || !validBasename(label)) return { node, error: shellText("InvalidName") };
@@ -48,7 +48,8 @@ export function useLibraryRename(registry?: WorkspaceWriteRegistry) {
     let refresh = false;
     try {
       const current = await observedNode(node);
-      if (move && current.etag !== node.etag) {
+      if (!current.etag) throw new Error(shellText("ReadMismatch"));
+      if (node.etag && move && current.etag !== node.etag) {
         refresh = true;
         return { node: current, error: shellText("ChangedWhileConfirming") };
       }
@@ -79,6 +80,7 @@ export function useLibraryRename(registry?: WorkspaceWriteRegistry) {
     } finally {
       if (refresh) await Promise.all([
         cache.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() }),
+        cache.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() }),
         cache.invalidateQueries({ queryKey: workspaceKeys.childrenPath(parentPath(node.path)) }),
         ...(node.kind === "table" ? [cache.invalidateQueries({ queryKey: tableKeys.table(node.id), exact: true })] : []),
       ]);
