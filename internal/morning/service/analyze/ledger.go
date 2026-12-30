@@ -691,7 +691,7 @@ func (s *Service) runIncrementalLedgerFreeMap(
 
 	ignoredEmptyTable := false
 	historicalCovered := readRes.historicalCovered
-	if ledgerReady && !in.Force {
+	if ledgerReady {
 		targetRowsPage, rErr := s.workspace.Rows(ctx, cfg.tbl.target, jsontext.Value(`{"limit":1,"refs":false}`))
 		if rErr != nil {
 			historicalCovered = nil
@@ -705,7 +705,7 @@ func (s *Service) runIncrementalLedgerFreeMap(
 					ledgerWarning = appendLedgerWarning(ledgerWarning, fmt.Sprintf("ledger stale coverage clear failed: %v", cErr))
 				}
 			}
-		} else if len(historicalCovered) == 0 {
+		} else if !in.Force && len(historicalCovered) == 0 {
 			ledgerWarning = appendLedgerWarning(ledgerWarning, ledgerUntrackedRowsWarning)
 		}
 	}
