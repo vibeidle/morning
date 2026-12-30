@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { LoadMore, SearchInput, StatusBadge, TableSkeleton, Td, Th } from "@/components/common";
 import { classifyFilePreview, FilePreviewDrawer, FileTypeIcon, fileTypeShortLabel, storageDisplayName } from "@/components/files/file-preview-drawer";
 import { PageHeader } from "@/components/layout/app-layout";
-import { useMediaRetry } from "@/components/media";
+import { useMediaRetry } from "@/lib/media-retry";
 import { ConfirmRowAction, MenuRow, RowMenu } from "@/components/object-list";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";

@@ -11,6 +11,7 @@ import { Avatar, EmptyState, KeyValue, LoadError, Skeleton, Spinner } from "@/co
 import { client, errorMessage, unwrap, type Channel, type Contact, type Group, type GroupMember, type Page } from "@/lib/api";
 import { channelKeys } from "@/lib/channels";
 import { entityKeys, type GroupMemberFilter } from "@/lib/entities";
+import { contactHandleOf, memberTitleOf } from "@/lib/message-payload";
 import { compact, useCursorList } from "@/lib/query";
 import { cn } from "@/lib/utils";
 import { formatIdentityURI } from "@/lib/workspace";
@@ -152,6 +153,7 @@ export function GroupMemberList({
           {members.items.map((m) => {
             const label = m.displayName || m.nickName || m.name || m.contactID;
             const memberURI = m.identityURI || formatIdentityURI(channelID, "contact", m.contactID);
+            const customTitle = memberTitleOf(m.payload);
             return (
               <li key={m.contactID} className="group flex min-w-0 items-center gap-2 py-2">
                 <Avatar name={label} id={m.contactID} src={avatarSrc(m.avatarURL)} size={24} />
@@ -176,6 +178,11 @@ export function GroupMemberList({
                     {m.role === "admin" && (
                       <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">
                         {entitiesText.admin}
+                      </span>
+                    )}
+                    {customTitle && (
+                      <span className="max-w-24 shrink-0 truncate rounded bg-primary-soft px-1 text-[10px] text-foreground">
+                        {customTitle}
                       </span>
                     )}
                   </div>
@@ -285,6 +292,7 @@ export function ContactProfile({
   }
 
   const title = contact?.displayName || contact?.name || fallbackName || contactID;
+  const handle = contactHandleOf(contact?.payload);
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] min-w-0 gap-4">
@@ -292,6 +300,7 @@ export function ContactProfile({
         <Avatar name={title} id={contactID} src={avatarSrc(contact?.avatarURL)} size={dense ? 36 : 44} />
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-sm font-semibold text-foreground">{title}</h3>
+          {handle && <p className="truncate text-xs text-muted-foreground">{handle}</p>}
           {contact?.name && contact.name !== title && (
             <p className="truncate text-xs text-muted-foreground">{contact.name}</p>
           )}

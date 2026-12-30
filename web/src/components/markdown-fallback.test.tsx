@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PlainMessage } from "./assistant-turn";
-import { MessageItem } from "./message";
+import { MessageRow } from "./conversation";
 
 const download = vi.hoisted(() => {
   let release!: () => void;
@@ -18,7 +18,7 @@ afterEach(cleanup);
 it("keeps chat and assistant text while the real Markdown renderer downloads", async () => {
   const message = { id: "m1", channelID: "ch_1", sessionID: "s1", type: "text" };
   render(<>
-    <MessageItem message={{ ...message, content: "chat line\nsecond line" }} />
+    <MessageRow message={{ ...message, content: "chat line\nsecond line" }} />
     <PlainMessage message={{ ...message, content: "assistant line\nsecond line" }} />
   </>);
   expect(screen.getByText("chat line second line")).toBeTruthy();

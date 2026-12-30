@@ -126,3 +126,17 @@ func TestSessionIndexingRendering(t *testing.T) {
 		t.Fatalf("detail hides indexing state: %s", output.String())
 	}
 }
+
+func TestMessagePayloadToleratesMalformedRichField(t *testing.T) {
+	t.Parallel()
+	msg := channelmodel.Message{
+		ID:      "m1",
+		Type:    channelmodel.MessageTypeText,
+		Content: "reply text",
+		Payload: []byte(`{"quote":{"messageID":"m0","senderName":"Alice","content":"hi"},"poll":{"question":"x","options":"bad"},"meta":"bad"}`),
+	}
+	got := messageBody(msg)
+	if !strings.Contains(got, "> [Quote|Alice]") || !strings.Contains(got, "reply text") {
+		t.Fatalf("messageBody lost quote on malformed sibling field: %q", got)
+	}
+}

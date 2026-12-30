@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StatusBadge } from "@/components/common";
-import { MessageItem } from "@/components/message";
+import { MessageRow } from "@/components/conversation";
 import {
   useStatelessView,
   type InvokePluginActionRequest,
@@ -291,7 +291,7 @@ describe("Phase 2 Menus & ui.invokeAction protocol", () => {
     };
 
     const { rerender } = render(
-      <MessageItem
+      <MessageRow
         message={msg as never}
         compact={false}
         markdown={false}
@@ -307,7 +307,7 @@ describe("Phase 2 Menus & ui.invokeAction protocol", () => {
     fireEvent.click(menuItem);
     expect(onInvoke).toHaveBeenCalledWith("local-crm/save-note", msg);
 
-    rerender(<MessageItem message={msg as never} compact={false} markdown={false} />);
+    rerender(<MessageRow message={msg as never} compact={false} markdown={false} />);
     await user.hover(screen.getByText("Alice"));
     expect(screen.queryByRole("button", { name: pt("PluginActions") })).toBeNull();
   });

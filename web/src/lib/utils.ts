@@ -67,6 +67,18 @@ export function formatRelative(value?: string, now = new Date(), words = shared)
   return d.getFullYear() === now.getFullYear() ? words.relativeMonthDay(month, d.getDate()) : words.relativeYearDate(d.getFullYear(), month, d.getDate());
 }
 
+/** formatCalendarDay formats a timestamp as a date-only day label (e.g. Today, Yesterday, Dec 28). */
+export function formatCalendarDay(value?: string, now = new Date(), words = shared): string {
+  const d = parseTime(value);
+  if (!d) return "";
+  if (d.toDateString() === now.toDateString()) return words.relativeToday("").trim();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return words.relativeYesterday("").trim();
+  const month = words.calendarMonth[d.getMonth()];
+  return d.getFullYear() === now.getFullYear() ? words.relativeMonthDay(month, d.getDate()) : words.relativeYearDate(d.getFullYear(), month, d.getDate());
+}
+
 export function formatSpan(milliseconds: number, words = shared): string {
   const seconds = Math.floor(milliseconds / 1000);
   if (seconds < 1) return words.durationUnderSecond;

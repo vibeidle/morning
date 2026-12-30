@@ -21,6 +21,7 @@ import { automationsChinese, automationsEnglish } from "./automations";
 import { botsChinese, botsEnglish } from "./bots";
 import { channelsChinese, channelsEnglish } from "./channels";
 import { chatChinese, chatEnglish } from "./chat";
+import { conversationChinese, conversationEnglish } from "./conversation";
 import { entitiesChinese, entitiesEnglish } from "./entities";
 import { errorsChinese, errorsEnglish } from "./errors";
 import { eventsChinese, eventsEnglish } from "./events";
@@ -291,6 +292,7 @@ const catalogs = [
   ["bots", botsEnglish, botsChinese],
   ["channels", channelsEnglish, channelsChinese],
   ["chat", chatEnglish, chatChinese],
+  ["conversation", conversationEnglish, conversationChinese],
   ["entities", entitiesEnglish, entitiesChinese],
   ["errors", errorsEnglish, errorsChinese],
   ["events", eventsEnglish, eventsChinese],
