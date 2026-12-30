@@ -117,7 +117,7 @@ Invoke core tools **directly via call** and batch independent calls in one turn 
 - *Daily/monthly stats* (` + "`grain: \"day\"|\"month\"`" + `, ` + "`match: [\"Session\",\"Date\"]`" + `): Session (` + "`$session.uri`" + `), Date (` + "`$bucket.date`" + `), Messages (` + "`$unit.messageCount`" + `), Active (` + "`$unit.activeSenderCount`" + `), Top Speaker (` + "`$unit.topSender`" + `), Mood, Summary.
 - *Customer CRM* (` + "`grain: \"session\"`" + `, ` + "`match: [\"Customer Group\"]`" + `): Customer Group (` + "`$session.identityURI`" + `), Session (` + "`$session.uri`" + `), Stage, Needs, Risks, Next Step, Contacts (` + "`identity[]`" + `).
 
-Bootstrap ` + "`{dir}/ANALYZE`" + ` (line 1: ` + "`[Entity Name](morning://channels/{channelID}/(contacts|groups)/{sourceID})`" + `), ledger table (host auto-provisions machine columns on first ` + "`ledger`" + ` run), and domain tables in Step 2; skip querying empty new tables.
+Bootstrap ` + "`{dir}/ANALYZE`" + ` (line 1: ` + "`[Entity Name](morning://channels/{channelID}/(contacts|groups)/{sourceID})`" + `), ledger table (create via ` + "`table.create`" + ` first; host only auto-adds missing machine columns), and domain tables in Step 2; skip querying empty new tables.
 
 ## Step 3: Incremental ` + "`analyze.map`" + `, Gap Retry & Taxonomy
 - Invoke ` + "`analyze.map`" + ` and ` + "`analyze.reduce`" + ` directly via ` + "`call`" + `; never wrap them inside ` + "`execute`" + `. Do **not** split windows unless the 200-unit budget is exceeded.

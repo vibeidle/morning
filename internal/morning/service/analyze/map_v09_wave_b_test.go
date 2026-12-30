@@ -1855,3 +1855,149 @@ func TestAnalyzeMapV09WaveB_OpusFinalGate_M2_S1TodayEmptyAnd10MinMargin(t *testi
 		})
 	})
 }
+
+func TestAnalyzeMapV09WaveB_MissingTableAndLedgerNotFoundCorrectable(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-notfound-reg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		existingTable := "/collections/WeChat/V09NF/ExistingTopics"
+		createPerspectiveTable(t, adminCtx, ws, existingTable)
+
+		chStub := &countingLedgerChannels{
+			ch: ch,
+			msgs: map[string][]model.Message{
+				"s1": {{ChannelID: ch.ID, SessionID: "s1", ID: "m1", Time: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), SenderID: "u1", SenderName: "Alice", Type: "text", Content: "Hello"}},
+			},
+		}
+		llmStub := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+			return llm.Response{Status: "completed", Text: `{"chunkSummary":"ok","items":[{"Topic":"T","message":"⟦1⟧"}]}`}, nil
+		})
+		svc := analyze.New(chStub, stubModels{}, llmStub, ws, nil, nil)
+		reg, err := agenttool.NewRegistry(morningtool.AnalyzeEntries(morningtool.APIKeyAccounts(nil), svc, chStub))
+		if err != nil {
+			t.Fatalf("NewRegistry: %v", err)
+		}
+		resolvedMap, err := reg.Resolve("analyze.map", "analyze.map", "", "", nil)
+		if err != nil {
+			t.Fatalf("Resolve analyze.map: %v", err)
+		}
+		resolvedReduce, err := reg.Resolve("analyze.reduce", "analyze.reduce", "", "", nil)
+		if err != nil {
+			t.Fatalf("Resolve analyze.reduce: %v", err)
+		}
+		execCtx := morningtool.WithAccess(adminCtx, morningtool.Access{
+			Subject:    auth.LocalAdmin,
+			Management: true,
+		})
+
+		rawMissingLedger, _ := json.Marshal(map[string]any{
+			"channelID": ch.ID, "sessionID": "s1", "start": "2026-12-23", "end": "2026-12-23",
+			"prompt": "Extract", "table": existingTable, "ledger": "/collections/WeChat/V09NF/MissingLedger",
+		})
+		_, missingLedgerErr := reg.Execute(execCtx, resolvedMap, rawMissingLedger, false, false)
+		if missingLedgerErr == nil {
+			t.Fatalf("expected error for missing ledger table")
+		}
+		if gotKind := errors.Describe(missingLedgerErr).Kind; gotKind != errors.NotFound {
+			t.Fatalf("missing ledger error kind = %v, want NotFound (err=%v)", gotKind, missingLedgerErr)
+		}
+		if !agenttool.IsCorrectable(missingLedgerErr) {
+			t.Fatalf("missing ledger error must be correctable=true, got err=%v", missingLedgerErr)
+		}
+		if !strings.Contains(missingLedgerErr.Error(), "table.create") {
+			t.Fatalf("missing ledger error must suggest table.create, got %q", missingLedgerErr.Error())
+		}
+
+		rawMissingTable, _ := json.Marshal(map[string]any{
+			"channelID": ch.ID, "sessionID": "s1", "start": "2026-12-23", "end": "2026-12-23",
+			"prompt": "Extract", "table": "/collections/WeChat/V09NF/MissingTable",
+		})
+		_, missingTableErr := reg.Execute(execCtx, resolvedMap, rawMissingTable, false, false)
+		if missingTableErr == nil {
+			t.Fatalf("expected error for missing target table")
+		}
+		if gotKind := errors.Describe(missingTableErr).Kind; gotKind != errors.NotFound {
+			t.Fatalf("missing target table error kind = %v, want NotFound (err=%v)", gotKind, missingTableErr)
+		}
+		if !agenttool.IsCorrectable(missingTableErr) {
+			t.Fatalf("missing target table error must be correctable=true, got err=%v", missingTableErr)
+		}
+		if !strings.Contains(missingTableErr.Error(), "table.create") {
+			t.Fatalf("missing target table error must suggest table.create, got %q", missingTableErr.Error())
+		}
+
+		rawReduceMissingTable, _ := json.Marshal(map[string]any{
+			"table": "/collections/WeChat/V09NF/MissingReduceTable", "prompt": "Summarize",
+		})
+		_, reduceMissingErr := reg.Execute(execCtx, resolvedReduce, rawReduceMissingTable, false, false)
+		if reduceMissingErr == nil {
+			t.Fatalf("expected error for missing reduce table")
+		}
+		if gotKind := errors.Describe(reduceMissingErr).Kind; gotKind != errors.NotFound {
+			t.Fatalf("reduce missing table error kind = %v, want NotFound (err=%v)", gotKind, reduceMissingErr)
+		}
+		if !agenttool.IsCorrectable(reduceMissingErr) {
+			t.Fatalf("reduce missing table error must be correctable=true, got err=%v", reduceMissingErr)
+		}
+
+		rawReduceBadFilter, _ := json.Marshal(map[string]any{
+			"table":  existingTable,
+			"prompt": "Summarize",
+			"filter": map[string]any{"op": "eq", "field": "NoSuchColumn", "value": "x"},
+		})
+		_, reduceFilterErr := reg.Execute(execCtx, resolvedReduce, rawReduceBadFilter, false, false)
+		if reduceFilterErr == nil {
+			t.Fatalf("expected error for invalid reduce filter")
+		}
+		if gotKind := errors.Describe(reduceFilterErr).Kind; gotKind != errors.InvalidArgument {
+			t.Fatalf("reduce invalid filter error kind = %v, want InvalidArgument (err=%v)", gotKind, reduceFilterErr)
+		}
+		if !agenttool.IsCorrectable(reduceFilterErr) {
+			t.Fatalf("reduce invalid filter error must be correctable=true, got err=%v", reduceFilterErr)
+		}
+
+		wsErrStub := &workspaceErrorInsertStub{WorkspaceTables: ws, failTargetSubstring: "PostWriteWSErr"}
+		wsErrTable := "/collections/WeChat/V09NF/PostWriteWSErr"
+		createPerspectiveTable(t, adminCtx, ws, wsErrTable)
+		svcPostFail := analyze.New(chStub, stubModels{}, llmStub, wsErrStub, nil, nil)
+		regPostFail, err := agenttool.NewRegistry(morningtool.AnalyzeEntries(morningtool.APIKeyAccounts(nil), svcPostFail, chStub))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolvedPostMap, err := regPostFail.Resolve("analyze.map", "analyze.map", "", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rawPostWrite, _ := json.Marshal(map[string]any{
+			"channelID": ch.ID, "sessionID": "s1", "start": "2026-12-23", "end": "2026-12-23",
+			"prompt": "Extract", "table": wsErrTable,
+		})
+		_, postWSErr := regPostFail.Execute(execCtx, resolvedPostMap, rawPostWrite, false, false)
+		if postWSErr == nil {
+			t.Fatalf("expected post-write WorkspaceError")
+		}
+		if gotKind := errors.Describe(postWSErr).Kind; gotKind == errors.Internal {
+			t.Fatalf("post-write WorkspaceError must NOT leak as Internal, got %v", postWSErr)
+		}
+		if agenttool.IsCorrectable(postWSErr) {
+			t.Fatalf("post-write failure must NOT be classified as correctable=true, got %v", postWSErr)
+		}
+	})
+}
+
+type workspaceErrorInsertStub struct {
+	analyze.WorkspaceTables
+	failTargetSubstring string
+}
+
+func (w *workspaceErrorInsertStub) Insert(ctx context.Context, target, input jsontext.Value, headerID string) (model.WorkspaceWriteResult, error) {
+	if strings.Contains(string(target), w.failTargetSubstring) {
+		return model.WorkspaceWriteResult{}, model.WorkspaceFailure("invalid_field", "simulated post-write workspace failure")
+	}
+	return w.WorkspaceTables.Insert(ctx, target, input, headerID)
+}

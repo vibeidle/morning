@@ -541,12 +541,12 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 		}
 		tbl, err = s.loadTableSchema(ctx, tablePath)
 		if err != nil {
-			return nil, err
+			return nil, wrapPreWriteTableSchemaError("table", tablePath, err)
 		}
 		if ledgerPath != "" {
 			ledgerTbl, err = s.loadTableSchema(ctx, ledgerPath)
 			if err != nil {
-				return nil, err
+				return nil, wrapPreWriteTableSchemaError("ledger", ledgerPath, err)
 			}
 			if ledgerTbl.nodeID != "" && tbl.nodeID != "" && ledgerTbl.nodeID == tbl.nodeID {
 				return nil, agenttool.ArgumentFailure("ledger cannot reference the same table as target table")
@@ -4383,6 +4383,22 @@ func (s *Service) preloadContacts(ctx context.Context, channelID base.ChannelID,
 		}
 	}
 	return profiles
+}
+
+func wrapPreWriteTableSchemaError(kind, targetPath string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if failure, ok := model.WorkspacePublicError(err).(*model.WorkspaceError); ok {
+		if failure.Code == "not_found" {
+			if kind == "ledger" {
+				return agenttool.Correctable(errors.ErrNotFound.Newf("ledger table %q not found; create it first via table.create or omit ledger", targetPath))
+			}
+			return agenttool.Correctable(errors.ErrNotFound.Newf("table %q not found; create it first via table.create", targetPath))
+		}
+		return agenttool.Correctable(failure.ToolError())
+	}
+	return err
 }
 
 func (s *Service) loadTableSchema(ctx context.Context, tablePath string) (*resolvedTableInfo, error) {
