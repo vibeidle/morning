@@ -217,7 +217,7 @@ export default function ChannelDetailPage() {
       : null;
   const isCustomCanvas = !isDirectoryCanvas && !waitingDirectory && !directoryToolsError && customViewTarget !== null;
   const showOfflineBadge = Boolean(c && (!c.online || c.processState === "failed"));
-  const showPluginHeaderControls = isAdmin && (workspace.headerActions.length > 0 || workspace.asidePanels.length > 0);
+  const showPluginHeaderControls = isAdmin && workspace.asidePanels.length > 0;
   const {
     customHeader,
     headerStatus,

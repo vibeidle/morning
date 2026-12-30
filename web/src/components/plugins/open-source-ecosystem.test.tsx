@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DetailIntroTab } from "@/components/plugins/detail/detail-intro-tab";
 import { DetailVersionsTab } from "@/components/plugins/detail/detail-versions-tab";
-import { localizeScanFindingMessage } from "@/components/plugins/plugin-ui-meta";
+import { localizeScanFindingMessage, sourceAndTrackLabel } from "@/components/plugins/plugin-ui-meta";
 import { PluginArchiveUpdateDialog, PluginSwitchVersionDialog } from "@/components/plugins/plugin-dialogs";
 import PluginsInstalledView from "@/components/plugins/plugins-installed-view";
 import { client, type Schemas } from "@/lib/api";
@@ -579,9 +579,10 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     );
 
     const select = (await screen.findByLabelText(pluginsEnglish.TrackSelectLabel)) as HTMLSelectElement;
-    expect(select.value).toBe("pinned");
-    expect(within(select).getByRole("option", { name: "Pin v0.1.0" })).toBeTruthy();
+    expect(within(select).queryByRole("option", { name: /Pin/i })).toBeNull();
     expect(within(select).getByRole("option", { name: "Follow latest" })).toBeTruthy();
+    expect(screen.queryByText(/Pinned/i)).toBeNull();
+    expect(sourceAndTrackLabel(detail)).toBe("GitHub");
 
     fireEvent.change(select, { target: { value: "latest" } });
     expect(onRequestSwitch).toHaveBeenCalledWith(
@@ -589,7 +590,6 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
         pluginName: "telegram",
         target: "latest",
         targetChannel: "latest",
-        defaultLock: false,
       }),
     );
 
@@ -665,11 +665,9 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
             target: "v0.2.0",
             targetVersion: "v0.2.0",
             targetChannel: "latest",
-            canUnlockToChannel: "latest",
             preserveSource: true,
             sourceSpec: "github:vibeidle/morning-plugin-telegram",
             isUpgrade: true,
-            defaultLock: false,
           }}
           onClose={vi.fn()}
           onSwitched={vi.fn()}
@@ -683,6 +681,7 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
         pluginName: "telegram",
       }),
     );
+    expect(screen.queryByRole("checkbox", { name: /Pin at/i })).toBeNull();
   });
 
   it("localizes installed plugin list and detail header titles and full descriptions when toggling locale", async () => {
@@ -869,7 +868,6 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
             target: "v1.0.0",
             targetVersion: "v1.0.0",
             isUpgrade: true,
-            defaultLock: true,
           }}
           onClose={vi.fn()}
           onSwitched={vi.fn()}
@@ -878,7 +876,9 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     );
 
     expect(await screen.findByText(pluginsEnglish.ReviewSourceArchiveFallbackWarning)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: pluginsEnglish.SwitchVersionPinAction }));
+    expect(screen.queryByRole("checkbox", { name: /Pin at/i })).toBeNull();
+    expect(screen.queryByText(/Pinned/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: pluginsEnglish.SwitchVersionFollowAction }));
     await waitFor(() =>
       expect(switchCalls).toContainEqual({
         target: "v1.0.0",
@@ -898,11 +898,9 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
             target: "v2.0.0",
             targetVersion: "v2.0.0",
             targetChannel: "latest",
-            canUnlockToChannel: "latest",
             preserveSource: true,
             sourceSpec: "github:org/demo",
             isUpgrade: true,
-            defaultLock: false,
           }}
           onClose={vi.fn()}
           onSwitched={vi.fn()}
@@ -988,7 +986,8 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     expect(screen.queryByText(pluginsEnglish.StatusUpToDate)).toBeNull();
     const select = screen.getByLabelText(pluginsEnglish.TrackSelectLabel) as HTMLSelectElement;
     expect(select.value).toBe("latest");
-    expect(within(select).getByRole("option", { name: "Pin v1.0.0" })).toBeTruthy();
+    expect(within(select).getByRole("option", { name: "Follow latest" })).toBeTruthy();
+    expect(within(select).queryByRole("option", { name: /Pin/i })).toBeNull();
   });
 
   it("M8: recognizes pinned SemVer tag and 40-char SHA tree URLs on review page without overriding with latest", async () => {
@@ -1066,8 +1065,12 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     );
     const tagPickerBtn = await screen.findByRole("button", { name: /v1\.0\.0/ });
     expect(tagPickerBtn.textContent).toContain("v1.0.0");
-    expect(tagPickerBtn.textContent).toContain(pluginsEnglish.TrackPinned);
+    expect(tagPickerBtn.textContent).not.toContain("Pinned");
     expect(tagPickerBtn.textContent).not.toContain("latest");
+    fireEvent.click(tagPickerBtn);
+    const listbox = await screen.findByRole("listbox");
+    expect(within(listbox).queryByText("Pin version")).toBeNull();
+    expect(within(listbox).queryByText("Pinned")).toBeNull();
     unmount();
 
     const { unmount: unmountSha } = renderWithRouter(
@@ -1075,7 +1078,7 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     );
     const shaPickerBtn = await screen.findByRole("button", { name: /01234567/ });
     expect(shaPickerBtn.textContent).toContain("01234567");
-    expect(shaPickerBtn.textContent).toContain(pluginsEnglish.TrackPinned);
+    expect(shaPickerBtn.textContent).not.toContain("Pinned");
     expect(shaPickerBtn.textContent).not.toContain("latest");
     unmountSha();
 
@@ -1140,7 +1143,6 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
             targetVersion: "0.0.1",
             targetChannel: "latest",
             isUpgrade: true,
-            defaultLock: false,
           }}
           onClose={vi.fn()}
           onSwitched={vi.fn()}

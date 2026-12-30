@@ -28,8 +28,6 @@ export type VersionSwitchRequest = {
   publishedAt?: string;
   changelog?: string;
   isUpgrade: boolean;
-  defaultLock: boolean;
-  canUnlockToChannel?: string;
   preserveSource?: boolean;
   sourceSpec?: string;
   currentPermissions?: readonly string[];
@@ -181,10 +179,6 @@ export function DetailVersionsTab({
   const currentIdx = isGitHubSource
     ? versions.findIndex((v) => Boolean(v.current))
     : versions.findIndex((v) => v.current || v.version === currentVersion);
-  const currentEntry = currentIdx >= 0 ? versions[currentIdx] : undefined;
-  const pinTargetVersion = isGitHubSource
-    ? (currentEntry?.version || data?.currentRevision || currentVersion)
-    : currentVersion;
   const displayPluginTitle = localizePluginTitle(detail.title || detail.name, detail.titles, locale);
 
   const channels = (() => {
@@ -194,8 +188,8 @@ export function DetailVersionsTab({
     }
     return keys;
   })();
-  const canFollow = channels.length > 0 || Boolean(data?.tracking);
-  const followValue = data?.pinned ? "pinned" : (data?.tracking || "latest");
+  const canFollow = channels.length > 0;
+  const followValue = !data?.pinned && data?.tracking ? data.tracking : "";
 
   const nextTrackedVersion =
     !data?.pinned && data?.tracking
@@ -203,20 +197,7 @@ export function DetailVersionsTab({
       : undefined;
 
   const handleTrackChange = (nextValue: string) => {
-    if (nextValue === "pinned") {
-      if (!pinTargetVersion) return;
-      onRequestSwitch({
-        pluginName: detail.name,
-        pluginTitle: displayPluginTitle,
-        fromVersion: currentVersion,
-        target: pinTargetVersion,
-        targetVersion: pinTargetVersion,
-        isUpgrade: true,
-        defaultLock: true,
-      });
-      return;
-    }
-
+    if (!nextValue) return;
     const channelTargetVer = data?.channels?.[nextValue] || currentVersion;
     const targetEntry = versions.find((v) => v.version === channelTargetVer);
     onRequestSwitch({
@@ -229,8 +210,6 @@ export function DetailVersionsTab({
       publishedAt: targetEntry?.publishedAt,
       changelog: targetEntry?.changelog,
       isUpgrade: true,
-      defaultLock: false,
-      canUnlockToChannel: nextValue,
     });
   };
 
@@ -251,16 +230,16 @@ export function DetailVersionsTab({
             onChange={(e) => handleTrackChange(e.target.value)}
             className="h-8 w-auto min-w-[140px] text-xs"
           >
+            {!followValue && (
+              <option value="" disabled>
+                {pt("TrackSelectLabel")}
+              </option>
+            )}
             {channels.map((ch) => (
               <option key={ch} value={ch}>
                 {formatMessage(pt("TrackFollow"), { channel: ch })}
               </option>
             ))}
-            {pinTargetVersion && (
-              <option value="pinned">
-                {formatMessage(pt("TrackPinVersion"), { version: pinTargetVersion })}
-              </option>
-            )}
           </NativeSelect>
         )}
 
@@ -278,8 +257,6 @@ export function DetailVersionsTab({
                 publishedAt: nextTrackedVersion.publishedAt,
                 changelog: nextTrackedVersion.changelog,
                 isUpgrade: true,
-                defaultLock: false,
-                canUnlockToChannel: data?.tracking,
               })
             }
           >
@@ -362,21 +339,20 @@ export function DetailVersionsTab({
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() =>
+                    onClick={() => {
+                      const matchesTrackedChannel = Boolean(isNewer && firstChannel && firstChannel === data?.tracking);
                       onRequestSwitch({
                         pluginName: detail.name,
                         pluginTitle: displayPluginTitle,
                         fromVersion: currentVersion,
-                        target: v.version,
+                        target: matchesTrackedChannel ? firstChannel! : v.version,
                         targetVersion: v.version,
-                        targetChannel: firstChannel,
+                        targetChannel: matchesTrackedChannel ? firstChannel : undefined,
                         publishedAt: v.publishedAt,
                         changelog: v.changelog,
                         isUpgrade: isNewer,
-                        defaultLock: !isNewer || !firstChannel || firstChannel !== data?.tracking,
-                        canUnlockToChannel: firstChannel,
-                      })
-                    }
+                      });
+                    }}
                   >
                     {isNewer ? pt("Update") : pt("Rollback")}
                   </Button>

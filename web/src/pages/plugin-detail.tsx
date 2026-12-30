@@ -537,13 +537,11 @@ export default function PluginDetailPage() {
           target: targetInfo.target,
           targetVersion: item.updateVersion,
           targetChannel: targetInfo.targetChannel,
-          canUnlockToChannel: targetInfo.canUnlockToChannel,
           preserveSource: targetInfo.preserveSource,
           sourceSpec: targetInfo.sourceSpec,
           currentPermissions: detail.permissions,
           approvalRequired: Boolean(item.updateRequiresApproval || detail.update?.approvalRequired),
           isUpgrade: true,
-          defaultLock: false,
         });
         return;
       }

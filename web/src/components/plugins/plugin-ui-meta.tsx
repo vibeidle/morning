@@ -221,8 +221,6 @@ export function slotLabel(slot: string): string {
       return pt("SlotDashboardWidget");
     case "record.detail":
       return pt("SlotRecordDetail");
-    case "channel.header":
-      return pt("SlotChannelHeader");
     case "session.menu":
       return pt("SlotSessionMenu");
     case "message.menu":
@@ -281,7 +279,6 @@ export function sourceDisplayLabel(pkg: Pick<PluginPackage, "origin" | "builtin"
 export function sourceAndTrackLabel(pkg: Pick<PluginPackage, "origin" | "builtin" | "source" | "update">): string {
   const base = sourceDisplayLabel(pkg);
   const track = trackInfoOf(pkg);
-  if (track.mode === "pinned") return `${base} · ${pt("TrackPinned")}`;
   if (track.mode === "channel") return track.channel ? `${base} · ${track.channel}` : base;
   if (track.mode === "archive") return `${base} · ${pt("TrackArchive")}`;
   return base;
@@ -321,11 +318,6 @@ export function attentionDisplay(item: PluginAttentionItem): { text: string; act
             action: pt("Update"),
           };
     }
-    case "mount":
-      return {
-        text: formatMessage(pt("StatusPendingMounts"), { count: item.unmountedCount ?? 1 }),
-        action: pt("GoToConfirm"),
-      };
     case "suspended":
       return {
         text: formatMessage(pt("StatusSuspendedRules"), { count: item.suspendedCount ?? 1 }),

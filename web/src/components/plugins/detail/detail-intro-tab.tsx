@@ -31,6 +31,7 @@ import {
   type PluginDetail,
 } from "@/lib/plugin-helpers";
 import {
+  isDeprecatedActionPlacement,
   isRootLocalizedReadmePath,
   isRootReadmePath,
   localizePluginText,
@@ -192,12 +193,13 @@ export function DetailIntroTab({
       onClick: () => onNavigateTab("settings", { at: "places" }),
     });
   }
-  if (detail.ui?.actions?.length) {
+  const visibleActions = (detail.ui?.actions ?? []).filter((a) => !isDeprecatedActionPlacement(a.placement));
+  if (visibleActions.length) {
     includeItems.push({
       key: "actions",
       Icon: MoreHorizontal,
-      text: formatMessage(pt("ContentsActions"), { count: detail.ui.actions.length }),
-      sub: detail.ui.actions
+      text: formatMessage(pt("ContentsActions"), { count: visibleActions.length }),
+      sub: visibleActions
         .map((a) => `${localizePluginTitle(a.title, a.titles, locale)} (${slotLabel(a.placement)})`)
         .join("、"),
       onClick: () => onNavigateTab("settings", { at: "places" }),

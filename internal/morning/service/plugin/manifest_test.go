@@ -691,3 +691,39 @@ func TestManifestAndExecSecurityContract(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestChannelHeaderBackwardCompat(t *testing.T) {
+	t.Parallel()
+
+	raw := []byte(`{
+		"name": "legacy-header-plugin",
+		"version": "1.0.0",
+		"description": "Legacy v1 plugin declaring deprecated channel.header action",
+		"ui": {
+			"pages": [{"id": "main", "entry": "index.html", "title": "Main"}],
+			"actions": [
+				{
+					"id": "open-main",
+					"placement": "channel.header",
+					"title": "Manage",
+					"channelTypes": ["telegram"],
+					"open": "main"
+				}
+			]
+		}
+	}`)
+	var manifest model.PluginManifest
+	if err := decodeManifest(raw, &manifest); err != nil {
+		t.Fatalf("decodeManifest rejected deprecated v1 channel.header placement: %v", err)
+	}
+	bundle := model.PluginBundle{
+		Manifest: manifest,
+		Files:    map[string][]byte{"index.html": []byte("<h1>main</h1>")},
+	}
+	if err := Validate(bundle); err != nil {
+		t.Fatalf("Validate rejected deprecated v1 channel.header placement: %v", err)
+	}
+	if len(manifest.UI.Actions) != 1 || manifest.UI.Actions[0].Placement != "channel.header" {
+		t.Fatalf("parsed actions = %+v, want single channel.header action", manifest.UI.Actions)
+	}
+}
