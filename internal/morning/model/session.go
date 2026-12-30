@@ -92,3 +92,28 @@ type SessionPage struct {
 	// Total is the matching count provided by the source; nil means not counted.
 	Total *int64
 }
+
+// Session search item sources.
+const (
+	SessionSearchSourceOnline    = "online"
+	SessionSearchSourceBackup    = "backup"
+	SessionSearchSourceDirectory = "directory"
+)
+
+// SessionSearchItem represents one lightweight matched session candidate returned by Channel session search.
+type SessionSearchItem struct {
+	ID              string
+	Name            string
+	Remark          string
+	Kind            string
+	LastMessageTime time.Time
+	Content         string
+	Source          string
+}
+
+// SessionSearchResult bundles deduplicated session search results for a single Channel.
+type SessionSearchResult struct {
+	Items   []SessionSearchItem
+	Total   *int64
+	HasMore bool
+}

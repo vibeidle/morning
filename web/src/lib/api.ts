@@ -10,6 +10,8 @@ import type { components, paths } from "./schema";
 export type Schemas = components["schemas"];
 export type Channel = Schemas["http.ChannelResp"];
 export type Session = Schemas["http.SessionResp"];
+export type SessionSearchItem = Schemas["http.SessionSearchItemResp"];
+export type SessionSearchResp = Schemas["http.SessionSearchResp"];
 /** Payload is Channel-defined JSON; readers narrow it with lib/message-payload. */
 export type Message = Omit<Schemas["http.MessageResp"], "payload" | "channelID"> & { payload?: unknown; channelID?: string };
 export type Submessage = Schemas["http.SubmessageResp"];

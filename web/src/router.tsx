@@ -674,7 +674,9 @@ const outboxDetailRoute = createRoute({
   component: lazyRouteComponent(() => import("@/pages/outbox-detail")),
 });
 const webhooksRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, path: "/webhooks", component: lazyRouteComponent(() => import("@/pages/webhooks")) });
+const webhookNewRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, path: "/webhooks/new", component: lazyRouteComponent(() => import("@/pages/webhook-new")) });
 const webhookRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, path: "/webhooks/$webhookID", component: lazyRouteComponent(() => import("@/pages/webhook-detail")) });
+const webhookEditRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, path: "/webhooks/$webhookID/edit", component: lazyRouteComponent(() => import("@/pages/webhook-edit")) });
 const filesRoute = createRoute({ getParentRoute: () => libraryLayoutRoute, path: "/uploads", component: lazyRouteComponent(() => import("@/pages/files")) });
 const modelsRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, path: "/ai/models", component: lazyRouteComponent(() => import("@/pages/models")) });
 const skillsRoute = createRoute({
@@ -839,7 +841,7 @@ const routeTree = rootRoute.addChildren([
     outboxNewRoute,
     outboxDetailRoute,
     settingsLayoutRoute.addChildren([
-      channelsSettingsRoute, webhooksRoute, webhookRoute, modelsRoute, skillsRoute, toolsRoute, pluginsRoute,
+      channelsSettingsRoute, webhooksRoute, webhookNewRoute, webhookRoute, webhookEditRoute, modelsRoute, skillsRoute, toolsRoute, pluginsRoute,
       settingsAdminRoute.addChildren([
         mcpServersRoute,
         mcpServerNewRoute,

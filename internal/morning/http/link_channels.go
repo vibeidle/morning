@@ -54,6 +54,7 @@ func (s *Service) LinkHandler() http.Handler {
 	resources.GET("", s.handleLinkChannel)
 	s.initContactGroupRouter(resources)
 	resources.GET("/sessions", s.handleSessions)
+	resources.GET("/sessions/search", s.handleSearchSessions)
 	resources.GET("/sessions/:sessionID", s.handleSourceSession)
 	resources.GET("/sessions/:sessionID/messages", s.handleMessages)
 	resources.GET("/messages/search", s.handleChannelMessageSearch)

@@ -55,7 +55,7 @@ export type SettingsLeaf = keyof typeof settingsLinks;
 export function settingsLeaf(pathname: string): SettingsLeaf | undefined {
   const path = pathname.replace(/\/$/, "");
   if (path === "/ai/mcp" || /^\/ai\/mcp\/.+$/.test(path)) return "mcp";
-  if (/^\/webhooks\/[^/]+$/.test(path)) return "webhooks";
+  if (path === "/webhooks" || /^\/webhooks\/.+$/.test(path)) return "webhooks";
   if (/^\/admin\/remotes\/[^/]+$/.test(path)) return "remotes";
   if (path === "/settings/plugins/discover" || path === "/settings/plugins/review") return "plugins-discover";
   if (path === "/settings/plugins/settings") return "plugins-settings";
