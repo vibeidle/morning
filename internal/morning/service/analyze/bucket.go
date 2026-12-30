@@ -436,13 +436,14 @@ var knownSetPlaceholders = map[string]bool{
 	"$thread.root":            true,
 	"$thread.messageCount":    true,
 	"$thread.senderCount":     true,
+	"$row.participantCount":   true,
 }
 
 func validateSetPlaceholders(set map[string]any) error {
 	for k, v := range set {
 		if s, ok := v.(string); ok {
 			trimmed := strings.TrimSpace(s)
-			if strings.HasPrefix(trimmed, "$unit.") || strings.HasPrefix(trimmed, "$bucket.") || strings.HasPrefix(trimmed, "$session.") || strings.HasPrefix(trimmed, "$anchor.") || strings.HasPrefix(trimmed, "$thread.") {
+			if strings.HasPrefix(trimmed, "$unit.") || strings.HasPrefix(trimmed, "$bucket.") || strings.HasPrefix(trimmed, "$session.") || strings.HasPrefix(trimmed, "$anchor.") || strings.HasPrefix(trimmed, "$thread.") || strings.HasPrefix(trimmed, "$row.") {
 				if !knownSetPlaceholders[trimmed] {
 					return errors.ErrInvalidArgument.Newf("Unknown set placeholder %q for column %q", trimmed, k)
 				}
@@ -528,6 +529,8 @@ func resolveSetValue(val any, pctx setPlaceholderContext) (any, bool) {
 			return nil, false
 		}
 		return pctx.threadSenderCount, true
+	case "$row.participantCount":
+		return nil, false
 	default:
 		return val, true
 	}

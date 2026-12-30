@@ -167,28 +167,29 @@ type rowSelectStageAState struct {
 }
 
 type tableWriteState struct {
-	tbl                   *resolvedTableInfo
-	matchFields           []string
-	matchFieldIDs         []base.WorkspaceFieldID
-	updateOnly            bool
-	existingByURI         map[string]base.WorkspaceRowID
-	insertedRows          int
-	updatedRows           int
-	skippedUnmatched      int
-	droppedItems          int
-	totalItems            int
-	sampleItems           []jsontext.Value
-	sampleEntries         []sampleRowEntry
-	fieldStats            map[string]*fieldStatAccum
-	pendingRawLabels      map[base.WorkspaceRowID]map[string][]string
-	pendingRowOrder       []base.WorkspaceRowID
-	pendingRowSeen        map[base.WorkspaceRowID]bool
-	stageASelectValues    map[base.WorkspaceRowID]map[string][]string
-	stageASelectUnmatched map[base.WorkspaceRowID]map[string]int
-	stageASelectMeta      map[base.WorkspaceRowID]map[string]rowSelectStageAState
-	consolidationApplied  bool
-	consolidationDegraded bool
-	endTime               time.Time
+	tbl                    *resolvedTableInfo
+	matchFields            []string
+	matchFieldIDs          []base.WorkspaceFieldID
+	participantCountFields map[string]bool
+	updateOnly             bool
+	existingByURI          map[string]base.WorkspaceRowID
+	insertedRows           int
+	updatedRows            int
+	skippedUnmatched       int
+	droppedItems           int
+	totalItems             int
+	sampleItems            []jsontext.Value
+	sampleEntries          []sampleRowEntry
+	fieldStats             map[string]*fieldStatAccum
+	pendingRawLabels       map[base.WorkspaceRowID]map[string][]string
+	pendingRowOrder        []base.WorkspaceRowID
+	pendingRowSeen         map[base.WorkspaceRowID]bool
+	stageASelectValues     map[base.WorkspaceRowID]map[string][]string
+	stageASelectUnmatched  map[base.WorkspaceRowID]map[string]int
+	stageASelectMeta       map[base.WorkspaceRowID]map[string]rowSelectStageAState
+	consolidationApplied   bool
+	consolidationDegraded  bool
+	endTime                time.Time
 }
 
 func newTableWriteState(tbl *resolvedTableInfo, matchFields []string, matchFieldIDs []base.WorkspaceFieldID, updateOnly bool, endTime time.Time) *tableWriteState {
@@ -206,6 +207,63 @@ func newTableWriteState(tbl *resolvedTableInfo, matchFields []string, matchField
 		stageASelectMeta:      map[base.WorkspaceRowID]map[string]rowSelectStageAState{},
 		endTime:               endTime,
 	}
+}
+
+func (st *tableWriteState) setParticipantCountFields(fields []string) {
+	if st == nil || len(fields) == 0 {
+		return
+	}
+	st.participantCountFields = make(map[string]bool, len(fields))
+	for _, f := range fields {
+		st.participantCountFields[f] = true
+	}
+}
+
+func hasAnyNonSetIdentityValue(tbl *resolvedTableInfo, values map[string]jsontext.Value) bool {
+	if tbl == nil || len(values) == 0 {
+		return false
+	}
+	for _, f := range tbl.identityFields {
+		if tbl.setFieldIDs[f.ID] {
+			continue
+		}
+		if val, ok := values[f.Name]; ok && isNonEmptyTableValue(val) {
+			return true
+		}
+	}
+	return false
+}
+
+func isZeroJSONNumber(val jsontext.Value) bool {
+	if len(val) == 0 || val.Kind() == 'n' {
+		return false
+	}
+	var n float64
+	return json.Unmarshal(val, &n) == nil && n == 0
+}
+
+func stripFallbackParticipantCountValues(st *tableWriteState, values map[string]jsontext.Value, isFallback bool) map[string]jsontext.Value {
+	if st == nil || len(st.participantCountFields) == 0 || len(values) == 0 {
+		return values
+	}
+	hasIdentity := hasAnyNonSetIdentityValue(st.tbl, values)
+	var cleaned map[string]jsontext.Value
+	for pcField := range st.participantCountFields {
+		val, ok := values[pcField]
+		if !ok {
+			continue
+		}
+		if isFallback || !hasIdentity || isZeroJSONNumber(val) {
+			if cleaned == nil {
+				cleaned = maps.Clone(values)
+			}
+			delete(cleaned, pcField)
+		}
+	}
+	if cleaned != nil {
+		return cleaned
+	}
+	return values
 }
 
 func isNonEmptyTableValue(val jsontext.Value) bool {
@@ -734,6 +792,17 @@ func (s *Service) commitTableItems(
 	items []map[string]jsontext.Value,
 	contacts map[string]contactProfile,
 ) error {
+	return s.commitTableItemsWithFallback(ctx, st, channelID, items, nil, contacts)
+}
+
+func (s *Service) commitTableItemsWithFallback(
+	ctx context.Context,
+	st *tableWriteState,
+	channelID base.ChannelID,
+	items []map[string]jsontext.Value,
+	fallbackPCMask []bool,
+	contacts map[string]contactProfile,
+) error {
 	if len(items) == 0 || st == nil || st.tbl == nil {
 		return nil
 	}
@@ -741,18 +810,20 @@ func (s *Service) commitTableItems(
 	defer cancel()
 
 	type projectedRow struct {
-		values  map[string]jsontext.Value
-		msgURI  string
-		selMeta projectedSelectMeta
+		values     map[string]jsontext.Value
+		msgURI     string
+		selMeta    projectedSelectMeta
+		fallbackPC bool
 	}
 	projected := make([]projectedRow, 0, len(items))
-	for _, item := range items {
+	for i, item := range items {
 		rowMap, msgURI, selMeta := projectItemToTableRowWithOptions(item, channelID, st.tbl)
 		if len(rowMap) == 0 {
 			st.droppedItems++
 			continue
 		}
-		projected = append(projected, projectedRow{values: rowMap, msgURI: msgURI, selMeta: selMeta})
+		isFallback := i < len(fallbackPCMask) && fallbackPCMask[i]
+		projected = append(projected, projectedRow{values: rowMap, msgURI: msgURI, selMeta: selMeta, fallbackPC: isFallback})
 	}
 	if len(projected) == 0 {
 		return nil
@@ -885,7 +956,7 @@ func (s *Service) commitTableItems(
 			for batch := range slices.Chunk(validProjected, tableWriteBatchSize) {
 				rowsToWrite := make([]map[string]jsontext.Value, len(batch))
 				for i, pr := range batch {
-					rowsToWrite[i] = pr.values
+					rowsToWrite[i] = stripFallbackParticipantCountValues(st, pr.values, pr.fallbackPC)
 				}
 				reqID := uuid.NewV7().String()
 				body, err := json.Marshal(map[string]any{
@@ -993,11 +1064,12 @@ func (s *Service) commitTableItems(
 	for _, pr := range projected {
 		if pr.msgURI != "" {
 			if existingRowID, ok := st.existingByURI[pr.msgURI]; ok {
+				updateVals := stripFallbackParticipantCountValues(st, pr.values, pr.fallbackPC)
 				if cur, exists := updatesByRow[existingRowID]; exists {
-					maps.Copy(cur.values, pr.values)
-					mergeProjectedSelectMeta(&cur.selMeta, &pr.selMeta, pr.values)
+					maps.Copy(cur.values, updateVals)
+					mergeProjectedSelectMeta(&cur.selMeta, &pr.selMeta, updateVals)
 				} else {
-					prCopy := projectedRow{values: maps.Clone(pr.values), msgURI: pr.msgURI, selMeta: pr.selMeta}
+					prCopy := projectedRow{values: maps.Clone(updateVals), msgURI: pr.msgURI, selMeta: pr.selMeta}
 					updatesByRow[existingRowID] = &prCopy
 					updateOrder = append(updateOrder, existingRowID)
 				}
@@ -1008,8 +1080,9 @@ func (s *Service) commitTableItems(
 				continue
 			}
 			if idx, exists := pendingInsertIdx[pr.msgURI]; exists {
-				maps.Copy(inserts[idx].values, pr.values)
-				mergeProjectedSelectMeta(&inserts[idx].selMeta, &pr.selMeta, pr.values)
+				mergeVals := stripFallbackParticipantCountValues(st, pr.values, pr.fallbackPC)
+				maps.Copy(inserts[idx].values, mergeVals)
+				mergeProjectedSelectMeta(&inserts[idx].selMeta, &pr.selMeta, mergeVals)
 				continue
 			}
 			pendingInsertIdx[pr.msgURI] = len(inserts)

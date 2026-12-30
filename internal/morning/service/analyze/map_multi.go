@@ -47,9 +47,10 @@ type multiUnitState struct {
 }
 
 type multiPendingWrite struct {
-	unit     *multiUnitState
-	chunkIdx int
-	items    []map[string]jsontext.Value
+	unit       *multiUnitState
+	chunkIdx   int
+	items      []map[string]jsontext.Value
+	fallbackPC []bool
 }
 
 type multiSessionState struct {
@@ -350,6 +351,7 @@ func (s *Service) runMultiSessionMap(
 	}
 
 	writeState := newTableWriteState(cfg.tbl, cfg.matchFields, cfg.matchFieldIDs, len(cfg.targetFieldIDs) > 0, fetchEnd)
+	writeState.setParticipantCountFields(cfg.participantCountFields)
 
 	workBudget := newWorkUnitBudget(totalPlannedUnits, maxMapWorkUnits)
 	var strictDowngraded atomic.Bool
@@ -396,10 +398,14 @@ func (s *Service) runMultiSessionMap(
 			totalItems += len(e.items)
 		}
 		batch := make([]map[string]jsontext.Value, 0, totalItems)
+		fallbackMask := make([]bool, 0, totalItems)
 		for _, e := range entries {
 			batch = append(batch, e.items...)
+			for i := range e.items {
+				fallbackMask = append(fallbackMask, i < len(e.fallbackPC) && e.fallbackPC[i])
+			}
 		}
-		err := s.commitTableItems(ctx, writeState, sess.ref.ChannelID, batch, sess.contacts)
+		err := s.commitTableItemsWithFallback(ctx, writeState, sess.ref.ChannelID, batch, fallbackMask, sess.contacts)
 		if err != nil {
 			if firstWriteErr == nil {
 				firstWriteErr = err
@@ -527,10 +533,12 @@ func (s *Service) runMultiSessionMap(
 		}
 		u.finalItem = item
 		u.finalSummary = res.summary
+		fallbackPC := len(res.fallbackParticipantMask) > 0 && res.fallbackParticipantMask[0]
 		sess.pendingWrites = append(sess.pendingWrites, multiPendingWrite{
-			unit:     u,
-			chunkIdx: -1,
-			items:    []map[string]jsontext.Value{item},
+			unit:       u,
+			chunkIdx:   -1,
+			items:      []map[string]jsontext.Value{item},
+			fallbackPC: []bool{fallbackPC},
 		})
 	}
 
@@ -721,6 +729,7 @@ func (s *Service) runMultiSessionMap(
 					cfg.anchorDateFields,
 					cfg.threadSetFields,
 					sess.threadIndex,
+					activeBucketPCFields(cfg),
 					cfg.selectOptionGuidance,
 					isBucketed,
 					cIdx+1,
@@ -759,9 +768,10 @@ func (s *Service) runMultiSessionMap(
 					markZeroProjectionFailure(u.unit.chunks[comp.chunkIdx], &comp.res, comp.chunkIdx+1)
 				} else {
 					sess.pendingWrites = append(sess.pendingWrites, multiPendingWrite{
-						unit:     u,
-						chunkIdx: comp.chunkIdx,
-						items:    comp.res.items,
+						unit:       u,
+						chunkIdx:   comp.chunkIdx,
+						items:      comp.res.items,
+						fallbackPC: comp.res.fallbackParticipantMask,
 					})
 					flushSessionWrites(sess, false)
 				}
@@ -930,6 +940,7 @@ func (s *Service) runMultiSessionMap(
 				cfg.anchorDateFields,
 				cfg.threadSetFields,
 				task.threadIndex,
+				activeBucketPCFields(cfg),
 				cfg.selectOptionGuidance,
 				task.chunkIdx+1,
 				workBudget,
@@ -941,7 +952,7 @@ func (s *Service) runMultiSessionMap(
 				if countProjectableItems(recovered.items, sess.ref.ChannelID, cfg.tbl) == 0 {
 					writeState.droppedItems += len(recovered.items)
 					markZeroProjectionFailure(task.chSlice, &recovered, task.chunkIdx+1)
-				} else if err := s.commitTableItems(ctx, writeState, sess.ref.ChannelID, recovered.items, task.contacts); err != nil {
+				} else if err := s.commitTableItemsWithFallback(ctx, writeState, sess.ref.ChannelID, recovered.items, recovered.fallbackParticipantMask, task.contacts); err != nil {
 					if firstWriteErr == nil {
 						firstWriteErr = err
 					}

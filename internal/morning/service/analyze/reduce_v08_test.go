@@ -76,7 +76,7 @@ func TestAnalyzeReduceV08_ACB1_FullReadDeterminismUnionFindAndEmptyBatch(t *test
 
 	t.Run("150_rows_30_clusters_deterministic_and_max_weight", func(t *testing.T) {
 		t.Parallel()
-		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
 			ws := workspace.New(store, nil)
 			chID := base.NewChannelID()
@@ -273,7 +273,7 @@ func TestAnalyzeReduceV08_ACB1_FullReadDeterminismUnionFindAndEmptyBatch(t *test
 
 	t.Run("cross_window_union_find_merges_clusters", func(t *testing.T) {
 		t.Parallel()
-		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
 			ws := workspace.New(store, nil)
 			chID := base.NewChannelID()
@@ -350,7 +350,7 @@ func TestAnalyzeReduceV08_ACB1_FullReadDeterminismUnionFindAndEmptyBatch(t *test
 
 	t.Run("empty_batch_retries_once_and_marks_incomplete", func(t *testing.T) {
 		t.Parallel()
-		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
 			ws := workspace.New(store, nil)
 			chID := base.NewChannelID()

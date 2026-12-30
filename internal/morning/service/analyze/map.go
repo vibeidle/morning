@@ -113,18 +113,19 @@ type chunkStepOutput struct {
 }
 
 type chunkExecResult struct {
-	items           []map[string]jsontext.Value
-	itemSummaries   []string
-	rawItems        []jsontext.Value
-	summary         string
-	usage           *llm.Usage
-	stepOutput      chunkStepOutput
-	subFailures     []MapFailedChunk
-	subFailureMsgs  [][]model.RunGapMessage
-	succeededMsgIDs []string
-	reduceReserved  bool
-	droppedItems    int
-	err             error
+	items                   []map[string]jsontext.Value
+	fallbackParticipantMask []bool
+	itemSummaries           []string
+	rawItems                []jsontext.Value
+	summary                 string
+	usage                   *llm.Usage
+	stepOutput              chunkStepOutput
+	subFailures             []MapFailedChunk
+	subFailureMsgs          [][]model.RunGapMessage
+	succeededMsgIDs         []string
+	reduceReserved          bool
+	droppedItems            int
+	err                     error
 }
 
 func extractMsgIDs(msgs []model.Message) []string {
@@ -390,26 +391,28 @@ func (s *Service) resolveEffectiveChunkBudget(resolvedModel llm.ResolvedModel, p
 }
 
 type mapPreparedConfig struct {
-	sessions             []model.MapSessionRef
-	loc                  *time.Location
-	startTime            time.Time
-	endTime              time.Time
-	bucketizer           unitBucketizer
-	overlap              int
-	tablePath            string
-	tbl                  *resolvedTableInfo
-	setFieldIDs          map[base.WorkspaceFieldID]bool
-	setByFieldName       map[string]any
-	anchorDateFields     []string
-	threadSetFields      map[string]any
-	selectOptionGuidance string
-	targetFieldIDs       map[base.WorkspaceFieldID]bool
-	matchFields          []string
-	matchFieldIDs        []base.WorkspaceFieldID
-	matchFieldIDSet      map[base.WorkspaceFieldID]bool
-	nonSetIdentityFlds   []model.TableFieldInfo
-	outputSchema         jsontext.Value
-	validationSchema     *jsonschema.Schema
+	sessions               []model.MapSessionRef
+	loc                    *time.Location
+	startTime              time.Time
+	endTime                time.Time
+	bucketizer             unitBucketizer
+	overlap                int
+	tablePath              string
+	tbl                    *resolvedTableInfo
+	setFieldIDs            map[base.WorkspaceFieldID]bool
+	setByFieldName         map[string]any
+	anchorDateFields       []string
+	threadSetFields        map[string]any
+	participantCountFields []string
+	writeParticipantCount  bool
+	selectOptionGuidance   string
+	targetFieldIDs         map[base.WorkspaceFieldID]bool
+	matchFields            []string
+	matchFieldIDs          []base.WorkspaceFieldID
+	matchFieldIDSet        map[base.WorkspaceFieldID]bool
+	nonSetIdentityFlds     []model.TableFieldInfo
+	outputSchema           jsontext.Value
+	validationSchema       *jsonschema.Schema
 }
 
 func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPreparedConfig, error) {
@@ -533,6 +536,7 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 	setByFieldName := map[string]any{}
 	var anchorDateFields []string
 	var threadSetFields map[string]any
+	var participantCountFields []string
 	for k, v := range in.Set {
 		f, ok := resolveTableField(tbl, k)
 		if !ok || !f.Writable {
@@ -545,6 +549,11 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 			switch {
 			case trimmed == "$anchor.date":
 				anchorDateFields = append(anchorDateFields, f.Name)
+			case trimmed == "$row.participantCount":
+				if f.Kind != "number" {
+					return nil, errors.ErrInvalidArgument.Newf("set placeholder %q requires a number column, got %q (kind=%q)", trimmed, f.Name, f.Kind)
+				}
+				participantCountFields = append(participantCountFields, f.Name)
 			case strings.HasPrefix(trimmed, "$thread."):
 				if bucketizer != nil {
 					return nil, errors.ErrInvalidArgument.Newf("set placeholder %q is only supported in free-extraction mode (omit grain)", trimmed)
@@ -567,6 +576,7 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 		}
 	}
 	slices.Sort(anchorDateFields)
+	slices.Sort(participantCountFields)
 
 	if tbl != nil {
 		selectTableMessageFields(tbl, setFieldIDs)
@@ -619,6 +629,29 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 		}
 	}
 
+	writeParticipantCount := false
+	if len(participantCountFields) > 0 {
+		hasMultiIdentity := false
+		for _, f := range nonSetIdentityFlds {
+			if f.Config.Multiple {
+				hasMultiIdentity = true
+				break
+			}
+		}
+		if !hasMultiIdentity {
+			return nil, errors.ErrInvalidArgument.New("set placeholder $row.participantCount requires at least one non-set writable multiple identity column on the target table")
+		}
+		writeParticipantCount = true
+		if len(targetFieldIDs) > 0 {
+			for _, f := range nonSetIdentityFlds {
+				if !targetFieldIDs[f.ID] {
+					writeParticipantCount = false
+					break
+				}
+			}
+		}
+	}
+
 	outputSchema, err := buildMapOutputSchema(in.Schema, tbl, setFieldIDs, targetFieldIDs, matchFieldIDSet, bucketizer != nil, true)
 	if err != nil {
 		return nil, err
@@ -635,26 +668,28 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 	}
 
 	return &mapPreparedConfig{
-		sessions:             dedupSessions,
-		loc:                  loc,
-		startTime:            startTime,
-		endTime:              endTime,
-		bucketizer:           bucketizer,
-		overlap:              overlap,
-		tablePath:            tablePath,
-		tbl:                  tbl,
-		setFieldIDs:          setFieldIDs,
-		setByFieldName:       setByFieldName,
-		anchorDateFields:     anchorDateFields,
-		threadSetFields:      threadSetFields,
-		selectOptionGuidance: buildSelectOptionGuidance(tbl, setFieldIDs, targetFieldIDs),
-		targetFieldIDs:       targetFieldIDs,
-		matchFields:          matchFields,
-		matchFieldIDs:        matchFieldIDs,
-		matchFieldIDSet:      matchFieldIDSet,
-		nonSetIdentityFlds:   nonSetIdentityFlds,
-		outputSchema:         outputSchema,
-		validationSchema:     compiledValSchema,
+		sessions:               dedupSessions,
+		loc:                    loc,
+		startTime:              startTime,
+		endTime:                endTime,
+		bucketizer:             bucketizer,
+		overlap:                overlap,
+		tablePath:              tablePath,
+		tbl:                    tbl,
+		setFieldIDs:            setFieldIDs,
+		setByFieldName:         setByFieldName,
+		anchorDateFields:       anchorDateFields,
+		threadSetFields:        threadSetFields,
+		participantCountFields: participantCountFields,
+		writeParticipantCount:  writeParticipantCount,
+		selectOptionGuidance:   buildSelectOptionGuidance(tbl, setFieldIDs, targetFieldIDs),
+		targetFieldIDs:         targetFieldIDs,
+		matchFields:            matchFields,
+		matchFieldIDs:          matchFieldIDs,
+		matchFieldIDSet:        matchFieldIDSet,
+		nonSetIdentityFlds:     nonSetIdentityFlds,
+		outputSchema:           outputSchema,
+		validationSchema:       compiledValSchema,
 	}, nil
 }
 
@@ -757,6 +792,7 @@ func (s *Service) Map(ctx context.Context, in MapInput) (MapOutput, error) {
 	var writeState *tableWriteState
 	if cfg.tablePath != "" {
 		writeState = newTableWriteState(cfg.tbl, cfg.matchFields, cfg.matchFieldIDs, len(cfg.targetFieldIDs) > 0, fetchEnd)
+		writeState.setParticipantCountFields(cfg.participantCountFields)
 	}
 
 	if cfg.bucketizer != nil {
@@ -859,8 +895,9 @@ func (s *Service) runFreeMap(
 	results := make([]chunkExecResult, len(chunks))
 	chunkWrites := make([]writeCommitState, len(chunks))
 	type freePendingEntry struct {
-		chunkIdx int
-		items    []map[string]jsontext.Value
+		chunkIdx   int
+		items      []map[string]jsontext.Value
+		fallbackPC []bool
 	}
 	var pendingMu sync.Mutex
 	var pendingEntries []freePendingEntry
@@ -885,13 +922,17 @@ func (s *Service) runFreeMap(
 			totalItems += len(e.items)
 		}
 		batch := make([]map[string]jsontext.Value, 0, totalItems)
+		fallbackMask := make([]bool, 0, totalItems)
 		for _, e := range entries {
 			batch = append(batch, e.items...)
+			for i := range e.items {
+				fallbackMask = append(fallbackMask, i < len(e.fallbackPC) && e.fallbackPC[i])
+			}
 		}
 
 		commitMu.Lock()
 		defer commitMu.Unlock()
-		err := s.commitTableItems(ctx, writeState, in.ChannelID, batch, contacts)
+		err := s.commitTableItemsWithFallback(ctx, writeState, in.ChannelID, batch, fallbackMask, contacts)
 		if err != nil {
 			if firstWriteErr == nil {
 				firstWriteErr = err
@@ -906,6 +947,7 @@ func (s *Service) runFreeMap(
 		}
 	}
 
+	activePCFields := activeBucketPCFields(cfg)
 	runChunk := func(chunkCtx context.Context, idx int) chunkExecResult {
 		chSlice := chunks[idx]
 		var overlapMsgs []model.Message
@@ -937,6 +979,7 @@ func (s *Service) runFreeMap(
 			cfg.anchorDateFields,
 			cfg.threadSetFields,
 			threadIndex,
+			activePCFields,
 			cfg.selectOptionGuidance,
 			false,
 			idx+1,
@@ -953,7 +996,7 @@ func (s *Service) runFreeMap(
 				markZeroProjectionFailure(chSlice, &res, idx+1)
 			} else {
 				pendingMu.Lock()
-				pendingEntries = append(pendingEntries, freePendingEntry{chunkIdx: idx, items: res.items})
+				pendingEntries = append(pendingEntries, freePendingEntry{chunkIdx: idx, items: res.items, fallbackPC: res.fallbackParticipantMask})
 				pendingMu.Unlock()
 				flushPending(false)
 			}
@@ -1008,6 +1051,7 @@ func (s *Service) runFreeMap(
 			cfg.anchorDateFields,
 			cfg.threadSetFields,
 			threadIndex,
+			activePCFields,
 			cfg.selectOptionGuidance,
 			i+1,
 			workBudget,
@@ -1020,7 +1064,7 @@ func (s *Service) runFreeMap(
 				markZeroProjectionFailure(chSlice, &recovered, i+1)
 			} else {
 				pendingMu.Lock()
-				pendingEntries = append(pendingEntries, freePendingEntry{chunkIdx: i, items: recovered.items})
+				pendingEntries = append(pendingEntries, freePendingEntry{chunkIdx: i, items: recovered.items, fallbackPC: recovered.fallbackParticipantMask})
 				pendingMu.Unlock()
 				flushPending(false)
 			}
@@ -1507,8 +1551,9 @@ func (s *Service) runBucketedMap(
 	}
 
 	type bucketPendingWrite struct {
-		st   *unitState
-		item map[string]jsontext.Value
+		st         *unitState
+		item       map[string]jsontext.Value
+		fallbackPC bool
 	}
 	var pendingWrites []bucketPendingWrite
 	var firstWriteErr error
@@ -1522,10 +1567,12 @@ func (s *Service) runBucketedMap(
 		entries := pendingWrites
 		pendingWrites = nil
 		batch := make([]map[string]jsontext.Value, len(entries))
+		fallbackMask := make([]bool, len(entries))
 		for i, e := range entries {
 			batch[i] = e.item
+			fallbackMask[i] = e.fallbackPC
 		}
-		err := s.commitTableItems(ctx, writeState, in.ChannelID, batch, contacts)
+		err := s.commitTableItemsWithFallback(ctx, writeState, in.ChannelID, batch, fallbackMask, contacts)
 		if err != nil {
 			if firstWriteErr == nil {
 				firstWriteErr = err
@@ -1565,7 +1612,8 @@ func (s *Service) runBucketedMap(
 		}
 		st.finalItem = item
 		st.finalSummary = res.summary
-		pendingWrites = append(pendingWrites, bucketPendingWrite{st: st, item: item})
+		fallbackPC := len(res.fallbackParticipantMask) > 0 && res.fallbackParticipantMask[0]
+		pendingWrites = append(pendingWrites, bucketPendingWrite{st: st, item: item, fallbackPC: fallbackPC})
 	}
 
 	inFlight := 0
@@ -1654,6 +1702,7 @@ func (s *Service) runBucketedMap(
 					cfg.anchorDateFields,
 					nil,
 					nil,
+					activeBucketPCFields(cfg),
 					cfg.selectOptionGuidance,
 					true,
 					cIdx+1,
@@ -2223,13 +2272,40 @@ func (s *Service) executeUnitReduce(
 	sanitizeItemLocalAnchors(merged, cfg.tbl)
 	stripSetFieldsFromItem(merged, cfg.tbl)
 	applySetToItem(merged, cfg.tbl, resolvedSet)
+	var fallbackMask []bool
+	if cfg.writeParticipantCount && len(cfg.participantCountFields) > 0 {
+		count := countValidIdentityURIs(merged, cfg.nonSetIdentityFlds)
+		isFallback := false
+		if count == 0 {
+			for _, cr := range chunkResults {
+				if cr.err != nil {
+					continue
+				}
+				for _, chItem := range cr.items {
+					if n, ok := extractParticipantCountValue(chItem, cfg.participantCountFields); ok && n > count {
+						count = n
+					}
+				}
+			}
+			if count == 0 {
+				isFallback = true
+			}
+		}
+		pcSet := make(map[string]any, len(cfg.participantCountFields))
+		for _, fieldName := range cfg.participantCountFields {
+			pcSet[fieldName] = count
+		}
+		applySetToItem(merged, cfg.tbl, pcSet)
+		fallbackMask = []bool{isFallback}
+	}
 	summary = sanitizeLocalAnchorsInText(summary)
 	raw, _ := json.Marshal(merged)
 	return chunkExecResult{
-		items:    []map[string]jsontext.Value{merged},
-		rawItems: []jsontext.Value{raw},
-		summary:  summary,
-		usage:    usage,
+		items:                   []map[string]jsontext.Value{merged},
+		fallbackParticipantMask: fallbackMask,
+		rawItems:                []jsontext.Value{raw},
+		summary:                 summary,
+		usage:                   usage,
 		stepOutput: chunkStepOutput{
 			ChunkIndex: unitIndex,
 			ItemCount:  1,
@@ -2672,6 +2748,7 @@ func (s *Service) executeChunkWithSplit(
 	anchorDateFields []string,
 	threadSetFields map[string]any,
 	threadIndex map[string]threadSignal,
+	participantCountFields []string,
 	selectOptionGuidance string,
 	singleRow bool,
 	chunkIndex int,
@@ -2779,13 +2856,13 @@ func (s *Service) executeChunkWithSplit(
 			mid := len(chSlice.Messages) / 2
 			leftCh := makeSubChunkFromMessages(chSlice.Messages[:mid], chSlice.Degraded)
 			rightCh := makeSubChunkFromMessages(chSlice.Messages[mid:], chSlice.Degraded)
-			leftRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, leftCh, overlapMsgs, replyAnchors, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, threadSetFields, threadIndex, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false, suppressExternalQuote)
+			leftRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, leftCh, overlapMsgs, replyAnchors, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, threadSetFields, threadIndex, participantCountFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false, suppressExternalQuote)
 			var rightOverlap []model.Message
 			if len(leftCh.Messages) > 0 && len(overlapMsgs) > 0 {
 				take := min(len(overlapMsgs), len(leftCh.Messages))
 				rightOverlap = leftCh.Messages[len(leftCh.Messages)-take:]
 			}
-			rightRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, rightCh, rightOverlap, replyAnchors, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, threadSetFields, threadIndex, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false, suppressExternalQuote)
+			rightRes := s.executeChunkWithSplit(ctx, resolved, prompt, outputSchema, validationSchema, rightCh, rightOverlap, replyAnchors, openRows, unitHeader, channelID, sessionID, channelLabel, sessionName, contacts, loc, tbl, nonSetIdentityFields, resolvedSet, anchorDateFields, threadSetFields, threadIndex, participantCountFields, selectOptionGuidance, singleRow, chunkIndex, 1, false, workBudget, strictDowngraded, probeState, false, suppressExternalQuote)
 			if singleRow {
 				if leftRes.err == nil && len(leftRes.items) == 0 {
 					leftRes.err = errors.ErrInvalidArgument.New("split sub-chunk produced 0 rows (expected strictly 1 row)")
@@ -2810,6 +2887,7 @@ func (s *Service) executeChunkWithSplit(
 	}
 
 	normalized := make([]map[string]jsontext.Value, 0, len(items))
+	fallbackMask := make([]bool, 0, len(items))
 	rawItems := make([]jsontext.Value, 0, len(items))
 	anchorLoc := loc
 	if anchorLoc == nil {
@@ -2817,20 +2895,38 @@ func (s *Service) executeChunkWithSplit(
 	}
 	summary = sanitizeLocalAnchorsInText(summary)
 	for _, item := range items {
-		resolvedItem, anchorSenderURI, anchorMsg := resolveItemMessageFields(item, meta, tbl, contacts)
+		resolvedItem, anchorSenderURI, anchorMsg, firstExtraMsg := resolveItemMessageFields(item, meta, tbl, contacts)
+		hadExplicitIdentity := false
 		if tbl != nil && len(nonSetIdentityFields) > 0 {
-			resolveItemIdentities(resolvedItem, nonSetIdentityFields, idResolver, anchorSenderURI)
+			hadExplicitIdentity = resolveItemIdentities(resolvedItem, nonSetIdentityFields, idResolver, anchorSenderURI)
 		}
 		sanitizeItemLocalAnchors(resolvedItem, tbl)
 		stripSetFieldsFromItem(resolvedItem, tbl)
 		applySetToItem(resolvedItem, tbl, resolvedSet)
-		if len(anchorDateFields) > 0 && !anchorMsg.Time.IsZero() {
-			anchorDate := anchorMsg.Time.In(anchorLoc).Format(time.DateOnly)
-			anchorSet := make(map[string]any, len(anchorDateFields))
-			for _, fieldName := range anchorDateFields {
-				anchorSet[fieldName] = anchorDate
+		if len(anchorDateFields) > 0 {
+			anchorTime := anchorMsg.Time
+			if anchorTime.IsZero() {
+				anchorTime = firstExtraMsg.Time
 			}
-			applySetToItem(resolvedItem, tbl, anchorSet)
+			if anchorTime.IsZero() {
+				for _, m := range chSlice.Messages {
+					if !m.Time.IsZero() {
+						anchorTime = m.Time
+						break
+					}
+				}
+			}
+			if anchorTime.IsZero() {
+				anchorTime = chSlice.RangeStart
+			}
+			if !anchorTime.IsZero() {
+				anchorDate := anchorTime.In(anchorLoc).Format(time.DateOnly)
+				anchorSet := make(map[string]any, len(anchorDateFields))
+				for _, fieldName := range anchorDateFields {
+					anchorSet[fieldName] = anchorDate
+				}
+				applySetToItem(resolvedItem, tbl, anchorSet)
+			}
 		}
 		if len(threadSetFields) > 0 && anchorMsg.ID != "" && threadIndex != nil {
 			if sig, ok := threadIndex[anchorMsg.ID]; ok {
@@ -2843,19 +2939,39 @@ func (s *Service) executeChunkWithSplit(
 				applySetToItem(resolvedItem, tbl, resolveSetMap(threadSetFields, threadCtx))
 			}
 		}
+		isFallbackPC := false
+		if len(participantCountFields) > 0 {
+			count := 0
+			if hadExplicitIdentity {
+				count = countValidIdentityURIs(resolvedItem, nonSetIdentityFields)
+			}
+			if count == 0 {
+				isFallbackPC = true
+				if anchorSenderURI != "" {
+					count = 1
+				}
+			}
+			pcSet := make(map[string]any, len(participantCountFields))
+			for _, fieldName := range participantCountFields {
+				pcSet[fieldName] = count
+			}
+			applySetToItem(resolvedItem, tbl, pcSet)
+		}
 		raw, mErr := json.Marshal(resolvedItem)
 		if mErr != nil {
 			continue
 		}
 		normalized = append(normalized, resolvedItem)
+		fallbackMask = append(fallbackMask, isFallbackPC)
 		rawItems = append(rawItems, raw)
 	}
 	return chunkExecResult{
-		items:           normalized,
-		rawItems:        rawItems,
-		summary:         summary,
-		usage:           totalUsage,
-		succeededMsgIDs: extractMsgIDs(chSlice.Messages),
+		items:                   normalized,
+		fallbackParticipantMask: fallbackMask,
+		rawItems:                rawItems,
+		summary:                 summary,
+		usage:                   totalUsage,
+		succeededMsgIDs:         extractMsgIDs(chSlice.Messages),
 		stepOutput: chunkStepOutput{
 			ChunkIndex: chunkIndex,
 			ItemCount:  len(rawItems),
@@ -2890,6 +3006,7 @@ func mergeSplitChunkResults(
 	workBudget *workUnitBudget,
 ) chunkExecResult {
 	var combinedItems []map[string]jsontext.Value
+	var combinedFallbackPC []bool
 	var itemSummaries []string
 	var combinedRaw []jsontext.Value
 	var summaries []string
@@ -2901,6 +3018,7 @@ func mergeSplitChunkResults(
 		if childRes.err == nil {
 			combinedItems = append(combinedItems, childRes.items...)
 			for i := range childRes.items {
+				combinedFallbackPC = append(combinedFallbackPC, i < len(childRes.fallbackParticipantMask) && childRes.fallbackParticipantMask[i])
 				if i < len(childRes.itemSummaries) && childRes.itemSummaries[i] != "" {
 					itemSummaries = append(itemSummaries, childRes.itemSummaries[i])
 				} else {
@@ -2953,16 +3071,17 @@ func mergeSplitChunkResults(
 	mergedSummary := strings.Join(summaries, " ")
 	stepErr := formatSubFailureError(subFailures)
 	return chunkExecResult{
-		items:           combinedItems,
-		itemSummaries:   itemSummaries,
-		rawItems:        combinedRaw,
-		summary:         mergedSummary,
-		usage:           combinedUsage,
-		subFailures:     subFailures,
-		subFailureMsgs:  subFailureMsgs,
-		succeededMsgIDs: combinedSucceededIDs,
-		reduceReserved:  reduceReserved,
-		err:             splitErr,
+		items:                   combinedItems,
+		fallbackParticipantMask: combinedFallbackPC,
+		itemSummaries:           itemSummaries,
+		rawItems:                combinedRaw,
+		summary:                 mergedSummary,
+		usage:                   combinedUsage,
+		subFailures:             subFailures,
+		subFailureMsgs:          subFailureMsgs,
+		succeededMsgIDs:         combinedSucceededIDs,
+		reduceReserved:          reduceReserved,
+		err:                     splitErr,
 		stepOutput: chunkStepOutput{
 			ChunkIndex: chunkIndex,
 			ItemCount:  len(combinedRaw),
@@ -3115,6 +3234,7 @@ func (s *Service) bisectPoisonChunk(
 	anchorDateFields []string,
 	threadSetFields map[string]any,
 	threadIndex map[string]threadSignal,
+	participantCountFields []string,
 	selectOptionGuidance string,
 	chunkIndex int,
 	workBudget *workUnitBudget,
@@ -3144,7 +3264,7 @@ func (s *Service) bisectPoisonChunk(
 		leftCh, nil, nil, openRows, unitHeader,
 		channelID, sessionID, channelLabel, sessionName,
 		contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
-		anchorDateFields, threadSetFields, threadIndex, selectOptionGuidance,
+		anchorDateFields, threadSetFields, threadIndex, participantCountFields, selectOptionGuidance,
 		false, chunkIndex, 1, false, workBudget, strictDowngraded, state, false, true,
 	)
 	if leftRes.err == nil {
@@ -3160,7 +3280,7 @@ func (s *Service) bisectPoisonChunk(
 			rightCh, nil, nil, openRows, unitHeader,
 			channelID, sessionID, channelLabel, sessionName,
 			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
-			anchorDateFields, threadSetFields, threadIndex, selectOptionGuidance,
+			anchorDateFields, threadSetFields, threadIndex, participantCountFields, selectOptionGuidance,
 			false, chunkIndex, 1, false, workBudget, strictDowngraded, state, false, true,
 		)
 		if rightRes.err == nil {
@@ -3174,7 +3294,7 @@ func (s *Service) bisectPoisonChunk(
 			leftCh, leftRes, openRows, unitHeader,
 			channelID, sessionID, channelLabel, sessionName,
 			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
-			anchorDateFields, threadSetFields, threadIndex, selectOptionGuidance,
+			anchorDateFields, threadSetFields, threadIndex, participantCountFields, selectOptionGuidance,
 			chunkIndex, workBudget, strictDowngraded, state, nextDepth,
 		)
 	}
@@ -3184,7 +3304,7 @@ func (s *Service) bisectPoisonChunk(
 			rightCh, rightRes, openRows, unitHeader,
 			channelID, sessionID, channelLabel, sessionName,
 			contacts, loc, tbl, nonSetIdentityFields, resolvedSet,
-			anchorDateFields, threadSetFields, threadIndex, selectOptionGuidance,
+			anchorDateFields, threadSetFields, threadIndex, participantCountFields, selectOptionGuidance,
 			chunkIndex, workBudget, strictDowngraded, state, nextDepth,
 		)
 	}
@@ -3393,7 +3513,7 @@ func resolveItemMessageFields(
 	meta TranscriptMeta,
 	tbl *resolvedTableInfo,
 	contacts map[string]contactProfile,
-) (map[string]jsontext.Value, string, model.Message) {
+) (map[string]jsontext.Value, string, model.Message, model.Message) {
 	out := maps.Clone(item)
 	if out == nil {
 		out = map[string]jsontext.Value{}
@@ -3431,7 +3551,7 @@ func resolveItemMessageFields(
 				continue
 			}
 			seen[u] = true
-			if len(uris) == 0 {
+			if len(uris) == 0 || (firstMsg.Time.IsZero() && !m.Time.IsZero()) {
 				firstMsg = m
 			}
 			uris = append(uris, u)
@@ -3491,6 +3611,7 @@ func resolveItemMessageFields(
 		out["message"], _ = json.Marshal(resolvedURI)
 	}
 
+	var firstExtraMsg model.Message
 	if tbl != nil {
 		for _, ef := range tbl.extraMessageFields {
 			_, rawVal, present := findItemFieldValue(out, ef)
@@ -3499,14 +3620,20 @@ func resolveItemMessageFields(
 			}
 			deleteFieldAliasKeys(out, ef)
 			if ef.Config.Multiple {
-				uris, _ := resolveMultiAnchors(rawVal, maxRowEvidenceAnchors)
+				uris, firstMsg := resolveMultiAnchors(rawVal, maxRowEvidenceAnchors)
+				if firstExtraMsg.Time.IsZero() && !firstMsg.Time.IsZero() {
+					firstExtraMsg = firstMsg
+				}
 				if len(uris) == 0 {
 					out[ef.Name] = jsontext.Value("[]")
 				} else {
 					out[ef.Name], _ = json.Marshal(uris)
 				}
 			} else {
-				resolvedURI, _ := resolveSingleMessageAnchorWithMessage(extractFirstString(rawVal), meta)
+				resolvedURI, m := resolveSingleMessageAnchorWithMessage(extractFirstString(rawVal), meta)
+				if firstExtraMsg.Time.IsZero() && !m.Time.IsZero() {
+					firstExtraMsg = m
+				}
 				if resolvedURI != "" {
 					out[ef.Name], _ = json.Marshal(resolvedURI)
 				} else {
@@ -3521,7 +3648,7 @@ func resolveItemMessageFields(
 		kind := resolveSenderIdentityKind(sid, contacts)
 		senderURI = uri.FormatIdentityURI(string(meta.ChannelID), kind, sid)
 	}
-	return out, senderURI, anchorMsg
+	return out, senderURI, anchorMsg, firstExtraMsg
 }
 
 func verifyReducedItemMessageFields(
@@ -3815,7 +3942,50 @@ func (r *chunkIdentityResolver) resolveOne(raw, anchorSenderURI string) string {
 	return ""
 }
 
-func resolveItemIdentities(item map[string]jsontext.Value, fields []model.TableFieldInfo, resolver *chunkIdentityResolver, anchorSenderURI string) {
+func activeBucketPCFields(cfg *mapPreparedConfig) []string {
+	if cfg == nil || !cfg.writeParticipantCount {
+		return nil
+	}
+	return cfg.participantCountFields
+}
+
+func countValidIdentityURIs(item map[string]jsontext.Value, fields []model.TableFieldInfo) int {
+	if len(item) == 0 || len(fields) == 0 {
+		return 0
+	}
+	seen := map[string]bool{}
+	for _, f := range fields {
+		_, rawVal, ok := findItemFieldValue(item, f)
+		if !ok {
+			continue
+		}
+		for _, entry := range DecodeStringOrSlice(rawVal) {
+			canonical, _, err := uri.NormalizeIdentityURI(strings.TrimSpace(entry))
+			if err != nil {
+				continue
+			}
+			seen[canonical] = true
+		}
+	}
+	return len(seen)
+}
+
+func extractParticipantCountValue(item map[string]jsontext.Value, fields []string) (int, bool) {
+	for _, name := range fields {
+		raw, ok := item[name]
+		if !ok || len(raw) == 0 || raw.Kind() == 'n' {
+			continue
+		}
+		var n float64
+		if json.Unmarshal(raw, &n) == nil {
+			return int(n), true
+		}
+	}
+	return 0, false
+}
+
+func resolveItemIdentities(item map[string]jsontext.Value, fields []model.TableFieldInfo, resolver *chunkIdentityResolver, anchorSenderURI string) bool {
+	hadExplicit := false
 	for _, f := range fields {
 		matchedKey := ""
 		var rawVal jsontext.Value
@@ -3854,6 +4024,9 @@ func resolveItemIdentities(item map[string]jsontext.Value, fields []model.TableF
 				resolved = append(resolved, u)
 			}
 		}
+		if len(resolved) > 0 {
+			hadExplicit = true
+		}
 		if len(fields) == 1 && len(candidates) == 0 && anchorSenderURI != "" {
 			resolved = append(resolved, anchorSenderURI)
 		}
@@ -3875,6 +4048,7 @@ func resolveItemIdentities(item map[string]jsontext.Value, fields []model.TableF
 			}
 		}
 	}
+	return hadExplicit
 }
 
 // fetchRangeMessages loads messages in the inclusive [start, end] window using backward Before:"END" paging.

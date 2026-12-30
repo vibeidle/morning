@@ -189,23 +189,24 @@ type AnalyzeReduceOutput struct {
 
 // AnalyzeReduceCoverage reports host-authoritative read, batching, pruning, consolidation, and Top-N audit coverage.
 type AnalyzeReduceCoverage struct {
-	TotalRows          int  `json:"totalRows"`
-	RowsRead           int  `json:"rowsRead"`
-	RowsCited          int  `json:"rowsCited"`
-	BatchCount         int  `json:"batchCount"`
-	FailedBatches      int  `json:"failedBatches"`
-	FailedRowCount     int  `json:"failedRowCount"`
-	EmptyBatches       int  `json:"emptyBatches"`
-	TruncatedRows      int  `json:"truncatedRows"`
-	CandidatesDropped  int  `json:"candidatesDropped"`
-	TreeLevels         int  `json:"treeLevels"`
-	EffectiveMaxEvents int  `json:"effectiveMaxEvents"`
-	TotalClusters      int  `json:"totalClusters"`
-	TopClustersAudited int  `json:"topClustersAudited"`
-	TopClustersCovered int  `json:"topClustersCovered"`
-	TopClustersOmitted int  `json:"topClustersOmitted"`
-	Consolidated       bool `json:"consolidated"`
-	Complete           bool `json:"complete"`
+	TotalRows           int  `json:"totalRows"`
+	RowsRead            int  `json:"rowsRead"`
+	RowsCited           int  `json:"rowsCited"`
+	BatchCount          int  `json:"batchCount"`
+	FailedBatches       int  `json:"failedBatches"`
+	FailedRowCount      int  `json:"failedRowCount"`
+	EmptyBatches        int  `json:"emptyBatches"`
+	TruncatedRows       int  `json:"truncatedRows"`
+	CandidatesCondensed int  `json:"candidatesCondensed,omitzero"`
+	CandidatesDropped   int  `json:"candidatesDropped"`
+	TreeLevels          int  `json:"treeLevels"`
+	EffectiveMaxEvents  int  `json:"effectiveMaxEvents"`
+	TotalClusters       int  `json:"totalClusters"`
+	TopClustersAudited  int  `json:"topClustersAudited"`
+	TopClustersCovered  int  `json:"topClustersCovered"`
+	TopClustersOmitted  int  `json:"topClustersOmitted"`
+	Consolidated        bool `json:"consolidated"`
+	Complete            bool `json:"complete"`
 }
 
 // AnalyzeReduceEvent represents one consolidated Event Card backed by host-resolved row citations and evidence URIs.
@@ -226,7 +227,7 @@ type AnalyzeReduceEvent struct {
 
 // AnalyzeReduceOmittedCluster records a Top-N ranked cluster not covered by any consolidated Event Card.
 type AnalyzeReduceOmittedCluster struct {
-	ClusterKey       string `json:"clusterKey"`
+	ClusterKey       string `json:"clusterKey,omitempty"`
 	SampleTitle      string `json:"sampleTitle"`
 	PeakWindowWeight int    `json:"peakWindowWeight,omitzero"`
 	RowCount         int    `json:"rowCount"`

@@ -496,8 +496,10 @@ func TestAnalyzeMapV062AnchorDatePlaceholderSingleAndMultiSession(t *testing.T) 
 		if d2 != "2026-12-05" {
 			t.Fatalf("expected date 2026-12-05, got %q", d2)
 		}
-		if raw3, present := byTitle["无锚点记录"]["讨论日期"]; present && len(raw3) > 0 && raw3.Kind() != 'n' {
-			t.Fatalf("unanchored row must omit 讨论日期 cleanly, got %s", raw3)
+		var d3 string
+		_ = json.Unmarshal(byTitle["无锚点记录"]["讨论日期"], &d3)
+		if d3 != "2026-12-02" {
+			t.Fatalf("unanchored row must fall back to chunk start date 2026-12-02, got %q", d3)
 		}
 
 		multiTable := "/collections/Discord/V062/MultiDated"
