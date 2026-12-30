@@ -45,16 +45,20 @@ const SINGLE_MEDIA_MAX_HEIGHT = 300;
 const SINGLE_ANIMATION_MAX_WIDTH = 280;
 const SINGLE_ANIMATION_MAX_HEIGHT = 260;
 
+function fittedSingleBoxStyle(width: number, height: number, fittedWidth: number, maxHeight: number) {
+  return {
+    aspectRatio: `${width} / ${height}`,
+    width: `min(${fittedWidth}px, calc(100% - 2px))`,
+    maxHeight: `${maxHeight}px`,
+    minWidth: "1px",
+    minHeight: "1px",
+  };
+}
+
 function fittedNaturalStyle(width: number, height: number, maxWidth: number, maxHeight: number) {
   const scale = Math.min(1, maxWidth / width, maxHeight / height);
   const fittedWidth = Math.max(1, Math.round(width * scale));
-  return {
-    aspectRatio: `${width} / ${height}`,
-    width: `${fittedWidth}px`,
-    maxWidth: "100%",
-    maxHeight: `${maxHeight}px`,
-    minHeight: "1px",
-  };
+  return fittedSingleBoxStyle(width, height, fittedWidth, maxHeight);
 }
 
 function AlbumCell({
@@ -151,13 +155,14 @@ function AlbumCell({
     return (
       <div
         ref={retry.ref}
+        style={animStyle}
         className={cn(
           "relative overflow-hidden rounded-card border bg-muted",
           single
             ? compact
               ? "max-w-[280px]"
               : animStyle
-                ? "w-fit max-w-full"
+                ? "box-content"
                 : "w-fit max-w-[min(280px,100%)]"
             : "size-full",
           className,
@@ -165,7 +170,6 @@ function AlbumCell({
       >
         <button
           type="button"
-          style={animStyle}
           onClick={() => {
             if (!revealed) {
               onReveal();
@@ -176,7 +180,7 @@ function AlbumCell({
           aria-label={formatMessage(messageText.viewFullImage, { name })}
           className={cn(
             "relative block cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            single && !compact ? "max-w-full" : "size-full",
+            single && !compact && !animStyle ? "max-w-full" : "size-full",
           )}
         >
           {isVideo ? (
@@ -225,14 +229,13 @@ function AlbumCell({
   const loading = showPosterImg && retry.status === "loading";
   const singleStyle =
     single && !compact
-      ? ratio
-        ? {
-            aspectRatio: `${entry.media.width} / ${entry.media.height}`,
-            width: `${Math.max(1, Math.min(SINGLE_MEDIA_MAX_WIDTH, Math.round(SINGLE_MEDIA_MAX_HEIGHT * ratio)))}px`,
-            maxWidth: "100%",
-            maxHeight: `${SINGLE_MEDIA_MAX_HEIGHT}px`,
-            minHeight: "1px",
-          }
+      ? ratio && entry.media.width && entry.media.height
+        ? fittedSingleBoxStyle(
+            entry.media.width,
+            entry.media.height,
+            Math.max(1, Math.min(SINGLE_MEDIA_MAX_WIDTH, Math.round(SINGLE_MEDIA_MAX_HEIGHT * ratio))),
+            SINGLE_MEDIA_MAX_HEIGHT,
+          )
         : !isVideo && !loading && naturalDims
           ? fittedNaturalStyle(
               naturalDims.width,
@@ -242,7 +245,7 @@ function AlbumCell({
             )
           : undefined
       : undefined;
-  const shrinkSingle = Boolean(single && !compact && (singleStyle || (!ratio && !isVideo && !loading)));
+  const shrinkSingleFallback = Boolean(single && !compact && !singleStyle && !ratio && !isVideo && !loading);
 
   const ariaLabel = isVideo
     ? formatMessage(messageText.playVideo, {
@@ -259,13 +262,14 @@ function AlbumCell({
   return (
     <div
       ref={retry.ref}
+      style={singleStyle}
       className={cn(
         "group/media relative overflow-hidden rounded-card border bg-muted",
         single
           ? compact
             ? "h-16 w-24"
             : singleStyle
-              ? "w-fit max-w-full"
+              ? "box-content"
               : isVideo
                 ? "aspect-video w-[380px] max-w-full"
                 : loading
@@ -290,7 +294,6 @@ function AlbumCell({
       <button
         type="button"
         disabled={!isVideo && loading}
-        style={singleStyle}
         onClick={() => {
           if (!revealed) {
             onReveal();
@@ -301,7 +304,7 @@ function AlbumCell({
         aria-label={ariaLabel}
         className={cn(
           "relative block outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          shrinkSingle ? "max-w-full" : "size-full",
+          shrinkSingleFallback ? "max-w-full" : "size-full",
           isVideo ? "cursor-pointer" : "cursor-zoom-in",
         )}
       >

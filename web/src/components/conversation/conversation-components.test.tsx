@@ -534,16 +534,16 @@ describe("Conversation v2 standardized components", () => {
     Object.defineProperty(img, "naturalHeight", { value: 160, configurable: true });
     fireEvent.load(img);
 
-    expect(card.className).toContain("w-fit");
-    expect(card.className).toContain("max-w-full");
+    expect(card.classList.contains("box-content")).toBe(true);
+    expect(card.classList.contains("w-fit")).toBe(false);
     expect(card.className).not.toContain("h-[160px]");
-    expect(card.style.width).toBe("");
-    expect(card.style.aspectRatio).toBe("");
-    expect(btn.style.width).toBe("63px");
-    expect(btn.style.maxWidth).toBe("100%");
-    expect(btn.style.aspectRatio).toBe("63 / 160");
-    expect(btn.style.maxHeight).toBe("300px");
-    expect(btn.style.minHeight).toBe("1px");
+    expect(card.style.width).toBe("min(63px, 100% - 2px)");
+    expect(card.style.aspectRatio).toBe("63 / 160");
+    expect(card.style.maxHeight).toBe("300px");
+    expect(card.style.minWidth).toBe("1px");
+    expect(card.style.minHeight).toBe("1px");
+    expect(btn.style.width).toBe("");
+    expect(btn.classList.contains("size-full")).toBe(true);
     expect(img.className).toContain("size-full");
     expect(img.className).toContain("object-contain");
   });
@@ -567,13 +567,12 @@ describe("Conversation v2 standardized components", () => {
     Object.defineProperty(img, "naturalHeight", { value: 3122, configurable: true });
     fireEvent.load(img);
 
-    expect(card.className).toContain("w-fit");
-    expect(card.className).toContain("max-w-full");
-    expect(card.style.width).toBe("");
-    expect(btn.style.width).toBe("138px");
-    expect(btn.style.maxWidth).toBe("100%");
-    expect(btn.style.aspectRatio).toBe("1440 / 3122");
-    expect(btn.style.maxHeight).toBe("300px");
+    expect(card.classList.contains("box-content")).toBe(true);
+    expect(card.style.width).toBe("min(138px, 100% - 2px)");
+    expect(card.style.aspectRatio).toBe("1440 / 3122");
+    expect(card.style.maxHeight).toBe("300px");
+    expect(btn.style.width).toBe("");
+    expect(btn.classList.contains("size-full")).toBe(true);
   });
 
   it("keeps w-fit on single unsized image container when naturalWidth is unavailable", () => {
@@ -619,13 +618,13 @@ describe("Conversation v2 standardized components", () => {
     expect(albumWrapper.classList.contains("block")).toBe(true);
     expect(albumWrapper.classList.contains("min-w-0")).toBe(true);
     expect(cellWrapper.classList.contains("min-w-0")).toBe(true);
-    expect(card.className).toContain("w-fit");
-    expect(card.className).toContain("max-w-full");
-    expect(card.style.width).toBe("");
-    expect(btn.style.width).toBe("300px");
-    expect(btn.style.maxWidth).toBe("100%");
-    expect(btn.style.aspectRatio).toBe("1024 / 1024");
-    expect(btn.style.maxHeight).toBe("300px");
+    expect(card.classList.contains("box-content")).toBe(true);
+    expect(card.classList.contains("w-fit")).toBe(false);
+    expect(card.style.width).toBe("min(300px, 100% - 2px)");
+    expect(card.style.aspectRatio).toBe("1024 / 1024");
+    expect(card.style.maxHeight).toBe("300px");
+    expect(btn.style.width).toBe("");
+    expect(btn.classList.contains("size-full")).toBe(true);
   });
 
   it("shrink-wraps single portrait animation image without stretching wide", () => {
@@ -653,11 +652,13 @@ describe("Conversation v2 standardized components", () => {
     Object.defineProperty(img, "naturalHeight", { value: 240, configurable: true });
     fireEvent.load(img);
 
-    expect(card.style.width).toBe("");
-    expect(btn.style.width).toBe("120px");
-    expect(btn.style.maxWidth).toBe("100%");
-    expect(btn.style.aspectRatio).toBe("120 / 240");
-    expect(btn.style.maxHeight).toBe("260px");
+    expect(card.classList.contains("box-content")).toBe(true);
+    expect(card.classList.contains("w-fit")).toBe(false);
+    expect(card.style.width).toBe("min(120px, 100% - 2px)");
+    expect(card.style.aspectRatio).toBe("120 / 240");
+    expect(card.style.maxHeight).toBe("260px");
+    expect(btn.style.width).toBe("");
+    expect(btn.classList.contains("size-full")).toBe(true);
   });
 
   it("renders failed and offline 63x160 animation fallbacks unclipped with accessible retry and download controls", async () => {
@@ -755,15 +756,14 @@ describe("Conversation v2 standardized components", () => {
     Object.defineProperty(wideImg, "naturalHeight", { value: 1, configurable: true });
     fireEvent.load(wideImg);
 
-    expect(wideCard.className).toContain("w-fit");
-    expect(wideCard.className).toContain("max-w-full");
-    expect(wideCard.style.width).toBe("");
-    expect(wideCard.style.aspectRatio).toBe("");
-    expect(wideBtn.className).not.toContain("border");
-    expect(wideBtn.style.width).toBe("380px");
-    expect(wideBtn.style.maxWidth).toBe("100%");
-    expect(wideBtn.style.aspectRatio).toBe("380 / 1");
-    expect(wideBtn.style.minHeight).toBe("1px");
+    expect(wideCard.classList.contains("box-content")).toBe(true);
+    expect(wideCard.classList.contains("w-fit")).toBe(false);
+    expect(wideCard.style.width).toBe("min(380px, 100% - 2px)");
+    expect(wideCard.style.aspectRatio).toBe("380 / 1");
+    expect(wideCard.style.minWidth).toBe("1px");
+    expect(wideCard.style.minHeight).toBe("1px");
+    expect(wideBtn.style.width).toBe("");
+    expect(wideBtn.classList.contains("size-full")).toBe(true);
 
     const tallBtn = screen.getByRole("button", { name: /View full image: tall-line\.png/i });
     const tallCard = tallBtn.parentElement as HTMLElement;
@@ -772,16 +772,15 @@ describe("Conversation v2 standardized components", () => {
     Object.defineProperty(tallImg, "naturalHeight", { value: 380, configurable: true });
     fireEvent.load(tallImg);
 
-    expect(tallCard.className).toContain("w-fit");
-    expect(tallCard.className).toContain("max-w-full");
-    expect(tallCard.style.width).toBe("");
-    expect(tallCard.style.aspectRatio).toBe("");
-    expect(tallBtn.className).not.toContain("border");
-    expect(tallBtn.style.width).toBe("1px");
-    expect(tallBtn.style.maxWidth).toBe("100%");
-    expect(tallBtn.style.aspectRatio).toBe("1 / 380");
-    expect(tallBtn.style.maxHeight).toBe("300px");
-    expect(tallBtn.style.minHeight).toBe("1px");
+    expect(tallCard.classList.contains("box-content")).toBe(true);
+    expect(tallCard.classList.contains("w-fit")).toBe(false);
+    expect(tallCard.style.width).toBe("min(1px, 100% - 2px)");
+    expect(tallCard.style.aspectRatio).toBe("1 / 380");
+    expect(tallCard.style.maxHeight).toBe("300px");
+    expect(tallCard.style.minWidth).toBe("1px");
+    expect(tallCard.style.minHeight).toBe("1px");
+    expect(tallBtn.style.width).toBe("");
+    expect(tallBtn.classList.contains("size-full")).toBe(true);
   });
 
   it("preserves baseline compact rendering for quoted single images and animations", () => {
