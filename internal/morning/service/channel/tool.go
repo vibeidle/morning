@@ -875,15 +875,69 @@ func (service *Service) channelType(ctx context.Context, channelID base.ChannelI
 	return ""
 }
 
+const (
+	maxToolTextBytes            = 64 << 10
+	maxToolPaginationBytes      = 4 << 10
+	toolPaginationSummaryPrefix = "\n...[truncated] pagination="
+)
+
 func truncateToolText(raw []byte) string {
-	if len(raw) <= 64<<10 {
+	if len(raw) <= maxToolTextBytes {
 		return string(raw)
 	}
-	end := 64 << 10
-	for !utf8.RuneStart(raw[end]) {
+	if pagination := extractCompactToolPagination(raw); len(pagination) > 0 {
+		suffix := buildToolPaginationSuffix(pagination)
+		prefix := truncateUTF8Bytes(raw, maxToolTextBytes-len(suffix))
+		var b strings.Builder
+		b.Grow(len(prefix) + len(suffix))
+		b.Write(prefix)
+		b.WriteString(suffix)
+		return b.String()
+	}
+	return string(truncateUTF8Bytes(raw, maxToolTextBytes))
+}
+
+func extractCompactToolPagination(raw []byte) []byte {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	var envelope struct {
+		Pagination jsontext.Value `json:"pagination"`
+	}
+	if err := json.Unmarshal(trimmed, &envelope); err != nil {
+		return nil
+	}
+	if envelope.Pagination.Kind() != '{' {
+		return nil
+	}
+	compacted := envelope.Pagination.Clone()
+	if err := compacted.Compact(); err != nil {
+		return nil
+	}
+	return compacted
+}
+
+func buildToolPaginationSuffix(pagination []byte) string {
+	if len(pagination) <= maxToolPaginationBytes {
+		return toolPaginationSummaryPrefix + string(pagination)
+	}
+	clipped := truncateUTF8Bytes(pagination, maxToolPaginationBytes-len("..."))
+	return toolPaginationSummaryPrefix + string(clipped) + "..."
+}
+
+func truncateUTF8Bytes(raw []byte, limit int) []byte {
+	if limit <= 0 {
+		return nil
+	}
+	if len(raw) <= limit {
+		return raw
+	}
+	end := limit
+	for end > 0 && !utf8.RuneStart(raw[end]) {
 		end--
 	}
-	return string(raw[:end])
+	return raw[:end]
 }
 
 // ToolCalls is only for log queries authorized by Operator.

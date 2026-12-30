@@ -139,8 +139,8 @@ func TestHTTPAnalyzeSummarizeUsesAPIOriginAndAdmitsAgentRun(t *testing.T) {
 		if cfg.Origin.Kind != model.RunOriginAPI || cfg.OneOff != nil {
 			t.Fatalf("unexpected origin/oneOff: origin=%+v oneOff=%+v", cfg.Origin, cfg.OneOff)
 		}
-		if cfg.MaxParallel != 8 || cfg.MaxSteps != 32 {
-			t.Fatalf("expected MaxParallel=8 MaxSteps=32, got %d/%d", cfg.MaxParallel, cfg.MaxSteps)
+		if cfg.MaxParallel != 8 || cfg.MaxSteps != 64 {
+			t.Fatalf("expected MaxParallel=8 MaxSteps=64, got %d/%d", cfg.MaxParallel, cfg.MaxSteps)
 		}
 		if cfg.RunKind != model.RunKindAnalysis {
 			t.Fatalf("unexpected runKind: %q, want %q", cfg.RunKind, model.RunKindAnalysis)

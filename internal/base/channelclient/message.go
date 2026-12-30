@@ -46,7 +46,7 @@ func (c *Client) ListMessages(ctx context.Context, request MessageQuery) (Messag
 	request.Limit = limit
 	result, err := c.callPage[MessagePage](ctx, ToolMessageList, request)
 	if err == nil {
-		if metaErr := validatePage(result.Pagination, result.Total, len(result.Items), request.Limit, request.After, request.Before, currentDirection(result.Pagination, request.After, request.Before, request.Start != "")); metaErr != nil {
+		if metaErr := validatePageWithOptions(result.Pagination, result.Total, len(result.Items), request.Limit, request.After, request.Before, currentDirection(result.Pagination, request.After, request.Before, request.Start != ""), true); metaErr != nil {
 			return result, metaErr
 		}
 		for _, item := range result.Items {

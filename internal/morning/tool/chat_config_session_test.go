@@ -132,6 +132,15 @@ func TestChatToolSessionAndConfigExtendedFields(t *testing.T) {
 	if _, err := execTool("chat.config", `{"reasoning":"ultra"}`); err == nil {
 		t.Fatal("expected error for chat.config reasoning=ultra")
 	}
+	if _, err := execTool("chat.config", `{"maxSteps":200}`); err != nil {
+		t.Fatalf("chat.config maxSteps=200: %v", err)
+	}
+	if spy.lastChanges.MaxSteps == nil || *spy.lastChanges.MaxSteps != 200 {
+		t.Fatalf("unexpected chat.config maxSteps: %+v", spy.lastChanges.MaxSteps)
+	}
+	if _, err := execTool("chat.config", `{"maxSteps":257}`); err == nil {
+		t.Fatal("expected error for chat.config maxSteps=257")
+	}
 
 	defs := map[string]string{}
 	for _, e := range entries {

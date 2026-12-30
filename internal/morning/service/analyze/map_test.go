@@ -55,16 +55,35 @@ func (s *stubChannels) GetSession(_ context.Context, _ base.ChannelID, key strin
 
 func (s *stubChannels) ListMessages(_ context.Context, _ base.ChannelID, q model.MessageQuery) (model.MessagePage, error) {
 	s.listCalls.Add(1)
-	startIdx := 0
-	if q.After != "" {
-		_, _ = fmt.Sscanf(q.After, "idx:%d", &startIdx)
-	}
 	limit := s.pageSize
 	if limit <= 0 {
 		limit = q.Limit
 		if limit <= 0 || limit > 50 {
 			limit = 50
 		}
+	}
+	if q.Before != "" {
+		endIdx := len(s.messages)
+		if q.Before != "END" {
+			_, _ = fmt.Sscanf(q.Before, "idx:%d", &endIdx)
+		}
+		if endIdx <= 0 {
+			return model.MessagePage{}, nil
+		}
+		if endIdx > len(s.messages) {
+			endIdx = len(s.messages)
+		}
+		startIdx := max(0, endIdx-limit)
+		page := model.MessagePage{Items: s.messages[startIdx:endIdx]}
+		if startIdx > 0 {
+			page.Pagination.HasMoreBefore = true
+			page.Pagination.BeforeCursor = fmt.Sprintf("idx:%d", startIdx)
+		}
+		return page, nil
+	}
+	startIdx := 0
+	if q.After != "" {
+		_, _ = fmt.Sscanf(q.After, "idx:%d", &startIdx)
 	}
 	if startIdx >= len(s.messages) {
 		return model.MessagePage{}, nil
@@ -894,7 +913,10 @@ func (s *stalledWorkspaceTables) Rows(_ context.Context, _, _ jsontext.Value) (m
 
 func (s *stalledWorkspaceTables) Insert(_ context.Context, _, _ jsontext.Value, _ string) (model.WorkspaceWriteResult, error) {
 	s.insertCalls.Add(1)
-	return model.WorkspaceWriteResult{}, nil
+	return model.WorkspaceWriteResult{
+		Status: "committed",
+		Items:  []model.WorkspaceWriteItem{{Status: "applied", RowID: "row_inserted"}},
+	}, nil
 }
 
 func (s *stalledWorkspaceTables) Update(_ context.Context, _, _ jsontext.Value, _ string) (model.WorkspaceWriteResult, error) {
@@ -948,21 +970,28 @@ func TestAnalyzeMapAnchorScanRejectsStalledPaginationAndRespectsCancel(t *testin
 		}
 	})
 
-	t.Run("context_canceled_mid_scan", func(t *testing.T) {
+	t.Run("outer_cancel_mid_scan_completes_via_commit_ctx", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		cancelWS := &stalledWorkspaceTables{
 			schema: schema,
 			onRows: func(call int32) (model.RowsPage, error) {
-				cancel()
+				if call == 1 {
+					cancel()
+					return model.RowsPage{
+						Items: []model.TableRowValue{
+							{RowID: "row_1", Values: map[string]jsontext.Value{}},
+						},
+						Pagination: base.Pagination{
+							HasMoreAfter: true,
+							AfterCursor:  "cursor_1",
+						},
+					}, nil
+				}
 				return model.RowsPage{
 					Items: []model.TableRowValue{
-						{RowID: base.WorkspaceRowID(fmt.Sprintf("row_%d", call)), Values: map[string]jsontext.Value{}},
-					},
-					Pagination: base.Pagination{
-						HasMoreAfter: true,
-						AfterCursor:  fmt.Sprintf("cursor_%d", call),
+						{RowID: "row_2", Values: map[string]jsontext.Value{}},
 					},
 				}, nil
 			},
@@ -976,14 +1005,14 @@ func TestAnalyzeMapAnchorScanRejectsStalledPaginationAndRespectsCancel(t *testin
 			nil,
 		)
 		_, err := svc.Map(ctx, mapIn)
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("expected context.Canceled during anchor scan, got %v", err)
+		if err != nil {
+			t.Fatalf("expected commitCtx to finish anchor scan and commit after outer cancel, got %v", err)
 		}
-		if cancelWS.rowsCalls.Load() != 1 {
-			t.Fatalf("expected scan to stop immediately after cancellation, got %d Rows calls", cancelWS.rowsCalls.Load())
+		if cancelWS.rowsCalls.Load() != 2 {
+			t.Fatalf("expected scan to complete both pages via commitCtx, got %d Rows calls", cancelWS.rowsCalls.Load())
 		}
-		if cancelWS.insertCalls.Load() != 0 || cancelWS.updateCalls.Load() != 0 {
-			t.Fatalf("must not write rows after canceled anchor scan: inserts=%d updates=%d", cancelWS.insertCalls.Load(), cancelWS.updateCalls.Load())
+		if cancelWS.insertCalls.Load() != 1 {
+			t.Fatalf("expected 1 insert commit after anchor scan completed, got inserts=%d updates=%d", cancelWS.insertCalls.Load(), cancelWS.updateCalls.Load())
 		}
 	})
 }

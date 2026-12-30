@@ -15,14 +15,26 @@ import (
 )
 
 type spyAnalyzer struct {
-	called bool
-	lastIn model.AnalyzeMapInput
+	called       bool
+	lastIn       model.AnalyzeMapInput
+	reduceCalled bool
+	lastReduceIn model.AnalyzeReduceInput
 }
 
 func (s *spyAnalyzer) Map(_ context.Context, in model.AnalyzeMapInput) (model.AnalyzeMapOutput, error) {
 	s.called = true
 	s.lastIn = in
 	return model.AnalyzeMapOutput{Chunks: []model.AnalyzeMapChunkSummary{}, FailedChunks: []model.AnalyzeMapFailedChunk{}}, nil
+}
+
+func (s *spyAnalyzer) Reduce(_ context.Context, in model.AnalyzeReduceInput) (model.AnalyzeReduceOutput, error) {
+	s.reduceCalled = true
+	s.lastReduceIn = in
+	return model.AnalyzeReduceOutput{
+		Table:              in.Table,
+		Events:             []model.AnalyzeReduceEvent{},
+		OmittedTopClusters: []model.AnalyzeReduceOmittedCluster{},
+	}, nil
 }
 
 func (s *spyAnalyzer) Summarize(context.Context, string, model.RunOrigin, model.AnalyzeSummarizeInput) (execution.Run, error) {
@@ -143,5 +155,50 @@ func TestAnalyzeMapRelativeTableReturnsCorrectableError(t *testing.T) {
 	})
 	if _, err := op.Execute(ctx, agenttool.ResolvedTool{}, jsontext.Value(inNodeID)); err != nil {
 		t.Fatalf("valid nodeID table analyze.map failed: %v", err)
+	}
+}
+
+func TestAnalyzeReduceAuthorizationAndPathValidation(t *testing.T) {
+	t.Parallel()
+	accounts := &testAccounts{
+		user: auth.Principal{
+			Subject:  "viewer_non_admin",
+			Kind:     auth.APIKey,
+			APIKeyID: "key_viewer",
+			Admin:    false,
+		},
+	}
+	analyzer := &spyAnalyzer{}
+	entries := AnalyzeEntries(accounts, analyzer, nil)
+	op := entryByID(t, entries, "analyze.reduce")
+
+	if !op.Definition.ReadOnly || op.Definition.TimeoutSeconds != 1800 {
+		t.Fatalf("analyze.reduce definition mismatch: readOnly=%v timeout=%d", op.Definition.ReadOnly, op.Definition.TimeoutSeconds)
+	}
+	if viewerCallableReadBuiltins["analyze.reduce"] {
+		t.Fatal("analyze.reduce must NOT be in viewerCallableReadBuiltins")
+	}
+
+	viewerCtx := WithAccess(t.Context(), Access{Subject: "viewer_non_admin"})
+	validArgs := jsontext.Value(`{"table":"/collections/Demo/Topics","prompt":"Synthesize"}`)
+	if _, err := op.Execute(viewerCtx, agenttool.ResolvedTool{ID: "analyze.reduce", ReadOnly: true}, validArgs); !errors.Is(err, errors.ErrPermissionDenied) {
+		t.Fatalf("expected ErrPermissionDenied for non-admin analyze.reduce, got %v", err)
+	}
+	if analyzer.reduceCalled {
+		t.Fatal("analyzer.Reduce must not be called for non-admin caller")
+	}
+
+	accounts.user = auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin, Admin: true}
+	adminCtx := WithAccess(t.Context(), Access{Subject: auth.LocalAdmin, Management: true})
+	relArgs := jsontext.Value(`{"table":"relative/path","prompt":"Synthesize"}`)
+	if _, err := op.Execute(adminCtx, agenttool.ResolvedTool{ID: "analyze.reduce", ReadOnly: true}, relArgs); err == nil || !agenttool.IsCorrectable(err) {
+		t.Fatalf("expected Correctable error for relative table path, got %v", err)
+	}
+
+	if _, err := op.Execute(adminCtx, agenttool.ResolvedTool{ID: "analyze.reduce", ReadOnly: true}, validArgs); err != nil {
+		t.Fatalf("admin analyze.reduce failed: %v", err)
+	}
+	if !analyzer.reduceCalled || analyzer.lastReduceIn.Table != "/collections/Demo/Topics" {
+		t.Fatalf("expected analyzer.Reduce called with table path, got called=%v in=%+v", analyzer.reduceCalled, analyzer.lastReduceIn)
 	}
 }

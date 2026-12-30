@@ -49,6 +49,9 @@ func TestSummarizePropagatesCallerPermissionCeiling(t *testing.T) {
 	if cfg.PermissionMode != model.ChatPermissionStandard {
 		t.Fatalf("RunConfig.PermissionMode = %q, want %q", cfg.PermissionMode, model.ChatPermissionStandard)
 	}
+	if cfg.MaxSteps != 64 || cfg.Action == nil || cfg.Action.MaxSteps != 64 {
+		t.Fatalf("analyze.summarize default MaxSteps = (cfg=%d, action=%+v), want 64", cfg.MaxSteps, cfg.Action)
+	}
 
 	admissions2 := &captureAdmissions{}
 	svc2 := New(summarizeChannelsStub{}, nil, nil, nil, admissions2, nil)

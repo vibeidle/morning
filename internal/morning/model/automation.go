@@ -357,6 +357,9 @@ type MessageInput struct {
 	// SessionID is the original session identity.
 	SessionID string `json:"sessionID"`
 
+	// SessionName is the source session display name when known.
+	SessionName string `json:"sessionName,omitempty"`
+
 	// SenderID is the original sender identity; empty means unknown.
 	SenderID string `json:"senderID"`
 
@@ -378,11 +381,17 @@ type MessageInput struct {
 	// Content is the standard body; chat material is not treated as management commands.
 	Content string `json:"content"`
 
+	// ReplyTo is the ID of a replied-to or quoted message in the same session.
+	ReplyTo string `json:"replyTo,omitempty"`
+
 	// Media contains attachment references; it does not mean attachment content has been read.
 	Media jsontext.Value `json:"media,omitempty"`
 
 	// Mentions contains mention information provided by the source.
 	Mentions jsontext.Value `json:"mentions,omitempty"`
+
+	// Payload contains Channel Protocol v1 standard extension keys only (private keys stripped).
+	Payload jsontext.Value `json:"payload,omitempty"`
 
 	// SubmessageCount is the source-declared submessage count; 0 means no tool or block material.
 	SubmessageCount int `json:"submessageCount,omitempty"`

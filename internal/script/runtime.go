@@ -770,6 +770,7 @@ func (e *Engine) run(ctx context.Context, req Request, owner string, host Host, 
 // A nested script cannot certify a failure as correctable once the tree has attempted a write.
 // The VM dispatches business calls through the host. Its requestID function only allocates an identity.
 func (e *Engine) Evaluate(ctx context.Context, s *State, parent string, req Request) (output jsontext.Value, err error) {
+	ctx = context.WithValue(ctx, callChannelKey{}, "")
 	if s.RunOwned() {
 		if parent == s.root {
 			threshold, _ := ctx.Value(stallThresholdKey{}).(time.Duration)

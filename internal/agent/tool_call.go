@@ -21,7 +21,7 @@ import (
 // callTool separates an execution outcome from recording failures before deciding whether the loop may continue.
 // Only a complete no-effect tool outcome can clear this call's provisional write mark. Failures in recording or AfterTool end the turn.
 // Retrying a failed record write neither repeats the tool nor recovers the turn.
-func (r *Runner) callTool(ctx context.Context, result *Result, hooks Hooks, call llm.ToolCall, selected tool.ResolvedTool, schema *jsonschema.Schema, stopped error) (ToolResult, error) {
+func (r *Runner) callTool(ctx context.Context, result *Result, hooks Hooks, call llm.ToolCall, selected tool.ResolvedTool, schema *jsonschema.Schema, stopped error, advanceStopped bool) (ToolResult, error) {
 	executionCall := call
 	var row agentmodel.Entry
 	var storedRaw []byte
@@ -183,8 +183,10 @@ func (r *Runner) callTool(ctx context.Context, result *Result, hooks Hooks, call
 	if stopped == nil && callErr != nil && outcome == toolOutcomeFatal {
 		fatal = callErr
 	}
+	advance := stopped == nil || advanceStopped
+	exhaustTools := stopped != nil && advanceStopped
 	if r.recording != nil && recordErr == nil {
-		recordErr = r.recording.finishTool(finishCtx, row, call, rawData, output, stopped == nil, fatal)
+		recordErr = r.recording.finishTool(finishCtx, row, call, rawData, output, advance, exhaustTools, fatal)
 	}
 	if recordErr != nil {
 		status, message = terminal(recordErr)
@@ -192,7 +194,7 @@ func (r *Runner) callTool(ctx context.Context, result *Result, hooks Hooks, call
 		output = failedToolResult(output, recordErr, false, false)
 		row.Status, row.Error = status, message
 		if r.recording != nil {
-			recordErr = errors.Join(recordErr, r.recording.finishTool(finishCtx, row, call, rawData, output, stopped == nil, recordErr))
+			recordErr = errors.Join(recordErr, r.recording.finishTool(finishCtx, row, call, rawData, output, advance, exhaustTools, recordErr))
 		}
 	}
 	if hooks.ToolResult != nil {
@@ -258,7 +260,7 @@ func (r *Runner) unknownTool(ctx context.Context, hooks Hooks, row agentmodel.En
 	if err != nil {
 		return ToolResult{}, err
 	}
-	if err := r.recording.finishTool(ctx, row, call, raw, output, true, nil); err != nil {
+	if err := r.recording.finishTool(ctx, row, call, raw, output, true, false, nil); err != nil {
 		return ToolResult{}, err
 	}
 	if hooks.ToolResult != nil {
@@ -500,13 +502,43 @@ func (r *Runner) endBatch(ctx context.Context, req Request, result *Result, call
 		err = errors.Join(err, saveErr)
 	}
 	for _, call := range calls {
-		output, recordErr := r.callTool(ctx, result, req.Hooks, call, selected[call.Name], nil, cause)
+		output, recordErr := r.callTool(ctx, result, req.Hooks, call, selected[call.Name], nil, cause, false)
 		result.Messages = append(result.Messages, toolMessage(call, output))
 		if recordErr != nil {
 			err = errors.Join(err, recordErr)
 		}
 	}
 	return err
+}
+
+// skipOverflowBatch records unexecuted calls from an over-budget batch without marking PhaseFinished,
+// advancing NextTool per call and transitioning to PhaseModel with ToolsLeft=0 on the last call.
+func (r *Runner) skipOverflowBatch(ctx context.Context, req Request, result *Result, calls []llm.ToolCall, selected map[string]tool.ResolvedTool, cause error) error {
+	if len(calls) == 0 {
+		if r.recording != nil && r.recording.receipt.Checkpoint != nil {
+			next := *r.recording.receipt.Checkpoint
+			next.Phase, next.Calls, next.NextTool, next.ToolEntryID, next.ToolsLeft = agentmodel.PhaseModel, nil, 0, "", 0
+			return r.recording.advance(ctx, next)
+		}
+		return nil
+	}
+	for i, call := range calls {
+		if err := ctx.Err(); err != nil {
+			if r.recording != nil && r.recording.receipt.Checkpoint != nil && errors.Is(context.Cause(ctx), errStopping) {
+				return err
+			}
+			return r.endBatch(ctx, req, result, calls[i:], selected, err)
+		}
+		output, recordErr := r.callTool(ctx, result, req.Hooks, call, selected[call.Name], nil, cause, true)
+		result.Messages = append(result.Messages, toolMessage(call, output))
+		if recordErr != nil {
+			if r.recording != nil && r.recording.receipt.Checkpoint != nil && errors.Is(context.Cause(ctx), errStopping) {
+				return recordErr
+			}
+			return r.endBatch(ctx, req, result, calls[i+1:], selected, recordErr)
+		}
+	}
+	return nil
 }
 
 func validateCall(call llm.ToolCall, selected tool.ResolvedTool, schema *jsonschema.Schema) error {

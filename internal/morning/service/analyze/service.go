@@ -9,6 +9,7 @@ import (
 	"github.com/vibeidle/morning/internal/llm"
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/internal/morning/transcript"
 )
 
 // Channels supplies message history and channel/session metadata without requiring a sessions table in the main DB.
@@ -71,14 +72,15 @@ type SkillStore interface {
 // Service implements atomic chunked analysis (analyze.map), one-off summary Runs (analyze.summarize),
 // and idempotent seeding of the editable built-in analyze-summary Skill.
 type Service struct {
-	channels      Channels
-	models        ModelSelector
-	llmClient     LLMClient
-	workspace     WorkspaceTables
-	admissions    RunAdmissions
-	skills        SkillStore
-	chunkBudget   int64
-	retryBackoffs []time.Duration
+	channels         Channels
+	models           ModelSelector
+	llmClient        LLMClient
+	workspace        WorkspaceTables
+	admissions       RunAdmissions
+	skills           SkillStore
+	chunkBudget      int64
+	retryBackoffs    []time.Duration
+	rangeFetchPolicy transcript.RangeFetchPolicy
 }
 
 // New constructs an analyze Service with its collaborators.
@@ -105,6 +107,11 @@ func (s *Service) SetChunkBudget(budget int64) {
 // SetRetryBackoffs overrides transient/timeout retry backoff delays (primarily for deterministic testing).
 func (s *Service) SetRetryBackoffs(backoffs ...time.Duration) {
 	s.retryBackoffs = backoffs
+}
+
+// SetRangeFetchPolicy overrides backward range fetch budget/backoff/clock hooks (primarily for deterministic testing).
+func (s *Service) SetRangeFetchPolicy(policy transcript.RangeFetchPolicy) {
+	s.rangeFetchPolicy = policy
 }
 
 // Initialize performs idempotent startup tasks such as seeding the editable built-in analyze-summary Skill.

@@ -125,10 +125,10 @@ func (s *Service) Summarize(ctx context.Context, subject string, origin model.Ru
 			Prompt:    "/" + string(SkillAnalyzeSummaryID) + "\n\n" + prompt,
 			Model:     strings.TrimSpace(in.Model),
 			Reasoning: "medium",
-			MaxSteps:  32,
+			MaxSteps:  64,
 		},
 		Sessions:    []model.SessionRef{{ChannelID: in.ChannelID, SessionID: in.SessionID}},
-		MaxSteps:    32,
+		MaxSteps:    64,
 		MaxParallel: 8,
 		EndAt:       endTime.UTC(),
 	}
@@ -167,7 +167,7 @@ func buildSummarizePrompt(channelID base.ChannelID, channelName, sessionID, sess
 	if focus != "" {
 		fmt.Fprintf(&sb, "- Extra focus: %s\n", focus)
 	}
-	sb.WriteString("\nFollow the analyze-summary Skill methodology directly via `call` using the tool signatures documented in the Skill (skip exploratory `search` calls): sample messages first to fit the conversation, choose the right grain and deterministic `set` placeholders, design localized domain tables, run `analyze.map` with direct table writes (retrying small `failedChunks` gaps), read full table data, write a deep Markdown report under `{dir}/reports/`, and record the run in the ledger table after `committed: true`.")
+	sb.WriteString("\nFollow the analyze-summary Skill methodology directly via `call` using the tool signatures documented in the Skill (skip exploratory `search` calls): sample messages first to fit the conversation, choose the right grain and deterministic `set` placeholders, design localized domain tables, run `analyze.map` with direct table writes (retrying small `failedChunks` gaps), read all rows via `table.query` when `totalRows <= 40` or call `table.aggregate` followed by `analyze.reduce` directly via `call` when `totalRows > 40`, write a deep Event-Card Markdown report under `{dir}/reports/`, and record the run in the ledger table after `committed: true`.")
 	return sb.String()
 }
 

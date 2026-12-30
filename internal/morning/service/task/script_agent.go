@@ -563,7 +563,11 @@ func (s *Service) executeAgent(ctx context.Context, run execution.Run, flow *wor
 	if encodeErr != nil {
 		return workflow.Outcome{}, encodeErr
 	}
-	return workflow.Outcome{Status: "succeeded", Result: raw, InsertedRows: insertedRows, Usage: totalUsage, Facts: facts}, nil
+	status := "succeeded"
+	if result.Partial {
+		status = "partial"
+	}
+	return workflow.Outcome{Status: status, Result: raw, InsertedRows: insertedRows, Usage: totalUsage, Facts: facts}, nil
 }
 
 func formatAgentMCPSection(servers []model.CapabilityMCP) string {

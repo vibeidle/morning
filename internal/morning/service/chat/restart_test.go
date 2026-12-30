@@ -48,6 +48,7 @@ type restartResources struct {
 	readErr            error
 	removed            bool
 	protocol, endpoint string
+	contextWindow      int64
 }
 
 func (r restartResources) modelsConfig() (llm.ModelsConfig, error) {
@@ -58,7 +59,7 @@ func (r restartResources) modelsConfig() (llm.ModelsConfig, error) {
 		return llm.ModelsConfig{}, nil
 	}
 	protocol := cmp.Or(r.protocol, llm.ProtocolResponses)
-	return llm.ModelsConfig{Default: "test-model", Providers: []llm.ProviderConfig{{ID: "fixture", Preset: "custom-" + strings.TrimPrefix(protocol, "openai-"), Protocol: protocol, BaseURL: cmp.Or(r.endpoint, "http://127.0.0.1:1/v1"), Weight: 1, Models: []llm.ModelConfig{{ID: "test-model", ContextWindow: 16000, ToolCalling: new(true)}}}}}, nil
+	return llm.ModelsConfig{Default: "test-model", Providers: []llm.ProviderConfig{{ID: "fixture", Preset: "custom-" + strings.TrimPrefix(protocol, "openai-"), Protocol: protocol, BaseURL: cmp.Or(r.endpoint, "http://127.0.0.1:1/v1"), Weight: 1, Models: []llm.ModelConfig{{ID: "test-model", ContextWindow: cmp.Or(r.contextWindow, int64(16000)), ToolCalling: new(true)}}}}}, nil
 }
 
 func (r restartResources) ResolveModel(_ context.Context, opts model.ModelSelectOptions) (llm.ResolvedModel, error) {
@@ -617,22 +618,28 @@ func TestRestartChatPreservesToolBudget(t *testing.T) {
 	t.Parallel()
 	dbtest.RunEmpty(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
 		calls, tools := 0, 0
-		generate := compactionModel(func(context.Context, llm.Request, func(llm.Event) error) (llm.Response, error) {
+		generate := compactionModel(func(_ context.Context, req llm.Request, _ func(llm.Event) error) (llm.Response, error) {
 			calls++
 			switch calls {
 			case 1:
 				var batch []llm.ToolCall
-				for index := range 32 {
+				for index := range agent.MaxToolCalls {
 					batch = append(batch, catalogCall(fmt.Sprintf("call-%d", index), "fixture_budget", jsontext.Value(`{}`)))
 				}
 				return toolCallsResponse(batch...), nil
 			case 2:
+				if !req.DisableTools || !strings.Contains(req.Instructions, agent.FinalInstructions) {
+					t.Errorf("final turn before restart missing disableTools=%v or FinalInstructions", req.DisableTools)
+				}
 				runtime.Goexit()
+			}
+			if !req.DisableTools || !strings.Contains(req.Instructions, agent.FinalInstructions) {
+				t.Errorf("final turn after restart missing disableTools=%v or FinalInstructions", req.DisableTools)
 			}
 			return toolCallsResponse(catalogCall("overflow", "fixture_budget", jsontext.Value(`{}`))), nil
 		})
 		f := newTurnFixture(t, store, handle, generate)
-		res := restartResources{turnResources: turnResources{f.service.tools}}
+		res := restartResources{turnResources: turnResources{f.service.tools}, contextWindow: 128000}
 		f.service.resources = res
 		f.service.settings = turnSettings{`{"maxSteps":4,"timeoutSeconds":40}`}
 		if err := f.service.tools.Register(hookTestTool("fixture_budget", func(context.Context, tool.ResolvedTool, jsontext.Value) (string, error) {
@@ -649,11 +656,11 @@ func TestRestartChatPreservesToolBudget(t *testing.T) {
 		}
 		f.wait(t, run)
 		turn, err := restarted.Message(t.Context(), run.SessionID, run.MessageID)
-		if err != nil || calls != 3 || tools != 32 || turn.Status != model.MessageStatusFailed {
+		if err != nil || calls != 3 || tools != agent.MaxToolCalls || turn.Status != model.MessageStatusFailed {
 			t.Fatalf("budget reset: model=%d tools=%d turn=%+v error=%v", calls, tools, turn, err)
 		}
 		_, receipt, err := f.agents.Execution(t.Context(), agent.Handle{SessionID: run.AgentSessionID, InputEntryID: run.InputEntryID})
-		if err != nil || !strings.Contains(receipt.Error, "tool call limit of 32") {
+		if err != nil || !strings.Contains(receipt.Error, "tool call limit of 256") {
 			t.Fatalf("wrong terminal reason: %q, %v", receipt.Error, err)
 		}
 	})

@@ -3948,8 +3948,8 @@
             "http.ContinueRunReq": {
                 "properties": {
                     "maxSteps": {
-                        "description": "MaxSteps optionally overrides the step limit for this continuation Run (0 inherits parent, maximum 64).",
-                        "maximum": 64,
+                        "description": "MaxSteps optionally overrides the step limit for this continuation Run (0 inherits parent, maximum 256).",
+                        "maximum": 256,
                         "minimum": 0,
                         "type": "integer"
                     },
@@ -27199,7 +27199,7 @@
                     },
                     "maxSteps": {
                         "description": "MaxSteps is the maximum number of rounds; 0 uses 32.",
-                        "maximum": 100,
+                        "maximum": 256,
                         "minimum": 0,
                         "type": "integer"
                     },

@@ -28,6 +28,121 @@ const (
 	commitWriteTimeout   = 30 * time.Second
 )
 
+type writeCommitState struct {
+	committed bool
+	err       error
+}
+
+func formatTableWriteError(err error) string {
+	if err == nil {
+		return "table write failed: batch not committed"
+	}
+	return "table write failed: " + formatChunkError(err)
+}
+
+func splitContiguousUnpersistedRuns(
+	allChunkMsgs []model.RunGapMessage,
+	subFailureMsgs [][]model.RunGapMessage,
+	succeededMsgIDs []string,
+) [][]model.RunGapMessage {
+	if len(allChunkMsgs) == 0 {
+		return nil
+	}
+	covered := make(map[string]struct{})
+	for _, list := range subFailureMsgs {
+		for _, m := range list {
+			if m.ID != "" {
+				covered[m.ID] = struct{}{}
+			}
+		}
+	}
+	want := make(map[string]struct{}, len(succeededMsgIDs))
+	for _, id := range succeededMsgIDs {
+		if id != "" {
+			want[id] = struct{}{}
+		}
+	}
+	collect := func(include func(model.RunGapMessage) bool) [][]model.RunGapMessage {
+		var runs [][]model.RunGapMessage
+		var cur []model.RunGapMessage
+		for _, m := range allChunkMsgs {
+			if include(m) {
+				cur = append(cur, m)
+				continue
+			}
+			if len(cur) > 0 {
+				runs = append(runs, cur)
+				cur = nil
+			}
+		}
+		if len(cur) > 0 {
+			runs = append(runs, cur)
+		}
+		return runs
+	}
+	if len(want) > 0 {
+		if runs := collect(func(m model.RunGapMessage) bool {
+			if _, failed := covered[m.ID]; failed {
+				return false
+			}
+			_, ok := want[m.ID]
+			return ok
+		}); len(runs) > 0 {
+			return runs
+		}
+	}
+	if len(covered) > 0 {
+		if runs := collect(func(m model.RunGapMessage) bool {
+			_, failed := covered[m.ID]
+			return !failed
+		}); len(runs) > 0 {
+			return runs
+		}
+	}
+	return [][]model.RunGapMessage{allChunkMsgs}
+}
+
+func sortChunkFailureEntries(allChunkMsgs []model.RunGapMessage, failedChunks []MapFailedChunk, gapObs []model.RunGapObservation) {
+	if len(allChunkMsgs) == 0 || (len(failedChunks) <= 1 && len(gapObs) <= 1) {
+		return
+	}
+	msgPos := make(map[string]int, len(allChunkMsgs))
+	for idx, m := range allChunkMsgs {
+		if m.ID != "" {
+			msgPos[m.ID] = idx
+		}
+	}
+	posOf := func(startID string, msgs []model.RunGapMessage) int {
+		if p, ok := msgPos[startID]; ok {
+			return p
+		}
+		if len(msgs) > 0 {
+			if p, ok := msgPos[msgs[0].ID]; ok {
+				return p
+			}
+		}
+		return len(allChunkMsgs)
+	}
+	if len(failedChunks) > 1 {
+		slices.SortStableFunc(failedChunks, func(a, b MapFailedChunk) int {
+			return cmp.Compare(posOf(a.StartMsgID, nil), posOf(b.StartMsgID, nil))
+		})
+	}
+	if len(gapObs) > 1 {
+		slices.SortStableFunc(gapObs, func(a, b model.RunGapObservation) int {
+			return cmp.Compare(posOf(a.Gap.StartMsgID, a.Messages), posOf(b.Gap.StartMsgID, b.Messages))
+		})
+	}
+}
+
+func gapBoundsFromMessages(msgs []model.RunGapMessage, fallbackStart, fallbackEnd, fallbackStartID, fallbackEndID string) (string, string, string, string) {
+	if len(msgs) == 0 {
+		return fallbackStart, fallbackEnd, fallbackStartID, fallbackEndID
+	}
+	first, last := msgs[0], msgs[len(msgs)-1]
+	return first.Time.UTC().Format(time.RFC3339Nano), last.Time.UTC().Format(time.RFC3339Nano), first.ID, last.ID
+}
+
 type fieldStatAccum struct {
 	filled        int
 	total         int
@@ -430,9 +545,16 @@ func projectItemToTableRowWithOptions(
 		}
 		if v.Kind() == '[' {
 			for _, s := range DecodeStringOrSlice(v) {
-				if trimmed := strings.TrimSpace(s); trimmed != "" {
-					return trimmed
+				trimmed := strings.TrimSpace(s)
+				if trimmed == "" {
+					continue
 				}
+				if tbl.messageField != nil && tbl.messageField.Kind == "message" {
+					if _, err := uri.ParseMessageURI(trimmed); err != nil {
+						continue
+					}
+				}
+				return trimmed
 			}
 		}
 		return ""
@@ -448,12 +570,12 @@ func projectItemToTableRowWithOptions(
 			}
 		}
 	}
-	if msgURI == "" {
+	if msgURI == "" && canFallbackMessageKey(tbl) {
 		if rawMsg, ok := item["message"]; ok {
 			msgURI = readMsgCandidate(rawMsg)
 		}
 	}
-	if msgURI == "" {
+	if msgURI == "" && canUseLegacyMessageAnchorAlias(tbl) {
 		if rawMsg, ok := item["messageAnchor"]; ok {
 			msgURI = readMsgCandidate(rawMsg)
 		}
@@ -477,21 +599,25 @@ func projectItemToTableRowWithOptions(
 		if !ok || !f.Writable {
 			continue
 		}
-		if val.Kind() == 'n' {
+		isExtraMsg := tbl.extraMessageFieldIDs[f.ID]
+		if val.Kind() == 'n' && !isExtraMsg {
 			continue
 		}
 		if tbl.messageField != nil && f.ID == tbl.messageField.ID {
+			if f.Config.Multiple {
+				coerced, keep := coerceTableCellValue(f, channelID, val, false)
+				if keep {
+					row[f.Name] = coerced
+				}
+				continue
+			}
 			if msgURI == "" {
 				continue
 			}
-			if f.Config.Multiple {
-				row[f.Name], _ = json.Marshal([]string{msgURI})
-			} else {
-				row[f.Name], _ = json.Marshal(msgURI)
-			}
+			row[f.Name], _ = json.Marshal(msgURI)
 			continue
 		}
-		coerced, keep := coerceTableCellValue(f, channelID, val)
+		coerced, keep := coerceTableCellValue(f, channelID, val, isExtraMsg)
 		if !keep {
 			continue
 		}
@@ -854,7 +980,7 @@ func (s *Service) commitTableItems(
 			unknownURIs = append(unknownURIs, pr.msgURI)
 		}
 		if len(unknownURIs) > 0 {
-			if err := s.lookupMessageAnchorsByURIs(ctx, st.tbl, unknownURIs, st.existingByURI); err != nil {
+			if err := s.lookupMessageAnchorsByURIs(commitCtx, st.tbl, unknownURIs, st.existingByURI); err != nil {
 				return err
 			}
 		}
@@ -1049,7 +1175,7 @@ func (s *Service) lookupExistingSessionRowHint(
 	row := page.Items[0]
 	var parts []string
 	for _, f := range tbl.fields {
-		if !f.Writable || setFieldIDs[f.ID] || (tbl.messageField != nil && f.ID == tbl.messageField.ID) {
+		if !f.Writable || setFieldIDs[f.ID] || f.Kind == "message" || (tbl.messageField != nil && f.ID == tbl.messageField.ID) {
 			continue
 		}
 		raw, ok := row.Values[f.Name]
@@ -1094,10 +1220,8 @@ func compactSampleItem(item map[string]jsontext.Value, contacts map[string]conta
 	out := make(map[string]jsontext.Value, len(item))
 	formatIdentity := func(u string) string {
 		if _, ref, err := uri.NormalizeIdentityURI(u); err == nil {
-			if ref.Kind == model.IdentityKindContact {
-				if prof, ok := contacts[ref.SourceID]; ok && prof.preferred != "" {
-					return prof.preferred
-				}
+			if prof, ok := contacts[ref.SourceID]; ok && prof.preferred != "" {
+				return prof.preferred
 			}
 			return ref.SourceID
 		}
@@ -1111,10 +1235,27 @@ func compactSampleItem(item map[string]jsontext.Value, contacts map[string]conta
 			}
 		}
 		if fieldKind == "message" || k == "message" {
-			var s string
-			if v.Kind() == '"' && json.Unmarshal(v, &s) == nil {
-				if ref, err := uri.ParseMessageURI(s); err == nil {
-					out[k], _ = json.Marshal("msg:" + ref.MessageID)
+			if v.Kind() == '"' {
+				var s string
+				if json.Unmarshal(v, &s) == nil {
+					if ref, err := uri.ParseMessageURI(s); err == nil {
+						out[k], _ = json.Marshal("msg:" + ref.MessageID)
+						continue
+					}
+				}
+			}
+			if v.Kind() == '[' {
+				var list []string
+				if json.Unmarshal(v, &list) == nil {
+					readable := make([]string, 0, len(list))
+					for _, u := range list {
+						if ref, err := uri.ParseMessageURI(u); err == nil {
+							readable = append(readable, "msg:"+ref.MessageID)
+						} else {
+							readable = append(readable, TruncateText(u, maxSampleFieldRunes))
+						}
+					}
+					out[k], _ = json.Marshal(readable)
 					continue
 				}
 			}

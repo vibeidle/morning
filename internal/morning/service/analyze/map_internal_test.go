@@ -1,10 +1,71 @@
 package analyze
 
 import (
+	"context"
+	"encoding/json/jsontext"
+	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	base "github.com/vibeidle/morning/internal/base/model"
+	"github.com/vibeidle/morning/internal/morning/model"
 )
+
+type anchorCancelWorkspaceStub struct {
+	onRows    func(call int32) (model.RowsPage, error)
+	rowsCalls atomic.Int32
+}
+
+func (s *anchorCancelWorkspaceStub) TableSchema(context.Context, jsontext.Value, jsontext.Value) (model.SchemaPage, error) {
+	return model.SchemaPage{}, nil
+}
+
+func (s *anchorCancelWorkspaceStub) Rows(context.Context, jsontext.Value, jsontext.Value) (model.RowsPage, error) {
+	return s.onRows(s.rowsCalls.Add(1))
+}
+
+func (s *anchorCancelWorkspaceStub) Insert(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error) {
+	return model.WorkspaceWriteResult{}, nil
+}
+
+func (s *anchorCancelWorkspaceStub) Update(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error) {
+	return model.WorkspaceWriteResult{}, nil
+}
+
+func TestLookupMessageAnchorsByURIsRespectsContextCancel(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ws := &anchorCancelWorkspaceStub{
+		onRows: func(call int32) (model.RowsPage, error) {
+			cancel()
+			return model.RowsPage{
+				Items: []model.TableRowValue{
+					{RowID: base.WorkspaceRowID(fmt.Sprintf("row_%d", call)), Values: map[string]jsontext.Value{}},
+				},
+				Pagination: base.Pagination{
+					HasMoreAfter: true,
+					AfterCursor:  fmt.Sprintf("cursor_%d", call),
+				},
+			}, nil
+		},
+	}
+	svc := New(nil, nil, nil, ws, nil, nil)
+	tbl := &resolvedTableInfo{
+		target:       jsontext.Value(`"/collections/Test/Items"`),
+		messageField: &model.TableFieldInfo{ID: "fld_msg", Name: "message", Kind: "message", Writable: true},
+	}
+	existing := map[string]base.WorkspaceRowID{}
+	err := svc.lookupMessageAnchorsByURIs(ctx, tbl, []string{"morning://channels/ch1/sessions/s1/messages/m1"}, existing)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if ws.rowsCalls.Load() != 1 {
+		t.Fatalf("expected lookup to stop immediately after cancellation, got %d Rows calls", ws.rowsCalls.Load())
+	}
+}
 
 func TestResolveMapConcurrency(t *testing.T) {
 	t.Parallel()

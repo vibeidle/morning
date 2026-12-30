@@ -275,12 +275,24 @@ func TestMessageReadBackupSourceWhileOnline(t *testing.T) {
 		if err != nil {
 			t.Fatalf("message.read source=backup while online failed: %v", err)
 		}
-		var out messagePage
+		var out messagePageTranscript
 		if err := json.Unmarshal([]byte(raw), &out); err != nil {
 			t.Fatal(err)
 		}
-		if !out.FromBackup || len(out.Items) != 1 || out.Items[0].Content != "retained content" {
-			t.Fatalf("unexpected online backup search output: %+v", out)
+		if !out.FromBackup || out.Count != 1 || !strings.Contains(out.Transcript, "retained content") {
+			t.Fatalf("unexpected online backup search transcript output: %+v", out)
+		}
+
+		rawJSON, err := registry.Execute(ctx, readTool, jsontext.Value(`{"channelID":"`+string(id)+`","sessionID":"saved-session","source":"backup","keyword":"retained","format":"json"}`), true, false)
+		if err != nil {
+			t.Fatalf("message.read source=backup format=json while online failed: %v", err)
+		}
+		var outJSON messagePage
+		if err := json.Unmarshal([]byte(rawJSON), &outJSON); err != nil {
+			t.Fatal(err)
+		}
+		if !outJSON.FromBackup || len(outJSON.Items) != 1 || outJSON.Items[0].Content != "retained content" {
+			t.Fatalf("unexpected online backup search json output: %+v", outJSON)
 		}
 
 		if _, err := registry.Execute(ctx, readTool, jsontext.Value(`{"channelID":"`+string(id)+`","sessionID":"saved-session","source":"live"}`), true, false); err == nil {

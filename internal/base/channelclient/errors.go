@@ -3,6 +3,7 @@ package channelclient
 import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -124,6 +125,17 @@ func safeData(raw jsontext.Value) map[string]any {
 		var value int64
 		if json.Unmarshal(maxBytes, &value) == nil && value >= 0 {
 			out["maxBytes"] = value
+		}
+	}
+	if retryAfter, ok := data["retryAfterSeconds"]; ok && retryAfter.Kind() == '0' {
+		var value int64
+		if json.Unmarshal(retryAfter, &value) == nil && value >= 0 {
+			out["retryAfterSeconds"] = value
+		} else {
+			var floatVal float64
+			if json.Unmarshal(retryAfter, &floatVal) == nil && !math.IsNaN(floatVal) && !math.IsInf(floatVal, 0) && floatVal >= 0 && floatVal <= math.MaxInt64/2 {
+				out["retryAfterSeconds"] = int64(math.Ceil(floatVal))
+			}
 		}
 	}
 	if errorCode, ok := data["errorCode"]; ok && errorCode.Kind() == '"' {

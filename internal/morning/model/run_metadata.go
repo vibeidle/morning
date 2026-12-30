@@ -60,12 +60,24 @@ func ArtifactDisplayName(p, kind string) string {
 	return baseName
 }
 
+// IsAnalyzeIndexDocument reports whether a document path refers to an ANALYZE index page,
+// matching "ANALYZE" with an optional case-insensitive ".md" suffix.
+func IsAnalyzeIndexDocument(p string) bool {
+	trimmed := strings.TrimSpace(p)
+	baseName := path.Base(strings.TrimSuffix(trimmed, "/"))
+	if baseName == "" || baseName == "." || baseName == "/" {
+		baseName = trimmed
+	}
+	if len(baseName) > 3 && strings.EqualFold(baseName[len(baseName)-3:], ".md") {
+		baseName = baseName[:len(baseName)-3]
+	}
+	return strings.EqualFold(baseName, "ANALYZE")
+}
+
 // PrimaryReportIndex selects the primary document report index from Run outputs.
-// It matches the Run trace artifact rule: prefers the latest document whose display name is not "ANALYZE",
-// falling back to the latest document when only "ANALYZE" was written. Returns -1 when no document output exists.
+// It returns the latest document whose display name is not "ANALYZE", or -1 when no formal report document exists.
 func PrimaryReportIndex(outputs []RunOutput) int {
 	primaryIdx := -1
-	fallbackIdx := -1
 	for idx, item := range outputs {
 		if item.Kind != "document" {
 			continue
@@ -79,15 +91,11 @@ func PrimaryReportIndex(outputs []RunOutput) int {
 		if displayPath == "" {
 			displayPath = nodeID
 		}
-		fallbackIdx = idx
-		if !strings.EqualFold(ArtifactDisplayName(displayPath, item.Kind), "ANALYZE") {
+		if !IsAnalyzeIndexDocument(displayPath) {
 			primaryIdx = idx
 		}
 	}
-	if primaryIdx >= 0 {
-		return primaryIdx
-	}
-	return fallbackIdx
+	return primaryIdx
 }
 
 // HasPrimaryReport reports whether the given Run outputs contain a primary report document.

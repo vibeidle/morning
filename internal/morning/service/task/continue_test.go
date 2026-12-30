@@ -547,8 +547,8 @@ func TestRunManageContinueChatWakeAndValidation(t *testing.T) {
 		if _, err := catalog.Execute(chatCtx, resolved, jsontext.Value(`{"op":"continue","runID":"`+string(run1ID)+`","prompt":"   "}`)); err == nil {
 			t.Fatal("expected error for empty prompt")
 		}
-		if _, err := catalog.Execute(chatCtx, resolved, jsontext.Value(`{"op":"continue","runID":"`+string(run1ID)+`","prompt":"hi","maxSteps":65}`)); err == nil {
-			t.Fatal("expected error for maxSteps > 64")
+		if _, err := catalog.Execute(chatCtx, resolved, jsontext.Value(`{"op":"continue","runID":"`+string(run1ID)+`","prompt":"hi","maxSteps":257}`)); err == nil {
+			t.Fatal("expected error for maxSteps > 256")
 		}
 
 		outJSON, err := catalog.Execute(chatCtx, resolved, jsontext.Value(`{"op":"continue","runID":"`+string(run1ID)+`","prompt":"Retry failed chunks","maxSteps":16}`))

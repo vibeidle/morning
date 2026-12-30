@@ -246,6 +246,12 @@ func (responsesProtocol) decode(raw jsontext.Value) (Response, error) {
 	kept := map[string]any{}
 	for _, k := range []string{"id", "model", "status", "incomplete_details", "error", "usage", "service_tier"} {
 		if v, ok := metadata[k]; ok {
+			if k == "error" {
+				if safe := sanitizeResponseErrorMetadata(v); len(safe) > 0 {
+					kept[k] = safe
+				}
+				continue
+			}
 			kept[k] = v
 		}
 	}
@@ -256,6 +262,7 @@ func (responsesProtocol) decode(raw jsontext.Value) (Response, error) {
 		}
 	}
 	if r.Status != "completed" {
+		outerReqID := extractJSONRequestID(raw)
 		var details struct {
 			Reason string `json:"reason"`
 		}
@@ -263,12 +270,12 @@ func (responsesProtocol) decode(raw jsontext.Value) (Response, error) {
 			_ = json.Unmarshal(metadata["incomplete_details"], &details)
 		}
 		if details.Reason != "" {
-			return r, terminalError(details.Reason)
+			return r, withErrorRequestID(terminalError(details.Reason), outerReqID)
 		}
 		if len(metadata["error"]) > 0 && string(metadata["error"]) != "null" {
-			return r, providerError(metadata["error"])
+			return r, withErrorRequestID(providerError(metadata["error"]), outerReqID)
 		}
-		return r, ErrResponse.New("Model response did not complete")
+		return r, withErrorRequestID(ErrResponse.New("Model response did not complete"), outerReqID)
 	}
 	return r, nil
 }
@@ -448,6 +455,9 @@ func readStream(reader io.Reader, emit func(Event) error) (r Response, err error
 			final, decodeErr := responsesProtocol{}.decode(event.Response)
 			if final.ID != "" {
 				r = final
+			}
+			if decodeErr != nil {
+				decodeErr = withErrorRequestID(decodeErr, extractJSONRequestID(jsontext.Value(e.data)))
 			}
 			return true, decodeErr
 		case "error":

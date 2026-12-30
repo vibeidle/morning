@@ -152,4 +152,63 @@ describe("RunTraceSection honest observability", () => {
       expect(item.className).not.toContain("bg-destructive-soft/15");
     }
   });
+
+  it("folds analyze.reduce/* steps under the parent analyze.reduce tool and renders localized titles", () => {
+    const nodes: TraceNode[] = [
+      {
+        id: "tool_reduce",
+        kind: "tool",
+        name: "analyze.reduce",
+        status: "succeeded",
+        input: { table: "/collections/Telegram/Room/话题" },
+        output: {
+          coverage: { totalRows: 150, rowsRead: 150, batchCount: 2, complete: true, consolidated: true },
+          table: "/collections/Telegram/Room/话题",
+          events: [{ id: "evt_01", title: "Event 1" }],
+          omittedTopClusters: [],
+        },
+      },
+      {
+        id: "step_batch_1",
+        parentID: "tool_reduce",
+        kind: "step",
+        name: "analyze.reduce/batch_1_2",
+        status: "succeeded",
+        input: { phase: "batch", batchIndex: 1, totalBatches: 2 },
+      },
+      {
+        id: "step_batch_2",
+        parentID: "tool_reduce",
+        kind: "step",
+        name: "analyze.reduce/batch_2_2",
+        status: "succeeded",
+        input: { phase: "batch", batchIndex: 2, totalBatches: 2 },
+      },
+      {
+        id: "step_consolidate",
+        parentID: "tool_reduce",
+        kind: "step",
+        name: "analyze.reduce/consolidate",
+        status: "succeeded",
+        input: { phase: "consolidate" },
+      },
+    ];
+
+    render(<RunTraceSection nodes={nodes} defaultExpanded />);
+    const reduceItem = document.querySelector('[data-activity-node="tool_reduce"]') as HTMLElement;
+    expect(reduceItem).not.toBeNull();
+    expect(reduceItem.textContent).toContain("分层表归约");
+    expect(reduceItem.textContent).toContain("话题");
+    expect(document.querySelector('[data-activity-node="step_batch_1"]')).toBeNull();
+    expect(document.querySelector('[data-activity-node="step_consolidate"]')).toBeNull();
+    expect(document.querySelector('[data-activity-chunk="step_batch_1"]')).not.toBeNull();
+    expect(document.querySelector('[data-activity-chunk="step_consolidate"]')?.textContent).toContain("归约 · consolidate");
+
+    cleanup();
+    chooseLocale("en");
+    render(<RunTraceSection nodes={nodes} defaultExpanded />);
+    const reduceItemEn = document.querySelector('[data-activity-node="tool_reduce"]') as HTMLElement;
+    expect(reduceItemEn.textContent).toContain("Hierarchical table reduction");
+    expect(document.querySelector('[data-activity-chunk="step_consolidate"]')?.textContent).toContain("Reduce · consolidate");
+  });
 });

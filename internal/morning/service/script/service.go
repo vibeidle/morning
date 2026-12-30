@@ -103,6 +103,22 @@ func (s *Service) SetRunStarter(starter RunStarter) { s.runs = starter }
 
 type installedRunKey struct{}
 
+type ephemeralExecuteKey struct{}
+
+var ephemeralExecuteBlockedTools = map[string]bool{
+	"analyze.map":    true,
+	"analyze.reduce": true,
+}
+
+func errEphemeralExecuteBlockedTool(name string) string {
+	return fmt.Sprintf("%s cannot be called inside execute (240s deadline); call %s directly via call", name, name)
+}
+
+func isEphemeralExecute(ctx context.Context) bool {
+	v, _ := ctx.Value(ephemeralExecuteKey{}).(bool)
+	return v
+}
+
 type conversationsKey struct{}
 
 type conversation struct {
@@ -190,6 +206,7 @@ func (s *Service) Run(ctx context.Context, req runtime.Request) (runtime.Result,
 	if req.Installed {
 		ctx = context.WithValue(ctx, installedRunKey{}, true)
 	}
+	ctx = context.WithValue(ctx, ephemeralExecuteKey{}, !req.Installed && !req.RunOwned)
 	if req.Installed || req.RunOwned {
 		ctx = context.WithValue(ctx, conversationsKey{}, new(sync.Map))
 	}
@@ -217,7 +234,10 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 	if name == "ask_user" || name == "call" {
 		return runtime.Operation{}, errors.ErrPermissionDenied.New("Runtime calls must select a concrete capability; ask_user is unavailable")
 	}
-	if channel := runtime.CallChannel(ctx); channel != "" {
+	if ephemeralExecuteBlockedTools[name] && isEphemeralExecute(ctx) {
+		return runtime.Operation{}, agenttool.Correctable(errors.ErrInvalidArgument.New(errEphemeralExecuteBlockedTool(name)))
+	}
+	if channel := runtime.CallChannel(ctx); channel != "" && name != "execute" {
 		target, err := s.catalog.ResolveTarget(ctx, name, channel)
 		if err != nil {
 			return runtime.Operation{}, err
@@ -350,6 +370,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 		op.Definition = jsontext.Value(requestSchema)
 		op.Invoke = func(ctx context.Context, state *runtime.State, parent string) (jsontext.Value, error) {
 			ctx = context.WithValue(ctx, installedRunKey{}, false)
+			ctx = context.WithValue(ctx, ephemeralExecuteKey{}, true)
 			return s.engine.Evaluate(ctx, state, parent, req)
 		}
 	case "search":
@@ -398,14 +419,14 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 			in.Prompt = correction
 			conversationKey = original.key
 		}
-		if (!in.Prepare && in.Prompt == "" && !(in.Decision && len(in.State) > 0)) || in.MaxSteps < 0 || in.MaxSteps > 32 || in.Prepare && name != "llm.generate" || name == "agent.run" && (in.Decision || in.ReturnErrors) {
+		if (!in.Prepare && in.Prompt == "" && !(in.Decision && len(in.State) > 0)) || in.MaxSteps < 0 || in.MaxSteps > 256 || in.Prepare && name != "llm.generate" || name == "agent.run" && (in.Decision || in.ReturnErrors) {
 			return op, agenttool.Correctable(errors.ErrInvalidArgument)
 		}
 		if name == "llm.generate" && (len(in.Tools) > 0 || in.MaxSteps > 1) {
 			return op, agenttool.Correctable(errors.ErrInvalidArgument)
 		}
 		if name == "agent.run" && in.MaxSteps == 0 {
-			return op, agenttool.Correctable(errors.ErrInvalidArgument.New("Agent maxSteps must be 1 through 32"))
+			return op, agenttool.Correctable(errors.ErrInvalidArgument.New("Agent maxSteps must be 1 through 256"))
 		}
 		selected := []agenttool.ResolvedTool{}
 		var callable []agenttool.ResolvedTool
@@ -413,10 +434,16 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 			if id == "ask_user" || id == "call" || id == "execute" || id == "search" {
 				return op, errors.ErrPermissionDenied.New("Agent tools must be concrete background capabilities")
 			}
+			if ephemeralExecuteBlockedTools[id] && isEphemeralExecute(ctx) {
+				return op, agenttool.Correctable(errors.ErrInvalidArgument.New(errEphemeralExecuteBlockedTool(id)))
+			}
 			if base.ToolID(id).Validate() != nil {
 				t, err := s.catalog.ResolveTarget(ctx, id, "")
 				if err != nil {
 					return op, err
+				}
+				if ephemeralExecuteBlockedTools[t.ID] && isEphemeralExecute(ctx) {
+					return op, agenttool.Correctable(errors.ErrInvalidArgument.New(errEphemeralExecuteBlockedTool(t.ID)))
 				}
 				if slices.ContainsFunc(callable, func(c agenttool.ResolvedTool) bool { return c.ID == t.ID }) {
 					return op, agenttool.Correctable(errors.ErrInvalidArgument.New("Duplicate tool ID"))

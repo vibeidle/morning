@@ -39,7 +39,7 @@ type UpdateChatConfigReq struct {
 	// RecentMessages is the number of recent conversation messages used as supplementary material (including the current input); 0 uses 20, without truncating Agent session history.
 	RecentMessages *int64 `json:"recentMessages" minimum:"0" maximum:"10000"`
 	// MaxSteps is the maximum number of rounds; 0 uses 32.
-	MaxSteps *int64 `json:"maxSteps" minimum:"0" maximum:"100"`
+	MaxSteps *int64 `json:"maxSteps" minimum:"0" maximum:"256"`
 	// TimeoutSeconds is the time limit for the entire round; 0 uses 1800 seconds.
 	TimeoutSeconds *int64 `json:"timeoutSeconds" minimum:"0" maximum:"86400"`
 }

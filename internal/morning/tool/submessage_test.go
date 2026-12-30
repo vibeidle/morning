@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,13 +125,14 @@ func TestMessageReadStartEndMaterialMode(t *testing.T) {
 			t.Fatal(err)
 		}
 		var material struct {
-			Status   string               `json:"status"`
-			Messages []model.MessageInput `json:"messages"`
+			Status     string `json:"status"`
+			Transcript string `json:"transcript"`
+			Count      int    `json:"count"`
 		}
 		if err := json.Unmarshal([]byte(output), &material); err != nil {
 			t.Fatal(err)
 		}
-		if material.Status != "read" || len(material.Messages) != 1 || material.Messages[0].ID != "m1" {
+		if material.Status != "read" || material.Count != 1 || !strings.Contains(material.Transcript, "m1") {
 			t.Fatalf("start/end without paging must route to material window: output=%s", output)
 		}
 
@@ -211,13 +213,14 @@ func TestMessageReadStartEndMaterialMode(t *testing.T) {
 					t.Fatal(err)
 				}
 				var page struct {
-					Status string          `json:"status"`
-					Items  []messageOutput `json:"items"`
+					Status     string `json:"status"`
+					Transcript string `json:"transcript"`
+					Count      int    `json:"count"`
 				}
 				if err := json.Unmarshal([]byte(pagedOut), &page); err != nil {
 					t.Fatal(err)
 				}
-				if page.Status != "" || len(page.Items) != 1 || page.Items[0].ID != "m1" {
+				if page.Status != "" || page.Count != 1 || !strings.Contains(page.Transcript, "m1") {
 					t.Fatalf("%s must keep paginated list mode: %s", tc.name, pagedOut)
 				}
 				if len(source.queries) != 1 {
@@ -256,15 +259,31 @@ func TestMessageReadOptionalContextWindow(t *testing.T) {
 		if err != nil {
 			t.Fatalf("context read: %v", err)
 		}
+		var ctxTr struct {
+			TargetID   string `json:"targetID"`
+			Transcript string `json:"transcript"`
+			Count      int    `json:"count"`
+		}
+		if err := json.Unmarshal([]byte(ctxOut), &ctxTr); err != nil {
+			t.Fatal(err)
+		}
+		if ctxTr.TargetID != "m5" || ctxTr.Count != 3 || !strings.Contains(ctxTr.Transcript, "m_before") || !strings.Contains(ctxTr.Transcript, "m5") || !strings.Contains(ctxTr.Transcript, "m_after") {
+			t.Fatalf("unexpected default context transcript output: %+v (%s)", ctxTr, ctxOut)
+		}
+
+		ctxJSONOut, err := op.Execute(ctx, agenttool.ResolvedTool{}, []byte(`{"channelID":"`+string(ch.ID)+`","sessionID":"room","messageID":"m5","contextBefore":2,"contextAfter":2,"format":"json"}`))
+		if err != nil {
+			t.Fatalf("context read json: %v", err)
+		}
 		var ctxRes struct {
 			Target messageOutput   `json:"target"`
 			Items  []messageOutput `json:"items"`
 		}
-		if err := json.Unmarshal([]byte(ctxOut), &ctxRes); err != nil {
+		if err := json.Unmarshal([]byte(ctxJSONOut), &ctxRes); err != nil {
 			t.Fatal(err)
 		}
 		if ctxRes.Target.ID != "m5" || len(ctxRes.Items) != 3 || ctxRes.Items[0].ID != "m_before" || ctxRes.Items[1].ID != "m5" || ctxRes.Items[2].ID != "m_after" {
-			t.Fatalf("unexpected context output: %+v (%s)", ctxRes, ctxOut)
+			t.Fatalf("unexpected context json output: %+v (%s)", ctxRes, ctxJSONOut)
 		}
 	})
 }

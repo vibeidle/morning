@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	base "github.com/vibeidle/morning/internal/base/model"
@@ -53,16 +54,18 @@ func TestWindowBoundariesAndLast50(t *testing.T) {
 	}
 }
 func TestUnreadableIsDifferentFromEmptyMaterial(t *testing.T) {
-	q := model.MessageQuery{SessionID: "room", Start: "2026-10-01T09:00:00Z", End: "2026-10-01T10:00:00Z"}
-	empty, err := Window(t.Context(), timeline{}, "ch", q, 0)
-	if err != nil || len(empty.Messages) != 0 {
-		t.Fatal(empty, err)
-	}
-	for _, source := range []timeline{{backup: true}, {failure: errors.ErrUnavailable}} {
-		if _, err := Window(t.Context(), source, "ch", q, 0); err == nil {
-			t.Fatal("unreadable source reported as empty successful read")
+	synctest.Test(t, func(t *testing.T) {
+		q := model.MessageQuery{SessionID: "room", Start: "2026-10-01T09:00:00Z", End: "2026-10-01T10:00:00Z"}
+		empty, err := Window(t.Context(), timeline{}, "ch", q, 0)
+		if err != nil || len(empty.Messages) != 0 {
+			t.Fatal(empty, err)
 		}
-	}
+		for _, source := range []timeline{{backup: true}, {failure: errors.ErrUnavailable}} {
+			if _, err := Window(t.Context(), source, "ch", q, 0); err == nil {
+				t.Fatal("unreadable source reported as empty successful read")
+			}
+		}
+	})
 }
 
 func TestWindowUsesMessagePrecision(t *testing.T) {

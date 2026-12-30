@@ -50,8 +50,8 @@ func actionValue(row model.Automation) (model.BoundAutomationAction, error) {
 		if strings.TrimSpace(action.Prompt) == "" || strings.ContainsRune(action.Prompt, 0) {
 			return action, errors.ErrInvalidArgument.New("Agent action requires a non-empty prompt")
 		}
-		if action.MaxSteps < 0 || action.MaxSteps > 64 {
-			return action, errors.ErrInvalidArgument.New("Agent maxSteps must be between 0 and 64")
+		if action.MaxSteps < 0 || action.MaxSteps > 256 {
+			return action, errors.ErrInvalidArgument.New("Agent maxSteps must be between 0 and 256")
 		}
 	default:
 		return action, errors.ErrInvalidArgument.New("Automation action kind must be script, agent, or tool")

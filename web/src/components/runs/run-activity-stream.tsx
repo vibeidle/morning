@@ -381,6 +381,22 @@ function describeActivityNode(
       }
       return { title: runsText.toolAnalyzeMap, detail: parts.join(" · "), warning };
     }
+    case "analyze.reduce": {
+      const parts: string[] = [];
+      const tblName = tableNameFromArg(outObj?.table) || tableNameFromArg(args.table);
+      if (tblName) parts.push(tblName);
+      const coverage = isPlainObject(outObj?.coverage) ? outObj.coverage : undefined;
+      const batchTotal =
+        typeof coverage?.batchCount === "number"
+          ? coverage.batchCount
+          : chunks.length;
+      const doneBatches = chunks.filter((c) => c.status === "succeeded").length;
+      if (batchTotal > 0 && chunks.length > 0) {
+        parts.push(formatMessage(runsText.toolSummaryChunksProgress, { done: doneBatches, total: chunks.length }));
+      }
+      const warning = coverage !== undefined && coverage.complete === false;
+      return { title: runsText.toolAnalyzeReduce, detail: parts.join(" · "), warning };
+    }
     case "analyze.summarize":
       return { title: runsText.toolAnalyzeSummarize, detail: typeof args.sessionID === "string" ? args.sessionID : "" };
     case "directory.search": {
@@ -437,6 +453,15 @@ function parseChunkInfo(node: TraceNode): { index: number; total: number; isRedu
   }
   const m = /^analyze\.map\/(?:s\d+_)?(?:unit_.+_)?chunk_(\d+)_(\d+)$/.exec(node.name);
   if (m) return { index: Number(m[1]), total: Number(m[2]) };
+  const reduceBatch = /^analyze\.reduce\/batch_(\d+)_(\d+)$/.exec(node.name);
+  if (reduceBatch) return { index: Number(reduceBatch[1]), total: Number(reduceBatch[2]) };
+  const reduceMerge = /^analyze\.reduce\/merge_(\d+)_(\d+)$/.exec(node.name);
+  if (reduceMerge) {
+    return { index: Number(reduceMerge[1]), total: Number(reduceMerge[2]), isReduce: true, unitKey: `merge ${reduceMerge[1]}/${reduceMerge[2]}` };
+  }
+  if (node.name === "analyze.reduce/consolidate") {
+    return { index: 1, total: 1, isReduce: true, unitKey: "consolidate" };
+  }
   if (typeof args.chunkIndex === "number" && typeof args.totalChunks === "number") {
     return { index: args.chunkIndex, total: args.totalChunks };
   }
@@ -505,7 +530,7 @@ function isDiscoverySearchNode(node: TraceNode): boolean {
 }
 
 function isChunkStepNode(node: TraceNode): boolean {
-  return node.kind === "step" && node.name.startsWith("analyze.map/");
+  return node.kind === "step" && (node.name.startsWith("analyze.map/") || node.name.startsWith("analyze.reduce/"));
 }
 
 function buildActivityStream(nodes: TraceNode[]): ActivityEntry[] {

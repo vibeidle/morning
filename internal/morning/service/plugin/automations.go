@@ -377,8 +377,8 @@ func validateAutomationRuleAction(m model.PluginManifest, r model.PluginAutomati
 		if !llm.ValidReasoning(strings.TrimSpace(act.Reasoning)) {
 			return errors.ErrInvalidArgument.New("Automation agent reasoning must be off, minimal, low, medium, high, xhigh, or max: " + r.Key)
 		}
-		if act.MaxSteps < 0 || act.MaxSteps > 64 {
-			return errors.ErrInvalidArgument.New("Automation agent maxSteps must be between 0 and 64: " + r.Key)
+		if act.MaxSteps < 0 || act.MaxSteps > 256 {
+			return errors.ErrInvalidArgument.New("Automation agent maxSteps must be between 0 and 256: " + r.Key)
 		}
 		if act.Tool != "" || act.Script != "" || len(bytes.TrimSpace(act.Input)) > 0 {
 			return errors.ErrInvalidArgument.New("Automation agent action cannot include tool or script fields: " + r.Key)

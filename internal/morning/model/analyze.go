@@ -49,15 +49,32 @@ type AnalyzeMapInput struct {
 	ContextOverlap *int            `json:"contextOverlap,omitempty"`
 }
 
+// RangeCoverage reports whether a time-window message read reached the source's declared start boundary.
+// Complete=true only means the source declared no older messages in the requested range.
+type RangeCoverage struct {
+	Complete    bool   `json:"complete"`
+	ActualStart string `json:"actualStart,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// AnalyzeMapSessionCoverage reports per-session range coverage for a multi-session analyze.map call.
+type AnalyzeMapSessionCoverage struct {
+	ChannelID base.ChannelID `json:"channelID"`
+	SessionID string         `json:"sessionID"`
+	Coverage  RangeCoverage  `json:"coverage"`
+}
+
 // AnalyzeMapStats summarizes message, chunk, item, and token counts for an analyze.map call.
 type AnalyzeMapStats struct {
-	TotalMessages    int        `json:"totalMessages"`
-	FilteredMessages int        `json:"filteredMessages"`
-	TotalChunks      int        `json:"totalChunks"`
-	SucceededChunks  int        `json:"succeededChunks"`
-	FailedChunks     int        `json:"failedChunks"`
-	ExtractedItems   int        `json:"extractedItems"`
-	Usage            *llm.Usage `json:"usage,omitempty"`
+	TotalMessages     int        `json:"totalMessages"`
+	FilteredMessages  int        `json:"filteredMessages"`
+	SucceededMessages int        `json:"succeededMessages"`
+	FailedMessages    int        `json:"failedMessages"`
+	TotalChunks       int        `json:"totalChunks"`
+	SucceededChunks   int        `json:"succeededChunks"`
+	FailedChunks      int        `json:"failedChunks"`
+	ExtractedItems    int        `json:"extractedItems"`
+	Usage             *llm.Usage `json:"usage,omitempty"`
 }
 
 // AnalyzeMapChunkSummary records the per-chunk bounds, item count, summary, and outcome.
@@ -94,6 +111,7 @@ type AnalyzeMapFailedChunk struct {
 type AnalyzeMapSenderStat struct {
 	SenderID     string `json:"senderID"`
 	DisplayName  string `json:"displayName"`
+	Kind         string `json:"kind,omitempty"`
 	IdentityURI  string `json:"identityURI"`
 	MessageCount int    `json:"messageCount"`
 }
@@ -117,6 +135,10 @@ type AnalyzeMapFieldStat struct {
 type AnalyzeMapOutput struct {
 	Table            string                         `json:"table,omitempty"`
 	Stats            AnalyzeMapStats                `json:"stats"`
+	Coverage         *RangeCoverage                 `json:"coverage,omitempty"`
+	SessionCoverages []AnalyzeMapSessionCoverage    `json:"sessionCoverages,omitempty"`
+	RunTotals        *RunCoverageTotals             `json:"runTotals,omitempty"`
+	NetGaps          []RunGap                       `json:"netGaps,omitempty"`
 	InsertedRows     *int                           `json:"insertedRows,omitempty"`
 	UpdatedRows      *int                           `json:"updatedRows,omitempty"`
 	TotalRows        *int                           `json:"totalRows,omitempty"`
@@ -141,4 +163,73 @@ type AnalyzeSummarizeInput struct {
 	End       string         `json:"end,omitempty"`
 	Focus     string         `json:"focus,omitempty"`
 	Model     string         `json:"model,omitempty"`
+}
+
+// AnalyzeReduceInput configures host-orchestrated hierarchical semantic reduction over a Library table.
+type AnalyzeReduceInput struct {
+	Table           string         `json:"table"`
+	Prompt          string         `json:"prompt"`
+	Filter          jsontext.Value `json:"filter,omitempty"`
+	GroupByField    string         `json:"groupByField,omitempty"`
+	WeightField     string         `json:"weightField,omitempty"`
+	MaxEvents       int            `json:"maxEvents,omitempty"`
+	TopClusterAudit *int           `json:"topClusterAudit,omitempty"`
+	Model           string         `json:"model,omitempty"`
+}
+
+// AnalyzeReduceOutput is returned by analyze.reduce.
+// Coverage is serialized first so agent tool-output tail truncation never drops coverage metadata.
+type AnalyzeReduceOutput struct {
+	Coverage           AnalyzeReduceCoverage         `json:"coverage"`
+	Table              string                        `json:"table"`
+	Events             []AnalyzeReduceEvent          `json:"events"`
+	OmittedTopClusters []AnalyzeReduceOmittedCluster `json:"omittedTopClusters"`
+	Usage              *llm.Usage                    `json:"usage,omitempty"`
+}
+
+// AnalyzeReduceCoverage reports host-authoritative read, batching, pruning, consolidation, and Top-N audit coverage.
+type AnalyzeReduceCoverage struct {
+	TotalRows          int  `json:"totalRows"`
+	RowsRead           int  `json:"rowsRead"`
+	RowsCited          int  `json:"rowsCited"`
+	BatchCount         int  `json:"batchCount"`
+	FailedBatches      int  `json:"failedBatches"`
+	FailedRowCount     int  `json:"failedRowCount"`
+	EmptyBatches       int  `json:"emptyBatches"`
+	TruncatedRows      int  `json:"truncatedRows"`
+	CandidatesDropped  int  `json:"candidatesDropped"`
+	TreeLevels         int  `json:"treeLevels"`
+	EffectiveMaxEvents int  `json:"effectiveMaxEvents"`
+	TotalClusters      int  `json:"totalClusters"`
+	TopClustersAudited int  `json:"topClustersAudited"`
+	TopClustersCovered int  `json:"topClustersCovered"`
+	TopClustersOmitted int  `json:"topClustersOmitted"`
+	Consolidated       bool `json:"consolidated"`
+	Complete           bool `json:"complete"`
+}
+
+// AnalyzeReduceEvent represents one consolidated Event Card backed by host-resolved row citations and evidence URIs.
+type AnalyzeReduceEvent struct {
+	ID                         string   `json:"id"`
+	Title                      string   `json:"title"`
+	Category                   string   `json:"category,omitempty"`
+	Pool                       string   `json:"pool"`
+	DateRange                  string   `json:"dateRange,omitempty"`
+	ClusterKeys                []string `json:"clusterKeys,omitempty"`
+	RowCount                   int      `json:"rowCount"`
+	PeakWindowWeight           int      `json:"peakWindowWeight,omitzero"`
+	Facts                      []string `json:"facts"`
+	DisagreementsOrCorrections string   `json:"disagreementsOrCorrections,omitempty"`
+	CurrentStatus              string   `json:"currentStatus,omitempty"`
+	Evidence                   []string `json:"evidence"`
+}
+
+// AnalyzeReduceOmittedCluster records a Top-N ranked cluster not covered by any consolidated Event Card.
+type AnalyzeReduceOmittedCluster struct {
+	ClusterKey       string `json:"clusterKey"`
+	SampleTitle      string `json:"sampleTitle"`
+	PeakWindowWeight int    `json:"peakWindowWeight,omitzero"`
+	RowCount         int    `json:"rowCount"`
+	AnchorURI        string `json:"anchorURI,omitempty"`
+	Reason           string `json:"reason"`
 }
