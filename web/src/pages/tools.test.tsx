@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
+import { events, type CloudEvent } from "@/lib/events";
 import { automationsText } from "@/locales/automations";
 import { channelsText } from "@/locales/channels";
 import { chooseLocale } from "@/locales/locale-state";
@@ -691,5 +692,280 @@ it("filters out agentVisible:false plugin tools and navigates to plugin detail t
     });
   } finally {
     query.clear();
+  }
+});
+
+it("M1: live channel.status events immediately sync offline state in ToolsPanel and ChannelToolDetailPage and disable execution", async () => {
+  const listeners = new Set<(event: CloudEvent) => void>();
+  vi.spyOn(events, "subscribe").mockImplementation((fn) => {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  });
+  vi.spyOn(events, "onResync").mockImplementation(() => () => {});
+
+  let online = true;
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/channels") {
+      return ok({ items: [{ id: "ch_live", type: "telegram", name: "Live Telegram", online }], pagination: {} });
+    }
+    if (path === "/api/v1/channels/{channelID}") {
+      return ok({ id: "ch_live", type: "telegram", name: "Live Telegram", online });
+    }
+    if (path === "/api/v1/channels/{channelID}/tools") {
+      return ok({
+        online,
+        items: [{ name: "message.list", title: "读取消息列表", readOnly: true }],
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+
+  const listView = mountToolsRouter("/ai/tools?channel=ch_live", {
+    kind: "apikey",
+    admin: true,
+    channelPermissions: [],
+  });
+  try {
+    expect(await screen.findByText("message.list")).toBeTruthy();
+    expect(screen.queryByText(channelsText.offlineSnapshotHint)).toBeNull();
+
+    online = false;
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({ type: "channel.status", source: "/channels/ch_live", data: { online: false } } as CloudEvent);
+      }
+    });
+    expect(await screen.findByText(channelsText.offlineSnapshotHint)).toBeTruthy();
+  } finally {
+    listView.query.clear();
+    cleanup();
+  }
+
+  online = true;
+  const detailView = mountToolsRouter("/ai/tools/channel/ch_live/message.list", {
+    kind: "apikey",
+    admin: true,
+    channelPermissions: [],
+  });
+  try {
+    const runBtn = (await screen.findByRole("button", { name: channelsText.run })) as HTMLButtonElement;
+    expect(runBtn.disabled).toBe(false);
+
+    online = false;
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({ type: "channel.status", source: "/channels/ch_live", data: { online: false } } as CloudEvent);
+      }
+    });
+    expect(await screen.findByText(toolsChinese.offlineRunNotice)).toBeTruthy();
+    expect((screen.getByRole("button", { name: channelsText.run }) as HTMLButtonElement).disabled).toBe(true);
+  } finally {
+    detailView.query.clear();
+  }
+});
+
+it("M2: clears stale Form draft invalidFields when switching to JSON mode and typing valid JSON", async () => {
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/tools") {
+      return ok({
+        items: [{
+          id: "doc.search",
+          name: "Search docs",
+          domain: "doc",
+          builtin: true,
+          readOnly: true,
+          inputSchema: {
+            type: "object",
+            properties: { limit: { type: "integer" } },
+            required: ["limit"],
+          },
+        }],
+        pagination: {},
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+  const postSpy = vi.spyOn(client, "POST").mockResolvedValue(ok({ output: JSON.stringify({ ok: true }) }));
+
+  const { query } = mountToolsRouter("/ai/tools/builtin/doc.search");
+  try {
+    const limitInput = await screen.findByRole("spinbutton", { name: /limit/i });
+    fireEvent.change(limitInput, { target: { value: "5" } });
+    fireEvent.change(limitInput, { target: { value: "" } });
+    const runBtn = screen.getByRole("button", { name: channelsText.run }) as HTMLButtonElement;
+    expect(runBtn.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: toolsChinese.jsonTab }));
+    const jsonArea = screen.getByRole("textbox", { name: automationsText.functionInputJsonObject });
+    fireEvent.change(jsonArea, { target: { value: JSON.stringify({ limit: 10 }) } });
+    await waitFor(() => expect((screen.getByRole("button", { name: channelsText.run }) as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(screen.getByRole("button", { name: channelsText.run }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalledWith("/api/v1/call", { body: { name: "doc.search", args: { limit: 10 } } }));
+  } finally {
+    query.clear();
+  }
+});
+
+it("M3: allows JSON arguments for open object inputSchema { type: object } and preserves raw schema", async () => {
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/tools") {
+      return ok({
+        items: [{
+          id: "open_tool",
+          name: "Open Object Tool",
+          builtin: false,
+          template: "httptool",
+          readOnly: true,
+          inputSchema: { type: "object" },
+        }],
+        pagination: {},
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+  const postSpy = vi.spyOn(client, "POST").mockResolvedValue(ok({ output: JSON.stringify({ echoed: true }) }));
+
+  const { query } = mountToolsRouter("/ai/tools/custom/open_tool");
+  try {
+    const jsonArea = await screen.findByRole("textbox", { name: automationsText.functionInputJsonObject });
+    expect(screen.queryByText(channelsText.noParametersRequired)).toBeNull();
+    fireEvent.change(jsonArea, { target: { value: JSON.stringify({ dynamicKey: "hello" }) } });
+    fireEvent.click(screen.getByRole("button", { name: channelsText.run }));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/api/v1/call", {
+        body: { name: "open_tool", args: { dynamicKey: "hello" } },
+      });
+    });
+
+    fireEvent.click(screen.getByText(toolsChinese.inputSchema));
+    expect(screen.getByText(/"type": "object"/)).toBeTruthy();
+  } finally {
+    query.clear();
+  }
+});
+
+it("M5: preserves X-Call-ID and partial failure output when /api/v1/call or channel call fails", async () => {
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/tools") {
+      return ok({
+        items: [{ id: "doc.read", name: "Read document", domain: "doc", builtin: true, readOnly: true }],
+        pagination: {},
+      });
+    }
+    if (path === "/api/v1/channels/{channelID}") {
+      return ok({ id: "ch_err", type: "feishu", name: "Work Feishu", online: true });
+    }
+    if (path === "/api/v1/channels/{channelID}/tools") {
+      return ok({ online: true, items: [{ name: "feishu.fetch", readOnly: true }] });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+  vi.spyOn(client, "POST").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/call") {
+      return {
+        error: {
+          code: "common.upstream_error",
+          message: "Partial failure from upstream",
+          data: { output: JSON.stringify({ partialRows: 2 }) },
+        },
+        response: new Response(null, { status: 502, headers: { "X-Call-ID": "call_fail_1" } }),
+      } as never;
+    }
+    return {
+      error: {
+        code: "channel.failed",
+        message: "Channel error occurred",
+        data: { errorCode: "RATE_LIMIT", retryAfter: 30 },
+      },
+      response: new Response(null, { status: 502, headers: { "X-Call-ID": "call_ch_fail_2" } }),
+    } as never;
+  });
+
+  const builtinView = mountToolsRouter("/ai/tools/builtin/doc.read");
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: channelsText.run }));
+    expect(await screen.findByText(toolsChinese.runFailed)).toBeTruthy();
+    expect(screen.getByText("call_fail_1")).toBeTruthy();
+    expect(screen.getByText("Partial failure from upstream")).toBeTruthy();
+    expect(screen.getByText(/partialRows/)).toBeTruthy();
+  } finally {
+    builtinView.query.clear();
+    cleanup();
+  }
+
+  const chView = mountToolsRouter("/ai/tools/channel/ch_err/feishu.fetch", {
+    kind: "apikey",
+    admin: true,
+    channelPermissions: [],
+  });
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: channelsText.run }));
+    expect(await screen.findByText(toolsChinese.runFailed)).toBeTruthy();
+    expect(screen.getByText("call_ch_fail_2")).toBeTruthy();
+    expect(screen.getByText("Channel error occurred")).toBeTruthy();
+    expect(screen.getByText(/RATE_LIMIT/)).toBeTruthy();
+  } finally {
+    chView.query.clear();
+  }
+});
+
+it("M6: renders empty output honestly without showing fake {} when response output is empty", async () => {
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/tools") {
+      return ok({
+        items: [{ id: "doc.ping", name: "Ping doc", domain: "doc", builtin: true, readOnly: true }],
+        pagination: {},
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+  vi.spyOn(client, "POST").mockResolvedValue(ok({ output: "" }));
+
+  const { query, container } = mountToolsRouter("/ai/tools/builtin/doc.ping");
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: channelsText.run }));
+    expect(await screen.findByText(toolsChinese.runSucceeded)).toBeTruthy();
+    const resultBlock = container.querySelector<HTMLElement>("[data-tool-run-result]")!;
+    const resultSection = resultBlock.closest("section")!;
+    expect(within(resultBlock).queryByText("{}")).toBeNull();
+    expect(within(resultBlock).getByText(toolsChinese.emptyOutput)).toBeTruthy();
+    expect(within(resultSection).queryByRole("button", { name: channelsText.copy })).toBeNull();
+  } finally {
+    query.clear();
+  }
+});
+
+it("supports custom tool keyboard row menu (Shift+F10) and builtin title fallback with copyable Tool ID", async () => {
+  const customTool = { id: "notify_ops", name: "Notify ops", builtin: false, template: "httptool", readOnly: false };
+  const builtinTool = { id: "opaque_fixture", name: "Source fallback", domain: "system", builtin: true, readOnly: true };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/tools") return ok({ items: [customTool, builtinTool], pagination: {} });
+    return ok({ items: [], pagination: {} });
+  });
+  const del = vi.spyOn(client, "DELETE").mockResolvedValue(ok({}));
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const previousClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+  const { query, router } = mountToolsRouter("/ai/tools");
+  try {
+    const row = (await screen.findByText("Notify ops")).closest("tr")!;
+    fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+    const menu = within(await screen.findByRole("menu"));
+    fireEvent.click(menu.getByRole("menuitem", { name: "删除 notify_ops" }));
+    const confirmDialog = within(await screen.findByRole("alertdialog"));
+    fireEvent.click(confirmDialog.getByRole("button", { name: toolsChinese.deleteAction }));
+    await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/tools/{id}", { params: { path: { id: "notify_ops" } } }));
+
+    await router.navigate({ to: "/ai/tools/builtin/$toolID", params: { toolID: "opaque_fixture" } });
+    expect(await screen.findByRole("heading", { level: 2, name: "Source fallback" })).toBeTruthy();
+    fireEvent.click(screen.getByText("技术信息"));
+    fireEvent.click(screen.getByRole("button", { name: "复制工具 ID" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("opaque_fixture"));
+  } finally {
+    query.clear();
+    if (previousClipboard) Object.defineProperty(navigator, "clipboard", previousClipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
   }
 });

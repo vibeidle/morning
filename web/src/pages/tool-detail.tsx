@@ -14,9 +14,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge, Code, EmptyState, KeyValue, LoadError, Skeleton, Spinner } from "@/components/ui/display";
 import { Field, FormAdvancedSection, FormSection, Textarea } from "@/components/ui/form";
-import { client, errorMessage, jsonObject, parseJSONObject, unwrap, type Schemas } from "@/lib/api";
+import { ApiError, client, errorMessage, isPlainObject, jsonObject, parseJSONObject, unwrap, type Schemas } from "@/lib/api";
 import { canWriteChannel, useCachedPrincipal } from "@/lib/auth";
-import { channelKeys, channelLabel, channelToolsQuery, readChannel } from "@/lib/channels";
+import { channelKeys, channelLabel, channelToolsQuery, readChannel, useChannelsLive } from "@/lib/channels";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { effectiveMCPToolMode, isMCPMode, mcpServerDetailQuery } from "@/lib/mcp";
 import { pluginListQuery } from "@/lib/plugins";
@@ -32,11 +32,15 @@ import { toolsChinese, toolsEnglish } from "@/locales/tools";
 
 const useText = () => useLocale() === "zh-Hans" ? toolsChinese : toolsEnglish;
 
-type RunOutputState = {
+type ToolCallOutcome = {
   ok: boolean;
-  output: string;
-  durationMs: number;
+  output?: string;
+  errorMessage?: string;
   callID?: string;
+};
+
+type RunOutputState = ToolCallOutcome & {
+  durationMs: number;
 };
 
 type ToolPlaygroundSpec = {
@@ -58,7 +62,7 @@ type ToolPlaygroundSpec = {
   endpointLabel: string;
   httpConfig?: Record<string, unknown>;
   techItems: [string, string][];
-  execute: (argsText: string, hasStructuredSchema: boolean) => Promise<{ output: string; callID?: string }>;
+  execute: (argsText: string, acceptsArgs: boolean) => Promise<ToolCallOutcome>;
 };
 
 function pluginToolCallName(pluginName: string, toolName: string): string {
@@ -66,21 +70,20 @@ function pluginToolCallName(pluginName: string, toolName: string): string {
   return toolName.startsWith(prefix) ? toolName : `${prefix}${toolName}`;
 }
 
-function normalizeSchema(raw: unknown): InputSchema | undefined {
+function asInputSchema(raw: unknown): InputSchema | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const schema = raw as InputSchema;
-  if (
-    Object.keys(schema.properties ?? {}).length > 0 ||
-    schema.additionalProperties === true ||
-    typeof schema.additionalProperties === "object"
-  ) {
-    return schema;
-  }
-  return undefined;
+  return raw as InputSchema;
 }
 
-function formatCallOutput(raw: string | undefined): string {
-  if (!raw) return "";
+function schemaArgMode(schema: InputSchema | undefined): "none" | "json" | "form" {
+  if (!schema) return "none";
+  if (Object.keys(schema.properties ?? {}).length > 0) return "form";
+  if (schema.additionalProperties === false) return "none";
+  return "json";
+}
+
+function formatCallOutput(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
   try {
     return prettyJSON(JSON.parse(raw));
   } catch {
@@ -88,9 +91,63 @@ function formatCallOutput(raw: string | undefined): string {
   }
 }
 
+function extractFailureOutput(err: unknown): string | undefined {
+  if (!(err instanceof ApiError) || err.data === undefined || err.data === null) return undefined;
+  if (isPlainObject(err.data) && typeof err.data.output === "string") {
+    return formatCallOutput(err.data.output);
+  }
+  const serialized = prettyJSON(err.data);
+  return serialized || undefined;
+}
+
+async function runCatalogToolCall(name: string, args: unknown): Promise<ToolCallOutcome> {
+  const res = await client.POST("/api/v1/call", {
+    body: { name, args },
+  });
+  const callID = res.response.headers.get("X-Call-ID") ?? undefined;
+  try {
+    const data = await unwrap<Schemas["http.CallFunctionResp"]>(Promise.resolve(res));
+    return { ok: true, output: formatCallOutput(data?.output), callID };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: errorMessage(err),
+      output: extractFailureOutput(err),
+      callID,
+    };
+  }
+}
+
+async function runChannelToolCall(channelID: string, name: string, args: Record<string, unknown>): Promise<ToolCallOutcome> {
+  const res = await client.POST("/api/v1/channels/{channelID}/call", {
+    params: { path: { channelID } },
+    body: { name, arguments: jsonObject(args), stream: false },
+  });
+  const callID = res.response.headers.get("X-Call-ID") ?? undefined;
+  try {
+    const data = await unwrap<unknown>(Promise.resolve(res));
+    const output =
+      data === undefined || data === null || data === ""
+        ? undefined
+        : typeof data === "string"
+          ? formatCallOutput(data)
+          : prettyJSON(data);
+    return { ok: true, output, callID };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: errorMessage(err),
+      output: extractFailureOutput(err),
+      callID,
+    };
+  }
+}
+
 function schemaSummaryText(schema: InputSchema | undefined, text: typeof toolsEnglish): string {
   const total = Object.keys(schema?.properties ?? {}).length;
-  if (total === 0) return text.schemaEmptySummary;
+  if (total === 0) {
+    return schemaArgMode(schema) === "json" ? text.schemaOpenObjectSummary : text.schemaEmptySummary;
+  }
   const required = schema?.required?.length ?? 0;
   return formatMessage(text.schemaSummary, { total, required });
 }
@@ -102,25 +159,26 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
   const [invalidFields, setInvalidFields] = useState<Record<string, InputProblem>>({});
   const [result, setResult] = useState<RunOutputState | undefined>();
 
-  const hasStructuredSchema = Boolean(!spec.rawInput && spec.inputSchema);
+  const argMode = spec.rawInput ? "raw" : schemaArgMode(spec.inputSchema);
+  const acceptsArgs = argMode !== "none";
+  const effectiveMode = argMode === "form" ? mode : argMode === "json" ? "json" : "none";
+
+  const switchMode = (next: "form" | "json") => {
+    setMode(next);
+    setInvalidFields({});
+  };
+
   const validation = useMemo(() => {
-    if (spec.rawInput) return {};
-    if (hasStructuredSchema && spec.inputSchema) {
+    if (argMode === "raw" || argMode === "none") return {};
+    if (spec.inputSchema) {
       return objectInputErrors(spec.inputSchema, params);
     }
-    if (!params.trim()) return {};
-    try {
-      const parsed: unknown = JSON.parse(params);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return { "": "enterAnObject" as InputProblem };
-      }
-      return {};
-    } catch {
-      return { "": "enterValidJson" as InputProblem };
-    }
-  }, [spec.rawInput, hasStructuredSchema, spec.inputSchema, params]);
+    return {};
+  }, [argMode, spec.inputSchema, params]);
 
-  const hasInvalidArgs = Object.keys(validation).length > 0 || Object.keys(invalidFields).length > 0;
+  const hasInvalidArgs =
+    Object.keys(validation).length > 0 ||
+    (effectiveMode === "form" && Object.keys(invalidFields).length > 0);
   const disabledReason = spec.offline
     ? text.offlineRunNotice
     : spec.streamingOnly
@@ -136,28 +194,29 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
     mutationFn: async () => {
       const started = performance.now();
       try {
-        const res = await spec.execute(params, hasStructuredSchema);
+        const outcome = await spec.execute(params, acceptsArgs);
         return {
-          ok: true,
-          output: res.output,
-          callID: res.callID,
+          ...outcome,
           durationMs: Math.max(0, Math.round(performance.now() - started)),
         } satisfies RunOutputState;
       } catch (err) {
         return {
           ok: false,
-          output: errorMessage(err),
+          errorMessage: errorMessage(err),
+          output: extractFailureOutput(err),
           durationMs: Math.max(0, Math.round(performance.now() - started)),
         } satisfies RunOutputState;
       }
     },
     onSuccess: (next) => {
       setResult(next);
-      if (!next.ok) {
-        toast.error(next.output);
+      if (!next.ok && next.errorMessage) {
+        toast.error(next.errorMessage);
       }
     },
   });
+
+  const copyableOutput = result ? (result.output ?? (!result.ok ? result.errorMessage : undefined)) : undefined;
 
   const copyResult = async (value: string) => {
     try {
@@ -203,7 +262,7 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
           title={text.debugRun}
           description={text.debugRunHint}
           action={
-            hasStructuredSchema ? (
+            argMode === "form" ? (
               <div
                 role="group"
                 aria-label={text.debugRun}
@@ -212,7 +271,7 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
                 <button
                   type="button"
                   aria-pressed={mode === "form"}
-                  onClick={() => setMode("form")}
+                  onClick={() => switchMode("form")}
                   className={cn(
                     "h-6 rounded-control px-2.5 text-xs whitespace-nowrap transition-colors",
                     mode === "form"
@@ -225,7 +284,7 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
                 <button
                   type="button"
                   aria-pressed={mode === "json"}
-                  onClick={() => setMode("json")}
+                  onClick={() => switchMode("json")}
                   className={cn(
                     "h-6 rounded-control px-2.5 text-xs whitespace-nowrap transition-colors",
                     mode === "json"
@@ -273,38 +332,39 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
                     />
                   )}
                 </Field>
-              ) : hasStructuredSchema && spec.inputSchema ? (
-                mode === "form" ? (
-                  <FunctionInput
-                    schema={spec.inputSchema}
-                    text={params}
-                    onChange={setParams}
-                    errors={validation}
-                    invalid={(path, error) => {
-                      setInvalidFields((prev) => {
-                        const next = { ...prev };
-                        if (error) next[path] = error;
-                        else delete next[path];
-                        return next;
-                      });
+              ) : effectiveMode === "form" && spec.inputSchema ? (
+                <FunctionInput
+                  schema={spec.inputSchema}
+                  text={params}
+                  onChange={setParams}
+                  errors={validation}
+                  invalid={(path, error) => {
+                    setInvalidFields((prev) => {
+                      const next = { ...prev };
+                      if (error) next[path] = error;
+                      else delete next[path];
+                      return next;
+                    });
+                  }}
+                />
+              ) : effectiveMode === "json" ? (
+                <div className="grid gap-2">
+                  <Textarea
+                    aria-label={automationsText.functionInputJsonObject}
+                    value={params}
+                    onChange={(e) => {
+                      setParams(e.target.value);
+                      setInvalidFields({});
                     }}
+                    className="min-h-40 font-mono text-xs"
+                    spellCheck={false}
                   />
-                ) : (
-                  <div className="grid gap-2">
-                    <Textarea
-                      aria-label={automationsText.functionInputJsonObject}
-                      value={params}
-                      onChange={(e) => setParams(e.target.value)}
-                      className="min-h-40 font-mono text-xs"
-                      spellCheck={false}
-                    />
-                    {Object.entries(validation).map(([path, problem]) => (
-                      <p key={path} role="alert" className="text-xs text-destructive">
-                        {path ? `${path}: ` : ""}{automationsText[problem]}
-                      </p>
-                    ))}
-                  </div>
-                )
+                  {Object.entries(validation).map(([path, problem]) => (
+                    <p key={path} role="alert" className="text-xs text-destructive">
+                      {path ? `${path}: ` : ""}{automationsText[problem]}
+                    </p>
+                  ))}
+                </div>
               ) : (
                 <p className="text-sm text-muted-foreground">{channelsText.noParametersRequired}</p>
               )}
@@ -329,18 +389,20 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
             title={text.runResult}
             description={text.runResultHint}
             action={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void copyResult(result.output)}
-              >
-                <Copy className="size-3.5" aria-hidden />
-                {channelsText.copy}
-              </Button>
+              copyableOutput ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void copyResult(copyableOutput)}
+                >
+                  <Copy className="size-3.5" aria-hidden />
+                  {channelsText.copy}
+                </Button>
+              ) : undefined
             }
           >
-            <div className="grid gap-2.5">
+            <div data-tool-run-result="" className="grid gap-2.5">
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <Badge tone={result.ok ? "success" : "danger"}>
                   {result.ok ? text.runSucceeded : text.runFailed}
@@ -356,7 +418,16 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
                   </span>
                 )}
               </div>
-              <Code>{result.output || "{}"}</Code>
+              {!result.ok && result.errorMessage && (
+                <div role="alert" className="rounded-card border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive">
+                  {result.errorMessage}
+                </div>
+              )}
+              {result.output ? (
+                <Code>{result.output}</Code>
+              ) : result.ok ? (
+                <p className="text-sm text-muted-foreground">{text.emptyOutput}</p>
+              ) : null}
             </div>
           </FormSection>
         )}
@@ -434,6 +505,8 @@ export function ChannelToolDetailPage() {
   const principal = useCachedPrincipal();
   const { channelID, toolName } = useParams({ strict: false }) as { channelID: string; toolName: string };
 
+  useChannelsLive();
+
   const channelQuery = useQuery({
     queryKey: channelKeys.detail(channelID),
     enabled: Boolean(channelID),
@@ -488,7 +561,7 @@ export function ChannelToolDetailPage() {
 
   const chName = channel ? channelLabel(channel) : channelID;
   const online = Boolean((channel?.online ?? true) && toolsQuery.data?.online !== false);
-  const canWrite = principal ? canWriteChannel(principal, channelID) : true;
+  const canWrite = principal && typeof principal.kind === "string" ? canWriteChannel(principal, channelID) : true;
   const isStreamingOnly = tool.name === "sync.pull";
 
   const spec: ToolPlaygroundSpec = {
@@ -500,7 +573,7 @@ export function ChannelToolDetailPage() {
     offline: !online,
     streamingOnly: isStreamingOnly,
     writeBlocked: !tool.readOnly && !canWrite,
-    inputSchema: normalizeSchema(tool.inputSchema),
+    inputSchema: asInputSchema(tool.inputSchema),
     sourceBadge: (
       <Link
         to="/channels/$channelID"
@@ -528,13 +601,7 @@ export function ChannelToolDetailPage() {
     ],
     execute: async (argsText, hasSchema) => {
       const parsed = hasSchema ? parseJSONObject(argsText, () => channelsText.arguments) : {};
-      const res = await client.POST("/api/v1/channels/{channelID}/call", {
-        params: { path: { channelID } },
-        body: { name: tool.name!, arguments: jsonObject(parsed), stream: false },
-      });
-      const callID = res.response.headers.get("X-Call-ID") ?? undefined;
-      const data = await unwrap(Promise.resolve(res));
-      return { output: prettyJSON(data), callID };
+      return runChannelToolCall(channelID, tool.name!, parsed);
     },
   };
 
@@ -581,7 +648,7 @@ export function BuiltinToolDetailPage() {
     readOnly: Boolean(tool.readOnly),
     adminBlocked: isScopedNonAdmin,
     rawInput,
-    inputSchema: rawInput ? undefined : normalizeSchema(tool.inputSchema),
+    inputSchema: rawInput ? undefined : asInputSchema(tool.inputSchema),
     sourceBadge: <Badge tone="primary">{text.builtin}</Badge>,
     extraBadges: (
       <>
@@ -596,12 +663,7 @@ export function BuiltinToolDetailPage() {
       const args = rawInput
         ? argsText
         : jsonObject(hasSchema ? parseJSONObject(argsText, () => channelsText.arguments) : {});
-      const res = await client.POST("/api/v1/call", {
-        body: { name: tool.id, args },
-      });
-      const callID = res.response.headers.get("X-Call-ID") ?? undefined;
-      const data = await unwrap<Schemas["http.CallFunctionResp"]>(Promise.resolve(res));
-      return { output: formatCallOutput(data.output), callID };
+      return runCatalogToolCall(tool.id, args);
     },
   };
 
@@ -648,7 +710,7 @@ export function CustomToolDetailPage() {
     readOnly: Boolean(tool.readOnly),
     adminBlocked: isScopedNonAdmin,
     rawInput,
-    inputSchema: rawInput ? undefined : normalizeSchema(tool.inputSchema),
+    inputSchema: rawInput ? undefined : asInputSchema(tool.inputSchema),
     sourceBadge: <Badge tone="outline">{text.customHttp}</Badge>,
     extraBadges: tool.timeoutSeconds ? (
       <Badge tone="outline">{formatMessage(text.timeoutLabel, { seconds: tool.timeoutSeconds })}</Badge>
@@ -666,12 +728,7 @@ export function CustomToolDetailPage() {
       const args = rawInput
         ? argsText
         : jsonObject(hasSchema ? parseJSONObject(argsText, () => channelsText.arguments) : {});
-      const res = await client.POST("/api/v1/call", {
-        body: { name: tool.id, args },
-      });
-      const callID = res.response.headers.get("X-Call-ID") ?? undefined;
-      const data = await unwrap<Schemas["http.CallFunctionResp"]>(Promise.resolve(res));
-      return { output: formatCallOutput(data.output), callID };
+      return runCatalogToolCall(tool.id, args);
     },
   };
 
@@ -718,7 +775,7 @@ export function PluginToolDetailPage() {
     description: fn.description || undefined,
     readOnly: Boolean(fn.readOnly),
     adminBlocked: isScopedNonAdmin,
-    inputSchema: normalizeSchema(fn.inputSchema),
+    inputSchema: asInputSchema(fn.inputSchema),
     sourceBadge: (
       <Link
         to="/settings/plugins/installed/$name"
@@ -748,12 +805,7 @@ export function PluginToolDetailPage() {
     ],
     execute: async (argsText, hasSchema) => {
       const parsed = hasSchema ? parseJSONObject(argsText, () => channelsText.arguments) : {};
-      const res = await client.POST("/api/v1/call", {
-        body: { name: callName, args: jsonObject(parsed) },
-      });
-      const callID = res.response.headers.get("X-Call-ID") ?? undefined;
-      const data = await unwrap<Schemas["http.CallFunctionResp"]>(Promise.resolve(res));
-      return { output: formatCallOutput(data.output), callID };
+      return runCatalogToolCall(callName, jsonObject(parsed));
     },
   };
 
@@ -816,7 +868,7 @@ export function MCPToolDetailPage() {
     description: tool.description || undefined,
     readOnly: Boolean(tool.readOnlyHint),
     adminBlocked: isScopedNonAdmin,
-    inputSchema: normalizeSchema(tool.inputSchema),
+    inputSchema: asInputSchema(tool.inputSchema),
     sourceBadge: (
       <Link
         to="/ai/mcp/$serverID"
@@ -847,12 +899,7 @@ export function MCPToolDetailPage() {
     ],
     execute: async (argsText, hasSchema) => {
       const parsed = hasSchema ? parseJSONObject(argsText, () => channelsText.arguments) : {};
-      const res = await client.POST("/api/v1/call", {
-        body: { name: canonicalName, args: jsonObject(parsed) },
-      });
-      const callID = res.response.headers.get("X-Call-ID") ?? undefined;
-      const data = await unwrap<Schemas["http.CallFunctionResp"]>(Promise.resolve(res));
-      return { output: formatCallOutput(data.output), callID };
+      return runCatalogToolCall(canonicalName, jsonObject(parsed));
     },
   };
 

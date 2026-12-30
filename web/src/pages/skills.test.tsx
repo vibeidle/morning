@@ -312,11 +312,24 @@ it("filters plugin and channel skills, toggles switch without navigating, and op
     expect(within(channelRow).getByText("Offline")).toBeTruthy();
 
     const pluginSwitch = within(pluginRow).getByRole("switch");
+    expect(pluginSwitch.getAttribute("data-state")).toBe("checked");
     fireEvent.click(pluginSwitch);
     await waitFor(() => {
       expect(putSpy).toHaveBeenCalledWith("/api/v1/skills/{id}", {
         params: { path: { id: "acme.triage" } },
         body: { disabled: true },
+      });
+    });
+    expect(router.state.location.pathname).toBe("/ai/skills");
+
+    const disabledRow = screen.getByText("Clean Builtin").closest("tr")!;
+    const disabledSwitch = within(disabledRow).getByRole("switch");
+    expect(disabledSwitch.getAttribute("data-state")).toBe("unchecked");
+    fireEvent.click(disabledSwitch);
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalledWith("/api/v1/skills/{id}", {
+        params: { path: { id: "builtin-clean" } },
+        body: { disabled: false },
       });
     });
     expect(router.state.location.pathname).toBe("/ai/skills");

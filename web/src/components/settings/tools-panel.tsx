@@ -13,7 +13,7 @@ import { NativeSelect } from "@/components/ui/form";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/menu";
 import { client, unwrap, type MCPServer, type MCPServerDetail, type MCPTool, type Schemas, type Tool } from "@/lib/api";
 import { useCachedPrincipal } from "@/lib/auth";
-import { channelLabel, channelToolsQuery, STANDARD_CHANNEL_TOOLS, useChannels } from "@/lib/channels";
+import { channelLabel, channelToolsQuery, STANDARD_CHANNEL_TOOLS, useChannels, useChannelsLive } from "@/lib/channels";
 import { effectiveMCPToolMode, isMCPMode, mcpServerDetailQuery, mcpServersQuery, type MCPMode } from "@/lib/mcp";
 import { pluginListQuery } from "@/lib/plugins";
 import { channelExtensionToolsQuery, toolKeys, toolsListQuery, type ChannelToolSummary } from "@/lib/tools-query";
@@ -366,6 +366,8 @@ export function ToolsPanel() {
 
   const channelFilter = router ? routeChannelID : localChannelFilter;
 
+  useChannelsLive();
+
   const list = useQuery({ ...toolsListQuery(), enabled: !isScopedNonAdmin });
   const channelsQuery = useChannels();
   const channelToolsList = useQuery({ ...channelExtensionToolsQuery(""), enabled: !isScopedNonAdmin });
@@ -558,14 +560,16 @@ export function ToolsPanel() {
         : (channelToolsList.data ?? []).map((tool) => {
             const chID = tool.channelID ?? "";
             const toolName = tool.name ?? "";
+            const liveChannel = channelByID.get(chID);
+            const liveTool = liveChannel ? { ...tool, online: Boolean(liveChannel.online) } : tool;
             return {
               kind: "channel",
               key: `channel:${chID}:${toolName}`,
-              tool,
+              tool: liveTool,
               channelName: channelNameByID.get(chID) ?? chID,
             };
           }),
-    [channelFilter, selectedChannelAllRows, channelToolsList.data, channelNameByID],
+    [channelFilter, selectedChannelAllRows, channelToolsList.data, channelByID, channelNameByID],
   );
   const pluginRows = useMemo<PluginRow[]>(() => {
     const out: PluginRow[] = [];
