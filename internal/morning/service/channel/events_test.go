@@ -957,7 +957,7 @@ func TestDirectoryUpdatedBatched5000ContactsNoLoopAndSpoofRejection(t *testing.T
 		for i := range batchSize {
 			contacts[i] = model.Contact{ID: "c_" + string(rune('a'+(i%26))) + "_" + time.Duration(i).String(), Name: "User"}
 		}
-		wake := make(chan struct{}, 1)
+		wake := newSyncWake()
 		s.syncMu.Lock()
 		s.wake[string(info.ID)] = wake
 		s.syncMu.Unlock()
@@ -999,7 +999,7 @@ func TestDirectoryUpdatedBatched5000ContactsNoLoopAndSpoofRejection(t *testing.T
 		case <-time.After(80 * time.Millisecond):
 		}
 		select {
-		case <-wake:
+		case <-wake.ch:
 			t.Fatal("directory.updated must not re-trigger sync wake")
 		default:
 		}

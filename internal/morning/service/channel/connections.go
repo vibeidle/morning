@@ -56,7 +56,7 @@ type Service struct {
 	syncSlots             chan struct{}
 	syncTimeout           time.Duration
 	gates                 map[string]*gate
-	wake                  map[string]chan struct{}
+	wake                  map[string]*syncWake
 	dirSyncMu             sync.Mutex
 	dirSync               map[base.ChannelID]*directorySyncRuntime
 	onDirectorySynced     func(base.ChannelID)
@@ -126,7 +126,7 @@ func newConnections(limit int, config ToolConfig, load func(context.Context, str
 	if limit < 1 || limit > 10000 {
 		return nil, errors.ErrInvalidArgument.New("Invalid Channel connection limit.")
 	}
-	m := &Service{advertisementChanged: make(chan struct{}), sessionCatalog: newOnlineSessionCatalog(), identityStats: newIdentityStatsCache(), syncSlots: make(chan struct{}, 2), syncTimeout: 3 * time.Minute, gates: make(map[string]*gate), wake: make(map[string]chan struct{}), dirSync: make(map[base.ChannelID]*directorySyncRuntime), load: load, bindings: make(map[base.ChannelID]*binding), limit: limit, timeout: config.Timeout, toolConfig: config, stop: make(chan struct{})}
+	m := &Service{advertisementChanged: make(chan struct{}), sessionCatalog: newOnlineSessionCatalog(), identityStats: newIdentityStatsCache(), syncSlots: make(chan struct{}, 2), syncTimeout: 3 * time.Minute, gates: make(map[string]*gate), wake: make(map[string]*syncWake), dirSync: make(map[base.ChannelID]*directorySyncRuntime), load: load, bindings: make(map[base.ChannelID]*binding), limit: limit, timeout: config.Timeout, toolConfig: config, stop: make(chan struct{})}
 	m.eventLimit.Store(newEventBatchLimiter(eventBatchRate, eventBatchBurst))
 	m.tools = make(map[base.ChannelID]toolCache)
 	m.children = make(map[base.ChannelID]*localChild)
