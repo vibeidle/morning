@@ -1300,7 +1300,7 @@ function ConversationWindow({
               data-chat-composer=""
               data-draft-filled={draftFilled ? "true" : undefined}
               className={cn(
-                "shrink-0 border-t px-3 py-2.5 transition-shadow duration-200 md:px-5",
+                "shrink-0 bg-background px-3 pt-1 pb-3 transition-shadow duration-200 docked:px-6",
                 draftFilled && "ring-2 ring-inset ring-primary/40",
               )}
             >

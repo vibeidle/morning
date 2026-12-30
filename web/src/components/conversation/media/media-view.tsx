@@ -46,7 +46,14 @@ function StickerImage({ href, name, compact }: { href: string; name: string; com
   const { ref, src, status, onLoad, onError, retry } = useMediaRetry(href);
   if (status === "offline") return <MediaUnavailable label={messageText.sourceOffline} onRetry={retry} />;
   if (status === "failed") {
-    return <MediaUnavailable label={formatMessage(messageText.loadMediaFailed, { name })} onRetry={retry} />;
+    return (
+      <MediaUnavailable
+        label={formatMessage(messageText.loadMediaFailed, { name })}
+        onRetry={retry}
+        href={href}
+        downloadName={name}
+      />
+    );
   }
   const loading = status === "loading";
   return (

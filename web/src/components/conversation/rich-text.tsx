@@ -140,7 +140,7 @@ function renderSegment(
 
   if (hasCode) {
     node = (
-      <code className="rounded-chip bg-muted px-1 py-0.5 font-mono text-[12.5px] text-foreground">
+      <code className="rounded-chip bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
         {node}
       </code>
     );
@@ -227,7 +227,7 @@ export function RichText({
     return (
       <div
         data-locale-data
-        className={cn("max-w-[78ch] text-base leading-[1.6] text-foreground whitespace-pre-wrap wrap-anywhere", className)}
+        className={cn("max-w-[78ch] text-sm leading-[1.6] text-foreground whitespace-pre-wrap wrap-anywhere", className)}
       >
         {segments.map((seg, idx) =>
           renderSegment(seg, idx, onMentionClick, idx > 0 && isBlockSegment(segments[idx - 1]) && !isBlockSegment(seg)),
@@ -240,7 +240,7 @@ export function RichText({
     return (
       <div
         data-locale-data
-        className={cn("max-w-[78ch] text-base leading-[1.6] text-foreground whitespace-pre-wrap wrap-anywhere", className)}
+        className={cn("max-w-[78ch] text-sm leading-[1.6] text-foreground whitespace-pre-wrap wrap-anywhere", className)}
       >
         {renderWithHighlight(text, highlightExcerpt)}
       </div>
@@ -248,7 +248,7 @@ export function RichText({
   }
 
   return (
-    <div data-locale-data className={cn("max-w-[78ch] text-base leading-[1.6] text-foreground wrap-anywhere", className)}>
+    <div data-locale-data className={cn("max-w-[78ch] text-sm leading-[1.6] text-foreground wrap-anywhere", className)}>
       <MorningRefsBoundary texts={texts}>
         <Suspense fallback={<p className="leading-[1.6] whitespace-pre-wrap">{text}</p>}>
           <Markdown

@@ -39,7 +39,7 @@ export function PollCard({ poll }: { poll: Poll }) {
   }
 
   return (
-    <CardFrame size="M">
+    <CardFrame size="L">
       <div className="grid gap-3 p-3.5">
         <div className="grid gap-1">
           <span className="text-sm font-medium leading-snug text-foreground wrap-anywhere">{poll.question}</span>

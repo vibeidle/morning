@@ -159,7 +159,7 @@ export function buildTimelineRows(
     const payload = payloadOf(msg.payload);
     const currentDay = messageDayKey(msg.time);
     const prevDay = prevMsg ? messageDayKey(prevMsg.time) : "";
-    const showDayDivider = Boolean(currentDay && currentDay !== prevDay && i > 0);
+    const showDayDivider = Boolean(currentDay && currentDay !== prevDay);
     const showUnreadDivider = Boolean(unreadTarget && msg.id === unreadTarget);
 
     if (isNoticeMessage(msg, payload)) {

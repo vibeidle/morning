@@ -186,7 +186,7 @@ export function VoicePlayer({
         className="hidden"
       />
 
-      <div className="flex min-w-[240px] max-w-[340px] items-center gap-2.5 rounded-card border bg-card px-3 py-2">
+      <div className="flex min-w-[240px] w-[380px] max-w-full items-center gap-2.5 rounded-card border bg-card px-3 py-2">
         <button
           type="button"
           onClick={() => void togglePlay()}

@@ -475,4 +475,37 @@ describe("Conversation v2 standardized components", () => {
     expect(thumbs[0]?.className).toContain("blur-md");
     expect(thumbs[1]?.className).not.toContain("blur-md");
   });
+
+  it("aligns typography to 13px (text-sm), renders first-day date-only divider with HH:MM clock times, and reserves placeholder height for unsized loading images", () => {
+    const items = [
+      msg({ id: "m_t1", content: "First message", time: "2026-12-27T04:04:00Z" }),
+      msg({
+        id: "m_t2",
+        type: "image",
+        content: "",
+        time: "2026-12-28T05:39:00Z",
+        media: [{ url: IMG_URL_1, type: "image", name: "unsized.jpg" }],
+      }),
+    ];
+    const built = buildTimelineRows(items);
+    expect(built.rows[0].showDayDivider).toBe(true);
+    expect(built.rows[1].showDayDivider).toBe(true);
+
+    const { container } = render(<Timeline rows={built.rows} />);
+    const separators = screen.getAllByRole("separator");
+    expect(separators).toHaveLength(2);
+    for (const sep of separators) {
+      expect(sep.textContent).not.toMatch(/\d{2}:\d{2}/);
+    }
+
+    const times = Array.from(container.querySelectorAll("time")).map((el) => el.textContent ?? "");
+    expect(times.every((t) => /^\d{2}:\d{2}$/.test(t))).toBe(true);
+
+    const bodyEl = screen.getByText("First message").closest("[data-locale-data]");
+    expect(bodyEl?.className).toContain("text-sm");
+    expect(bodyEl?.className).not.toContain("text-base");
+
+    const loadingBox = container.querySelector(".h-\\[160px\\].w-\\[220px\\]");
+    expect(loadingBox).not.toBeNull();
+  });
 });

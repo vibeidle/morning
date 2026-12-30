@@ -5,18 +5,18 @@ import { conversationText } from "@/locales/conversation";
 import type { Message } from "@/lib/api";
 import type { Contact, Quote } from "@/lib/message-payload";
 import { replyTargetOfRow, type TimelineRow } from "@/lib/timeline";
-import { formatRelative } from "@/lib/utils";
+import { formatCalendarDay } from "@/lib/utils";
 import { MessageRow } from "./message-row";
 import type { MessageMenuActionItem } from "./message-toolbar";
 
 function DayDivider({ time }: { time?: string }) {
-  const label = formatRelative(time);
+  const label = formatCalendarDay(time);
   if (!label) return null;
   return (
-    <div className="my-3 flex items-center gap-3 px-4 docked:px-6" role="separator">
-      <span className="h-px flex-1 bg-border-subtle" />
-      <span className="shrink-0 text-[11px] font-medium text-muted-foreground tabular">{label}</span>
-      <span className="h-px flex-1 bg-border-subtle" />
+    <div className="my-2 flex justify-center px-4 docked:px-6" role="separator">
+      <span className="shrink-0 rounded-[10px] bg-background px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border-subtle tabular">
+        {label}
+      </span>
     </div>
   );
 }
@@ -132,6 +132,7 @@ export const Timeline = memo(function Timeline({
               albumMedia={row.kind === "album" ? row.albumMedia : undefined}
               replyMessage={row.kind === "album" ? replyTargetOfRow(row) : row.primary}
               compact={row.compact}
+              timeFormat="clock"
               avatars={avatars}
               readOnly={readOnly}
               highlighted={isHighlighted}

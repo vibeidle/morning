@@ -98,8 +98,7 @@ export function LinkCard({ link }: { link: Link }) {
   const duration = durationText(link.durationMs);
 
   const wrapperClass = cn(
-    "block max-w-full overflow-hidden rounded-card border bg-card transition-colors",
-    kind === "music" ? "w-[360px]" : "w-[380px]",
+    "block w-[380px] max-w-full overflow-hidden rounded-card border bg-card transition-colors",
     link.url && "hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring outline-none",
   );
 
@@ -124,7 +123,7 @@ export function LinkCard({ link }: { link: Link }) {
                 </span>
               </span>
               {duration && (
-                <span className="absolute right-1.5 bottom-1.5 rounded-chip bg-media-overlay px-1 py-0.5 text-[10px] font-medium text-media-overlay-foreground tabular">
+                <span className="absolute right-1.5 bottom-1.5 rounded-chip bg-media-overlay px-1 py-0.5 text-[11px] font-medium text-media-overlay-foreground tabular">
                   {duration}
                 </span>
               )}

@@ -141,12 +141,12 @@ export function SenderPopover({
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="truncate text-sm font-semibold text-foreground">{displayName}</span>
               {sender?.bot && (
-                <span className="rounded-chip bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                <span className="inline-flex h-[18px] items-center rounded-chip bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">
                   {conversationText.bot}
                 </span>
               )}
               {(roleLabel || title) && (
-                <span className="rounded-chip bg-primary-soft px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                <span className="inline-flex h-[18px] items-center rounded-chip bg-primary-soft px-1.5 text-[11px] font-medium text-foreground">
                   {title || roleLabel}
                 </span>
               )}

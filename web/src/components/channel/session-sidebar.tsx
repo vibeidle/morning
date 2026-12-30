@@ -826,7 +826,7 @@ export function SessionSidebar({
                   }}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "flex min-w-0 flex-1 items-start gap-2 rounded-control px-2 py-2 transition-colors",
+                    "flex min-h-[52px] min-w-0 flex-1 items-center gap-2.5 rounded-control px-2 py-[7px] transition-colors",
                     sessionMenuActions && sessionMenuActions.length > 0 && "pr-7",
                     active ? "sidebar-active text-foreground font-medium" : "text-muted-foreground hover:bg-hover hover:text-foreground",
                   )}
@@ -841,7 +841,7 @@ export function SessionSidebar({
                         prefetched={Boolean(item.avatarURL)}
                         name={title}
                         id={item.id}
-                        size={30}
+                        size={36}
                       />
                       {sp.online && chatType === "direct" && (
                         <span
@@ -852,8 +852,8 @@ export function SessionSidebar({
                     </span>
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-1">
-                      <span className={cn("min-w-0 flex-1 truncate text-[13px]", active ? "font-medium text-foreground" : "font-medium text-sidebar-foreground")} title={title}>
+                    <div className="flex items-center gap-1.5">
+                      <span className={cn("min-w-0 flex-1 truncate text-sm", active ? "font-medium text-foreground" : "font-medium text-sidebar-foreground")} title={title}>
                         {title}
                       </span>
                       {sp.muted && <BellOff className="size-3 shrink-0 text-muted-foreground" aria-hidden />}
@@ -869,7 +869,7 @@ export function SessionSidebar({
                         </span>
                       ) : null}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1">
+                    <div className="mt-0.5 flex items-center gap-1.5">
                       {chatType === "group" && <Users className="size-3 shrink-0 text-muted-foreground" aria-label={chatText.groupConversation} />}
                       {chatType === "channel" && <Megaphone className="size-3 shrink-0 text-muted-foreground" aria-hidden />}
                       {chatType === "forum" && <MessagesSquare className="size-3 shrink-0 text-muted-foreground" aria-hidden />}
@@ -878,14 +878,14 @@ export function SessionSidebar({
                         {subtitle || "\u00a0"}
                       </span>
                       {mentions > 0 && (
-                        <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-pill bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+                        <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-pill bg-primary px-1 text-[11px] font-semibold text-primary-foreground">
                           @
                         </span>
                       )}
                       {unread > 0 && (
                         <span
                           className={cn(
-                            "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-pill px-1 text-[10px] font-semibold tabular",
+                            "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-pill px-1.5 text-[11px] font-semibold tabular",
                             sp.muted ? "bg-muted text-muted-foreground" : "bg-primary text-primary-foreground",
                           )}
                         >

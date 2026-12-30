@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { shared, sharedEnglish } from "@/locales/shared";
-import { formatDuration, formatRelative, formatSpan } from "./utils";
+import { formatCalendarDay, formatDuration, formatRelative, formatSpan } from "./utils";
 import { formatSchedule } from "./schedule";
 
 it("names detail facts in each interface language without translating a source identity", () => {
@@ -45,6 +45,12 @@ it("describes times by local calendar day, including across New Year", () => {
   expect(formatRelative("2026-11-20T12:30:00+08:00", now)).toBe("11月20日");
   expect(formatRelative("2025-03-02T12:30:00+08:00", now, sharedEnglish)).toBe("2 Mar 2025");
   expect(formatRelative("0001-01-01T00:00:00Z", now)).toBe("");
+  expect(formatCalendarDay(today, now)).toBe("今天");
+  expect(formatCalendarDay(today, now, sharedEnglish)).toBe("Today");
+  expect(formatCalendarDay(yesterday, now)).toBe("昨天");
+  expect(formatCalendarDay(yesterday, now, sharedEnglish)).toBe("Yesterday");
+  expect(formatCalendarDay("2026-11-20T12:30:00+08:00", now)).toBe("11月20日");
+  expect(formatCalendarDay("2025-03-02T12:30:00+08:00", now, sharedEnglish)).toBe("2 Mar 2025");
 });
 
 it("distinguishes an absent duration from a measured zero and subsecond run", () => {

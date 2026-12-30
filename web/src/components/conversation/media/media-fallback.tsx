@@ -1,6 +1,7 @@
-import { Eye, ImageOff, RotateCw } from "lucide-react";
+import { Download, Eye, ImageOff, RotateCw } from "lucide-react";
 import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
+import { formatMessage } from "@/locales/format-message";
 import { messageText } from "@/locales/message";
 import { cn } from "@/lib/utils";
 
@@ -8,10 +9,14 @@ import { cn } from "@/lib/utils";
 export function MediaUnavailable({
   label,
   onRetry,
+  href,
+  downloadName,
   className,
 }: {
   label: string;
   onRetry?: () => void;
+  href?: string;
+  downloadName?: string;
   className?: string;
 }) {
   useLocale();
@@ -33,6 +38,21 @@ export function MediaUnavailable({
           <RotateCw className="size-3" aria-hidden />
           {messageText.retry}
         </button>
+      )}
+      {href && (
+        <a
+          href={href}
+          download={downloadName || undefined}
+          target="_blank"
+          rel="noreferrer noopener"
+          referrerPolicy="no-referrer"
+          aria-label={formatMessage(conversationText.downloadFile, { name: downloadName || messageText.attachment })}
+          title={conversationText.lightboxDownload}
+          className="inline-flex shrink-0 items-center gap-1 rounded-chip px-1.5 py-0.5 text-foreground hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring outline-none"
+        >
+          <Download className="size-3" aria-hidden />
+          <span>{conversationText.lightboxDownload}</span>
+        </a>
       )}
     </div>
   );

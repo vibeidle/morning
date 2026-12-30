@@ -52,7 +52,7 @@ export function MessageToolbar({
   if (!onReply && !textToCopy && !onSelectMode && !hasMoreMenu) return null;
 
   return (
-    <div className="flex shrink-0 items-center gap-0.5 rounded-control border bg-popover p-0.5 shadow-sm">
+    <div className="flex shrink-0 items-center gap-0.5 rounded-card bg-popover p-0.5 shadow-popover">
       {onReply && (
         <button
           type="button"

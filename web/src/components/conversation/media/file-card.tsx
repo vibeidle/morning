@@ -90,9 +90,9 @@ export function FileCard({
         target="_blank"
         rel="noreferrer noopener"
         referrerPolicy="no-referrer"
-        className="flex w-[340px] max-w-full items-center gap-3 rounded-card border bg-card px-3 py-2.5 transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring outline-none"
+        className="flex w-[380px] max-w-full items-center gap-3 rounded-card border bg-card px-3 py-2.5 transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring outline-none"
       >
-        <span className="flex size-10 shrink-0 flex-col items-center justify-center rounded-control bg-muted text-[10px] font-semibold tracking-tight text-foreground">
+        <span className="flex size-10 shrink-0 flex-col items-center justify-center rounded-control bg-muted text-[11px] font-semibold tracking-tight text-foreground">
           {ext ? <span>{ext}</span> : <FileText className="size-4 text-muted-foreground" aria-hidden />}
         </span>
         <span className="grid min-w-0 flex-1 gap-0.5">
@@ -105,7 +105,7 @@ export function FileCard({
   }
 
   return (
-    <div className="flex w-[340px] max-w-full items-center gap-3 rounded-card border bg-card px-3 py-2.5 transition-colors hover:bg-hover">
+    <div className="flex w-[380px] max-w-full items-center gap-3 rounded-card border bg-card px-3 py-2.5 transition-colors hover:bg-hover">
       <button
         type="button"
         onClick={openImagePreview}

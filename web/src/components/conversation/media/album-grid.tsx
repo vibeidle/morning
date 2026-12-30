@@ -105,6 +105,8 @@ function AlbumCell({
                 : formatMessage(messageText.loadMediaFailed, { name })
             }
             onRetry={retry.retry}
+            href={retry.status === "failed" ? href : undefined}
+            downloadName={name}
           />
         ) : (
           <button
@@ -148,7 +150,7 @@ function AlbumCell({
                 )}
               />
             )}
-            <span className="absolute top-2 left-2 rounded-chip bg-media-overlay px-1.5 py-0.5 text-[10px] font-semibold text-media-overlay-foreground">
+            <span className="absolute top-2 left-2 rounded-chip bg-media-overlay px-1.5 py-0.5 text-[11px] font-semibold text-media-overlay-foreground">
               {conversationText.gifBadge}
             </span>
           </button>
@@ -166,6 +168,8 @@ function AlbumCell({
       <MediaUnavailable
         label={formatMessage(messageText.loadMediaFailed, { name })}
         onRetry={retry.retry}
+        href={href}
+        downloadName={name}
         className={className}
       />
     );
@@ -206,8 +210,10 @@ function AlbumCell({
             : ratio
               ? "max-w-[380px]"
               : isVideo
-                ? "aspect-video w-[320px] max-w-full"
-                : "max-h-[300px] max-w-[380px]"
+                ? "aspect-video w-[380px] max-w-full"
+                : loading
+                  ? "h-[160px] w-[220px] max-w-full"
+                  : "max-h-[300px] max-w-[380px]"
           : "size-full",
         loading && "animate-pulse",
         className,
@@ -354,7 +360,7 @@ export function AlbumGrid({
           count === 1
             ? "block"
             : cn(
-                "grid w-[420px] max-w-full grid-cols-6 gap-[3px]",
+                "grid w-[460px] max-w-full grid-cols-6 gap-[3px]",
                 count === 3 && "h-[260px] grid-rows-2",
               )
         }

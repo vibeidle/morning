@@ -65,7 +65,7 @@ export function NoticeCard({ notice }: { notice: Notice }) {
               <span className="truncate font-medium text-foreground/80">{notice.appName || label}</span>
             </span>
             {label && notice.appName && (
-              <span className={cn("shrink-0 rounded-chip px-1.5 py-0.5 text-[10px] font-medium", badgeClass)}>
+              <span className={cn("shrink-0 rounded-chip px-1.5 py-0.5 text-[11px] font-medium", badgeClass)}>
                 {label}
               </span>
             )}

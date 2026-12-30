@@ -122,10 +122,10 @@ export function ReplyQuote({
   );
 
   const frameClass = cn(
-    "block w-fit max-w-[min(560px,100%)] rounded-control border border-border-subtle border-l-2 bg-muted/45 px-2.5 py-1.5 text-left transition-colors",
-    selfReply ? "border-l-primary" : "border-l-border",
-    quote.excerpt && "bg-muted/65",
-    canJump && "cursor-pointer hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring outline-none",
+    "block w-fit max-w-[min(560px,100%)] rounded-control border-l-2 py-1 pr-2.5 pl-2.5 text-left transition-colors",
+    selfReply ? "border-l-primary" : "border-l-input",
+    quote.excerpt ? "bg-muted/55" : "bg-transparent",
+    canJump && "cursor-pointer hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring outline-none",
   );
 
   if (canJump && onJumpToQuote) {

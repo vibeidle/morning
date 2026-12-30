@@ -55,7 +55,7 @@ function DeliveryMark({ delivery }: { delivery?: DeliveryStatus }) {
     <span
       title={conversationText.deliveryFailed}
       aria-label={conversationText.deliveryFailed}
-      className="inline-flex items-center gap-0.5 rounded-chip bg-destructive px-1 py-0.5 text-[10px] font-medium text-destructive-foreground"
+      className="inline-flex h-[18px] items-center gap-0.5 rounded-chip bg-destructive px-1.5 text-[11px] font-medium text-destructive-foreground"
     >
       <AlertCircle className="size-2.5" aria-hidden />
       <span>{conversationText.deliveryFailed}</span>
@@ -71,6 +71,7 @@ export type MessageRowProps = {
   mine?: boolean;
   markdown?: boolean;
   compact?: boolean;
+  timeFormat?: "clock" | "relative";
   extra?: ReactNode;
   avatars?: boolean;
   readOnly?: boolean;
@@ -109,6 +110,7 @@ export const MessageRow = memo(function MessageRow({
   mine,
   markdown,
   compact,
+  timeFormat = "relative",
   extra,
   avatars,
   readOnly,
@@ -156,6 +158,7 @@ export const MessageRow = memo(function MessageRow({
         : undefined);
   const customAvatarHref = mediaHref(sender?.avatar);
   const shortClock = formatShortClock(message.time);
+  const displayTime = timeFormat === "clock" ? shortClock || formatRelative(message.time) : formatRelative(message.time);
   const fullTimeTitle = formatDateTime(message.time, true);
 
   const hasPluginActions = Boolean(pluginActions && pluginActions.length > 0 && onInvokePluginAction);
@@ -196,7 +199,7 @@ export const MessageRow = memo(function MessageRow({
       onClick={handleRowClick}
       className={cn(
         "group group/row relative flex items-start gap-3 px-3 transition-colors docked:px-6",
-        compact ? "py-1" : "pt-3 pb-1.5",
+        compact ? "pt-0.5 pb-[3px]" : "pt-2 pb-[3px]",
         selectMode && "cursor-pointer",
         selected ? "bg-selected" : highlighted ? "conv-row-flash" : "hover:bg-hover/60",
       )}
@@ -254,7 +257,7 @@ export const MessageRow = memo(function MessageRow({
 
       <div className="grid min-w-0 flex-1 gap-1">
         {!compact && (
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
             {!readOnly && message.senderID ? (
               <SenderPopover
                 channelID={message.channelID}
@@ -270,43 +273,43 @@ export const MessageRow = memo(function MessageRow({
               >
                 <button
                   type="button"
-                  className="max-w-52 truncate font-semibold text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring rounded-chip outline-none"
+                  className="max-w-52 truncate text-sm font-medium text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring rounded-chip outline-none"
                 >
                   {displayName}
                 </button>
               </SenderPopover>
             ) : (
-              <span className="max-w-52 truncate font-semibold text-foreground">{displayName}</span>
+              <span className="max-w-52 truncate text-sm font-medium text-foreground">{displayName}</span>
             )}
 
-            {handle && <span className="max-w-36 truncate text-muted-foreground">{handle}</span>}
+            {handle && <span className="max-w-36 truncate text-xs text-muted-foreground">{handle}</span>}
 
             {self && (
-              <span className="rounded-chip bg-primary-soft px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground">
+              <span className="inline-flex h-[18px] items-center rounded-chip bg-muted px-1.5 text-[11px] font-medium leading-none text-muted-foreground">
                 {conversationText.you}
               </span>
             )}
 
             {sender?.bot && (
-              <span className="rounded-chip bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
+              <span className="inline-flex h-[18px] items-center rounded-chip bg-muted px-1.5 text-[11px] font-medium leading-none text-muted-foreground">
                 {conversationText.bot}
               </span>
             )}
 
             {roleBadge && (
-              <span className="rounded-chip bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
+              <span className="inline-flex h-[18px] items-center rounded-chip bg-muted px-1.5 text-[11px] font-medium leading-none text-muted-foreground">
                 {roleBadge}
               </span>
             )}
 
-            <time dateTime={message.time} title={fullTimeTitle} className="text-muted-foreground tabular">
-              {formatRelative(message.time)}
+            <time dateTime={message.time} title={fullTimeTitle} className="text-xs text-muted-foreground tabular">
+              {displayTime}
             </time>
 
             {payload.meta?.editedAt && (
               <span
                 title={formatDateTime(payload.meta.editedAt, true)}
-                className="text-[11px] text-muted-foreground"
+                className="text-xs text-muted-foreground"
               >
                 {conversationText.edited}
               </span>

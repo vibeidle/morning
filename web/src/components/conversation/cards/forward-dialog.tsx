@@ -307,7 +307,7 @@ export function ForwardDialog({
                                 onClick={() =>
                                   setStack((prev) => [...prev, { title: nestedTitle, items: nestedItems }])
                                 }
-                                className="flex w-full max-w-[360px] items-center justify-between gap-2 rounded-card border bg-muted/40 px-3 py-2 text-left text-xs transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring outline-none"
+                                className="flex w-full max-w-[380px] items-center justify-between gap-2 rounded-card border bg-muted/40 px-3 py-2 text-left text-xs transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring outline-none"
                               >
                                 <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
                                   <MessagesSquare className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
