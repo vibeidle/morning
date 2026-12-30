@@ -67,7 +67,7 @@ const (
 
 var (
 	reducePools              = []string{"hot", "disagreement", "low_freq_high_impact", "evolving"}
-	morningMessageURIPattern = regexp.MustCompile(`morning://channels/[A-Za-z0-9._~%-]+/sessions/[A-Za-z0-9._~%-]+/messages/[A-Za-z0-9._~%-]+`)
+	morningMessageURIPattern = regexp.MustCompile(`morning://channels/[A-Za-z0-9._~%:@+!$&*=-]+/sessions/[A-Za-z0-9._~%:@+!$&*=-]+/messages/[A-Za-z0-9._~%:@+!$&*=-]+`)
 )
 
 const reduceStage1OutputSchema = `{"type":"object","properties":{"candidates":{"type":"array","items":{"type":"object","properties":{"pool":{"type":"string","enum":["hot","disagreement","low_freq_high_impact","evolving"]},"title":{"type":"string"},"rowRefs":{"type":"array","items":{"type":"string"}},"dateRange":{"type":"string"},"keyFacts":{"type":"array","items":{"type":"string"}},"counterEvidence":{"type":"string"},"currentStatus":{"type":"string"}},"required":["pool","title","rowRefs","keyFacts"],"additionalProperties":false}}},"required":["candidates"],"additionalProperties":false}`
@@ -123,8 +123,8 @@ func formatReduceGroupLabel(field *model.TableFieldInfo, key string) string {
 		}
 		return scrubMorningMessageURIs(trimmed)
 	case "session":
-		if idx := strings.LastIndex(trimmed, "/"); idx >= 0 && idx+1 < len(trimmed) {
-			return trimmed[idx+1:]
+		if ref, err := uri.ParseSessionURI(trimmed); err == nil && ref.SessionID != "" {
+			return ref.SessionID
 		}
 		if strings.HasPrefix(trimmed, "morning://") {
 			return ""
@@ -1448,8 +1448,8 @@ func renderReduceCellValue(schema *reduceSchemaInfo, f model.TableFieldInfo, val
 			if trimmed == "" {
 				continue
 			}
-			if idx := strings.LastIndex(trimmed, "/"); idx >= 0 && idx+1 < len(trimmed) {
-				out = append(out, trimmed[idx+1:])
+			if ref, err := uri.ParseSessionURI(trimmed); err == nil && ref.SessionID != "" {
+				out = append(out, ref.SessionID)
 			} else if !strings.HasPrefix(trimmed, "morning://") {
 				out = append(out, trimmed)
 			}

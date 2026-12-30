@@ -1241,3 +1241,128 @@ func TestAnalyzeReduceV08_ReviewM6_EscapedTitleBudgetAndStage1NoAuditReserve(t *
 		}
 	})
 }
+
+func TestAnalyzeReduceV08_ReviewR2_ColonAtSessionIDsInM2AndM4(t *testing.T) {
+	t.Parallel()
+	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		ch, err := store.EnsureChannel(t.Context(), "wechat", "v08-r2-colon-at")
+		if err != nil {
+			t.Fatalf("EnsureChannel: %v", err)
+		}
+
+		tablePath := "/collections/Test/ReviewR2_ColonAt"
+		body := fmt.Sprintf(`{
+			"path": %q,
+			"fields": [
+				{"name": "Topic", "kind": "text", "primary": true},
+				{"name": "Body", "kind": "text"},
+				{"name": "Group", "kind": "session"},
+				{"name": "Weight", "kind": "number", "config": {"format": "integer"}},
+				{"name": "message", "kind": "message"}
+			]
+		}`, tablePath)
+		if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
+			t.Fatalf("CreateTable: %+v %v", res, err)
+		}
+
+		const rawSessionID = "room:1@group"
+		const rawMsgID = "msg:42@group"
+		unescapedMsgURI := fmt.Sprintf("morning://channels/%s/sessions/%s/messages/%s", ch.ID, rawSessionID, rawMsgID)
+		if _, err := uri.ParseMessageURI(unescapedMsgURI); err != nil {
+			t.Fatalf("ParseMessageURI(%q) unexpectedly failed: %v", unescapedMsgURI, err)
+		}
+		canonicalSession1 := uri.FormatSessionURI(string(ch.ID), rawSessionID)
+		canonicalSession2 := uri.FormatSessionURI(string(ch.ID), "room:2@group")
+		anchor1 := uri.FormatMessageURI(string(ch.ID), rawSessionID, "a1")
+		anchor2 := uri.FormatMessageURI(string(ch.ID), "room:2@group", "a2")
+		const httpsURL = "https://example.com/docs/42?q=x"
+		const zhCorrection = "更正为12毫秒"
+		mixedLine := "详情见" + unescapedMsgURI + "，" + zhCorrection + "，文档见" + httpsURL + "。"
+
+		mustInsertRows(t, adminCtx, ws, tablePath, []map[string]any{
+			{
+				"Topic":   "WeCom Room Thread",
+				"Body":    mixedLine,
+				"Group":   canonicalSession1,
+				"Weight":  8,
+				"message": anchor1,
+			},
+			{
+				"Topic":   "Secondary Room",
+				"Body":    "notes",
+				"Group":   canonicalSession2,
+				"Weight":  4,
+				"message": anchor2,
+			},
+		})
+
+		var seenPrompt string
+		llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+			seenPrompt = req.Messages[0].Text()
+			raw, _ := json.Marshal(map[string]any{
+				"events": []map[string]any{{
+					"title":   "Room Event",
+					"pool":    "hot",
+					"rowRefs": []string{"R1"},
+					"facts":   []string{mixedLine},
+				}},
+				"omittedTopClusters": []map[string]any{{
+					"clusterRef": "C2",
+					"reason":     mixedLine,
+				}},
+			})
+			return llm.Response{Status: "completed", Text: string(raw)}, nil
+		})
+
+		svc := analyze.New(nil, fixedModels{resolved: llm.ResolvedModel{
+			ModelID: "big", Protocol: llm.ProtocolCompletions,
+			Info: llm.ModelInfo{Kind: llm.KindLLM, ContextWindow: 128000},
+		}}, llmStub, ws, nil, nil)
+
+		out, err := svc.Reduce(adminCtx, analyze.ReduceInput{
+			Table:           tablePath,
+			Prompt:          "Synthesize",
+			GroupByField:    "Group",
+			WeightField:     "Weight",
+			TopClusterAudit: new(2),
+		})
+		if err != nil {
+			t.Fatalf("Reduce failed: %v", err)
+		}
+		if strings.Contains(seenPrompt, "morning://") {
+			t.Fatalf("prompt leaked unescaped morning:// URI:\n%s", seenPrompt)
+		}
+		if !strings.Contains(seenPrompt, zhCorrection) || !strings.Contains(seenPrompt, httpsURL) {
+			t.Fatalf("prompt lost Chinese correction or HTTPS URL:\n%s", seenPrompt)
+		}
+		if strings.Contains(seenPrompt, "%3A") || strings.Contains(seenPrompt, "%40") {
+			t.Fatalf("prompt showed percent-encoded session ID instead of decoded room:1@group:\n%s", seenPrompt)
+		}
+		if !strings.Contains(seenPrompt, "[Group: "+rawSessionID+"]") || !strings.Contains(seenPrompt, "(Group: "+rawSessionID+")") {
+			t.Fatalf("expected decoded session ID %q in cluster header and TOP_CLUSTERS_TO_AUDIT:\n%s", rawSessionID, seenPrompt)
+		}
+		if len(out.Events) != 1 {
+			t.Fatalf("expected 1 event, got %d", len(out.Events))
+		}
+		if strings.Contains(out.Events[0].Facts[0], "morning://") || !strings.Contains(out.Events[0].Facts[0], zhCorrection) || !strings.Contains(out.Events[0].Facts[0], httpsURL) {
+			t.Fatalf("event fact leaked URI or lost prose: %q", out.Events[0].Facts[0])
+		}
+		if len(out.Events[0].ClusterKeys) != 1 || out.Events[0].ClusterKeys[0] != canonicalSession1 {
+			t.Fatalf("expected canonical clusterKey %q, got %+v", canonicalSession1, out.Events[0].ClusterKeys)
+		}
+		if !slices.Contains(out.Events[0].Evidence, anchor1) {
+			t.Fatalf("host evidence missing anchor1 %q: %+v", anchor1, out.Events[0].Evidence)
+		}
+		if len(out.OmittedTopClusters) != 1 {
+			t.Fatalf("expected 1 omitted cluster, got %+v", out.OmittedTopClusters)
+		}
+		if strings.Contains(out.OmittedTopClusters[0].Reason, "morning://") || !strings.Contains(out.OmittedTopClusters[0].Reason, zhCorrection) || !strings.Contains(out.OmittedTopClusters[0].Reason, httpsURL) {
+			t.Fatalf("omitted reason leaked URI or lost prose: %q", out.OmittedTopClusters[0].Reason)
+		}
+		if out.OmittedTopClusters[0].AnchorURI != anchor2 {
+			t.Fatalf("omitted anchorURI = %q, want %q", out.OmittedTopClusters[0].AnchorURI, anchor2)
+		}
+	})
+}
