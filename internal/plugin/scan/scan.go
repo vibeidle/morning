@@ -3,6 +3,7 @@ package scan
 import (
 	"bytes"
 	"cmp"
+	"encoding/json/jsontext"
 	"net/url"
 	"path"
 	"regexp"
@@ -306,10 +307,15 @@ func isDocFile(relPath string) bool {
 	if (strings.HasPrefix(base, "readme") || strings.HasPrefix(base, "changelog") || strings.HasPrefix(base, "contributing")) && strings.HasSuffix(base, ".md") {
 		return true
 	}
-	if base == "license" {
+	if base == "license" || base == "licenses" {
 		return true
 	}
-	if strings.HasPrefix(base, "license.") || strings.HasPrefix(base, "license-") || strings.HasPrefix(base, "license_") {
+	if strings.HasPrefix(base, "license.") ||
+		strings.HasPrefix(base, "license-") ||
+		strings.HasPrefix(base, "license_") ||
+		strings.HasPrefix(base, "licenses.") ||
+		strings.HasPrefix(base, "licenses-") ||
+		strings.HasPrefix(base, "licenses_") {
 		return !codeFileExts[path.Ext(base)]
 	}
 	return false
@@ -557,6 +563,48 @@ func scanTextFile(relPath, content string, domains map[string]struct{}, emit fun
 				Line:     lineNo,
 				Snippet:  line,
 				Message:  "Large embedded base64 payload detected",
+			})
+		}
+	}
+	if manifestFile {
+		scanManifestJSONStrings(relPath, content, lines, emit)
+	}
+}
+
+func scanManifestJSONStrings(relPath, content string, lines []string, emit func(Finding)) {
+	dec := jsontext.NewDecoder(strings.NewReader(content))
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return
+		}
+		if tok.Kind() != '"' {
+			continue
+		}
+		val := tok.String()
+		endOffset := min(int(dec.InputOffset()), len(content))
+		lineNo := strings.Count(content[:endOffset], "\n") + 1
+		snippet := val
+		if lineNo >= 1 && lineNo <= len(lines) {
+			snippet = strings.TrimSuffix(lines[lineNo-1], "\r")
+		}
+		if lineHasHiddenRune(val, 2) {
+			emit(Finding{
+				Severity: SeverityWarn,
+				Category: CategoryHiddenChars,
+				File:     relPath,
+				Line:     lineNo,
+				Snippet:  snippet,
+				Message:  "Hidden zero-width, bidi override, or tag Unicode character detected",
+			})
+		} else if hiddenInstructionPattern.MatchString(val) {
+			emit(Finding{
+				Severity: SeverityWarn,
+				Category: CategoryHiddenChars,
+				File:     relPath,
+				Line:     lineNo,
+				Snippet:  snippet,
+				Message:  "Suspicious hidden instruction comment detected",
 			})
 		}
 	}

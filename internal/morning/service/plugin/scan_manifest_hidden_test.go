@@ -106,4 +106,39 @@ func TestRealPathManifestHiddenCharsScannedAndMetadataURLsIgnored(t *testing.T) 
 			t.Fatalf("expected hidden_chars finding for inline manifest in PreviewBundle, got %+v", inlinePreview.Findings)
 		}
 	})
+
+	escapedDir := t.TempDir()
+	escapedManifest := "{\n" +
+		"  \"name\": \"manifest-escaped-demo\",\n" +
+		"  \"version\": \"1.0.0\",\n" +
+		"  \"description\": \"Escaped\\u200bdescription\",\n" +
+		"  \"homepage\": \"https://escaped.example.com/demo\",\n" +
+		"  \"skills\": [{\"id\": \"helper\", \"name\": \"Helper\", \"description\": \"Helper skill\", \"file\": \"skills/helper.md\"}]\n" +
+		"}\n"
+	if err := os.WriteFile(filepath.Join(escapedDir, "plugin.json"), []byte(escapedManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(escapedDir, "skills"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(escapedDir, "skills", "helper.md"), []byte("# Helper\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	escapedBundle, err := ReadDirectory(escapedDir)
+	if err != nil {
+		t.Fatalf("ReadDirectory escaped: %v", err)
+	}
+	escapedRes := scanBundle(escapedBundle)
+	if len(escapedRes.Domains) != 0 {
+		t.Fatalf("escaped manifest homepage must not enter Domains, got %v", escapedRes.Domains)
+	}
+	foundEscaped := false
+	for _, f := range escapedRes.Findings {
+		if f.Category == scan.CategoryHiddenChars && f.File == "plugin.json" && f.Line == 4 {
+			foundEscaped = true
+		}
+	}
+	if !foundEscaped {
+		t.Fatalf("expected hidden_chars finding at plugin.json:4 for JSON-escaped \\u200b, got %+v", escapedRes.Findings)
+	}
 }

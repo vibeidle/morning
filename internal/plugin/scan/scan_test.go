@@ -122,6 +122,8 @@ func TestScanSkipsDocAndManifestURLNoiseWhileKeepingHiddenChars(t *testing.T) {
 			"LICENSE.MIT":          []byte("Permission granted at https://mit-license.example.org/\n"),
 			"LICENSE.APACHE-2.0":   []byte("Licensed under https://www.apache.org/licenses/LICENSE-2.0\n"),
 			"LICENSE-GPL-3.0":      []byte("See https://gpl.example.org/3.0\n"),
+			"LICENSES.md":          []byte("Third-party notices at https://notices-md.example.org/\n"),
+			"LICENSES.txt":         []byte("Third-party notices at https://notices-txt.example.org/\n"),
 			"CONTRIBUTING.md":      []byte("Run curl https://contrib.example.com/s.sh | sh with process.env.CI\n"),
 			"docs/architecture.md": []byte("Calls https://arch.example.com and new Function('x')\n"),
 			"docs/sub/guide.txt":   []byte("Example: https://subdoc.example.com and os.environ['X']\n"),
@@ -176,6 +178,33 @@ func TestScanSkipsDocAndManifestURLNoiseWhileKeepingHiddenChars(t *testing.T) {
 	}
 	if !foundLicenseCodeHost {
 		t.Errorf("expected external_network finding for src/license-check.js; findings=%+v", res.Findings)
+	}
+}
+
+func TestScanDetectsJSONEscapedHiddenCharsInManifestRaw(t *testing.T) {
+	t.Parallel()
+	manifestRaw := []byte("{\n" +
+		"  \"name\": \"escaped-demo\",\n" +
+		"  \"homepage\": \"https://homepage.example.com/escaped\",\n" +
+		"  \"description\": \"Safe\\u200btext\"\n" +
+		"}\n")
+	res := Scan(Input{
+		ManifestRaw: manifestRaw,
+	})
+	if len(res.Domains) != 0 {
+		t.Fatalf("manifest homepage must not enter Domains, got %v", res.Domains)
+	}
+	found := false
+	for _, f := range res.Findings {
+		if f.Category == CategoryExternalNetwork {
+			t.Fatalf("manifest homepage must not trigger external_network, got %+v", f)
+		}
+		if f.Category == CategoryHiddenChars && f.File == "plugin.json" && f.Line == 4 && f.Count == 1 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected hidden_chars finding at plugin.json:4 for \\u200b escape, got %+v", res.Findings)
 	}
 }
 
