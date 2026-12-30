@@ -1,25 +1,25 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
-import { ChevronRight, Pencil, Plus, Puzzle, Server, Trash2, Wrench } from "lucide-react";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowUpRight, ChevronRight, Pencil, Plus, Puzzle, Server, Trash2, Wrench, X } from "lucide-react";
+import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
-import { SearchInput, Table, TableSkeleton, Td, TechInfo } from "@/components/common";
-import { ConfirmRowAction, MenuRow, RowMenu } from "@/components/object-list";
+import { SearchInput, Table, TableSkeleton, Td } from "@/components/common";
+import { ConfirmRowAction, MenuRow, RowMenu, shouldIgnoreRowClick } from "@/components/object-list";
 import type { PluginIconSpec } from "@/components/plugins/plugin-icon";
 import { PluginIconTile } from "@/components/plugins/plugin-ui-meta";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
-import { Badge, Code, EmptyState, LoadError, Spinner } from "@/components/ui/display";
-import { Field, Input, NativeSelect, Textarea } from "@/components/ui/form";
+import { Badge, EmptyState, LoadError } from "@/components/ui/display";
+import { NativeSelect } from "@/components/ui/form";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/menu";
-import { client, errorMessage, jsonObject, parseJSONObject, unwrap, type JSONObject, type MCPServer, type MCPServerDetail, type MCPTool, type Schemas, type Tool } from "@/lib/api";
-import { channelLabel, useChannels } from "@/lib/channels";
+import { client, unwrap, type MCPServer, type MCPServerDetail, type MCPTool, type Schemas, type Tool } from "@/lib/api";
+import { useCachedPrincipal } from "@/lib/auth";
+import { channelLabel, channelToolsQuery, STANDARD_CHANNEL_TOOLS, useChannels, useChannelsLive } from "@/lib/channels";
 import { effectiveMCPToolMode, isMCPMode, mcpServerDetailQuery, mcpServersQuery, type MCPMode } from "@/lib/mcp";
 import { pluginListQuery } from "@/lib/plugins";
-import { channelExtensionToolsQuery, toolKeys, toolsListQuery, toolTemplatesQuery, type ChannelToolSummary } from "@/lib/tools-query";
-import { cn, prettyJSON } from "@/lib/utils";
+import { channelExtensionToolsQuery, toolKeys, toolsListQuery, type ChannelToolSummary } from "@/lib/tools-query";
+import { cn } from "@/lib/utils";
+import { channelsText } from "@/locales/channels";
 import { formatMessage } from "@/locales/format-message";
-import { LocalizedError } from "@/locales/localized-error";
 import { useLocale } from "@/locales/runtime";
 import { shared } from "@/locales/shared";
 import { toolsChinese, toolsEnglish } from "@/locales/tools";
@@ -56,14 +56,6 @@ const domainKeys: Record<string, keyof typeof toolsEnglish> = {
 };
 const DOMAIN_ORDER = Object.keys(domainKeys);
 
-const ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
-const validationMessages = {
-  "invalid-json": "invalidJSON",
-  "not-object": "objectJSON",
-  "invalid-id": "idRule",
-  "template-required": "toolTypeRequired",
-} as const;
-type ToolFormError = { code: keyof typeof validationMessages } | { code: "server"; params: { message: string } };
 type ToolSourceFilter = "all" | "builtin" | "channel" | "plugin" | "mcp" | "custom";
 
 type PluginToolEntry = {
@@ -97,259 +89,8 @@ function mcpScopeBadgeProps(mode: MCPMode, text: typeof toolsEnglish): { label: 
   return { label: text.mcpScopeOnDemand, tone: "neutral" };
 }
 
-function useTemplates() {
-  return useQuery(toolTemplatesQuery());
-}
-
 function isHiddenDirectTool(tool: Tool): boolean {
   return Boolean(tool.builtin && (tool.chatDirect || DIRECT_META_TOOL_IDS.has(tool.id)));
-}
-
-/** ToolDialog creates a custom HTTP tool or edits an existing one. */
-function ToolDialog({ tool, onOpenChange, onCreated }: { tool?: Tool; onOpenChange: (v: boolean) => void; onCreated?: () => void }) {
-  const text = useText();
-  const queryClient = useQueryClient();
-  const templates = useTemplates();
-  const [id, setID] = useState(tool?.id ?? "");
-  const [template, setTemplate] = useState(tool?.template ?? "");
-  const [name, setName] = useState(tool?.name ?? "");
-  const [description, setDescription] = useState(tool?.description ?? "");
-  const [config, setConfig] = useState(() => prettyJSON(tool?.config ?? {}));
-  const [error, setError] = useState<ToolFormError>();
-
-  const selected = templates.data?.find((t) => t.id === template);
-
-  const save = useMutation({
-    mutationFn: (parsed: JSONObject) => {
-      if (tool) {
-        return unwrap(client.PUT("/api/v1/tools/{id}", { params: { path: { id: tool.id } }, body: { name, description, config: parsed } }));
-      }
-      return unwrap(client.POST("/api/v1/tools", { body: { id, template, name: name || undefined, description, config: parsed } }));
-    },
-    onSuccess: () => {
-      toast.success(tool ? text.updated : text.created);
-      if (!tool) onCreated?.();
-      void queryClient.invalidateQueries({ queryKey: toolKeys.all() });
-      onOpenChange(false);
-    },
-    onError: (e) => setError({ code: "server", params: { message: errorMessage(e) } }),
-  });
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    setError(undefined);
-    let parsed: JSONObject;
-    try {
-      parsed = jsonObject(parseJSONObject(config, text.configName));
-    } catch (error) {
-      if (error instanceof LocalizedError && (error.code === "invalid-json" || error.code === "not-object")) {
-        return setError({ code: error.code });
-      }
-      return setError({ code: "server", params: { message: errorMessage(error) } });
-    }
-    if (!tool && !ID_PATTERN.test(id)) return setError({ code: "invalid-id" });
-    if (!tool && !template) return setError({ code: "template-required" });
-    save.mutate(parsed);
-  };
-
-  return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent wide>
-        <DialogHeader title={tool ? formatMessage(text.editTitle, { id: tool.id }) : text.createTitle} description={text.formHint} />
-        <form className="grid gap-4" onSubmit={submit}>
-          {error && (
-            <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              {error.code === "server" ? error.params.message : text[validationMessages[error.code]]}
-            </div>
-          )}
-          <div className="grid items-start gap-4 sm:grid-cols-2">
-            <Field label={text.id} required={!tool} hint={tool ? text.idFixed : text.idHint}>
-              {(p) => <Input {...p} value={id} onChange={(e) => setID(e.target.value)} disabled={!!tool} className="font-mono" />}
-            </Field>
-            <Field label={text.toolType} required={!tool} hint={tool ? text.toolTypeFixed : undefined}>
-              {(p) => (
-                <NativeSelect {...p} value={template} onChange={(e) => setTemplate(e.target.value)} disabled={!!tool || templates.isPending}>
-                  <option value="">{text.chooseToolType}</option>
-                  {templates.data?.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {formatMessage(text.toolTypeOption, { name: t.name, id: t.id })}
-                    </option>
-                  ))}
-                  {tool && !templates.data?.some((t) => t.id === tool.template) && <option value={tool.template}>{tool.template}</option>}
-                </NativeSelect>
-              )}
-            </Field>
-            <Field label={text.name} hint={text.nameHint}>
-              {(p) => <Input {...p} value={name} onChange={(e) => setName(e.target.value)} />}
-            </Field>
-            <Field label={text.description}>
-              {(p) => <Input {...p} value={description} onChange={(e) => setDescription(e.target.value)} />}
-            </Field>
-          </div>
-          {selected?.description && <p className="text-sm text-muted-foreground">{selected.description}</p>}
-          <Field label={text.configuration} hint={text.configurationHint}>
-            {(p) => <Textarea {...p} value={config} onChange={(e) => setConfig(e.target.value)} className="min-h-56 font-mono text-xs" spellCheck={false} />}
-          </Field>
-          {selected?.configSchema && (
-            <TechInfo title={text.format} items={[[text.config, prettyJSON(selected.configSchema)]]} />
-          )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              {text.cancel}
-            </Button>
-            <Button type="submit" disabled={save.isPending}>
-              {save.isPending && <Spinner className="size-4" />} {text.save}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ToolDetail({
-  item,
-  onClose,
-  onOpenPluginTools,
-}: {
-  item?: UnifiedRow;
-  onClose: () => void;
-  onOpenPluginTools: (pluginName: string, toolName?: string) => void;
-}) {
-  const text = useText();
-  if (!item) {
-    return <Dialog open={false} onOpenChange={() => onClose()}><DialogContent wide /></Dialog>;
-  }
-
-  if (item.kind === "channel") {
-    const tool = item.tool;
-    const toolName = tool.name ?? "";
-    return (
-      <Dialog open onOpenChange={(v) => !v && onClose()}>
-        <DialogContent wide>
-          <DialogHeader title={tool.title || toolName} description={tool.description || undefined} />
-          <div className="flex flex-wrap gap-1.5">
-            <Badge tone="outline">{item.channelName}</Badge>
-            {!tool.online && <Badge tone="neutral">{text.offlineSnapshot}</Badge>}
-            {tool.readOnly ? <Badge tone="outline">{text.readOnly}</Badge> : <Badge tone="neutral">{text.writable}</Badge>}
-            {tool.stream && <Badge tone="outline">{text.streamable}</Badge>}
-          </div>
-          <TechInfo items={[[text.idLabel, toolName], [text.channelLabel, tool.channelID]]} />
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
-  if (item.kind === "plugin") {
-    const fn = item.fn;
-    return (
-      <Dialog open onOpenChange={(v) => !v && onClose()}>
-        <DialogContent wide>
-          <DialogHeader title={fn.id} description={fn.description || undefined} />
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenPluginTools(fn.pluginName);
-              }}
-              className="inline-flex items-center gap-1 rounded-chip border border-border bg-muted/40 px-2 py-0.5 font-mono text-xs text-foreground transition-colors hover:bg-hover"
-              data-interface-language-exempt
-            >
-              <Puzzle className="size-3 text-muted-foreground" aria-hidden />
-              <span>{fn.pluginName}</span>
-            </button>
-            {fn.readOnly ? <Badge tone="outline">{text.readOnly}</Badge> : <Badge tone="neutral">{text.writable}</Badge>}
-          </div>
-          <div className="grid gap-1.5">
-            <h3 className="text-sm font-medium">{text.inputFormat}</h3>
-            <Code>{prettyJSON(fn.inputSchema ?? {})}</Code>
-          </div>
-          <TechInfo items={[[text.idLabel, fn.id], [text.pluginLabel, fn.pluginName]]} />
-          <DialogFooter>
-            <Button
-              variant="ghost"
-              className="sm:mr-auto"
-              onClick={() => {
-                onClose();
-                onOpenPluginTools(fn.pluginName);
-              }}
-            >
-              {text.viewPlugin}
-            </Button>
-            <Button variant="outline" onClick={onClose}>
-              {text.cancel}
-            </Button>
-            <Button
-              onClick={() => {
-                onClose();
-                onOpenPluginTools(fn.pluginName, fn.id);
-              }}
-            >
-              {text.testTool}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
-  if (item.kind === "mcp") {
-    const scope = mcpScopeBadgeProps(item.effectiveMode, text);
-    return (
-      <Dialog open onOpenChange={(v) => !v && onClose()}>
-        <DialogContent wide>
-          <DialogHeader title={item.canonicalName} description={item.tool.description || undefined} />
-          <div className="flex flex-wrap gap-1.5">
-            <Badge tone={scope.tone}>{scope.label}</Badge>
-            {item.isOverridden && <Badge tone="outline">{text.mcpScopeOverride}</Badge>}
-            {item.tool.readOnlyHint && <Badge tone="outline">{text.readOnly}</Badge>}
-          </div>
-          <div className="grid gap-1.5">
-            <h3 className="text-sm font-medium">{text.inputFormat}</h3>
-            <Code>{prettyJSON(item.tool.inputSchema ?? {})}</Code>
-          </div>
-          <TechInfo items={[[text.idLabel, item.canonicalName]]} />
-          <DialogFooter>
-            <Button variant="outline" onClick={onClose}>
-              {text.cancel}
-            </Button>
-            <Button asChild onClick={onClose}>
-              <Link to="/ai/mcp/$serverID" params={{ serverID: item.server.id }}>
-                {text.manageServer}
-              </Link>
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
-  const tool = item.tool;
-  return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent wide>
-        <DialogHeader title={tool.builtin ? (shared.toolTitles[tool.id] ?? tool.name) : tool.name} description={tool.description || undefined} />
-        <div className="flex flex-wrap gap-1.5">
-          {tool.builtin ? <Badge tone="primary">{text.builtin}</Badge> : <Badge tone="outline">{text.customHttp}</Badge>}
-          {tool.managementOnly && <Badge tone="warning" title={text.managementHint}>{text.managementOnly}</Badge>}
-          {tool.readOnly ? <Badge tone="outline">{text.readOnly}</Badge> : <Badge tone="neutral">{text.writable}</Badge>}
-          {!!tool.timeoutSeconds && <Badge tone="outline">{formatMessage(text.timeoutLabel, { seconds: tool.timeoutSeconds })}</Badge>}
-        </div>
-        <div className="grid gap-1.5">
-          <h3 className="text-sm font-medium">{text.inputFormat}</h3>
-          <Code>{prettyJSON(tool.kind === "custom" ? tool.format ?? { type: "text" } : tool.inputSchema ?? {})}</Code>
-        </div>
-        {!tool.builtin && (
-          <div className="grid gap-1.5">
-            <h3 className="text-sm font-medium">{text.config}</h3>
-            <Code>{prettyJSON(tool.config ?? {})}</Code>
-          </div>
-        )}
-        <TechInfo items={[[text.idLabel, tool.id]]} />
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 function ToolRowsTable({
@@ -374,8 +115,7 @@ function ToolRowsTable({
   const hasActions = rows.some((r) => r.kind === "custom");
 
   const handleRowClick = (event: React.MouseEvent<HTMLTableRowElement>, row: UnifiedRow) => {
-    const target = event.target as HTMLElement | null;
-    if (target?.closest("button, a, [role='menuitem']")) return;
+    if (shouldIgnoreRowClick(event)) return;
     onInspect(row);
   };
 
@@ -603,41 +343,133 @@ function ToolGroupCard({
 
 export function ToolsPanel() {
   const text = useText();
+  const principal = useCachedPrincipal();
+  const isScopedNonAdmin = Boolean(principal && principal.kind === "apikey" && !principal.admin);
   const router = useRouter({ warn: false });
   const queryClient = useQueryClient();
+
+  const subscribeSearch = useCallback(
+    (onStoreChange: () => void) => (router ? router.subscribe("onResolved", onStoreChange) : () => {}),
+    [router],
+  );
+  const getChannelSnapshot = useCallback(() => {
+    const s = router?.state?.location?.search as { channel?: unknown } | undefined;
+    return typeof s?.channel === "string" ? s.channel.trim() : "";
+  }, [router]);
+  const routeChannelID = useSyncExternalStore(subscribeSearch, getChannelSnapshot, () => "");
+
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ToolSourceFilter>("all");
+  const [localChannelFilter, setLocalChannelFilter] = useState("");
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
   const [searchCollapsed, setSearchCollapsed] = useState<{ query: string; map: Record<string, boolean> }>({ query: "", map: {} });
-  const [editing, setEditing] = useState<Tool | undefined>();
-  const [dialog, setInternalDialog] = useState(false);
-  const [viewing, setViewing] = useState<UnifiedRow | undefined>();
 
-  const list = useQuery(toolsListQuery());
+  const channelFilter = router ? routeChannelID : localChannelFilter;
+
+  useChannelsLive();
+
+  const list = useQuery({ ...toolsListQuery(), enabled: !isScopedNonAdmin });
   const channelsQuery = useChannels();
-  const channelToolsList = useQuery(channelExtensionToolsQuery(""));
-  const pluginsList = useQuery(pluginListQuery(true));
-  const mcpServersList = useQuery({ ...mcpServersQuery(), retry: false });
-  const mcpServers = useMemo(() => mcpServersList.data ?? [], [mcpServersList.data]);
+  const channelToolsList = useQuery({ ...channelExtensionToolsQuery(""), enabled: !isScopedNonAdmin });
+  const selectedChannelToolsQuery = useQuery({
+    ...channelToolsQuery(channelFilter),
+    enabled: Boolean(channelFilter),
+  });
+  const pluginsList = useQuery({ ...pluginListQuery(true), enabled: !isScopedNonAdmin });
+  const mcpServersList = useQuery({ ...mcpServersQuery(), enabled: !isScopedNonAdmin, retry: false });
+  const mcpServers = useMemo(() => (isScopedNonAdmin ? [] : (mcpServersList.data ?? [])), [isScopedNonAdmin, mcpServersList.data]);
   const mcpDetailQueries = useQueries({
     queries: mcpServers.map((server) => ({
       ...mcpServerDetailQuery(server.id),
+      enabled: !isScopedNonAdmin,
       retry: false,
     })),
   });
 
-  const setDialog = (open: boolean) => {
-    if (!open) setEditing(undefined);
-    setInternalDialog(open);
-  };
+  const setChannelFilter = useCallback(
+    (nextChannel: string) => {
+      const trimmed = nextChannel.trim();
+      setLocalChannelFilter(trimmed);
+      if (trimmed && filter !== "all" && filter !== "channel") {
+        setFilter("all");
+      }
+      if (router) {
+        void router.navigate({
+          to: "/ai/tools",
+          search: trimmed ? { channel: trimmed } : {},
+          replace: true,
+        });
+      }
+    },
+    [router, filter],
+  );
 
-  const openPluginTools = (pluginName: string, toolName?: string) => {
-    void router?.navigate({
-      to: "/settings/plugins/installed/$name",
-      params: { name: pluginName },
-      search: { tab: "tools", ...(toolName ? { tool: toolName } : {}) },
-    });
-  };
+  const openNewTool = useCallback(() => {
+    void router?.navigate({ to: "/ai/tools/new" });
+  }, [router]);
+
+  const openPluginTools = useCallback(
+    (pluginName: string, toolName?: string) => {
+      void router?.navigate({
+        to: "/settings/plugins/installed/$name",
+        params: { name: pluginName },
+        search: { tab: "tools", ...(toolName ? { tool: toolName } : {}) },
+      });
+    },
+    [router],
+  );
+
+  const openToolDetail = useCallback(
+    (row: UnifiedRow) => {
+      if (!router) return;
+      if (row.kind === "channel") {
+        const chID = row.tool.channelID ?? channelFilter;
+        const toolName = row.tool.name ?? "";
+        if (!chID || !toolName) return;
+        void router.navigate({
+          to: "/ai/tools/channel/$channelID/$toolName",
+          params: { channelID: chID, toolName },
+        });
+        return;
+      }
+      if (row.kind === "builtin") {
+        void router.navigate({
+          to: "/ai/tools/builtin/$toolID",
+          params: { toolID: row.tool.id },
+        });
+        return;
+      }
+      if (row.kind === "custom") {
+        void router.navigate({
+          to: "/ai/tools/custom/$toolID",
+          params: { toolID: row.tool.id },
+        });
+        return;
+      }
+      if (row.kind === "plugin") {
+        void router.navigate({
+          to: "/ai/tools/plugin/$pluginName/$toolName",
+          params: { pluginName: row.fn.pluginName, toolName: row.fn.id },
+        });
+        return;
+      }
+      void router.navigate({
+        to: "/ai/tools/mcp/$serverID/$toolName",
+        params: { serverID: row.server.id, toolName: row.tool.name },
+      });
+    },
+    [router, channelFilter],
+  );
+
+  const openEdit = useCallback(
+    (tool: Tool) => {
+      void router?.navigate({
+        to: "/ai/tools/custom/$toolID/edit",
+        params: { toolID: tool.id },
+      });
+    },
+    [router],
+  );
 
   const remove = async (tool: Tool) => {
     await unwrap(client.DELETE("/api/v1/tools/{id}", { params: { path: { id: tool.id } } }));
@@ -645,7 +477,15 @@ export function ToolsPanel() {
     void queryClient.invalidateQueries({ queryKey: toolKeys.all() });
   };
 
-  const channels = useMemo(() => channelsQuery.data ?? [], [channelsQuery.data]);
+  const channels = useMemo(
+    () => (channelsQuery.data ?? []).filter((c) => Boolean(c?.id && typeof c.type === "string")),
+    [channelsQuery.data],
+  );
+  const channelByID = useMemo(() => {
+    const map = new Map<string, (typeof channels)[number]>();
+    for (const c of channels) map.set(c.id, c);
+    return map;
+  }, [channels]);
   const channelNameByID = useMemo(() => {
     const map = new Map<string, string>();
     for (const c of channels) {
@@ -653,6 +493,53 @@ export function ToolsPanel() {
     }
     return map;
   }, [channels]);
+
+  const channelOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of channels) {
+      map.set(c.id, channelLabel(c) || c.id);
+    }
+    for (const t of channelToolsList.data ?? []) {
+      const id = t.channelID?.trim();
+      if (id && !map.has(id)) map.set(id, id);
+    }
+    if (channelFilter && !map.has(channelFilter)) {
+      map.set(channelFilter, channelFilter);
+    }
+    return [...map.entries()].map(([id, label]) => ({ id, label }));
+  }, [channels, channelToolsList.data, channelFilter]);
+
+  const activeChannel = channelFilter ? channelByID.get(channelFilter) : undefined;
+  const activeChannelName = channelFilter
+    ? (channelNameByID.get(channelFilter) ?? channelFilter)
+    : "";
+  const activeChannelOnline = Boolean(
+    activeChannel
+      ? activeChannel.online && selectedChannelToolsQuery.data?.online !== false
+      : selectedChannelToolsQuery.data?.online !== false,
+  );
+
+  const selectedChannelAllRows = useMemo<ChannelRow[]>(() => {
+    if (!channelFilter) return [];
+    const specs = selectedChannelToolsQuery.data?.items ?? [];
+    return specs.map((spec) => {
+      const toolName = spec.name ?? "";
+      return {
+        kind: "channel",
+        key: `channel:${channelFilter}:${toolName}`,
+        tool: {
+          channelID: channelFilter,
+          name: toolName,
+          title: spec.title,
+          description: spec.description,
+          readOnly: spec.readOnly,
+          stream: spec.stream,
+          online: activeChannelOnline,
+        },
+        channelName: activeChannelName,
+      };
+    });
+  }, [channelFilter, selectedChannelToolsQuery.data?.items, activeChannelOnline, activeChannelName]);
 
   const visibleCatalogTools = useMemo(
     () => (list.data ?? []).filter((tool) => !isHiddenDirectTool(tool)),
@@ -668,17 +555,21 @@ export function ToolsPanel() {
   );
   const channelRows = useMemo<ChannelRow[]>(
     () =>
-      (channelToolsList.data ?? []).map((tool) => {
-        const chID = tool.channelID ?? "";
-        const toolName = tool.name ?? "";
-        return {
-          kind: "channel",
-          key: `channel:${chID}:${toolName}`,
-          tool,
-          channelName: channelNameByID.get(chID) ?? chID,
-        };
-      }),
-    [channelToolsList.data, channelNameByID],
+      channelFilter
+        ? selectedChannelAllRows
+        : (channelToolsList.data ?? []).map((tool) => {
+            const chID = tool.channelID ?? "";
+            const toolName = tool.name ?? "";
+            const liveChannel = channelByID.get(chID);
+            const liveTool = liveChannel ? { ...tool, online: Boolean(liveChannel.online) } : tool;
+            return {
+              kind: "channel",
+              key: `channel:${chID}:${toolName}`,
+              tool: liveTool,
+              channelName: channelNameByID.get(chID) ?? chID,
+            };
+          }),
+    [channelFilter, selectedChannelAllRows, channelToolsList.data, channelByID, channelNameByID],
   );
   const pluginRows = useMemo<PluginRow[]>(() => {
     const out: PluginRow[] = [];
@@ -735,20 +626,22 @@ export function ToolsPanel() {
   const isSearching = normalized.length > 0;
 
   const matchedBuiltin = useMemo(() => {
+    if (channelFilter) return [];
     if (!normalized) return builtinRows;
     return builtinRows.filter((row) => {
       const title = shared.toolTitles[row.tool.id] ?? row.tool.name;
       const domain = row.tool.domain && domainKeys[row.tool.domain] ? text[domainKeys[row.tool.domain]] : (row.tool.domain ?? "");
       return [title, row.tool.id, row.tool.description ?? "", domain, row.tool.domain ?? ""].some((v) => v.toLowerCase().includes(normalized));
     });
-  }, [builtinRows, normalized, text]);
+  }, [channelFilter, builtinRows, normalized, text]);
 
   const matchedCustom = useMemo(() => {
+    if (channelFilter) return [];
     if (!normalized) return customRows;
     return customRows.filter((row) =>
       [row.tool.name, row.tool.id, row.tool.description ?? "", row.tool.template ?? "", text.customHttp].some((v) => v.toLowerCase().includes(normalized)),
     );
-  }, [customRows, normalized, text]);
+  }, [channelFilter, customRows, normalized, text]);
 
   const matchedChannel = useMemo(() => {
     if (!normalized) return channelRows;
@@ -758,20 +651,22 @@ export function ToolsPanel() {
   }, [channelRows, normalized]);
 
   const matchedPlugin = useMemo(() => {
+    if (channelFilter) return [];
     if (!normalized) return pluginRows;
     return pluginRows.filter((row) =>
       [row.fn.id, row.fn.pluginName, row.fn.description].some((v) => v.toLowerCase().includes(normalized)),
     );
-  }, [pluginRows, normalized]);
+  }, [channelFilter, pluginRows, normalized]);
 
   const matchedMCP = useMemo(() => {
+    if (channelFilter) return [];
     if (!normalized) return mcpRows;
     return mcpRows.filter((row) =>
       [row.canonicalName, row.tool.name, row.tool.title ?? "", row.tool.description ?? "", row.server.name, row.server.slug].some((v) =>
         v.toLowerCase().includes(normalized),
       ),
     );
-  }, [mcpRows, normalized]);
+  }, [channelFilter, mcpRows, normalized]);
 
   const totalChannelGroupCount = useMemo(() => new Set(channelRows.map((r) => r.tool.channelID ?? "")).size, [channelRows]);
   const totalPluginGroupCount = useMemo(() => new Set(pluginRows.map((r) => r.fn.pluginName)).size, [pluginRows]);
@@ -862,29 +757,121 @@ export function ToolsPanel() {
     { key: "custom", label: text.customHttp, count: matchedCustom.length },
   ];
 
-  const activeError =
-    filter === "channel" ? channelToolsList.error :
-    filter === "plugin" ? pluginsList.error :
-    filter === "mcp" ? mcpServersList.error :
-    list.error;
-  const activePending =
-    filter === "channel" ? channelToolsList.isPending :
-    filter === "plugin" ? pluginsList.isPending :
-    filter === "mcp" ? (mcpServersList.isPending || mcpDetailQueries.some((q) => q.isPending)) :
-    list.isPending;
+  const activeError = channelFilter
+    ? selectedChannelToolsQuery.error
+    : filter === "channel"
+      ? channelToolsList.error
+      : filter === "plugin"
+        ? pluginsList.error
+        : filter === "mcp"
+          ? mcpServersList.error
+          : list.error;
+  const activePending = channelFilter
+    ? selectedChannelToolsQuery.isPending
+    : filter === "channel"
+      ? channelToolsList.isPending
+      : filter === "plugin"
+        ? pluginsList.isPending
+        : filter === "mcp"
+          ? (mcpServersList.isPending || mcpDetailQueries.some((q) => q.isPending))
+          : list.isPending;
   const retryActive = () => {
-    if (filter === "channel") void channelToolsList.refetch();
+    if (channelFilter) void selectedChannelToolsQuery.refetch();
+    else if (filter === "channel") void channelToolsList.refetch();
     else if (filter === "plugin") void pluginsList.refetch();
     else if (filter === "mcp") void mcpServersList.refetch();
     else void list.refetch();
   };
 
-  const openEdit = (tool: Tool) => {
-    setEditing(tool);
-    setDialog(true);
+  const renderChannelScopedBody = () => {
+    const standardRows = matchedChannel.filter((r) => STANDARD_CHANNEL_TOOLS.has(r.tool.name ?? ""));
+    const extensionRows = matchedChannel.filter((r) => !STANDARD_CHANNEL_TOOLS.has(r.tool.name ?? ""));
+    const totalCount = selectedChannelAllRows.length;
+
+    if (totalCount === 0) {
+      if (!activeChannelOnline) {
+        return (
+          <div className="rounded-card border bg-card">
+            <EmptyState
+              icon={<Wrench />}
+              title={channelsText.channelOffline}
+              description={channelsText.toolsShowWhileTheAccountIsOnline}
+            />
+          </div>
+        );
+      }
+      return (
+        <div className="rounded-card border bg-card">
+          <EmptyState
+            icon={<Wrench />}
+            title={selectedChannelToolsQuery.data?.toolsError ? channelsText.invalidToolDeclaration : channelsText.thisAccountHasNoAvailableTools}
+            description={selectedChannelToolsQuery.data?.toolsError}
+          />
+        </div>
+      );
+    }
+
+    if (matchedChannel.length === 0) {
+      return (
+        <div className="rounded-card border bg-card">
+          <EmptyState icon={<Wrench />} title={text.empty} />
+        </div>
+      );
+    }
+
+    return (
+      <div className="grid gap-3">
+        {!activeChannelOnline && (
+          <div role="status" className="flex flex-wrap items-center gap-2 rounded-card border border-border-subtle bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            <Badge tone="neutral">{channelsText.channelOffline}</Badge>
+            <span>{channelsText.offlineSnapshotHint}</span>
+          </div>
+        )}
+        {standardRows.length > 0 && (
+          <section className="overflow-hidden rounded-card border bg-card">
+            <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-muted/30 px-3.5 py-2">
+              <h2 className="text-xs font-semibold text-foreground">{text.standardTools}</h2>
+              <span className="tabular text-xs text-muted-foreground">{standardRows.length}</span>
+            </div>
+            <ToolRowsTable
+              rows={standardRows}
+              text={text}
+              showContext={false}
+              domainLabel={domainLabel}
+              onInspect={openToolDetail}
+              onEdit={openEdit}
+              onDelete={remove}
+              onOpenPluginTools={openPluginTools}
+            />
+          </section>
+        )}
+        {extensionRows.length > 0 && (
+          <section className="overflow-hidden rounded-card border bg-card">
+            <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-muted/30 px-3.5 py-2">
+              <h2 className="text-xs font-semibold text-foreground">{text.channelExtensionTools}</h2>
+              <span className="tabular text-xs text-muted-foreground">{extensionRows.length}</span>
+            </div>
+            <ToolRowsTable
+              rows={extensionRows}
+              text={text}
+              showContext={false}
+              domainLabel={domainLabel}
+              onInspect={openToolDetail}
+              onEdit={openEdit}
+              onDelete={remove}
+              onOpenPluginTools={openPluginTools}
+            />
+          </section>
+        )}
+      </div>
+    );
   };
 
   const renderBody = () => {
+    if (channelFilter) {
+      return renderChannelScopedBody();
+    }
+
     if (filter === "all") {
       const sourceGroups: { key: string; title: string; rows: UnifiedRow[]; defaultOpen: boolean }[] = [
         { key: "all:custom", title: text.customHttp, rows: matchedCustom, defaultOpen: true },
@@ -917,7 +904,7 @@ export function ToolsPanel() {
                 text={text}
                 showContext
                 domainLabel={domainLabel}
-                onInspect={setViewing}
+                onInspect={openToolDetail}
                 onEdit={openEdit}
                 onDelete={remove}
                 onOpenPluginTools={openPluginTools}
@@ -949,7 +936,7 @@ export function ToolsPanel() {
                 text={text}
                 showContext={false}
                 domainLabel={domainLabel}
-                onInspect={setViewing}
+                onInspect={openToolDetail}
                 onEdit={openEdit}
                 onDelete={remove}
                 onOpenPluginTools={openPluginTools}
@@ -988,7 +975,7 @@ export function ToolsPanel() {
                   text={text}
                   showContext={false}
                   domainLabel={domainLabel}
-                  onInspect={setViewing}
+                  onInspect={openToolDetail}
                   onEdit={openEdit}
                   onDelete={remove}
                   onOpenPluginTools={openPluginTools}
@@ -1038,7 +1025,7 @@ export function ToolsPanel() {
                   text={text}
                   showContext={false}
                   domainLabel={domainLabel}
-                  onInspect={setViewing}
+                  onInspect={openToolDetail}
                   onEdit={openEdit}
                   onDelete={remove}
                   onOpenPluginTools={openPluginTools}
@@ -1100,7 +1087,7 @@ export function ToolsPanel() {
                   text={text}
                   showContext={false}
                   domainLabel={domainLabel}
-                  onInspect={setViewing}
+                  onInspect={openToolDetail}
                   onEdit={openEdit}
                   onDelete={remove}
                   onOpenPluginTools={openPluginTools}
@@ -1120,7 +1107,7 @@ export function ToolsPanel() {
             title={text.empty}
             action={
               !isSearching ? (
-                <Button size="sm" onClick={() => { setEditing(undefined); setDialog(true); }}>
+                <Button size="sm" onClick={openNewTool}>
                   <Plus /> {text.create}
                 </Button>
               ) : undefined
@@ -1137,7 +1124,7 @@ export function ToolsPanel() {
           text={text}
           showContext={false}
           domainLabel={domainLabel}
-          onInspect={setViewing}
+          onInspect={openToolDetail}
           onEdit={openEdit}
           onDelete={remove}
           onOpenPluginTools={openPluginTools}
@@ -1150,13 +1137,39 @@ export function ToolsPanel() {
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <SearchInput value={query} onChange={setQuery} placeholder={text.searchPlaceholder} className="min-w-44 flex-1 max-w-xs" delay={120} />
+        <NativeSelect
+          aria-label={text.channelFilter}
+          value={channelFilter}
+          onChange={(e) => setChannelFilter(e.target.value)}
+          className="w-auto min-w-36 max-w-64"
+        >
+          {!isScopedNonAdmin && <option value="">{text.allChannels}</option>}
+          {channelOptions.map((opt) => (
+            <option key={opt.id} value={opt.id}>
+              {opt.label}
+            </option>
+          ))}
+        </NativeSelect>
+        {!isScopedNonAdmin && (
+          <Button size="sm" className="ml-auto" onClick={openNewTool}>
+            <Plus /> {text.create}
+          </Button>
+        )}
+      </div>
+
+      {!isScopedNonAdmin && (
         <div role="group" aria-label={text.sourceFilter} className="flex flex-wrap items-center gap-1">
           {filters.map((item) => (
             <button
               key={item.key}
               type="button"
               aria-pressed={filter === item.key}
-              onClick={() => setFilter(item.key)}
+              onClick={() => {
+                setFilter(item.key);
+                if (channelFilter && item.key !== "all" && item.key !== "channel") {
+                  setChannelFilter("");
+                }
+              }}
               className={cn(
                 "inline-flex h-7 items-center gap-1 rounded-control border px-2.5 text-xs whitespace-nowrap transition-colors",
                 filter === item.key ? "border-foreground/20 bg-hover font-medium text-foreground" : "border-transparent text-muted-foreground hover:bg-hover hover:text-foreground",
@@ -1167,10 +1180,36 @@ export function ToolsPanel() {
             </button>
           ))}
         </div>
-        <Button size="sm" className="ml-auto" onClick={() => { setEditing(undefined); setDialog(true); }}>
-          <Plus /> {text.create}
-        </Button>
-      </div>
+      )}
+
+      {channelFilter && (
+        <div className="flex flex-wrap items-center gap-2 rounded-card border border-border-subtle bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          <Badge tone="outline" data-interface-language-exempt>{activeChannelName}</Badge>
+          <span>{formatMessage(text.channelFilterSummary, { channel: activeChannelName })}</span>
+          <div className="ml-auto flex items-center gap-1.5">
+            <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" asChild>
+              <Link to="/channels/$channelID" params={{ channelID: channelFilter }}>
+                <ArrowUpRight className="size-3.5" aria-hidden />
+                {text.viewChannel}
+              </Link>
+            </Button>
+            {!isScopedNonAdmin && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 gap-1 px-2 text-xs"
+                aria-label={text.clearChannelFilter}
+                onClick={() => setChannelFilter("")}
+              >
+                <X className="size-3.5" aria-hidden />
+                {text.clearChannelFilter}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
       {activeError ? (
         <LoadError resource="tools" error={activeError} onRetry={retryActive} />
       ) : activePending ? (
@@ -1178,15 +1217,6 @@ export function ToolsPanel() {
       ) : (
         renderBody()
       )}
-      {dialog && (
-        <ToolDialog
-          key={editing?.id ?? "new"}
-          tool={editing}
-          onOpenChange={setDialog}
-          onCreated={() => setExpandedOverrides((prev) => (prev["all:custom"] === false ? { ...prev, "all:custom": true } : prev))}
-        />
-      )}
-      <ToolDetail item={viewing} onClose={() => setViewing(undefined)} onOpenPluginTools={openPluginTools} />
     </div>
   );
 }

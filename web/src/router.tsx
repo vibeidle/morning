@@ -110,10 +110,20 @@ const appRoute = createRoute({
       const allowPlugins =
         canViewWorkspacePlugins(user) &&
         (/^\/plugins\/?$/.test(location.pathname) || /^\/plugins\/[^/]+\/[^/]+(\/|$)/.test(location.pathname));
-      const allowed = /^\/(channels|chat)(\/|$)/.test(location.pathname) || allowWorkspace || allowEntities || allowPlugins;
+      const channelToolDetailMatch = /^\/ai\/tools\/channel\/([^/]+)\/[^/]+$/.exec(location.pathname);
+      const isChannelToolsList = /^\/ai\/tools\/?$/.test(location.pathname) && Boolean(url.searchParams.get("channel")?.trim());
+      const allowChannelTools = Boolean(channelToolDetailMatch) || isChannelToolsList;
+      const allowed = /^\/(channels|chat)(\/|$)/.test(location.pathname) || allowWorkspace || allowEntities || allowPlugins || allowChannelTools;
       if (!allowed) throw redirect({ to: "/channels", replace: true });
       const match = /^\/(?:channels|chat)\/([^/]+)/.exec(location.pathname);
       if (match && !canReadChannel(user, decodeURIComponent(match[1]))) throw redirect({ to: "/channels", replace: true });
+      if (channelToolDetailMatch && !canReadChannel(user, decodeURIComponent(channelToolDetailMatch[1]))) {
+        throw redirect({ to: "/channels", replace: true });
+      }
+      if (isChannelToolsList) {
+        const chID = url.searchParams.get("channel")?.trim() ?? "";
+        if (!chID || !canReadChannel(user, chID)) throw redirect({ to: "/channels", replace: true });
+      }
       if (allowEntities) {
         const uri = url.searchParams.get("uri")?.trim();
         if (uri) {
@@ -260,6 +270,20 @@ const channelToolsRoute = createRoute({
   path: "/channels/$channelID/tools",
   staticData: { channelSubnav: "tools" as const },
   validateSearch: (s: Record<string, unknown>): { tool?: string } => ({ tool: str(s.tool) }),
+  beforeLoad: ({ params, search }) => {
+    if (search.tool) {
+      throw redirect({
+        to: "/ai/tools/channel/$channelID/$toolName",
+        params: { channelID: params.channelID, toolName: search.tool },
+        replace: true,
+      });
+    }
+    throw redirect({
+      to: "/ai/tools",
+      search: { channel: params.channelID },
+      replace: true,
+    });
+  },
   component: lazyRouteComponent(() => import("@/pages/channel-tools")),
 });
 const channelEventsRoute = createRoute({
@@ -680,10 +704,30 @@ const modelsRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, pat
 const skillsRoute = createRoute({
   getParentRoute: () => settingsLayoutRoute,
   path: "/ai/skills",
-  validateSearch: (s: Record<string, unknown>): { edit?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { edit?: string; channel?: string } => ({
     edit: str(s.edit),
+    channel: str(s.channel),
   }),
+  beforeLoad: ({ search }) => {
+    if (search.edit) {
+      throw redirect({
+        to: "/ai/skills/$skillID",
+        params: { skillID: search.edit },
+        replace: true,
+      });
+    }
+  },
   component: lazyRouteComponent(() => import("@/pages/skills")),
+});
+const skillNewRoute = createRoute({
+  getParentRoute: () => settingsLayoutRoute,
+  path: "/ai/skills/new",
+  component: lazyRouteComponent(() => import("@/pages/skill-detail"), "SkillNewPage"),
+});
+const skillDetailRoute = createRoute({
+  getParentRoute: () => settingsLayoutRoute,
+  path: "/ai/skills/$skillID",
+  component: lazyRouteComponent(() => import("@/pages/skill-detail"), "SkillDetailPage"),
 });
 const workspaceRoute = createRoute({ getParentRoute: () => libraryLayoutRoute, path: "/workspace", component: lazyRouteComponent(() => import("@/pages/workspace")) });
 const pluginsRoute = createRoute({
@@ -772,7 +816,49 @@ const pluginViewRoute = createRoute({
   component: lazyRouteComponent(() => import("@/pages/plugins"), "PluginViewPage"),
   remountDeps: ({ params }) => `${params.pluginName}/${params.pageID}`,
 });
-const toolsRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, path: "/ai/tools", component: lazyRouteComponent(() => import("@/pages/tools")) });
+const toolsRoute = createRoute({
+  getParentRoute: () => settingsLayoutRoute,
+  path: "/ai/tools",
+  validateSearch: (s: Record<string, unknown>): { channel?: string } => ({
+    channel: str(s.channel),
+  }),
+  component: lazyRouteComponent(() => import("@/pages/tools")),
+});
+const toolNewRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/ai/tools/new",
+  component: lazyRouteComponent(() => import("@/pages/tool-form"), "ToolNewPage"),
+});
+const toolChannelDetailRoute = createRoute({
+  getParentRoute: () => settingsLayoutRoute,
+  path: "/ai/tools/channel/$channelID/$toolName",
+  component: lazyRouteComponent(() => import("@/pages/tool-detail"), "ChannelToolDetailPage"),
+});
+const toolBuiltinDetailRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/ai/tools/builtin/$toolID",
+  component: lazyRouteComponent(() => import("@/pages/tool-detail"), "BuiltinToolDetailPage"),
+});
+const toolCustomDetailRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/ai/tools/custom/$toolID",
+  component: lazyRouteComponent(() => import("@/pages/tool-detail"), "CustomToolDetailPage"),
+});
+const toolCustomEditRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/ai/tools/custom/$toolID/edit",
+  component: lazyRouteComponent(() => import("@/pages/tool-form"), "ToolEditPage"),
+});
+const toolPluginDetailRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/ai/tools/plugin/$pluginName/$toolName",
+  component: lazyRouteComponent(() => import("@/pages/tool-detail"), "PluginToolDetailPage"),
+});
+const toolMCPDetailRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/ai/tools/mcp/$serverID/$toolName",
+  component: lazyRouteComponent(() => import("@/pages/tool-detail"), "MCPToolDetailPage"),
+});
 const mcpServersRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/ai/mcp", component: lazyRouteComponent(() => import("@/pages/mcp-servers")) });
 const mcpServerNewRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/ai/mcp/new", component: lazyRouteComponent(() => import("@/pages/mcp-server-form"), "MCPServerNewPage") });
 const mcpImportRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/ai/mcp/import", component: lazyRouteComponent(() => import("@/pages/mcp-import")) });
@@ -839,8 +925,14 @@ const routeTree = rootRoute.addChildren([
     outboxNewRoute,
     outboxDetailRoute,
     settingsLayoutRoute.addChildren([
-      channelsSettingsRoute, channelInfoRoute, webhooksRoute, webhookRoute, modelsRoute, skillsRoute, toolsRoute, pluginsRoute,
+      channelsSettingsRoute, channelInfoRoute, webhooksRoute, webhookRoute, modelsRoute, skillsRoute, skillNewRoute, skillDetailRoute, toolsRoute, toolChannelDetailRoute, pluginsRoute,
       settingsAdminRoute.addChildren([
+        toolNewRoute,
+        toolBuiltinDetailRoute,
+        toolCustomDetailRoute,
+        toolCustomEditRoute,
+        toolPluginDetailRoute,
+        toolMCPDetailRoute,
         mcpServersRoute,
         mcpServerNewRoute,
         mcpImportRoute,

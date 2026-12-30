@@ -3,12 +3,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { channelPlatformActions } from "@/components/channel/channel-platform-actions";
 import { client } from "@/lib/api";
 import { channelsText } from "@/locales/channels";
 import { chooseLocale } from "@/locales/locale-state";
 import ChannelToolsPage from "./channel-tools";
 
 vi.hoisted(() => {
+  window.scrollTo = (() => {}) as typeof window.scrollTo;
   window.matchMedia = ((query: string) => ({
     matches: query.includes("min-width: 960px"),
     media: query,
@@ -19,6 +21,7 @@ vi.hoisted(() => {
     removeListener() {},
     dispatchEvent: () => false,
   })) as typeof window.matchMedia;
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as never;
 });
 
 beforeEach(() => chooseLocale("zh-Hans"));
@@ -46,6 +49,16 @@ function mountChannelTools(initialEntry: string) {
   );
   return query;
 }
+
+it("routes the Channel overflow menu Tools action directly to /ai/tools?channel=<channelID>", () => {
+  const actions = channelPlatformActions("ch_demo", undefined, { isAdmin: true });
+  const toolsAction = actions.find((a) => a.label === channelsText.tools);
+  expect(toolsAction).toBeTruthy();
+  expect(toolsAction && "link" in toolsAction ? toolsAction.link : undefined).toEqual({
+    to: "/ai/tools",
+    search: { channel: "ch_demo" },
+  });
+});
 
 it("shows persisted snapshot tools when a Channel is offline instead of hiding them behind an empty state", async () => {
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {

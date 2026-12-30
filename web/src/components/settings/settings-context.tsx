@@ -56,6 +56,8 @@ export function settingsLeaf(pathname: string): SettingsLeaf | undefined {
   const path = pathname.replace(/\/$/, "");
   if (/^\/channels\/[^/]+\/info$/.test(path)) return "channels";
   if (path === "/ai/mcp" || /^\/ai\/mcp\/.+$/.test(path)) return "mcp";
+  if (path === "/ai/skills" || /^\/ai\/skills\/.+$/.test(path)) return "skills";
+  if (path === "/ai/tools" || /^\/ai\/tools\/.+$/.test(path)) return "tools";
   if (/^\/webhooks\/[^/]+$/.test(path)) return "webhooks";
   if (/^\/admin\/remotes\/[^/]+$/.test(path)) return "remotes";
   if (path === "/settings/plugins/discover" || path === "/settings/plugins/review") return "plugins-discover";

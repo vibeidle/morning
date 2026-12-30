@@ -278,10 +278,19 @@ it("filters by kind/keyword, hides raw storage IDs, previews media safely, and r
   await screen.findByText("hero.png");
   expect(await screen.findAllByText("Primary SSD")).not.toHaveLength(0);
   expect(screen.queryByText("sto_secret_01")).toBeNull();
+  expect(document.querySelector("table [class*='after:inset-0']")).toBeNull();
 
   for (const th of document.querySelectorAll("th")) {
     expect(th.className).toContain("whitespace-nowrap");
   }
+
+  const heroRow = document.querySelector<HTMLTableRowElement>('tr[data-file-id="file_img1"]')!;
+  fireEvent.click(heroRow.querySelectorAll("td")[2]);
+  expect(await screen.findByRole("region", { name: "hero.png" })).toBeTruthy();
+  const pdfRow = document.querySelector<HTMLTableRowElement>('tr[data-file-id="file_pdf1"]')!;
+  fireEvent.click(within(pdfRow).getByRole("button", { name: filesText.copyRef }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("media://file_pdf1"));
+  expect(screen.getByRole("region", { name: "hero.png" })).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "untrusted.html" }));
   const drawer = await screen.findByRole("region", { name: "untrusted.html" });

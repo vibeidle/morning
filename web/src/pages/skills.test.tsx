@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { client, type Skill } from "@/lib/api";
@@ -9,6 +9,7 @@ import { chooseLocale } from "@/locales/locale-state";
 import { operationsControlsEnglish } from "@/locales/operations-controls";
 import { formatMessage } from "@/locales/format-message";
 import { skillsChinese, skillsEnglish } from "@/locales/skills";
+import { SkillDetailPage, SkillNewPage } from "./skill-detail";
 import SkillsPage from "./skills";
 
 vi.hoisted(() => {
@@ -105,48 +106,158 @@ const sampleSkills: Skill[] = [
     disabled: false,
     overridden: false,
   },
+  {
+    id: "channel.ch_tg.format",
+    name: "Telegram Format",
+    description: "Telegram formatting rules",
+    content: "# Telegram Format\nUse clean bullets.",
+    source: "channel",
+    origin: "Telegram Support",
+    originID: "ch_tg",
+    readOnly: true,
+    offline: false,
+    disabled: false,
+    overridden: false,
+  },
 ];
 
-it("opens the skill editor in English", async () => {
+function mountSkillsRouter(initialEntry = "/ai/skills") {
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const root = createRootRoute({ component: Outlet });
+  const skillsRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/skills",
+    validateSearch: (s: Record<string, unknown>) => ({
+      edit: typeof s.edit === "string" ? s.edit : undefined,
+      channel: typeof s.channel === "string" ? s.channel : undefined,
+    }),
+    component: SkillsPage,
+  });
+  const skillNewRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/skills/new",
+    component: SkillNewPage,
+  });
+  const skillDetailRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/skills/$skillID",
+    component: SkillDetailPage,
+  });
+  const pluginRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/settings/plugins/installed/$name",
+    validateSearch: (s: Record<string, unknown>) => ({ tab: typeof s.tab === "string" ? s.tab : undefined }),
+    component: () => <div>Plugin Skills Tab</div>,
+  });
+  const channelRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/channels/$channelID",
+    component: () => <div>Channel Page</div>,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([skillsRoute, skillNewRoute, skillDetailRoute, pluginRoute, channelRoute]),
+    history: createMemoryHistory({ initialEntries: [initialEntry] }),
+  });
+  const rendered = render(
+    <QueryClientProvider client={query}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { query, router, ...rendered };
+}
+
+it("navigates to full-page skill creator in English with zero modal dialogs", async () => {
   chooseLocale("en");
-  vi.spyOn(client, "GET").mockResolvedValue(reply({ items: [], pagination: {} }));
-  const query = new QueryClient();
-  const { container } = render(<QueryClientProvider client={query}><SkillsPage /></QueryClientProvider>);
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/channels") return reply({ items: [], pagination: {} });
+    return reply({ items: [], pagination: {} });
+  });
+  const { query, router, container } = mountSkillsRouter("/ai/skills");
   try {
+    const createBtn = await screen.findByRole("button", { name: skillsEnglish.createSkill });
     expect(container.querySelector("[data-page-content]")?.className).toContain("max-w-(--container-settings)");
     expect(container.querySelector("[data-page-content]")?.className).not.toContain("max-w-readable");
-    fireEvent.click(await screen.findByRole("button", { name: skillsEnglish.createSkill }));
-    const dialog = within(screen.getByRole("dialog", { name: skillsEnglish.createSkill }));
-    expect(dialog.getByRole("textbox", { name: skillsEnglish.content })).toBeTruthy();
-  } finally { query.clear(); }
-});
-
-it("previews Markdown headings and content after entering a new skill body", async () => {
-  vi.spyOn(client, "GET").mockResolvedValue(reply({ items: [], pagination: {} }));
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={query}><SkillsPage /></QueryClientProvider>);
-  try {
-    fireEvent.click(await screen.findByRole("button", { name: skillsChinese.createSkill }));
-    const dialog = within(await screen.findByRole("dialog", { name: skillsChinese.createSkill }));
-    fireEvent.change(dialog.getByRole("textbox", { name: skillsChinese.content }), { target: { value: "## 步骤\n\n1. 回复要简短" } });
-    fireEvent.mouseDown(dialog.getByRole("tab", { name: skillsChinese.preview }));
-    expect(await dialog.findByRole("heading", { name: "步骤", level: 2 })).toBeTruthy();
-    expect(dialog.getByRole("listitem").textContent).toBe("回复要简短");
+    fireEvent.click(createBtn);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills/new"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("textbox", { name: skillsEnglish.content })).toBeTruthy();
+    expect(container.querySelector("[data-settings-sticky-footer]")).not.toBeNull();
   } finally {
     query.clear();
   }
 });
 
-it("filters skills by source and renders source, overridden, and timestamp states", async () => {
+it("previews Markdown headings and content on the dedicated new skill page and submits via POST /api/v1/skills", async () => {
+  const created: Skill = {
+    id: "reply_brief",
+    name: "简短回复",
+    description: "测试",
+    content: "## 步骤\n\n1. 回复要简短",
+    source: "user",
+    readOnly: false,
+    disabled: false,
+    overridden: false,
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/skills/{id}") return reply(created);
+    return reply({ items: [], pagination: {} });
+  });
+  const postSpy = vi.spyOn(client, "POST").mockResolvedValue(reply(created));
+
+  const { query, router } = mountSkillsRouter("/ai/skills/new");
+  try {
+    const idInput = await screen.findByLabelText(/^ID/);
+    const nameInput = screen.getByLabelText(/^名称/);
+    const bodyInput = screen.getByRole("textbox", { name: skillsChinese.content });
+    fireEvent.change(idInput, { target: { value: "reply_brief" } });
+    fireEvent.change(nameInput, { target: { value: "简短回复" } });
+    fireEvent.change(bodyInput, { target: { value: "## 步骤\n\n1. 回复要简短" } });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: skillsChinese.preview }));
+    expect(await screen.findByRole("heading", { name: "步骤", level: 2 })).toBeTruthy();
+    expect(screen.getByRole("listitem").textContent).toBe("回复要简短");
+
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.create }));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/api/v1/skills", {
+        body: { id: "reply_brief", name: "简短回复", description: "", content: "## 步骤\n\n1. 回复要简短" },
+      });
+    });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills/reply_brief"));
+  } finally {
+    query.clear();
+  }
+});
+
+it("renders two-line left-aligned skill names without descriptions, avoids after:inset-0, hides updated column below 1000px, and filters by source and channel", async () => {
   chooseLocale("en");
-  vi.spyOn(client, "GET").mockResolvedValue(reply({ items: sampleSkills, pagination: {} }));
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={query}><SkillsPage /></QueryClientProvider>);
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/channels") {
+      return reply({
+        items: [
+          { id: "ch_01k00000000000000000000001", type: "discord", name: "Discord Work", online: false },
+          { id: "ch_tg", type: "telegram", name: "Telegram Support", online: true },
+        ],
+        pagination: {},
+      });
+    }
+    return reply({ items: sampleSkills, pagination: {} });
+  });
+  const { query, router, container } = mountSkillsRouter("/ai/skills");
   try {
     expect(await screen.findByText("Analyze Summary")).toBeTruthy();
-    expect(screen.getByText("Clean Builtin")).toBeTruthy();
-    expect(screen.getByText("Agent Learned")).toBeTruthy();
-    expect(screen.getByText("Reply Style")).toBeTruthy();
+    expect(screen.getByText("/analyze-summary")).toBeTruthy();
+    expect(screen.queryByText("Built-in methodology")).toBeNull();
+    expect(screen.queryByText("User custom rule")).toBeNull();
+
+    const nameBtn = screen.getByRole("button", { name: formatMessage(skillsEnglish.editRow, { name: "Analyze Summary" }) });
+    expect(nameBtn.className).toContain("text-left");
+    expect(nameBtn.className).toContain("truncate");
+    expect(nameBtn.className).not.toContain("after:inset-0");
+    expect(container.querySelector("[class*='after:inset-0']")).toBeNull();
+
+    const updatedHeader = screen.getByRole("columnheader", { name: skillsEnglish.updated });
+    expect(updatedHeader.className).toContain("hidden");
+    expect(updatedHeader.className).toContain("min-[1000px]:table-cell");
 
     const cleanRow = screen.getByText("Clean Builtin").closest("tr")!;
     expect(cleanRow.textContent).toContain("—");
@@ -156,46 +267,42 @@ it("filters skills by source and renders source, overridden, and timestamp state
     expect(within(overriddenRow).getByText("Built-in")).toBeTruthy();
     expect(within(overriddenRow).getByText("Customized")).toBeTruthy();
 
-    const agentRow = screen.getByText("Agent Learned").closest("tr")!;
-    expect(within(agentRow).getByText("Agent")).toBeTruthy();
-
-    const userRow = screen.getByText("Reply Style").closest("tr")!;
-    expect(within(userRow).getByText("Custom")).toBeTruthy();
+    const pageRoot = container.querySelector("[data-page-content]")!;
+    fireEvent.click(pageRoot);
+    expect(router.state.location.pathname).toBe("/ai/skills");
 
     const filterGroup = screen.getByRole("group");
     fireEvent.click(within(filterGroup).getByRole("button", { name: /^Built-in/ }));
     expect(screen.getByText("Analyze Summary")).toBeTruthy();
-    expect(screen.getByText("Clean Builtin")).toBeTruthy();
     expect(screen.queryByText("Agent Learned")).toBeNull();
-    expect(screen.queryByText("Reply Style")).toBeNull();
+    fireEvent.click(within(filterGroup).getByRole("button", { name: /^All/ }));
 
-    fireEvent.click(within(filterGroup).getByRole("button", { name: /^Agent/ }));
-    expect(screen.getByText("Agent Learned")).toBeTruthy();
+    const channelSelect = screen.getByRole("combobox", { name: skillsEnglish.channelFilter });
+    fireEvent.change(channelSelect, { target: { value: "ch_tg" } });
+    await waitFor(() => expect((router.state.location.search as { channel?: string }).channel).toBe("ch_tg"));
+    expect(screen.getByText("Telegram Format")).toBeTruthy();
+    expect(screen.queryByText("Channel Reply")).toBeNull();
     expect(screen.queryByText("Analyze Summary")).toBeNull();
 
-    fireEvent.click(within(filterGroup).getByRole("button", { name: /^Custom/ }));
-    expect(screen.getByText("Reply Style")).toBeTruthy();
-    expect(screen.queryByText("Agent Learned")).toBeNull();
-
-    fireEvent.click(within(filterGroup).getByRole("button", { name: /^All/ }));
+    fireEvent.click(screen.getByRole("button", { name: skillsEnglish.clearChannelFilter }));
+    await waitFor(() => expect((router.state.location.search as { channel?: string }).channel).toBeUndefined());
     expect(screen.getByText("Analyze Summary")).toBeTruthy();
-    expect(screen.getByText("Reply Style")).toBeTruthy();
+    expect(screen.getByText("Channel Reply")).toBeTruthy();
   } finally {
     query.clear();
   }
 });
 
-it("filters plugin and channel skills, shows origin and offline badges, toggles switch, and opens read-only preview", async () => {
+it("filters plugin and channel skills, toggles switch without navigating, and opens full-page read-only skill reader", async () => {
   chooseLocale("en");
   const pluginSkill = sampleSkills.find((s) => s.source === "plugin")!;
-  const channelSkill = sampleSkills.find((s) => s.source === "channel")!;
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
     if (path === "/api/v1/skills/{id}") return reply(pluginSkill);
+    if (path === "/api/v1/channels") return reply({ items: [], pagination: {} });
     return reply({ items: sampleSkills, pagination: {} });
   });
   const putSpy = vi.spyOn(client, "PUT").mockResolvedValue(reply({ ...pluginSkill, disabled: true }));
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={query}><SkillsPage /></QueryClientProvider>);
+  const { query, router } = mountSkillsRouter("/ai/skills");
   try {
     const pluginRow = (await screen.findByText("Plugin Triage")).closest("tr")!;
     expect(within(pluginRow).getByText("Plugin · acme")).toBeTruthy();
@@ -204,82 +311,51 @@ it("filters plugin and channel skills, shows origin and offline badges, toggles 
     expect(within(channelRow).getByText("Channel · Discord Work")).toBeTruthy();
     expect(within(channelRow).getByText("Offline")).toBeTruthy();
 
-    const filterGroup = screen.getByRole("group");
-    fireEvent.click(within(filterGroup).getByRole("button", { name: /^Plugins/ }));
-    expect(screen.getByText("Plugin Triage")).toBeTruthy();
-    expect(screen.queryByText("Channel Reply")).toBeNull();
-    expect(screen.queryByText("Reply Style")).toBeNull();
-
-    fireEvent.click(within(filterGroup).getByRole("button", { name: /^Channels/ }));
-    expect(screen.getByText("Channel Reply")).toBeTruthy();
-    expect(screen.queryByText("Plugin Triage")).toBeNull();
-
-    fireEvent.click(within(filterGroup).getByRole("button", { name: /^All/ }));
-
-    const pluginSwitch = within(screen.getByText("Plugin Triage").closest("tr")!).getByRole("switch");
+    const pluginSwitch = within(pluginRow).getByRole("switch");
+    expect(pluginSwitch.getAttribute("data-state")).toBe("checked");
     fireEvent.click(pluginSwitch);
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(putSpy).toHaveBeenCalledWith("/api/v1/skills/{id}", {
         params: { path: { id: "acme.triage" } },
         body: { disabled: true },
       });
     });
-
-    const pluginMenuBtn = screen.getByRole("button", { name: formatMessage(operationsControlsEnglish.actionsFor, { name: "Plugin Triage" }) });
-    fireEvent.pointerDown(pluginMenuBtn, { button: 0, ctrlKey: false, pointerType: "mouse" });
-    expect(screen.queryByRole("menuitem", { name: skillsEnglish.deleteAction })).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: /Reset to default/ })).toBeNull();
-    const viewItem = await screen.findByRole("menuitem", { name: "View" });
-    fireEvent.click(viewItem);
-
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Plugin · acme")).toBeTruthy();
-    const rawTab = await within(dialog).findByRole("tab", { name: "Raw" });
-    expect(within(dialog).queryByRole("button", { name: skillsEnglish.save })).toBeNull();
-    expect(within(dialog).queryByRole("button", { name: skillsEnglish.delete })).toBeNull();
-    expect(within(dialog).getAllByRole("button", { name: "Close" }).length).toBeGreaterThanOrEqual(1);
-    fireEvent.mouseDown(rawTab);
-    expect(within(dialog).getByText(/Check priority\./)).toBeTruthy();
-    expect(channelSkill.offline).toBe(true);
-  } finally {
-    query.clear();
-  }
-});
-
-it("toggles skill disabled state via switch with PUT /api/v1/skills/{id}", async () => {
-  chooseLocale("en");
-  vi.spyOn(client, "GET").mockResolvedValue(reply({ items: sampleSkills, pagination: {} }));
-  const putSpy = vi.spyOn(client, "PUT").mockResolvedValue(reply({ ...sampleSkills[0], disabled: true }));
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={query}><SkillsPage /></QueryClientProvider>);
-  try {
-    const enabledRow = (await screen.findByText("Analyze Summary")).closest("tr")!;
-    const enabledSwitch = within(enabledRow).getByRole("switch");
-    expect(enabledSwitch.getAttribute("data-state")).toBe("checked");
-    fireEvent.click(enabledSwitch);
-    await vi.waitFor(() => {
-      expect(putSpy).toHaveBeenCalledWith("/api/v1/skills/{id}", {
-        params: { path: { id: "analyze-summary" } },
-        body: { disabled: true },
-      });
-    });
+    expect(router.state.location.pathname).toBe("/ai/skills");
 
     const disabledRow = screen.getByText("Clean Builtin").closest("tr")!;
     const disabledSwitch = within(disabledRow).getByRole("switch");
     expect(disabledSwitch.getAttribute("data-state")).toBe("unchecked");
     fireEvent.click(disabledSwitch);
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(putSpy).toHaveBeenCalledWith("/api/v1/skills/{id}", {
         params: { path: { id: "builtin-clean" } },
         body: { disabled: false },
       });
     });
+    expect(router.state.location.pathname).toBe("/ai/skills");
+
+    const pluginMenuBtn = screen.getByRole("button", {
+      name: formatMessage(operationsControlsEnglish.actionsFor, { name: "Plugin Triage" }),
+    });
+    fireEvent.pointerDown(pluginMenuBtn, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    expect(screen.queryByRole("menuitem", { name: skillsEnglish.deleteAction })).toBeNull();
+    const viewItem = await screen.findByRole("menuitem", { name: "View" });
+    fireEvent.click(viewItem);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills/acme.triage"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByText("Plugin · acme")).toBeTruthy();
+    expect(screen.getByText(skillsEnglish.readOnlyBadge)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: skillsEnglish.save })).toBeNull();
+    const rawTab = screen.getByRole("tab", { name: "Raw" });
+    fireEvent.mouseDown(rawTab);
+    expect(screen.getByText(/Check priority\./)).toBeTruthy();
   } finally {
     query.clear();
   }
 });
 
-it("hides delete on builtin rows and resets overridden builtin via row menu and dialog", async () => {
+it("resets overridden builtin skill from row menu and from full-page editor with confirmation", async () => {
   chooseLocale("en");
   const resetResp: Skill = {
     ...sampleSkills[0],
@@ -291,56 +367,53 @@ it("hides delete on builtin rows and resets overridden builtin via row menu and 
   let detailSkill: Skill = sampleSkills[0];
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
     if (path === "/api/v1/skills/{id}") return reply(detailSkill);
+    if (path === "/api/v1/channels") return reply({ items: [], pagination: {} });
     return reply({ items: sampleSkills, pagination: {} });
   });
   const postSpy = vi.spyOn(client, "POST").mockImplementation(async () => {
     detailSkill = resetResp;
     return reply(resetResp);
   });
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={query}><SkillsPage /></QueryClientProvider>);
+  const { query, router } = mountSkillsRouter("/ai/skills");
   try {
     await screen.findByText("Analyze Summary");
 
-    const builtinMenuBtn = screen.getByRole("button", { name: formatMessage(operationsControlsEnglish.actionsFor, { name: "Analyze Summary" }) });
+    const builtinMenuBtn = screen.getByRole("button", {
+      name: formatMessage(operationsControlsEnglish.actionsFor, { name: "Analyze Summary" }),
+    });
     fireEvent.pointerDown(builtinMenuBtn, { button: 0, ctrlKey: false, pointerType: "mouse" });
     expect(screen.queryByRole("menuitem", { name: skillsEnglish.deleteAction })).toBeNull();
-    const resetMenuItem = await screen.findByRole("menuitem", { name: /Reset to default/ });
-    fireEvent.click(resetMenuItem);
-
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Reset to default/ }));
     const alertDialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(alertDialog).getByRole("button", { name: /^Reset/ }));
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(postSpy).toHaveBeenCalledWith("/api/v1/skills/{id}/reset", {
         params: { path: { id: "analyze-summary" } },
       });
-    });
-    await vi.waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).toBeNull();
     });
 
     detailSkill = sampleSkills[0];
     postSpy.mockClear();
     fireEvent.click(screen.getByRole("button", { name: formatMessage(skillsEnglish.editRow, { name: "Analyze Summary" }) }));
-    const editDialog = await screen.findByRole("dialog");
-    expect(within(editDialog).getByText("Built-in")).toBeTruthy();
-    expect(within(editDialog).getByText("Customized")).toBeTruthy();
-    const resetBtn = await within(editDialog).findByRole("button", { name: "Reset to default" });
-    fireEvent.click(resetBtn);
-    await vi.waitFor(() => {
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills/analyze-summary"));
+    expect(await screen.findByText("Customized")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reset to default" }));
+    const pageConfirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(pageConfirm).getByRole("button", { name: /^Reset/ }));
+    await waitFor(() => {
       expect(postSpy).toHaveBeenCalledWith("/api/v1/skills/{id}/reset", {
         params: { path: { id: "analyze-summary" } },
       });
     });
-    await vi.waitFor(() => {
-      expect((within(editDialog).getByRole("textbox", { name: skillsEnglish.content }) as HTMLTextAreaElement).value).toBe("# Restored default body");
+    await waitFor(() => {
+      expect((screen.getByRole("textbox", { name: skillsEnglish.content }) as HTMLTextAreaElement).value).toBe("# Restored default body");
     });
   } finally {
     query.clear();
   }
 });
 
-it("detaches a plugin skill via shared confirm dialog with reference count warning and opens detached skill editor from toast action", async () => {
+it("detaches a plugin skill from full-page detail via confirm dialog and navigates to the new editable copy", async () => {
   const pluginSkill: Skill = {
     id: "daily-chat-analyst.daily-brief",
     name: "每日摘要",
@@ -371,6 +444,7 @@ it("detaches a plugin skill via shared confirm dialog with reference count warni
       const id = init?.params?.path?.id;
       return reply(id === copiedSkill.id ? copiedSkill : pluginSkill);
     }
+    if (path === "/api/v1/channels") return reply({ items: [], pagination: {} });
     return reply({ items: currentSkills, pagination: {} });
   });
   const postSpy = vi.spyOn(client, "POST").mockImplementation(async (path: string) => {
@@ -382,61 +456,30 @@ it("detaches a plugin skill via shared confirm dialog with reference count warni
   });
   const toastSpy = vi.spyOn(toast, "success");
 
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const root = createRootRoute();
-  const skillsRoute = createRoute({ getParentRoute: () => root, path: "/settings/skills", component: SkillsPage });
-  const pluginRoute = createRoute({
-    getParentRoute: () => root,
-    path: "/settings/plugins/installed/$name",
-    validateSearch: (s: Record<string, unknown>) => ({ tab: typeof s.tab === "string" ? s.tab : undefined }),
-    component: () => <div>Plugin Skills Tab</div>,
-  });
-  const router = createRouter({
-    routeTree: root.addChildren([skillsRoute, pluginRoute]),
-    history: createMemoryHistory({ initialEntries: ["/settings/skills"] }),
-  });
-
-  render(
-    <QueryClientProvider client={query}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  );
+  const { query, router } = mountSkillsRouter("/ai/skills");
   try {
     expect(await screen.findByText("每日摘要")).toBeTruthy();
     expect(screen.getByText("/daily-chat-analyst.daily-brief")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "查看 每日摘要" }));
-    const previewDialog = await screen.findByRole("dialog");
-    expect(await within(previewDialog).findByText("/daily-chat-analyst.daily-brief")).toBeTruthy();
-
-    fireEvent.click(within(previewDialog).getByRole("button", { name: "复制" }));
-    const confirmDialog = await screen.findByRole("dialog", { name: "复制「每日摘要」？" });
-    expect(confirmDialog.textContent).toContain("将创建你的独立副本并停用插件原版，避免 Agent 看到重复技能。");
-    expect(confirmDialog.textContent).toContain("同插件内有 2 个启用中的 Bot 或规则正在引用原技能。");
-
-    fireEvent.click(within(confirmDialog).getByRole("button", { name: "复制" }));
-    await waitFor(() => {
-      expect(postSpy).toHaveBeenCalledWith("/api/v1/skills/{id}/detach", {
-        params: { path: { id: "daily-chat-analyst.daily-brief" } },
-      });
-    });
-
-    const detachToastCall = toastSpy.mock.calls.find(([msg]) => msg === "已复制，插件原版已停用");
-    expect(detachToastCall).toBeTruthy();
-    const toastAction = (detachToastCall?.[1] as { action?: { label: string; onClick: () => void } } | undefined)?.action;
-    expect(toastAction?.label).toBe("编辑");
-    toastAction?.onClick();
-
-    const editDialog = await screen.findByRole("dialog", { name: /编辑技能 daily_brief_copy/ });
-    expect(editDialog).toBeTruthy();
-    fireEvent.click(await within(editDialog).findByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: /插件 · daily-chat-analyst/ }));
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/settings/plugins/installed/daily-chat-analyst");
       expect((router.state.location.search as { tab?: string }).tab).toBe("skills");
     });
+
+    await router.navigate({ to: "/ai/skills/$skillID", params: { skillID: pluginSkill.id } });
+    fireEvent.click(await screen.findByRole("button", { name: skillsChinese.copyToMySkills }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "复制「每日摘要」？" });
+    expect(confirmDialog.textContent).toContain("同插件内有 2 个启用中的 Bot 或规则正在引用原技能。");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "复制" }));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/api/v1/skills/{id}/detach", {
+        params: { path: { id: "daily-chat-analyst.daily-brief" } },
+      });
+    });
+    expect(toastSpy).toHaveBeenCalledWith("已复制，插件原版已停用");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills/daily_brief_copy"));
+    expect(await screen.findByDisplayValue("每日摘要 副本")).toBeTruthy();
   } finally {
     query.clear();
   }
