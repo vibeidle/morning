@@ -238,9 +238,9 @@ func syncStreamResponse(seq int64, name string) *http.Response {
 	}
 }
 
+// advancePastPeriodicSlot moves virtual time just past this channel's hourly slot
+// so short observation windows cannot collide with periodic reconciliation.
 func advancePastPeriodicSlot(id base.ChannelID) {
-	// Move virtual time just past this channel's hourly slot so short observation windows
-	// cannot collide with a random channel ID's periodic reconciliation timer.
 	time.Sleep(time.Until(nextPeriodicSync(time.Now(), string(id))) + time.Second)
 }
 
@@ -323,7 +323,6 @@ func TestRunConnectedFailureBackoffIgnoresDeltaConflictsAndCapsAtFiveMinutes(t *
 
 			synctest.Wait()
 
-			// Expected failure retry backoff sequence: 1s -> 5s -> 30s -> 60s -> 300s -> 300s (capped).
 			wantDelays := []time.Duration{
 				time.Second,
 				5 * time.Second,
@@ -333,7 +332,6 @@ func TestRunConnectedFailureBackoffIgnoresDeltaConflictsAndCapsAtFiveMinutes(t *
 				5 * time.Minute,
 			}
 			for i, delay := range wantDelays {
-				// Flood delta conflicts mid-backoff: must NOT interrupt wait or reset attempt.
 				half := delay / 2
 				time.Sleep(half)
 				synctest.Wait()
@@ -378,15 +376,10 @@ func TestRunConnectedFailureBackoffIgnoresDeltaConflictsAndCapsAtFiveMinutes(t *
 				}
 			}
 
-			// Now in capped 300s backoff. Verify a tool-list invalidation merged with a delta conflict
-			// interrupts the 300s wait and resets attempt back to 0 (next failure backs off 1s, not 300s).
-			// Hold the next failed call briefly so Invalidate + applySyncDelta coalesce in syncWake
-			// before RunConnected enters its backoff select, proving conflict does not overwrite toolsChanged.
 			mu.Lock()
 			holdNext = true
 			mu.Unlock()
 
-			// Wait 300s so the held call starts while attempt is still at the capped 300s level.
 			time.Sleep(5 * time.Minute)
 			<-entered
 			s.Invalidate(string(id))
@@ -399,7 +392,6 @@ func TestRunConnectedFailureBackoffIgnoresDeltaConflictsAndCapsAtFiveMinutes(t *
 			close(release)
 			synctest.Wait()
 
-			// Cooldown from finished is 30s (much shorter than 300s backoff).
 			time.Sleep(29 * time.Second)
 			synctest.Wait()
 			mu.Lock()
@@ -418,7 +410,6 @@ func TestRunConnectedFailureBackoffIgnoresDeltaConflictsAndCapsAtFiveMinutes(t *
 				t.Fatalf("tool invalidation merged with conflict did not interrupt 300s backoff: calls=%d, want %d", afterToolsWake, beforeReset+1)
 			}
 
-			// Because attempt was reset to 0, the next retry must fire after 1s (not 300s).
 			time.Sleep(time.Second)
 			synctest.Wait()
 			mu.Lock()
@@ -441,7 +432,6 @@ func TestRunConnectedCooldownMeasuredFromFinished(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer hub.Close()
-			// Leave SyncCooldown zero to exercise the default 30s cooldown.
 			s, err := New(1, ToolConfig{Timeout: 2 * time.Minute}, store, nil, hub)
 			if err != nil {
 				t.Fatal(err)
@@ -457,7 +447,6 @@ func TestRunConnectedCooldownMeasuredFromFinished(t *testing.T) {
 			transport := streamTransport(func(r *http.Request) (*http.Response, error) {
 				n := calls.Add(1)
 				if n == 1 {
-					// Take 45s (> 30s cooldown) so cooldown based on started would be 0.
 					time.Sleep(45 * time.Second)
 					return syncStreamResponse(1, "slow-initial"), nil
 				}
@@ -482,13 +471,11 @@ func TestRunConnectedCooldownMeasuredFromFinished(t *testing.T) {
 				t.Fatalf("initial sync calls = %d, want 1", got)
 			}
 
-			// Trigger a valid conflict (seq 3 > LastAppliedSeq 1) right after the 45s sync finished.
 			if err := s.applySyncDelta(t.Context(), string(id), model.SyncDelta{Seq: 3}); !errors.Is(err, base.ErrSyncInvalid) {
 				t.Fatalf("applySyncDelta err = %v, want ErrSyncInvalid", err)
 			}
 			synctest.Wait()
 
-			// Must still respect the full 30s cooldown from finished (not 0 from started).
 			time.Sleep(29 * time.Second)
 			synctest.Wait()
 			if got := calls.Load(); got != 1 {
@@ -566,7 +553,6 @@ func TestRunConnectedDropsStaleConflictSeqAfterSuccess(t *testing.T) {
 			defer func() { cancel(); <-done }()
 
 			<-sync1Entered
-			// Queue stale conflicts (seq 5 and seq 10 <= committed 10) while sync #1 is in flight.
 			for _, seq := range []int64{5, 10} {
 				if err := s.applySyncDelta(t.Context(), string(id), model.SyncDelta{Seq: seq}); !errors.Is(err, base.ErrSyncInvalid) {
 					t.Fatalf("in-flight delta seq %d err = %v, want ErrSyncInvalid", seq, err)
@@ -575,21 +561,17 @@ func TestRunConnectedDropsStaleConflictSeqAfterSuccess(t *testing.T) {
 			close(sync1Release)
 			synctest.Wait()
 
-			// Even past the 30s cooldown, stale conflicts <= LastAppliedSeq (10) must NOT trigger a second full sync.
 			time.Sleep(35 * time.Second)
 			synctest.Wait()
 			if got := calls.Load(); got != 1 {
 				t.Fatalf("stale conflicts <= LastAppliedSeq triggered redundant sync: calls=%d, want 1", got)
 			}
 
-			// A conflict with seq 12 (> 10) MUST trigger sync #2 immediately (cooldown already passed).
 			if err := s.applySyncDelta(t.Context(), string(id), model.SyncDelta{Seq: 12}); !errors.Is(err, base.ErrSyncInvalid) {
 				t.Fatalf("delta seq 12 err = %v, want ErrSyncInvalid", err)
 			}
 			<-sync2Entered
 
-			// While sync #2 (which will commit seq 11) is in flight, queue seq 12 then seq 9.
-			// Max seq must be preserved as 12 (> 11), so sync #3 MUST run after cooldown.
 			for _, seq := range []int64{12, 9} {
 				if err := s.applySyncDelta(t.Context(), string(id), model.SyncDelta{Seq: seq}); !errors.Is(err, base.ErrSyncInvalid) {
 					t.Fatalf("in-flight delta seq %d err = %v, want ErrSyncInvalid", seq, err)
@@ -648,7 +630,6 @@ func TestRunConnectedToolsWakeNotOverwrittenByDeltaConflict(t *testing.T) {
 			s.mu.Lock()
 			binding := s.bindings[id]
 			binding.ready, binding.noHeartbeatExpiry, binding.session, binding.client = true, true, session, channelclient.New(transport, time.Minute)
-			// Start WITHOUT ToolSyncPull declared so RunConnected parks waiting for tool invalidation.
 			s.tools[id] = toolCache{}
 			s.mu.Unlock()
 
@@ -664,7 +645,6 @@ func TestRunConnectedToolsWakeNotOverwrittenByDeltaConflict(t *testing.T) {
 				t.Fatalf("sync ran before sync.pull was declared: calls=%d", got)
 			}
 
-			// Declare sync.pull and send tool invalidation followed immediately by a conflict delta.
 			s.mu.Lock()
 			s.tools[id] = toolCache{items: []cachedTool{{spec: channelclient.ToolSpec{Name: channelclient.ToolSyncPull}}}}
 			s.mu.Unlock()
@@ -673,8 +653,6 @@ func TestRunConnectedToolsWakeNotOverwrittenByDeltaConflict(t *testing.T) {
 
 			<-sync1Entered
 
-			// While sync #1 (committing seq 10) is in flight, send tool invalidation FIRST and a stale conflict
-			// (seq 5 <= 10) SECOND. The stale conflict must NOT overwrite the toolsChanged flag.
 			s.Invalidate(string(id))
 			if err := s.applySyncDelta(t.Context(), string(id), model.SyncDelta{Seq: 5}); !errors.Is(err, base.ErrSyncInvalid) {
 				t.Fatalf("in-flight delta err = %v, want ErrSyncInvalid", err)
@@ -721,7 +699,6 @@ func TestRunConnectedRefreshFlagExplicitlyPeriodicOnly(t *testing.T) {
 				call := len(refreshFlags)
 				mu.Unlock()
 				if call == 2 {
-					// Fail the hourly periodic sync so we can verify its retry uses refresh=false.
 					return &http.Response{
 						StatusCode: http.StatusInternalServerError,
 						Header:     http.Header{"Content-Type": {"application/json"}},
@@ -741,19 +718,15 @@ func TestRunConnectedRefreshFlagExplicitlyPeriodicOnly(t *testing.T) {
 			go func() { defer close(done); s.RunConnected(ctx, binding.info) }()
 			defer func() { cancel(); <-done }()
 
-			// Call 1: initial sync (refresh=false).
 			synctest.Wait()
 
-			// Advance to hourly periodic sync -> Call 2 (refresh=true), which fails.
 			waitPeriodic := time.Until(nextPeriodicSync(time.Now(), string(id)))
 			time.Sleep(waitPeriodic)
 			synctest.Wait()
 
-			// Retry after 1s -> Call 3 (refresh=false), which succeeds.
 			time.Sleep(time.Second)
 			synctest.Wait()
 
-			// Conflict wake after cooldown -> Call 4 (refresh=false).
 			time.Sleep(30 * time.Second)
 			synctest.Wait()
 			if err := s.applySyncDelta(t.Context(), string(id), model.SyncDelta{Seq: 10}); !errors.Is(err, base.ErrSyncInvalid) {
@@ -826,7 +799,6 @@ func TestRunConnectedIdleSeqRegressionTriggersRecovery(t *testing.T) {
 				t.Fatalf("initial sync calls = %d, want 1", got)
 			}
 
-			// Advance baseline to seq 2 via a normal incremental delta while RunConnected is idle.
 			if err := s.WithSession(t.Context(), id, "fixture", func(sctx context.Context, _ model.Channel) error {
 				return s.applySyncDelta(sctx, string(id), model.SyncDelta{
 					Seq:      2,
@@ -840,8 +812,6 @@ func TestRunConnectedIdleSeqRegressionTriggersRecovery(t *testing.T) {
 				t.Fatalf("sync state after delta = (%+v, %v), want LastAppliedSeq=2", state, err)
 			}
 
-			// Source rebuilds and emits a normal delta whose seq regressed (1 < LastAppliedSeq 2) while idle.
-			// Must return conflict AND schedule full recovery after cooldown.
 			if err := s.applySyncDelta(t.Context(), string(id), model.SyncDelta{
 				Seq:      1,
 				Contacts: []model.Contact{{ID: "alice", Name: "rebuilt-delta"}},
@@ -850,7 +820,6 @@ func TestRunConnectedIdleSeqRegressionTriggersRecovery(t *testing.T) {
 			}
 			synctest.Wait()
 
-			// Still within 30s cooldown from initial sync finished.
 			time.Sleep(29 * time.Second)
 			synctest.Wait()
 			if got := calls.Load(); got != 1 {
@@ -867,8 +836,6 @@ func TestRunConnectedIdleSeqRegressionTriggersRecovery(t *testing.T) {
 				t.Fatalf("contact after idle seq regression recovery = (%+v, %v), want name %q", row, err, "recovered-latest")
 			}
 
-			// Trigger call #3 (which fails and enters 1s retry backoff) via a new conflict after cooldown,
-			// then verify that BOTH regressed (seq 1 < 3) and forward (seq 9 > 3) conflicts obey the backoff timer.
 			time.Sleep(30 * time.Second)
 			synctest.Wait()
 			if err := s.applySyncDelta(t.Context(), string(id), model.SyncDelta{Seq: 1}); !errors.Is(err, base.ErrSyncInvalid) {
