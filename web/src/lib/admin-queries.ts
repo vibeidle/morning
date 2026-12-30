@@ -6,6 +6,7 @@ type Settings = Schemas["http.SettingsResp"];
 
 export const adminKeys = {
   apiKeys: () => ["admin", "apikeys"] as const,
+  apiKeyDetail: (id: string) => ["admin", "apikey", id] as const,
   apiKeysSummary: () => ["admin", "apikeys-summary"] as const,
   storages: () => ["admin", "storages"] as const,
   storageSettings: () => ["admin", "storage-settings"] as const,

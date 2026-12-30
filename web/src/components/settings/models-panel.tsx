@@ -1,11 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
-  ArrowLeft,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Plus,
-  RefreshCw,
   Search,
   SlidersHorizontal,
   Star,
@@ -13,20 +12,18 @@ import {
   XCircle,
   Zap,
 } from "lucide-react";
-import { useMemo, useState, type ClipboardEvent, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { useId, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ModelVendorIcon, ProviderVendorIcon } from "@/components/model-vendor-icon";
 import { ModelSelect } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/dialog";
 import { Badge, LoadError, Skeleton, Spinner, StatusDot } from "@/components/ui/display";
-import { Checkbox, Field, Input, NativeSelect, Switch } from "@/components/ui/form";
+import { Checkbox, Field, FormRow, FormSection, Input, Switch } from "@/components/ui/form";
 import { Tip } from "@/components/ui/menu";
-import { client, errorMessage, unwrap, type AvailableModel, type ModelProvider, type Schemas } from "@/lib/api";
+import { client, errorMessage, unwrap, type ModelProvider, type Schemas } from "@/lib/api";
 import {
   businessSettingsQuery,
-  customProtocolPresets,
-  discoverModels,
   expandAvailableModels,
   findCatalogInfo,
   formatTokenCount,
@@ -34,67 +31,56 @@ import {
   hostOfURL,
   inferModelCapabilities,
   matchExpandedModel,
+  matchProviderPreset,
   modelCatalogQuery,
   modelKeys,
   modelPresetsQuery,
   modelProvidersQuery,
   modelsQuery,
-  parseSmartPaste,
-  uniqueProviderID,
   type ExpandedAvailableModel,
   type TileGroupKey,
 } from "@/lib/models";
 import { groupModels, inferModelMaker, searchModels } from "@/lib/model-search";
 import {
-  applyModelCapabilityOverride,
-  buildCreateProviderModels,
-  buildDiscoveryRefreshPayload,
   buildProviderUpdatePayload,
-  createProviderEditDraft,
-  reduceImportDraft,
-  reduceProviderEditDraft,
-  selectProviderEditSummary,
-  type ConnectView,
+  hasModelCapabilityOverride,
   type ConnectionValidationErrorCode,
-  type ImportDraft,
-  type ImportDraftInput,
   type ModelBulkAction,
   type ModelCapabilityOverride,
   type ModelViewTab,
-  type ProviderEditDraft,
 } from "@/lib/provider-draft";
 import { cn, formatSpan } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { modelsChinese, modelsEnglish } from "@/locales/models";
 import { useLocale } from "@/locales/runtime";
 
-function useText() {
+export function useModelsText() {
   return useLocale() === "zh-Hans" ? modelsChinese : modelsEnglish;
 }
 
-type ModelsText = typeof modelsEnglish | typeof modelsChinese;
-type ProviderModel = Schemas["http.ProviderModelConfig"];
-type ModelInfo = Schemas["http.ModelInfoResp"];
-type Preset = Schemas["http.ModelPresetResp"];
+export type ModelsText = typeof modelsEnglish | typeof modelsChinese;
+export type ProviderModel = Schemas["http.ProviderModelConfig"];
+export type ModelInfo = Schemas["http.ModelInfoResp"];
+export type Preset = Schemas["http.ModelPresetResp"];
 type CheckResult = Schemas["http.ModelCheckResp"];
 
-const INPUT_MODALITY_KEYS = ["text", "image", "file", "audio", "video"] as const;
+export const INPUT_MODALITY_KEYS = ["text", "image", "file", "audio", "video"] as const;
 const AVAILABLE_MODELS_PREVIEW_LIMIT = 8;
 
-function invalidateModelQueries(queryClient: ReturnType<typeof useQueryClient>) {
+export function invalidateModelQueries(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: modelKeys.providers() });
   void queryClient.invalidateQueries({ queryKey: modelKeys.all() });
   void queryClient.invalidateQueries({ queryKey: modelKeys.businessSettings() });
 }
 
-function localizedPresetName(presetID: string, preset: Preset | undefined, t: ModelsText): string {
+export function localizedPresetName(presetID: string, preset: Preset | undefined, t: ModelsText): string {
   if (presetID === "volcengine") return t.presetVolcengine;
   if (presetID === "dashscope") return t.presetDashscope;
   if (presetID === "bedrock") return t.presetBedrock;
   return preset?.name ?? presetID;
 }
 
-function connectionErrorText(code: ConnectionValidationErrorCode, t: ModelsText): string {
+export function connectionErrorText(code: ConnectionValidationErrorCode, t: ModelsText): string {
   if (code === "name-required") return t.nameRequired;
   if (code === "api-address-required") return t.apiAddressRequired;
   if (code === "moved-key") return t.movedKeyHint;
@@ -102,8 +88,8 @@ function connectionErrorText(code: ConnectionValidationErrorCode, t: ModelsText)
 }
 
 /** CheckButton sends one minimal request; it may incur provider charges. */
-function CheckButton({ modelID, providerID, ariaLabel }: { modelID: string; providerID?: string; ariaLabel?: string }) {
-  const t = useText();
+export function CheckButton({ modelID, providerID, ariaLabel }: { modelID: string; providerID?: string; ariaLabel?: string }) {
+  const t = useModelsText();
   const [result, setResult] = useState<CheckResult>();
   const check = useMutation({
     mutationFn: () => unwrap<CheckResult>(client.POST("/api/v1/model-check", { body: { modelID, providerID } })),
@@ -147,324 +133,21 @@ function CheckButton({ modelID, providerID, ariaLabel }: { modelID: string; prov
   );
 }
 
-/** Section 1: single-slot default model card + 1-click logical test. */
-function DefaultModelCard() {
-  const t = useText();
-  const queryClient = useQueryClient();
-  const settings = useQuery(businessSettingsQuery());
-  const defaultModelID = settings.data?.defaultModelID ?? "";
-  const save = useMutation({
-    mutationFn: (nextID: string) => unwrap(client.PUT("/api/v1/settings", { body: { defaultModelID: nextID } })),
-    onSuccess: () => {
-      toast.success(t.savedDefault);
-      void queryClient.invalidateQueries({ queryKey: modelKeys.businessSettings() });
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
-
-  return (
-    <section data-section="default-model" className="border-b pb-5">
-      {settings.error ? (
-        <LoadError resource="settings" error={settings.error} onRetry={() => settings.refetch()} />
-      ) : (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">{t.defaultModel}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">{t.defaultModelHint}</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-            <div className="w-72 max-w-full">
-              <ModelSelect value={defaultModelID} emptyLabel={t.unspecified} triggerIconSize={15} onChange={(v) => save.mutate(v)} />
-            </div>
-            {save.isPending && <Spinner className="size-4" />}
-            {defaultModelID && <CheckButton key={defaultModelID} modelID={defaultModelID} ariaLabel={formatMessage(t.testModel, { id: defaultModelID })} />}
-          </div>
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** Section 2: expanded Available Models view with multi-provider split and per-provider inline actions. */
-function AvailableModelsSection({
-  defaultModelID,
-  onSelectProvider,
-  onConfigureModel,
-}: {
-  defaultModelID: string;
-  onSelectProvider: (providerID: string) => void;
-  onConfigureModel: (providerID: string, rawModelID: string, availableInfo: ModelInfo) => void;
-}) {
-  const t = useText();
-  const queryClient = useQueryClient();
-  const models = useQuery(modelsQuery());
-  const [search, setSearch] = useState("");
-  const [showAll, setShowAll] = useState(false);
-
-  const setDefault = useMutation({
-    mutationFn: (modelID: string) => unwrap(client.PUT("/api/v1/settings", { body: { defaultModelID: modelID } })),
-    onSuccess: () => {
-      toast.success(t.savedDefault);
-      void queryClient.invalidateQueries({ queryKey: modelKeys.businessSettings() });
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
-
-  const allExpanded = useMemo(() => expandAvailableModels(models.data ?? []), [models.data]);
-  const matchedDefault = useMemo(() => matchExpandedModel(allExpanded, defaultModelID), [allExpanded, defaultModelID]);
-
-  const activeEntries = useMemo<ExpandedAvailableModel[]>(() => {
-    return allExpanded.filter(
-      (entry) =>
-        entry.providerID !== "" &&
-        (!entry.providerDisabled || (entry.source.providers ?? []).some((c) => !c.disabled)),
-    );
-  }, [allExpanded]);
-
-  const hasSearch = search.trim().length > 0;
-  const searchSelectedID = matchedDefault?.kind === "entry" && matchedDefault.entry.routable ? matchedDefault.entry.id : "";
-  const filtered = useMemo(() => {
-    return searchModels(
-      activeEntries,
-      (entry, index) => ({
-        id: entry.routable ? entry.id : entry.rawModelID,
-        name: entry.displayName,
-        upstreamModelID: entry.rawModelID,
-        providerIDs: entry.providerID ? [entry.providerID] : [],
-        providerNames: entry.providerName ? [entry.providerName] : [],
-        maker: inferModelMaker(entry.rawModelID, entry.displayName),
-        contextWindow: entry.info.contextWindow,
-        thinking: entry.info.thinking,
-        vision: entry.info.inputModalities?.includes("image") ?? false,
-        index,
-      }),
-      search,
-      searchSelectedID,
-    );
-  }, [activeEntries, search, searchSelectedID]);
-
-  const truncated = !hasSearch && !showAll && filtered.length > AVAILABLE_MODELS_PREVIEW_LIMIT;
-  const visible = truncated ? filtered.slice(0, AVAILABLE_MODELS_PREVIEW_LIMIT) : filtered;
-
-  return (
-    <section data-section="available-models" className="grid gap-3 border-b pb-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold text-foreground">{t.availableModels}</h2>
-          {activeEntries.length > 0 && (
-            <span className="text-xs text-muted-foreground tabular">({activeEntries.length})</span>
-          )}
-        </div>
-        {activeEntries.length > 0 && (
-          <div className="relative w-56 max-w-full">
-            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t.searchModels}
-              aria-label={t.searchModels}
-              className="pl-8"
-            />
-          </div>
-        )}
-      </div>
-
-      {models.error ? (
-        <LoadError resource="models" error={models.error} onRetry={() => models.refetch()} />
-      ) : models.isPending ? (
-        <div className="grid gap-2">
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
-        </div>
-      ) : activeEntries.length === 0 ? (
-        <p className="text-xs text-muted-foreground">{t.noAvailableModels}</p>
-      ) : visible.length === 0 ? (
-        <p className="py-4 text-center text-sm text-muted-foreground">{t.noMatchingModels}</p>
-      ) : (
-        <>
-          <ul className="divide-y divide-border-subtle">
-            {visible.map((entry) => {
-              const info = entry.info;
-              const isNonLLM = info.kind === "decision";
-              const isInactiveRoute = entry.providerDisabled || entry.providerWeight <= 0;
-              const isCollision = !entry.routable;
-              const canSetDefault = entry.routable && !isNonLLM && !isInactiveRoute;
-              const isDefault = canSetDefault && matchedDefault?.kind === "entry" && matchedDefault.entry.key === entry.key;
-              const ctxLabel = formatTokenCount(info.contextWindow);
-              const hasVision = info.inputModalities?.includes("image") ?? false;
-              const displaySubID = isCollision ? entry.rawModelID : entry.id;
-              const showID = isCollision || entry.isMultiProvider || entry.displayName !== displaySubID;
-              const actionTargetLabel = entry.routable ? entry.id : `${entry.providerName} / ${entry.rawModelID}`;
-              const starTooltip = !canSetDefault
-                ? isCollision
-                  ? formatMessage(t.cannotSetDefaultCollision, { id: `${entry.providerID}/${entry.rawModelID}` })
-                  : isNonLLM
-                    ? t.cannotSetDefaultNonLLM
-                    : t.cannotSetDefaultInactive
-                : isDefault
-                  ? t.currentDefaultModel
-                  : t.setDefaultModel;
-              const starAriaLabel = !canSetDefault
-                ? starTooltip
-                : isDefault
-                  ? t.currentDefaultModel
-                  : formatMessage(t.setDefaultModelFor, { id: entry.id });
-              const starButton = (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={!canSetDefault || (!isDefault && setDefault.isPending)}
-                  aria-pressed={isDefault}
-                  aria-label={starAriaLabel}
-                  onClick={() => {
-                    if (canSetDefault && !isDefault) setDefault.mutate(entry.id);
-                  }}
-                  className={isDefault ? "text-foreground" : "text-muted-foreground hover:text-foreground"}
-                >
-                  <Star className={cn("size-3.5", isDefault && "fill-current")} />
-                </Button>
-              );
-
-              return (
-                <li key={entry.key} className="flex flex-wrap items-center justify-between gap-3 px-2 py-2.5 transition-colors hover:bg-muted/40">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
-                        <ModelVendorIcon modelID={entry.rawModelID} modelName={entry.displayName} size={15} className="shrink-0 text-muted-foreground" />
-                        <span className={cn("truncate text-sm font-medium", entry.providerDisabled ? "text-muted-foreground" : "text-foreground")}>
-                          {entry.isMultiProvider ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => onSelectProvider(entry.providerID)}
-                                className="text-muted-foreground transition-colors hover:text-foreground hover:underline"
-                              >
-                                {entry.providerName}
-                              </button>
-                              <span className="text-muted-foreground"> /</span>{" "}
-                              {entry.displayName}
-                            </>
-                          ) : (
-                            entry.displayName
-                          )}
-                        </span>
-                      </span>
-                      {entry.providerDisabled && (
-                        <Badge tone="outline" className="font-normal text-muted-foreground">
-                          {t.disabled}
-                        </Badge>
-                      )}
-                      {ctxLabel && (
-                        <Badge tone="outline" className="font-normal tabular">
-                          {ctxLabel}
-                        </Badge>
-                      )}
-                      {info.thinking && (
-                        <Badge tone="outline" className="font-normal">
-                          {t.reasoning}
-                        </Badge>
-                      )}
-                      {hasVision && (
-                        <Badge tone="outline" className="font-normal">
-                          {t.vision}
-                        </Badge>
-                      )}
-                      {info.toolCalling === false && !isNonLLM && (
-                        <Badge tone="warning" className="font-normal">
-                          {t.noToolCalling}
-                        </Badge>
-                      )}
-                      {!entry.isMultiProvider && entry.providerID && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectProvider(entry.providerID)}
-                          className="inline-flex items-center rounded-md bg-muted/60 px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                        >
-                          {entry.providerName}
-                        </button>
-                      )}
-                    </div>
-                    {showID && (
-                      <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{displaySubID}</div>
-                    )}
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Tip content={starTooltip}>
-                      {!canSetDefault ? (
-                        <span
-                          tabIndex={0}
-                          className="inline-flex rounded-control outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          {starButton}
-                        </span>
-                      ) : (
-                        starButton
-                      )}
-                    </Tip>
-                    <CheckButton
-                      modelID={entry.rawModelID}
-                      providerID={entry.providerID}
-                      ariaLabel={formatMessage(t.testModel, { id: actionTargetLabel })}
-                    />
-                    <Tip content={t.configureModelCapabilities}>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={formatMessage(t.configureModelCapabilitiesFor, { id: actionTargetLabel })}
-                        onClick={() => onConfigureModel(entry.providerID, entry.rawModelID, info)}
-                        className="text-muted-foreground hover:text-foreground"
-                      >
-                        <SlidersHorizontal className="size-3.5" />
-                      </Button>
-                    </Tip>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-
-          {!hasSearch && filtered.length > AVAILABLE_MODELS_PREVIEW_LIMIT && (
-            <div className="flex justify-center">
-              <Button type="button" variant="ghost" size="sm" onClick={() => setShowAll((v) => !v)}>
-                {showAll ? t.showFewerModels : formatMessage(t.showAllModels, { count: filtered.length })}
-              </Button>
-            </div>
-          )}
-        </>
-      )}
-    </section>
-  );
-}
-
-/**
- * Single-model capability override form: exposes ONLY capability override fields
- * (contextWindow, maxOutputTokens, thinking, fast on Fast-capable protocols, inputModalities).
- * All untouched hidden fields (schemaMode, reasoning, reasoningLevels, parameters, toolCalling, streaming, customTools) are preserved verbatim.
- */
-function ModelOverrideForm({
+/** Inline capability override editor expanded directly inside a model row (zero dialogs). */
+function InlineModelCapabilityPanel({
   model,
   effective,
-  pending,
-  submitLabel,
-  onCancel,
-  onSave,
+  disabled,
+  onChange,
 }: {
   model: ProviderModel;
   effective: ReturnType<typeof inferModelCapabilities>;
-  pending: boolean;
-  submitLabel?: string;
-  onCancel: () => void;
-  onSave: (override: ModelCapabilityOverride) => void;
+  disabled?: boolean;
+  onChange: (override: ModelCapabilityOverride) => void;
 }) {
-  const t = useText();
-  const [contextWindow, setContextWindow] = useState(model.contextWindow ? String(model.contextWindow) : "");
-  const [maxOutputTokens, setMaxOutputTokens] = useState(model.maxOutputTokens ? String(model.maxOutputTokens) : "");
-  const [thinkingOverride, setThinkingOverride] = useState<boolean | null>(model.thinking ?? null);
-  const [fastOverride, setFastOverride] = useState<boolean | null>(model.fast ?? null);
-  const [modalitiesOverride, setModalitiesOverride] = useState<string[] | null>(model.inputModalities ? [...model.inputModalities] : null);
+  const t = useModelsText();
+  const thinkingID = useId();
+  const fastID = useId();
 
   const modalityNames: Record<(typeof INPUT_MODALITY_KEYS)[number], string> = {
     text: t.text,
@@ -474,111 +157,167 @@ function ModelOverrideForm({
     video: t.video,
   };
 
-  const activeModalities = modalitiesOverride ?? effective.inferredModalities;
-  const activeThinking = thinkingOverride ?? effective.inferredThinking;
-  const activeFast = fastOverride ?? effective.inferredFast;
+  const currentContext = model.contextWindow ? String(model.contextWindow) : "";
+  const currentMaxOutput = model.maxOutputTokens ? String(model.maxOutputTokens) : "";
+  const currentThinking = model.thinking ?? null;
+  const currentFast = model.fast ?? null;
+  const currentModalities = model.inputModalities ?? null;
 
-  const toggleModality = (mod: string, checked: boolean) => {
-    const base = modalitiesOverride ?? [...effective.inferredModalities];
-    const next = checked ? [...new Set([...base, mod])] : base.filter((m) => m !== mod);
-    setModalitiesOverride(next);
-  };
+  const activeThinking = currentThinking ?? effective.inferredThinking;
+  const activeFast = currentFast ?? effective.inferredFast;
+  const activeModalities = currentModalities ?? effective.inferredModalities;
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    onSave({
-      contextWindow,
-      maxOutputTokens,
-      thinking: thinkingOverride,
-      fast: fastOverride,
+  const emit = (patch: Partial<ModelCapabilityOverride>) => {
+    onChange({
+      contextWindow: patch.contextWindow !== undefined ? patch.contextWindow : currentContext,
+      maxOutputTokens: patch.maxOutputTokens !== undefined ? patch.maxOutputTokens : currentMaxOutput,
+      thinking: patch.thinking !== undefined ? patch.thinking : currentThinking,
+      fast: patch.fast !== undefined ? patch.fast : currentFast,
       supportsFast: effective.supportsFast,
-      inputModalities: modalitiesOverride,
+      inputModalities: patch.inputModalities !== undefined ? patch.inputModalities : currentModalities,
     });
   };
 
+  const toggleModality = (mod: string, checked: boolean) => {
+    const base = currentModalities ? [...currentModalities] : [...effective.inferredModalities];
+    const next = checked ? [...new Set([...base, mod])] : base.filter((m) => m !== mod);
+    emit({ inputModalities: next });
+  };
+
   return (
-    <form className="grid gap-4" onSubmit={submit}>
-      <div className="grid items-start gap-3 sm:grid-cols-2">
-        <Field label={t.contextWindow}>
-          {(p) => (
-            <Input
-              {...p}
-              type="number"
-              min={0}
-              value={contextWindow}
-              placeholder={String(effective.inferredContext)}
-              onChange={(e) => setContextWindow(e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label={t.maxOutput}>
-          {(p) => (
-            <Input
-              {...p}
-              type="number"
-              min={0}
-              value={maxOutputTokens}
-              placeholder={effective.inferredMaxOutput ? String(effective.inferredMaxOutput) : t.autoInferred}
-              onChange={(e) => setMaxOutputTokens(e.target.value)}
-            />
-          )}
-        </Field>
+    <div
+      data-model-capability-panel={model.modelID}
+      className="grid gap-4 border-t border-border-subtle bg-muted/25 px-4 py-3.5"
+    >
+      <div className="grid gap-1.5">
+        <FormRow cols={2}>
+          <Field
+            label={
+              <span className="inline-flex items-center gap-2">
+                <span>{t.contextWindow}</span>
+                {Boolean(model.contextWindow) && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    className="text-xs font-normal text-muted-foreground hover:text-foreground hover:underline"
+                    onClick={() => emit({ contextWindow: "" })}
+                  >
+                    {t.resetAuto}
+                  </button>
+                )}
+              </span>
+            }
+          >
+            {(p) => (
+              <Input
+                {...p}
+                type="number"
+                min={0}
+                disabled={disabled}
+                value={currentContext}
+                placeholder={String(effective.inferredContext)}
+                onChange={(e) => emit({ contextWindow: e.target.value })}
+              />
+            )}
+          </Field>
+          <Field
+            label={
+              <span className="inline-flex items-center gap-2">
+                <span>{t.maxOutput}</span>
+                {Boolean(model.maxOutputTokens) && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    className="text-xs font-normal text-muted-foreground hover:text-foreground hover:underline"
+                    onClick={() => emit({ maxOutputTokens: "" })}
+                  >
+                    {t.resetAuto}
+                  </button>
+                )}
+              </span>
+            }
+          >
+            {(p) => (
+              <Input
+                {...p}
+                type="number"
+                min={0}
+                disabled={disabled}
+                value={currentMaxOutput}
+                placeholder={effective.inferredMaxOutput ? String(effective.inferredMaxOutput) : t.autoInferred}
+                onChange={(e) => emit({ maxOutputTokens: e.target.value })}
+              />
+            )}
+          </Field>
+        </FormRow>
+        <p className="text-xs text-muted-foreground">{t.capabilityTokenHint}</p>
       </div>
 
-      <div className="flex items-center justify-between gap-3 border-t pt-3">
-        <label htmlFor="override-thinking" className="text-sm font-medium text-foreground">
-          {t.reasoningCapability}
-        </label>
-        <div className="flex items-center gap-2">
-          {thinkingOverride !== null && (
+      <div className="flex items-center justify-between gap-3 border-t border-border-subtle pt-3">
+        <div className="grid min-w-0 gap-0.5">
+          <label htmlFor={thinkingID} className="text-sm font-medium text-foreground">
+            {t.reasoningCapability}
+          </label>
+          <span className="text-xs text-muted-foreground">{t.reasoningCapabilityHint}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-2.5">
+          {currentThinking !== null && (
             <button
               type="button"
+              disabled={disabled}
               className="text-xs text-muted-foreground hover:text-foreground hover:underline"
-              onClick={() => setThinkingOverride(null)}
+              onClick={() => emit({ thinking: null })}
             >
               {t.resetAuto}
             </button>
           )}
           <Switch
-            id="override-thinking"
+            id={thinkingID}
             checked={activeThinking}
-            onCheckedChange={(v) => setThinkingOverride(v)}
+            disabled={disabled}
+            onCheckedChange={(v) => emit({ thinking: v })}
           />
         </div>
       </div>
 
       {effective.supportsFast && (
-        <div className="flex items-center justify-between gap-3 border-t pt-3">
-          <label htmlFor="override-fast" className="text-sm font-medium text-foreground">
-            {t.fastCapability}
-          </label>
-          <div className="flex items-center gap-2">
-            {fastOverride !== null && (
+        <div className="flex items-center justify-between gap-3 border-t border-border-subtle pt-3">
+          <div className="grid min-w-0 gap-0.5">
+            <label htmlFor={fastID} className="text-sm font-medium text-foreground">
+              {t.fastCapability}
+            </label>
+            <span className="text-xs text-muted-foreground">{t.fastCapabilityHint}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2.5">
+            {currentFast !== null && (
               <button
                 type="button"
+                disabled={disabled}
                 className="text-xs text-muted-foreground hover:text-foreground hover:underline"
-                onClick={() => setFastOverride(null)}
+                onClick={() => emit({ fast: null })}
               >
                 {t.resetAuto}
               </button>
             )}
             <Switch
-              id="override-fast"
+              id={fastID}
               checked={activeFast}
-              onCheckedChange={(v) => setFastOverride(v)}
+              disabled={disabled}
+              onCheckedChange={(v) => emit({ fast: v })}
             />
           </div>
         </div>
       )}
 
-      <fieldset className="grid gap-2 border-t pt-3">
-        <div className="flex items-center justify-between">
+      <fieldset className="grid gap-2 border-t border-border-subtle pt-3">
+        <div className="flex items-center justify-between gap-2">
           <legend className="text-sm font-medium text-foreground">{t.inputModalities}</legend>
-          {modalitiesOverride !== null && (
+          {currentModalities !== null && (
             <button
               type="button"
+              disabled={disabled}
               className="text-xs text-muted-foreground hover:text-foreground hover:underline"
-              onClick={() => setModalitiesOverride(null)}
+              onClick={() => emit({ inputModalities: null })}
             >
               {t.resetAuto}
             </button>
@@ -586,84 +325,22 @@ function ModelOverrideForm({
         </div>
         <div className="flex flex-wrap gap-4">
           {INPUT_MODALITY_KEYS.map((mod) => (
-            <label key={mod} className="flex items-center gap-2 text-sm">
-              <Checkbox checked={activeModalities.includes(mod)} onCheckedChange={(v) => toggleModality(mod, !!v)} />
+            <label key={mod} className="flex items-center gap-2 text-sm text-foreground">
+              <Checkbox
+                checked={activeModalities.includes(mod)}
+                disabled={disabled}
+                onCheckedChange={(v) => toggleModality(mod, !!v)}
+              />
               {modalityNames[mod]}
             </label>
           ))}
         </div>
       </fieldset>
-
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={onCancel}>
-          {t.cancel}
-        </Button>
-        <Button type="submit" disabled={pending}>
-          {pending && <Spinner className="size-4" />}
-          {submitLabel ?? t.save}
-        </Button>
-      </DialogFooter>
-    </form>
+    </div>
   );
 }
 
-/**
- * Single-model Advanced Overrides dialog: exposes ONLY capability override fields
- * (contextWindow, maxOutputTokens, thinking, fast on Fast-capable protocols, inputModalities) for one specific provider.
- */
-function ModelOverrideDialog({
-  model,
-  catalogItem,
-  discoveredInfo,
-  availableInfo,
-  protocol,
-  providerID,
-  providerName,
-  submitLabel,
-  open,
-  pending,
-  onOpenChange,
-  onSave,
-}: {
-  model: ProviderModel;
-  catalogItem?: ModelInfo;
-  discoveredInfo?: ModelInfo;
-  availableInfo?: ModelInfo;
-  protocol: string;
-  providerID: string;
-  providerName?: string;
-  submitLabel?: string;
-  open: boolean;
-  pending: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSave: (override: ModelCapabilityOverride) => void;
-}) {
-  const t = useText();
-  const effective = inferModelCapabilities(model, catalogItem, discoveredInfo, protocol, availableInfo);
-  const titleID = effective.name !== model.modelID ? `${effective.name} (${model.modelID})` : model.modelID;
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader
-          title={formatMessage(t.overrideTitle, { id: titleID })}
-          description={providerName ? formatMessage(t.overrideProviderSubtext, { name: providerName }) : undefined}
-        />
-        <ModelOverrideForm
-          key={`${providerID}:${model.modelID}`}
-          model={model}
-          effective={effective}
-          pending={pending}
-          submitLabel={submitLabel}
-          onCancel={() => onOpenChange(false)}
-          onSave={onSave}
-        />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-type SelectorModelRow = {
+export type SelectorModelRow = {
   model: ProviderModel;
   enabled: boolean;
   discoveredInfo?: ModelInfo;
@@ -674,9 +351,9 @@ type SelectorModelRow = {
 
 /**
  * Shared model-selection list + search + All/Enabled/Disabled view filter tabs + filtered Select all/Clear/Invert toolbar
- * used by both Add Provider Step 2 and Edit Provider. Keeps fixed stable vendor order so rows never jump on toggle.
+ * + inline expandable capability override panel used by Add Provider Step 2 and Edit Provider full pages.
  */
-function ProviderModelSelector({
+export function ProviderModelSelector({
   items,
   protocol,
   providerID,
@@ -691,7 +368,9 @@ function ProviderModelSelector({
   mode,
   onToggle,
   onBulk,
-  onConfigureModel,
+  expandedModelID,
+  onToggleExpandModel,
+  onApplyOverride,
   toolbarActions,
   belowToolbar,
   emptyMessage,
@@ -712,14 +391,16 @@ function ProviderModelSelector({
   mode: "import" | "edit";
   onToggle: (modelID: string, nextEnabled: boolean) => void;
   onBulk: (action: ModelBulkAction, targetIDs: string[]) => void;
-  onConfigureModel?: (model: ProviderModel, discoveredInfo?: ModelInfo) => void;
+  expandedModelID?: string | null;
+  onToggleExpandModel?: (modelID: string) => void;
+  onApplyOverride?: (modelID: string, override: ModelCapabilityOverride) => void;
   toolbarActions?: ReactNode;
   belowToolbar?: ReactNode;
   emptyMessage: string;
   toolbarClassName?: string;
   listContainerClassName?: string;
 }) {
-  const t = useText();
+  const t = useModelsText();
   const totalCount = items.length;
   const enabledCount = useMemo(() => items.reduce((acc, item) => acc + (item.enabled ? 1 : 0), 0), [items]);
   const disabledCount = totalCount - enabledCount;
@@ -803,7 +484,7 @@ function ProviderModelSelector({
         : formatMessage(t.enabledModelsCount, { enabled: enabledCount, total: totalCount });
 
   const renderRow = (row: (typeof filteredRows)[number]) => {
-    const { model, enabled, discoveredInfo, removedUpstream, canTest, eff } = row;
+    const { model, enabled, removedUpstream, canTest, eff } = row;
     const isDefault =
       enabled &&
       !!defaultModelID &&
@@ -813,103 +494,127 @@ function ProviderModelSelector({
     const hasAlias = !!model.upstreamModelID && model.upstreamModelID !== model.modelID;
     const subtitle = hasAlias ? `${model.modelID} → ${model.upstreamModelID}` : eff.name !== model.modelID ? model.modelID : "";
     const checkboxLabel = mode === "import" ? model.modelID : formatMessage(t.toggleModel, { id: model.modelID });
+    const adjusted = hasModelCapabilityOverride(model);
+    const isExpanded = mode === "edit" && enabled && expandedModelID === model.modelID && Boolean(onApplyOverride);
 
     return (
-      <li key={model.modelID} className="flex items-center justify-between gap-2 px-2 py-2 transition-colors hover:bg-muted/40">
-        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
-          <Checkbox
-            checked={enabled}
-            disabled={disabled}
-            aria-label={checkboxLabel}
-            onCheckedChange={(v) => onToggle(model.modelID, !!v)}
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
-                <ModelVendorIcon modelID={model.modelID} modelName={eff.name} size={15} className="shrink-0 text-muted-foreground" />
-                <span className={cn("truncate text-sm font-medium", enabled ? "text-foreground" : "text-muted-foreground")}>
-                  {eff.name}
+      <li key={model.modelID} data-model-row={model.modelID} className="grid">
+        <div className="flex min-h-[52px] items-center justify-between gap-2 px-3.5 py-2.5 transition-colors hover:bg-muted/30">
+          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
+            <Checkbox
+              checked={enabled}
+              disabled={disabled}
+              aria-label={checkboxLabel}
+              onCheckedChange={(v) => onToggle(model.modelID, !!v)}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                  <ModelVendorIcon modelID={model.modelID} modelName={eff.name} size={15} className="shrink-0 text-muted-foreground" />
+                  <span className={cn("truncate text-sm font-medium", enabled ? "text-foreground" : "text-muted-foreground")}>
+                    {eff.name}
+                  </span>
                 </span>
-              </span>
-              {isDefault && (
-                <Badge tone="primary" className="font-normal">
-                  {t.defaultBadge}
-                </Badge>
-              )}
-              {removedUpstream && (
-                <Badge tone="warning" className="font-normal">
-                  {t.removedUpstream}
-                </Badge>
-              )}
-              {ctxLabel && (
-                <Badge tone="outline" className="font-normal tabular">
-                  {ctxLabel}
-                </Badge>
-              )}
-              {eff.thinking && (
-                <Badge tone="outline" className="font-normal">
-                  {t.reasoning}
-                </Badge>
-              )}
-              {hasVision && (
-                <Badge tone="outline" className="font-normal">
-                  {t.vision}
-                </Badge>
-              )}
-              {!eff.toolCalling && protocol !== "systemone" && (
-                <Badge tone="warning" className="font-normal">
-                  {t.noToolCalling}
-                </Badge>
+                {isDefault && (
+                  <Badge tone="primary" className="font-normal">
+                    {t.defaultBadge}
+                  </Badge>
+                )}
+                {adjusted && (
+                  <Badge tone="primary" className="font-normal">
+                    {t.capabilityAdjusted}
+                  </Badge>
+                )}
+                {removedUpstream && (
+                  <Badge tone="warning" className="font-normal">
+                    {t.removedUpstream}
+                  </Badge>
+                )}
+                {ctxLabel && (
+                  <Badge tone="outline" className="font-normal tabular">
+                    {ctxLabel}
+                  </Badge>
+                )}
+                {eff.thinking && (
+                  <Badge tone="outline" className="font-normal">
+                    {t.reasoning}
+                  </Badge>
+                )}
+                {hasVision && (
+                  <Badge tone="outline" className="font-normal">
+                    {t.vision}
+                  </Badge>
+                )}
+                {!eff.toolCalling && protocol !== "systemone" && (
+                  <Badge tone="warning" className="font-normal">
+                    {t.noToolCalling}
+                  </Badge>
+                )}
+              </div>
+              {subtitle && (
+                <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{subtitle}</div>
               )}
             </div>
-            {subtitle && (
-              <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{subtitle}</div>
-            )}
-          </div>
-        </label>
+          </label>
 
-        {mode === "edit" && enabled && (
-          <div className="flex shrink-0 items-center gap-1">
-            {canTest && providerID && (
-              <CheckButton
-                modelID={model.modelID}
-                providerID={providerID}
-                ariaLabel={formatMessage(t.testModel, { id: model.modelID })}
-              />
-            )}
-            {onConfigureModel && (
-              <Tip content={t.configureModelCapabilities}>
+          {mode === "edit" && enabled && (
+            <div className="flex shrink-0 items-center gap-1">
+              {canTest && providerID && (
+                <CheckButton
+                  modelID={model.modelID}
+                  providerID={providerID}
+                  ariaLabel={formatMessage(t.testModel, { id: model.modelID })}
+                />
+              )}
+              {onToggleExpandModel && onApplyOverride && (
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="icon-sm"
+                  variant={isExpanded ? "secondary" : "ghost"}
+                  size="sm"
                   disabled={disabled}
+                  aria-expanded={isExpanded}
                   aria-label={formatMessage(t.configureModelCapabilitiesFor, { id: model.modelID })}
-                  onClick={() => onConfigureModel(model, discoveredInfo)}
-                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() => onToggleExpandModel(model.modelID)}
+                  className="gap-1 text-xs text-muted-foreground hover:text-foreground"
                 >
-                  <SlidersHorizontal className="size-3.5" />
+                  <SlidersHorizontal aria-hidden className="size-3.5" />
+                  <span>{t.capabilitiesButton}</span>
+                  {isExpanded ? <ChevronDown aria-hidden className="size-3.5" /> : <ChevronRight aria-hidden className="size-3.5" />}
                 </Button>
-              </Tip>
-            )}
-          </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {isExpanded && onApplyOverride && (
+          <InlineModelCapabilityPanel
+            model={model}
+            effective={eff}
+            disabled={disabled}
+            onChange={(override) => onApplyOverride(model.modelID, override)}
+          />
         )}
       </li>
     );
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div data-model-selector-toolbar="" className={cn("grid shrink-0 gap-2.5", toolbarClassName)}>
+    <div className="grid min-w-0 gap-3">
+      <div data-model-selector-toolbar="" className={cn("grid gap-2.5", toolbarClassName)}>
         {(totalCount > 0 || toolbarActions) && (
           <div className="flex flex-wrap items-center gap-2">
             {totalCount > 0 && (
-              <div className="relative min-w-44 flex-1">
+              <div role="search" className="relative min-w-44 flex-1">
                 <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
+                  type="search"
                   value={search}
                   onChange={(e) => onSearchChange(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      return;
+                    }
                     if (e.key !== "Escape" || !search) return;
                     e.stopPropagation();
                     onSearchChange("");
@@ -990,11 +695,11 @@ function ProviderModelSelector({
         )}
       </div>
 
-      <div className={cn("min-h-0 flex-1 overflow-y-auto", listContainerClassName)}>
+      <div className={cn("overflow-hidden rounded-card border border-border-subtle bg-card", listContainerClassName)}>
         {totalCount === 0 ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">{emptyMessage}</p>
+          <p className="px-4 py-8 text-center text-sm text-muted-foreground">{emptyMessage}</p>
         ) : matchedCount === 0 ? (
-          <div className="flex flex-col items-center gap-2 py-8 text-center">
+          <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
             <p className="text-sm text-muted-foreground">{t.noMatchingModels}</p>
             {hasFilter && (
               <Button
@@ -1011,1144 +716,462 @@ function ProviderModelSelector({
             )}
           </div>
         ) : showGroupHeaders ? (
-          <div className="grid gap-2 py-1">
+          <div className="divide-y divide-border-subtle">
             {groups.map((group) => (
               <div key={group.key}>
-                <div className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">{group.label}</div>
+                <div className="bg-muted/30 px-3.5 py-1.5 text-xs font-medium text-muted-foreground">{group.label}</div>
                 <ul className="divide-y divide-border-subtle">{group.items.map(renderRow)}</ul>
               </div>
             ))}
           </div>
         ) : (
-          <ul className="divide-y divide-border-subtle py-1">{filteredRows.map(renderRow)}</ul>
+          <ul className="divide-y divide-border-subtle">{filteredRows.map(renderRow)}</ul>
         )}
       </div>
     </div>
   );
 }
 
-type AddPanelView = { kind: "pick" } | ConnectView | { kind: "select-models" };
-
-/** Magpie-style three-step Add Provider panel: tile grid (pick) -> connect form -> model import confirmation (select-models). */
-function AddProviderPanel({
+/**
+ * Step 1 Provider Preset Picker: pure search (with aliases, no paste magic) + Custom Provider CTA
+ * + Local group first + Cloud Vendors group second (no Relays group, no New API card).
+ * Compact ~40px (h-10) tiles showing only Logo + Name + subtle green dot when already added.
+ */
+export function ProviderPresetPicker({
   presets,
-  catalogByID,
   existingPresetIDs,
-  taken,
-  inDialog,
-  showEmptyHeading,
-  onConnected,
+  heading,
+  onSelectPreset,
+  onSelectCustom,
 }: {
   presets: Preset[];
-  catalogByID: ReadonlyMap<string, ModelInfo>;
-  existingPresetIDs: Set<string>;
-  taken: string[];
-  inDialog?: boolean;
-  showEmptyHeading?: boolean;
-  onConnected: (provider: ModelProvider, opts?: { openManualAdd?: boolean }) => void;
+  existingPresetIDs: ReadonlySet<string>;
+  heading?: string;
+  onSelectPreset: (presetID: string) => void;
+  onSelectCustom: () => void;
 }) {
-  const t = useText();
-  const queryClient = useQueryClient();
-  const [view, setView] = useState<AddPanelView>({ kind: "pick" });
+  const t = useModelsText();
   const [search, setSearch] = useState("");
-  const [regionIndex, setRegionIndex] = useState(0);
-  const [baseURL, setBaseURL] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [showCustomURL, setShowCustomURL] = useState(false);
-  const [customProtocol, setCustomProtocol] = useState("auto");
-  const [showProtocol, setShowProtocol] = useState(false);
-  const [importDraft, setImportDraft] = useState<ImportDraft | null>(null);
-  const [error, setError] = useState("");
-
   const tileGroups = useMemo(() => groupTilePresets(presets), [presets]);
-  const customProtocols = useMemo(() => customProtocolPresets(presets), [presets]);
-  const groupLabels: Record<TileGroupKey, string> = {
-    local: t.presetGroupLocal,
-    relays: t.presetGroupRelays,
-    vendors: t.presetGroupVendors,
+
+  const groupMeta: Record<TileGroupKey, { title: string; description: string }> = {
+    local: { title: t.presetGroupLocal, description: t.presetGroupLocalDesc },
+    vendors: { title: t.presetGroupVendors, description: t.presetGroupVendorsDesc },
   };
-
-  const activePreset = view.kind === "preset" ? presets.find((p) => p.id === view.presetID) : undefined;
-  const customPresetObj = view.kind === "custom" && customProtocol !== "auto" ? presets.find((p) => p.id === customProtocol) : undefined;
-
-  const openPreset = (preset: Preset, opts?: { regionIndex?: number; baseURL?: string; apiKey?: string; expandURL?: boolean }) => {
-    const idx = opts?.regionIndex ?? 0;
-    const defaultURL = preset.baseURLs[idx] ?? preset.baseURLs[0] ?? "";
-    const nextURL = opts?.baseURL ?? defaultURL;
-    setError("");
-    setImportDraft(null);
-    setRegionIndex(idx);
-    setBaseURL(nextURL);
-    setApiKey(opts?.apiKey ?? "");
-    setShowCustomURL(!!opts?.expandURL || (!!opts?.baseURL && opts.baseURL !== defaultURL));
-    setView({ kind: "preset", presetID: preset.id });
-  };
-
-  const openCustom = (opts?: { baseURL?: string; apiKey?: string }) => {
-    setError("");
-    setImportDraft(null);
-    setBaseURL(opts?.baseURL ?? "");
-    setApiKey(opts?.apiKey ?? "");
-    setCustomProtocol("auto");
-    setShowProtocol(false);
-    setView({ kind: "custom" });
-  };
-
-  const backToPick = () => {
-    setError("");
-    setImportDraft(null);
-    setView({ kind: "pick" });
-  };
-
-  const backToForm = () => {
-    setError("");
-    if (importDraft) {
-      setView(importDraft.source);
-    } else {
-      setView({ kind: "pick" });
-    }
-  };
-
-  const enterSelectModels = (next: ImportDraftInput) => {
-    setImportDraft((prev) => reduceImportDraft(prev, { type: "reconcile", next }));
-    setError("");
-    setView({ kind: "select-models" });
-  };
-
-  const handleSearchPaste = (event: ClipboardEvent<HTMLInputElement>) => {
-    const text = event.clipboardData?.getData("text") ?? "";
-    if (!text) return;
-    const parsed = parseSmartPaste(text, presets);
-    if (!parsed) return;
-    event.preventDefault();
-    if (parsed.kind === "preset") {
-      const target = presets.find((p) => p.id === parsed.presetID);
-      if (target) {
-        const canonical = target.baseURLs[parsed.regionIndex] ?? "";
-        openPreset(target, {
-          regionIndex: parsed.regionIndex,
-          baseURL: parsed.baseURL,
-          apiKey: parsed.apiKey,
-          expandURL: !!canonical && parsed.baseURL.replace(/\/+$/, "") !== canonical.replace(/\/+$/, ""),
-        });
-        return;
-      }
-    }
-    openCustom({ baseURL: parsed.baseURL, apiKey: parsed.apiKey });
-  };
-
-  const connectLocalMagpie = useMutation({
-    mutationFn: async () => {
-      const discovered = await discoverModels({ localMagpie: true });
-      const presetID = discovered.detectedPreset || "magpie";
-      const preset = presets.find((p) => p.id === presetID);
-      return {
-        source: { kind: "preset", presetID: "magpie" } as ConnectView,
-        presetID,
-        protocol: preset?.protocol ?? "openai-completions",
-        name: localizedPresetName(presetID, preset, t),
-        baseURL: discovered.detectedBaseURL || "http://127.0.0.1:3425/v1",
-        apiKey: "",
-        discoveredItems: discovered.items ?? [],
-      };
-    },
-    onSuccess: (draft) => {
-      enterSelectModels(draft);
-    },
-    onError: (e) => setError(errorMessage(e)),
-  });
-
-  const connectForm = useMutation({
-    mutationFn: async () => {
-      const trimmedURL = baseURL.trim();
-      const trimmedKey = apiKey.trim();
-      const selectedPresetID = view.kind === "preset" ? view.presetID : customProtocol;
-      const targetPreset = view.kind === "preset" ? activePreset : customPresetObj;
-      const source: ConnectView = view.kind === "preset" ? { kind: "preset", presetID: view.presetID } : { kind: "custom" };
-
-      if (targetPreset && !targetPreset.canListModels) {
-        const created = await unwrap<ModelProvider>(
-          client.POST("/api/v1/modelproviders", {
-            body: {
-              id: uniqueProviderID(targetPreset.id, taken),
-              name: localizedPresetName(targetPreset.id, targetPreset, t),
-              preset: targetPreset.id,
-              baseURL: trimmedURL,
-              ...(trimmedKey ? { apiKey: trimmedKey } : {}),
-              models: [],
-            },
-          }),
-        );
-        return { kind: "created" as const, created, openManualAdd: true };
-      }
-
-      const discovered = await discoverModels({
-        preset: selectedPresetID,
-        baseURL: trimmedURL,
-        ...(trimmedKey ? { apiKey: trimmedKey } : {}),
-      });
-      const resolvedPresetID = discovered.detectedPreset || (selectedPresetID === "auto" ? "custom-completions" : selectedPresetID);
-      const resolvedPreset = presets.find((p) => p.id === resolvedPresetID);
-      const resolvedBaseURL = discovered.detectedBaseURL || trimmedURL || resolvedPreset?.baseURLs[0] || "";
-      return {
-        kind: "discovered" as const,
-        draft: {
-          source,
-          presetID: resolvedPresetID,
-          protocol: resolvedPreset?.protocol ?? "openai-completions",
-          name: localizedPresetName(resolvedPresetID, resolvedPreset, t),
-          baseURL: resolvedBaseURL,
-          apiKey: trimmedKey,
-          discoveredItems: discovered.items ?? [],
-        },
-      };
-    },
-    onSuccess: (res) => {
-      if (res.kind === "created") {
-        setError("");
-        toast.success(t.providerAdded);
-        invalidateModelQueries(queryClient);
-        onConnected(res.created, { openManualAdd: res.openManualAdd });
-      } else {
-        enterSelectModels(res.draft);
-      }
-    },
-    onError: (e) => setError(errorMessage(e)),
-  });
-
-  const confirmImport = useMutation({
-    mutationFn: async (draft: ImportDraft) =>
-      unwrap<ModelProvider>(
-        client.POST("/api/v1/modelproviders", {
-          body: {
-            id: uniqueProviderID(draft.presetID, taken),
-            name: draft.name,
-            preset: draft.presetID,
-            baseURL: draft.baseURL,
-            ...(draft.apiKey ? { apiKey: draft.apiKey } : {}),
-            models: buildCreateProviderModels(draft),
-          },
-        }),
-      ),
-    onSuccess: (created) => {
-      setError("");
-      setImportDraft(null);
-      toast.success(t.providerAdded);
-      invalidateModelQueries(queryClient);
-      onConnected(created, { openManualAdd: false });
-    },
-    onError: (e) => setError(errorMessage(e)),
-  });
-
-  const busy = connectLocalMagpie.isPending || connectForm.isPending || confirmImport.isPending;
-
-  const importSelectorRows = useMemo<SelectorModelRow[]>(() => {
-    if (!importDraft) return [];
-    return importDraft.discoveredItems.map((d) => ({
-      model: d.model,
-      enabled: importDraft.selectedIDs.has(d.model.modelID),
-      discoveredInfo: d.info,
-    }));
-  }, [importDraft]);
 
   const filteredGroups = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return tileGroups;
+    if (!search.trim()) return tileGroups;
     return tileGroups
       .map((g) => ({
         ...g,
-        items: g.items.filter((p) => {
-          const localized = localizedPresetName(p.id, p, t).toLowerCase();
-          return (
-            localized.includes(q) ||
-            p.name.toLowerCase().includes(q) ||
-            p.id.toLowerCase().includes(q) ||
-            (p.baseURLs ?? []).some((u) => hostOfURL(u).toLowerCase().includes(q))
-          );
-        }),
+        items: g.items.filter((p) => matchProviderPreset(p, search, localizedPresetName(p.id, p, t))),
       }))
       .filter((g) => g.items.length > 0);
   }, [tileGroups, search, t]);
 
-  if (view.kind === "pick") {
-    const trimmedSearch = search.trim();
-    const toolbar = (
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="relative min-w-0 flex-1">
+  return (
+    <div data-section="add-provider" className="grid gap-6">
+      {heading && <h2 className="text-base font-semibold text-foreground">{heading}</h2>}
+
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div role="search" className="relative min-w-48 flex-1">
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
+            type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            onPaste={handleSearchPaste}
             onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                return;
+              }
               if (e.key !== "Escape" || !search) return;
               e.stopPropagation();
               setSearch("");
             }}
-            placeholder={t.searchProvidersOrPaste}
-            aria-label={t.searchProvidersOrPaste}
+            placeholder={t.searchProviders}
+            aria-label={t.searchProviders}
             className="pl-8"
           />
         </div>
-        <Button type="button" variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground" onClick={() => openCustom()}>
-          <Plus className="size-3.5" />
+        <Button type="button" variant="outline" onClick={onSelectCustom}>
+          <Plus aria-hidden className="size-3.5" />
           {t.customProvider}
         </Button>
       </div>
-    );
-    const body = filteredGroups.length === 0 ? (
-      <div className="flex flex-wrap items-center gap-2 py-4 text-sm text-muted-foreground">
-        <span>{t.noMatchingProviders}</span>
-        <button
-          type="button"
-          onClick={() => openCustom({ baseURL: /^https?:\/\//i.test(trimmedSearch) ? trimmedSearch : "" })}
-          className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-        >
-          {t.addAsCustomProvider}
-        </button>
-      </div>
-    ) : (
-      <div className="grid gap-5">
-        {filteredGroups.map((group) => (
-          <div key={group.key} className="grid gap-2">
-            <h3 className="text-xs font-medium text-muted-foreground">{groupLabels[group.key]}</h3>
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-              {group.items.map((preset) => {
-                const label = localizedPresetName(preset.id, preset, t);
-                const host = hostOfURL(preset.baseURLs[0]);
-                const added = existingPresetIDs.has(preset.id);
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    title={host || label}
-                    onClick={() => openPreset(preset)}
-                    className="flex items-center gap-2.5 rounded-control bg-muted/40 px-3 py-2.5 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <ProviderVendorIcon presetID={preset.id} baseURL={preset.baseURLs[0]} size={18} className="shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{label}</span>
-                    {added && (
-                      <span className="size-2 shrink-0 rounded-full bg-success" title={t.alreadyAdded} aria-label={t.alreadyAdded} />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-    );
 
-    if (inDialog) {
-      return (
-        <div data-section="add-provider" className="grid gap-5">
-          <DialogHeader title={t.addProvider} />
-          {toolbar}
-          {body}
-        </div>
-      );
-    }
-
-    return (
-      <section data-section="add-provider" className="grid gap-5">
-        <h2 className="text-base font-semibold text-foreground">{showEmptyHeading ? t.addFirstProvider : t.addProvider}</h2>
-        {toolbar}
-        {body}
-      </section>
-    );
-  }
-
-  if (view.kind === "select-models") {
-    if (!importDraft) return null;
-    const Wrapper = inDialog ? "div" : "section";
-    const iconPresetID = importDraft.presetID || (importDraft.source.kind === "custom" ? "custom" : importDraft.source.presetID);
-
-    return (
-      <Wrapper data-section="add-provider" className="flex max-h-[calc(100dvh-6rem)] flex-col gap-4 overflow-hidden">
-        {inDialog ? (
-          <div className="flex shrink-0 items-center gap-2 border-b pb-3 pr-6">
-            <Button type="button" variant="ghost" size="sm" onClick={backToForm} disabled={busy}>
-              <ArrowLeft className="size-3.5" />
-              {t.back}
-            </Button>
-            <ProviderVendorIcon presetID={iconPresetID} baseURL={importDraft.baseURL} size={20} className="shrink-0 text-muted-foreground" />
-            <DialogHeader title={importDraft.name} description={t.selectModelsToImport} />
-          </div>
-        ) : (
-          <div className="flex shrink-0 items-center gap-2 border-b pb-3">
-            <Button type="button" variant="ghost" size="sm" onClick={backToForm} disabled={busy}>
-              <ArrowLeft className="size-3.5" />
-              {t.back}
-            </Button>
-            <ProviderVendorIcon presetID={iconPresetID} baseURL={importDraft.baseURL} size={20} className="shrink-0 text-muted-foreground" />
-            <div className="min-w-0">
-              <h2 className="text-base font-semibold text-foreground">{importDraft.name}</h2>
-              <p className="text-xs text-muted-foreground">{t.selectModelsToImport}</p>
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div role="alert" className="shrink-0 text-sm text-destructive">
-            {error}
-          </div>
-        )}
-
-        <ProviderModelSelector
-          items={importSelectorRows}
-          protocol={importDraft.protocol}
-          catalogByID={catalogByID}
-          search={importDraft.search}
-          onSearchChange={(q) => setImportDraft((prev) => reduceImportDraft(prev, { type: "set-search", search: q }))}
-          viewTab={importDraft.viewTab}
-          onViewTabChange={(tab) =>
-            setImportDraft((prev) => reduceImportDraft(prev, { type: "set-view-tab", viewTab: tab }))
-          }
-          disabled={busy}
-          mode="import"
-          emptyMessage={t.noDiscoveredModels}
-          listContainerClassName="max-h-80"
-          onToggle={(modelID, enabled) => {
-            setImportDraft((prev) => reduceImportDraft(prev, { type: "toggle", modelID, enabled }));
-          }}
-          onBulk={(action, targetIDs) => {
-            setImportDraft((prev) => reduceImportDraft(prev, { type: "bulk", action, targetIDs }));
-          }}
-        />
-
-        <div className="flex shrink-0 justify-end border-t pt-3">
-          <Button type="button" disabled={busy} onClick={() => confirmImport.mutate(importDraft)}>
-            {confirmImport.isPending && <Spinner className="size-3.5" />}
-            {t.confirmImport}
+      {filteredGroups.length === 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border-subtle bg-card px-4 py-5 text-sm">
+          <span className="text-muted-foreground">{t.noMatchingProviders}</span>
+          <Button type="button" size="sm" variant="outline" onClick={onSelectCustom}>
+            <Plus aria-hidden className="size-3.5" />
+            {t.addAsCustomProvider}
           </Button>
-        </div>
-      </Wrapper>
-    );
-  }
-
-  const isLocalMagpie = view.kind === "preset" && view.presetID === "magpie";
-  const isCustom = view.kind === "custom";
-  const isBedrockLike = view.kind === "preset" && !!activePreset && !activePreset.canListModels;
-  const isOllama = view.kind === "preset" && view.presetID === "ollama";
-  const isNewAPI = view.kind === "preset" && view.presetID === "new-api";
-  const hasMultiRegion = view.kind === "preset" && (activePreset?.baseURLs.length ?? 0) > 1;
-  const isStandardVendor = view.kind === "preset" && !!activePreset && !isLocalMagpie && !isBedrockLike && !isOllama && !isNewAPI && activePreset.baseURLs.length > 0;
-  const addressAlwaysVisible = isCustom || isBedrockLike || isOllama || isNewAPI;
-  const keyRequired = isCustom ? !!customPresetObj?.keyRequired : !!activePreset?.keyRequired;
-
-  const headingTitle = isCustom
-    ? t.customProvider
-    : activePreset
-      ? localizedPresetName(activePreset.id, activePreset, t)
-      : view.presetID;
-
-  const submitForm = (event: FormEvent) => {
-    event.preventDefault();
-    setError("");
-    connectForm.mutate();
-  };
-
-  const Wrapper = inDialog ? "div" : "section";
-  return (
-    <Wrapper data-section="add-provider" className="grid gap-5">
-      {inDialog ? (
-        <div className="flex items-center gap-2 border-b pb-3 pr-6">
-          <Button type="button" variant="ghost" size="sm" onClick={backToPick} disabled={busy}>
-            <ArrowLeft className="size-3.5" />
-            {t.back}
-          </Button>
-          <ProviderVendorIcon presetID={isCustom ? undefined : view.presetID} baseURL={baseURL} size={20} className="shrink-0 text-muted-foreground" />
-          <DialogHeader title={headingTitle} />
         </div>
       ) : (
-        <div className="flex items-center gap-2 border-b pb-3">
-          <Button type="button" variant="ghost" size="sm" onClick={backToPick} disabled={busy}>
-            <ArrowLeft className="size-3.5" />
-            {t.back}
-          </Button>
-          <ProviderVendorIcon presetID={isCustom ? undefined : view.presetID} baseURL={baseURL} size={20} className="shrink-0 text-muted-foreground" />
-          <h2 className="text-base font-semibold text-foreground">{headingTitle}</h2>
-        </div>
-      )}
-
-      {error && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
-          <span>{error}</span>
-          {isLocalMagpie && (
-            <button
-              type="button"
-              onClick={() => openCustom()}
-              className="font-medium underline underline-offset-4 hover:text-destructive/80"
+        <div className="grid gap-6">
+          {filteredGroups.map((group) => (
+            <FormSection
+              key={group.key}
+              title={groupMeta[group.key].title}
+              description={groupMeta[group.key].description}
+              divided={group.key !== filteredGroups[0]?.key}
             >
-              {t.useCustomAddressInstead}
-            </button>
-          )}
-        </div>
-      )}
-
-      {isLocalMagpie ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 py-1">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <ProviderVendorIcon presetID="magpie" size={20} className="shrink-0 text-muted-foreground" />
-            <span className="font-mono text-sm text-muted-foreground">http://127.0.0.1:3425/v1</span>
-          </div>
-          <Button type="button" size="sm" disabled={busy} onClick={() => connectLocalMagpie.mutate()}>
-            {connectLocalMagpie.isPending ? <Spinner className="size-3.5" /> : <Zap className="size-3.5" />}
-            {t.connectLocalMagpie}
-          </Button>
-        </div>
-      ) : (
-        <form className="grid gap-4" onSubmit={submitForm}>
-          {hasMultiRegion && activePreset && (
-            <div className="grid gap-1.5">
-              <span className="text-sm font-medium text-foreground">{t.region}</span>
-              <div className="inline-flex w-fit rounded-control bg-muted p-0.5">
-                {activePreset.baseURLs.map((url, idx) => {
-                  const regionLabel = idx === 0 ? t.regionChina : idx === 1 ? t.regionInternational : hostOfURL(url);
-                  const active = regionIndex === idx;
+              <div
+                data-preset-group={group.key}
+                className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4"
+              >
+                {group.items.map((preset) => {
+                  const label = localizedPresetName(preset.id, preset, t);
+                  const added = existingPresetIDs.has(preset.id);
                   return (
                     <button
-                      key={url}
+                      key={preset.id}
                       type="button"
-                      aria-pressed={active}
-                      onClick={() => {
-                        setRegionIndex(idx);
-                        setBaseURL(url);
-                      }}
-                      className={cn(
-                        "rounded-sm px-3 py-1 text-xs font-medium transition-colors",
-                        active ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-                      )}
+                      data-preset-tile={preset.id}
+                      aria-label={added ? `${label}，${t.alreadyAdded}` : label}
+                      onClick={() => onSelectPreset(preset.id)}
+                      className="flex h-10 items-center gap-2.5 rounded-control border border-border-subtle bg-card px-3 text-left transition-colors outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      {regionLabel}
+                      <ProviderVendorIcon
+                        presetID={preset.id}
+                        baseURL={preset.baseURLs[0]}
+                        size={18}
+                        className="shrink-0 text-muted-foreground"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{label}</span>
+                      {added && (
+                        <span
+                          className="size-2 shrink-0 rounded-full bg-success"
+                          title={t.alreadyAdded}
+                          aria-hidden
+                        />
+                      )}
                     </button>
                   );
                 })}
               </div>
-            </div>
-          )}
-
-          {addressAlwaysVisible && (
-            <Field label={t.apiAddress} required>
-              {(p) => (
-                <Input
-                  {...p}
-                  type="text"
-                  value={baseURL}
-                  onChange={(e) => setBaseURL(e.target.value)}
-                  placeholder={activePreset?.baseURLs[0] || "https://api.example.com/v1"}
-                  className="font-mono"
-                  disabled={busy}
-                />
-              )}
-            </Field>
-          )}
-
-          <Field label={t.apiKey} required={keyRequired}>
-            {(p) => (
-              <Input
-                {...p}
-                type="password"
-                autoComplete="off"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={keyRequired ? "sk-…" : t.optionalKey}
-                className="font-mono"
-                disabled={busy}
-              />
-            )}
-          </Field>
-
-          {isStandardVendor && (
-            <div className="grid gap-2">
-              <button
-                type="button"
-                aria-expanded={showCustomURL}
-                onClick={() => setShowCustomURL((v) => !v)}
-                className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-              >
-                {showCustomURL ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                {t.customAddressOptional}
-              </button>
-              {showCustomURL && (
-                <Field label={t.apiAddress}>
-                  {(p) => (
-                    <Input
-                      {...p}
-                      type="text"
-                      value={baseURL}
-                      onChange={(e) => setBaseURL(e.target.value)}
-                      placeholder={activePreset?.baseURLs[regionIndex] || ""}
-                      className="font-mono"
-                      disabled={busy}
-                    />
-                  )}
-                </Field>
-              )}
-            </div>
-          )}
-
-          {isCustom && customProtocols.length > 0 && (
-            <div className="grid gap-2">
-              <button
-                type="button"
-                aria-expanded={showProtocol}
-                onClick={() => setShowProtocol((v) => !v)}
-                className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-              >
-                {showProtocol ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                {t.advancedProtocol}
-              </button>
-              {showProtocol && (
-                <Field label={t.protocol}>
-                  {(p) => (
-                    <NativeSelect
-                      {...p}
-                      value={customProtocol}
-                      onChange={(e) => setCustomProtocol(e.target.value)}
-                      disabled={busy}
-                    >
-                      <option value="auto">{t.autoDetect}</option>
-                      {customProtocols.map((cp) => (
-                        <option key={cp.id} value={cp.id}>
-                          {cp.name}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  )}
-                </Field>
-              )}
-            </div>
-          )}
-
-          <div className="flex justify-end">
-            <Button type="submit" disabled={busy || !baseURL.trim() || (keyRequired && !apiKey.trim())}>
-              {connectForm.isPending && <Spinner className="size-3.5" />}
-              {t.connectProvider}
-            </Button>
-          </div>
-        </form>
+            </FormSection>
+          ))}
+        </div>
       )}
-    </Wrapper>
+    </div>
   );
 }
 
-/**
- * Unified Edit Provider Dialog: delegates all draft state transitions, dirty/moved/default-clear derivation,
- * and discovery/save payload compilation to web/src/lib/provider-draft.ts.
- * Emits ZERO API PUTs until the sticky Save button is clicked, then sends one atomic PUT.
- */
-function ProviderEditDialog({
-  provider,
-  providers,
-  preset,
-  catalogByID,
-  availableModels,
-  defaultModelID,
-  initialManualAdd,
-  onClose,
-}: {
-  provider: ModelProvider;
-  providers: readonly ModelProvider[];
-  preset?: Preset;
-  catalogByID: ReadonlyMap<string, ModelInfo>;
-  availableModels: readonly AvailableModel[];
-  defaultModelID: string;
-  initialManualAdd?: boolean;
-  onClose: () => void;
-}) {
-  const t = useText();
+/** Section 1: single-slot default model card + 1-click logical test. */
+function DefaultModelCard() {
+  const t = useModelsText();
   const queryClient = useQueryClient();
-
-  const [draft, setDraft] = useState<ProviderEditDraft>(() => createProviderEditDraft(provider));
-  const [activeTab, setActiveTab] = useState<"models" | "connection">("models");
-  const [search, setSearch] = useState("");
-  const [viewTab, setViewTab] = useState<ModelViewTab>("all");
-  const [showManualAdd, setShowManualAdd] = useState(!!initialManualAdd);
-  const [manualModelID, setManualModelID] = useState("");
-  const [manualUpstreamID, setManualUpstreamID] = useState("");
-  const [discoveryError, setDiscoveryError] = useState("");
-  const [draftOverride, setDraftOverride] = useState<{ modelID: string; discoveredInfo?: ModelInfo } | null>(null);
-  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
-
-  const availableInfoByID = useMemo(() => {
-    const map = new Map<string, ModelInfo>();
-    for (const m of availableModels) {
-      const conn = (m.providers ?? []).find((c) => c.providerID === provider.id);
-      map.set(m.info.id, conn?.info ?? m.info);
-    }
-    return map;
-  }, [availableModels, provider.id]);
-
-  const summary = useMemo(
-    () => selectProviderEditSummary(draft, { provider, providers, catalogByID, defaultModelID }),
-    [draft, provider, providers, catalogByID, defaultModelID],
-  );
-  const { fromEnv, isDirty, addedCount, removedCount, moved, nameEmpty, canSave, willClearDefault } = summary;
-  const connectionTabError = connectionErrorText(summary.connectionTabError, t);
-  const connectionValidationError = connectionErrorText(summary.connectionError, t);
-
-  const saveProvider = useMutation({
-    mutationFn: (body: Schemas["http.UpdateModelProviderReq"]) =>
-      unwrap<ModelProvider>(client.PUT("/api/v1/modelproviders/{id}", { params: { path: { id: provider.id } }, body })),
-    onSuccess: (updated) => {
-      queryClient.setQueryData<ModelProvider[]>(modelKeys.providers(), (prev) =>
-        prev ? prev.map((item) => (item.id === updated.id ? updated : item)) : prev,
-      );
-      invalidateModelQueries(queryClient);
-      toast.success(t.providerUpdated);
-      onClose();
+  const settings = useQuery(businessSettingsQuery());
+  const defaultModelID = settings.data?.defaultModelID ?? "";
+  const save = useMutation({
+    mutationFn: (nextID: string) => unwrap(client.PUT("/api/v1/settings", { body: { defaultModelID: nextID } })),
+    onSuccess: () => {
+      toast.success(t.savedDefault);
+      void queryClient.invalidateQueries({ queryKey: modelKeys.businessSettings() });
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  const refreshDiscovery = useMutation({
-    mutationFn: () => discoverModels(buildDiscoveryRefreshPayload(draft, provider)),
-    onSuccess: (res) => {
-      setDiscoveryError("");
-      setDraft((prev) => reduceProviderEditDraft(prev, { type: "apply-discovery", response: res }));
-      toast.success(formatMessage(t.discoveredSummary, { count: res.items.length }));
-    },
-    onError: (e) => {
-      const msg = errorMessage(e);
-      setDiscoveryError(msg);
-      toast.error(msg);
-    },
-  });
-
-  const saving = saveProvider.isPending;
-
-  const handleSave = () => {
-    if (!canSave || saving) return;
-    saveProvider.mutate(buildProviderUpdatePayload(provider, draft));
-  };
-
-  const handleReset = () => {
-    if (saving) return;
-    setDraft((prev) => reduceProviderEditDraft(prev, { type: "reset" }));
-    setShowManualAdd(false);
-    setManualModelID("");
-    setManualUpstreamID("");
-  };
-
-  const requestClose = () => {
-    if (saving || draftOverride) return;
-    if (isDirty) {
-      setDiscardConfirmOpen(true);
-      return;
-    }
-    onClose();
-  };
-
-  const addManualModel = (event: FormEvent) => {
-    event.preventDefault();
-    const next = reduceProviderEditDraft(draft, {
-      type: "add-manual-model",
-      modelID: manualModelID,
-      upstreamModelID: manualUpstreamID,
-    });
-    setDraft(next);
-    if (!next.manualError) {
-      setManualModelID("");
-      setManualUpstreamID("");
-      setShowManualAdd(false);
-      if (viewTab === "disabled") setViewTab("all");
-    }
-  };
-
-  const manualErrorText = draft.manualError
-    ? draft.manualError.kind === "invalid"
-      ? formatMessage(t.invalidModelID, { id: draft.manualError.id || "—" })
-      : formatMessage(t.duplicateModelID, { id: draft.manualError.id })
-    : "";
-
-  const selectorRows = useMemo<SelectorModelRow[]>(
-    () =>
-      draft.entries.map((entry) => ({
-        model: entry.model,
-        enabled: entry.enabled,
-        discoveredInfo: entry.discoveredInfo,
-        availableInfo: availableInfoByID.get(entry.model.modelID),
-        removedUpstream: entry.removedUpstream,
-        canTest: summary.baselineIDSet.has(entry.model.modelID) && !moved,
-      })),
-    [draft.entries, availableInfoByID, summary.baselineIDSet, moved],
-  );
-
-  const activeDraftOverrideEntry = draftOverride
-    ? draft.entries.find((e) => e.model.modelID === draftOverride.modelID)
-    : undefined;
-
-  const diffSuffix = addedCount > 0 || removedCount > 0 ? ` (+${addedCount} / \u2212${removedCount})` : "";
-
   return (
-    <>
-      <Dialog
-        open
-        onOpenChange={(open) => {
-          if (!open) requestClose();
-        }}
-      >
-        <DialogContent
-          wide
-          data-provider-dialog={provider.id}
-          className="flex h-[min(44rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0"
-          onEscapeKeyDown={(event) => {
-            if (saving || isDirty) {
-              event.preventDefault();
-              requestClose();
-            }
-          }}
-          onPointerDownOutside={(event) => {
-            if (saving || isDirty) {
-              event.preventDefault();
-              requestClose();
-            }
-          }}
-        >
-          <div className="shrink-0 border-b px-5 pt-5 pb-0">
-            <DialogTitle className="sr-only">{draft.connection.name.trim() || provider.name}</DialogTitle>
-            <DialogDescription className="sr-only">
-              {localizedPresetName(provider.preset, preset, t)}
-            </DialogDescription>
-            <div className="flex min-w-0 items-center gap-2 pr-8">
-              <ProviderVendorIcon
-                presetID={provider.preset && !provider.preset.startsWith("custom-") ? provider.preset : provider.id}
-                baseURL={provider.baseURL}
-                size={20}
-                className="shrink-0 text-muted-foreground"
-              />
-              <input
-                type="text"
-                aria-label={t.name}
-                aria-invalid={nameEmpty}
-                value={draft.connection.name}
-                disabled={saving}
-                onChange={(e) =>
-                  setDraft((prev) =>
-                    reduceProviderEditDraft(prev, { type: "update-connection", patch: { name: e.target.value } }),
-                  )
-                }
-                className={cn(
-                  "min-w-0 flex-1 truncate rounded-control border border-transparent bg-transparent px-1.5 py-0.5 text-base font-semibold text-foreground hover:bg-muted/60 focus:border-border focus:bg-background focus:outline-none focus:ring-2 focus:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50",
-                  nameEmpty && "border-destructive ring-2 ring-destructive/40 focus:border-destructive focus:ring-destructive/40",
-                )}
-              />
-              <Badge tone="outline" className="shrink-0 font-normal">
-                {localizedPresetName(provider.preset, preset, t)}
-              </Badge>
-              {fromEnv && (
-                <Badge tone="outline" className="shrink-0 font-normal">
-                  {t.environment}
-                </Badge>
-              )}
-            </div>
-
-            <div role="tablist" className="mt-3 flex items-center gap-4">
-              {([
-                ["models", t.tabModels, false],
-                ["connection", t.tabConnection, !!connectionTabError],
-              ] as const).map(([key, label, hasError]) => {
-                const selected = activeTab === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    onClick={() => setActiveTab(key)}
-                    className={cn(
-                      "relative inline-flex items-center gap-1.5 border-b-2 pb-2 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      selected
-                        ? "border-primary text-foreground"
-                        : "border-transparent text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {label}
-                    {hasError && <span className="size-1.5 rounded-full bg-destructive" aria-hidden />}
-                  </button>
-                );
-              })}
-            </div>
+    <section data-section="default-model" className="border-b pb-5">
+      {settings.error ? (
+        <LoadError resource="settings" error={settings.error} onRetry={() => settings.refetch()} />
+      ) : (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-foreground">{t.defaultModel}</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t.defaultModelHint}</p>
           </div>
-
-          {activeTab === "models" ? (
-            <ProviderModelSelector
-              items={selectorRows}
-              protocol={provider.protocol}
-              providerID={provider.id}
-              providerName={draft.connection.name || provider.name}
-              catalogByID={catalogByID}
-              defaultModelID={defaultModelID}
-              search={search}
-              onSearchChange={setSearch}
-              viewTab={viewTab}
-              onViewTabChange={setViewTab}
-              disabled={saving}
-              mode="edit"
-              emptyMessage={t.noModelsAdded}
-              toolbarClassName="border-b px-5 py-3"
-              listContainerClassName="px-3 py-1"
-              onToggle={(modelID, enabled) => {
-                setDraft((prev) => reduceProviderEditDraft(prev, { type: "toggle-model", modelID, enabled }));
-              }}
-              onBulk={(action, targetIDs) => {
-                setDraft((prev) => reduceProviderEditDraft(prev, { type: "bulk-models", action, targetIDs }));
-              }}
-              onConfigureModel={(model, discoveredInfo) =>
-                setDraftOverride({ modelID: model.modelID, discoveredInfo })
-              }
-              toolbarActions={
-                <>
-                  {preset?.canListModels && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={saving || refreshDiscovery.isPending}
-                      onClick={() => refreshDiscovery.mutate()}
-                    >
-                      {refreshDiscovery.isPending ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" />}
-                      {t.refreshModels}
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={saving}
-                    onClick={() => setShowManualAdd((v) => !v)}
-                  >
-                    <Plus className="size-3.5" />
-                    {t.addManually}
-                  </Button>
-                </>
-              }
-              belowToolbar={
-                <>
-                  {discoveryError && (
-                    <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                      <span className="min-w-0 flex-1">{t.discoveryFailed}: {discoveryError}</span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={saving || refreshDiscovery.isPending}
-                        onClick={() => refreshDiscovery.mutate()}
-                      >
-                        {t.retry}
-                      </Button>
-                    </div>
-                  )}
-                  {showManualAdd && (
-                    <form className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]" onSubmit={addManualModel}>
-                      <Input
-                        aria-label={t.modelID}
-                        placeholder={t.modelID}
-                        value={manualModelID}
-                        disabled={saving}
-                        onChange={(e) => setManualModelID(e.target.value)}
-                        className="font-mono"
-                      />
-                      <Input
-                        aria-label={t.upstreamModelName}
-                        placeholder={t.upstreamModelName}
-                        value={manualUpstreamID}
-                        disabled={saving}
-                        onChange={(e) => setManualUpstreamID(e.target.value)}
-                        className="font-mono"
-                      />
-                      <Button type="submit" size="sm" disabled={saving}>
-                        {t.addModel}
-                      </Button>
-                      {manualErrorText && (
-                        <p role="alert" className="text-xs text-destructive sm:col-span-3">
-                          {manualErrorText}
-                        </p>
-                      )}
-                    </form>
-                  )}
-                </>
-              }
-            />
-          ) : (
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              <div className="grid gap-4">
-                {fromEnv && <p className="text-xs text-muted-foreground">{t.environmentProvider}</p>}
-
-                <div className="grid gap-3">
-                  <Field label={t.apiAddress}>
-                    {(p) => (
-                      <Input
-                        {...p}
-                        type="text"
-                        value={draft.connection.baseURL}
-                        disabled={fromEnv || saving}
-                        onChange={(e) =>
-                          setDraft((prev) =>
-                            reduceProviderEditDraft(prev, {
-                              type: "update-connection",
-                              patch: { baseURL: e.target.value },
-                            }),
-                          )
-                        }
-                        className="font-mono"
-                      />
-                    )}
-                  </Field>
-                  <div className="grid gap-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label htmlFor={`provider-apikey-${provider.id}`} className="text-sm font-medium text-foreground">
-                        {t.apiKey}
-                      </label>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {provider.apiKey || t.unset}
-                      </span>
-                    </div>
-                    <Input
-                      id={`provider-apikey-${provider.id}`}
-                      type="password"
-                      autoComplete="off"
-                      value={draft.connection.apiKey}
-                      disabled={fromEnv || draft.connection.clearKey || saving}
-                      onChange={(e) =>
-                        setDraft((prev) =>
-                          reduceProviderEditDraft(prev, {
-                            type: "update-connection",
-                            patch: { apiKey: e.target.value },
-                          }),
-                        )
-                      }
-                      placeholder={provider.apiKey || (preset && !preset.keyRequired ? t.optionalKey : "sk-…")}
-                      className="font-mono"
-                    />
-                    {connectionTabError && <p className="text-xs text-destructive">{connectionTabError}</p>}
-                    {provider.apiKey && !fromEnv && (
-                      <label className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
-                        <Checkbox
-                          checked={draft.connection.clearKey}
-                          disabled={saving}
-                          onCheckedChange={(v) =>
-                            setDraft((prev) =>
-                              reduceProviderEditDraft(prev, {
-                                type: "update-connection",
-                                patch: { clearKey: !!v },
-                              }),
-                            )
-                          }
-                        />
-                        {t.clearSavedKey}
-                      </label>
-                    )}
-                  </div>
-                </div>
-              </div>
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+            <div className="w-72 max-w-full">
+              <ModelSelect value={defaultModelID} emptyLabel={t.unspecified} triggerIconSize={15} onChange={(v) => save.mutate(v)} />
             </div>
-          )}
-
-          <div data-edit-provider-footer="" className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t bg-popover px-5 py-3">
-            <div className="min-w-0 flex-1 text-xs" aria-live="polite">
-              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                <span className="font-medium text-foreground tabular">
-                  {formatMessage(t.enabledModelsCount, { enabled: summary.enabledCount, total: summary.totalCount })}
-                </span>
-                {isDirty && (
-                  <span className="text-muted-foreground tabular">
-                    · {t.unsavedChanges}
-                    {diffSuffix}
-                  </span>
-                )}
-              </div>
-              {willClearDefault && <p className="mt-0.5 text-warning">{t.defaultModelWillClear}</p>}
-              {connectionValidationError && (activeTab === "models" || nameEmpty) && (
-                <p className="mt-0.5 text-destructive">{connectionValidationError}</p>
-              )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              {isDirty && (
-                <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={handleReset}>
-                  {t.resetDraft}
-                </Button>
-              )}
-              <Button type="button" variant="outline" size="sm" disabled={saving} onClick={requestClose}>
-                {t.cancel}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={!canSave || saving}
-                onClick={handleSave}
-              >
-                {saving && <Spinner className="size-3.5" />}
-                {t.save}
-              </Button>
-            </div>
+            {save.isPending && <Spinner className="size-4" />}
+            {defaultModelID && <CheckButton key={defaultModelID} modelID={defaultModelID} ariaLabel={formatMessage(t.testModel, { id: defaultModelID })} />}
           </div>
-        </DialogContent>
-      </Dialog>
-
-      {activeDraftOverrideEntry && draftOverride && (
-        <ModelOverrideDialog
-          model={activeDraftOverrideEntry.model}
-          catalogItem={findCatalogInfo(
-            catalogByID,
-            activeDraftOverrideEntry.model.modelID,
-            activeDraftOverrideEntry.model.upstreamModelID,
-          )}
-          discoveredInfo={draftOverride.discoveredInfo ?? activeDraftOverrideEntry.discoveredInfo}
-          availableInfo={availableInfoByID.get(activeDraftOverrideEntry.model.modelID)}
-          protocol={provider.protocol}
-          providerID={provider.id}
-          providerName={draft.connection.name || provider.name}
-          submitLabel={t.applyToDraft}
-          open
-          pending={false}
-          onOpenChange={(open) => {
-            if (!open) setDraftOverride(null);
-          }}
-          onSave={(override) => {
-            setDraft((prev) =>
-              reduceProviderEditDraft(prev, {
-                type: "apply-override",
-                modelID: activeDraftOverrideEntry.model.modelID,
-                override,
-              }),
-            );
-            setDraftOverride(null);
-          }}
-        />
+        </div>
       )}
-
-      <ConfirmDialog
-        open={discardConfirmOpen}
-        onOpenChange={setDiscardConfirmOpen}
-        title={t.discardChangesTitle}
-        description={t.discardChangesDescription}
-        cancelLabel={t.keepEditing}
-        confirmLabel={t.discardChanges}
-        onConfirm={() => {
-          setDiscardConfirmOpen(false);
-          onClose();
-        }}
-      />
-    </>
+    </section>
   );
 }
 
-/** Compact single-line provider row inside Section 3; clicking opens the Edit Provider Dialog. */
+/** Section 2: expanded Available Models view with multi-provider split and per-provider navigation to inline capability edit. */
+function AvailableModelsSection({
+  defaultModelID,
+  onSelectProvider,
+  onConfigureModel,
+}: {
+  defaultModelID: string;
+  onSelectProvider: (providerID: string) => void;
+  onConfigureModel: (providerID: string, rawModelID: string) => void;
+}) {
+  const t = useModelsText();
+  const queryClient = useQueryClient();
+  const models = useQuery(modelsQuery());
+  const [search, setSearch] = useState("");
+  const [showAll, setShowAll] = useState(false);
+
+  const setDefault = useMutation({
+    mutationFn: (modelID: string) => unwrap(client.PUT("/api/v1/settings", { body: { defaultModelID: modelID } })),
+    onSuccess: () => {
+      toast.success(t.savedDefault);
+      void queryClient.invalidateQueries({ queryKey: modelKeys.businessSettings() });
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+
+  const allExpanded = useMemo(() => expandAvailableModels(models.data ?? []), [models.data]);
+  const matchedDefault = useMemo(() => matchExpandedModel(allExpanded, defaultModelID), [allExpanded, defaultModelID]);
+
+  const activeEntries = useMemo<ExpandedAvailableModel[]>(() => {
+    return allExpanded.filter(
+      (entry) =>
+        entry.providerID !== "" &&
+        (!entry.providerDisabled || (entry.source.providers ?? []).some((c) => !c.disabled)),
+    );
+  }, [allExpanded]);
+
+  const hasSearch = search.trim().length > 0;
+  const searchSelectedID = matchedDefault?.kind === "entry" && matchedDefault.entry.routable ? matchedDefault.entry.id : "";
+  const filtered = useMemo(() => {
+    return searchModels(
+      activeEntries,
+      (entry, index) => ({
+        id: entry.routable ? entry.id : entry.rawModelID,
+        name: entry.displayName,
+        upstreamModelID: entry.rawModelID,
+        providerIDs: entry.providerID ? [entry.providerID] : [],
+        providerNames: entry.providerName ? [entry.providerName] : [],
+        maker: inferModelMaker(entry.rawModelID, entry.displayName),
+        contextWindow: entry.info.contextWindow,
+        thinking: entry.info.thinking,
+        vision: entry.info.inputModalities?.includes("image") ?? false,
+        index,
+      }),
+      search,
+      searchSelectedID,
+    );
+  }, [activeEntries, search, searchSelectedID]);
+
+  const truncated = !hasSearch && !showAll && filtered.length > AVAILABLE_MODELS_PREVIEW_LIMIT;
+  const visible = truncated ? filtered.slice(0, AVAILABLE_MODELS_PREVIEW_LIMIT) : filtered;
+
+  return (
+    <section data-section="available-models" className="grid gap-3 border-b pb-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-foreground">{t.availableModels}</h2>
+          {activeEntries.length > 0 && (
+            <span className="text-xs text-muted-foreground tabular">({activeEntries.length})</span>
+          )}
+        </div>
+        {activeEntries.length > 0 && (
+          <div role="search" className="relative w-56 max-w-full">
+            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  return;
+                }
+                if (e.key !== "Escape" || !search) return;
+                e.stopPropagation();
+                setSearch("");
+              }}
+              placeholder={t.searchModels}
+              aria-label={t.searchModels}
+              className="pl-8"
+            />
+          </div>
+        )}
+      </div>
+
+      {models.error ? (
+        <LoadError resource="models" error={models.error} onRetry={() => models.refetch()} />
+      ) : models.isPending ? (
+        <div className="grid gap-2">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+        </div>
+      ) : activeEntries.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{t.noAvailableModels}</p>
+      ) : visible.length === 0 ? (
+        <p className="py-4 text-center text-sm text-muted-foreground">{t.noMatchingModels}</p>
+      ) : (
+        <>
+          <ul className="divide-y divide-border-subtle rounded-card border border-border-subtle bg-card">
+            {visible.map((entry) => {
+              const info = entry.info;
+              const isNonLLM = info.kind === "decision";
+              const isInactiveRoute = entry.providerDisabled || entry.providerWeight <= 0;
+              const isCollision = !entry.routable;
+              const canSetDefault = entry.routable && !isNonLLM && !isInactiveRoute;
+              const isDefault = canSetDefault && matchedDefault?.kind === "entry" && matchedDefault.entry.key === entry.key;
+              const ctxLabel = formatTokenCount(info.contextWindow);
+              const hasVision = info.inputModalities?.includes("image") ?? false;
+              const displaySubID = isCollision ? entry.rawModelID : entry.id;
+              const showID = isCollision || entry.isMultiProvider || entry.displayName !== displaySubID;
+              const actionTargetLabel = entry.routable ? entry.id : `${entry.providerName} / ${entry.rawModelID}`;
+              const starTooltip = !canSetDefault
+                ? isCollision
+                  ? formatMessage(t.cannotSetDefaultCollision, { id: `${entry.providerID}/${entry.rawModelID}` })
+                  : isNonLLM
+                    ? t.cannotSetDefaultNonLLM
+                    : t.cannotSetDefaultInactive
+                : isDefault
+                  ? t.currentDefaultModel
+                  : t.setDefaultModel;
+              const starAriaLabel = !canSetDefault
+                ? starTooltip
+                : isDefault
+                  ? t.currentDefaultModel
+                  : formatMessage(t.setDefaultModelFor, { id: entry.id });
+              const starButton = (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={!canSetDefault || (!isDefault && setDefault.isPending)}
+                  aria-pressed={isDefault}
+                  aria-label={starAriaLabel}
+                  onClick={() => {
+                    if (canSetDefault && !isDefault) setDefault.mutate(entry.id);
+                  }}
+                  className={isDefault ? "text-foreground" : "text-muted-foreground hover:text-foreground"}
+                >
+                  <Star className={cn("size-3.5", isDefault && "fill-current")} />
+                </Button>
+              );
+
+              return (
+                <li key={entry.key} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-muted/30">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                        <ModelVendorIcon modelID={entry.rawModelID} modelName={entry.displayName} size={15} className="shrink-0 text-muted-foreground" />
+                        <span className={cn("truncate text-sm font-medium", entry.providerDisabled ? "text-muted-foreground" : "text-foreground")}>
+                          {entry.isMultiProvider ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onSelectProvider(entry.providerID)}
+                                className="text-muted-foreground transition-colors hover:text-foreground hover:underline"
+                              >
+                                {entry.providerName}
+                              </button>
+                              <span className="text-muted-foreground"> /</span>{" "}
+                              {entry.displayName}
+                            </>
+                          ) : (
+                            entry.displayName
+                          )}
+                        </span>
+                      </span>
+                      {entry.providerDisabled && (
+                        <Badge tone="outline" className="font-normal text-muted-foreground">
+                          {t.disabled}
+                        </Badge>
+                      )}
+                      {ctxLabel && (
+                        <Badge tone="outline" className="font-normal tabular">
+                          {ctxLabel}
+                        </Badge>
+                      )}
+                      {info.thinking && (
+                        <Badge tone="outline" className="font-normal">
+                          {t.reasoning}
+                        </Badge>
+                      )}
+                      {hasVision && (
+                        <Badge tone="outline" className="font-normal">
+                          {t.vision}
+                        </Badge>
+                      )}
+                      {info.toolCalling === false && !isNonLLM && (
+                        <Badge tone="warning" className="font-normal">
+                          {t.noToolCalling}
+                        </Badge>
+                      )}
+                      {!entry.isMultiProvider && entry.providerID && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectProvider(entry.providerID)}
+                          className="inline-flex items-center rounded-md bg-muted/60 px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                        >
+                          {entry.providerName}
+                        </button>
+                      )}
+                    </div>
+                    {showID && (
+                      <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{displaySubID}</div>
+                    )}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Tip content={starTooltip}>
+                      {!canSetDefault ? (
+                        <span
+                          tabIndex={0}
+                          className="inline-flex rounded-control outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          {starButton}
+                        </span>
+                      ) : (
+                        starButton
+                      )}
+                    </Tip>
+                    <CheckButton
+                      modelID={entry.rawModelID}
+                      providerID={entry.providerID}
+                      ariaLabel={formatMessage(t.testModel, { id: actionTargetLabel })}
+                    />
+                    <Tip content={t.configureModelCapabilities}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={formatMessage(t.configureModelCapabilitiesFor, { id: actionTargetLabel })}
+                        onClick={() => onConfigureModel(entry.providerID, entry.rawModelID)}
+                        className="text-muted-foreground hover:text-foreground"
+                      >
+                        <SlidersHorizontal className="size-3.5" />
+                      </Button>
+                    </Tip>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          {!hasSearch && filtered.length > AVAILABLE_MODELS_PREVIEW_LIMIT && (
+            <div className="flex justify-center">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setShowAll((v) => !v)}>
+                {showAll ? t.showFewerModels : formatMessage(t.showAllModels, { count: filtered.length })}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Compact single-line provider row inside Section 3; clicking navigates to the full-page editor. */
 function ProviderRow({
   provider,
   preset,
   onEdit,
-  onDeleted,
 }: {
   provider: ModelProvider;
   preset?: Preset;
   onEdit: () => void;
-  onDeleted: () => void;
 }) {
-  const t = useText();
+  const t = useModelsText();
   const queryClient = useQueryClient();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const fromEnv = provider.source === "env";
@@ -2173,7 +1196,6 @@ function ProviderRow({
     await unwrap(client.DELETE("/api/v1/modelproviders/{id}", { params: { path: { id: provider.id } } }));
     toast.success(t.providerRemoved);
     invalidateModelQueries(queryClient);
-    onDeleted();
   };
 
   const handleRowClick = (event: MouseEvent<HTMLLIElement>) => {
@@ -2190,10 +1212,10 @@ function ProviderRow({
         onClick={handleRowClick}
         className="flex cursor-pointer items-center gap-2 transition-colors hover:bg-muted/30"
       >
-        <button
-          type="button"
-          onClick={onEdit}
-          className="flex min-w-0 flex-1 items-center gap-2.5 px-4 py-3 text-left"
+        <Link
+          to="/ai/models/$providerID"
+          params={{ providerID: provider.id }}
+          className="flex min-w-0 flex-1 items-center gap-2.5 px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ProviderVendorIcon
             presetID={provider.preset && !provider.preset.startsWith("custom-") ? provider.preset : provider.id}
@@ -2215,7 +1237,7 @@ function ProviderRow({
             {host && <span className="hidden sm:inline" aria-hidden="true">·</span>}
             <span>{formatMessage(t.modelCount, { count: (provider.models ?? []).length })}</span>
           </span>
-        </button>
+        </Link>
 
         <div className="flex shrink-0 items-center gap-2.5 pr-3">
           <StatusDot tone={provider.disabled ? "neutral" : "success"} label={provider.disabled ? t.disabled : t.enabled} />
@@ -2245,89 +1267,28 @@ function ProviderRow({
 }
 
 export function ModelsPanel() {
-  const t = useText();
-  const queryClient = useQueryClient();
+  const t = useModelsText();
+  const navigate = useNavigate();
   const providers = useQuery(modelProvidersQuery());
   const presets = useQuery(modelPresetsQuery());
-  const catalog = useQuery(modelCatalogQuery());
-  const availableModels = useQuery(modelsQuery());
   const settings = useQuery(businessSettingsQuery());
-  const [adding, setAdding] = useState(false);
-  const [editingProviderID, setEditingProviderID] = useState<string | null>(null);
-  const [manualAddProviderID, setManualAddProviderID] = useState<string | null>(null);
-  const [overrideState, setOverrideState] = useState<{
-    providerID: string;
-    modelID: string;
-    availableInfo?: ModelInfo;
-  } | null>(null);
+  useQuery(modelCatalogQuery());
 
   const items = useMemo(() => providers.data ?? [], [providers.data]);
   const presetList = presets.data ?? [];
-  const catalogList = useMemo(() => catalog.data ?? [], [catalog.data]);
-  const catalogByID = useMemo(() => new Map(catalogList.map((c) => [c.id, c])), [catalogList]);
-  const availableList = useMemo(() => availableModels.data ?? [], [availableModels.data]);
   const defaultModelID = settings.data?.defaultModelID ?? "";
   const existingPresetIDs = useMemo(() => new Set(items.map((p) => p.preset)), [items]);
 
-  const editingProvider = editingProviderID ? items.find((p) => p.id === editingProviderID) : undefined;
-  const editingPreset = editingProvider ? presetList.find((item) => item.id === editingProvider.preset) : undefined;
-  const overrideProvider = overrideState ? items.find((p) => p.id === overrideState.providerID) : undefined;
-  const overrideModel =
-    overrideProvider && overrideState
-      ? (overrideProvider.models ?? []).find((m) => m.modelID === overrideState.modelID)
-      : undefined;
-
-  const openAvailableModelOverride = (providerID: string, rawModelID: string, availableInfo: ModelInfo) => {
-    const prov = items.find((p) => p.id === providerID);
-    if (!prov || !(prov.models ?? []).some((m) => m.modelID === rawModelID)) return;
-    setOverrideState({
-      providerID,
-      modelID: rawModelID,
-      availableInfo,
-    });
-  };
-
-  const saveModelOverride = useMutation({
-    mutationFn: ({
-      provider,
-      modelID,
-      override,
-    }: {
-      provider: ModelProvider;
-      modelID: string;
-      override: ModelCapabilityOverride;
-    }) => {
-      const nextModels = (provider.models ?? []).map((m) =>
-        m.modelID === modelID ? applyModelCapabilityOverride(m, override) : m,
-      );
-      return unwrap<ModelProvider>(
-        client.PUT("/api/v1/modelproviders/{id}", {
-          params: { path: { id: provider.id } },
-          body: buildProviderUpdatePayload(provider, { models: nextModels }),
-        }),
-      );
-    },
-    onSuccess: () => {
-      setOverrideState(null);
-      toast.success(t.modelsUpdated);
-      invalidateModelQueries(queryClient);
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
-
   const openProvider = (providerID: string) => {
-    setManualAddProviderID(null);
-    setEditingProviderID(providerID);
+    void navigate({ to: "/ai/models/$providerID", params: { providerID }, search: {} });
   };
 
-  const handleConnected = (created: ModelProvider, opts?: { openManualAdd?: boolean }) => {
-    setAdding(false);
-    if (opts?.openManualAdd) {
-      setEditingProviderID(created.id);
-      setManualAddProviderID(created.id);
-    } else {
-      setManualAddProviderID(null);
-    }
+  const openModelCapabilities = (providerID: string, rawModelID: string) => {
+    void navigate({
+      to: "/ai/models/$providerID",
+      params: { providerID },
+      search: { expandModel: rawModelID },
+    });
   };
 
   if (providers.error) {
@@ -2357,13 +1318,16 @@ export function ModelsPanel() {
   if (items.length === 0) {
     return (
       <div className="grid gap-6">
-        <AddProviderPanel
+        <ProviderPresetPicker
           presets={presetList}
-          catalogByID={catalogByID}
           existingPresetIDs={existingPresetIDs}
-          taken={[]}
-          showEmptyHeading
-          onConnected={handleConnected}
+          heading={t.addFirstProvider}
+          onSelectPreset={(presetID) =>
+            void navigate({ to: "/ai/models/new/$preset", params: { preset: presetID }, search: {} })
+          }
+          onSelectCustom={() =>
+            void navigate({ to: "/ai/models/new/$preset", params: { preset: "custom" }, search: {} })
+          }
         />
       </div>
     );
@@ -2376,7 +1340,7 @@ export function ModelsPanel() {
       <AvailableModelsSection
         defaultModelID={defaultModelID}
         onSelectProvider={openProvider}
-        onConfigureModel={openAvailableModelOverride}
+        onConfigureModel={openModelCapabilities}
       />
 
       <section data-section="providers" className="grid gap-3 pb-5">
@@ -2385,83 +1349,25 @@ export function ModelsPanel() {
             <h2 className="text-sm font-semibold text-foreground">{t.providers}</h2>
             <span className="text-xs text-muted-foreground tabular">({items.length})</span>
           </div>
-          <Button type="button" size="sm" variant="outline" disabled={!presets.data} onClick={() => setAdding(true)}>
-            <Plus className="size-3.5" />
-            {t.addProvider}
+          <Button size="sm" variant="outline" asChild>
+            <Link to="/ai/models/new">
+              <Plus aria-hidden className="size-3.5" />
+              {t.addProvider}
+            </Link>
           </Button>
         </div>
 
-        <ul className="divide-y divide-border-subtle">
+        <ul className="divide-y divide-border-subtle rounded-card border border-border-subtle bg-card">
           {items.map((p) => (
             <ProviderRow
               key={p.id}
               provider={p}
               preset={presetList.find((item) => item.id === p.preset)}
               onEdit={() => openProvider(p.id)}
-              onDeleted={() => {
-                if (editingProviderID === p.id) setEditingProviderID(null);
-                if (manualAddProviderID === p.id) setManualAddProviderID(null);
-                if (overrideState?.providerID === p.id) setOverrideState(null);
-              }}
             />
           ))}
         </ul>
       </section>
-
-      <Dialog open={adding} onOpenChange={setAdding}>
-        {adding && (
-          <DialogContent wide>
-            <AddProviderPanel
-              inDialog
-              presets={presetList}
-              catalogByID={catalogByID}
-              existingPresetIDs={existingPresetIDs}
-              taken={items.map((p) => p.id)}
-              onConnected={handleConnected}
-            />
-          </DialogContent>
-        )}
-      </Dialog>
-
-      {editingProvider && (
-        <ProviderEditDialog
-          key={editingProvider.id}
-          provider={editingProvider}
-          providers={items}
-          preset={editingPreset}
-          catalogByID={catalogByID}
-          availableModels={availableList}
-          defaultModelID={defaultModelID}
-          initialManualAdd={manualAddProviderID === editingProvider.id}
-          onClose={() => {
-            setEditingProviderID(null);
-            setManualAddProviderID(null);
-          }}
-        />
-      )}
-
-      {overrideProvider && overrideModel && overrideState && (
-        <ModelOverrideDialog
-          model={overrideModel}
-          catalogItem={findCatalogInfo(catalogByID, overrideModel.modelID, overrideModel.upstreamModelID)}
-          availableInfo={overrideState.availableInfo}
-          protocol={overrideProvider.protocol}
-          providerID={overrideProvider.id}
-          providerName={overrideProvider.name}
-          open
-          pending={saveModelOverride.isPending}
-          onOpenChange={(open) => {
-            if (!open) setOverrideState(null);
-          }}
-          onSave={(override) =>
-            saveModelOverride.mutate({
-              provider: overrideProvider,
-              modelID: overrideModel.modelID,
-              override,
-            })
-          }
-        />
-      )}
     </div>
   );
 }

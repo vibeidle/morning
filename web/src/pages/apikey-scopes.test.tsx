@@ -11,6 +11,7 @@ import { adminAPIKeysChinese } from "@/locales/admin-apikeys";
 import { operationsControlsText } from "@/locales/operations-controls";
 import { events } from "@/lib/events";
 import AdminAPIKeysPage from "./admin-apikeys";
+import { AdminAPIKeyEditPage, AdminAPIKeyNewPage } from "./admin-apikey-form";
 
 vi.hoisted(() => {
   window.scrollTo = () => {};
@@ -21,13 +22,32 @@ beforeEach(() => chooseLocale("zh-Hans"));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) });
 
-function mountAPIKeys() {
+function mountAPIKeys(initialPath = "/admin/apikeys") {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = createRouter({
-    routeTree: createRootRoute({ component: AdminAPIKeysPage }),
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+  const root = createRootRoute();
+  const listRoute = createRoute({ getParentRoute: () => root, path: "/admin/apikeys", component: AdminAPIKeysPage });
+  const newRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/admin/apikeys/new",
+    validateSearch: (s: Record<string, unknown>) => ({
+      preset: typeof s.preset === "string" ? s.preset : undefined,
+      from: typeof s.from === "string" ? s.from : undefined,
+    }),
+    component: AdminAPIKeyNewPage,
   });
-  return render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);
+  const editRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/admin/apikeys/$apiKeyID",
+    component: AdminAPIKeyEditPage,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([listRoute, newRoute, editRoute]),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
+  });
+  return {
+    router,
+    ...render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>),
+  };
 }
 
 it("shows Channel and People & Groups navigation for a channel-scoped key session", async () => {
@@ -62,16 +82,16 @@ it("hides People & Groups navigation for a key session without channel permissio
 it("creates mixed per-channel grants via Custom preset and 3-way channel selector", async () => {
   vi.spyOn(client, "GET").mockImplementation((async (path: string) => ok(path === "/api/v1/channels" ? { items: [{ id: "ch_one", type: "mock", name: "家庭Discord" }, { id: "ch_two", type: "mock", name: "销售部Mattermost" }], pagination: {} } : { items: [], pagination: {} })) as never);
   const post = vi.spyOn(client, "POST").mockImplementation((async (_path: string, opts: { body: Record<string, unknown> }) => ok({ ...opts.body, id: "key", key: "synthetic-created-key" })) as never);
-  mountAPIKeys();
-  fireEvent.click(await screen.findByRole("button", { name: /创建/ }));
-  const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.click(within(dialog.getByRole("radiogroup", { name: adminAPIKeysChinese.presetLabel })).getByRole("radio", { name: adminAPIKeysChinese.presetCustom }));
-  fireEvent.click(within(dialog.getByRole("radiogroup", { name: adminAPIKeysChinese.channelScopeAria })).getByRole("radio", { name: adminAPIKeysChinese.scopeSelected }));
-  fireEvent.click(within(dialog.getByRole("radiogroup", { name: "权限：家庭Discord" })).getByRole("radio", { name: adminAPIKeysChinese.readWrite }));
-  fireEvent.click(within(dialog.getByRole("radiogroup", { name: "权限：销售部Mattermost" })).getByRole("radio", { name: adminAPIKeysChinese.readOnly }));
-  fireEvent.click(dialog.getByRole("checkbox", { name: new RegExp(adminAPIKeysChinese.allowPeerShare) }));
-  fireEvent.click(dialog.getByRole("checkbox", { name: adminAPIKeysChinese.allowChannel }));
-  fireEvent.click(dialog.getByRole("button", { name: adminAPIKeysChinese.create }));
+  const { router } = mountAPIKeys();
+  fireEvent.click(await screen.findByRole("link", { name: /创建/ }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys/new"));
+  fireEvent.click(within(await screen.findByRole("radiogroup", { name: adminAPIKeysChinese.presetLabel })).getByRole("radio", { name: new RegExp(adminAPIKeysChinese.presetCustom) }));
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: adminAPIKeysChinese.channelScopeAria })).getByRole("radio", { name: adminAPIKeysChinese.scopeSelected }));
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "权限：家庭Discord" })).getByRole("radio", { name: adminAPIKeysChinese.readWrite }));
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "权限：销售部Mattermost" })).getByRole("radio", { name: adminAPIKeysChinese.readOnly }));
+  fireEvent.click(screen.getByRole("switch", { name: adminAPIKeysChinese.allowPeerShare }));
+  fireEvent.click(screen.getByRole("switch", { name: adminAPIKeysChinese.allowChannel }));
+  fireEvent.click(screen.getByRole("button", { name: adminAPIKeysChinese.create }));
   await screen.findByText("synthetic-created-key");
   await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/apikeys", {
     body: {
@@ -91,12 +111,12 @@ it("creates mixed per-channel grants via Custom preset and 3-way channel selecto
 it("creates channel registration preset with channelAccess only and no channel read/write grants", async () => {
   vi.spyOn(client, "GET").mockResolvedValue(ok({ items: [], pagination: {} }) as never);
   const post = vi.spyOn(client, "POST").mockImplementation((async (_path: string, opts: { body: Record<string, unknown> }) => ok({ ...opts.body, id: "key_reg", key: "sk-channel-reg" })) as never);
-  mountAPIKeys();
-  fireEvent.click(await screen.findByRole("button", { name: /创建/ }));
-  const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.click(within(dialog.getByRole("radiogroup", { name: adminAPIKeysChinese.presetLabel })).getByRole("radio", { name: adminAPIKeysChinese.presetChannelRegister }));
-  expect(dialog.getByText(adminAPIKeysChinese.channelRegisterOnlyTitle)).toBeTruthy();
-  fireEvent.click(dialog.getByRole("button", { name: adminAPIKeysChinese.create }));
+  const { router } = mountAPIKeys();
+  fireEvent.click(await screen.findByRole("link", { name: /创建/ }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys/new"));
+  fireEvent.click(within(await screen.findByRole("radiogroup", { name: adminAPIKeysChinese.presetLabel })).getByRole("radio", { name: new RegExp(adminAPIKeysChinese.presetChannelRegister) }));
+  expect(screen.getByText(adminAPIKeysChinese.channelRegisterOnlyTitle)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: adminAPIKeysChinese.create }));
   await screen.findByText("sk-channel-reg");
   expect(post).toHaveBeenCalledWith("/api/v1/apikeys", {
     body: {
@@ -121,12 +141,12 @@ it("creates an administrator key with implied grants unset", async () => {
     }
     return ok({ ...opts.body, id: "key_admin", key: "sk-synthetic-admin" });
   }) as never);
-  mountAPIKeys();
-  fireEvent.click(await screen.findByRole("button", { name: /创建/ }));
-  const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.click(within(dialog.getByRole("radiogroup", { name: adminAPIKeysChinese.presetLabel })).getByRole("radio", { name: adminAPIKeysChinese.presetCustom }));
-  fireEvent.click(dialog.getByRole("checkbox", { name: new RegExp(adminAPIKeysChinese.adminGrant) }));
-  fireEvent.click(dialog.getByRole("button", { name: adminAPIKeysChinese.create }));
+  const { router } = mountAPIKeys();
+  fireEvent.click(await screen.findByRole("link", { name: /创建/ }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys/new"));
+  fireEvent.click(within(await screen.findByRole("radiogroup", { name: adminAPIKeysChinese.presetLabel })).getByRole("radio", { name: new RegExp(adminAPIKeysChinese.presetCustom) }));
+  fireEvent.click(screen.getByRole("switch", { name: adminAPIKeysChinese.adminGrant }));
+  fireEvent.click(screen.getByRole("button", { name: adminAPIKeysChinese.create }));
   expect(await screen.findByText("sk-synthetic-admin")).toBeTruthy();
 });
 
@@ -141,19 +161,23 @@ it("keeps environment-managed key actions read-only", async () => {
 
 it("toggles workspaceRead independently in edit mode with scope hint", async () => {
   let row = { id: "key_ws", name: "Library reader", status: 1, admin: false, readOnly: false, channelPermissions: [], allChannels: false, allChannelsReadOnly: false, channelAccess: false, morningAccess: false, workspaceRead: false };
-  vi.spyOn(client, "GET").mockImplementation(((path: string) => Promise.resolve(ok({ items: path === "/api/v1/channels" ? [] : [row], pagination: {} }))) as never);
+  vi.spyOn(client, "GET").mockImplementation(((path: string) => {
+    if (path === "/api/v1/apikeys/{apiKeyID}") return Promise.resolve(ok(row));
+    return Promise.resolve(ok({ items: path === "/api/v1/channels" ? [] : [row], pagination: {} }));
+  }) as never);
   const put = vi.spyOn(client, "PUT").mockImplementation(((_path: string, opts: { body: typeof row }) => {
     row = { ...row, ...opts.body };
     return Promise.resolve(ok(row));
   }) as never);
-  mountAPIKeys();
+  const { router } = mountAPIKeys();
   fireEvent.pointerDown(await screen.findByRole("button", { name: formatMessage(operationsControlsText.actionsFor, { name: "Library reader" }) }), { button: 0, ctrlKey: false, pointerType: "mouse" });
   fireEvent.click(await screen.findByRole("menuitem", { name: adminAPIKeysChinese.edit }));
-  const wsCheckbox = await screen.findByRole("checkbox", { name: new RegExp(adminAPIKeysChinese.allowWorkspaceRead) });
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys/key_ws"));
+  const wsSwitch = await screen.findByRole("switch", { name: adminAPIKeysChinese.allowWorkspaceRead });
   expect(screen.getByText(adminAPIKeysChinese.workspaceReadHint)).toBeTruthy();
-  fireEvent.click(wsCheckbox);
+  fireEvent.click(wsSwitch);
   fireEvent.click(screen.getByRole("button", { name: adminAPIKeysChinese.save }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys"));
   expect(put).toHaveBeenCalledWith("/api/v1/apikeys/{apiKeyID}", expect.objectContaining({
     body: expect.objectContaining({ workspaceRead: true, allChannels: false, channelPermissions: [] }),
   }));

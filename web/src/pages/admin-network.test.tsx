@@ -135,10 +135,9 @@ it("renders Gateway without device name editing, supports port/scope edits, and 
   fireEvent.click(copyButtons[0]);
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("http://192.0.2.10:5032"));
 
-  fireEvent.click(screen.getByRole("button", { name: "允许其他设备连接" }));
-  const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText("允许其他设备连接")).toBeTruthy();
-  expect(dialog.queryByLabelText("名称")).toBeNull();
+  const allowLink = screen.getByRole("link", { name: "允许其他设备连接" });
+  expect(allowLink.getAttribute("href")).toBe("/admin/apikeys/new?preset=device_link&from=network");
+  expect(screen.queryByRole("dialog")).toBeNull();
   query.clear();
 });
 

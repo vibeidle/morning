@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { APIKeysPanel } from "@/components/settings/api-keys-panel";
 import { ApiError, client, type APIKey, type Schemas } from "@/lib/api";
@@ -11,6 +11,8 @@ import { events } from "@/lib/events";
 import { sharedToPeerSummary, writeLastRemovedReceipt } from "@/lib/remotes";
 import { chooseLocale } from "@/locales/locale-state";
 import { remotesChinese as copy } from "@/locales/remotes";
+import { AdminAPIKeyNewPage } from "./admin-apikey-form";
+import { RemoteConnectPage, RemoteNewPage } from "./remote-connect";
 import RemotesPage from "./remotes";
 
 vi.hoisted(() => {
@@ -34,17 +36,48 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mount() {
+function mount(initialPath = "/admin/remotes") {
   query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = createRouter({
-    routeTree: createRootRoute({ component: RemotesPage }),
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+  const root = createRootRoute();
+  const listRoute = createRoute({ getParentRoute: () => root, path: "/admin/remotes", component: RemotesPage });
+  const newRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/admin/remotes/new",
+    validateSearch: (s: Record<string, unknown>) => ({ url: typeof s.url === "string" ? s.url : undefined }),
+    component: RemoteNewPage,
   });
-  return render(
-    <QueryClientProvider client={query}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  );
+  const detailRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/admin/remotes/$remoteID",
+    component: () => <div>REMOTE_DETAIL_PAGE</div>,
+  });
+  const connectRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/admin/remotes/$remoteID/connect",
+    validateSearch: (s: Record<string, unknown>) => ({ mode: typeof s.mode === "string" ? s.mode : undefined }),
+    component: RemoteConnectPage,
+  });
+  const apiKeyNewRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/admin/apikeys/new",
+    validateSearch: (s: Record<string, unknown>) => ({
+      preset: typeof s.preset === "string" ? s.preset : undefined,
+      from: typeof s.from === "string" ? s.from : undefined,
+    }),
+    component: AdminAPIKeyNewPage,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([listRoute, newRoute, detailRoute, connectRoute, apiKeyNewRoute]),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
+  });
+  return {
+    router,
+    ...render(
+      <QueryClientProvider client={query}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 const sampleSharing = {
@@ -78,7 +111,7 @@ const hubDevice: Schemas["http.RemoteResp"] = {
   receivedChannelIDs: [],
 };
 
-it("renders MainEmpty with dual connect/allow actions and AllowDevice dialog without name field", async () => {
+it("renders MainEmpty with dual connect/allow links and navigates AllowDevice to full-page /admin/apikeys/new?preset=device_link", async () => {
   vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
     if (path === "/api/v1/morning") return ok({ id: "mo_local", name: "Windows-PC", alias: "" });
     if (path === "/api/v1/system-settings") return ok({ version: "1.0.0", jwtConfigured: true, restartRequired: false, lanSharing: sampleSharing });
@@ -103,16 +136,16 @@ it("renders MainEmpty with dual connect/allow actions and AllowDevice dialog wit
     status: 1,
   }) as never);
 
-  mount();
+  const { router } = mount();
   expect(await screen.findByText(copy.emptyTitle)).toBeTruthy();
   expect(screen.getByText(copy.emptyFootnote)).toBeTruthy();
   expect(screen.getByText("Windows-PC")).toBeTruthy();
   expect(screen.getByRole("link", { name: copy.editDeviceName }).getAttribute("href")).toBe("/admin/system");
 
-  fireEvent.click(screen.getByRole("button", { name: new RegExp(copy.allowDevice) }));
-  const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.queryByLabelText("名称")).toBeNull();
-  fireEvent.click(dialog.getByRole("button", { name: "创建 API Key" }));
+  fireEvent.click(screen.getByRole("link", { name: new RegExp(copy.allowDevice) }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys/new"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "创建 API Key" }));
   await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/apikeys", expect.objectContaining({
     body: expect.objectContaining({
       name: expect.stringMatching(/^设备互联 · \d{2}-\d{2} \d{2}:\d{2}$/),
@@ -181,7 +214,7 @@ it("renders Main list with connectivity summary, pending claims banner, AfterRem
   expect(matrixDialog.getByText(copy.impactColRemoveDeep)).toBeTruthy();
 });
 
-it("handles ConnectDevice auto-enable policy, ConnectErrors (503/502/423/409), and ClaimIdentity replacement flow", async () => {
+it("handles full-page /admin/remotes/new auto-enable policy, ConnectErrors (503/502/423/409), and ClaimIdentity replacement flow with zero form modals", async () => {
   vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
     if (path === "/api/v1/morning") return ok({ id: "mo_local", name: "Windows-PC", alias: "" });
     if (path === "/api/v1/system-settings") return ok({ version: "1.0.0", jwtConfigured: true, restartRequired: false, lanSharing: sampleSharing });
@@ -218,29 +251,31 @@ it("handles ConnectDevice auto-enable policy, ConnectErrors (503/502/423/409), a
   }) as never);
   const patch = vi.spyOn(client, "PATCH").mockResolvedValue(ok({ items: [] }) as never);
 
-  mount();
-  fireEvent.click(await screen.findByRole("button", { name: copy.connectDevice }));
-  const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.change(dialog.getByLabelText(copy.addressLabel), { target: { value: "http://10.0.8.12:5031" } });
-  fireEvent.change(dialog.getByLabelText(copy.keyLabel), { target: { value: "sk-test-123" } });
+  const { router } = mount();
+  fireEvent.click(await screen.findByRole("link", { name: copy.connectDevice }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/remotes/new"));
+  expect(screen.queryByRole("dialog")).toBeNull();
 
-  fireEvent.click(dialog.getByRole("button", { name: copy.connectAction }));
-  expect(await dialog.findByText(copy.errorUnreachable)).toBeTruthy();
+  fireEvent.change(await screen.findByLabelText(new RegExp(copy.addressLabel)), { target: { value: "http://10.0.8.12:5031" } });
+  fireEvent.change(screen.getByLabelText(new RegExp(copy.keyLabel)), { target: { value: "sk-test-123" } });
+
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
+  expect(await screen.findByText(copy.errorUnreachable)).toBeTruthy();
 
   mode = "502";
-  fireEvent.click(dialog.getByRole("button", { name: copy.connectAction }));
-  expect(await dialog.findByText(copy.errorAuthRefused)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
+  expect(await screen.findByText(copy.errorAuthRefused)).toBeTruthy();
 
   mode = "423";
-  fireEvent.click(dialog.getByRole("button", { name: copy.connectAction }));
-  expect(await dialog.findByText(copy.errorPeerPausedTitle)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
+  expect(await screen.findByText(copy.errorPeerPausedTitle)).toBeTruthy();
 
   mode = "409_conflict";
-  fireEvent.click(dialog.getByRole("button", { name: copy.connectAction }));
-  expect(await dialog.findByText(/Link protocol mismatch/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
+  expect(await screen.findByText(/Link protocol mismatch/)).toBeTruthy();
 
   mode = "409_identity";
-  fireEvent.click(dialog.getByRole("button", { name: copy.connectAction }));
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
   expect(await screen.findByText(copy.identityChangedTitle)).toBeTruthy();
   expect(screen.getByText("门店Discord")).toBeTruthy();
   expect(screen.getByText(copy.identityMatchMatched)).toBeTruthy();
@@ -251,14 +286,14 @@ it("handles ConnectDevice auto-enable policy, ConnectErrors (503/502/423/409), a
     params: { path: { ref: "mo_backup_old" } },
     body: { url: "http://10.0.8.12:5031", key: "sk-test-123", mode: "keep_separate", expectedMorningID: "mo_backup_new" },
   }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/remotes/mo_new_id"));
 
   mode = "ok";
-  fireEvent.click(await screen.findByRole("button", { name: copy.connectDevice }));
-  const d2 = within(await screen.findByRole("dialog"));
-  fireEvent.change(d2.getByLabelText(copy.addressLabel), { target: { value: "https://peer2.example.com" } });
-  fireEvent.change(d2.getByLabelText(copy.keyLabel), { target: { value: "sk-peer2" } });
-  fireEvent.click(d2.getByRole("radio", { name: new RegExp(copy.policyEnableTitle) }));
-  fireEvent.click(d2.getByRole("button", { name: copy.connectAction }));
+  await router.navigate({ to: "/admin/remotes/new", search: {} });
+  fireEvent.change(await screen.findByLabelText(new RegExp(copy.addressLabel)), { target: { value: "https://peer2.example.com" } });
+  fireEvent.change(screen.getByLabelText(new RegExp(copy.keyLabel)), { target: { value: "sk-peer2" } });
+  fireEvent.click(screen.getByRole("radio", { name: new RegExp(copy.policyEnableTitle) }));
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
   await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/remotes/{ref}/channels", {
     params: { path: { ref: "mo_added" } },
     body: { newChannelPolicy: "enable" },
@@ -399,29 +434,27 @@ it("M8/M9: distinguishes duplicate/protocol/self-link 409s, unverifiable match c
     return ok({ items: [] });
   }) as never);
 
-  mount();
-  fireEvent.click(await screen.findByRole("button", { name: copy.connectDevice }));
-  const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.change(dialog.getByLabelText(copy.addressLabel), { target: { value: "https://hub.example.com" } });
-  fireEvent.change(dialog.getByLabelText(copy.keyLabel), { target: { value: "sk-key-1" } });
+  const { router } = mount("/admin/remotes/new");
+  fireEvent.change(await screen.findByLabelText(new RegExp(copy.addressLabel)), { target: { value: "https://hub.example.com" } });
+  fireEvent.change(screen.getByLabelText(new RegExp(copy.keyLabel)), { target: { value: "sk-key-1" } });
 
-  fireEvent.click(dialog.getByRole("button", { name: copy.connectAction }));
-  expect(await dialog.findByText(copy.errorDuplicateTitle)).toBeTruthy();
-  expect(dialog.getByRole("link", { name: copy.errorDuplicateOpen }).getAttribute("href")).toBe("/admin/remotes/mo_hub");
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
+  expect(await screen.findByText(copy.errorDuplicateTitle)).toBeTruthy();
+  expect(screen.getByRole("link", { name: copy.errorDuplicateOpen }).getAttribute("href")).toBe("/admin/remotes/mo_hub");
 
   mode = "protocol";
-  fireEvent.click(dialog.getByRole("button", { name: copy.connectAction }));
-  expect(await dialog.findByText(copy.errorProtocolTitle)).toBeTruthy();
-  expect(dialog.getByText(/morning-link\/1.*morning-link\/2/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
+  expect(await screen.findByText(copy.errorProtocolTitle)).toBeTruthy();
+  expect(screen.getByText(/morning-link\/1.*morning-link\/2/)).toBeTruthy();
 
   mode = "self";
-  fireEvent.click(dialog.getByRole("button", { name: copy.connectAction }));
-  expect(await dialog.findByText(copy.errorSelfLinkTitle)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
+  expect(await screen.findByText(copy.errorSelfLinkTitle)).toBeTruthy();
 
   mode = "partial_policy";
-  fireEvent.click(dialog.getByRole("radio", { name: new RegExp(copy.policyEnableTitle) }));
+  fireEvent.click(screen.getByRole("radio", { name: new RegExp(copy.policyEnableTitle) }));
   const postCountBefore = post.mock.calls.length;
-  fireEvent.click(dialog.getByRole("button", { name: copy.connectAction }));
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
   expect(await screen.findByText(copy.partialPolicyFailedTitle)).toBeTruthy();
   expect(post.mock.calls.length).toBe(postCountBefore + 1);
   fireEvent.click(screen.getByRole("button", { name: copy.partialPolicyRetry }));
@@ -429,11 +462,10 @@ it("M8/M9: distinguishes duplicate/protocol/self-link 409s, unverifiable match c
   expect(post.mock.calls.length).toBe(postCountBefore + 1);
 
   mode = "identity_mixed";
-  fireEvent.click(await screen.findByRole("button", { name: copy.connectDevice }));
-  const d2 = within(await screen.findByRole("dialog"));
-  fireEvent.change(d2.getByLabelText(copy.addressLabel), { target: { value: "https://hub.example.com" } });
-  fireEvent.change(d2.getByLabelText(copy.keyLabel), { target: { value: "sk-key-2" } });
-  fireEvent.click(d2.getByRole("button", { name: copy.connectAction }));
+  await router.navigate({ to: "/admin/remotes/new", search: {} });
+  fireEvent.change(await screen.findByLabelText(new RegExp(copy.addressLabel)), { target: { value: "https://hub.example.com" } });
+  fireEvent.change(screen.getByLabelText(new RegExp(copy.keyLabel)), { target: { value: "sk-key-2" } });
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
   expect(await screen.findByText(/1 个通道类型、账号一致；另有 1 个无法核对/)).toBeTruthy();
 });
 
@@ -524,7 +556,7 @@ it("M6/M7/M10: hides container bridge IP in summary, decouples bidirectional wai
   expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: adminKeys.apiKeys() });
 });
 
-it("prioritizes link.identity_changed over pending_claims even while inbound is connected, localizes error, and opens replace-preview in one click", async () => {
+it("prioritizes link.identity_changed over pending_claims even while inbound is connected, localizes error, and opens full-page replace-preview in one click", async () => {
   const identityChangedPeer: Schemas["http.RemoteResp"] = {
     ...hubDevice,
     id: "mo_mac_old",
@@ -541,6 +573,7 @@ it("prioritizes link.identity_changed over pending_claims even while inbound is 
     if (path === "/api/v1/morning") return ok({ id: "mo_local", name: "Windows-PC", alias: "" });
     if (path === "/api/v1/system-settings") return ok({ version: "1.0.0", jwtConfigured: true, restartRequired: false, lanSharing: sampleSharing });
     if (path === "/api/v1/remotes") return ok({ items: [identityChangedPeer] });
+    if (path === "/api/v1/remotes/{ref}") return ok(identityChangedPeer);
     if (path === "/api/v1/channel-claims") return ok({ items: [] });
     if (path === "/api/v1/apikeys") return ok({ items: [], pagination: {} });
     return ok({ items: [], pagination: {} });
@@ -563,17 +596,19 @@ it("prioritizes link.identity_changed over pending_claims even while inbound is 
     return ok({});
   }) as never);
 
-  mount();
+  const { router } = mount();
   expect(await screen.findByText(copy.identityChangedErrorSummary)).toBeTruthy();
   expect(document.body.textContent).not.toContain("error [link.identity_changed]");
   expect(screen.getByText(copy.statusAttention)).toBeTruthy();
   expect(screen.queryByText(copy.statusPending)).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: copy.confirmAndReplaceDevice }));
+  fireEvent.click(screen.getByRole("link", { name: copy.confirmAndReplaceDevice }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/remotes/mo_mac_old/connect"));
   await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/remotes/{ref}/replace-preview", {
     params: { path: { ref: "mo_mac_old" } },
     body: {},
   }));
   expect(await screen.findByText(copy.identityChangedTitle)).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText(/新的 Key 可以使用/)).toBeNull();
 });
