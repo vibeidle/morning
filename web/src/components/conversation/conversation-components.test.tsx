@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "@/lib/api";
 import { stopAllPlayback } from "@/lib/media-playback";
@@ -7,12 +7,14 @@ import { chooseLocale } from "@/locales/locale-state";
 import {
   AnnouncementCard,
   CallCard,
+  CompactMedia,
   ContactCard,
   FloatingPills,
   ForwardCard,
   InlineKeyboard,
   LinkCard,
   LocationCard,
+  MediaView,
   MessageRow,
   NoticeCard,
   PaymentCard,
@@ -507,5 +509,316 @@ describe("Conversation v2 standardized components", () => {
 
     const loadingBox = container.querySelector(".h-\\[160px\\].w-\\[220px\\]");
     expect(loadingBox).not.toBeNull();
+  });
+
+  it("shrink-wraps single unsized images to their fitted natural dimensions without stretching to 380px or upscaling", () => {
+    render(
+      <MessageRow
+        message={msg({
+          id: "m_unsized_small",
+          type: "image",
+          content: "",
+          media: [{ url: IMG_URL_1, type: "image", name: "thumb.webp" }],
+        })}
+      />,
+    );
+
+    const btn = screen.getByRole("button", { name: /View full image: thumb\.webp/i });
+    const card = btn.parentElement as HTMLElement;
+    expect(card.className).toContain("h-[160px]");
+    expect(card.className).toContain("w-[220px]");
+
+    const img = btn.querySelector("img") as HTMLImageElement;
+    expect(img).not.toBeNull();
+    Object.defineProperty(img, "naturalWidth", { value: 63, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 160, configurable: true });
+    fireEvent.load(img);
+
+    expect(card.classList.contains("box-content")).toBe(true);
+    expect(card.classList.contains("w-fit")).toBe(false);
+    expect(card.className).not.toContain("h-[160px]");
+    expect(card.style.width).toBe("min(63px, 100% - 2px)");
+    expect(card.style.aspectRatio).toBe("63 / 160");
+    expect(card.style.maxHeight).toBe("300px");
+    expect(card.style.minWidth).toBe("1px");
+    expect(card.style.minHeight).toBe("1px");
+    expect(btn.style.width).toBe("");
+    expect(btn.classList.contains("size-full")).toBe(true);
+    expect(img.className).toContain("size-full");
+    expect(img.className).toContain("object-contain");
+  });
+
+  it("computes fitted display width for large unsized portrait images after load", () => {
+    render(
+      <MessageRow
+        message={msg({
+          id: "m_unsized_portrait",
+          type: "image",
+          content: "",
+          media: [{ url: IMG_URL_1, type: "image", name: "screenshot.png" }],
+        })}
+      />,
+    );
+
+    const btn = screen.getByRole("button", { name: /View full image: screenshot\.png/i });
+    const card = btn.parentElement as HTMLElement;
+    const img = btn.querySelector("img") as HTMLImageElement;
+    Object.defineProperty(img, "naturalWidth", { value: 1440, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 3122, configurable: true });
+    fireEvent.load(img);
+
+    expect(card.classList.contains("box-content")).toBe(true);
+    expect(card.style.width).toBe("min(138px, 100% - 2px)");
+    expect(card.style.aspectRatio).toBe("1440 / 3122");
+    expect(card.style.maxHeight).toBe("300px");
+    expect(btn.style.width).toBe("");
+    expect(btn.classList.contains("size-full")).toBe(true);
+  });
+
+  it("keeps w-fit on single unsized image container when naturalWidth is unavailable", () => {
+    render(
+      <MessageRow
+        message={msg({
+          id: "m_unsized_zero",
+          type: "image",
+          content: "",
+          media: [{ url: IMG_URL_1, type: "image", name: "zero-dim.jpg" }],
+        })}
+      />,
+    );
+
+    const btn = screen.getByRole("button", { name: /View full image: zero-dim\.jpg/i });
+    const card = btn.parentElement as HTMLElement;
+    const img = btn.querySelector("img") as HTMLImageElement;
+    fireEvent.load(img);
+
+    expect(card.className).toContain("w-fit");
+    expect(card.style.width).toBe("");
+    expect(card.style.aspectRatio).toBe("");
+    expect(btn.style.width).toBe("");
+    expect(btn.style.aspectRatio).toBe("");
+  });
+
+  it("fits single sized square image to 300px width instead of stretching to 380px", () => {
+    render(
+      <MessageRow
+        message={msg({
+          id: "m_sized_square",
+          type: "image",
+          content: "",
+          media: [{ url: IMG_URL_1, type: "image", name: "square.png", width: 1024, height: 1024 }],
+        })}
+      />,
+    );
+
+    const btn = screen.getByRole("button", { name: /View full image: square\.png/i });
+    const card = btn.parentElement as HTMLElement;
+    const cellWrapper = card.parentElement as HTMLElement;
+    const albumWrapper = cellWrapper.parentElement as HTMLElement;
+    expect(albumWrapper.classList.contains("block")).toBe(true);
+    expect(albumWrapper.classList.contains("min-w-0")).toBe(true);
+    expect(cellWrapper.classList.contains("min-w-0")).toBe(true);
+    expect(card.classList.contains("box-content")).toBe(true);
+    expect(card.classList.contains("w-fit")).toBe(false);
+    expect(card.style.width).toBe("min(300px, 100% - 2px)");
+    expect(card.style.aspectRatio).toBe("1024 / 1024");
+    expect(card.style.maxHeight).toBe("300px");
+    expect(btn.style.width).toBe("");
+    expect(btn.classList.contains("size-full")).toBe(true);
+  });
+
+  it("shrink-wraps single portrait animation image without stretching wide", () => {
+    render(
+      <MessageRow
+        message={msg({
+          id: "m_anim_portrait",
+          type: "image",
+          content: "",
+          media: [{ url: IMG_URL_1, type: "image", name: "portrait.gif" }],
+          payload: { mediaHints: [{ presentation: "animation" }] },
+        })}
+      />,
+    );
+
+    const btn = screen.getByRole("button", { name: /View full image: portrait\.gif/i });
+    const card = btn.parentElement as HTMLElement;
+    const img = btn.querySelector("img") as HTMLImageElement;
+    expect(card.className).toContain("w-fit");
+    expect(img.classList.contains("w-auto")).toBe(true);
+    expect(img.classList.contains("w-full")).toBe(false);
+    expect(img.classList.contains("max-w-full")).toBe(true);
+
+    Object.defineProperty(img, "naturalWidth", { value: 120, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 240, configurable: true });
+    fireEvent.load(img);
+
+    expect(card.classList.contains("box-content")).toBe(true);
+    expect(card.classList.contains("w-fit")).toBe(false);
+    expect(card.style.width).toBe("min(120px, 100% - 2px)");
+    expect(card.style.aspectRatio).toBe("120 / 240");
+    expect(card.style.maxHeight).toBe("260px");
+    expect(btn.style.width).toBe("");
+    expect(btn.classList.contains("size-full")).toBe(true);
+  });
+
+  it("renders failed and offline 63x160 animation fallbacks unclipped with accessible retry and download controls", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 404 }));
+
+      const { unmount } = render(
+        <MessageRow
+          message={msg({
+            id: "m_anim_failed",
+            type: "image",
+            content: "",
+            media: [{ url: IMG_URL_1, type: "image", name: "broken.gif", width: 63, height: 160 }],
+            payload: { mediaHints: [{ presentation: "animation" }] },
+          })}
+        />,
+      );
+
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const img = screen.getByRole("img", { name: "broken.gif" });
+        fireEvent.error(img);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(15000);
+        });
+      }
+
+      const retryBtn = screen.getByRole("button", { name: /Retry/i });
+      const downloadLink = screen.getByRole("link", { name: /Download broken\.gif/i });
+      const fallbackCard = retryBtn.parentElement as HTMLElement;
+      expect(downloadLink).toBeTruthy();
+      expect(fallbackCard.style.width).toBe("");
+      expect(fallbackCard.style.aspectRatio).toBe("");
+      expect(fallbackCard.parentElement?.style.width ?? "").toBe("");
+      expect(fallbackCard.parentElement?.className ?? "").not.toContain("overflow-hidden");
+
+      unmount();
+
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 503 }));
+      render(
+        <MessageRow
+          message={msg({
+            id: "m_anim_offline",
+            type: "image",
+            content: "",
+            media: [{ url: IMG_URL_2, type: "image", name: "offline.gif", width: 63, height: 160 }],
+            payload: { mediaHints: [{ presentation: "animation" }] },
+          })}
+        />,
+      );
+
+      const offlineImg = screen.getByRole("img", { name: "offline.gif" });
+      fireEvent.error(offlineImg);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const offlineRetry = screen.getByRole("button", { name: /Retry/i });
+      const offlineCard = offlineRetry.parentElement as HTMLElement;
+      expect(offlineCard.style.width).toBe("");
+      expect(offlineCard.parentElement?.style.width ?? "").toBe("");
+      expect(offlineCard.parentElement?.className ?? "").not.toContain("overflow-hidden");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps extreme aspect ratio unsized images (380x1 and 1x380) positive inside the outer border", () => {
+    render(
+      <div>
+        <MessageRow
+          message={msg({
+            id: "m_extreme_wide",
+            type: "image",
+            content: "",
+            media: [{ url: IMG_URL_1, type: "image", name: "wide-line.png" }],
+          })}
+        />
+        <MessageRow
+          message={msg({
+            id: "m_extreme_tall",
+            type: "image",
+            content: "",
+            media: [{ url: IMG_URL_2, type: "image", name: "tall-line.png" }],
+          })}
+        />
+      </div>,
+    );
+
+    const wideBtn = screen.getByRole("button", { name: /View full image: wide-line\.png/i });
+    const wideCard = wideBtn.parentElement as HTMLElement;
+    const wideImg = wideBtn.querySelector("img") as HTMLImageElement;
+    Object.defineProperty(wideImg, "naturalWidth", { value: 380, configurable: true });
+    Object.defineProperty(wideImg, "naturalHeight", { value: 1, configurable: true });
+    fireEvent.load(wideImg);
+
+    expect(wideCard.classList.contains("box-content")).toBe(true);
+    expect(wideCard.classList.contains("w-fit")).toBe(false);
+    expect(wideCard.style.width).toBe("min(380px, 100% - 2px)");
+    expect(wideCard.style.aspectRatio).toBe("380 / 1");
+    expect(wideCard.style.minWidth).toBe("1px");
+    expect(wideCard.style.minHeight).toBe("1px");
+    expect(wideBtn.style.width).toBe("");
+    expect(wideBtn.classList.contains("size-full")).toBe(true);
+
+    const tallBtn = screen.getByRole("button", { name: /View full image: tall-line\.png/i });
+    const tallCard = tallBtn.parentElement as HTMLElement;
+    const tallImg = tallBtn.querySelector("img") as HTMLImageElement;
+    Object.defineProperty(tallImg, "naturalWidth", { value: 1, configurable: true });
+    Object.defineProperty(tallImg, "naturalHeight", { value: 380, configurable: true });
+    fireEvent.load(tallImg);
+
+    expect(tallCard.classList.contains("box-content")).toBe(true);
+    expect(tallCard.classList.contains("w-fit")).toBe(false);
+    expect(tallCard.style.width).toBe("min(1px, 100% - 2px)");
+    expect(tallCard.style.aspectRatio).toBe("1 / 380");
+    expect(tallCard.style.maxHeight).toBe("300px");
+    expect(tallCard.style.minWidth).toBe("1px");
+    expect(tallCard.style.minHeight).toBe("1px");
+    expect(tallBtn.style.width).toBe("");
+    expect(tallBtn.classList.contains("size-full")).toBe(true);
+  });
+
+  it("preserves baseline compact rendering for quoted single images and animations", () => {
+    render(
+      <CompactMedia.Provider value>
+        <MediaView media={{ url: IMG_URL_1, type: "image", name: "quoted-unsized.webp" }} />
+        <MediaView
+          media={{ url: IMG_URL_2, type: "image", name: "quoted-anim.gif", width: 63, height: 160 }}
+          hint={{ presentation: "animation" }}
+        />
+      </CompactMedia.Provider>,
+    );
+
+    const imgBtn = screen.getByRole("button", { name: /View full image: quoted-unsized\.webp/i });
+    const imgCard = imgBtn.parentElement as HTMLElement;
+    const imgEl = imgBtn.querySelector("img") as HTMLImageElement;
+    Object.defineProperty(imgEl, "naturalWidth", { value: 63, configurable: true });
+    Object.defineProperty(imgEl, "naturalHeight", { value: 160, configurable: true });
+    fireEvent.load(imgEl);
+
+    expect(imgCard.className).toContain("h-16");
+    expect(imgCard.className).toContain("w-24");
+    expect(imgCard.className).not.toContain("w-fit");
+    expect(imgCard.style.width).toBe("");
+    expect(imgBtn.style.width).toBe("");
+    expect(imgBtn.className).toContain("size-full");
+    expect(imgEl.className).toContain("w-auto");
+    expect(imgEl.className).toContain("object-contain");
+
+    const animBtn = screen.getByRole("button", { name: /View full image: quoted-anim\.gif/i });
+    const animCard = animBtn.parentElement as HTMLElement;
+    const animImg = animBtn.querySelector("img") as HTMLImageElement;
+    expect(animCard.className).toContain("max-w-[280px]");
+    expect(animCard.className).not.toContain("w-fit");
+    expect(animCard.style.width).toBe("");
+    expect(animBtn.style.width).toBe("");
+    expect(animBtn.className).toContain("size-full");
+    expect(animImg.className).toContain("w-full");
+    expect(animImg.className).toContain("max-h-[260px]");
   });
 });
