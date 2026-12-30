@@ -25,6 +25,7 @@ import {
 import PluginsInstalledView from "@/components/plugins/plugins-installed-view";
 import { PluginSourceDialog } from "@/components/plugins/plugin-source-dialog";
 import { SkillsPanel } from "@/components/settings/skills-panel";
+import { SkillDetailPage } from "@/pages/skill-detail";
 import { outboxSenderDisplay } from "@/components/automations/outbox-detail-view";
 import { client, type Principal, type Schemas } from "@/lib/api";
 import { automationKeys } from "@/lib/automations";
@@ -41,6 +42,16 @@ import PluginDetailPage from "@/pages/plugin-detail";
 import PluginsDiscoverPage from "@/pages/plugins-discover";
 import PluginsGlobalSettingsPage from "@/pages/plugins-global-settings";
 import PluginsReviewPage from "@/pages/plugins-review";
+
+vi.hoisted(() => {
+  if (typeof globalThis.ResizeObserver === "undefined") {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as never;
+  }
+});
 
 vi.mock("@/lib/auth", () => ({
   useSession: () => ({
@@ -128,8 +139,14 @@ function renderWithRouter(initialPath: string, queryClient = makeQueryClient()) 
     path: "/ai/skills",
     validateSearch: (s: Record<string, unknown>) => ({
       edit: typeof s.edit === "string" ? s.edit : undefined,
+      channel: typeof s.channel === "string" ? s.channel : undefined,
     }),
     component: SkillsPanel,
+  });
+  const skillDetail = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/skills/$skillID",
+    component: SkillDetailPage,
   });
   const app = createRoute({ getParentRoute: () => root, id: "app", component: () => <Outlet /> });
   const bots = createRoute({
@@ -176,6 +193,7 @@ function renderWithRouter(initialPath: string, queryClient = makeQueryClient()) 
     settings,
     detail,
     skills,
+    skillDetail,
     app.addChildren([bots, botDetail, outbox, outboxDetail]),
   ]);
   const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [initialPath] }) });
@@ -845,7 +863,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     });
   });
 
-  it("M13: navigating to /ai/skills?edit=<id> auto-opens the detached skill editor dialog", async () => {
+  it("M13: navigating to /ai/skills?edit=<id> redirects to the full-page skill editor", async () => {
     const copiedSkill: Schemas["http.SkillResp"] = {
       id: "summary_2",
       name: "对话摘要副本",
@@ -864,9 +882,10 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       return ok({});
     }) as never);
 
-    renderWithRouter("/ai/skills?edit=summary_2");
-    const dlg = await screen.findByRole("dialog");
-    expect(await within(dlg).findByDisplayValue("对话摘要副本")).toBeTruthy();
+    const { router } = renderWithRouter("/ai/skills?edit=summary_2");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills/summary_2"));
+    expect(await screen.findByDisplayValue("对话摘要副本")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("M15: package names 'discover', 'review', and 'settings' route to PluginDetailPage without colliding with static routes", async () => {

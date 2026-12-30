@@ -1,7 +1,7 @@
 import { operationsControlsText } from "@/locales/operations-controls";
 import { formatMessage } from "@/locales/format-message";
 import { MoreHorizontal } from "lucide-react";
-import { createContext, useContext, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useState, type ComponentProps, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/menu";
@@ -43,6 +43,31 @@ export function duplicateTitles(titles: string[]) {
     seen.add(title);
   }
   return duplicates;
+}
+
+/**
+ * shouldIgnoreRowClick reports whether a click event inside a table row originated
+ * from an interactive child control, modifier click, or an active text selection.
+ */
+export function shouldIgnoreRowClick(
+  event: Pick<ReactMouseEvent, "defaultPrevented" | "button" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "target">,
+): boolean {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    return true;
+  }
+  const target = event.target as HTMLElement | null;
+  if (
+    target?.closest(
+      "a, button, input, select, textarea, summary, [role='button'], [role='switch'], [role='checkbox'], [role='menuitem'], [data-row-interactive]",
+    )
+  ) {
+    return true;
+  }
+  const selection = typeof window !== "undefined" ? window.getSelection?.() : null;
+  if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) {
+    return true;
+  }
+  return false;
 }
 
 type Confirmation = Pick<ComponentProps<typeof ConfirmDialog>, "title" | "description" | "confirmLabel" | "destructive" | "onConfirm">;

@@ -1,19 +1,40 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
+import { automationsText } from "@/locales/automations";
+import { channelsText } from "@/locales/channels";
 import { chooseLocale } from "@/locales/locale-state";
 import { toolsChinese, toolsEnglish } from "@/locales/tools";
+import {
+  BuiltinToolDetailPage,
+  ChannelToolDetailPage,
+  CustomToolDetailPage,
+  MCPToolDetailPage,
+  PluginToolDetailPage,
+} from "./tool-detail";
+import { ToolEditPage, ToolNewPage } from "./tool-form";
 import ToolsPage from "./tools";
 
 vi.hoisted(() => {
-  window.matchMedia = ((query: string) => ({ matches: query.includes("reduce"), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes("reduce"),
+    media: query,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as never;
 });
 beforeEach(() => chooseLocale("zh-Hans"));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
-const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
+const ok = (data: unknown, headers?: Record<string, string>) =>
+  ({ data: { code: "ok", data }, response: new Response(null, { headers }) }) as never;
 
 const ALL_23_DOMAINS = [
   "doc", "table", "inbox", "channel", "local_agent", "message", "identity", "directory",
@@ -24,7 +45,99 @@ const ALL_23_DOMAINS = [
 const getSourceTab = (label: string, groupLabel = toolsChinese.sourceFilter) =>
   within(screen.getByRole("group", { name: groupLabel })).getByRole("button", { name: new RegExp(`^${label}`) });
 
-it("renders concise English copy, keeps built-in collapsed on All, and maps all 23 domains as non-collapsible headings on Built-in tab", async () => {
+function mountToolsRouter(initialEntry = "/ai/tools", principal?: Record<string, unknown>) {
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (principal) {
+    query.setQueryData(["me"], principal);
+  }
+  const root = createRootRoute({ component: Outlet });
+  const toolsRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/tools",
+    validateSearch: (s: Record<string, unknown>) => ({
+      channel: typeof s.channel === "string" ? s.channel : undefined,
+    }),
+    component: ToolsPage,
+  });
+  const toolNewRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/tools/new",
+    component: ToolNewPage,
+  });
+  const toolChannelDetailRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/tools/channel/$channelID/$toolName",
+    component: ChannelToolDetailPage,
+  });
+  const toolBuiltinDetailRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/tools/builtin/$toolID",
+    component: BuiltinToolDetailPage,
+  });
+  const toolCustomDetailRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/tools/custom/$toolID",
+    component: CustomToolDetailPage,
+  });
+  const toolCustomEditRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/tools/custom/$toolID/edit",
+    component: ToolEditPage,
+  });
+  const toolPluginDetailRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/tools/plugin/$pluginName/$toolName",
+    component: PluginToolDetailPage,
+  });
+  const toolMCPDetailRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/tools/mcp/$serverID/$toolName",
+    component: MCPToolDetailPage,
+  });
+  const channelRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/channels/$channelID",
+    component: () => <div>Channel Page</div>,
+  });
+  const mcpServerRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/mcp/$serverID",
+    component: () => <div>MCP Server Page</div>,
+  });
+  const pluginDetailRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/settings/plugins/installed/$name",
+    validateSearch: (s: Record<string, unknown>) => ({
+      tab: typeof s.tab === "string" ? s.tab : undefined,
+      tool: typeof s.tool === "string" ? s.tool : undefined,
+    }),
+    component: () => <div data-plugin-detail-target="">Plugin Detail Target</div>,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      toolsRoute,
+      toolNewRoute,
+      toolChannelDetailRoute,
+      toolBuiltinDetailRoute,
+      toolCustomDetailRoute,
+      toolCustomEditRoute,
+      toolPluginDetailRoute,
+      toolMCPDetailRoute,
+      channelRoute,
+      mcpServerRoute,
+      pluginDetailRoute,
+    ]),
+    history: createMemoryHistory({ initialEntries: [initialEntry] }),
+  });
+  const rendered = render(
+    <QueryClientProvider client={query}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { query, router, ...rendered };
+}
+
+it("renders concise English copy, keeps built-in collapsed on All, maps all 23 domains, and opens full-page builtin detail", async () => {
   chooseLocale("en");
   expect(toolsEnglish.create).toBe("New tool");
   expect(toolsEnglish.customHttp).toBe("Custom");
@@ -43,8 +156,7 @@ it("renders concise English copy, keeps built-in collapsed on All, and maps all 
     if (path === "/api/v1/tools") return ok({ items, pagination: {} });
     return ok({ items: [], pagination: {} });
   });
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const { container } = render(<QueryClientProvider client={query}><ToolsPage /></QueryClientProvider>);
+  const { query, router, container } = mountToolsRouter("/ai/tools");
   try {
     expect(await screen.findByRole("heading", { name: toolsEnglish.title })).toBeTruthy();
     expect(container.querySelector("[data-page-content]")?.className).toContain("max-w-(--container-settings)");
@@ -65,12 +177,6 @@ it("renders concise English copy, keeps built-in collapsed on All, and maps all 
       expect(badge.className).not.toContain("success");
     }
 
-    fireEvent.click(screen.getByText("doc.list"));
-    const builtinDetail = within(await screen.findByRole("dialog"));
-    expect(builtinDetail.getByText(toolsEnglish.readOnly).className).not.toContain("success");
-    fireEvent.click(builtinDetail.getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
     for (const domain of ALL_23_DOMAINS) {
       const toolEl = screen.getByText(`${domain}.list`);
       const section = toolEl.closest("section");
@@ -83,139 +189,81 @@ it("renders concise English copy, keeps built-in collapsed on All, and maps all 
       expect(within(section!).queryByRole("button", { expanded: true })).toBeNull();
       expect(within(section!).queryByRole("button", { expanded: false })).toBeNull();
     }
+
+    fireEvent.click(screen.getByText("doc.list"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/tools/builtin/doc.list"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("heading", { level: 2, name: "List doc" })).toBeTruthy();
   } finally { query.clear(); }
 });
 
-it("keeps toolbar fixed without channel dropdown, groups by source/channel/plugin, and omits redundant plugin badge", async () => {
+it("filters tools by Channel dropdown with full standard + extension tools from GET /api/v1/channels/{channelID}/tools", async () => {
   const builtinItems = [
     { id: "search", name: "Search tools", domain: "discovery", builtin: true, chatDirect: true, readOnly: true },
     { id: "call", name: "Call tool", domain: "discovery", builtin: true, chatDirect: true, readOnly: false },
     { id: "execute", name: "Execute script", domain: "discovery", builtin: true, chatDirect: true, readOnly: false },
     { id: "ask_user", name: "Ask user", domain: "assistant", builtin: true, chatDirect: true, readOnly: true },
     { id: "doc.list", name: "List docs", domain: "doc", description: "List documents", builtin: true, chatDirect: false, readOnly: true },
-    { id: "table.list", name: "List tables", domain: "table", description: "List tables", builtin: true, chatDirect: false, readOnly: true },
     { id: "notify_ops", name: "Notify ops", builtin: false, template: "httptool", description: "Webhook call", readOnly: false },
   ];
   const channels = [
     { id: "ch_online", type: "feishu", name: "Work Feishu", online: true },
     { id: "ch_offline", type: "calendar", name: "Personal Calendar", online: false },
   ];
-  const channelTools = [
+  const channelExtTools = [
     { channelID: "ch_online", name: "feishu.doc_create", title: "Create Feishu Doc", description: "Creates a doc", readOnly: true, online: true },
     { channelID: "ch_offline", name: "calendar.create_event", title: "Create Event", description: "Creates a calendar event", readOnly: false, online: false },
   ];
-  const plugins = [
-    {
-      name: "crm",
-      version: "1.0.0",
-      description: "CRM tools",
-      enabled: true,
-      builtin: false,
-      documents: [],
-      tools: [
-        { name: "crm.score_lead", description: "Score a sales lead", inputSchema: { type: "object" } },
-      ],
-    },
-    {
-      name: "disabled_pkg",
-      version: "1.0.0",
-      description: "Disabled package",
-      enabled: false,
-      builtin: false,
-      documents: [],
-      tools: [
-        { name: "disabled_pkg.hidden", description: "Should stay hidden", inputSchema: { type: "object" } },
-      ],
-    },
-  ];
+  const fullFeishuTools = {
+    online: true,
+    items: [
+      { name: "message.send", title: "发送消息", description: "Send a message", readOnly: false, inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
+      { name: "session.list", title: "会话列表", description: "List sessions", readOnly: true },
+      { name: "feishu.doc_create", title: "Create Feishu Doc", description: "Creates a doc", readOnly: true },
+    ],
+  };
 
-  const channelToolQueries: unknown[] = [];
-  vi.spyOn(client, "GET").mockImplementation(async (path: string, options?: unknown) => {
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
     if (path === "/api/v1/tooltemplates") return ok({ items: [] });
     if (path === "/api/v1/tools") return ok({ items: builtinItems, pagination: {} });
     if (path === "/api/v1/channels") return ok({ items: channels, pagination: {} });
-    if (path === "/api/v1/plugins") return ok({ items: plugins });
-    if (path === "/api/v1/channeltools") {
-      channelToolQueries.push(options);
-      return ok({ items: channelTools, pagination: {} });
-    }
+    if (path === "/api/v1/channels/{channelID}") return ok(channels[0]);
+    if (path === "/api/v1/channels/{channelID}/tools") return ok(fullFeishuTools);
+    if (path === "/api/v1/plugins") return ok({ items: [] });
+    if (path === "/api/v1/channeltools") return ok({ items: channelExtTools, pagination: {} });
     return ok({ items: [], pagination: {} });
   });
 
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={query}><ToolsPage /></QueryClientProvider>);
+  const { query, router } = mountToolsRouter("/ai/tools");
   try {
     expect(await screen.findByText("notify_ops")).toBeTruthy();
     expect(await screen.findByText("feishu.doc_create")).toBeTruthy();
     expect(screen.getByText("calendar.create_event")).toBeTruthy();
-    expect(await screen.findByText("crm.score_lead")).toBeTruthy();
-    expect(screen.queryByText("doc.list")).toBeNull();
-    expect(screen.queryByText("disabled_pkg.hidden")).toBeNull();
     for (const metaID of ["search", "call", "execute", "ask_user"]) {
       expect(screen.queryByText(metaID)).toBeNull();
     }
-    expect(screen.queryByRole("combobox")).toBeNull();
 
-    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent ?? "");
-    expect(headings.map((h) => h.replace(/\d+$/, "").trim())).toEqual([
-      toolsChinese.customHttp,
-      toolsChinese.channel,
-      toolsChinese.plugin,
-      toolsChinese.builtin,
-    ]);
-    expect(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.builtin}`), expanded: false })).toBeTruthy();
+    const channelSelect = screen.getByRole("combobox", { name: toolsChinese.channelFilter });
+    fireEvent.change(channelSelect, { target: { value: "ch_online" } });
+    await waitFor(() => expect((router.state.location.search as { channel?: string }).channel).toBe("ch_online"));
 
-    const onlineRow = screen.getByRole("row", { name: /feishu\.doc_create/ });
-    expect(within(onlineRow).getByText("Work Feishu")).toBeTruthy();
-    expect(within(onlineRow).queryByText("在线")).toBeNull();
-    expect(within(onlineRow).queryByText(toolsChinese.offlineSnapshot)).toBeNull();
-    const onlineReadOnlyBadge = within(onlineRow).getByText(toolsChinese.readOnly);
-    expect(onlineReadOnlyBadge.className).not.toContain("success");
-
-    const offlineRow = screen.getByRole("row", { name: /calendar\.create_event/ });
-    expect(within(offlineRow).getByText("Personal Calendar")).toBeTruthy();
-    expect(within(offlineRow).getByText(toolsChinese.offlineSnapshot)).toBeTruthy();
-
-    fireEvent.click(within(onlineRow).getByRole("button", { name: /Create Feishu Doc/ }));
-    const channelDetail = within(await screen.findByRole("dialog"));
-    expect(channelDetail.queryByText("在线")).toBeNull();
-    expect(channelDetail.queryByText(toolsChinese.offlineSnapshot)).toBeNull();
-    expect(channelDetail.getByText(toolsChinese.readOnly).className).not.toContain("success");
-    fireEvent.click(channelDetail.getByRole("button", { name: "关闭" }));
-
-    fireEvent.click(getSourceTab(toolsChinese.channel));
-    expect(screen.queryByRole("combobox")).toBeNull();
-    expect(await screen.findByText("feishu.doc_create")).toBeTruthy();
-    expect(screen.getByText("calendar.create_event")).toBeTruthy();
-
-    const onlineHeader = screen.getByRole("button", { name: /Work Feishu/, expanded: true });
-    expect(within(onlineHeader).queryByText("在线")).toBeNull();
-    expect(within(onlineHeader).queryByText(toolsChinese.offlineSnapshot)).toBeNull();
-    const offlineHeader = screen.getByRole("button", { name: /Personal Calendar/, expanded: true });
-    expect(within(offlineHeader).getByText(toolsChinese.offlineSnapshot)).toBeTruthy();
-
-    fireEvent.click(offlineHeader);
-    expect(screen.getByRole("button", { name: /Personal Calendar/, expanded: false })).toBeTruthy();
-    expect(screen.queryByText("calendar.create_event")).toBeNull();
+    expect(await screen.findByRole("heading", { level: 2, name: toolsChinese.standardTools })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: toolsChinese.channelExtensionTools })).toBeTruthy();
+    expect(screen.getByText("message.send")).toBeTruthy();
+    expect(screen.getByText("session.list")).toBeTruthy();
     expect(screen.getByText("feishu.doc_create")).toBeTruthy();
+    expect(screen.queryByText("notify_ops")).toBeNull();
+    expect(screen.queryByText("calendar.create_event")).toBeNull();
 
-    expect(channelToolQueries).toHaveLength(1);
-    expect(channelToolQueries[0]).toEqual({
-      params: { query: { channelID: undefined, excludeStandard: true, after: undefined, limit: 500 } },
-    });
+    fireEvent.click(screen.getByRole("button", { name: /发送消息/ }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/tools/channel/ch_online/message.send"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByText(toolsChinese.writableWarning)).toBeTruthy();
 
-    fireEvent.click(getSourceTab(toolsChinese.plugin));
-    expect(screen.queryByRole("combobox")).toBeNull();
-    const pluginHeader = await screen.findByRole("button", { name: /crm/, expanded: true });
-    expect(pluginHeader).toBeTruthy();
-    const pluginTable = screen.getByRole("table");
-    expect(within(pluginTable).getByText("crm.score_lead")).toBeTruthy();
-    expect(within(pluginTable).queryByText(toolsChinese.plugin)).toBeNull();
-
-    fireEvent.click(getSourceTab(toolsChinese.customHttp));
-    expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.getByText("notify_ops")).toBeTruthy();
-    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    await router.navigate({ to: "/ai/tools", search: { channel: "ch_online" } });
+    fireEvent.click(await screen.findByRole("button", { name: toolsChinese.clearChannelFilter }));
+    await waitFor(() => expect((router.state.location.search as { channel?: string }).channel).toBeUndefined());
+    expect(await screen.findByText("notify_ops")).toBeTruthy();
   } finally {
     query.clear();
   }
@@ -248,10 +296,9 @@ it("collapses channel and plugin groups by default when there are more than 3 gr
     return ok({ items: [], pagination: {} });
   });
 
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={query}><ToolsPage /></QueryClientProvider>);
+  const { query } = mountToolsRouter("/ai/tools");
   try {
-    fireEvent.click(getSourceTab(toolsChinese.channel));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${toolsChinese.channel}`) }));
     for (const i of [1, 2, 3, 4]) {
       expect(await screen.findByRole("button", { name: new RegExp(`Channel ${i}`), expanded: false })).toBeTruthy();
     }
@@ -296,8 +343,7 @@ it("auto-expands matching groups during search and restores prior expand/collaps
     return ok({ items: [], pagination: {} });
   });
 
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={query}><ToolsPage /></QueryClientProvider>);
+  const { query } = mountToolsRouter("/ai/tools");
   try {
     expect(await screen.findByText("calendar.create_event")).toBeTruthy();
     expect(screen.queryByText("doc.list")).toBeNull();
@@ -311,38 +357,41 @@ it("auto-expands matching groups during search and restores prior expand/collaps
     expect(await screen.findByText("doc.list")).toBeTruthy();
     expect(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.builtin}`), expanded: true })).toBeTruthy();
     expect(screen.queryByText("notify_ops")).toBeNull();
-    expect(screen.queryByText("crm.score_lead")).toBeNull();
-
-    fireEvent.change(search, { target: { value: "calendar" } });
-    expect(await screen.findByText("calendar.create_event")).toBeTruthy();
-    expect(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.channel}`), expanded: true })).toBeTruthy();
-    expect(screen.queryByText("doc.list")).toBeNull();
 
     fireEvent.change(search, { target: { value: "no_such_tool_zzz" } });
     expect(await screen.findByText(toolsChinese.empty)).toBeTruthy();
 
     fireEvent.change(search, { target: { value: "" } });
     expect(await screen.findByText("notify_ops")).toBeTruthy();
-    expect(screen.getByText("crm.score_lead")).toBeTruthy();
     expect(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.builtin}`), expanded: false })).toBeTruthy();
     expect(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.channel}`), expanded: false })).toBeTruthy();
-    expect(screen.queryByText("doc.list")).toBeNull();
-    expect(screen.queryByText("calendar.create_event")).toBeNull();
   } finally {
     query.clear();
   }
 });
 
-it("supports custom tool create, edit, delete, keyboard menu, and custom tab empty CTA", async () => {
-  let customTools: Array<{ id: string; name: string; description?: string; builtin: boolean; template: string; config?: Record<string, unknown>; readOnly?: boolean }> = [];
+it("supports custom tool full-page create, detail playground, edit, and delete with zero form modals", async () => {
+  let customTools: Array<{ id: string; name: string; description?: string; builtin: boolean; template: string; config?: Record<string, unknown>; readOnly?: boolean; inputSchema?: Record<string, unknown> }> = [];
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
     if (path === "/api/v1/tooltemplates") return ok({ items: [{ id: "httptool", name: "HTTP" }] });
     if (path === "/api/v1/tools") return ok({ items: customTools, pagination: {} });
     return ok({ items: [], pagination: {} });
   });
-  const post = vi.spyOn(client, "POST").mockImplementation(async (_path: string, options?: unknown) => {
+  const post = vi.spyOn(client, "POST").mockImplementation(async (path: string, options?: unknown) => {
+    if (path === "/api/v1/call") {
+      return ok({ output: JSON.stringify({ dispatched: true }) }, { "X-Call-ID": "call_custom_1" });
+    }
     const body = (options as { body: { id: string; template: string; name?: string; description: string; config: Record<string, unknown> } }).body;
-    customTools = [{ id: body.id, name: body.name || body.id, description: body.description, builtin: false, template: body.template, config: body.config, readOnly: false }];
+    customTools = [{
+      id: body.id,
+      name: body.name || body.id,
+      description: body.description,
+      builtin: false,
+      template: body.template,
+      config: body.config,
+      readOnly: false,
+      inputSchema: { type: "object", properties: { msg: { type: "string" } } },
+    }];
     return ok({});
   });
   const put = vi.spyOn(client, "PUT").mockImplementation(async (_path: string, options?: unknown) => {
@@ -355,56 +404,186 @@ it("supports custom tool create, edit, delete, keyboard menu, and custom tab emp
     return ok({});
   });
 
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={query}><ToolsPage /></QueryClientProvider>);
+  const { query, router } = mountToolsRouter("/ai/tools");
   try {
     expect(await screen.findByText(toolsChinese.empty)).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: toolsChinese.create })).toHaveLength(1);
 
-    fireEvent.click(getSourceTab(toolsChinese.customHttp));
-    expect(screen.getAllByRole("button", { name: toolsChinese.create })).toHaveLength(2);
-
-    fireEvent.click(getSourceTab(toolsChinese.all));
     fireEvent.click(screen.getByRole("button", { name: toolsChinese.create }));
-    const dialog = within(await screen.findByRole("dialog"));
-    await dialog.findByRole("option", { name: "HTTP（httptool）" });
-    fireEvent.change(dialog.getByRole("combobox"), { target: { value: "httptool" } });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/tools/new"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await screen.findByRole("option", { name: "HTTP（httptool）" });
+    fireEvent.change(screen.getByRole("combobox", { name: new RegExp(`^${toolsChinese.toolType}`) }), { target: { value: "httptool" } });
     const config = { url: "https://example.invalid/hook", method: "POST", inputSchema: { type: "object" }, readOnly: false };
-    fireEvent.change(dialog.getByLabelText(/配置（JSON）/), { target: { value: JSON.stringify(config) } });
-    const id = dialog.getByRole("textbox", { name: /^ID/ });
+    fireEvent.change(screen.getByLabelText(/配置（JSON）/), { target: { value: JSON.stringify(config) } });
+    const id = screen.getByRole("textbox", { name: /^ID/ });
     fireEvent.change(id, { target: { value: "my-tool" } });
-    fireEvent.click(dialog.getByRole("button", { name: "保存" }));
-    expect((await dialog.findByRole("alert")).textContent).toBe("ID 需小写字母开头，仅含小写字母、数字或下划线，最长 64 字节");
+    fireEvent.click(screen.getByRole("button", { name: toolsChinese.createButton }));
+    expect((await screen.findByRole("alert")).textContent).toBe("ID 需小写字母开头，仅含小写字母、数字或下划线，最长 64 字节");
     expect(post).not.toHaveBeenCalled();
 
     fireEvent.change(id, { target: { value: "my_tool" } });
-    fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+    fireEvent.click(screen.getByRole("button", { name: toolsChinese.createButton }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/tools", { body: { id: "my_tool", template: "httptool", name: undefined, description: "", config } }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/tools/custom/my_tool"));
 
-    expect(await screen.findByText("my_tool")).toBeTruthy();
+    expect(await screen.findByText(toolsChinese.writableWarning)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: channelsText.run }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/call", { body: { name: "my_tool", args: {} } }));
+    expect(await screen.findByText(toolsChinese.runSucceeded)).toBeTruthy();
+    expect(screen.getByText(/dispatched/)).toBeTruthy();
+    expect(screen.getByText("call_custom_1")).toBeTruthy();
 
-    const row = screen.getByRole("row", { name: /my_tool/ });
-    fireEvent.keyDown(row, { key: "F10", shiftKey: true });
-    const menu = within(await screen.findByRole("menu"));
-    fireEvent.click(menu.getByRole("menuitem", { name: "编辑 my_tool" }));
-    const editDialog = within(await screen.findByRole("dialog"));
-    fireEvent.change(editDialog.getByLabelText(/^名称/), { target: { value: "Updated Ops" } });
-    fireEvent.click(editDialog.getByRole("button", { name: "保存" }));
+    await router.navigate({ to: "/ai/tools/custom/$toolID/edit", params: { toolID: "my_tool" } });
+    fireEvent.change(await screen.findByLabelText(/^名称/), { target: { value: "Updated Ops" } });
+    fireEvent.click(screen.getByRole("button", { name: toolsChinese.save }));
     await waitFor(() => expect(put).toHaveBeenCalled());
-    expect(await screen.findByText("Updated Ops")).toBeTruthy();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/tools/custom/my_tool"));
+    expect(await screen.findByRole("heading", { level: 2, name: "Updated Ops" })).toBeTruthy();
 
-    fireEvent.click(getSourceTab(toolsChinese.customHttp));
-    expect(screen.getByText("Updated Ops")).toBeTruthy();
-    const customRow = screen.getByRole("row", { name: /Updated Ops/ });
-    fireEvent.keyDown(customRow, { key: "F10", shiftKey: true });
-    const deleteMenu = within(await screen.findByRole("menu"));
-    fireEvent.click(deleteMenu.getByRole("menuitem", { name: "删除 my_tool" }));
-    const confirmDialog = within(await screen.findByRole("alertdialog"));
-    fireEvent.click(confirmDialog.getByRole("button", { name: toolsChinese.deleteAction }));
+    await router.navigate({ to: "/ai/tools/custom/$toolID/edit", params: { toolID: "my_tool" } });
+    fireEvent.click(await screen.findByRole("button", { name: toolsChinese.deleteToolAction }));
+    const confirmDialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: toolsChinese.deleteAction }));
     await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/tools/{id}", { params: { path: { id: "my_tool" } } }));
-    expect(await screen.findByText(toolsChinese.empty)).toBeTruthy();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/tools"));
   } finally {
     query.clear();
+  }
+});
+
+it("executes channel tools via POST /api/v1/channels/{channelID}/call, syncs Form/JSON, and blocks offline, sync.pull, or read-only non-admin writes", async () => {
+  const chOnline = { id: "ch_tg", type: "telegram", name: "Telegram Support", online: true };
+  const chOffline = { id: "ch_off", type: "wechat", name: "Offline WeChat", online: false };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string, opts?: { params?: { path?: { channelID?: string } } }) => {
+    const chID = opts?.params?.path?.channelID;
+    if (path === "/api/v1/channels/{channelID}") return ok(chID === "ch_off" ? chOffline : chOnline);
+    if (path === "/api/v1/channels/{channelID}/tools") {
+      if (chID === "ch_off") {
+        return ok({
+          online: false,
+          items: [{ name: "message.list", title: "读取消息列表", readOnly: true, inputSchema: { type: "object", properties: { sessionID: { type: "string" } } } }],
+        });
+      }
+      return ok({
+        online: true,
+        items: [
+          { name: "message.send", title: "发送消息", description: "Send a message", readOnly: false, inputSchema: { type: "object", properties: { sessionID: { type: "string" } }, required: ["sessionID"] } },
+          { name: "sync.pull", title: "同步拉取", readOnly: true, stream: true },
+        ],
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+  const postSpy = vi.spyOn(client, "POST").mockResolvedValue(ok({ messageID: "m_1" }, { "X-Call-ID": "call_ch_42" }));
+
+  const first = mountToolsRouter("/ai/tools/channel/ch_tg/message.send", { kind: "apikey", admin: true, channelPermissions: [] });
+  try {
+    expect(await screen.findByText(toolsChinese.writableWarning)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: toolsChinese.jsonTab }));
+    const jsonArea = screen.getByRole("textbox", { name: automationsText.functionInputJsonObject });
+    fireEvent.change(jsonArea, { target: { value: JSON.stringify({ sessionID: "sess_9" }) } });
+    fireEvent.click(screen.getByRole("button", { name: toolsChinese.formTab }));
+    expect(await screen.findByDisplayValue("sess_9")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: channelsText.run }));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/api/v1/channels/{channelID}/call", {
+        params: { path: { channelID: "ch_tg" } },
+        body: { name: "message.send", arguments: { sessionID: "sess_9" }, stream: false },
+      });
+    });
+    expect(await screen.findByText("call_ch_42")).toBeTruthy();
+    expect(screen.getByText(/m_1/)).toBeTruthy();
+  } finally {
+    first.query.clear();
+    cleanup();
+  }
+
+  const second = mountToolsRouter("/ai/tools/channel/ch_off/message.list", { kind: "apikey", admin: true, channelPermissions: [] });
+  try {
+    expect(await screen.findByText(toolsChinese.offlineRunNotice)).toBeTruthy();
+    expect((screen.getByRole("button", { name: channelsText.run }) as HTMLButtonElement).disabled).toBe(true);
+  } finally {
+    second.query.clear();
+    cleanup();
+  }
+
+  const third = mountToolsRouter("/ai/tools/channel/ch_tg/sync.pull", { kind: "apikey", admin: true, channelPermissions: [] });
+  try {
+    expect(await screen.findByRole("button", { name: channelsText.streamingCallsOnly })).toBeTruthy();
+    expect((screen.getByRole("button", { name: channelsText.streamingCallsOnly }) as HTMLButtonElement).disabled).toBe(true);
+  } finally {
+    third.query.clear();
+    cleanup();
+  }
+
+  const fourth = mountToolsRouter("/ai/tools/channel/ch_tg/message.send", {
+    kind: "apikey",
+    admin: false,
+    allChannels: false,
+    channelPermissions: [{ channelID: "ch_tg", readOnly: true }],
+  });
+  try {
+    expect(await screen.findByText(channelsText.writeToolRequiresWritePermission)).toBeTruthy();
+    expect((screen.getByRole("button", { name: channelsText.run }) as HTMLButtonElement).disabled).toBe(true);
+  } finally {
+    fourth.query.clear();
+  }
+});
+
+it("executes plugin and MCP tools via POST /api/v1/call on their dedicated detail pages", async () => {
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/plugins") {
+      return ok({
+        items: [{
+          name: "daily-chat-analyst",
+          version: "0.2.0",
+          enabled: true,
+          tools: [{ name: "analyze-range", description: "Analyze chat range", readOnly: true, inputSchema: { type: "object", properties: { days: { type: "integer" } } } }],
+        }],
+      });
+    }
+    if (path === "/api/v1/mcp-servers/{id}") {
+      return ok({
+        id: "mcp_kb",
+        name: "Knowledge Base",
+        slug: "kb",
+        mode: "on_demand",
+        tools: [{ name: "kb_search", title: "Search KB", description: "Search docs", readOnlyHint: true, inputSchema: { type: "object", properties: { q: { type: "string" } } } }],
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+  const postSpy = vi.spyOn(client, "POST").mockResolvedValue(ok({ output: JSON.stringify({ hits: 3 }) }));
+
+  const pluginView = mountToolsRouter("/ai/tools/plugin/daily-chat-analyst/analyze-range");
+  try {
+    expect(await screen.findByRole("heading", { level: 2, name: "analyze-range" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: channelsText.run }));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/api/v1/call", {
+        body: { name: "daily-chat-analyst.analyze-range", args: {} },
+      });
+    });
+    expect(await screen.findByText(/hits/)).toBeTruthy();
+  } finally {
+    pluginView.query.clear();
+    cleanup();
+  }
+
+  postSpy.mockClear();
+  const mcpView = mountToolsRouter("/ai/tools/mcp/mcp_kb/kb_search");
+  try {
+    expect(await screen.findByRole("heading", { level: 2, name: "Search KB" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: channelsText.run }));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/api/v1/call", {
+        body: { name: "mcp.kb.kb_search", args: {} },
+      });
+    });
+  } finally {
+    mcpView.query.clear();
   }
 });
 
@@ -425,8 +604,7 @@ it("reads every page of tools, hides chatDirect meta tools, and switches cleanly
     }
     return ok({ items: [], pagination: {} });
   });
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={query}><ToolsPage /></QueryClientProvider>);
+  const { query } = mountToolsRouter("/ai/tools");
   try {
     expect(await screen.findByText("notify_ops")).toBeTruthy();
     expect(get).toHaveBeenCalledWith("/api/v1/tools", { params: { query: { after: "next", limit: 100 } } });
@@ -445,77 +623,16 @@ it("reads every page of tools, hides chatDirect meta tools, and switches cleanly
   } finally { query.clear(); }
 });
 
-it("TestS12ToolTitlesWeb", async () => {
-  const items = [
-    { id: "call", name: "Call tool", domain: "discovery", description: "Call an explicitly named JSON tool exactly once.", builtin: true, chatDirect: true, readOnly: false, managementOnly: true },
-    { id: "search", name: "Search tools", domain: "discovery", description: "Find tools by keywords or exact names.", builtin: true, chatDirect: true, readOnly: true, managementOnly: true },
-    { id: "doc.read", name: "Read document", domain: "doc", description: "Read a Library document.", builtin: true, readOnly: true, managementOnly: false },
-    { id: "opaque_fixture", name: "Source fallback", domain: "system", builtin: true, readOnly: true, managementOnly: false },
-    { id: "custom_empty", name: "Custom title", domain: "httptool", builtin: false, readOnly: true, managementOnly: false },
-    { id: "call_configured", name: "Configured title", domain: "httptool", description: "Configured description.", builtin: false, readOnly: true, managementOnly: false },
-  ];
-  vi.spyOn(client, "GET").mockImplementation(async (path) => {
-    if (path === "/api/v1/tools") return ok({ items, pagination: { has_more_before: false, has_more_after: false } });
-    return ok({ items: [], pagination: {} });
-  });
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  const previousClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  render(<QueryClientProvider client={query}><ToolsPage /></QueryClientProvider>);
-  try {
-    const { shared, sharedEnglish } = await import("@/locales/shared");
-    expect(shared.toolTitles.call).toBe("调用工具");
-    expect(sharedEnglish.toolTitles.call).toBe("Call tool");
-    expect(await screen.findByText("Custom title")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.builtin}`), expanded: false }));
-    const title = await screen.findByText("Read document");
-    expect(screen.queryByText("调用工具")).toBeNull();
-    expect(screen.queryByText("搜索工具")).toBeNull();
-    expect(screen.getByText("Source fallback")).toBeTruthy();
-    expect(screen.getByText("opaque_fixture").parentElement?.firstElementChild?.textContent).toBe("Source fallback");
-    expect(screen.getAllByText("Read a Library document.")).toHaveLength(1);
-    fireEvent.click(title);
-    const dialog = within(await screen.findByRole("dialog"));
-    expect(await dialog.findByRole("heading", { name: "Read document" })).toBeTruthy();
-    expect(dialog.getByText(toolsChinese.readOnly).className).not.toContain("success");
-    expect(screen.getAllByText("Read a Library document.")).toHaveLength(2);
-    expect(dialog.getByText("doc.read")).toBeTruthy();
-    expect(dialog.getByText("技术信息")).toBeTruthy();
-    expect(screen.queryByText("无描述")).toBeNull();
-    fireEvent.click(dialog.getByText("技术信息"));
-    fireEvent.click(dialog.getByRole("button", { name: "复制工具 ID" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("doc.read"));
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
-    fireEvent.click(screen.getByText("opaque_fixture"));
-    const fallback = within(await screen.findByRole("dialog"));
-    expect(fallback.getByRole("heading", { name: "Source fallback" })).toBeTruthy();
-    expect(screen.queryByText("无描述")).toBeNull();
-    fireEvent.click(fallback.getByRole("button", { name: "关闭" }));
-    fireEvent.click(screen.getByText("Custom title"));
-    const missingDescription = within(await screen.findByRole("dialog"));
-    expect(missingDescription.getByRole("heading", { name: "Custom title" })).toBeTruthy();
-    expect(screen.queryByText("无描述")).toBeNull();
-    fireEvent.click(missingDescription.getByRole("button", { name: "关闭" }));
-    expect(screen.queryByRole("button", { name: "帮助" })).toBeNull();
-  } finally {
-    query.clear();
-    if (previousClipboard) Object.defineProperty(navigator, "clipboard", previousClipboard);
-    else Reflect.deleteProperty(navigator, "clipboard");
-  }
-});
-
 it("TestS12ToolsReadStatesWeb", async () => {
   let mode = "pending";
   let releaseTools: ((result: never) => void) | undefined;
-  vi.spyOn(client, "GET").mockImplementation(async path => {
-    if (path === "/api/v1/tools" && mode === "pending") return new Promise(resolve => { releaseTools = resolve; }) as never;
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/tools" && mode === "pending") return new Promise((resolve) => { releaseTools = resolve; }) as never;
     if (path === "/api/v1/tools" && mode === "forbidden") return { error: { code: "common.permission_denied", message: "Tool list forbidden." }, response: new Response(null, { status: 403 }) } as never;
     if (path === "/api/v1/tools") return ok({ items: [{ id: "doc.read", name: "Read document", domain: "doc", builtin: true, managementOnly: false }], pagination: { has_more_before: false, has_more_after: false } });
     return ok({ items: [], pagination: {} });
   });
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={query}><ToolsPage /></QueryClientProvider>);
+  const { query } = mountToolsRouter("/ai/tools");
   try {
     await waitFor(() => expect(releaseTools).toBeDefined());
     expect(screen.queryByText("暂无工具")).toBeNull();
@@ -533,7 +650,7 @@ it("TestS12ToolsReadStatesWeb", async () => {
   }
 });
 
-it("filters out agentVisible:false plugin tools, shows read-only/writable chips, and navigates to plugin detail tools tab from source badge", async () => {
+it("filters out agentVisible:false plugin tools and navigates to plugin detail tools tab from source badge", async () => {
   const plugins = [
     {
       name: "daily-chat-analyst",
@@ -555,30 +672,11 @@ it("filters out agentVisible:false plugin tools, shows read-only/writable chips,
     return ok({ items: [], pagination: {} });
   });
 
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const root = createRootRoute();
-  const toolsRoute = createRoute({ getParentRoute: () => root, path: "/settings/tools", component: ToolsPage });
-  const pluginDetailRoute = createRoute({
-    getParentRoute: () => root,
-    path: "/settings/plugins/installed/$name",
-    validateSearch: (s: Record<string, unknown>) => ({ tab: typeof s.tab === "string" ? s.tab : undefined }),
-    component: () => <div data-plugin-detail-target="">Plugin Detail Target</div>,
-  });
-  const router = createRouter({
-    routeTree: root.addChildren([toolsRoute, pluginDetailRoute]),
-    history: createMemoryHistory({ initialEntries: ["/settings/tools"] }),
-  });
-
-  render(
-    <QueryClientProvider client={query}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  );
+  const { query, router } = mountToolsRouter("/ai/tools");
   try {
     expect(await screen.findByText("analyze-range")).toBeTruthy();
     expect(screen.getByText("push-digest")).toBeTruthy();
     expect(screen.queryByText("internal-sync")).toBeNull();
-    expect(screen.queryByText(/ui\.server|页面接口/)).toBeNull();
 
     const analyzeRow = screen.getByRole("row", { name: /analyze-range/ });
     expect(within(analyzeRow).getByText(toolsChinese.readOnly)).toBeTruthy();

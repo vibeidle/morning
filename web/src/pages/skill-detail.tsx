@@ -1,0 +1,658 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useParams } from "@tanstack/react-router";
+import { ArrowUpRight, BookOpen, Copy, Puzzle, RotateCcw, Trash2 } from "lucide-react";
+import { lazy, Suspense, useState, type FormEvent } from "react";
+import { toast } from "sonner";
+import { CopyButton } from "@/components/common";
+import { PageHeader, type Action } from "@/components/layout/page";
+import { PluginDetachSkillDialog } from "@/components/plugins/plugin-dialogs";
+import {
+  SettingsEntityHeader,
+  SettingsFormShell,
+  SettingsListCard,
+  SettingsListRow,
+  SettingsPageContent,
+  SettingsPageShell,
+  SettingsStickyFooter,
+} from "@/components/settings/settings-page-layout";
+import {
+  channelIDOfSkill,
+  pluginNameOfSkill,
+  resourceIDPattern,
+  SkillSourceBadges,
+} from "@/components/settings/skills-panel";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/dialog";
+import { DirtyLeaveDialog, useDirtyLeaveGuard, useNotifyDirty } from "@/components/ui/dirty-leave-guard";
+import { Badge, EmptyState, LoadError, Skeleton, Spinner, Timestamp } from "@/components/ui/display";
+import { Field, FormRow, FormSection, Input, Switch, Textarea } from "@/components/ui/form";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/menu";
+import { client, errorMessage, unwrap, type Schemas, type Skill } from "@/lib/api";
+import { pluginKeys } from "@/lib/plugins";
+import { skillKeys } from "@/lib/tools-query";
+import { formatMessage } from "@/locales/format-message";
+import { pt } from "@/locales/plugins";
+import { useLocale } from "@/locales/runtime";
+import { skillsChinese, skillsEnglish } from "@/locales/skills";
+
+const Markdown = lazy(() => import("@/components/markdown"));
+const useText = () => useLocale() === "zh-Hans" ? skillsChinese : skillsEnglish;
+
+function SkillFormView({
+  skill,
+  onDirtyChange,
+  onSaved,
+  onDeleted,
+  onCancel,
+}: {
+  skill?: Skill;
+  onDirtyChange: (dirty: boolean) => void;
+  onSaved: (saved: Skill) => void;
+  onDeleted?: () => void;
+  onCancel: () => void;
+}) {
+  const text = useText();
+  const queryClient = useQueryClient();
+  const editing = Boolean(skill);
+
+  const [id, setID] = useState(skill?.id ?? "");
+  const [name, setName] = useState(skill?.name ?? "");
+  const [description, setDescription] = useState(skill?.description ?? "");
+  const [content, setContent] = useState(skill?.content ?? "");
+  const [disabled, setDisabled] = useState(Boolean(skill?.disabled));
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  const dirty = editing
+    ? name !== (skill?.name ?? "") ||
+      description !== (skill?.description ?? "") ||
+      content !== (skill?.content ?? "") ||
+      disabled !== Boolean(skill?.disabled)
+    : Boolean(id.trim() || name.trim() || description.trim() || content.trim());
+
+  useNotifyDirty(dirty, onDirtyChange);
+
+  const idError = !editing && id && !resourceIDPattern.test(id) ? text.idRule : undefined;
+  const isBuiltin = Boolean(editing && skill?.source === "builtin");
+  const isOverridden = Boolean(isBuiltin && skill?.overridden);
+
+  const save = useMutation({
+    mutationFn: () =>
+      editing
+        ? unwrap<Skill>(
+            client.PUT("/api/v1/skills/{id}", {
+              params: { path: { id: skill!.id } },
+              body: { name, description, content, disabled },
+            }),
+          )
+        : unwrap<Skill>(
+            client.POST("/api/v1/skills", {
+              body: { id, name, description, content },
+            }),
+          ),
+    onSuccess: (saved) => {
+      toast.success(editing ? text.saved : text.created);
+      queryClient.setQueryData(skillKeys.detail(saved.id), saved);
+      void queryClient.invalidateQueries({ queryKey: skillKeys.all() });
+      void queryClient.invalidateQueries({ queryKey: skillKeys.detailPrefix() });
+      onDirtyChange(false);
+      onSaved(saved);
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+
+  const resetMutation = useMutation({
+    mutationFn: () =>
+      unwrap<Skill>(
+        client.POST("/api/v1/skills/{id}/reset", {
+          params: { path: { id: skill!.id } },
+        }),
+      ),
+    onSuccess: (updated) => {
+      toast.success(text.resetDone);
+      queryClient.setQueryData(skillKeys.detail(updated.id), updated);
+      setName(updated.name);
+      setDescription(updated.description);
+      setContent(updated.content);
+      setDisabled(Boolean(updated.disabled));
+      setConfirmReset(false);
+      void queryClient.invalidateQueries({ queryKey: skillKeys.all() });
+      void queryClient.invalidateQueries({ queryKey: skillKeys.detailPrefix() });
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () =>
+      unwrap(
+        client.DELETE("/api/v1/skills/{id}", {
+          params: { path: { id: skill!.id } },
+        }),
+      ),
+    onSuccess: () => {
+      toast.success(text.deleted);
+      void queryClient.invalidateQueries({ queryKey: skillKeys.all() });
+      void queryClient.invalidateQueries({ queryKey: skillKeys.detailPrefix() });
+      setConfirmDelete(false);
+      onDirtyChange(false);
+      onDeleted?.();
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+
+  const busy = save.isPending || resetMutation.isPending || deleteMutation.isPending;
+  const canSubmit = !busy && Boolean(name.trim()) && Boolean(content.trim()) && (editing || (Boolean(id.trim()) && !idError));
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canSubmit) return;
+    save.mutate();
+  };
+
+  return (
+    <>
+      <SettingsFormShell
+        onSubmit={submit}
+        ariaLabel={editing ? formatMessage(text.editSkill, { id: skill!.id }) : text.createSkill}
+        footer={
+          <SettingsStickyFooter
+            left={
+              editing ? (
+                isBuiltin ? (
+                  isOverridden ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setConfirmReset(true)}
+                    >
+                      <RotateCcw className="size-3.5" aria-hidden />
+                      {text.resetToDefault}
+                    </Button>
+                  ) : undefined
+                ) : (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive hover:text-destructive"
+                    disabled={busy}
+                    onClick={() => setConfirmDelete(true)}
+                  >
+                    <Trash2 className="size-3.5" aria-hidden />
+                    {text.deleteAction}
+                  </Button>
+                )
+              ) : undefined
+            }
+            status={<span>{dirty ? text.unsavedChanges : text.noUnsavedChanges}</span>}
+            actions={
+              <>
+                <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+                  {text.cancel}
+                </Button>
+                <Button type="submit" disabled={!canSubmit}>
+                  {save.isPending && <Spinner className="size-4" />}
+                  {editing ? text.save : text.create}
+                </Button>
+              </>
+            }
+          />
+        }
+      >
+        {editing && skill && (
+          <SettingsEntityHeader
+            icon={<BookOpen />}
+            title={name || skill.name}
+            meta={
+              <>
+                <span className="inline-flex items-center gap-0.5 rounded-chip bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                  <span>/{skill.id}</span>
+                  <CopyButton value={skill.id} className="size-5" />
+                </span>
+                <SkillSourceBadges skill={skill} text={text} />
+                {skill.updatedAt && (
+                  <span className="inline-flex items-center gap-1">
+                    <span>{text.updatedAt}</span>
+                    <Timestamp value={skill.updatedAt} />
+                  </span>
+                )}
+              </>
+            }
+          />
+        )}
+
+        <FormSection title={text.basicInfo} description={text.editHint} divided={editing}>
+          <FormRow cols={2}>
+            {editing ? (
+              <>
+                <Field label={text.name} required hint={text.nameHint}>
+                  {(p) => <Input {...p} value={name} onChange={(e) => setName(e.target.value)} required />}
+                </Field>
+                <Field label={text.id} hint={text.idFixed}>
+                  {(p) => <Input {...p} value={id} disabled className="font-mono" />}
+                </Field>
+              </>
+            ) : (
+              <>
+                <Field label={text.id} required hint={text.idHint} error={idError}>
+                  {(p) => (
+                    <Input
+                      {...p}
+                      value={id}
+                      onChange={(e) => setID(e.target.value)}
+                      className="font-mono"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      required
+                    />
+                  )}
+                </Field>
+                <Field label={text.name} required hint={text.nameHint}>
+                  {(p) => <Input {...p} value={name} onChange={(e) => setName(e.target.value)} required />}
+                </Field>
+              </>
+            )}
+          </FormRow>
+          <Field label={text.description} hint={text.descriptionHint}>
+            {(p) => <Input {...p} value={description} onChange={(e) => setDescription(e.target.value)} />}
+          </Field>
+          {editing && (
+            <SettingsListCard>
+              <SettingsListRow
+                title={text.enableSkill}
+                description={text.enableSkillHint}
+                trailing={
+                  <Switch
+                    aria-label={formatMessage(text.toggleSkill, { name: name || skill!.name })}
+                    checked={!disabled}
+                    disabled={busy}
+                    onCheckedChange={(checked) => setDisabled(!checked)}
+                  />
+                }
+              />
+            </SettingsListCard>
+          )}
+        </FormSection>
+
+        <FormSection title={text.body} description={text.bodySectionHint}>
+          <Tabs defaultValue="edit">
+            <TabsList>
+              <TabsTrigger value="edit">{text.editTab}</TabsTrigger>
+              <TabsTrigger value="preview">{text.preview}</TabsTrigger>
+            </TabsList>
+            <TabsContent value="edit">
+              <div className="grid gap-1.5">
+                <Textarea
+                  aria-label={text.content}
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  className="min-h-80 font-mono text-[13px]"
+                  placeholder={text.contentPlaceholder}
+                  required
+                />
+                <p className="text-xs text-muted-foreground tabular">
+                  {formatMessage(text.charCount, { count: content.length })}
+                </p>
+              </div>
+            </TabsContent>
+            <TabsContent value="preview">
+              <div className="min-h-80 rounded-card border border-border-subtle bg-card p-5 text-sm">
+                {content ? (
+                  <Suspense fallback={<Spinner />}>
+                    <Markdown text={content} className="prose-morning" />
+                  </Suspense>
+                ) : (
+                  <p className="text-muted-foreground">{text.noContent}</p>
+                )}
+              </div>
+            </TabsContent>
+          </Tabs>
+        </FormSection>
+      </SettingsFormShell>
+
+      {editing && skill && (
+        <>
+          <ConfirmDialog
+            open={confirmDelete}
+            onOpenChange={setConfirmDelete}
+            title={formatMessage(text.deleteSkill, { name: skill.name })}
+            description={text.deleteHint}
+            confirmLabel={text.delete}
+            destructive
+            onConfirm={async () => {
+              await deleteMutation.mutateAsync();
+            }}
+          />
+          <ConfirmDialog
+            open={confirmReset}
+            onOpenChange={setConfirmReset}
+            title={formatMessage(text.resetSkill, { name: skill.name })}
+            description={text.resetHint}
+            confirmLabel={text.reset}
+            destructive={false}
+            onConfirm={async () => {
+              await resetMutation.mutateAsync();
+            }}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function ReadOnlySkillDetailView({ skill }: { skill: Skill }) {
+  const text = useText();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [detachOpen, setDetachOpen] = useState(false);
+
+  const pluginName = pluginNameOfSkill(skill);
+  const channelID = channelIDOfSkill(skill);
+
+  const toggleMutation = useMutation({
+    mutationFn: (nextDisabled: boolean) =>
+      unwrap<Skill>(
+        client.PUT("/api/v1/skills/{id}", {
+          params: { path: { id: skill.id } },
+          body: { disabled: nextDisabled },
+        }),
+      ),
+    onSuccess: (updated) => {
+      toast.success(updated.disabled ? text.disabledToast : text.enabledToast);
+      queryClient.setQueryData(skillKeys.detail(updated.id), updated);
+      void queryClient.invalidateQueries({ queryKey: skillKeys.all() });
+      void queryClient.invalidateQueries({ queryKey: skillKeys.detailPrefix() });
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+
+  const headerAction: Action | undefined =
+    skill.source === "plugin" && pluginName
+      ? {
+          label: text.viewPlugin,
+          icon: Puzzle,
+          link: {
+            to: "/settings/plugins/installed/$name",
+            params: { name: pluginName },
+            search: { tab: "skills" },
+          },
+        }
+      : skill.source === "channel" && channelID
+        ? {
+            label: text.viewChannel,
+            icon: ArrowUpRight,
+            link: {
+              to: "/channels/$channelID",
+              params: { channelID },
+            },
+          }
+        : undefined;
+
+  return (
+    <SettingsPageShell>
+      <PageHeader
+        title={skill.name}
+        crumbs={[{ label: text.title, link: { to: "/ai/skills" } }]}
+        secondary={headerAction ? [headerAction] : []}
+      />
+      <SettingsPageContent>
+        <SettingsEntityHeader
+          icon={<BookOpen />}
+          title={skill.name}
+          meta={
+            <>
+              <span className="inline-flex items-center gap-0.5 rounded-chip bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                <span>/{skill.id}</span>
+                <CopyButton value={skill.id} className="size-5" />
+              </span>
+              <SkillSourceBadges
+                skill={skill}
+                text={text}
+                onOpenPlugin={(name) =>
+                  void navigate({
+                    to: "/settings/plugins/installed/$name",
+                    params: { name },
+                    search: { tab: "skills" },
+                  })
+                }
+                onOpenChannel={(id) =>
+                  void navigate({
+                    to: "/channels/$channelID",
+                    params: { channelID: id },
+                  })
+                }
+              />
+              <Badge tone="neutral">{text.readOnlyBadge}</Badge>
+              {skill.updatedAt && (
+                <span className="inline-flex items-center gap-1">
+                  <span>{text.updatedAt}</span>
+                  <Timestamp value={skill.updatedAt} />
+                </span>
+              )}
+            </>
+          }
+          description={skill.description || undefined}
+        />
+
+        <FormSection title={text.usageSection} description={text.usageHint}>
+          <SettingsListCard>
+            <SettingsListRow
+              title={text.enableSkill}
+              description={text.enableSkillHint}
+              trailing={
+                <Switch
+                  aria-label={formatMessage(text.toggleSkill, { name: skill.name })}
+                  checked={!skill.disabled}
+                  disabled={toggleMutation.isPending}
+                  onCheckedChange={(checked) => toggleMutation.mutate(!checked)}
+                />
+              }
+            />
+            {skill.source === "plugin" && (
+              <SettingsListRow
+                title={text.modifyContent}
+                description={text.copyPluginHint}
+                trailing={
+                  <Button type="button" variant="outline" size="sm" onClick={() => setDetachOpen(true)}>
+                    <Copy className="size-3.5" aria-hidden />
+                    {text.copyToMySkills}
+                  </Button>
+                }
+              />
+            )}
+          </SettingsListCard>
+        </FormSection>
+
+        <FormSection title={text.body} description={text.bodySectionHint}>
+          <Tabs defaultValue="preview">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <TabsList>
+                <TabsTrigger value="preview">{text.preview}</TabsTrigger>
+                <TabsTrigger value="raw">{text.rawContent}</TabsTrigger>
+              </TabsList>
+              {skill.content && <CopyButton value={skill.content} />}
+            </div>
+            <TabsContent value="preview">
+              <div className="min-h-80 rounded-card border border-border-subtle bg-card p-5 text-sm">
+                {skill.content ? (
+                  <Suspense fallback={<Spinner />}>
+                    <Markdown text={skill.content} className="prose-morning" />
+                  </Suspense>
+                ) : (
+                  <p className="text-muted-foreground">{text.noContent}</p>
+                )}
+              </div>
+            </TabsContent>
+            <TabsContent value="raw">
+              <pre className="min-h-80 overflow-x-auto whitespace-pre-wrap rounded-card border border-border-subtle bg-card p-5 font-mono text-[13px]">
+                {skill.content || text.noContent}
+              </pre>
+            </TabsContent>
+          </Tabs>
+        </FormSection>
+      </SettingsPageContent>
+
+      <PluginDetachSkillDialog
+        skill={
+          detachOpen
+            ? { name: skill.name, pluginReferenceCount: skill.pluginReferenceCount ?? 0 }
+            : null
+        }
+        onClose={() => setDetachOpen(false)}
+        onConfirm={async () => {
+          const res = await unwrap<Schemas["http.SkillDetachResp"]>(
+            client.POST("/api/v1/skills/{id}/detach", {
+              params: { path: { id: skill.id } },
+            }),
+          );
+          void queryClient.invalidateQueries({ queryKey: skillKeys.all() });
+          void queryClient.invalidateQueries({ queryKey: skillKeys.detailPrefix() });
+          void queryClient.invalidateQueries({ queryKey: pluginKeys.all() });
+          toast.success(pt("DetachDoneToast"));
+          setDetachOpen(false);
+          void navigate({
+            to: "/ai/skills/$skillID",
+            params: { skillID: res.skill.id },
+          });
+        }}
+      />
+    </SettingsPageShell>
+  );
+}
+
+export function SkillNewPage() {
+  const text = useText();
+  const navigate = useNavigate();
+  const [dirty, setDirty] = useState(false);
+  const leaveGuard = useDirtyLeaveGuard(dirty);
+
+  return (
+    <SettingsPageShell>
+      <PageHeader
+        title={text.createSkill}
+        crumbs={[{ label: text.title, link: { to: "/ai/skills" } }]}
+      />
+      <SkillFormView
+        onDirtyChange={setDirty}
+        onCancel={() => void navigate({ to: "/ai/skills" })}
+        onSaved={(created) => {
+          leaveGuard.allowNextNavigation();
+          void navigate({
+            to: "/ai/skills/$skillID",
+            params: { skillID: created.id },
+            replace: true,
+          });
+        }}
+      />
+      <DirtyLeaveDialog
+        open={leaveGuard.open}
+        onConfirmLeave={leaveGuard.confirmLeave}
+        onStay={leaveGuard.stay}
+      />
+    </SettingsPageShell>
+  );
+}
+
+export function SkillDetailPage() {
+  const text = useText();
+  const navigate = useNavigate();
+  const { skillID } = useParams({ strict: false }) as { skillID: string };
+  const [dirty, setDirty] = useState(false);
+  const leaveGuard = useDirtyLeaveGuard(dirty);
+
+  const detail = useQuery({
+    queryKey: skillKeys.detail(skillID),
+    enabled: Boolean(skillID),
+    queryFn: () =>
+      unwrap<Skill>(
+        client.GET("/api/v1/skills/{id}", {
+          params: { path: { id: skillID } },
+        }),
+      ),
+  });
+
+  if (detail.isPending) {
+    return (
+      <SettingsPageShell>
+        <PageHeader
+          title={skillID || text.title}
+          crumbs={[{ label: text.title, link: { to: "/ai/skills" } }]}
+        />
+        <SettingsPageContent>
+          <Skeleton className="h-16" />
+          <Skeleton className="h-64" />
+        </SettingsPageContent>
+      </SettingsPageShell>
+    );
+  }
+
+  if (detail.error) {
+    return (
+      <SettingsPageShell>
+        <PageHeader
+          title={skillID || text.title}
+          crumbs={[{ label: text.title, link: { to: "/ai/skills" } }]}
+        />
+        <SettingsPageContent>
+          <LoadError resource="skills" error={detail.error} onRetry={() => void detail.refetch()} />
+        </SettingsPageContent>
+      </SettingsPageShell>
+    );
+  }
+
+  const skill = detail.data;
+  if (!skill) {
+    return (
+      <SettingsPageShell>
+        <PageHeader
+          title={text.notFound}
+          crumbs={[{ label: text.title, link: { to: "/ai/skills" } }]}
+        />
+        <SettingsPageContent>
+          <EmptyState
+            icon={<BookOpen />}
+            title={text.notFound}
+            description={text.notFoundHint}
+            action={
+              <Button variant="outline" size="sm" onClick={() => void navigate({ to: "/ai/skills" })}>
+                {text.backToSkills}
+              </Button>
+            }
+          />
+        </SettingsPageContent>
+      </SettingsPageShell>
+    );
+  }
+
+  if (skill.readOnly) {
+    return <ReadOnlySkillDetailView skill={skill} />;
+  }
+
+  return (
+    <SettingsPageShell>
+      <PageHeader
+        title={skill.name || skill.id}
+        crumbs={[{ label: text.title, link: { to: "/ai/skills" } }]}
+      />
+      <SkillFormView
+        key={`${skill.id}:${skill.updatedAt ?? ""}:${skill.overridden ? "1" : "0"}`}
+        skill={skill}
+        onDirtyChange={setDirty}
+        onCancel={() => void navigate({ to: "/ai/skills" })}
+        onSaved={() => {}}
+        onDeleted={() => {
+          leaveGuard.allowNextNavigation();
+          void navigate({ to: "/ai/skills", replace: true });
+        }}
+      />
+      <DirtyLeaveDialog
+        open={leaveGuard.open}
+        onConfirmLeave={leaveGuard.confirmLeave}
+        onStay={leaveGuard.stay}
+      />
+    </SettingsPageShell>
+  );
+}

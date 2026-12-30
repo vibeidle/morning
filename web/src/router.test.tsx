@@ -344,10 +344,73 @@ it("redirects legacy /outbox attention and sending query params in router before
     ["/outbox?status=__actions__", "/attention", { bucket: "action" }],
     ["/outbox?status=__attention__", "/attention", { bucket: "attention" }],
     ["/outbox?view=sending", "/outbox", { status: "scheduled,pending,running" }],
+    ["/ai/skills?edit=reply_style", "/ai/skills/reply_style", {}],
+    ["/channels/ch_1/tools", "/ai/tools", { channel: "ch_1" }],
+    ["/channels/ch_1/tools?tool=message.send", "/ai/tools/channel/ch_1/message.send", {}],
   ] as const) {
     const router = createAppRouter(query, createMemoryHistory({ initialEntries: [from] }));
     await router.load();
     expect(router.state.location.pathname).toBe(expectedPath);
     expect(router.state.location.search).toMatchObject(expectedSearch);
   }
+});
+
+it("allows non-admin API keys to view authorized channel tools and details while blocking unauthorized or admin tool routes", async () => {
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/me") {
+      return {
+        data: {
+          code: "ok",
+          data: {
+            kind: "apikey",
+            apiKeyID: "key_ch",
+            admin: false,
+            channelAccess: true,
+            allChannels: false,
+            channelPermissions: [{ channelID: "ch_allowed", readOnly: true }],
+          },
+        },
+        response: new Response(null),
+      };
+    }
+    return { data: { code: "ok", data: { items: [], pagination: {} } }, response: new Response(null) };
+  }) as never);
+
+  const allowedList = createAppRouter(query, createMemoryHistory({ initialEntries: ["/ai/tools?channel=ch_allowed"] }));
+  await allowedList.load();
+  expect(allowedList.state.location.pathname).toBe("/ai/tools");
+  expect((allowedList.state.location.search as { channel?: string }).channel).toBe("ch_allowed");
+
+  const allowedDetail = createAppRouter(query, createMemoryHistory({ initialEntries: ["/ai/tools/channel/ch_allowed/message.list"] }));
+  await allowedDetail.load();
+  expect(allowedDetail.state.location.pathname).toBe("/ai/tools/channel/ch_allowed/message.list");
+
+  for (const blockedPath of [
+    "/ai/tools",
+    "/ai/tools?channel=ch_denied",
+    "/ai/tools/channel/ch_denied/message.list",
+    "/ai/tools/new",
+    "/ai/tools/builtin/doc.list",
+    "/ai/skills/new",
+  ]) {
+    const blocked = createAppRouter(query, createMemoryHistory({ initialEntries: [blockedPath] }));
+    await blocked.load();
+    expect(blocked.state.location.pathname).toBe("/channels");
+  }
+});
+
+it("keeps Settings sidebar leaf highlighted for nested Skills and Tools routes", async () => {
+  const { settingsLeaf } = await import("@/components/settings/settings-context");
+  expect(settingsLeaf("/ai/skills")).toBe("skills");
+  expect(settingsLeaf("/ai/skills/new")).toBe("skills");
+  expect(settingsLeaf("/ai/skills/reply_style")).toBe("skills");
+  expect(settingsLeaf("/ai/tools")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/new")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/channel/ch_1/message.send")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/builtin/doc.list")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/custom/notify_ops")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/custom/notify_ops/edit")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/plugin/acme/run")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/mcp/srv_1/search")).toBe("tools");
 });

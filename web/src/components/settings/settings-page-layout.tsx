@@ -1,0 +1,213 @@
+import type { FormEvent, ReactNode } from "react";
+import { cn } from "@/lib/utils";
+
+/**
+ * SettingsPageShell provides the full-height flex column frame for dedicated
+ * settings detail, create, and edit routes under SettingsShell.
+ */
+export function SettingsPageShell({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * SettingsPageContent renders the scrollable body constrained to --doc-width (896px)
+ * with no outer card wrapper so <FormSection> blocks stack cleanly with top dividers.
+ */
+export function SettingsPageContent({
+  children,
+  className,
+  bodyClassName,
+}: {
+  children: ReactNode;
+  className?: string;
+  bodyClassName?: string;
+}) {
+  return (
+    <div className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", className)}>
+      <div
+        data-settings-page-body=""
+        className={cn(
+          "mx-auto grid w-full min-w-0 max-w-(--doc-width) content-start gap-6 px-4 py-6 docked:px-6",
+          bodyClassName,
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * SettingsEntityHeader renders the shared entity identity block at the top of
+ * existing-entity settings pages: 40px icon tile, 18px semibold title (<h2>),
+ * single-line status/metadata row, and optional summary description.
+ */
+export function SettingsEntityHeader({
+  icon,
+  title,
+  meta,
+  description,
+  actions,
+  className,
+}: {
+  icon: ReactNode;
+  title: ReactNode;
+  meta?: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div data-settings-entity-header="" className={cn("flex items-start gap-3.5", className)}>
+      <span
+        aria-hidden="true"
+        className="flex size-10 shrink-0 items-center justify-center rounded-card bg-muted text-foreground [&_svg]:size-5"
+      >
+        {icon}
+      </span>
+      <div className="grid min-w-0 flex-1 gap-1.5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <h2 className="m-0 min-w-0 flex-1 text-lg leading-snug font-semibold wrap-anywhere text-foreground">
+            {title}
+          </h2>
+          {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+        </div>
+        {meta && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {meta}
+          </div>
+        )}
+        {description && (
+          <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * SettingsListCard renders a single-layer rounded card list inside a <FormSection>
+ * with subtle dividers and no nested card borders.
+ */
+export function SettingsListCard({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "divide-y divide-border-subtle overflow-hidden rounded-card border border-border-subtle bg-card",
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * SettingsListRow renders one >=52px row inside SettingsListCard: title and
+ * description on the leading side, controls/status/actions on the trailing side.
+ */
+export function SettingsListRow({
+  title,
+  description,
+  trailing,
+  className,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  trailing?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("flex min-h-[52px] items-center justify-between gap-3 px-3.5 py-2", className)}>
+      <div className="grid min-w-0 flex-1 gap-0.5">
+        <span className="text-sm font-medium text-foreground">{title}</span>
+        {description && <span className="text-xs text-muted-foreground">{description}</span>}
+      </div>
+      {trailing && <div className="flex shrink-0 items-center gap-2">{trailing}</div>}
+    </div>
+  );
+}
+
+/**
+ * SettingsStickyFooter anchors the form action bar to the bottom edge of a
+ * dedicated settings form page: secondary/destructive actions and dirty indicator
+ * on the left, [Cancel] and primary submit action on the right.
+ */
+export function SettingsStickyFooter({
+  left,
+  status,
+  actions,
+  className,
+}: {
+  left?: ReactNode;
+  status?: ReactNode;
+  actions: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      data-settings-sticky-footer=""
+      className={cn(
+        "sticky bottom-0 z-10 shrink-0 border-t border-border-subtle bg-background/95 backdrop-blur",
+        className,
+      )}
+    >
+      <div className="mx-auto flex w-full max-w-(--doc-width) flex-wrap items-center justify-between gap-3 px-4 py-3 docked:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {left}
+          {left && status && <span aria-hidden="true">·</span>}
+          {status}
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * SettingsFormShell combines a full-height <form> with a scrollable --doc-width
+ * content column and a sticky bottom footer bar.
+ */
+export function SettingsFormShell({
+  onSubmit,
+  ariaLabel,
+  footer,
+  children,
+  className,
+  bodyClassName,
+}: {
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  ariaLabel?: string;
+  footer: ReactNode;
+  children: ReactNode;
+  className?: string;
+  bodyClassName?: string;
+}) {
+  return (
+    <form
+      aria-label={ariaLabel}
+      noValidate
+      onSubmit={onSubmit}
+      className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)}
+    >
+      <SettingsPageContent bodyClassName={bodyClassName}>{children}</SettingsPageContent>
+      {footer}
+    </form>
+  );
+}
