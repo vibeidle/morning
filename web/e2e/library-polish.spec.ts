@@ -106,8 +106,15 @@ async function createTableFromToolbar(page: Page) {
   const created = page.waitForResponse(
     response => new URL(response.url()).pathname === "/api/v1/workspace/tables" && response.request().method() === "POST",
   );
-  await page.getByRole("button", { name: labels.New, exact: true }).click();
-  await page.getByRole("menuitem", { name: labels.LibraryTableSingular, exact: true }).click();
+  const newMenuButton = page.getByRole("button", { name: labels.New, exact: true });
+  const emptyNewTableButton = page.getByRole("button", { name: labels.NewTable, exact: true });
+  await expect(newMenuButton.or(emptyNewTableButton).first()).toBeVisible();
+  if (await newMenuButton.isVisible()) {
+    await newMenuButton.click();
+    await page.getByRole("menuitem", { name: labels.LibraryTableSingular, exact: true }).click();
+  } else {
+    await emptyNewTableButton.click();
+  }
   const receipt = (await (await created).json()).data;
   const nodeID = receipt.items?.[0]?.nodeID as string;
   await expect(page).toHaveURL(new RegExp(`nodeID=${nodeID}`));
@@ -218,8 +225,13 @@ test("inline rename stays guarded across a sidebar toggle while its preflight is
   try {
     await rename.press("Enter");
     await intercepted.promise;
+    await expect(rename).not.toBeEditable();
     await page.keyboard.press("ControlOrMeta+Shift+\\");
     await page.keyboard.press("ControlOrMeta+Shift+\\");
+    await expect(rename).toBeFocused();
+    await page.keyboard.type(" unwanted edit");
+    expect(await rename.inputValue()).toBe(name);
+    await expect(rename).not.toBeEditable();
     expect(writes).toEqual([]);
   } finally {
     hold.resolve();
@@ -320,7 +332,7 @@ test("renders the document typography and keeps the first selection toolbar clea
   const paragraph = page.getByText(opening, { exact: true });
 
   await expect(paragraph).toHaveCSS("font-size", "16px");
-  await expect(paragraph).toHaveCSS("line-height", "27.2px");
+  await expect(paragraph).toHaveCSS("line-height", "28px");
   const quote = page.getByRole("blockquote");
   await expect(quote).toHaveCSS("color", "rgb(99, 99, 107)");
   await expect(quote).toHaveCSS("border-left-color", "rgb(229, 229, 234)");
@@ -331,7 +343,7 @@ test("renders the document typography and keeps the first selection toolbar clea
   await expect(cell).toHaveCSS("border-top-color", "rgb(236, 236, 239)");
   await expect(cell).toHaveCSS("background-color", "rgb(245, 245, 247)");
   const list = page.getByRole("list").filter({ hasText: "Content first." });
-  await expect(list).toHaveCSS("padding-left", "24px");
+  await expect(list).toHaveCSS("padding-left", "25.6px");
   const codeBlock = page.locator("pre").filter({ hasText: code });
   await expect(codeBlock.getByText("TypeScript", { exact: true })).toBeVisible();
 
@@ -379,9 +391,9 @@ test("renders the document typography and keeps the first selection toolbar clea
   await expect(cancel).toHaveCSS("outline-color", "rgb(112, 112, 121)");
 });
 
-for (const [theme, muted, foreground] of [
-  ["light", "rgb(99, 99, 107)", "rgb(28, 28, 33)"],
-  ["dark", "rgb(156, 156, 166)", "rgb(237, 237, 241)"],
+for (const [theme, sidebarFg, muted, foreground] of [
+  ["light", "rgb(75, 75, 83)", "rgb(99, 99, 107)", "rgb(28, 28, 33)"],
+  ["dark", "rgb(185, 185, 193)", "rgb(156, 156, 166)", "rgb(237, 237, 241)"],
 ] as const) {
   test(`renders Library and quick-open icons with their ${theme} roles`, async ({ page, request }) => {
     await page.emulateMedia({ colorScheme: theme });
@@ -399,7 +411,8 @@ for (const [theme, muted, foreground] of [
     const settingsIcon = page.getByRole("button", { name: labels.ShellSettings, exact: true }).locator("svg");
     const search = page.getByRole("button", { name: searchLabel }).locator("svg");
     for (const icon of [folderIcon, allIcon, plus, settingsIcon, search]) await expect(icon).toHaveCSS("stroke-width", "1.75px");
-    for (const icon of [folderIcon, settingsIcon]) await expect(icon).toHaveCSS("color", muted);
+    await expect(folderIcon).toHaveCSS("color", sidebarFg);
+    await expect(settingsIcon).toHaveCSS("color", muted);
 
     await page.keyboard.press("ControlOrMeta+k");
     await page.getByRole("combobox").fill(folder);
@@ -427,7 +440,11 @@ test("shows styled marks and compact formatting icons on text selection and the 
   await expect(bold).toHaveCSS("font-weight", "700");
   await expect(italic).toHaveCSS("font-style", "italic");
   await expect(strike).toHaveCSS("text-decoration-line", "line-through");
-  for (const icon of [bar.locator("svg.lucide-chevron-down"), bar.getByRole("button", { name: labels.DocInlineCode }).locator("svg.lucide-code"), bar.getByRole("button", { name: labels.DocLinkURL }).locator("svg.lucide-link")]) {
+  const chevron = bar.locator("svg.lucide-chevron-down");
+  await expect(chevron).toHaveCSS("stroke-width", "1.75px");
+  await expect(chevron).toHaveCSS("width", "12px");
+  await expect(chevron).toHaveCSS("height", "12px");
+  for (const icon of [bar.getByRole("button", { name: labels.DocInlineCode }).locator("svg.lucide-code"), bar.getByRole("button", { name: labels.DocLinkURL }).locator("svg.lucide-link")]) {
     await expect(icon).toHaveCSS("stroke-width", "1.75px");
     await expect(icon).toHaveCSS("width", "14px");
     await expect(icon).toHaveCSS("height", "14px");

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvidencePeekProvider } from "@/components/evidence-peek";
 import { client } from "@/lib/api";
+import { markdownRoundTrips, unescapeGitHubCallouts } from "@/lib/markdown-roundtrip";
 import { workspaceLink, type WorkspaceNode } from "@/lib/workspace";
 import { RefsProvider, type WorkspaceRefs } from "@/lib/workspace-refs";
 import { chooseLocale } from "@/locales/locale-state";
@@ -562,5 +563,77 @@ describe("MarkdownEditor formatting shortcuts, link popover, and document Cmd+F 
     fireEvent.click(deleteItem);
     await waitFor(() => expect(container.querySelectorAll(".ProseMirror > p")).toHaveLength(2));
     cache.clear();
+  });
+
+  it("keeps escaped callout literals inside fenced and indented code blocks intact while unescaping real callouts", () => {
+    const sample = [
+      "> \\[!NOTE]",
+      "> Real note.",
+      "",
+      "```md",
+      "> \\[!NOTE]",
+      "> Literal backtick fence.",
+      "```",
+      "",
+      "~~~md",
+      "> \\[!WARNING]",
+      "> Literal tilde fence.",
+      "~~~",
+      "",
+      "    > \\[!TIP]",
+      "",
+      "> \\[!CAUTION]",
+      "> Real caution.",
+    ].join("\n");
+
+    const result = unescapeGitHubCallouts(sample);
+    expect(result).toContain("> [!NOTE]\n> Real note.");
+    expect(result).toContain("```md\n> \\[!NOTE]\n> Literal backtick fence.\n```");
+    expect(result).toContain("~~~md\n> \\[!WARNING]\n> Literal tilde fence.\n~~~");
+    expect(result).toContain("    > \\[!TIP]");
+    expect(result).toContain("> [!CAUTION]\n> Real caution.");
+    expect(markdownRoundTrips("```md\n> \\[!NOTE]\n```\n")).toBe(true);
+  });
+
+  it("keeps scroll target when clicking a heading inside the narrow-viewport TOC popover without pulling focus back to the trigger", async () => {
+    const scrolled: string[] = [];
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function () {
+      if (this.id) scrolled.push(this.id);
+    };
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      const { container } = render(
+        <QueryClientProvider client={cache}>
+          <EvidencePeekProvider>
+            <DocumentEditor
+              initial={{
+                id: "doc_toc_popover",
+                path: "/Notes/PopoverTOC.md",
+                kind: "document",
+                etag: "e1",
+                content: "# First Section\n\nBody.\n\n## Second Section\n\nMore body.\n",
+              }}
+              navigate={() => {}}
+              renderHeader={() => <div data-testid="doc-header" />}
+            />
+          </EvidencePeekProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => expect(container.querySelector("#doc-h-1")).not.toBeNull());
+      const tocButton = screen.getByRole("button", { name: t("DocTableOfContents") });
+      fireEvent.click(tocButton);
+      const popoverLinks = await screen.findAllByRole("link", { name: "Second Section" });
+      const popoverLink = popoverLinks.find((link) => !link.closest("[data-doc-toc]"))!;
+      expect(popoverLink).toBeTruthy();
+
+      fireEvent.click(popoverLink);
+      await waitFor(() => expect(scrolled).toContain("doc-h-1"));
+      expect(document.activeElement).not.toBe(tocButton);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      cache.clear();
+    }
   });
 });

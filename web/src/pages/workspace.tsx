@@ -71,6 +71,7 @@ import {
 } from "@/lib/workspace";
 import {
   afterCursor,
+  readWorkspaceNodes,
   useDebouncedValue,
   useWorkspaceListing,
   useWorkspaceNodes,
@@ -92,7 +93,7 @@ import {
 import { DashboardPage } from "@/components/dashboard/dashboard-page";
 import { LibraryMoveNodeContext, useLibraryLeafMode } from "@/components/workspace/library-shell";
 import { CreateLibraryChild, LibraryNewTable, RequestLibraryAction } from "@/components/workspace/library-tree";
-import { useLibraryRename } from "@/components/workspace/library-rename";
+import { focusRenameInputAfterMenuClose, useLibraryRename } from "@/components/workspace/library-rename";
 import { useRememberLibraryNode } from "@/components/workspace/quick-open";
 import { TableCoreGrid } from "@/components/table/grid";
 import {
@@ -592,6 +593,8 @@ function WorkspaceContent({
   const [inlineRename, setInlineRename] = useState<{ item: LibraryRowItem; value: string; error?: string }>();
   const [openMenuID, setOpenMenuID] = useState<string>();
   const [copyError, setCopyError] = useState(false);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const pendingRenameFocusRef = useRef<string | undefined>(undefined);
 
   const node = listing.node ?? (tableActiveCount > 0 ? listing.table : undefined);
   useRememberLibraryNode(node?.path && node.path !== "/" ? node : undefined);
@@ -622,9 +625,21 @@ function WorkspaceContent({
   const nodesKind = listView === "document" ? "document" : listView === "table" ? "table" : undefined;
   const trimmedSearch = searchFilter.trim();
   const debouncedSearch = useDebouncedValue(trimmedSearch, 150);
+  const rootDirectoriesQuery = useQuery({
+    queryKey: workspaceKeys.railDirectories(),
+    queryFn: ({ signal }) => readWorkspaceNodes({ kind: "directory", sort: "name_asc", limit: 200 }, signal),
+    enabled: isFlatBrowse && listView === "all",
+    staleTime: 10_000,
+    retry: false,
+  });
   const flatNodesQuery = useWorkspaceNodes(
-    { kind: nodesKind, nameContains: debouncedSearch || undefined, sort: effectiveSort },
+    { kind: nodesKind, sort: effectiveSort },
     isFlatBrowse,
+    100,
+  );
+  const flatSearchQuery = useWorkspaceNodes(
+    { kind: nodesKind, nameContains: debouncedSearch, sort: effectiveSort },
+    isFlatBrowse && debouncedSearch.length > 0,
     100,
   );
   const folderSearchQuery = useWorkspaceNodes(
@@ -643,41 +658,55 @@ function WorkspaceContent({
 
   const principal = useCachedPrincipal();
   const readOnlySession = principal?.admin === false;
-  const { rename: renameNode, write: renameWrite, busy: renameBusy } = useLibraryRename();
+  const { rename: renameNode, write: renameWrite, busy: renameBusy, saving: renameSaving } = useLibraryRename();
 
   const rawRows = useMemo<LibraryRowItem[]>(() => {
     if (!folder) return [];
-    if (isFlatBrowse) {
-      const flatItems = flatNodesQuery.data?.pages.flat().filter((item): item is WorkspaceNodeMatch => Boolean(item && item.nodeID)) ?? [];
-      const mapped = flatItems.map(toLibraryRowFromMatch);
-      if (debouncedSearch.length > 0) {
-        if (listView === "recent") {
-          return mapped.filter(item => item.kind === "document" || item.kind === "table");
-        }
-        return mapped;
-      }
-      if (listView === "all") {
-        const rootEntries = listing.entries ?? [];
-        const rootDirs = listing.entries !== undefined
-          ? rootEntries.filter(entry => entry.kind === "directory").map(toLibraryRowFromNode)
-          : mapped.filter(item => item.kind === "directory" && parentPath(item.path) === "/");
-        const leaves = mapped.length > 0
-          ? mapped.filter(item => item.kind === "document" || item.kind === "table")
-          : rootEntries.filter(entry => entry.kind !== "directory").map(toLibraryRowFromNode);
-        const merged: LibraryRowItem[] = [];
-        const seen = new Set<string>();
-        for (const item of [...rootDirs, ...leaves]) {
+    const mergeUnique = (lists: LibraryRowItem[][]): LibraryRowItem[] => {
+      const merged: LibraryRowItem[] = [];
+      const seen = new Set<string>();
+      for (const list of lists) {
+        for (const item of list) {
           const key = item.id || item.path;
           if (seen.has(key)) continue;
           seen.add(key);
           merged.push(item);
         }
-        return merged;
       }
-      if (listView === "recent") {
-        return mapped.filter(item => item.kind === "document" || item.kind === "table");
+      return merged;
+    };
+    if (isFlatBrowse) {
+      const flatItems = flatNodesQuery.data?.pages.flat().filter((item): item is WorkspaceNodeMatch => Boolean(item && item.nodeID)) ?? [];
+      const mapped = flatItems.map(toLibraryRowFromMatch);
+      let baseRows: LibraryRowItem[];
+      if (listView === "all") {
+        const rootEntries = listing.entries ?? [];
+        const allDirs = Array.isArray(rootDirectoriesQuery.data)
+          ? rootDirectoriesQuery.data
+              .filter((item): item is WorkspaceNodeMatch => Boolean(item && item.nodeID && item.kind === "directory" && parentPath(item.path) === "/"))
+              .map(toLibraryRowFromMatch)
+          : [];
+        const listingDirs = rootEntries
+          .filter(entry => entry.kind === "directory")
+          .map(toLibraryRowFromNode);
+        const flatTopDirs = mapped.filter(item => item.kind === "directory" && parentPath(item.path) === "/");
+        const leaves = mapped.length > 0
+          ? mapped.filter(item => item.kind === "document" || item.kind === "table")
+          : rootEntries.filter(entry => entry.kind !== "directory").map(toLibraryRowFromNode);
+        baseRows = mergeUnique([allDirs, listingDirs, flatTopDirs, leaves]);
+      } else if (listView === "recent") {
+        baseRows = mapped.filter(item => item.kind === "document" || item.kind === "table");
+      } else {
+        baseRows = mapped;
       }
-      return mapped;
+      if (debouncedSearch.length > 0) {
+        const serverSearchItems = (flatSearchQuery.data?.pages.flat() ?? [])
+          .filter((item): item is WorkspaceNodeMatch => Boolean(item && item.nodeID))
+          .map(toLibraryRowFromMatch)
+          .filter(item => listView !== "recent" || item.kind === "document" || item.kind === "table");
+        return mergeUnique([baseRows, serverSearchItems]);
+      }
+      return baseRows;
     }
     const directRows = (listing.entries ?? []).map(toLibraryRowFromNode);
     if (debouncedSearch.length > 0) {
@@ -685,20 +714,11 @@ function WorkspaceContent({
         .filter((item): item is WorkspaceNodeMatch => Boolean(item && item.nodeID && parentPath(item.path) === folder.path))
         .map(toLibraryRowFromMatch);
       if (serverMatches.length > 0) {
-        const merged = [...directRows];
-        const seen = new Set(directRows.map(item => item.id || item.path));
-        for (const match of serverMatches) {
-          const key = match.id || match.path;
-          if (!seen.has(key)) {
-            seen.add(key);
-            merged.push(match);
-          }
-        }
-        return merged;
+        return mergeUnique([directRows, serverMatches]);
       }
     }
     return directRows;
-  }, [folder, isFlatBrowse, flatNodesQuery.data, folderSearchQuery.data, debouncedSearch, listView, listing.entries]);
+  }, [folder, isFlatBrowse, rootDirectoriesQuery.data, flatNodesQuery.data, flatSearchQuery.data, folderSearchQuery.data, debouncedSearch, listView, listing.entries]);
 
   const visibleRows = useMemo(() => {
     const q = trimmedSearch.toLowerCase();
@@ -723,15 +743,21 @@ function WorkspaceContent({
   }, [rawRows, trimmedSearch, effectiveSort]);
 
   const listIsFetching = isFlatBrowse
-    ? (listing.isFetching || flatNodesQuery.isFetching)
+    ? (listing.isFetching || flatNodesQuery.isFetching || (listView === "all" && rootDirectoriesQuery.isFetching) || (debouncedSearch.length > 0 && flatSearchQuery.isFetching))
     : (listing.isFetching || (debouncedSearch.length > 0 && folderSearchQuery.isFetching));
-  const listHasNextPage = isFlatBrowse && (flatNodesQuery.data?.pages.flat().length ?? 0) > 0
-    ? flatNodesQuery.hasNextPage
-    : !isFlatBrowse && debouncedSearch.length > 0 && (folderSearchQuery.data?.pages.flat().length ?? 0) > 0
-      ? folderSearchQuery.hasNextPage
-      : listing.hasNextPage;
+  const listHasNextPage = isFlatBrowse
+    ? (debouncedSearch.length > 0 && (flatSearchQuery.data?.pages.flat().length ?? 0) > 0
+        ? flatSearchQuery.hasNextPage
+        : (flatNodesQuery.data?.pages.flat().length ?? 0) > 0
+          ? flatNodesQuery.hasNextPage
+          : listing.hasNextPage)
+    : (!isFlatBrowse && debouncedSearch.length > 0 && (folderSearchQuery.data?.pages.flat().length ?? 0) > 0
+        ? folderSearchQuery.hasNextPage
+        : listing.hasNextPage);
   const fetchNextListPage = () => {
-    if (isFlatBrowse && (flatNodesQuery.data?.pages.flat().length ?? 0) > 0) {
+    if (isFlatBrowse && debouncedSearch.length > 0 && (flatSearchQuery.data?.pages.flat().length ?? 0) > 0) {
+      void flatSearchQuery.fetchNextPage();
+    } else if (isFlatBrowse && (flatNodesQuery.data?.pages.flat().length ?? 0) > 0) {
       void flatNodesQuery.fetchNextPage();
     } else if (!isFlatBrowse && debouncedSearch.length > 0 && (folderSearchQuery.data?.pages.flat().length ?? 0) > 0) {
       void folderSearchQuery.fetchNextPage();
@@ -1153,19 +1179,26 @@ function WorkspaceContent({
                                 {isRenaming ? (
                                   <div className="flex flex-col gap-0.5">
                                     <Input
+                                      ref={renameInputRef}
                                       autoFocus
+                                      readOnly={renameSaving}
                                       aria-label={shellText("Name")}
                                       value={inlineRename.value}
                                       onFocus={(e) => e.currentTarget.select()}
                                       onChange={(e) => setInlineRename({ ...inlineRename, value: e.target.value, error: undefined })}
-                                      onBlur={() => void commitInlineRename(true)}
+                                      onBlur={() => {
+                                        if (pendingRenameFocusRef.current === item.id) return;
+                                        void commitInlineRename(true);
+                                      }}
                                       onKeyDown={(e) => {
                                         if (e.nativeEvent.isComposing) return;
                                         if (e.key === "Enter") {
                                           e.preventDefault();
+                                          pendingRenameFocusRef.current = undefined;
                                           void commitInlineRename(true);
                                         } else if (e.key === "Escape") {
                                           e.preventDefault();
+                                          pendingRenameFocusRef.current = undefined;
                                           void commitInlineRename(false);
                                         }
                                       }}
@@ -1229,7 +1262,15 @@ function WorkspaceContent({
                                       <Ellipsis className="size-4" />
                                     </Button>
                                   </DropdownMenuTrigger>
-                                  <DropdownMenuContent align="end" className="w-48">
+                                  <DropdownMenuContent
+                                    align="end"
+                                    className="w-48"
+                                    onCloseAutoFocus={(event) => {
+                                      if (pendingRenameFocusRef.current !== item.id) return;
+                                      event.preventDefault();
+                                      focusRenameInputAfterMenuClose(renameInputRef, pendingRenameFocusRef, item.id);
+                                    }}
+                                  >
                                     {isDir && (
                                       <DropdownMenuItem onSelect={() => togglePin(item.id)}>
                                         <Star aria-hidden className={cn("size-4", pinned && "fill-current")} />
@@ -1238,7 +1279,12 @@ function WorkspaceContent({
                                     )}
                                     {!readOnlySession && (
                                       <>
-                                        <DropdownMenuItem onSelect={() => setInlineRename({ item, value: item.name })}>
+                                        <DropdownMenuItem
+                                          onSelect={() => {
+                                            pendingRenameFocusRef.current = item.id;
+                                            setInlineRename({ item, value: item.name });
+                                          }}
+                                        >
                                           <SquarePen aria-hidden className="size-4" />
                                           <span>{shellText("Rename")}</span>
                                         </DropdownMenuItem>

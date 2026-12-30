@@ -125,6 +125,7 @@ export function DocumentEditor({
   const [editorSync, setEditorSync] = useState(0);
   const [editorReadySeq, setEditorReadySeq] = useState(0);
   const handledHashRef = useRef("");
+  const pendingTocScrollRef = useRef<string | undefined>(undefined);
   const uploadPendingRef = useRef(false);
   const incoming = read?.completed ?? initial;
   const [snapshot, setSnapshot] = useState(incoming);
@@ -371,11 +372,25 @@ export function DocumentEditor({
     return () => observer.disconnect();
   }, [headings, source, locked, editorVersion, editorReadySeq, node.id, node.path]);
 
-  const scrollToHeading = (id: string) => {
-    setActiveHeadingID(id);
-    setTocOpen(false);
+  const scrollHeadingIntoView = (id: string) => {
     const el = scrollContainerRef.current?.querySelector<HTMLElement>(`[id="${id}"]`);
-    el?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    el?.scrollIntoView?.({ behavior: "auto", block: "start" });
+  };
+
+  const scrollToHeading = (id: string, fromPopover = false) => {
+    setActiveHeadingID(id);
+    if (fromPopover) {
+      pendingTocScrollRef.current = id;
+      setTocOpen(false);
+      requestAnimationFrame(() => {
+        if (pendingTocScrollRef.current === id) {
+          pendingTocScrollRef.current = undefined;
+          scrollHeadingIntoView(id);
+        }
+      });
+      return;
+    }
+    scrollHeadingIntoView(id);
   };
 
   const commitTitleRename = async () => {
@@ -495,7 +510,7 @@ export function DocumentEditor({
     setText(value);
   };
 
-  const renderTocItems = () => (
+  const renderTocItems = (fromPopover = false) => (
     <div className="flex flex-col gap-0.5">
       {headings.map((h) => {
         const active = activeHeadingID === h.id;
@@ -506,7 +521,7 @@ export function DocumentEditor({
             aria-current={active ? "location" : undefined}
             onClick={(event) => {
               event.preventDefault();
-              scrollToHeading(h.id);
+              scrollToHeading(h.id, fromPopover);
             }}
             className={cn(
               "block truncate rounded-control py-1.5 pr-2 text-[13px] leading-[1.4] transition-colors hover:bg-hover hover:text-foreground",
@@ -673,9 +688,20 @@ export function DocumentEditor({
                           <span>{t("DocTableOfContents")}</span>
                         </Button>
                       </PopoverTrigger>
-                      <PopoverContent align="end" className="w-60 p-2">
+                      <PopoverContent
+                        align="end"
+                        className="w-60 p-2"
+                        onCloseAutoFocus={(event) => {
+                          const targetID = pendingTocScrollRef.current;
+                          if (!targetID) return;
+                          event.preventDefault();
+                          pendingTocScrollRef.current = undefined;
+                          scrollHeadingIntoView(targetID);
+                          requestAnimationFrame(() => scrollHeadingIntoView(targetID));
+                        }}
+                      >
                         <div className="px-2 pb-1 text-xs font-medium text-muted-foreground">{t("DocTableOfContents")}</div>
-                        {renderTocItems()}
+                        {renderTocItems(true)}
                       </PopoverContent>
                     </Popover>
                   </div>

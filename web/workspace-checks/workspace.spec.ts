@@ -161,7 +161,8 @@ test("Web preserves stale drafts, rejects atomic paste, and resolves original re
   await tableRename.fill("web-collect");
   await tableRename.press("Enter");
   await expect(tableRename).toHaveCount(0);
-  expect((await api(request, `/api/v1/workspace/files?nodeID=${item.nodeID}`)).path).toBe(`${dir}/web-collect.data`);
+  const renamedTable = await api(request, `/api/v1/workspace/files?nodeID=${item.nodeID}`);
+  expect(renamedTable).toMatchObject({ id: item.nodeID, path: `${dir}/web-collect`, definition: { name: "web-collect" } });
   await page.goto(`/workspace?nodeID=${table.id}`);
   await expect(page.getByRole("grid")).toBeVisible();
   await expect(

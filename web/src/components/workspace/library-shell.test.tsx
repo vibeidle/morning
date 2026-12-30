@@ -428,4 +428,58 @@ describe("LibraryShell 216px subnav rail", () => {
     expect(await screen.findByRole("option", { name: /Archive/ })).toBeTruthy();
     expect(nodeQueries.some(q => q.kind === "directory" && q.nameContains === "Archive")).toBe(true);
   });
+
+  it("passes newTableID history state when creating a table so TableCoreGrid enters first-cell edit once", async () => {
+    vi.spyOn(client, "POST").mockImplementation(async (endpoint: string) => {
+      if (endpoint === "/api/v1/workspace/tables") {
+        return {
+          data: {
+            code: "ok",
+            data: {
+              requestID: "req-tbl",
+              status: "committed",
+              items: [{ action: "createTable", status: "applied", nodeID: "tbl_new", defaultViewID: "v1", defaultViewETag: "ve1" }],
+            },
+          },
+          response: new Response(null),
+        } as never;
+      }
+      return { data: { code: "ok", data: { status: "committed", items: [] } }, response: new Response(null) } as never;
+    });
+    vi.spyOn(client, "GET").mockImplementation(async (endpoint: string, options?: unknown) => {
+      const q = (options as { params?: { query?: Record<string, unknown> } })?.params?.query ?? {};
+      if (endpoint === "/api/v1/workspace/files" && q.nodeID === "tbl_new") {
+        return { data: { code: "ok", data: { id: "tbl_new", path: "/无标题", kind: "table", etag: "tbl_new-1" } }, response: new Response(null) } as never;
+      }
+      return { data: { code: "ok", data: [] }, response: new Response(null) } as never;
+    });
+
+    function CreateTableTrigger() {
+      const createChild = useContext(CreateLibraryChild);
+      return (
+        <button type="button" onClick={() => createChild({ parent: { path: "/", kind: "directory" }, kind: "Table" })}>
+          Create Table
+        </button>
+      );
+    }
+
+    const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    query.setQueryData(["me"], { kind: "admin", admin: true });
+    const root = createRootRoute();
+    const layout = createRoute({ getParentRoute: () => root, id: "library", component: LibraryShell });
+    const workspace = createRoute({ getParentRoute: () => layout, path: "/workspace", component: CreateTableTrigger });
+    const router = createRouter({
+      routeTree: root.addChildren([layout.addChildren([workspace])]),
+      history: createMemoryHistory({ initialEntries: ["/workspace"] }),
+    });
+    render(
+      <QueryClientProvider client={query}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Create Table" }));
+    await waitFor(() => expect(router.state.location.searchStr).toContain("nodeID=tbl_new"));
+    expect(router.state.location.state.newTableID).toBe("tbl_new");
+  });
 });

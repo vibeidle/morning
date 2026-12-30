@@ -10,6 +10,28 @@ import { useWorkspaceWrite, WorkspacePending, type WorkspaceWriteRegistry } from
 type RenameResult = { node: WorkspaceNode; error?: string };
 type WriteResult = { receipt?: Receipt; problem?: Problem };
 
+export function focusRenameInputAfterMenuClose(
+  inputRef: { current: HTMLInputElement | null },
+  pendingRef: { current: string | undefined },
+  itemID: string,
+) {
+  const focusInput = () => {
+    const input = inputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+    if (pendingRef.current === itemID) {
+      pendingRef.current = undefined;
+    }
+  };
+  focusInput();
+  if (document.activeElement !== inputRef.current) {
+    pendingRef.current = itemID;
+    requestAnimationFrame(focusInput);
+  }
+}
+
 export function useLibraryRename(registry?: WorkspaceWriteRegistry) {
   const cache = useQueryClient();
   const inherited = useContext(WorkspacePending);

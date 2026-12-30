@@ -35,10 +35,44 @@ type MarkdownAstNode = {
   children?: readonly MarkdownAstNode[];
 };
 
-const ESCAPED_CALLOUT_RE = /^((?:[ \t]*>[ \t]*)+)\\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?=\s|$)/gim;
+const ESCAPED_CALLOUT_LINE_RE = /^( {0,3}>[ \t]*(?:>[ \t]*)*)\\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?=\s|$)/i;
+const FENCE_OPEN_RE = /^(?: {0,3}>[ \t]*)* {0,3}(`{3,}|~{3,})/;
 
 export function unescapeGitHubCallouts(markdown: string): string {
-  return markdown.replace(ESCAPED_CALLOUT_RE, "$1[!$2]");
+  const lines = markdown.split("\n");
+  let fenceChar = "";
+  let fenceLen = 0;
+  let changed = false;
+  const out = lines.map((rawLine) => {
+    const hasCR = rawLine.endsWith("\r");
+    const line = hasCR ? rawLine.slice(0, -1) : rawLine;
+    if (fenceChar) {
+      const stripped = line.replace(/^(?: {0,3}>[ \t]*)*/, "");
+      const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(stripped);
+      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+        fenceChar = "";
+        fenceLen = 0;
+      }
+      return rawLine;
+    }
+    const openMatch = FENCE_OPEN_RE.exec(line);
+    if (openMatch) {
+      const marker = openMatch[1];
+      const rest = line.slice(openMatch[0].length);
+      if (marker[0] === "~" || !rest.includes("`")) {
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+        return rawLine;
+      }
+    }
+    const replaced = line.replace(ESCAPED_CALLOUT_LINE_RE, "$1[!$2]");
+    if (replaced !== line) {
+      changed = true;
+      return hasCR ? `${replaced}\r` : replaced;
+    }
+    return rawLine;
+  });
+  return changed ? out.join("\n") : markdown;
 }
 
 function headingPlainText(node: MarkdownAstNode): string {

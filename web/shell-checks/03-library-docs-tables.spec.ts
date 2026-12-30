@@ -171,8 +171,11 @@ test("manages Library items with create, list rename, drag-move, relation delete
   expect((await (await readFile(`${fixture.projects}/Kickoff`)).json()).data.path).toBe(`${fixture.projects}/Kickoff`);
 
   await page.goto(`/workspace?${new URLSearchParams({ path: fixture.notes })}`);
-  const draftRow = page.locator("tr[data-library-list-row]").filter({ hasText: "Draft note" });
-  await expect(draftRow).toBeVisible();
+  const initialDraftRow = page.locator("tr[data-library-list-row]").filter({ hasText: "Draft note" });
+  await expect(initialDraftRow).toBeVisible();
+  const draftNodeID = await initialDraftRow.getAttribute("data-library-list-row");
+  expect(draftNodeID).toBeTruthy();
+  const draftRow = page.locator(`tr[data-library-list-row="${draftNodeID}"]`);
   await draftRow.hover();
   await draftRow.getByRole("button", { name: `${labels.Actions} Draft note`, exact: true }).click();
   await page.getByRole("menuitem", { name: labels.Rename, exact: true }).click();
@@ -180,7 +183,7 @@ test("manages Library items with create, list rename, drag-move, relation delete
   await expect(renameInput).toBeFocused();
   await renameInput.fill("Plan");
   await renameInput.press("Enter");
-  await expect(page.locator("tr[data-library-list-row]").filter({ hasText: "Plan" })).toBeVisible();
+  await expect(draftRow.getByRole("button", { name: "Plan", exact: true })).toBeVisible();
   expect((await (await readFile(`${fixture.notes}/Plan`)).json()).data.path).toBe(`${fixture.notes}/Plan`);
 
   await page.goto(`/workspace?${new URLSearchParams({ path: fixture.projects })}`);
@@ -434,6 +437,8 @@ test("supports Library full-text search and blocks browser Back on an unsaved ta
   await page.goto("/workspace");
   await page.locator("tr[data-library-list-row]").getByRole("button", { name: fixture.root.slice(1), exact: true }).click();
   await page.locator("tr[data-library-list-row]").getByRole("button", { name: "Projects", exact: true }).click();
+  await expect(page.locator("tr[data-library-list-row]").getByRole("button", { name: "Tasks", exact: true })).toBeVisible();
+  const projectsURL = page.url();
   await page.locator("tr[data-library-list-row]").getByRole("button", { name: "Tasks", exact: true }).click();
   await expect(page.getByRole("grid", { name: "Tasks" })).toBeVisible();
 
@@ -454,5 +459,6 @@ test("supports Library full-text search and blocks browser Back on an unsaved ta
   await page.goBack();
   await expect(leaveDialog).toBeVisible();
   await leaveDialog.getByRole("button", { name: labels.Discard, exact: true }).click();
-  await expect(page).toHaveURL(/\/workspace\?/);
+  await expect(page).toHaveURL(projectsURL);
+  await expect(page.getByRole("grid", { name: "Tasks" })).toHaveCount(0);
 });

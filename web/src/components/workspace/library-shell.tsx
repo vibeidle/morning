@@ -511,7 +511,10 @@ export function LibraryShell() {
           void readNode({ nodeID: created.nodeID }).then(async node => {
             if (current.kind === "Table") {
               setTableRename({ nodeID: node.id!, ready: true });
-              await navigate({ href: "/workspace?" + new URLSearchParams({ nodeID: node.id!, view: created.defaultViewID!, viewETag: created.defaultViewETag! }) });
+              await navigate({
+                href: "/workspace?" + new URLSearchParams({ nodeID: node.id!, view: created.defaultViewID!, viewETag: created.defaultViewETag! }),
+                state: { newTableID: node.id },
+              });
             } else if (current.kind === "Document") {
               await navigate({ href: "/workspace?" + new URLSearchParams({ nodeID: node.id! }) });
             } else if (current.kind === "Folder") {

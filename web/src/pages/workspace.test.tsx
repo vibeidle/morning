@@ -539,3 +539,63 @@ it("keeps top-level folders visible in All items, searches server nodes, uses �
   expect(screen.queryByRole("button", { name: shellText("Plugins") })).toBeNull();
   expect(screen.getByRole("button", { name: "数据表" })).toBeTruthy();
 });
+
+it("loads top-level dirs even when root files/list page 1 is full of docs, keeps parent-path search matches, and focuses rename input after menu closes", async () => {
+  chooseLocale("zh-Hans");
+  vi.spyOn(client, "GET").mockImplementation(async (endpoint, options) => {
+    const q = (options as { params?: { query?: Record<string, unknown> } } | undefined)?.params?.query ?? {};
+    if (endpoint === "/api/v1/workspace/files") {
+      return reply({ id: "root", path: "/", kind: "directory", etag: "r1" }) as never;
+    }
+    if (endpoint === "/api/v1/workspace/files/list") {
+      return reply([
+        { id: "doc_000", path: "/Item000", kind: "document", etag: "d0", updatedAt: "2026-12-01T00:00:00Z" },
+      ]) as never;
+    }
+    if (endpoint === "/api/v1/workspace/nodes") {
+      if (q.kind === "directory") {
+        return reply([
+          { nodeID: "dir_yi", parentID: "root", path: "/一", kind: "directory", name: "一", itemCount: 1, updatedAt: "2026-12-01T00:00:00Z" },
+          { nodeID: "dir_er", parentID: "dir_yi", path: "/一/二", kind: "directory", name: "二", itemCount: 1, updatedAt: "2026-12-01T00:00:00Z" },
+        ]) as never;
+      }
+      if (q.nameContains === "一/二") {
+        return reply([]) as never;
+      }
+      if (q.nameContains === "Item001") {
+        return reply([
+          { nodeID: "doc_001", parentID: "root", path: "/Item001", kind: "document", name: "Item001", updatedAt: "2026-12-02T00:00:00Z" },
+        ]) as never;
+      }
+      return reply([
+        { nodeID: "doc_deep", parentID: "dir_er", path: "/一/二/三/四/深度实施计划", kind: "document", name: "深度实施计划", updatedAt: "2026-12-30T12:00:00Z" },
+      ]) as never;
+    }
+    return reply([]) as never;
+  });
+
+  route.searchStr = "";
+  const adminQueries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  adminQueries.setQueryData(["me"], { kind: "admin", admin: true });
+  page(<WorkspacePage />, adminQueries);
+
+  expect(await screen.findByRole("button", { name: "一" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "二" })).toBeNull();
+  expect(screen.getByRole("button", { name: "深度实施计划" })).toBeTruthy();
+
+  const filterInput = screen.getByPlaceholderText(shellText("LibrarySearchPlaceholder"));
+  fireEvent.change(filterInput, { target: { value: "一/二" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "深度实施计划" })).toBeTruthy());
+
+  fireEvent.change(filterInput, { target: { value: "Item001" } });
+  expect(await screen.findByRole("button", { name: "Item001" })).toBeTruthy();
+
+  const row = screen.getByRole("button", { name: "Item001" }).closest("tr")!;
+  const actionsBtn = within(row).getByRole("button", { name: `${shellText("Actions")} Item001` });
+  fireEvent.pointerDown(actionsBtn);
+  fireEvent.click(actionsBtn);
+  const renameItem = await screen.findByRole("menuitem", { name: shellText("Rename") });
+  fireEvent.click(renameItem);
+  const renameInput = await within(row).findByRole<HTMLInputElement>("textbox", { name: shellText("Name") });
+  await waitFor(() => expect(document.activeElement).toBe(renameInput));
+});
