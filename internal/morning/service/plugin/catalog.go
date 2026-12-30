@@ -340,10 +340,10 @@ func (s *Service) ListCommunityCatalog(ctx context.Context) (model.PluginCatalog
 		if len(defaults) == 0 {
 			return model.PluginCatalog{Version: 1, Plugins: []model.PluginCatalogEntry{}}, nil
 		}
-		return s.fetchCachedCatalogURLs(ctx, "default:"+strings.Join(defaults, "\x00"), defaults, gen)
+		return s.fetchCachedCatalogURLs(ctx, "default:"+strings.Join(defaults, "\x00"), defaults, gen, true)
 	}
 	if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
-		return s.fetchCachedCatalogURLs(ctx, "custom:"+source, []string{source}, gen)
+		return s.fetchCachedCatalogURLs(ctx, "custom:"+source, []string{source}, gen, false)
 	}
 	path := source
 	if trimmed, ok := strings.CutPrefix(source, "file://"); ok {
@@ -373,7 +373,7 @@ func (s *Service) freshCachedCatalog(sourceKey string, gen uint64) (model.Plugin
 	return clonePluginCatalog(s.catalogCache.catalog), true
 }
 
-func (s *Service) fetchCachedCatalogURLs(ctx context.Context, sourceKey string, urls []string, gen uint64) (model.PluginCatalog, error) {
+func (s *Service) fetchCachedCatalogURLs(ctx context.Context, sourceKey string, urls []string, gen uint64, rejectEmptyBody bool) (model.PluginCatalog, error) {
 	if cached, ok := s.freshCachedCatalog(sourceKey, gen); ok {
 		return cached, nil
 	}
@@ -426,6 +426,10 @@ func (s *Service) fetchCachedCatalogURLs(ctx context.Context, sourceKey string, 
 				}
 				s.catalogMu.Unlock()
 				return prev.catalog, nil
+			}
+			if rejectEmptyBody && len(bytes.TrimSpace(fetched.data)) == 0 {
+				lastErr = errors.ErrUnavailable.New("Community plugin catalog returned empty response body")
+				continue
 			}
 			parsed, err := ParsePluginCatalog(fetched.data)
 			if err != nil {

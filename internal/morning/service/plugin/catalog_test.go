@@ -211,6 +211,92 @@ func TestCommunityCatalogFailoverAndCustomNoFallback(t *testing.T) {
 	})
 }
 
+func TestCommunityCatalogDefaultEmptyBodyFailover(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
+		f := setup(t, h)
+
+		var primaryBody atomic.Value
+		var fallbackBody atomic.Value
+		var primaryHits atomic.Int32
+		var fallbackHits atomic.Int32
+
+		primaryBody.Store("")
+		fallbackBody.Store(`{"version":1,"plugins":[{"name":"telegram","spec":"github:vibeidle/morning-plugin-telegram","category":"channels","official":true}]}`)
+
+		primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			primaryHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(primaryBody.Load().(string)))
+		}))
+		defer primary.Close()
+
+		fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fallbackHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(fallbackBody.Load().(string)))
+		}))
+		defer fallback.Close()
+
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{name: "zero-byte", body: ""},
+			{name: "whitespace-only", body: "   "},
+		} {
+			primaryHits.Store(0)
+			fallbackHits.Store(0)
+			primaryBody.Store(tc.body)
+			fallbackBody.Store(`{"version":1,"plugins":[{"name":"telegram","spec":"github:vibeidle/morning-plugin-telegram","category":"channels","official":true}]}`)
+			f.service.SetDefaultCatalogURLs([]string{primary.URL, fallback.URL})
+
+			cat1, err := f.service.ListCommunityCatalog(f.ctx)
+			if err != nil {
+				t.Fatalf("%s first fetch failed: %v", tc.name, err)
+			}
+			if len(cat1.Plugins) != 1 || cat1.Plugins[0].Name != "telegram" {
+				t.Fatalf("%s expected fallback telegram plugin, got %+v", tc.name, cat1)
+			}
+			cat2, err := f.service.ListCommunityCatalog(f.ctx)
+			if err != nil {
+				t.Fatalf("%s cached second fetch failed: %v", tc.name, err)
+			}
+			if len(cat2.Plugins) != 1 || cat2.Plugins[0].Name != "telegram" {
+				t.Fatalf("%s expected cached fallback telegram plugin, got %+v", tc.name, cat2)
+			}
+			if primaryHits.Load() != 1 || fallbackHits.Load() != 1 {
+				t.Fatalf("%s expected primary=1 fallback=1 across cached reads, got primary=%d fallback=%d", tc.name, primaryHits.Load(), fallbackHits.Load())
+			}
+		}
+
+		primaryHits.Store(0)
+		fallbackHits.Store(0)
+		primaryBody.Store("")
+		fallbackBody.Store("   \n\t ")
+		f.service.SetDefaultCatalogURLs([]string{primary.URL, fallback.URL})
+		if _, err := f.service.ListCommunityCatalog(f.ctx); err == nil {
+			t.Fatalf("expected error when both primary and fallback return empty/whitespace bodies")
+		}
+		if primaryHits.Load() != 1 || fallbackHits.Load() != 1 {
+			t.Fatalf("expected both primary and fallback attempted once, got primary=%d fallback=%d", primaryHits.Load(), fallbackHits.Load())
+		}
+
+		primaryHits.Store(0)
+		fallbackHits.Store(0)
+		primaryBody.Store(`{"version":1,"plugins":[]}`)
+		fallbackBody.Store(`{"version":1,"plugins":[{"name":"telegram","spec":"github:vibeidle/morning-plugin-telegram"}]}`)
+		f.service.SetDefaultCatalogURLs([]string{primary.URL, fallback.URL})
+		catEmptyValid, err := f.service.ListCommunityCatalog(f.ctx)
+		if err != nil {
+			t.Fatalf("explicit valid empty v1 catalog failed: %v", err)
+		}
+		if len(catEmptyValid.Plugins) != 0 || primaryHits.Load() != 1 || fallbackHits.Load() != 0 {
+			t.Fatalf("explicit valid empty v1 catalog should succeed directly without fallback, got plugins=%+v primary=%d fallback=%d", catEmptyValid.Plugins, primaryHits.Load(), fallbackHits.Load())
+		}
+	})
+}
+
 func TestCommunityCatalogMemoryTTLETag304InvalidationAndSingleflight(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
