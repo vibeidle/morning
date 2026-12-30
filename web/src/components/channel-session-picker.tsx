@@ -1,13 +1,23 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Plus, Search, Tag, Trash2, X } from "lucide-react";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { Check, ChevronDown, Loader2, Plus, Search, Tag, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChannelIcon } from "@/components/channel-icon";
 import { StringListInput } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
 import { Badge, Skeleton } from "@/components/ui/display";
-import { Checkbox, Input, NativeSelect, Textarea } from "@/components/ui/form";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
-import { client, unwrap, type Channel, type IdentityLabelsResp, type Page, type Session, type SessionRule } from "@/lib/api";
+import { Input, NativeSelect, Textarea } from "@/components/ui/form";
+import {
+  client,
+  unwrap,
+  type Channel,
+  type IdentityLabelsResp,
+  type Page,
+  type Session,
+  type SessionRule,
+  type SessionSearchItem,
+  type SessionSearchResp,
+} from "@/lib/api";
 import { channelLabel, channelSourceDeviceName, useChannels, useChannelsTraits, useReadOnlyChannels } from "@/lib/channels";
 import { scopeLabels, sessionKey } from "@/lib/scope-labels";
 import { cn, formatRelative } from "@/lib/utils";
@@ -17,8 +27,61 @@ import { formatMessage } from "@/locales/format-message";
 import { outboxText } from "@/locales/outbox";
 import { useLocale } from "@/locales/runtime";
 
-function SessionMultiPopover({
+const MAX_COLLAPSED_CHIPS = 6;
+const SEARCH_DEBOUNCE_MS = 200;
+
+type PickerSessionItem = {
+  id: string;
+  name: string;
+  remark?: string;
+  kind?: "group" | "contact";
+  lastMessageTime?: string;
+  content?: string;
+  source?: "online" | "backup" | "directory";
+};
+
+function sessionToPickerItem(item: Session, fromBackup: boolean): PickerSessionItem {
+  return {
+    id: item.id,
+    name: item.name?.trim() || item.id,
+    kind: item.groupID ? "group" : item.contactID ? "contact" : undefined,
+    lastMessageTime: item.lastMessageTime,
+    content: item.content,
+    source: fromBackup ? "backup" : "online",
+  };
+}
+
+function searchHitToPickerItem(item: SessionSearchItem): PickerSessionItem {
+  return {
+    id: item.id,
+    name: item.name?.trim() || item.id,
+    remark: item.remark,
+    kind: item.kind,
+    lastMessageTime: item.lastMessageTime,
+    content: item.content,
+    source: item.source,
+  };
+}
+
+function PickerCheckBox({ checked }: { checked: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+        checked
+          ? "border-primary bg-primary text-primary-foreground"
+          : "border-input bg-background text-transparent",
+      )}
+    >
+      <Check className="size-3 stroke-[3]" />
+    </span>
+  );
+}
+
+function SessionPickerDialog({
   channelID,
+  channelName,
   selectedIDs,
   onChange,
   disabled,
@@ -26,15 +89,46 @@ function SessionMultiPopover({
   onKnownSessions,
 }: {
   channelID: string;
+  channelName?: string;
   selectedIDs: string[];
   onChange: (ids: string[]) => void;
   disabled?: boolean;
   triggerLabel: string;
-  onKnownSessions?: (items: Session[]) => void;
+  onKnownSessions?: (items: Array<{ id: string; name?: string }>) => void;
 }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [draftSelected, setDraftSelected] = useState<string[]>(selectedIDs);
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [searchLimit, setSearchLimit] = useState(50);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setDebouncedQuery("");
+      setSearchLimit(50);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(trimmed);
+      setSearchLimit(50);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  const handleOpenChange = (next: boolean) => {
+    if (next) {
+      setDraftSelected([...selectedIDs]);
+      setQuery("");
+      setDebouncedQuery("");
+      setSearchLimit(50);
+      window.setTimeout(() => searchInputRef.current?.focus(), 20);
+    }
+    setOpen(next);
+  };
+
   const sessions = useInfiniteQuery({
     queryKey: ["picker-sessions", channelID],
     enabled: open && !!channelID,
@@ -45,129 +139,406 @@ function SessionMultiPopover({
       const response = await client.GET("/api/v1/channels/{channelID}/sessions", {
         params: { path: { channelID }, query: { after: pageParam, limit: 50 } },
       });
-      const fromBackup = response.response.headers.get("X-Morning-Source") === "backup";
+      const fromBackup = response.response?.headers?.get("X-Morning-Source")?.toLowerCase() === "backup";
       const page = await unwrap<Page<Session>>(Promise.resolve(response));
       scopeLabels(queryClient).onPage((item: Session) => [sessionKey(channelID, item.id), item.name ?? ""])(page.items);
       if (onKnownSessions && page.items.length) onKnownSessions(page.items);
       return { ...page, fromBackup };
     },
-    getNextPageParam: (last) => (last.pagination.has_more_after ? last.pagination.after_cursor : undefined),
+    getNextPageParam: (last) => (last.pagination?.has_more_after ? last.pagination.after_cursor : undefined),
   });
 
-  const allItems = useMemo(
-    () => sessions.data?.pages.flatMap((page) => page.items) ?? [],
-    [sessions.data],
-  );
-  const fromBackup = sessions.data?.pages.some((page) => page.fromBackup) ?? false;
+  const search = useQuery({
+    queryKey: ["picker-sessions-search", channelID, debouncedQuery, searchLimit],
+    enabled: open && !!channelID && debouncedQuery.length > 0,
+    staleTime: 15_000,
+    retry: false,
+    queryFn: async () => {
+      const res = await unwrap<SessionSearchResp>(
+        client.GET("/api/v1/channels/{channelID}/sessions/search", {
+          params: { path: { channelID }, query: { q: debouncedQuery, limit: searchLimit } },
+        }),
+      );
+      const items = res.items ?? [];
+      scopeLabels(queryClient).onPage((item: SessionSearchItem) => [sessionKey(channelID, item.id), item.name ?? ""])(items);
+      if (onKnownSessions && items.length) onKnownSessions(items);
+      return res;
+    },
+  });
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return allItems;
-    return allItems.filter(
+  const loadedItems = useMemo<PickerSessionItem[]>(() => {
+    const out: PickerSessionItem[] = [];
+    const seen = new Set<string>();
+    for (const page of sessions.data?.pages ?? []) {
+      for (const item of page.items ?? []) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        out.push(sessionToPickerItem(item, page.fromBackup));
+      }
+    }
+    return out;
+  }, [sessions.data]);
+
+  const queryTrim = query.trim();
+  const isSearchMode = queryTrim.length > 0;
+  const searchSynced = debouncedQuery === queryTrim;
+  const isSearchingServer = isSearchMode && (!searchSynced || search.isFetching);
+
+  const visibleItems = useMemo<PickerSessionItem[]>(() => {
+    if (!isSearchMode) return loadedItems;
+    const qLower = queryTrim.toLowerCase();
+    const clientMatches = loadedItems.filter(
       (item) =>
-        item.name?.toLowerCase().includes(q) ||
-        item.id.toLowerCase().includes(q) ||
-        item.content?.toLowerCase().includes(q),
+        item.name.toLowerCase().includes(qLower) ||
+        item.id.toLowerCase().includes(qLower) ||
+        (item.content?.toLowerCase().includes(qLower) ?? false),
     );
-  }, [allItems, query]);
+    const serverHits = searchSynced ? (search.data?.items ?? []).map(searchHitToPickerItem) : [];
+    const merged: PickerSessionItem[] = [];
+    const seen = new Set<string>();
+    const clientByID = new Map(clientMatches.map((item) => [item.id, item] as const));
 
-  const toggle = (sessionID: string) => {
-    if (selectedIDs.includes(sessionID)) onChange(selectedIDs.filter((id) => id !== sessionID));
-    else onChange([...selectedIDs, sessionID]);
+    for (const hit of serverHits) {
+      if (seen.has(hit.id)) continue;
+      seen.add(hit.id);
+      const loaded = clientByID.get(hit.id);
+      merged.push({
+        ...hit,
+        name: hit.name || loaded?.name || hit.id,
+        kind: hit.kind ?? loaded?.kind,
+        lastMessageTime: hit.lastMessageTime || loaded?.lastMessageTime,
+        content: hit.content || loaded?.content,
+      });
+    }
+    for (const item of clientMatches) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(item);
+    }
+    return merged;
+  }, [isSearchMode, loadedItems, queryTrim, search.data?.items, searchSynced]);
+
+  const draftSet = useMemo(() => new Set(draftSelected), [draftSelected]);
+  const visibleIDSet = useMemo(() => new Set(visibleItems.map((item) => item.id)), [visibleItems]);
+  const allVisibleSelected = visibleItems.length > 0 && visibleItems.every((item) => draftSet.has(item.id));
+  const initialLoading = !isSearchMode && sessions.isPending;
+
+  const canAddManualID = isSearchMode && !isSearchingServer && visibleItems.length === 0;
+
+  const addManualSessionID = () => {
+    const id = query.trim();
+    if (!id) return;
+    setDraftSelected((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setQuery("");
+    setDebouncedQuery("");
+    setSearchLimit(50);
   };
 
+  const toggleDraft = (sessionID: string) => {
+    setDraftSelected((prev) =>
+      prev.includes(sessionID) ? prev.filter((id) => id !== sessionID) : [...prev, sessionID],
+    );
+  };
+
+  const handleToggleVisible = () => {
+    if (visibleItems.length === 0) return;
+    if (allVisibleSelected) {
+      setDraftSelected((prev) => prev.filter((id) => !visibleIDSet.has(id)));
+    } else {
+      setDraftSelected((prev) => {
+        const next = [...prev];
+        for (const item of visibleItems) {
+          if (!draftSet.has(item.id)) next.push(item.id);
+        }
+        return next;
+      });
+    }
+  };
+
+  const handleInvertVisible = () => {
+    if (visibleItems.length === 0) return;
+    setDraftSelected((prev) => {
+      const outside = prev.filter((id) => !visibleIDSet.has(id));
+      const flipped = visibleItems.map((item) => item.id).filter((id) => !draftSet.has(id));
+      return [...outside, ...flipped];
+    });
+  };
+
+  const hasMoreRecent = !isSearchMode && Boolean(sessions.hasNextPage);
+  const hasMoreSearch = isSearchMode && searchSynced && Boolean(search.data?.hasMore) && searchLimit < 100;
+  const searchHasMoreBeyondVisible = isSearchMode && searchSynced && Boolean(search.data?.hasMore);
+  const searchHitMaxCap = searchHasMoreBeyondVisible && !hasMoreSearch;
+
+  const statusHeading = isSearchingServer
+    ? automationsText.searchingDirectoryAndBackup
+    : isSearchMode
+      ? searchHasMoreBeyondVisible
+        ? formatMessage(automationsText.searchResultMoreHeading, { count: visibleItems.length })
+        : formatMessage(automationsText.searchResultCountHeading, { count: visibleItems.length })
+      : automationsText.recentActiveHeading;
+
+  const footerHint = hasMoreRecent
+    ? automationsText.useAllSessionsHint
+    : hasMoreSearch
+      ? formatMessage(automationsText.bulkAppliesToShownHint, { count: visibleItems.length })
+      : searchHitMaxCap
+        ? automationsText.searchLimitReachedHint
+        : "";
+
+  const totalRecent = sessions.data?.pages[0]?.total;
+  const subtitle = channelName
+    ? totalRecent !== undefined
+      ? `${channelName} · ${totalRecent}`
+      : channelName
+    : channelID;
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button type="button" variant="outline" size="sm" disabled={disabled || !channelID} className="justify-between gap-1.5 whitespace-nowrap">
-          <span className="truncate">{triggerLabel}</span>
-          <ChevronDown className="size-3.5 shrink-0 opacity-60" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-[min(26rem,90vw)] p-0">
-        <div className="border-b p-2">
-          <div className="relative">
-            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={automationsText.searchSessionsPlaceholder}
-              aria-label={automationsText.searchSessionsPlaceholder}
-              className="h-7 pl-8 text-xs"
-            />
-          </div>
-        </div>
-        <div className="max-h-64 overflow-y-auto p-1">
-          {sessions.isPending ? (
-            <div className="grid gap-1.5 p-2">
-              <Skeleton className="h-8" />
-              <Skeleton className="h-8" />
-              <Skeleton className="h-8" />
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disabled || !channelID}
+        onClick={() => handleOpenChange(true)}
+        className="justify-between gap-1.5 whitespace-nowrap"
+      >
+        <span className="truncate">{triggerLabel}</span>
+        <ChevronDown className="size-3.5 shrink-0 opacity-60" aria-hidden />
+      </Button>
+
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent className="flex max-h-[min(680px,calc(100dvh-2rem))] max-w-[560px] flex-col gap-0 overflow-hidden p-0">
+          <div className="grid gap-3 border-b border-border-subtle px-5 pt-4 pb-3">
+            <DialogHeader title={automationsText.sessionPickerTitle} description={subtitle} />
+
+            <div className="relative">
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+              />
+              <Input
+                ref={searchInputRef}
+                data-session-search=""
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  if (canAddManualID) {
+                    addManualSessionID();
+                  }
+                }}
+                placeholder={automationsText.searchSessionsPlaceholder}
+                aria-label={automationsText.searchSessionsPlaceholder}
+                autoComplete="off"
+                spellCheck={false}
+                className="pl-8 text-sm"
+              />
             </div>
-          ) : sessions.error ? (
-            <p className="p-3 text-xs text-muted-foreground">{automationsText.channelOfflineNoBackup}</p>
-          ) : filtered.length === 0 ? (
-            <p className="p-3 text-xs text-muted-foreground">{automationsText.noSessionsLoaded}</p>
-          ) : (
-            <ul className="grid gap-0.5">
-              {filtered.map((item) => {
-                const checked = selectedIDs.includes(item.id);
-                const label = item.name?.trim() || item.id;
-                return (
-                  <li key={item.id}>
-                    <label className="flex cursor-pointer items-start gap-2 rounded-control px-2 py-1.5 text-sm hover:bg-hover">
-                      <Checkbox checked={checked} onCheckedChange={() => toggle(item.id)} className="mt-0.5" />
-                      <span className="grid min-w-0 flex-1 gap-0.5">
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="truncate font-medium text-foreground">{label}</span>
-                          <span className="shrink-0 text-[11px] text-faint tabular whitespace-nowrap">
-                            {formatRelative(item.lastMessageTime)}
-                          </span>
-                        </span>
-                        {(item.content || fromBackup) && (
-                          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                            {fromBackup && <Badge tone="neutral" className="px-1 py-0 text-[10px]">{automationsText.backupSource}</Badge>}
-                            <span className="truncate">{item.content}</span>
-                          </span>
-                        )}
-                      </span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-        <div className="flex items-center justify-between gap-2 border-t px-2 py-1.5">
-          {sessions.hasNextPage ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={sessions.isFetchingNextPage}
-              onClick={() => void sessions.fetchNextPage()}
-              className="h-7 px-2 text-xs"
+
+            <div
+              role="toolbar"
+              aria-label={automationsText.bulkSelectionToolbarAria}
+              className="-mx-2 -mb-1 flex min-h-7 items-center gap-1"
             >
-              {formatMessage(automationsText.loadMoreSessions, { count: allItems.length })}
-            </Button>
-          ) : (
-            <span className="text-[11px] text-faint tabular">
-              {selectedIDs.length > 0 ? formatMessage(automationsText.selectedTargetsCount, { count: selectedIDs.length }) : ""}
-            </span>
-          )}
-          <div className="flex items-center gap-1">
-            {selectedIDs.length > 0 && (
-              <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onChange([])}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={visibleItems.length === 0 || initialLoading}
+                onClick={handleToggleVisible}
+                className="h-7 px-2 text-xs tabular"
+              >
+                {allVisibleSelected
+                  ? automationsText.deselectVisible
+                  : formatMessage(automationsText.selectVisibleCount, { count: visibleItems.length })}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={visibleItems.length === 0 || initialLoading}
+                onClick={handleInvertVisible}
+                className="h-7 px-2 text-xs"
+              >
+                {automationsText.invertSelection}
+              </Button>
+              <span className="flex-1" />
+              <span role="status" className="px-1 text-xs text-muted-foreground tabular">
+                {formatMessage(automationsText.selectedCountShort, { count: draftSelected.length })}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={draftSelected.length === 0}
+                onClick={() => setDraftSelected([])}
+                className="h-7 px-2 text-xs"
+              >
                 {automationsText.clearSelection}
               </Button>
+            </div>
+          </div>
+
+          <div
+            role="status"
+            className="flex min-h-8 items-center gap-1.5 px-5 pt-1.5 text-xs text-muted-foreground tabular"
+          >
+            {isSearchingServer && <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden />}
+            <span className="truncate">{statusHeading}</span>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pt-1 pb-2">
+            {initialLoading ? (
+              <div className="grid gap-1.5 p-2">
+                <Skeleton className="h-10" />
+                <Skeleton className="h-10" />
+                <Skeleton className="h-10" />
+              </div>
+            ) : !isSearchMode && sessions.error ? (
+              <p className="px-3 py-8 text-center text-xs text-muted-foreground">
+                {automationsText.channelOfflineNoBackup}
+              </p>
+            ) : visibleItems.length === 0 ? (
+              canAddManualID ? (
+                <div className="grid justify-items-center gap-3 px-4 py-10 text-center text-[13px] text-muted-foreground">
+                  <span>{automationsText.noMatchingSessions}</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={addManualSessionID}
+                    className="h-8 max-w-full gap-1.5 px-3 text-[13px]"
+                  >
+                    <Plus className="size-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">
+                      {formatMessage(automationsText.addBySessionID, { id: queryTrim })}
+                    </span>
+                    <kbd className="rounded border border-border px-1 text-[11px] font-normal text-muted-foreground">
+                      {automationsText.enterKeyHint}
+                    </kbd>
+                  </Button>
+                </div>
+              ) : isSearchingServer ? (
+                <div className="grid gap-1.5 p-2">
+                  <Skeleton className="h-10" />
+                  <Skeleton className="h-10" />
+                </div>
+              ) : (
+                <p className="px-3 py-8 text-center text-xs text-muted-foreground">
+                  {automationsText.noSessionsLoaded}
+                </p>
+              )
+            ) : (
+              <div className="grid gap-0.5">
+                {visibleItems.map((item) => {
+                  const checked = draftSet.has(item.id);
+                  const kindText =
+                    item.kind === "group"
+                      ? automationsText.sessionKindGroup
+                      : item.kind === "contact"
+                        ? automationsText.sessionKindDirect
+                        : "";
+                  const subParts = [
+                    kindText,
+                    item.remark ? formatMessage(automationsText.sessionRemarkPrefix, { remark: item.remark }) : "",
+                    !item.remark && item.content ? item.content : "",
+                  ].filter(Boolean);
+                  const subLine = subParts.join(" · ");
+
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={checked}
+                      aria-label={item.name}
+                      onClick={() => toggleDraft(item.id)}
+                      className="flex min-h-11 w-full items-center gap-2.5 rounded-control px-2.5 py-1.5 text-left transition-colors hover:bg-hover"
+                    >
+                      <PickerCheckBox checked={checked} />
+                      <span className="grid min-w-0 flex-1 gap-0.5">
+                        <span className="truncate text-[13px] font-medium text-foreground">{item.name}</span>
+                        {subLine && (
+                          <span className="truncate text-xs text-muted-foreground">{subLine}</span>
+                        )}
+                      </span>
+                      {item.source === "backup" && (
+                        <Badge tone="neutral" className="shrink-0 px-1.5 py-0 text-[11px] font-normal">
+                          {automationsText.backupSource}
+                        </Badge>
+                      )}
+                      {item.lastMessageTime && (
+                        <span className="w-16 shrink-0 text-right text-xs text-muted-foreground tabular whitespace-nowrap">
+                          {formatRelative(item.lastMessageTime)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+
+                {hasMoreRecent && (
+                  <div className="flex justify-center pt-1.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={sessions.isFetchingNextPage}
+                      onClick={() => void sessions.fetchNextPage()}
+                      className="h-7 px-3 text-xs tabular"
+                    >
+                      {totalRecent !== undefined
+                        ? formatMessage(automationsText.loadMoreSessionsWithTotal, {
+                            shown: visibleItems.length,
+                            total: totalRecent,
+                          })
+                        : formatMessage(automationsText.loadMoreSessions, { count: visibleItems.length })}
+                    </Button>
+                  </div>
+                )}
+
+                {hasMoreSearch && (
+                  <div className="flex justify-center pt-1.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={search.isFetching}
+                      onClick={() => setSearchLimit(100)}
+                      className="h-7 px-3 text-xs tabular"
+                    >
+                      {formatMessage(automationsText.loadMoreSessions, { count: visibleItems.length })}
+                    </Button>
+                  </div>
+                )}
+              </div>
             )}
-            <Button type="button" variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={() => setOpen(false)}>
+          </div>
+
+          <div className="flex items-center gap-2 border-t border-border-subtle px-5 py-3">
+            <span className="min-w-0 flex-1 text-xs leading-snug text-muted-foreground">{footerHint}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setOpen(false)}
+            >
+              {automationsText.cancel}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                onChange(draftSelected);
+                setOpen(false);
+              }}
+            >
               {automationsText.done}
             </Button>
           </div>
-        </div>
-      </PopoverContent>
-    </Popover>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
@@ -185,17 +556,17 @@ function SessionChip({
   const labels = scopeLabels(useQueryClient());
   const cached = useSyncExternalStore(labels.subscribe, () => labels.lookup(sessionKey(channelID, sessionID)));
   const resolved = knownNames[`${channelID}:${sessionID}`] || (typeof cached === "string" ? cached : "");
-  const unknown = cached === null;
+  const unknown = cached === null && !resolved;
   const label = resolved || (unknown ? `${automationsText.removedSession} · ${sessionID.slice(-6)}` : sessionID);
   return (
     <span
       className={cn(
-        "inline-flex max-w-full items-center gap-1 rounded-chip border px-2 py-0.5 text-xs whitespace-nowrap",
+        "inline-flex max-w-[260px] items-center gap-1 rounded-chip border px-2 py-0.5 text-xs whitespace-nowrap",
         unknown ? "border-warning/40 bg-warning-soft text-warning" : "bg-muted/60 text-foreground",
       )}
       title={sessionID}
     >
-      <span className="truncate">{label}</span>
+      <span className={cn("truncate", !resolved && "font-mono")}>{label}</span>
       <button
         type="button"
         aria-label={`${automationsText.remove} ${label}`}
@@ -205,6 +576,55 @@ function SessionChip({
         <X className="size-3" />
       </button>
     </span>
+  );
+}
+
+function SessionChipList({
+  channelID,
+  sessionIDs,
+  knownNames,
+  onRemove,
+}: {
+  channelID: string;
+  sessionIDs: string[];
+  knownNames: Record<string, string>;
+  onRemove: (id: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const canCollapse = sessionIDs.length > MAX_COLLAPSED_CHIPS;
+  const shown = expanded || !canCollapse ? sessionIDs : sessionIDs.slice(0, MAX_COLLAPSED_CHIPS);
+  const hiddenCount = sessionIDs.length - shown.length;
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {shown.map((id) => (
+        <SessionChip
+          key={id}
+          channelID={channelID}
+          sessionID={id}
+          knownNames={knownNames}
+          onRemove={() => onRemove(id)}
+        />
+      ))}
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          className="inline-flex h-6 items-center rounded-chip px-2 text-xs font-medium text-foreground hover:bg-hover"
+        >
+          {formatMessage(automationsText.moreChipsCount, { count: hiddenCount })}
+        </button>
+      )}
+      {canCollapse && expanded && (
+        <button
+          type="button"
+          onClick={() => setExpanded(false)}
+          className="inline-flex h-6 items-center rounded-chip px-2 text-xs text-muted-foreground hover:bg-hover hover:text-foreground"
+        >
+          {automationsText.collapseChips}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -223,10 +643,12 @@ function SessionRuleLabelsEditor({
     () => suggestions.filter((item) => !existing.has(item)).slice(0, 8),
     [suggestions, existing],
   );
-  const addLabel = (raw: string) => {
+  const addLabel = (raw: string, preserveRaw = false) => {
     const trimmed = raw.trim();
-    if (!trimmed || existing.has(trimmed)) return;
-    onChange([...labels, trimmed]);
+    if (!trimmed) return;
+    const normalized = preserveRaw || suggestions.includes(trimmed) ? trimmed : trimmed.replace(/^#/, "");
+    if (!normalized || existing.has(normalized)) return;
+    onChange([...labels, normalized]);
     setDraft("");
   };
   return (
@@ -241,6 +663,7 @@ function SessionRuleLabelsEditor({
             key={label}
             className="inline-flex max-w-full items-center gap-1 rounded-chip border bg-muted/60 px-2 py-0.5 text-xs text-foreground whitespace-nowrap"
           >
+            {!label.startsWith("#") && <span aria-hidden className="text-muted-foreground">#</span>}
             <span className="truncate">{label}</span>
             <button
               type="button"
@@ -285,7 +708,7 @@ function SessionRuleLabelsEditor({
             <button
               key={item}
               type="button"
-              onClick={() => addLabel(item)}
+              onClick={() => addLabel(item, true)}
               className="inline-flex h-6 items-center gap-1 rounded-pill border border-dashed border-border bg-card px-2 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
             >
               <Plus className="size-2.5" aria-hidden />
@@ -302,10 +725,14 @@ export function ChannelSessionRulesPicker({
   value,
   onChange,
   triggerSelf = false,
+  initialSessionNames,
+  emptyMessage,
 }: {
   value: SessionRule[];
   onChange: (v: SessionRule[]) => void;
   triggerSelf?: boolean;
+  initialSessionNames?: Record<string, string>;
+  emptyMessage?: string;
 }) {
   useLocale();
   const channels = useChannels();
@@ -335,9 +762,14 @@ export function ChannelSessionRulesPicker({
   }, [options, value]);
   const { traitsByID } = useChannelsTraits(selectedChannels);
   const [knownNames, setKnownNames] = useState<Record<string, string>>({});
+  const mergedKnownNames = useMemo(
+    () => ({ ...(initialSessionNames ?? {}), ...knownNames }),
+    [initialSessionNames, knownNames],
+  );
+
   const update = (i: number, rule: SessionRule) => onChange(value.map((r, j) => (j === i ? rule : r)));
 
-  const rememberSessions = (channelID: string, items: Session[]) => {
+  const rememberSessions = (channelID: string, items: Array<{ id: string; name?: string }>) => {
     setKnownNames((prev) => {
       let changed = false;
       const next = { ...prev };
@@ -355,7 +787,9 @@ export function ChannelSessionRulesPicker({
 
   return (
     <div className="grid gap-2.5">
-      {value.length === 0 && <p className="text-xs text-muted-foreground">{automationsText.noChatsSelected}</p>}
+      {value.length === 0 && (
+        <p className="text-xs text-muted-foreground">{emptyMessage ?? automationsText.noChatsSelected}</p>
+      )}
       {value.map((rule, i) => {
         const selectedChannel = options.find((c) => c.id === rule.channelID);
         const traits = selectedChannel ? traitsByID.get(selectedChannel.id) : undefined;
@@ -400,11 +834,17 @@ export function ChannelSessionRulesPicker({
                   {automationsText.channelNoSessionsBadge}
                 </span>
               ) : (
-                <SessionMultiPopover
+                <SessionPickerDialog
                   channelID={rule.channelID}
+                  channelName={selectedChannel ? channelLabel(selectedChannel) : rule.channelID}
                   selectedIDs={ids}
                   disabled={toolsLoading}
-                  onChange={(nextIDs) => update(i, { ...rule, sessionIDs: nextIDs })}
+                  onChange={(nextIDs) =>
+                    update(i, {
+                      ...rule,
+                      ...(nextIDs.length > 0 ? { sessionIDs: nextIDs } : { sessionIDs: [] }),
+                    })
+                  }
                   triggerLabel={scopeLabel}
                   onKnownSessions={(items) => rememberSessions(rule.channelID, items)}
                 />
@@ -435,17 +875,12 @@ export function ChannelSessionRulesPicker({
               <p className="text-xs text-muted-foreground">{automationsText.channelNoSessionsHint}</p>
             )}
             {ids.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {ids.map((id) => (
-                  <SessionChip
-                    key={id}
-                    channelID={rule.channelID}
-                    sessionID={id}
-                    knownNames={knownNames}
-                    onRemove={() => update(i, { ...rule, sessionIDs: ids.filter((item) => item !== id) })}
-                  />
-                ))}
-              </div>
+              <SessionChipList
+                channelID={rule.channelID}
+                sessionIDs={ids}
+                knownNames={mergedKnownNames}
+                onRemove={(id) => update(i, { ...rule, sessionIDs: ids.filter((item) => item !== id) })}
+              />
             )}
             {!noSessionsTrait && rule.channelID && (
               <SessionRuleLabelsEditor
@@ -484,7 +919,7 @@ export function ChannelSessionRulesPicker({
 
 /**
  * ChannelSessionTargetsPicker selects one or more writable {channelID, sessionID} delivery targets
- * using an anchored session popover plus a collapsible raw-ID paste fallback.
+ * using the shared searchable session picker dialog plus a collapsible raw-ID paste fallback.
  */
 export function ChannelSessionTargetsPicker({
   channelID,
@@ -504,7 +939,7 @@ export function ChannelSessionTargetsPicker({
   const selectedChannel = list.find((c) => c.id === channelID);
   const isReadOnly = readOnly.has(channelID);
 
-  const rememberSessions = (items: Session[]) => {
+  const rememberSessions = (items: Array<{ id: string; name?: string }>) => {
     setKnownNames((prev) => {
       let changed = false;
       const next = { ...prev };
@@ -544,8 +979,9 @@ export function ChannelSessionTargetsPicker({
             ))}
           </NativeSelect>
         </div>
-        <SessionMultiPopover
+        <SessionPickerDialog
           channelID={channelID}
+          channelName={selectedChannel ? channelLabel(selectedChannel) : channelID}
           selectedIDs={sessionIDs}
           onChange={(ids) => onSessionIDsChange(Array.from(new Set(ids)))}
           disabled={!channelID || isReadOnly}
@@ -559,17 +995,12 @@ export function ChannelSessionTargetsPicker({
       </div>
 
       {sessionIDs.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {sessionIDs.map((id) => (
-            <SessionChip
-              key={id}
-              channelID={channelID}
-              sessionID={id}
-              knownNames={knownNames}
-              onRemove={() => onSessionIDsChange(sessionIDs.filter((item) => item !== id))}
-            />
-          ))}
-        </div>
+        <SessionChipList
+          channelID={channelID}
+          sessionIDs={sessionIDs}
+          knownNames={knownNames}
+          onRemove={(id) => onSessionIDsChange(sessionIDs.filter((item) => item !== id))}
+        />
       )}
 
       <details className="text-xs">

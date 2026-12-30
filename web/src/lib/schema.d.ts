@@ -1009,6 +1009,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/{channelID}/sessions/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Channel sessions
+         * @description Lightweight single-channel session lookup merging local backup sessions, L1 directory contacts and groups (with remark and pinyin matching), and a bounded online first-page fallback when needed. Requires read permission on the target Channel.
+         */
+        get: operations["searchSourceSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels/{channelID}/sessions/{sessionID}": {
         parameters: {
             query?: never;
@@ -11892,6 +11912,41 @@ export interface components {
             /** @description SessionIDs is an exact list of source session IDs; empty means all sessions in the Channel (optionally narrowed by labels). */
             sessionIDs?: string[];
         };
+        "http.SessionSearchItemResp": {
+            /** @description Content is the optional latest message preview text. */
+            content?: string;
+            /** @description ID is the source session ID within the Channel. */
+            id: string;
+            /**
+             * @description Kind indicates whether the matched session is a group or contact chat when known.
+             * @enum {string}
+             */
+            kind?: "group" | "contact";
+            /**
+             * Format: date-time
+             * @description LastMessageTime is the latest known activity timestamp; zero means unknown.
+             */
+            lastMessageTime?: string;
+            /** @description Name is the display name from online session, backup, or directory. */
+            name?: string;
+            /** @description Remark is the optional directory remark for the matched contact or group. */
+            remark?: string;
+            /**
+             * @description Source indicates which backing store produced this item.
+             * @enum {string}
+             */
+            source: "online" | "backup" | "directory";
+        };
+        "http.SessionSearchResp": {
+            /** @description ChannelID is the Channel resource ID searched. */
+            channelID: string;
+            /** @description HasMore indicates additional matching sessions may exist beyond the returned limit. */
+            hasMore?: boolean;
+            /** @description Items contains matched sessions ordered by relevance and recency. */
+            items: components["schemas"]["http.SessionSearchItemResp"][];
+            /** @description Total is the exact deduplicated match count when no backing source was truncated. */
+            total?: number;
+        };
         "http.SessionsResp": {
             /** @description ChannelID is the Channel ID allocated by morning; source data does not determine this ownership. */
             channelID?: string;
@@ -14132,6 +14187,18 @@ export interface components {
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.SessionResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_SessionSearchResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.SessionSearchResp"];
             /** @description Message is an optional result description. */
             message?: string;
         };
@@ -20924,6 +20991,79 @@ export interface operations {
                 };
             };
             /** @description Business or storage failure; do not blindly retry writes */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    searchSourceSessions: {
+        parameters: {
+            query?: {
+                /** @description Keyword matching session name, ID, remark, pinyin, or preview; empty returns recent sessions */
+                q?: string;
+                /** @description Maximum number of items to return */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description morning Channel resource ID */
+                channelID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_SessionSearchResp"];
+                };
+            };
+            /** @description Invalid query parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Principal lacks resource permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Business or storage failure */
             default: {
                 headers: {
                     [name: string]: unknown;

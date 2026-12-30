@@ -18191,6 +18191,82 @@
                 ],
                 "type": "object"
             },
+            "http.SessionSearchItemResp": {
+                "properties": {
+                    "content": {
+                        "description": "Content is the optional latest message preview text.",
+                        "type": "string"
+                    },
+                    "id": {
+                        "description": "ID is the source session ID within the Channel.",
+                        "type": "string"
+                    },
+                    "kind": {
+                        "description": "Kind indicates whether the matched session is a group or contact chat when known.",
+                        "enum": [
+                            "group",
+                            "contact"
+                        ],
+                        "type": "string"
+                    },
+                    "lastMessageTime": {
+                        "description": "LastMessageTime is the latest known activity timestamp; zero means unknown.",
+                        "format": "date-time",
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Name is the display name from online session, backup, or directory.",
+                        "type": "string"
+                    },
+                    "remark": {
+                        "description": "Remark is the optional directory remark for the matched contact or group.",
+                        "type": "string"
+                    },
+                    "source": {
+                        "description": "Source indicates which backing store produced this item.",
+                        "enum": [
+                            "online",
+                            "backup",
+                            "directory"
+                        ],
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "source"
+                ],
+                "type": "object"
+            },
+            "http.SessionSearchResp": {
+                "properties": {
+                    "channelID": {
+                        "description": "ChannelID is the Channel resource ID searched.",
+                        "type": "string"
+                    },
+                    "hasMore": {
+                        "description": "HasMore indicates additional matching sessions may exist beyond the returned limit.",
+                        "type": "boolean"
+                    },
+                    "items": {
+                        "description": "Items contains matched sessions ordered by relevance and recency.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.SessionSearchItemResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "total": {
+                        "description": "Total is the exact deduplicated match count when no backing source was truncated.",
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "channelID",
+                    "items"
+                ],
+                "type": "object"
+            },
             "http.SessionsResp": {
                 "properties": {
                     "channelID": {
@@ -22749,6 +22825,30 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.SessionResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_SessionSearchResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.SessionSearchResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -36121,6 +36221,117 @@
                     }
                 ],
                 "summary": "List sessions",
+                "tags": [
+                    "Channel"
+                ]
+            }
+        },
+        "/api/v1/channels/{channelID}/sessions/search": {
+            "get": {
+                "description": "Lightweight single-channel session lookup merging local backup sessions, L1 directory contacts and groups (with remark and pinyin matching), and a bounded online first-page fallback when needed. Requires read permission on the target Channel.",
+                "operationId": "searchSourceSessions",
+                "parameters": [
+                    {
+                        "description": "morning Channel resource ID",
+                        "in": "path",
+                        "name": "channelID",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Keyword matching session name, ID, remark, pinyin, or preview; empty returns recent sessions",
+                        "in": "query",
+                        "name": "q",
+                        "schema": {
+                            "maxLength": 4096,
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Maximum number of items to return",
+                        "in": "query",
+                        "name": "limit",
+                        "schema": {
+                            "default": 50,
+                            "maximum": 100,
+                            "minimum": 1,
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_SessionSearchResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid query parameters"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Missing or invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Principal lacks resource permission"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Resource not found"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Business or storage failure"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Search Channel sessions",
                 "tags": [
                     "Channel"
                 ]

@@ -59,7 +59,7 @@ export function settingsLeaf(pathname: string): SettingsLeaf | undefined {
   if (path === "/ai/models" || /^\/ai\/models\/.+$/.test(path)) return "models";
   if (path === "/ai/skills" || /^\/ai\/skills\/.+$/.test(path)) return "skills";
   if (path === "/ai/tools" || /^\/ai\/tools\/.+$/.test(path)) return "tools";
-  if (/^\/webhooks\/[^/]+$/.test(path)) return "webhooks";
+  if (path === "/webhooks" || /^\/webhooks\/.+$/.test(path)) return "webhooks";
   if (path === "/admin/storage" || /^\/admin\/storage\/.+$/.test(path)) return "storage";
   if (path === "/admin/apikeys" || /^\/admin\/apikeys\/.+$/.test(path)) return "apikeys";
   if (path === "/admin/remotes" || /^\/admin\/remotes\/.+$/.test(path)) return "remotes";

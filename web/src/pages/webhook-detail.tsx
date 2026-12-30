@@ -26,7 +26,6 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { Badge, LoadError, Skeleton } from "@/components/ui/display";
 import { Switch } from "@/components/ui/form";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
-import { WebhookFormDrawer } from "@/components/webhook-form";
 import {
   client,
   errorMessage,
@@ -104,7 +103,6 @@ export default function WebhookDetailPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
-  const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [revealSecret, setRevealSecret] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
@@ -394,8 +392,10 @@ export default function WebhookDetailPage() {
               >
                 <Trash2 className="size-[15px]" aria-hidden />
               </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>
-                {webhooksText.edit}
+              <Button asChild variant="outline" size="sm">
+                <Link to="/webhooks/$webhookID/edit" params={{ webhookID }}>
+                  {webhooksText.edit}
+                </Link>
               </Button>
               <Button
                 type="button"
@@ -903,23 +903,6 @@ export default function WebhookDetailPage() {
           </section>
         </div>
       )}
-
-      <WebhookFormDrawer
-        open={editing}
-        webhook={w}
-        onClose={() => setEditing(false)}
-        onSubmit={async (body) => {
-          await unwrap(
-            client.PUT("/api/v1/webhooks/{webhookID}", {
-              params: { path: { webhookID } },
-              body,
-            }),
-          );
-          toast.success(liveCopy(() => webhooksText.savedToast));
-          setEditing(false);
-          void queryClient.invalidateQueries({ queryKey: webhooksKey });
-        }}
-      />
     </Page>
   );
 }

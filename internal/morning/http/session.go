@@ -3,6 +3,7 @@ package http
 import (
 	"encoding/json/v2"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -88,6 +89,52 @@ func (s *Service) handleSessions(c *gin.Context) {
 		c.Header("X-Morning-Source", "backup")
 	}
 	basehttp.JSON(c, http.StatusOK, response)
+}
+
+// handleSearchSessions searches sessions within a single Channel across backup, L1 directory, and bounded online results.
+//
+//	@Summary		Search Channel sessions
+//	@Description	Lightweight single-channel session lookup merging local backup sessions, L1 directory contacts and groups (with remark and pinyin matching), and a bounded online first-page fallback when needed. Requires read permission on the target Channel.
+//	@ID				searchSourceSessions
+//	@Tags			Channel
+//	@Param			channelID	path	string	true	"morning Channel resource ID"
+//	@Param			q			query	string	false	"Keyword matching session name, ID, remark, pinyin, or preview; empty returns recent sessions"	maxlength(4096)
+//	@Param			limit		query	int		false	"Maximum number of items to return"																default(50)	minimum(1)	maximum(100)
+//	@Produce		json
+//	@Success		200		{object}	SuccessResp[SessionSearchResp]
+//	@Failure		400		{object}	basehttp.Response	"Invalid query parameters"
+//	@Failure		401		{object}	basehttp.Response	"Missing or invalid credentials"
+//	@Failure		403		{object}	basehttp.Response	"Principal lacks resource permission"
+//	@Failure		404		{object}	basehttp.Response	"Resource not found"
+//	@Failure		default	{object}	basehttp.Response	"Business or storage failure"
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/channels/{channelID}/sessions/search [get]
+func (s *Service) handleSearchSessions(c *gin.Context) {
+	resource, ok := s.resource(c)
+	if !ok {
+		return
+	}
+	limit := 50
+	if rawLimit := c.Query("limit"); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil || parsed < 1 || parsed > 100 {
+			basehttp.Fail(c, errors.ErrInvalidArgument.New("limit must be an integer between 1 and 100."))
+			return
+		}
+		limit = parsed
+	}
+	q := c.Query("q")
+	if len(q) > 4096 {
+		basehttp.Fail(c, errors.ErrInvalidArgument.New("q exceeds maximum length."))
+		return
+	}
+	result, err := s.channels.SearchSessions(c.Request.Context(), resource.ID, q, limit)
+	if err != nil {
+		failSource(c, err)
+		return
+	}
+	basehttp.JSON(c, http.StatusOK, NewSessionSearchResp(string(resource.ID), result))
 }
 
 // handleSourceSession queries a source session.

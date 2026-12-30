@@ -1,13 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Plus, Webhook as WebhookIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { toast } from "sonner";
 import { Page, PageHeader } from "@/components/layout/app-layout";
 import { Button } from "@/components/ui/button";
 import { LoadError, Skeleton } from "@/components/ui/display";
 import { Switch } from "@/components/ui/form";
-import { WebhookFormDrawer } from "@/components/webhook-form";
 import {
   client,
   errorMessage,
@@ -31,7 +30,6 @@ import {
 } from "@/lib/webhooks";
 import { eventDisplayLabel } from "@/locales/events";
 import { formatMessage } from "@/locales/format-message";
-import { liveCopy } from "@/locales/operations-copy";
 import { useLocale } from "@/locales/runtime";
 import { webhooksText } from "@/locales/webhooks";
 
@@ -39,7 +37,6 @@ export default function WebhooksPage() {
   useLocale();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [creating, setCreating] = useState(false);
 
   const listQuery = useQuery({
     queryKey: webhooksKey,
@@ -159,7 +156,7 @@ export default function WebhooksPage() {
         primary={{
           label: webhooksText.newWebhook,
           icon: Plus,
-          onClick: () => setCreating(true),
+          link: { to: "/webhooks/new" },
         }}
       />
 
@@ -175,8 +172,8 @@ export default function WebhooksPage() {
         <div className="flex flex-col items-center gap-3 px-6 py-24 text-[13px] text-muted-foreground">
           <WebhookIcon className="size-[22px] text-faint" aria-hidden />
           <span>{webhooksText.noWebhooksYet}</span>
-          <Button type="button" variant="outline" size="sm" onClick={() => setCreating(true)}>
-            {webhooksText.newWebhook}
+          <Button asChild variant="outline" size="sm">
+            <Link to="/webhooks/new">{webhooksText.newWebhook}</Link>
           </Button>
         </div>
       ) : (
@@ -319,18 +316,6 @@ export default function WebhooksPage() {
           </table>
         </div>
       )}
-
-      <WebhookFormDrawer
-        open={creating}
-        onClose={() => setCreating(false)}
-        onSubmit={async (body) => {
-          const created = await unwrap<Webhook>(client.POST("/api/v1/webhooks", { body }));
-          toast.success(liveCopy(() => webhooksText.createdToast));
-          setCreating(false);
-          void queryClient.invalidateQueries({ queryKey: webhooksKey });
-          void navigate({ to: "/webhooks/$webhookID", params: { webhookID: created.id } });
-        }}
-      />
     </Page>
   );
 }
