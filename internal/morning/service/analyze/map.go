@@ -3526,9 +3526,13 @@ func verifyReducedItemMessageFields(
 	if tbl == nil || item == nil {
 		return
 	}
-	if canUseLegacyMessageAnchorAlias(tbl) {
+	allowLegacyAlias := canUseLegacyMessageAnchorAlias(tbl)
+	var legacyAliasVal jsontext.Value
+	if allowLegacyAlias {
+		legacyAliasVal = item["messageAnchor"]
 		delete(item, "messageAnchor")
 	}
+	allowFallbackMsg := canFallbackMessageKey(tbl)
 	filterAllowed := func(raw jsontext.Value, limit int) []string {
 		var kept []string
 		seen := map[string]bool{}
@@ -3554,6 +3558,15 @@ func verifyReducedItemMessageFields(
 		mf := *tbl.messageField
 		_, rawVal, _ := findItemFieldValue(item, mf)
 		deleteFieldAliasKeys(item, mf)
+		if len(DecodeStringOrSlice(rawVal)) == 0 && allowFallbackMsg && mf.Name != "message" {
+			if fallbackVal, ok := item["message"]; ok && len(DecodeStringOrSlice(fallbackVal)) > 0 {
+				rawVal = fallbackVal
+			}
+			delete(item, "message")
+		}
+		if len(DecodeStringOrSlice(rawVal)) == 0 && allowLegacyAlias && len(DecodeStringOrSlice(legacyAliasVal)) > 0 {
+			rawVal = legacyAliasVal
+		}
 		limit := 1
 		if mf.Config.Multiple {
 			limit = maxRowEvidenceAnchors

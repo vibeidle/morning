@@ -1445,4 +1445,126 @@ func TestAnalyzeMapV08WaveAReviewFixupsM1ToM4(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("m3_bucketed_reduce_legacy_messageAnchor_alias_verified", func(t *testing.T) {
+		t.Parallel()
+		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+			ws := workspace.New(store, nil)
+			ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-m3-bucket-legacy-alias")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			t0 := time.Date(2026, 12, 11, 13, 0, 0, 0, time.UTC)
+			const sessID = "grp_bucket_legacy_alias"
+			var msgs []model.Message
+			for i := range 6 {
+				msgs = append(msgs, model.Message{
+					ChannelID:  ch.ID,
+					SessionID:  sessID,
+					ID:         fmt.Sprintf("c00_m%04d", i),
+					Time:       t0.Add(time.Duration(i) * time.Minute),
+					SenderID:   "u1",
+					SenderName: "Alice",
+					Type:       "text",
+					Content:    fmt.Sprintf("Bucket legacy entry %d %s", i, strings.Repeat("payload ", 30)),
+				})
+			}
+
+			firstURI := uri.FormatMessageURI(string(ch.ID), sessID, "c00_m0000")
+			fifthURI := uri.FormatMessageURI(string(ch.ID), sessID, "c00_m0004")
+			forgedURI := uri.FormatMessageURI(string(ch.ID), sessID, "c00_forged")
+
+			cases := []struct {
+				name        string
+				tablePath   string
+				reduceAlias string
+				wantURI     string
+			}{
+				{
+					name:        "valid_fifth_chunk_uri_preserved",
+					tablePath:   "/collections/Telegram/V08/M3LegacyAliasValid",
+					reduceAlias: fifthURI,
+					wantURI:     fifthURI,
+				},
+				{
+					name:        "forged_uri_falls_back_to_first_chunk",
+					tablePath:   "/collections/Telegram/V08/M3LegacyAliasForged",
+					reduceAlias: forgedURI,
+					wantURI:     firstURI,
+				},
+				{
+					name:        "local_anchor_falls_back_to_first_chunk",
+					tablePath:   "/collections/Telegram/V08/M3LegacyAliasLocal",
+					reduceAlias: "⟦5⟧",
+					wantURI:     firstURI,
+				},
+			}
+
+			for _, tc := range cases {
+				createBody := fmt.Sprintf(`{
+					"path": %q,
+					"fields": [
+						{"name": "Topic", "kind": "text", "primary": true},
+						{"name": "Date", "kind": "date", "config": {"withTime": false}},
+						{"name": "message", "kind": "message"}
+					]
+				}`, tc.tablePath)
+				if res, err := ws.CreateTable(adminCtx, jsontext.Value(createBody), ""); err != nil || res.Status != "committed" {
+					t.Fatalf("%s CreateTable: %+v %v", tc.name, res, err)
+				}
+
+				reduceAlias := tc.reduceAlias
+				llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+					if strings.Contains(req.Instructions, "merging multiple partial chunk extractions") {
+						raw, _ := json.Marshal(map[string]any{
+							"chunkSummary": "Merged day.",
+							"items":        []map[string]any{{"Topic": "Merged Day", "messageAnchor": reduceAlias}},
+						})
+						return llm.Response{Status: "completed", Text: string(raw)}, nil
+					}
+					return llm.Response{
+						Status: "completed",
+						Text:   `{"chunkSummary":"Part.","items":[{"Topic":"Part","message":"⟦1⟧"}]}`,
+					}, nil
+				})
+
+				svc := analyze.New(
+					&stubChannels{ch: ch, sess: model.Session{ID: sessID, ChannelID: ch.ID, Name: "LegacyAliasBucket"}, messages: msgs},
+					stubModels{}, llmStub, ws, nil, nil,
+				)
+				svc.SetChunkBudget(80)
+				out, err := svc.Map(adminCtx, analyze.MapInput{
+					ChannelID: ch.ID,
+					SessionID: sessID,
+					Start:     "2026-12-11",
+					End:       "2026-12-11",
+					Timezone:  "UTC",
+					Grain:     "day",
+					Prompt:    "Daily summary",
+					Table:     tc.tablePath,
+					Set:       map[string]any{"Date": "$bucket.date"},
+					Match:     []string{"Date"},
+				})
+				if err != nil {
+					t.Fatalf("%s Map failed: %v", tc.name, err)
+				}
+				if out.Stats.TotalChunks < 5 {
+					t.Fatalf("%s expected >= 5 chunks, got %d", tc.name, out.Stats.TotalChunks)
+				}
+
+				targetJSON, _ := json.Marshal(tc.tablePath)
+				page, err := ws.Rows(adminCtx, targetJSON, jsontext.Value(`{"keys":"name","compact":false}`))
+				if err != nil || len(page.Items) != 1 {
+					t.Fatalf("%s Rows: len=%d err=%v", tc.name, len(page.Items), err)
+				}
+				var gotURI string
+				_ = json.Unmarshal(page.Items[0].Values["message"], &gotURI)
+				if gotURI != tc.wantURI {
+					t.Fatalf("%s message = %q, want %q", tc.name, gotURI, tc.wantURI)
+				}
+			}
+		})
+	})
 }
