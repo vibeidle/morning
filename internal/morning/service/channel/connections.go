@@ -90,6 +90,7 @@ type Service struct {
 	offlineTimers         map[base.ChannelID]*offlineEntry
 	offlineEmitted        map[base.ChannelID]bool
 	channelDisabled       atomic.Pointer[func(base.ChannelID) bool]
+	localAgentDeleter     atomic.Pointer[func(context.Context, base.ChannelID) error]
 }
 
 type offlineEntry struct {
@@ -679,6 +680,62 @@ func (m *Service) SetChannelDisabledChecker(fn func(base.ChannelID) bool) {
 		return
 	}
 	m.channelDisabled.Store(&fn)
+}
+
+// SetLocalAgentDeleter registers a callback that atomically disables and detaches a managed local Agent Channel before deletion.
+func (m *Service) SetLocalAgentDeleter(fn func(context.Context, base.ChannelID) error) {
+	if m == nil {
+		return
+	}
+	if fn == nil {
+		m.localAgentDeleter.Store(nil)
+		return
+	}
+	m.localAgentDeleter.Store(&fn)
+}
+
+// localAgentChannelInfo reports whether a local Channel belongs to a local Agent, whether its config switch is enabled,
+// and whether its Channel ID is explicitly tracked in persisted localAgents settings.
+func (m *Service) localAgentChannelInfo(ctx context.Context, row model.Channel) (isLocalAgent, enabled, managedInSetting bool) {
+	if _, ok := base.LookupLocalAgentByChannelType(row.ChannelType); ok || row.ChannelType == base.ChannelTypeOpenCode {
+		isLocalAgent = true
+	}
+	if m == nil || m.store == nil || row.ID == "" {
+		return isLocalAgent, false, false
+	}
+	raw, err := m.store.SettingValue(ctx, localAgentsSetting)
+	if errors.Is(err, errors.ErrNotFound) || raw == "" {
+		return isLocalAgent, false, false
+	}
+	if err != nil {
+		return isLocalAgent, isLocalAgent, false
+	}
+	var state model.LocalAgentsSetting
+	if json.Unmarshal([]byte(raw), &state) != nil {
+		return isLocalAgent, false, false
+	}
+	for agent, entry := range state.Agents {
+		spec, ok := base.LookupLocalAgent(agent)
+		if !ok {
+			continue
+		}
+		matchedID := entry.ChannelID == row.ID
+		if !matchedID {
+			for _, wslID := range entry.WSLChannels {
+				if wslID == row.ID {
+					matchedID = true
+					break
+				}
+			}
+		}
+		if matchedID {
+			return true, entry.Enabled, true
+		}
+		if spec.ChannelType == row.ChannelType && entry.ChannelID == "" && len(entry.WSLChannels) == 0 && entry.Enabled {
+			return true, true, false
+		}
+	}
+	return isLocalAgent, false, false
 }
 
 func (m *Service) isStarted() bool {

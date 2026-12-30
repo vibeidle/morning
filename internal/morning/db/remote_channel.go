@@ -149,6 +149,11 @@ func (s *Store) DeleteRemoteChannelWithOptions(ctx context.Context, id base.Chan
 			if err := purgeChannelL1Tx(tx, ch.ID); err != nil {
 				return err
 			}
+			if opts.DeleteEntities {
+				if err := purgeChannelL2DeepTx(tx, ch.ID); err != nil {
+					return err
+				}
+			}
 			if err := upsertChannelTombstoneTx(tx, ch, origin.Name, model.ArchiveReasonChannelRemoved, now); err != nil {
 				return err
 			}
@@ -197,4 +202,139 @@ func (s *Store) DeleteRemoteChannelWithOptions(ctx context.Context, id base.Chan
 		})
 	}
 	return nil
+}
+
+// DeleteLocalChannelWithOptions atomically deletes an offline local Channel under mornings -> channels FOR UPDATE lock order.
+// It clears L1 cache (freezing L2 snapshots when DeleteEntities is false), optionally deep-purges L2 identities/relations/labels,
+// writes a channel_removed tombstone, and deletes channel, enablement, channel skills, and pending claim rows.
+func (s *Store) DeleteLocalChannelWithOptions(ctx context.Context, id base.ChannelID, opts model.DeleteRemoteChannelOptions) error {
+	if err := id.Validate(); err != nil {
+		return err
+	}
+	local, err := s.Morning(ctx)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	deleted := false
+
+	txErr := s.handle.Write().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var origin model.Morning
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", local.ID).First(&origin).Error; err != nil {
+			return lookupError(err)
+		}
+		var ch model.Channel
+		findErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&ch).Error
+		if errors.Is(lookupError(findErr), errors.ErrNotFound) {
+			return nil
+		}
+		if findErr != nil {
+			return findErr
+		}
+		if ch.MorningID != local.ID {
+			return errors.ErrInvalidArgument.New("Channel is not owned by this instance.")
+		}
+		if err := purgeChannelL1Tx(tx, ch.ID); err != nil {
+			return err
+		}
+		if opts.DeleteEntities {
+			if err := purgeChannelL2DeepTx(tx, ch.ID); err != nil {
+				return err
+			}
+		}
+		if err := upsertChannelTombstoneTx(tx, ch, origin.Name, model.ArchiveReasonChannelRemoved, now); err != nil {
+			return err
+		}
+		if err := tx.Where("id = ? AND morning_id = ?", id, local.ID).Delete(&model.Channel{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("channel_id = ?", id).Delete(&model.ChannelEnablement{}).Error; err != nil {
+			return err
+		}
+		if err := deleteSkillsByPrefixTx(tx, model.SkillSourceChannel, "channel."+string(id)+"."); err != nil {
+			return err
+		}
+		if err := tx.Where("channel_id = ? AND status = ?", id, model.ClaimStatusPending).Delete(&model.ChannelOwnershipClaim{}).Error; err != nil {
+			return err
+		}
+		deleted = true
+		return nil
+	})
+	if txErr != nil {
+		return txErr
+	}
+	if deleted {
+		s.dirIndex.markChannelDirty(id, true)
+		s.notifyChannelLabelsChanged(ChannelLabelChange{
+			Kind:      ChannelLabelChangeDeleteChannel,
+			ChannelID: id,
+		})
+	}
+	return nil
+}
+
+// ChannelDeletePreview computes persisted directory, identity, remote-offer, and impact counts for deleting a Channel.
+func (s *Store) ChannelDeletePreview(ctx context.Context, id base.ChannelID) (model.ChannelDeletePreview, error) {
+	if err := id.Validate(); err != nil {
+		return model.ChannelDeletePreview{}, err
+	}
+	local, err := s.Morning(ctx)
+	if err != nil {
+		return model.ChannelDeletePreview{}, err
+	}
+	tx := s.readDB(ctx)
+	var ch model.Channel
+	if err := tx.Where("id = ?", id).First(&ch).Error; err != nil {
+		return model.ChannelDeletePreview{}, lookupError(err)
+	}
+	preview := model.ChannelDeletePreview{
+		Remote: ch.MorningID != local.ID,
+	}
+	if err := tx.Model(&model.Contact{}).Where("channel_id = ?", id).Count(&preview.ContactsCount).Error; err != nil {
+		return model.ChannelDeletePreview{}, err
+	}
+	if err := tx.Model(&model.Group{}).Where("channel_id = ?", id).Count(&preview.GroupsCount).Error; err != nil {
+		return model.ChannelDeletePreview{}, err
+	}
+	if err := tx.Model(&model.Identity{}).Where("channel_id = ?", id).Count(&preview.IdentitiesCount).Error; err != nil {
+		return model.ChannelDeletePreview{}, err
+	}
+	impact, affAuto, affWeb, affOut, err := channelImpactDetailsTx(tx, []base.ChannelID{id}, true)
+	if err != nil {
+		return model.ChannelDeletePreview{}, err
+	}
+	preview.Impact = impact
+	preview.AffectedAutomations = affAuto
+	preview.AffectedWebhooks = affWeb
+	preview.AffectedOutbox = affOut
+
+	if preview.Remote {
+		var activeDirectCount int64
+		if err := tx.Table("peer_channel_offers AS o").
+			Joins("JOIN mornings AS m ON m.id = o.peer_device_id").
+			Where("o.channel_id = ? AND o.revoked_at IS NULL AND m.local = ? AND m.direct_link = ?", id, false, true).
+			Count(&activeDirectCount).Error; err != nil {
+			return model.ChannelDeletePreview{}, err
+		}
+		preview.HasActiveRemoteOffer = activeDirectCount > 0
+		if !preview.HasActiveRemoteOffer {
+			var revokedDirectCount int64
+			if err := tx.Table("peer_channel_offers AS o").
+				Joins("JOIN mornings AS m ON m.id = o.peer_device_id").
+				Where("o.channel_id = ? AND o.revoked_at IS NOT NULL AND m.local = ? AND m.direct_link = ?", id, false, true).
+				Count(&revokedDirectCount).Error; err != nil {
+				return model.ChannelDeletePreview{}, err
+			}
+			if revokedDirectCount > 0 {
+				preview.DetachedReason = model.ChannelDetachedWithdrawn
+			} else {
+				var origin model.Morning
+				originErr := tx.Where("id = ?", ch.MorningID).First(&origin).Error
+				if originErr != nil || origin.Local || !origin.DirectLink {
+					preview.DetachedReason = model.ChannelDetachedSourceRemoved
+				}
+			}
+		}
+	}
+	return preview, nil
 }

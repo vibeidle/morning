@@ -389,6 +389,10 @@ func (s *Service) DeleteRemoteChannelWithOptions(ctx context.Context, id base.Ch
 	if s.IsOnline(id) {
 		return errors.ErrConflict.New("Remote Channel is online.")
 	}
+	return s.deleteRemoteChannelChecked(ctx, id, opts)
+}
+
+func (s *Service) deleteRemoteChannelChecked(ctx context.Context, id base.ChannelID, opts model.DeleteRemoteChannelOptions) error {
 	if remotes := s.remoteChannels(); remotes != nil {
 		if withOpts, ok := remotes.(remoteChannelDeleterWithOptions); ok {
 			if err := withOpts.DeleteRemoteChannelWithOptions(ctx, id, opts); err != nil {
@@ -416,6 +420,92 @@ func (s *Service) DeleteRemoteChannelWithOptions(ctx context.Context, id base.Ch
 	s.clearDirectorySyncRuntime(id)
 	s.publishChannelRemoved(id)
 	return nil
+}
+
+// DeleteChannelWithOptions deletes an offline local or remote Channel with optional entity and backup cleanup.
+// Online Channels return 409 Conflict. Enabled local Agent Channels are atomically disabled and stopped first.
+func (s *Service) DeleteChannelWithOptions(ctx context.Context, id base.ChannelID, opts model.DeleteRemoteChannelOptions) error {
+	row, err := s.store.Channel(ctx, string(id))
+	if err != nil {
+		return err
+	}
+	local, err := s.store.Morning(ctx)
+	if err != nil {
+		return err
+	}
+	if s.IsOnline(id) {
+		return errors.ErrConflict.New("Channel is online.")
+	}
+	if row.MorningID != local.ID {
+		return s.deleteRemoteChannelChecked(ctx, id, opts)
+	}
+
+	_, agentEnabled, managedInSetting := s.localAgentChannelInfo(ctx, row)
+	if deleter := s.localAgentDeleter.Load(); deleter != nil {
+		if managedInSetting || agentEnabled {
+			if err := (*deleter)(ctx, id); err != nil {
+				return err
+			}
+		}
+	} else if agentEnabled {
+		return errors.ErrConflict.New("Local Agent supervisor is unavailable; disable the local Agent before deleting this Channel.")
+	}
+
+	if phase, _ := s.LocalStatus(id); phase == "starting" || phase == "online" || phase == "restarting" {
+		if err := s.StopLocal(ctx, id); err != nil && !errors.Is(err, errors.ErrNotFound) {
+			return errors.ErrConflict.Wrap(err, "Cannot stop local Channel process before deletion.")
+		}
+	}
+	if s.IsOnline(id) {
+		return errors.ErrConflict.New("Channel is online.")
+	}
+
+	if opts.DeleteBackup {
+		if s.backups != nil {
+			if err := s.DeleteMessageBackup(ctx, id); err != nil {
+				return err
+			}
+		}
+	} else {
+		s.detachMessageBackup(id)
+	}
+
+	if err := s.store.DeleteLocalChannelWithOptions(ctx, id, opts); err != nil {
+		return err
+	}
+	s.CancelOfflineTimer(id)
+	s.mu.Lock()
+	delete(s.children, id)
+	delete(s.tools, id)
+	s.notifyAdvertisements()
+	s.mu.Unlock()
+	s.sessionTargets.SetBackupEnabled(id, false)
+	s.invalidateChannelCaches(id)
+	s.clearDirectorySyncRuntime(id)
+	s.publishChannelRemoved(id)
+	return nil
+}
+
+// ChannelDeletePreview returns deterministic status, counts, backup footprint, and reference impact before deleting a Channel.
+func (s *Service) ChannelDeletePreview(ctx context.Context, id base.ChannelID) (model.ChannelDeletePreview, error) {
+	preview, err := s.store.ChannelDeletePreview(ctx, id)
+	if err != nil {
+		return model.ChannelDeletePreview{}, err
+	}
+	row, err := s.store.Channel(ctx, string(id))
+	if err != nil {
+		return model.ChannelDeletePreview{}, err
+	}
+	preview.Online = s.IsOnline(id)
+	if !preview.Remote {
+		isAgent, agentEnabled, _ := s.localAgentChannelInfo(ctx, row)
+		preview.LocalAgent = isAgent
+		preview.LocalAgentEnabled = agentEnabled
+		hasBackup, backupBytes := s.backupFootprint(id)
+		preview.HasBackup = hasBackup
+		preview.BackupBytes = backupBytes
+	}
+	return preview, nil
 }
 
 func (s *Service) publishChannelRemoved(id base.ChannelID) {

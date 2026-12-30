@@ -98,6 +98,7 @@ func NewLocalAgents(
 		disabledIDs = append(disabledIDs, id)
 	}
 	s.channels.SetChannelDisabledChecker(s.IsChannelDisabled)
+	s.channels.SetLocalAgentDeleter(s.DisableAndDetachChannel)
 	for _, id := range disabledIDs {
 		s.channels.CancelOfflineTimer(id)
 	}
@@ -277,6 +278,111 @@ func (s *LocalAgents) IsChannelDisabled(id base.ChannelID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.disabled[id]
+}
+
+// DisableAndDetachChannel atomically disables a managed local agent (if still enabled), stops its supervised children,
+// and clears the deleted ChannelID reference from persisted settings so it cannot auto-restart or leave dangling links.
+func (s *LocalAgents) DisableAndDetachChannel(ctx context.Context, id base.ChannelID) error {
+	if s == nil || id == "" {
+		return nil
+	}
+	s.mu.Lock()
+	state, err := s.readSetting(ctx)
+	s.mu.Unlock()
+	if err != nil {
+		return errors.ErrConflict.Wrap(err, "Cannot read local Agent settings before deleting Channel.")
+	}
+	var targetAgent string
+	for agent, entry := range state.Agents {
+		if _, ok := base.LookupLocalAgent(agent); !ok {
+			continue
+		}
+		if entry.ChannelID == id {
+			targetAgent = agent
+			break
+		}
+		for _, wslID := range entry.WSLChannels {
+			if wslID == id {
+				targetAgent = agent
+				break
+			}
+		}
+		if targetAgent != "" {
+			break
+		}
+	}
+	if targetAgent == "" {
+		return nil
+	}
+	if opMu := s.agentOps[targetAgent]; opMu != nil {
+		opMu.Lock()
+		defer opMu.Unlock()
+	}
+	s.mu.Lock()
+	if err := s.ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return errors.ErrConflict.Wrap(err, "Local Agent supervisor is shutting down.")
+	}
+	state, err = s.readSetting(ctx)
+	if err != nil {
+		s.mu.Unlock()
+		return errors.ErrConflict.Wrap(err, "Cannot read local Agent settings before deleting Channel.")
+	}
+	entry, ok := state.Agents[targetAgent]
+	if !ok {
+		s.mu.Unlock()
+		return nil
+	}
+	wasEnabled := entry.Enabled
+	nativePhase, _ := s.channels.LocalStatus(entry.ChannelID)
+	var toStop []base.ChannelID
+	if wasEnabled {
+		toStop = s.collectAgentStopIDsLocked(targetAgent, entry, nativePhase)
+	}
+	if entry.ChannelID == id {
+		entry.ChannelID = ""
+		if !wasEnabled {
+			if phase, _ := s.channels.LocalStatus(id); phase != "" && phase != "stopped" {
+				toStop = append(toStop, id)
+			}
+		}
+	}
+	for distro, wslID := range entry.WSLChannels {
+		if wslID == id {
+			delete(entry.WSLChannels, distro)
+			if !wasEnabled {
+				if phase, _ := s.channels.LocalStatus(id); phase != "" && phase != "stopped" {
+					toStop = append(toStop, id)
+				}
+			}
+		}
+	}
+	entry.Enabled = false
+	if state.Agents == nil {
+		state.Agents = make(map[string]model.LocalAgentEntry)
+	}
+	state.Agents[targetAgent] = entry
+	if err := s.writeSetting(ctx, state); err != nil {
+		s.mu.Unlock()
+		return errors.ErrConflict.Wrap(err, "Cannot disable local Agent before deleting Channel.")
+	}
+	s.syncDisabledLocked(state)
+	s.mu.Unlock()
+
+	s.channels.CancelOfflineTimer(id)
+	seen := make(map[base.ChannelID]bool, len(toStop))
+	for _, stopID := range toStop {
+		if stopID == "" || seen[stopID] {
+			continue
+		}
+		seen[stopID] = true
+		s.channels.CancelOfflineTimer(stopID)
+		if err := s.channels.StopLocal(s.ctx, stopID); err != nil && !errors.Is(err, errors.ErrNotFound) {
+			return errors.ErrConflict.Wrap(err, "Cannot stop local Agent supervisor for this Channel.")
+		}
+		s.channels.CancelOfflineTimer(stopID)
+	}
+	return nil
 }
 
 func (s *LocalAgents) statusFor(spec base.LocalAgentSpec, entry model.LocalAgentEntry, wslRoot string) model.LocalAgentStatus {

@@ -2,7 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
+  ArrowUpRight,
   CheckCircle2,
   Clock,
   Copy,
@@ -12,18 +14,17 @@ import {
   Trash2,
   Wifi,
 } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ChannelTasksCard, LocalAgentOverviewPanel } from "@/components/channel/channel-overview-cards";
-import { channelPlatformActions } from "@/components/channel/channel-platform-actions";
+import { ChannelDeleteDialog } from "@/components/channel/channel-delete-dialog";
 import { useChannelWorkspace } from "@/components/channel/channel-workspace";
 import { ChannelIcon, type ChannelIconSpec } from "@/components/channel-icon";
-import { Section, StatusBadge, TechInfo } from "@/components/common";
+import { StatusBadge } from "@/components/common";
 import { PageHeader } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/dialog";
+import { ConfirmDialog, Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Badge, ErrorState, LoadError, Skeleton, Spinner, Timestamp } from "@/components/ui/display";
-import { Field, Input, Switch, Textarea } from "@/components/ui/form";
+import { Field, FormAdvancedSection, FormRow, FormSection, Input, Switch, Textarea } from "@/components/ui/form";
 import { ApiError, client, errorMessage, unwrap, type Channel, type Schemas } from "@/lib/api";
 import { canReadChannel, useSession } from "@/lib/auth";
 import {
@@ -32,11 +33,8 @@ import {
   channelKeys,
   channelLabel,
   channelSourceDeviceName,
-  clearChannelDeleteGuard,
   invalidateDirectoryAndEntityCaches,
   isChannelDeleteGuarded,
-  markChannelDeleted,
-  markChannelDeleting,
   readChannel,
   updateChannel,
   useChannelDeleteGuard,
@@ -45,7 +43,8 @@ import {
   useChannelTraits,
 } from "@/lib/channels";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import { isLocalAgentChannelType } from "@/lib/local-agents";
+import { useLeaveGuard } from "@/lib/leave-guard";
+import { isLocalAgentChannelType, useLocalAgents, useToggleLocalAgent } from "@/lib/local-agents";
 import {
   isAgentSessionChannelType,
   remoteChannelsQuery,
@@ -60,48 +59,128 @@ import { liveCopy } from "@/locales/operations-copy";
 import { useLocale } from "@/locales/runtime";
 import { shared } from "@/locales/shared";
 
-/** ChannelNamesSection edits the local name, alias, and comment of a Channel inline on its info page. */
-export function ChannelNamesSection({ channel, onSaved }: { channel: Channel; onSaved?: () => void }) {
+/** ChannelNamesSection edits the local name, alias, and comment of a Channel inside a FormSection. */
+export function ChannelNamesSection({
+  channel,
+  onSaved,
+  formId,
+  onStateChange,
+}: {
+  channel: Channel;
+  onSaved?: () => void;
+  formId?: string;
+  onStateChange?: (state: { dirty: boolean; pending: boolean }) => void;
+}) {
   const queryClient = useQueryClient();
   const [name, setName] = useState(channel.name ?? "");
   const [alias, setAlias] = useState(channel.alias ?? "");
   const [comment, setComment] = useState(channel.comment ?? "");
+  const initialRef = useRef({ name: channel.name ?? "", alias: channel.alias ?? "", comment: channel.comment ?? "" });
+
+  const isDirty = (nextName: string, nextAlias: string, nextComment: string) =>
+    (!channel.remote && nextName !== initialRef.current.name) ||
+    nextAlias !== initialRef.current.alias ||
+    nextComment !== initialRef.current.comment;
+
   const save = useMutation({
     mutationFn: () => updateChannel(queryClient, channel.id, { ...(channel.remote ? {} : { name }), alias, comment }),
+    onMutate: () => {
+      onStateChange?.({ dirty: isDirty(name, alias, comment), pending: true });
+    },
     onSuccess: (value) => {
+      const nextInitial = { name: value.name ?? "", alias: value.alias ?? "", comment: value.comment ?? "" };
+      initialRef.current = nextInitial;
+      setName(nextInitial.name);
+      setAlias(nextInitial.alias);
+      setComment(nextInitial.comment);
+      onStateChange?.({ dirty: false, pending: false });
       queryClient.setQueryData(channelKeys.detail(channel.id), value);
       void queryClient.invalidateQueries({ queryKey: channelKeys.all() });
       toast.success(liveCopy(() => channelsText.accountNamesSaved));
       onSaved?.();
     },
+    onError: () => {
+      onStateChange?.({ dirty: isDirty(name, alias, comment), pending: false });
+    },
   });
+
+  const handleNameChange = (next: string) => {
+    setName(next);
+    onStateChange?.({ dirty: isDirty(next, alias, comment), pending: save.isPending });
+  };
+  const handleAliasChange = (next: string) => {
+    setAlias(next);
+    onStateChange?.({ dirty: isDirty(name, next, comment), pending: save.isPending });
+  };
+  const handleCommentChange = (next: string) => {
+    setComment(next);
+    onStateChange?.({ dirty: isDirty(name, alias, next), pending: save.isPending });
+  };
+
   const sourceDevice = channelSourceDeviceName(channel);
+
   return (
-    <Section
-      title={channel.remote ? channelsText.localNamesSection : channelsText.accountNames}
-      description={channelsText.nameAndAliasCanBe}
-    >
-      <form className="grid max-w-readable gap-3" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
-        <Field
-          label={channelsText.name}
-          hint={
-            channel.remote
-              ? (sourceDevice ? formatMessage(channelsText.ownerNameManagedBy, { device: sourceDevice }) : channelsText.ownerNameLabel)
-              : channelsText.nameSharedWithPeersHint
-          }
-        >
-          {(props) => <Input {...props} required disabled={channel.remote} value={name} onChange={(e) => setName(e.target.value)} />}
-        </Field>
-        <Field label={channelsText.alias} hint={channelsText.localOnlyHint}>
-          {(props) => <Input {...props} placeholder={channelsText.aliasPlaceholder} value={alias} onChange={(e) => setAlias(e.target.value)} />}
-        </Field>
+    <FormSection title={channelsText.basicInfoSection} description={channelsText.nameAndAliasCanBe}>
+      <form
+        id={formId}
+        className="grid gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save.mutate();
+        }}
+      >
+        <FormRow cols={2}>
+          <Field
+            label={channelsText.name}
+            hint={
+              channel.remote
+                ? sourceDevice
+                  ? formatMessage(channelsText.ownerNameManagedBy, { device: sourceDevice })
+                  : channelsText.ownerNameLabel
+                : channelsText.nameSharedWithPeersHint
+            }
+          >
+            {(props) => (
+              <Input
+                {...props}
+                required
+                disabled={channel.remote}
+                value={name}
+                onChange={(e) => handleNameChange(e.target.value)}
+              />
+            )}
+          </Field>
+          <Field label={channelsText.alias} hint={channelsText.localOnlyHint}>
+            {(props) => (
+              <Input
+                {...props}
+                placeholder={channelsText.aliasPlaceholder}
+                value={alias}
+                onChange={(e) => handleAliasChange(e.target.value)}
+              />
+            )}
+          </Field>
+        </FormRow>
         <Field label={channelsText.note} hint={channelsText.localOnlyHint}>
-          {(props) => <Textarea {...props} placeholder={channelsText.notePlaceholder} value={comment} onChange={(e) => setComment(e.target.value)} />}
+          {(props) => (
+            <Textarea
+              {...props}
+              placeholder={channelsText.notePlaceholder}
+              value={comment}
+              onChange={(e) => handleCommentChange(e.target.value)}
+            />
+          )}
         </Field>
         {save.error && <ErrorState error={save.error} />}
-        <div><Button type="submit" disabled={save.isPending}>{channelsText.saveNames}</Button></div>
+        {!formId && (
+          <div>
+            <Button type="submit" disabled={save.isPending}>
+              {channelsText.saveNames}
+            </Button>
+          </div>
+        )}
       </form>
-    </Section>
+    </FormSection>
   );
 }
 
@@ -130,10 +209,25 @@ function CopyableIDPill({ id }: { id: string }) {
   );
 }
 
-function BackupCard({ channel, isAdmin, supported }: { channel: Channel; isAdmin: boolean; supported: boolean }) {
+function LocalDataAndBackupSection({
+  channel,
+  isAdmin,
+  showBackup,
+  hasDirectory,
+  hasSync,
+  syncPending,
+  onSync,
+}: {
+  channel: Channel;
+  isAdmin: boolean;
+  showBackup: boolean;
+  hasDirectory: boolean;
+  hasSync: boolean;
+  syncPending: boolean;
+  onSync: () => void;
+}) {
   const queryClient = useQueryClient();
   const backup = channel.messageBackup;
-  const localAgent = isLocalAgentChannelType(channel.type);
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: channelKeys.detail(channel.id) });
@@ -144,141 +238,392 @@ function BackupCard({ channel, isAdmin, supported }: { channel: Channel; isAdmin
     mutationFn: (enabled: boolean) =>
       updateChannel(queryClient, channel.id, { messageBackupEnabled: enabled }),
     onSuccess: (_, enabled) => {
-      toast.success(liveCopy(() => enabled ? channelsText.messageBackupIsOnIt : channelsText.messageBackupIsOffExistingCopiesAre));
+      toast.success(
+        liveCopy(() =>
+          enabled ? channelsText.messageBackupIsOnIt : channelsText.messageBackupIsOffExistingCopiesAre,
+        ),
+      );
       refresh();
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  if (localAgent || channel.remote || !isAdmin || !supported) return null;
+  if (!showBackup && !hasDirectory) return null;
+
+  const hasBackupCopies = Boolean(
+    channel.messageBackupEnabled || (backup?.messageCount ?? 0) > 0 || (backup?.sessions ?? 0) > 0,
+  );
 
   return (
-    <div className="flex flex-col gap-2 rounded-card border bg-card p-3.5">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xs font-medium text-muted-foreground">{channelsText.messageBackup}</h2>
-        <div className="flex items-center gap-1.5">
-          <Switch
-            aria-label={channelsText.messageBackupSwitch}
-            checked={!!channel.messageBackupEnabled}
-            disabled={toggle.isPending}
-            onCheckedChange={(v) => toggle.mutate(v)}
-          />
-          {(channel.messageBackupEnabled || (backup?.messageCount ?? 0) > 0 || (backup?.sessions ?? 0) > 0) && (
-            <ConfirmDialog
-              trigger={
-                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-destructive whitespace-nowrap">
-                  <Trash2 className="size-3.5" aria-hidden />
-                  {channelsText.clearCopies}
-                </Button>
-              }
-              title={formatMessage(channelsText.deleteBackupTitle, { name: channelLabel(channel) })}
-              description={channelsText.turnsOffBackupAndDeletes}
-              confirmLabel={channelsText.deleteCopies}
-              onConfirm={async () => {
-                await unwrap(client.DELETE("/api/v1/channels/{channelID}/messagebackup", { params: { path: { channelID: channel.id } } }));
-                toast.success(liveCopy(() => channelsText.localBackupDeleted));
-                refresh();
-              }}
+    <FormSection title={channelsText.dataAndBackupSection} description={channelsText.dataAndBackupDesc}>
+      <div className="divide-y divide-border-subtle rounded-card border border-border-subtle bg-card">
+        {showBackup && (
+          <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+            <div className="grid min-w-0 gap-0.5">
+              <span className="text-sm font-medium text-foreground">{channelsText.messageBackup}</span>
+              <span className="text-xs text-muted-foreground">{channelsText.backupLocalHint}</span>
+            </div>
+            <Switch
+              aria-label={channelsText.messageBackupSwitch}
+              checked={!!channel.messageBackupEnabled}
+              disabled={toggle.isPending}
+              onCheckedChange={(v) => toggle.mutate(v)}
             />
-          )}
-        </div>
+          </div>
+        )}
+
+        {showBackup && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+            <div className="grid min-w-0 gap-1">
+              <span className="text-sm font-medium text-foreground">{channelsText.backupProgressLabel}</span>
+              {backup ? (
+                <div className="grid gap-0.5 text-xs text-muted-foreground">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge status={backup.status} />
+                    <span className="tabular">
+                      {backup.completedSessions ?? 0} / {backup.sessions ?? 0} {channelsText.sessions}
+                    </span>
+                    <span className="tabular">
+                      {backup.messageCount ?? 0} {channelsText.messages}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 tabular">
+                    <span>
+                      {channelsText.downloaded} {backup.downloadedFiles ?? 0} / {backup.fileCount ?? 0}
+                      {channelsText.failed} {backup.failedFiles ?? 0}
+                    </span>
+                    {backup.updatedAt && <span>· {formatDateTime(backup.updatedAt)}</span>}
+                  </div>
+                  {backup.error && <p className="text-destructive">{backup.error}</p>}
+                </div>
+              ) : (
+                <span className="text-xs text-muted-foreground">{channelsText.backupHasNotStarted}</span>
+              )}
+            </div>
+            {hasBackupCopies && (
+              <ConfirmDialog
+                trigger={
+                  <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-destructive whitespace-nowrap">
+                    <Trash2 className="size-3.5" aria-hidden />
+                    {channelsText.clearCopies}
+                  </Button>
+                }
+                title={formatMessage(channelsText.deleteBackupTitle, { name: channelLabel(channel) })}
+                description={channelsText.turnsOffBackupAndDeletes}
+                confirmLabel={channelsText.deleteCopies}
+                onConfirm={async () => {
+                  await unwrap(
+                    client.DELETE("/api/v1/channels/{channelID}/messagebackup", {
+                      params: { path: { channelID: channel.id } },
+                    }),
+                  );
+                  toast.success(liveCopy(() => channelsText.localBackupDeleted));
+                  refresh();
+                }}
+              />
+            )}
+          </div>
+        )}
+
+        {hasDirectory && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+            <div className="grid min-w-0 gap-0.5">
+              <span className="text-sm font-medium text-foreground">{channelsText.directorySection}</span>
+              <span className="text-xs text-muted-foreground">{channelsText.directoryCacheHint}</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {isAdmin && hasSync && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!channel.online || syncPending}
+                  onClick={onSync}
+                >
+                  <RefreshCw className={cn("size-3.5", syncPending && "animate-spin")} aria-hidden />
+                  {channelsText.fullSync}
+                </Button>
+              )}
+              <Link
+                to="/entities"
+                search={{ channelID: channel.id }}
+                className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline whitespace-nowrap"
+              >
+                {channelsText.viewPeopleAndGroups}
+                <ArrowRight className="size-3" aria-hidden />
+              </Link>
+            </div>
+          </div>
+        )}
       </div>
-      {backup ? (
-        <div className="grid gap-1 text-xs text-muted-foreground">
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge status={backup.status} />
-            <span className="tabular">{backup.completedSessions ?? 0} / {backup.sessions ?? 0} {channelsText.sessions}</span>
-            <span className="tabular">{backup.messageCount ?? 0} {channelsText.messages}</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 tabular">
-            <span>{channelsText.downloaded} {backup.downloadedFiles ?? 0} / {backup.fileCount ?? 0}{channelsText.failed} {backup.failedFiles ?? 0}</span>
-            {backup.updatedAt && <span>· {formatDateTime(backup.updatedAt)}</span>}
-          </div>
-          {backup.error && <p className="text-destructive">{backup.error}</p>}
-        </div>
-      ) : (
-        <p className="text-sm text-muted-foreground">{channelsText.backupHasNotStarted}</p>
-      )}
-      <p className="text-[11px] text-muted-foreground">{channelsText.backupSharedHint}</p>
-    </div>
+    </FormSection>
   );
 }
 
-function LocalChannelAccessSection({ channelID }: { channelID: string }) {
+function LocalAgentInfoSection({ channel }: { channel: Channel }) {
+  const agents = useLocalAgents();
+  const toggle = useToggleLocalAgent();
+  const item = agents.data?.items.find((entry) => entry.channelType === channel.type);
+
+  if (!item) return null;
+  const busy = toggle.isPending && toggle.variables?.agent === item.agent;
+
+  const copyPath = async (value: string) => {
+    try {
+      await copyTextToClipboard(value);
+      toast.success(liveCopy(() => channelsText.copied));
+    } catch {
+      toast.error(liveCopy(() => shared.copyFailed));
+    }
+  };
+
+  return (
+    <FormSection title={channelsText.localAgentSection} description={channelsText.localAgentSectionDesc}>
+      <div className="divide-y divide-border-subtle rounded-card border border-border-subtle bg-card">
+        <div className="grid gap-2.5 px-3.5 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="grid min-w-0 gap-0.5">
+              <span className="text-sm font-medium text-foreground">{channelsText.localCollection}</span>
+              <span className="text-xs text-muted-foreground">{channelsText.whenOnMorningReadsThe}</span>
+            </div>
+            <Switch
+              aria-label={formatMessage(channelsText.localAgentSwitch, { name: item.title })}
+              checked={item.enabled}
+              disabled={!item.supported || busy}
+              onCheckedChange={(enabled) => toggle.mutate({ agent: item.agent, enabled })}
+            />
+          </div>
+          {!item.enabled && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+              <span>{channelsText.localCollectionDisabledHint}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!item.supported || busy}
+                onClick={() => toggle.mutate({ agent: item.agent, enabled: true })}
+              >
+                {channelsText.reEnable}
+              </Button>
+            </div>
+          )}
+          {item.processError && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-destructive-soft/50 px-3 py-2 text-xs text-destructive">
+              <span className="break-words">{item.processError}</span>
+              {item.enabled && item.processState === "failed" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => toggle.mutate({ agent: item.agent, enabled: true })}
+                >
+                  {channelsText.retryStart}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {item.sourcePath && (
+          <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+            <div className="grid min-w-0 gap-0.5">
+              <span className="text-sm font-medium text-foreground">{channelsText.localAgentSourceDir}</span>
+              <span className="truncate font-mono text-xs text-muted-foreground" title={item.sourcePath}>
+                {item.sourcePath}
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={channelsText.copyPath}
+              title={channelsText.copyPath}
+              onClick={() => void copyPath(item.sourcePath!)}
+            >
+              <Copy className="size-3.5 text-muted-foreground" aria-hidden />
+            </Button>
+          </div>
+        )}
+      </div>
+    </FormSection>
+  );
+}
+
+function LocalAccessAndTasksSection({
+  channelID,
+  online,
+  isAdmin,
+  showTasks,
+}: {
+  channelID: string;
+  online: boolean;
+  isAdmin: boolean;
+  showTasks: boolean;
+}) {
   const accessQuery = useQuery({
     ...channelAccessQuery(channelID),
+    enabled: isAdmin && Boolean(channelID),
     retry: false,
   });
 
-  const items = accessQuery.data?.items ?? [];
+  const tasksQuery = useQuery({
+    queryKey: channelKeys.tasks(channelID),
+    enabled: showTasks && online && Boolean(channelID),
+    queryFn: () =>
+      unwrap<Schemas["http.ChannelTasksResp"]>(
+        client.GET("/api/v1/channels/{channelID}/tasks", { params: { path: { channelID } } }),
+      ),
+    refetchInterval: online ? 2000 : false,
+    refetchIntervalInBackground: false,
+  });
+
+  if (!isAdmin && !showTasks) return null;
+
+  const accessItems = accessQuery.data?.items ?? [];
+  const taskItems = online ? (tasksQuery.data?.items ?? []) : [];
 
   return (
-    <Section title={channelsText.whoCanUseSection} description={channelsText.whoCanUseDesc}>
-      {accessQuery.isPending ? (
-        <Skeleton className="h-20" />
-      ) : accessQuery.error ? (
-        <LoadError resource="channel" error={accessQuery.error} onRetry={() => void accessQuery.refetch()} />
-      ) : items.length === 0 ? (
-        <p className="rounded-card border border-border-subtle bg-card px-3.5 py-3 text-xs text-muted-foreground">
-          {channelsText.whoCanUseEmpty}
-        </p>
-      ) : (
-        <div className="divide-y divide-border-subtle rounded-card border border-border-subtle bg-card" data-channel-access-list="">
-          {items.map((entry, idx) => {
-            const isRemoteDevice = entry.kind === "remote_device";
-            const label = entry.name || entry.keyName || entry.id || "—";
-            const sub = isRemoteDevice
-              ? entry.keyName
-                ? formatMessage(channelsText.viaApiKey, { name: entry.keyName })
-                : entry.via === "outbound_share"
-                  ? channelsText.viaOutboundShare
-                  : entry.via || ""
-              : entry.admin
-                ? channelsText.adminAccess
-                : entry.allChannels
-                  ? channelsText.allChannelsAccess
-                  : "";
-            const permLabel = entry.permission === "read_write" ? channelsText.readWrite : channelsText.readOnly;
-            return (
-              <div key={`${entry.kind ?? "entry"}:${entry.id ?? idx}`} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  {isRemoteDevice ? (
-                    <Wifi className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  ) : (
-                    <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium text-foreground">{label}</div>
-                    {sub && <div className="truncate text-xs text-muted-foreground">{sub}</div>}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-2.5">
-                  <Badge tone="neutral">{permLabel}</Badge>
-                  {isRemoteDevice && entry.id ? (
-                    <Link
-                      to="/admin/remotes/$remoteID"
-                      params={{ remoteID: entry.id }}
-                      className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline whitespace-nowrap"
-                    >
-                      {channelsText.manageRemote}
-                      <ArrowRight className="size-3" aria-hidden />
-                    </Link>
-                  ) : (
-                    <Link
-                      to="/admin/apikeys"
-                      className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline whitespace-nowrap"
-                    >
-                      {channelsText.manageRemote}
-                      <ArrowRight className="size-3" aria-hidden />
-                    </Link>
-                  )}
-                </div>
+    <FormSection title={channelsText.accessAndTasksSection} description={channelsText.accessAndTasksLocalDesc}>
+      <div className="divide-y divide-border-subtle rounded-card border border-border-subtle bg-card">
+        {isAdmin && (
+          accessQuery.isPending ? (
+            <div className="p-3.5">
+              <Skeleton className="h-12" />
+            </div>
+          ) : accessQuery.error ? (
+            <div className="p-3.5">
+              <LoadError resource="channel" error={accessQuery.error} onRetry={() => void accessQuery.refetch()} />
+            </div>
+          ) : accessItems.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3 text-xs">
+              <div className="grid min-w-0 gap-0.5">
+                <span className="text-sm font-medium text-foreground">{channelsText.whoCanUseSection}</span>
+                <span className="text-muted-foreground">{channelsText.whoCanUseEmpty}</span>
               </div>
-            );
-          })}
-        </div>
-      )}
-    </Section>
+              <Link
+                to="/admin/apikeys"
+                className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline whitespace-nowrap"
+              >
+                {channelsText.manageApiKeys}
+                <ArrowRight className="size-3" aria-hidden />
+              </Link>
+            </div>
+          ) : (
+            <div className="divide-y divide-border-subtle" data-channel-access-list="">
+              {accessItems.map((entry, idx) => {
+                const isRemoteDevice = entry.kind === "remote_device";
+                const label = entry.name || entry.keyName || entry.id || "—";
+                const sub = isRemoteDevice
+                  ? entry.keyName
+                    ? formatMessage(channelsText.viaApiKey, { name: entry.keyName })
+                    : entry.via === "outbound_share"
+                      ? channelsText.viaOutboundShare
+                      : entry.via || ""
+                  : entry.admin
+                    ? channelsText.adminAccess
+                    : entry.allChannels
+                      ? channelsText.allChannelsAccess
+                      : "";
+                const permLabel = entry.permission === "read_write" ? channelsText.readWrite : channelsText.readOnly;
+                return (
+                  <div
+                    key={`${entry.kind ?? "entry"}:${entry.id ?? idx}`}
+                    className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      {isRemoteDevice ? (
+                        <Wifi className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      ) : (
+                        <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-foreground">{label}</div>
+                        {sub && <div className="truncate text-xs text-muted-foreground">{sub}</div>}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      <Badge tone="neutral">{permLabel}</Badge>
+                      {isRemoteDevice && entry.id ? (
+                        <Link
+                          to="/admin/remotes/$remoteID"
+                          params={{ remoteID: entry.id }}
+                          className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline whitespace-nowrap"
+                        >
+                          {channelsText.manageRemote}
+                          <ArrowRight className="size-3" aria-hidden />
+                        </Link>
+                      ) : (
+                        <Link
+                          to="/admin/apikeys"
+                          className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline whitespace-nowrap"
+                        >
+                          {channelsText.manageRemote}
+                          <ArrowRight className="size-3" aria-hidden />
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        )}
+
+        {showTasks && (
+          <div className="grid gap-2 px-3.5 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium text-foreground">{channelsText.currentTasks}</span>
+              {taskItems.length > 0 && <Badge>{taskItems.length}</Badge>}
+            </div>
+            {!online ? (
+              <p className="text-xs text-muted-foreground">{channelsText.idleNoBackgroundTasks}</p>
+            ) : tasksQuery.isPending ? (
+              <Skeleton className="h-8" />
+            ) : tasksQuery.error ? (
+              <LoadError resource="channelTasks" error={tasksQuery.error} onRetry={() => void tasksQuery.refetch()} />
+            ) : !taskItems.length ? (
+              <p className="text-xs text-muted-foreground">{channelsText.noTasks}</p>
+            ) : (
+              <ul aria-label={channelsText.currentTasks} className="space-y-2.5 text-sm">
+                {taskItems.map((task) => {
+                  const pct =
+                    task.progress && task.progress.total && task.progress.total > 0
+                      ? Math.min(100, Math.round((task.progress.current / task.progress.total) * 100))
+                      : undefined;
+                  return (
+                    <li key={task.id} className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate font-medium text-foreground">{task.title}</span>
+                        <StatusBadge status={task.state === "cancelled" ? "canceled" : task.state} />
+                        <Badge>{task.type}</Badge>
+                      </div>
+                      {task.progress && (
+                        <div className="space-y-1">
+                          <div className="h-1.5 w-full overflow-hidden rounded-pill bg-muted">
+                            {pct !== undefined ? (
+                              <div className="h-full rounded-pill bg-primary transition-all" style={{ width: `${pct}%` }} />
+                            ) : (
+                              <div className="h-full w-1/3 animate-pulse rounded-pill bg-primary/60" />
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground tabular">
+                            {task.progress.current}
+                            {task.progress.total == null ? "" : ` / ${task.progress.total}`}
+                            {task.progress.unit ? ` ${task.progress.unit}` : ""}
+                          </p>
+                        </div>
+                      )}
+                      {task.message && <p className="break-words text-xs text-muted-foreground">{task.message}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+    </FormSection>
   );
 }
 
@@ -297,15 +642,17 @@ function remoteHistoryMessage(channel: Channel): string {
   return formatMessage(channelsText.messagesReadFromRemote, { device: via });
 }
 
-function RemoteDirectoryCacheCard({
+function RemoteSourceAndDirectorySection({
   channel,
   isAdmin,
+  viaDeviceID,
   directoryState,
   directoryError,
   onRetryDirectory,
 }: {
   channel: Channel;
   isAdmin: boolean;
+  viaDeviceID: string;
   directoryState?: DirectoryState;
   directoryError?: unknown;
   onRetryDirectory?: () => void;
@@ -313,7 +660,12 @@ function RemoteDirectoryCacheCard({
   const queryClient = useQueryClient();
   const state = directoryState ?? channel.directoryState;
   const conn = channel.source?.connectionState;
-  const isAgentNoDir = isAgentSessionChannelType(channel.type) && (!state || state.status === "idle") && !state?.lastSyncedAt;
+  const ownerName = channel.source?.ownerMorningName || channel.morningName || channel.morningID;
+  const viaName = channel.source?.viaMorningName || ownerName;
+  const hops = channel.source?.hops ?? 1;
+  const isMultiHop = hops > 1 && ownerName !== viaName;
+  const isAgentNoDir =
+    isAgentSessionChannelType(channel.type) && (!state || state.status === "idle") && !state?.lastSyncedAt;
 
   const resync = useMutation({
     mutationFn: () =>
@@ -334,119 +686,156 @@ function RemoteDirectoryCacheCard({
   const canTriggerSync = isAdmin && !isAgentNoDir && conn !== "disconnected" && conn !== "owner_offline";
 
   return (
-    <section
-      data-remote-directory-card=""
-      className="flex flex-col gap-3 rounded-card border bg-card p-4"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xs font-medium text-muted-foreground">{channelsText.directorySection}</h2>
-        {canTriggerSync && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => resync.mutate()}
-          >
-            <RefreshCw className={cn("size-3.5", busy && "animate-spin")} aria-hidden />
-            {state?.status === "error" ? channelsText.retryDirectorySync : channelsText.resyncDirectory}
-          </Button>
-        )}
-      </div>
-
-      {directoryError && !directoryState ? (
-        <LoadError resource="directory" error={directoryError} onRetry={() => onRetryDirectory?.()} />
-      ) : isAgentNoDir ? (
-        <p className="text-xs text-muted-foreground">{channelsText.directoryNoDirectory}</p>
-      ) : (
-        <>
-          <div className="grid gap-1 text-xs">
-            {state?.status === "syncing" ? (
-              <>
-                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                  <Spinner className="size-3.5" />
-                  {state.lastSyncedAt
-                    ? formatMessage(channelsText.directoryResyncing, { count: (state.receivedCount ?? 0).toLocaleString() })
-                    : formatMessage(channelsText.directoryInitialSyncing, { count: (state.receivedCount ?? 0).toLocaleString() })}
-                </span>
-                {!state.lastSyncedAt && (
-                  <span className="text-muted-foreground">{channelsText.directoryInitialSyncingHint}</span>
+    <FormSection title={channelsText.sourceAndDirectorySection} description={channelsText.sourceAndDirectoryDesc}>
+      <div
+        data-remote-directory-card=""
+        className="divide-y divide-border-subtle rounded-card border border-border-subtle bg-card"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <Wifi className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <div className="grid min-w-0 gap-0.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-foreground">
+                <span>{isMultiHop ? formatMessage(channelsText.ownerDevice, { owner: ownerName }) : ownerName}</span>
+                {isMultiHop && (
+                  <span className="text-xs font-normal text-muted-foreground">
+                    · {formatMessage(channelsText.viaDevice, { device: viaName })}
+                  </span>
                 )}
-              </>
-            ) : state?.status === "queued" ? (
-              <>
-                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                  <Clock className="size-3.5 text-muted-foreground" aria-hidden />
-                  {channelsText.directoryQueued}
-                </span>
-                <span className="text-muted-foreground">{channelsText.directoryQueuedHint}</span>
-              </>
-            ) : state?.status === "error" ? (
-              <>
-                <span className="inline-flex items-center gap-1.5 font-medium text-destructive">
-                  <AlertCircle className="size-3.5" aria-hidden />
-                  {channelsText.directorySyncFailed}
-                </span>
-                {state.error && <span className="text-muted-foreground">{state.error}</span>}
-                {state.lastSyncedAt && (
-                  <span className="text-muted-foreground">{channelsText.directorySyncFailedFallback}</span>
-                )}
-              </>
-            ) : conn === "channel_offline" && state?.status === "waiting_owner" && !state?.lastSyncedAt ? (
-              <span className="text-muted-foreground">{channelsText.directoryWaitingChannel}</span>
-            ) : state?.status === "waiting_owner" || (conn === "owner_offline" && !state?.lastSyncedAt) ? (
-              <span className="text-muted-foreground">{channelsText.directoryWaitingOwner}</span>
-            ) : state?.status === "synced" || state?.lastSyncedAt ? (
-              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                <CheckCircle2 className="size-3.5 text-success" aria-hidden />
-                <span className="font-medium text-foreground">{channelsText.directorySyncedStatus}</span>
-                {state?.lastSyncedAt && (
-                  <>
-                    <span>·</span>
-                    <Timestamp value={state.lastSyncedAt} />
-                  </>
-                )}
+              </div>
+              <span className="text-xs text-muted-foreground" data-remote-history-status="">
+                {remoteHistoryMessage(channel)}
               </span>
-            ) : (
-              <span className="text-muted-foreground">{channelsText.directoryNotSyncedStatus}</span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-3 gap-2 rounded-control border border-border-subtle bg-muted/30 p-2.5">
-            <div>
-              <div className="text-sm font-semibold text-foreground tabular">
-                {(state?.contactsCount ?? 0).toLocaleString()}
-              </div>
-              <div className="text-[11px] text-muted-foreground">{channelsText.directoryContactsCount}</div>
-            </div>
-            <div>
-              <div className="text-sm font-semibold text-foreground tabular">
-                {(state?.groupsCount ?? 0).toLocaleString()}
-              </div>
-              <div className="text-[11px] text-muted-foreground">{channelsText.directoryGroupsCount}</div>
-            </div>
-            <div>
-              <div className="text-sm font-semibold text-foreground tabular">
-                {(state?.membersCount ?? 0).toLocaleString()}
-              </div>
-              <div className="text-[11px] text-muted-foreground">{channelsText.directoryMembersCount}</div>
             </div>
           </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>{channelsText.directoryCacheHint}</span>
+          {isAdmin && viaDeviceID && (
             <Link
-              to="/entities"
-              search={{ channelID: channel.id }}
-              className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline whitespace-nowrap"
+              to="/admin/remotes/$remoteID"
+              params={{ remoteID: viaDeviceID }}
+              className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline whitespace-nowrap"
             >
-              {channelsText.viewPeopleAndGroups}
+              {channelsText.viewDevice}
               <ArrowRight className="size-3" aria-hidden />
             </Link>
+          )}
+        </div>
+
+        <div className="grid gap-3 px-3.5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-medium text-foreground">{channelsText.directorySection}</span>
+            <div className="flex items-center gap-2">
+              {canTriggerSync && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => resync.mutate()}
+                >
+                  <RefreshCw className={cn("size-3.5", busy && "animate-spin")} aria-hidden />
+                  {state?.status === "error" ? channelsText.retryDirectorySync : channelsText.resyncDirectory}
+                </Button>
+              )}
+              {!isAgentNoDir && (
+                <Link
+                  to="/entities"
+                  search={{ channelID: channel.id }}
+                  className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline whitespace-nowrap"
+                >
+                  {channelsText.viewPeopleAndGroups}
+                  <ArrowRight className="size-3" aria-hidden />
+                </Link>
+              )}
+            </div>
           </div>
-        </>
-      )}
-    </section>
+
+          {directoryError && !directoryState ? (
+            <LoadError resource="directory" error={directoryError} onRetry={() => onRetryDirectory?.()} />
+          ) : isAgentNoDir ? (
+            <p className="text-xs text-muted-foreground">{channelsText.directoryNoDirectory}</p>
+          ) : (
+            <>
+              <div className="grid gap-1 text-xs">
+                {state?.status === "syncing" ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                      <Spinner className="size-3.5" />
+                      {state.lastSyncedAt
+                        ? formatMessage(channelsText.directoryResyncing, {
+                            count: (state.receivedCount ?? 0).toLocaleString(),
+                          })
+                        : formatMessage(channelsText.directoryInitialSyncing, {
+                            count: (state.receivedCount ?? 0).toLocaleString(),
+                          })}
+                    </span>
+                    {!state.lastSyncedAt && (
+                      <span className="text-muted-foreground">{channelsText.directoryInitialSyncingHint}</span>
+                    )}
+                  </>
+                ) : state?.status === "queued" ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                      <Clock className="size-3.5 text-muted-foreground" aria-hidden />
+                      {channelsText.directoryQueued}
+                    </span>
+                    <span className="text-muted-foreground">{channelsText.directoryQueuedHint}</span>
+                  </>
+                ) : state?.status === "error" ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5 font-medium text-destructive">
+                      <AlertCircle className="size-3.5" aria-hidden />
+                      {channelsText.directorySyncFailed}
+                    </span>
+                    {state.error && <span className="text-muted-foreground">{state.error}</span>}
+                    {state.lastSyncedAt && (
+                      <span className="text-muted-foreground">{channelsText.directorySyncFailedFallback}</span>
+                    )}
+                  </>
+                ) : conn === "channel_offline" && state?.status === "waiting_owner" && !state?.lastSyncedAt ? (
+                  <span className="text-muted-foreground">{channelsText.directoryWaitingChannel}</span>
+                ) : state?.status === "waiting_owner" || (conn === "owner_offline" && !state?.lastSyncedAt) ? (
+                  <span className="text-muted-foreground">{channelsText.directoryWaitingOwner}</span>
+                ) : state?.status === "synced" || state?.lastSyncedAt ? (
+                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <CheckCircle2 className="size-3.5 text-success" aria-hidden />
+                    <span className="font-medium text-foreground">{channelsText.directorySyncedStatus}</span>
+                    {state?.lastSyncedAt && (
+                      <>
+                        <span>·</span>
+                        <Timestamp value={state.lastSyncedAt} />
+                      </>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">{channelsText.directoryNotSyncedStatus}</span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 rounded-control border border-border-subtle bg-muted/30 p-2.5">
+                <div>
+                  <div className="text-sm font-semibold text-foreground tabular">
+                    {(state?.contactsCount ?? 0).toLocaleString()}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">{channelsText.directoryContactsCount}</div>
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-foreground tabular">
+                    {(state?.groupsCount ?? 0).toLocaleString()}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">{channelsText.directoryGroupsCount}</div>
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-foreground tabular">
+                    {(state?.membersCount ?? 0).toLocaleString()}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">{channelsText.directoryMembersCount}</div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </FormSection>
   );
 }
 
@@ -515,12 +904,10 @@ function DisabledRemoteChannelView({
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-channel-disabled-view="">
       <PageHeader
-        title={channelsText.channelInfo}
-        crumbs={[
-          { label: snapshot.name, link: { to: "/admin/remotes/$remoteID", params: { remoteID: snapshot.peerDeviceID } } },
-        ]}
+        title={snapshot.name}
+        crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]}
       />
-      <div className="mx-auto grid w-full min-w-0 max-w-readable content-start gap-4 px-4 py-4 docked:px-6 docked:py-5">
+      <div className="mx-auto grid w-full min-w-0 max-w-(--doc-width) content-start gap-5 px-4 py-5 docked:px-8 docked:py-7">
         <div className="flex flex-wrap items-center gap-2.5">
           <ChannelIcon type={snapshot.type} icon={snapshot.icon} size={20} tone="tinted" />
           <h2 className="text-base font-semibold text-foreground">{snapshot.name}</h2>
@@ -600,7 +987,7 @@ function DisabledRemoteChannelView({
   );
 }
 
-/** ChannelInfoPage renders platform-owned Channel metadata, remote directory sync, access, local backup, and disable/purge controls. */
+/** ChannelInfoPage renders Channel configuration inside Settings → Channels using the unified settings page skeleton. */
 export default function ChannelInfoPage() {
   useLocale();
   const { user, isAdmin } = useSession();
@@ -610,8 +997,15 @@ export default function ChannelInfoPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const workspace = useChannelWorkspace();
+  const formId = useId();
 
   const [disabledSnapshot, setDisabledSnapshot] = useState<DisabledRemoteSnapshot | null>(null);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [techOpen, setTechOpen] = useState(false);
+  const [namesState, setNamesState] = useState({ dirty: false, pending: false });
+  const [resetSignal, setResetSignal] = useState(0);
+  const [leavePrompt, setLeavePrompt] = useState<{ resolve: (leave: boolean) => void } | null>(null);
+
   const handleChannelDeleted = useCallback(() => {
     if (!workspace && channelID) {
       void navigate({ to: "/channels", replace: true });
@@ -621,6 +1015,25 @@ export default function ChannelInfoPage() {
   const channelDeleteGuarded = deleteGuard !== null;
 
   useChannelsLive();
+
+  const confirmLeave = useCallback(() => {
+    if (!namesState.dirty) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      setLeavePrompt({ resolve });
+    }).then((leave) => !leave);
+  }, [namesState.dirty]);
+
+  useLeaveGuard({
+    shouldBlockFn: () => {
+      if (!namesState.dirty || channelDeleteGuarded) return false;
+      return confirmLeave();
+    },
+    shouldBlockReload: () => {
+      if (!namesState.dirty || channelDeleteGuarded) return false;
+      return confirmLeave();
+    },
+    enableBeforeUnload: () => namesState.dirty && !channelDeleteGuarded,
+  });
 
   const standaloneChannel = useQuery({
     queryKey: channelKeys.detail(channelID),
@@ -633,7 +1046,12 @@ export default function ChannelInfoPage() {
     retry: false,
   });
   const channelQuery = workspace?.channelQuery ?? standaloneChannel;
-  const c = disabledSnapshot || deleteGuard === "deleted" ? undefined : (workspace ? workspace.channel : standaloneChannel.data);
+  const c =
+    disabledSnapshot || deleteGuard === "deleted"
+      ? undefined
+      : workspace
+        ? workspace.channel
+        : standaloneChannel.data;
   const standaloneTraits = useChannelTraits(workspace || channelDeleteGuarded ? undefined : c);
   const traits = workspace ? workspace.traits : standaloneTraits.traits;
 
@@ -678,7 +1096,7 @@ export default function ChannelInfoPage() {
   });
 
   const detachedReason = c?.remote ? c.source?.detachedReason : undefined;
-  const viaDeviceID = c?.remote && !detachedReason ? (c.source?.viaMorningID || "") : "";
+  const viaDeviceID = c?.remote && !detachedReason ? c.source?.viaMorningID || "" : "";
 
   const directoryQuery = useQuery({
     ...channelDirectoryQuery(channelID),
@@ -752,41 +1170,9 @@ export default function ChannelInfoPage() {
     onError: (err) => toast.error(errorMessage(err)),
   });
 
-  const removeDetachedChannel = async (target: Channel) => {
-    markChannelDeleting(queryClient, target.id);
-    void queryClient.cancelQueries({ queryKey: channelKeys.detail(target.id) });
-    void queryClient.cancelQueries({ queryKey: channelKeys.directory(target.id) });
-    void queryClient.cancelQueries({ queryKey: channelKeys.tools(target.id) });
-    void queryClient.cancelQueries({ queryKey: ["disabled-remote-channel-lookup", target.id] });
-    try {
-      await unwrap(
-        client.DELETE("/api/v1/channels/{channelID}", {
-          params: {
-            path: { channelID: target.id },
-            query: { requireDetached: true },
-          },
-        }),
-      );
-      markChannelDeleted(queryClient, target.id);
-      void queryClient.invalidateQueries({ queryKey: channelKeys.all() });
-      void queryClient.invalidateQueries({ queryKey: channelKeys.sidebar() });
-      void queryClient.invalidateQueries({ queryKey: remoteKeys.list() });
-      invalidateDirectoryAndEntityCaches(queryClient);
-      toast.success(liveCopy(() => formatMessage(channelsText.removeDetachedRemovedToast, { name: channelLabel(target) })));
-      void navigate({ to: "/channels", replace: true });
-    } catch (err) {
-      clearChannelDeleteGuard(queryClient, target.id);
-      if (err instanceof ApiError && err.status === 409) {
-        void queryClient.invalidateQueries({ queryKey: channelKeys.detail(target.id) });
-        void queryClient.invalidateQueries({ queryKey: channelKeys.all() });
-        void queryClient.invalidateQueries({ queryKey: channelKeys.sidebar() });
-        invalidateDirectoryAndEntityCaches(queryClient);
-        toast.info(liveCopy(() => formatMessage(channelsText.removeDetachedRecoveredToast, { name: channelLabel(target) })));
-        return;
-      }
-      throw err;
-    }
-  };
+  const handleNamesStateChange = useCallback((next: { dirty: boolean; pending: boolean }) => {
+    setNamesState(next);
+  }, []);
 
   if (deleteGuard === "deleted") {
     return null;
@@ -812,29 +1198,37 @@ export default function ChannelInfoPage() {
   if (channelQuery.error) {
     if (isNotFound && isAdmin && disabledLookupQuery.isPending) {
       return (
-        <div className="p-4 docked:p-6">
-          <PageHeader title={channelsText.channelInfo} />
-          <Skeleton className="h-48" />
+        <div className="flex min-h-0 flex-1 flex-col">
+          <PageHeader title={channelsText.channelInfo} crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]} />
+          <div className="mx-auto w-full max-w-(--doc-width) p-4 docked:p-8">
+            <Skeleton className="h-48" />
+          </div>
         </div>
       );
     }
     return (
-      <div className="p-4 docked:p-6">
-        <PageHeader title={channelsText.channelInfo} />
-        <LoadError resource="channel" error={channelQuery.error} onRetry={() => void channelQuery.refetch()} />
+      <div className="flex min-h-0 flex-1 flex-col">
+        <PageHeader title={channelsText.channelInfo} crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]} />
+        <div className="mx-auto w-full max-w-(--doc-width) p-4 docked:p-8">
+          <LoadError resource="channel" error={channelQuery.error} onRetry={() => void channelQuery.refetch()} />
+        </div>
       </div>
     );
   }
   if (!c) {
     return (
-      <div className="p-4 docked:p-6">
-        <PageHeader title={channelsText.channelInfo} />
-        <Skeleton className="h-48" />
+      <div className="flex min-h-0 flex-1 flex-col">
+        <PageHeader title={channelsText.channelInfo} crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]} />
+        <div className="mx-auto w-full max-w-(--doc-width) p-4 docked:p-8">
+          <Skeleton className="h-48" />
+        </div>
       </div>
     );
   }
 
+  const label = channelLabel(c, channelsText.channels);
   const localAgent = isLocalAgentChannelType(c.type);
+  const showNamesForm = isAdmin && (!c.remote || !c.enablement || c.enablement === "enabled");
   const showBackup = isAdmin && !c.remote && !localAgent && traits.supportsBackup;
   const showTasks = canRead && !c.remote;
   const hasIssue = Boolean(c.processError || c.toolsError);
@@ -843,43 +1237,72 @@ export default function ChannelInfoPage() {
   );
   const hasMultiPath = (matchingOffer?.otherPeers?.length ?? 0) > 0;
 
-  const secondary = isAdmin && !c.remote && traits.hasSync
-    ? [{ label: channelsText.fullSync, icon: RefreshCw, disabled: !c.online || sync.isPending, onClick: () => sync.mutate() }]
-    : [];
+  const ownerName = c.source?.ownerMorningName || c.morningName || c.morningID;
+  const viaName = c.source?.viaMorningName || ownerName;
+  const hops = c.source?.hops ?? 1;
+  const isMultiHop = c.remote && hops > 1 && ownerName !== viaName;
+  const isReadWrite = c.effectivePermission === "read_write";
+  const routeText = isMultiHop
+    ? formatMessage(channelsText.routeMultiHop, { via: viaName, hops })
+    : channelsText.routeDirect;
 
-  if (c.remote) {
-    const ownerName = c.source?.ownerMorningName || c.morningName || c.morningID;
-    const viaName = c.source?.viaMorningName || ownerName;
-    const hops = c.source?.hops ?? 1;
-    const isMultiHop = hops > 1 && ownerName !== viaName;
-    const isReadWrite = c.effectivePermission === "read_write";
-    const routeText = isMultiHop
-      ? formatMessage(channelsText.routeMultiHop, { via: viaName, hops })
-      : channelsText.routeDirect;
+  const canDeleteOffline = isAdmin && !c.online;
+  const canDisableRemote = Boolean(c.remote && isAdmin && viaDeviceID && !detachedReason);
+  const showDangerSection = canDeleteOffline || canDisableRemote;
 
-    return (
-      <div className="flex min-h-0 flex-1 flex-col" data-channel-remote-info="">
-        <PageHeader
-          title={channelsText.channelInfo}
-          crumbs={[{ label: channelLabel(c, channelsText.channels), link: workspace?.lastViewLink ?? { to: "/channels/$channelID", params: { channelID: c.id } } }]}
-          more={channelPlatformActions(c.id, "info")}
-        />
+  const techItems: Array<[string, string | undefined]> = c.remote
+    ? [
+        [shared.channelID, c.id],
+        [shared.accountID, c.accountID],
+        [channelsText.selfId, c.selfID],
+        [channelsText.deviceIDLabel, c.source?.ownerMorningID || c.morningID],
+        [channelsText.routeLabel, routeText],
+      ]
+    : [
+        [shared.channelID, c.id],
+        [shared.accountID, c.accountID],
+        [channelsText.selfId, c.selfID],
+        [shared.instanceID, c.morningID],
+      ];
+  const visibleTechItems = techItems.filter(([, value]) => Boolean(value));
+  const techSummary = visibleTechItems.map(([k]) => k).join(" · ");
 
-        <div className="mx-auto grid w-full min-w-0 max-w-readable content-start gap-5 px-4 py-4 docked:px-6 docked:py-5">
-          <section className={cn("grid gap-3 rounded-card border bg-card p-4", hasIssue && "border-warning/60")}>
-            <h2 className="text-xs font-medium text-muted-foreground">{channelsText.sourceSection}</h2>
-            <dl className="grid gap-2.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <dt className="text-muted-foreground">{channelsText.statusLabel}</dt>
-                <dd className="flex flex-wrap items-center gap-2">
-                  <ChannelIcon type={c.type} icon={c.icon} size={15} tone="tinted" />
+  return (
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      data-channel-remote-info={c.remote ? "" : undefined}
+      data-channel-local-info={!c.remote ? "" : undefined}
+    >
+      <PageHeader
+        title={label}
+        crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]}
+        status={
+          <Button size="sm" variant="outline" asChild>
+            <Link {...(workspace?.lastViewLink ?? { to: "/channels/$channelID", params: { channelID: c.id } })}>
+              <ArrowUpRight className="size-3.5" aria-hidden />
+              {channelsText.enterChannel}
+            </Link>
+          </Button>
+        }
+      />
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto grid w-full min-w-0 max-w-(--doc-width) content-start gap-6 px-4 py-5 docked:px-8 docked:py-7">
+          <div className="grid gap-3">
+            <div className="flex items-start gap-3.5">
+              <span
+                aria-hidden
+                className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted"
+              >
+                <ChannelIcon type={c.type} icon={c.icon} size={22} tone="tinted" />
+              </span>
+              <div className="grid min-w-0 flex-1 gap-1.5">
+                <h2 className="text-lg font-semibold leading-snug text-foreground wrap-anywhere">{label}</h2>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <StatusBadge status={c.online ? "online" : "offline"} />
-                  {c.enablement === "disabled" && (
-                    <Badge tone="neutral">{channelsText.disabled}</Badge>
-                  )}
-                  {c.enablement === "undecided" && (
-                    <Badge tone="neutral">{channelsText.notEnabledBadge}</Badge>
-                  )}
+                  {c.disabled && <Badge tone="neutral">{channelsText.disabled}</Badge>}
+                  {c.remote && c.enablement === "disabled" && <Badge tone="neutral">{channelsText.disabled}</Badge>}
+                  {c.remote && c.enablement === "undecided" && <Badge tone="neutral">{channelsText.notEnabledBadge}</Badge>}
                   {detachedReason === "source_removed" && (
                     <Badge tone="warning">{channelsText.detachedSourceRemovedBadge}</Badge>
                   )}
@@ -889,252 +1312,308 @@ export default function ChannelInfoPage() {
                   {c.ownershipState === "pending_claim" && (
                     <Badge tone="warning">{channelsText.pendingConfirmation}</Badge>
                   )}
-                </dd>
+                  <span className={localAgent ? undefined : "font-mono"}>
+                    {localAgent ? channelsText.localAgentBadge : c.type}
+                  </span>
+                  <CopyableIDPill id={c.id} />
+                  {c.remote ? (
+                    <span>{formatMessage(channelsText.fromOriginDevice, { origin: ownerName })}</span>
+                  ) : c.morningName ? (
+                    <span>{formatMessage(channelsText.thisDeviceWithName, { name: c.morningName })}</span>
+                  ) : (
+                    <span>{channelsText.localDeviceGroup}</span>
+                  )}
+                </div>
               </div>
-              {detachedReason && (
-                <div
-                  data-detached-reason={detachedReason}
-                  className="rounded-control border border-warning/35 bg-warning-soft/45 px-3 py-2 text-xs text-foreground"
-                >
+            </div>
+
+            {detachedReason && (
+              <div
+                data-detached-reason={detachedReason}
+                className="flex items-start gap-2 rounded-control border border-warning/35 bg-warning-soft/45 px-3 py-2 text-xs text-foreground"
+              >
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
+                <span>
                   {detachedReason === "source_removed"
                     ? channelsText.detachedSourceRemovedDesc
                     : channelsText.detachedWithdrawnDesc}
-                </div>
-              )}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <dt className="text-muted-foreground">{channelsText.deviceLabel}</dt>
-                <dd className="flex flex-wrap items-center gap-2 text-foreground">
-                  <span className="font-medium">
-                    {isMultiHop ? formatMessage(channelsText.ownerDevice, { owner: ownerName }) : ownerName}
-                  </span>
-                  {isMultiHop && (
-                    <span className="text-muted-foreground">
-                      · {formatMessage(channelsText.viaDevice, { device: viaName })}
-                    </span>
-                  )}
-                  {isAdmin && viaDeviceID && (
-                    <Link
-                      to="/admin/remotes/$remoteID"
-                      params={{ remoteID: viaDeviceID }}
-                      className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline whitespace-nowrap"
-                    >
-                      {channelsText.viewDevice}
-                      <ArrowRight className="size-3" aria-hidden />
-                    </Link>
-                  )}
-                </dd>
-              </div>
-              {c.effectivePermission && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <dt className="text-muted-foreground">{channelsText.permissionLabel}</dt>
-                  <dd className="flex flex-wrap items-center gap-1.5 text-foreground">
-                    <span className="font-medium">{isReadWrite ? channelsText.readWrite : channelsText.readOnly}</span>
-                    <span className="text-muted-foreground">
-                      · {isReadWrite ? channelsText.permissionReadWriteDesc : channelsText.permissionReadOnlyDesc}
-                    </span>
-                  </dd>
-                </div>
-              )}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <dt className="text-muted-foreground">{channelsText.channelIDLabel}</dt>
-                <dd><CopyableIDPill id={c.id} /></dd>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <dt className="text-muted-foreground">{channelsText.messagesLabel}</dt>
-                <dd className="text-right text-muted-foreground" data-remote-history-status="">
-                  {remoteHistoryMessage(c)}
-                </dd>
-              </div>
-            </dl>
-            {hasIssue && (
-              <p className="text-xs text-destructive break-words">{c.processError || c.toolsError}</p>
-            )}
-          </section>
-
-          <RemoteDirectoryCacheCard
-            channel={c}
-            isAdmin={isAdmin}
-            directoryState={directoryQuery.data ?? c.directoryState}
-            directoryError={directoryQuery.isError ? directoryQuery.error : undefined}
-            onRetryDirectory={() => void directoryQuery.refetch()}
-          />
-
-          {isAdmin && (!c.enablement || c.enablement === "enabled") && <ChannelNamesSection key={c.id} channel={c} />}
-
-          {isAdmin && detachedReason ? (
-            <Section
-              title={channelsText.removeDetachedSectionTitle}
-              description={channelsText.removeDetachedSectionDesc}
-            >
-              <div className="grid gap-3" data-remove-detached-section="">
-                {Boolean(c.alias?.trim() || c.comment?.trim()) && (
-                  <p className="rounded-control border border-warning/35 bg-warning-soft/40 px-3 py-2 text-xs text-foreground">
-                    {channelsText.removeDetachedHasLocalAliasNote}
-                  </p>
-                )}
-                <div className="flex flex-wrap items-center gap-2">
-                  <ConfirmDialog
-                    trigger={
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="text-destructive"
-                      >
-                        <Trash2 className="size-3.5" aria-hidden />
-                        {channelsText.removeDetachedAction}
-                      </Button>
-                    }
-                    title={formatMessage(channelsText.removeDetachedConfirmTitle, { name: channelLabel(c) })}
-                    description={formatMessage(channelsText.removeDetachedConfirmDesc, {
-                      contacts: ((directoryQuery.data ?? c.directoryState)?.contactsCount ?? 0).toLocaleString(),
-                      groups: ((directoryQuery.data ?? c.directoryState)?.groupsCount ?? 0).toLocaleString(),
-                      members: ((directoryQuery.data ?? c.directoryState)?.membersCount ?? 0).toLocaleString(),
-                    })}
-                    confirmLabel={channelsText.removeDetachedConfirmButton}
-                    onConfirm={() => removeDetachedChannel(c)}
-                  />
-                </div>
-              </div>
-            </Section>
-          ) : isAdmin && viaDeviceID ? (
-            <Section title={channelsText.disableSectionTitle} description={channelsText.disableSectionDesc}>
-              <div className="grid gap-3">
-                {hasMultiPath && (
-                  <p className="rounded-control border border-warning/35 bg-warning-soft/40 px-3 py-2 text-xs text-foreground">
-                    {channelsText.disableMultiPathHint}
-                  </p>
-                )}
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={disableRemote.isPending}
-                    onClick={() => disableRemote.mutate(false)}
-                  >
-                    {channelsText.disableChannelAction}
-                  </Button>
-                  <ConfirmDialog
-                    trigger={
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="text-destructive"
-                        disabled={disableRemote.isPending}
-                      >
-                        <Trash2 className="size-3.5" aria-hidden />
-                        {channelsText.disableAndPurgeAction}
-                      </Button>
-                    }
-                    title={formatMessage(channelsText.disableAndPurgeTitle, { name: channelLabel(c) })}
-                    description={channelsText.disableAndPurgeDesc}
-                    confirmLabel={channelsText.disableAndPurgeConfirm}
-                    onConfirm={async () => {
-                      await disableRemote.mutateAsync(true);
-                    }}
-                  />
-                </div>
-              </div>
-            </Section>
-          ) : null}
-
-          <TechInfo
-            items={[
-              [shared.accountID, c.accountID],
-              [channelsText.selfId, c.selfID],
-              [channelsText.deviceIDLabel, c.source?.ownerMorningID || c.morningID],
-              [channelsText.routeLabel, routeText],
-            ]}
-          />
-        </div>
-      </div>
-    );
-  }
-
-  const cardCount = 1 + Number(showBackup) + Number(showTasks);
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col" data-channel-local-info="">
-      <PageHeader
-        title={channelsText.channelInfo}
-        crumbs={[{ label: channelLabel(c, channelsText.channels), link: workspace?.lastViewLink ?? { to: "/channels/$channelID", params: { channelID: c.id } } }]}
-        secondary={secondary}
-        more={channelPlatformActions(c.id, "info", { isAdmin })}
-      />
-
-      <div className="mx-auto grid w-full min-w-0 max-w-6xl content-start gap-5 px-4 py-4 docked:px-6 docked:py-5">
-        <div className={cn("grid gap-3", cardCount === 3 ? "md:grid-cols-3" : cardCount === 2 ? "md:grid-cols-2" : undefined)}>
-          <div className={cn("flex flex-col gap-2.5 rounded-card border bg-card p-3.5", hasIssue && "border-warning/60")}>
-            <h2 className="text-xs font-medium text-muted-foreground">{channelsText.sourceSection}</h2>
-            <div className="flex flex-wrap items-center gap-2">
-              <ChannelIcon type={c.type} icon={c.icon} size={16} tone="tinted" />
-              <StatusBadge status={c.online ? "online" : "offline"} />
-              <span className="font-mono text-xs text-muted-foreground">{c.type}</span>
-            </div>
-            <div className="text-xs text-muted-foreground">
-              {c.morningName
-                ? formatMessage(channelsText.thisDeviceWithName, { name: c.morningName })
-                : channelsText.localDeviceGroup}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <CopyableIDPill id={c.id} />
-              {isAdmin && !localAgent && (
-                <ConfirmDialog
-                  trigger={
-                    <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground">
-                      {channelsText.reassignIDAction}
-                    </Button>
-                  }
-                  title={channelsText.reassignIDTitle}
-                  description={formatMessage(channelsText.reassignIDDesc, { oldID: c.id })}
-                  confirmLabel={channelsText.reassignIDAction}
-                  onConfirm={async () => {
-                    await reassignLocalID.mutateAsync();
-                  }}
-                />
-              )}
-            </div>
-            <p className="text-[11px] text-muted-foreground">{channelsText.restoreIdHint}</p>
-            {c.selfID && (
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <span>{channelsText.selfId}:</span>
-                <span className="font-mono text-foreground">{c.selfID}</span>
+                </span>
               </div>
             )}
+
             {hasIssue && (
-              <p className="text-xs text-destructive break-words">{c.processError || c.toolsError}</p>
+              <p className="rounded-control border border-warning/40 bg-warning-soft/35 px-3 py-2 text-xs text-destructive break-words">
+                {c.processError || c.toolsError}
+              </p>
             )}
           </div>
 
-          <BackupCard channel={c} isAdmin={isAdmin} supported={traits.supportsBackup} />
+          {showNamesForm && (
+            <ChannelNamesSection
+              key={`${c.id}:${resetSignal}`}
+              channel={c}
+              formId={formId}
+              onStateChange={handleNamesStateChange}
+            />
+          )}
 
-          {showTasks && <ChannelTasksCard channelID={c.id} online={!!c.online} />}
+          {c.remote ? (
+            <RemoteSourceAndDirectorySection
+              channel={c}
+              isAdmin={isAdmin}
+              viaDeviceID={viaDeviceID}
+              directoryState={directoryQuery.data ?? c.directoryState}
+              directoryError={directoryQuery.isError ? directoryQuery.error : undefined}
+              onRetryDirectory={() => void directoryQuery.refetch()}
+            />
+          ) : localAgent ? (
+            isAdmin && <LocalAgentInfoSection channel={c} />
+          ) : (
+            <LocalDataAndBackupSection
+              channel={c}
+              isAdmin={isAdmin}
+              showBackup={showBackup}
+              hasDirectory={traits.hasDirectory}
+              hasSync={traits.hasSync}
+              syncPending={sync.isPending}
+              onSync={() => sync.mutate()}
+            />
+          )}
+
+          {c.remote ? (
+            c.effectivePermission && (
+              <FormSection title={channelsText.accessAndTasksSection} description={channelsText.accessAndTasksRemoteDesc}>
+                <div className="divide-y divide-border-subtle rounded-card border border-border-subtle bg-card">
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+                    <div className="grid min-w-0 gap-0.5">
+                      <span className="text-sm font-medium text-foreground">{channelsText.localPermissionLabel}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {isReadWrite ? channelsText.permissionReadWriteDesc : channelsText.permissionReadOnlyDesc}
+                      </span>
+                    </div>
+                    <Badge tone="neutral">{isReadWrite ? channelsText.readWrite : channelsText.readOnly}</Badge>
+                  </div>
+                </div>
+              </FormSection>
+            )
+          ) : (
+            <LocalAccessAndTasksSection
+              channelID={c.id}
+              online={!!c.online}
+              isAdmin={isAdmin}
+              showTasks={showTasks}
+            />
+          )}
+
+          <FormSection title={channelsText.techInfoSection} description={channelsText.techInfoDesc}>
+            <FormAdvancedSection
+              title={channelsText.techInfoSummaryTitle}
+              summary={techSummary}
+              open={techOpen}
+              onOpenChange={setTechOpen}
+            >
+              {techOpen && (
+                <>
+                  <dl className="grid gap-2.5 text-xs">
+                    {visibleTechItems.map(([key, value]) => (
+                      <div key={key} className="flex flex-wrap items-center justify-between gap-2">
+                        <dt className="text-muted-foreground">{key}</dt>
+                        <dd className="min-w-0 text-right font-mono text-foreground break-all">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {!c.remote && isAdmin && !localAgent && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-3">
+                      <span className="text-xs text-muted-foreground">{channelsText.restoreIdHint}</span>
+                      <ConfirmDialog
+                        trigger={
+                          <Button type="button" size="sm" variant="outline">
+                            {channelsText.reassignIDAction}
+                          </Button>
+                        }
+                        title={channelsText.reassignIDTitle}
+                        description={formatMessage(channelsText.reassignIDDesc, { oldID: c.id })}
+                        confirmLabel={channelsText.reassignIDAction}
+                        onConfirm={async () => {
+                          await reassignLocalID.mutateAsync();
+                        }}
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+            </FormAdvancedSection>
+          </FormSection>
+
+          {showDangerSection && (
+            <FormSection
+              title={canDeleteOffline ? channelsText.dangerZoneSection : channelsText.disableSectionTitle}
+              description={canDeleteOffline ? channelsText.dangerZoneDesc : channelsText.disableSectionDesc}
+            >
+              <div className="divide-y divide-border-subtle rounded-card border border-border-subtle bg-card">
+                {canDisableRemote && (
+                  <div className="grid gap-2.5 px-3.5 py-3">
+                    {hasMultiPath && (
+                      <p className="rounded-control border border-warning/35 bg-warning-soft/40 px-3 py-2 text-xs text-foreground">
+                        {channelsText.disableMultiPathHint}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="grid min-w-0 flex-1 gap-0.5">
+                        {canDeleteOffline && (
+                          <span className="text-sm font-medium text-foreground">{channelsText.disableSectionTitle}</span>
+                        )}
+                        <span className="text-xs text-muted-foreground">{channelsText.disableSectionDesc}</span>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={disableRemote.isPending}
+                          onClick={() => disableRemote.mutate(false)}
+                        >
+                          {channelsText.disableChannelAction}
+                        </Button>
+                        <ConfirmDialog
+                          trigger={
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="text-destructive"
+                              disabled={disableRemote.isPending}
+                            >
+                              <Trash2 className="size-3.5" aria-hidden />
+                              {channelsText.disableAndPurgeAction}
+                            </Button>
+                          }
+                          title={formatMessage(channelsText.disableAndPurgeTitle, { name: label })}
+                          description={channelsText.disableAndPurgeDesc}
+                          confirmLabel={channelsText.disableAndPurgeConfirm}
+                          onConfirm={async () => {
+                            await disableRemote.mutateAsync(true);
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {canDeleteOffline && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3" data-remove-detached-section="">
+                    <div className="grid min-w-0 flex-1 gap-0.5">
+                      <span className="text-sm font-medium text-foreground">{channelsText.deleteChannelTitle}</span>
+                      <span className="text-xs text-muted-foreground">{channelsText.deleteChannelRowDesc}</span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="text-destructive"
+                      onClick={() => setDeleteDialogOpen(true)}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden />
+                      {channelsText.deleteChannelAction}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </FormSection>
+          )}
+
+          {!c.online && !localAgent && !c.remote && (traits.hasBackup || traits.hasDirectory) && (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Database className="size-3.5 shrink-0" aria-hidden />
+              {channelsText.whileTheAccountIsOffline}
+            </p>
+          )}
         </div>
-
-        {isAdmin && <LocalChannelAccessSection channelID={c.id} />}
-
-        {isAdmin && <ChannelNamesSection key={c.id} channel={c} />}
-
-        {localAgent && isAdmin && <LocalAgentOverviewPanel channel={c} />}
-
-        <TechInfo
-          items={[
-            [shared.channelID, c.id],
-            [shared.accountID, c.accountID],
-            [channelsText.selfId, c.selfID],
-            [shared.instanceID, c.morningID],
-          ]}
-        />
-
-        {!c.online && !localAgent && (traits.hasBackup || traits.hasDirectory) && (
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Database className="size-3.5 shrink-0" aria-hidden />
-            {channelsText.whileTheAccountIsOffline}
-          </p>
-        )}
       </div>
+
+      {showNamesForm && (
+        <div className="sticky bottom-0 z-10 shrink-0 border-t border-border-subtle bg-background/95 px-4 py-3 backdrop-blur-xs docked:px-8">
+          <div className="mx-auto flex w-full max-w-(--doc-width) flex-wrap items-center justify-between gap-3">
+            <div aria-live="polite" className="min-w-0 text-xs text-muted-foreground">
+              {namesState.dirty
+                ? channelsText.unsavedChangesHint
+                : c.remote
+                  ? channelsText.saveRemoteNamesFooterHint
+                  : channelsText.saveNamesFooterHint}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {namesState.dirty ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={namesState.pending}
+                  onClick={() => {
+                    setResetSignal((n) => n + 1);
+                    setNamesState({ dirty: false, pending: false });
+                  }}
+                >
+                  {shared.cancel}
+                </Button>
+              ) : (
+                <Button variant="outline" asChild>
+                  <Link to="/channels">{shared.cancel}</Link>
+                </Button>
+              )}
+              <Button type="submit" form={formId} disabled={!namesState.dirty || namesState.pending}>
+                {namesState.pending && <Spinner className="size-3.5" />}
+                {channelsText.saveButton}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {canDeleteOffline && (
+        <ChannelDeleteDialog
+          channel={c}
+          open={deleteDialogOpen}
+          onOpenChange={setDeleteDialogOpen}
+          onDeleted={() => {
+            void navigate({ to: "/channels", replace: true });
+          }}
+        />
+      )}
+
+      <Dialog
+        open={leavePrompt !== null}
+        onOpenChange={(open) => {
+          if (!open && leavePrompt) {
+            leavePrompt.resolve(false);
+            setLeavePrompt(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader title={channelsText.discardChangesTitle} description={channelsText.discardChangesDesc} />
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                leavePrompt?.resolve(false);
+                setLeavePrompt(null);
+              }}
+            >
+              {channelsText.continueEditing}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                leavePrompt?.resolve(true);
+                setLeavePrompt(null);
+              }}
+            >
+              {channelsText.discardChanges}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

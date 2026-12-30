@@ -276,7 +276,7 @@ it("AC-3: renders sidebar Chats/Contacts switcher and Tasks card on landing whil
   await screen.findByText(channelsText.noTasks);
   expect(screen.getByRole("button", { name: new RegExp(channelsText.fullSync) })).toBeTruthy();
   expect(screen.getByText(channelsText.messageBackup)).toBeTruthy();
-  expect(screen.getByText(channelsText.accountNames)).toBeTruthy();
+  expect(screen.getByText(channelsText.basicInfoSection)).toBeTruthy();
 });
 
 it("AC-1: restores ChannelTasksCard and LocalAgentOverviewPanel on built-in local agent overview without BackupCard", async () => {
@@ -1059,8 +1059,8 @@ it("AC-2 & AC-4: bridges ui.setHeader, single-writer subnav toggle, ui.setRoute 
     await act(async () => {
       await router.navigate({ to: "/channels/$channelID/info", params: { channelID: "ch_dc" } });
     });
-    await screen.findByRole("heading", { level: 1, name: channelsText.channelInfo });
-    const returnLink = screen.getByRole("link", { name: "Discord" });
+    await screen.findByRole("heading", { level: 1, name: "Discord" });
+    const returnLink = screen.getByRole("link", { name: channelsText.enterChannel });
     expect(returnLink.getAttribute("href")).toBe("/channels/ch_dc?session=s1&view=chats");
     fireEvent.click(returnLink);
     await waitFor(() => expect(history.location.href).toBe("/channels/ch_dc?session=s1&view=chats"));

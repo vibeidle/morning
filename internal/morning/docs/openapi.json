@@ -2375,6 +2375,72 @@
                 ],
                 "type": "object"
             },
+            "http.ChannelDeletePreviewResp": {
+                "properties": {
+                    "affectedAutomations": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.AffectedItemResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "affectedOutbox": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.AffectedItemResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "affectedWebhooks": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.AffectedItemResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "backupBytes": {
+                        "type": "integer"
+                    },
+                    "contactsCount": {
+                        "type": "integer"
+                    },
+                    "detachedReason": {
+                        "enum": [
+                            "source_removed",
+                            "withdrawn"
+                        ],
+                        "type": "string"
+                    },
+                    "groupsCount": {
+                        "type": "integer"
+                    },
+                    "hasActiveRemoteOffer": {
+                        "type": "boolean"
+                    },
+                    "hasBackup": {
+                        "type": "boolean"
+                    },
+                    "identitiesCount": {
+                        "type": "integer"
+                    },
+                    "impact": {
+                        "$ref": "#/components/schemas/http.ChannelImpactCountsResp"
+                    },
+                    "localAgent": {
+                        "type": "boolean"
+                    },
+                    "localAgentEnabled": {
+                        "type": "boolean"
+                    },
+                    "online": {
+                        "type": "boolean"
+                    },
+                    "remote": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
             "http.ChannelIconResp": {
                 "properties": {
                     "mode": {
@@ -19295,6 +19361,30 @@
                 ],
                 "type": "object"
             },
+            "http.SuccessResp-http_ChannelDeletePreviewResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.ChannelDeletePreviewResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
             "http.SuccessResp-http_ChannelOwnershipClaimResp": {
                 "properties": {
                     "code": {
@@ -33502,11 +33592,11 @@
         },
         "/api/v1/channels/{channelID}": {
             "delete": {
-                "description": "Administrator only. Local and online remote Channels cannot be deleted. Supports disabled and undecided remote Channels. When requireDetached=true, returns 409 Conflict unless the Channel is currently detached (no live route and no active direct-peer offer).",
+                "description": "Administrator only. Deletes an offline local or remote Channel; online Channels return 409 Conflict. For enabled managed local Agent Channels, atomically disables the Agent and stops its supervisor before deleting. By default clears L1 directory cache, freezes L2 identity snapshots, writes a tombstone, and retains L2 archived entities and local message backup; pass deleteEntities=true to deep-purge L2 entities/labels/relations and deleteBackup=true to remove local message backup files. When requireDetached=true for a remote Channel, returns 409 Conflict unless detached.",
                 "operationId": "deleteRemoteChannel",
                 "parameters": [
                     {
-                        "description": "Remote Channel ID",
+                        "description": "Channel ID",
                         "in": "path",
                         "name": "channelID",
                         "required": true,
@@ -33515,9 +33605,25 @@
                         }
                     },
                     {
-                        "description": "When true, require the Channel to be detached before deletion (returns 409 if recovered)",
+                        "description": "When true, require a remote Channel to be detached before deletion (returns 409 if recovered)",
                         "in": "query",
                         "name": "requireDetached",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "description": "When true, also permanently delete L2 identities, labels, person links, and relations for this Channel",
+                        "in": "query",
+                        "name": "deleteEntities",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "description": "When true (local Channels only), also delete the local message backup directory on disk",
+                        "in": "query",
+                        "name": "deleteBackup",
                         "schema": {
                             "type": "boolean"
                         }
@@ -33542,7 +33648,7 @@
                                 }
                             }
                         },
-                        "description": "Invalid Channel ID or local Channel cannot be deleted"
+                        "description": "Invalid Channel ID"
                     },
                     "404": {
                         "content": {
@@ -33562,7 +33668,7 @@
                                 }
                             }
                         },
-                        "description": "Channel is online or no longer detached"
+                        "description": "Channel is online, local Agent supervisor cannot be stopped, or remote Channel is no longer detached"
                     },
                     "default": {
                         "content": {
@@ -33582,7 +33688,7 @@
                         "CookieAuth": []
                     }
                 ],
-                "summary": "Delete an offline remote Channel",
+                "summary": "Delete an offline Channel",
                 "tags": [
                     "Channel"
                 ]
@@ -34294,6 +34400,96 @@
                     }
                 ],
                 "summary": "Get a contact",
+                "tags": [
+                    "Channel"
+                ]
+            }
+        },
+        "/api/v1/channels/{channelID}/delete-preview": {
+            "get": {
+                "description": "Administrator only. Returns deterministic online/remote/local-agent status, directory and identity counts, local backup footprint, and affected automations, webhooks, and pending outbox items before deleting a Channel.",
+                "operationId": "getChannelDeletePreview",
+                "parameters": [
+                    {
+                        "description": "Channel ID",
+                        "in": "path",
+                        "name": "channelID",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_ChannelDeletePreviewResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid Channel ID"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Missing or invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator permission required"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Channel not found"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Get Channel delete preview",
                 "tags": [
                     "Channel"
                 ]

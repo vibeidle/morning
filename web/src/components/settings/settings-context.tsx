@@ -51,9 +51,10 @@ export const settingsLinks = {
 
 export type SettingsLeaf = keyof typeof settingsLinks;
 
-/** settingsLeaf matches management routes without classifying Channel details or plugin views as Settings. */
+/** settingsLeaf matches management routes without classifying live Channel views or plugin views as Settings. */
 export function settingsLeaf(pathname: string): SettingsLeaf | undefined {
   const path = pathname.replace(/\/$/, "");
+  if (/^\/channels\/[^/]+\/info$/.test(path)) return "channels";
   if (path === "/ai/mcp" || /^\/ai\/mcp\/.+$/.test(path)) return "mcp";
   if (/^\/webhooks\/[^/]+$/.test(path)) return "webhooks";
   if (/^\/admin\/remotes\/[^/]+$/.test(path)) return "remotes";

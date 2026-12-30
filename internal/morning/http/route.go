@@ -127,6 +127,7 @@ func (s *Service) initAPIRouter() {
 	resources := api.Group("/channels/:channelID")
 	resources.GET("/access", s.requestTimeout, s.handleChannelAccess)
 	resources.GET("/directory", s.requestTimeout, s.handleChannelDirectoryState)
+	resources.GET("/delete-preview", s.requestTimeout, s.handleChannelDeletePreview)
 	resources.POST("/sync", s.handleSync)
 	resources.POST("/directory/sync", s.handleSyncChannelDirectory)
 	resources.POST("/reassign-id", s.requestTimeout, s.handleReassignChannelID)

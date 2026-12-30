@@ -7,6 +7,7 @@ import { events } from "@/lib/events";
 import { channelsText } from "@/locales/channels";
 import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
+import { settingsLeaf } from "@/components/settings/settings-context";
 import { createAppRouter } from "./router";
 
 const chatPageMounts = vi.fn();
@@ -350,4 +351,70 @@ it("redirects legacy /outbox attention and sending query params in router before
     expect(router.state.location.pathname).toBe(expectedPath);
     expect(router.state.location.search).toMatchObject(expectedSearch);
   }
+});
+
+it("maps /channels/$channelID/info to the Settings channels leaf and renders under SettingsShell for admins and non-admin API keys", async () => {
+  expect(settingsLeaf("/channels/ch_abc/info")).toBe("channels");
+  expect(settingsLeaf("/channels/ch_abc")).toBeUndefined();
+
+  chooseLocale("zh-Hans");
+  vi.spyOn(events, "subscribe").mockImplementation(() => () => {});
+  vi.spyOn(events, "onResync").mockImplementation(() => () => {});
+  vi.spyOn(client, "GET").mockImplementation(((path: string) => {
+    if (path === "/api/v1/me") {
+      return Promise.resolve({ data: { code: "ok", data: { kind: "apikey", admin: true, channelPermissions: [] } }, response: new Response(null) });
+    }
+    if (path === "/api/v1/channels/{channelID}") {
+      return Promise.resolve({
+        data: { code: "ok", data: { id: "ch_abc", morningID: "mo_local", type: "wechat", name: "微信客服", online: false } },
+        response: new Response(null),
+      });
+    }
+    return Promise.resolve({ data: { code: "ok", data: { items: [], pagination: {} } }, response: new Response(null) });
+  }) as never);
+
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const history = createMemoryHistory({ initialEntries: ["/channels/ch_abc/info"] });
+  const router = createAppRouter(queryClient, history);
+  render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
+
+  const settingsNav = await screen.findByRole("navigation", { name: "设置" });
+  const channelsNavLink = settingsNav.querySelector('a[aria-current="page"]');
+  expect(channelsNavLink?.textContent).toContain("通道");
+  expect(await screen.findByRole("link", { name: channelsText.enterChannel })).toBeTruthy();
+
+  cleanup();
+  queryClient.clear();
+  vi.spyOn(client, "GET").mockImplementation(((path: string) => {
+    if (path === "/api/v1/me") {
+      return Promise.resolve({
+        data: {
+          code: "ok",
+          data: {
+            kind: "apikey",
+            apiKeyID: "key_ro",
+            admin: false,
+            channelAccess: true,
+            allChannels: false,
+            channelPermissions: [{ channelID: "ch_abc", readOnly: true }],
+          },
+        },
+        response: new Response(null),
+      });
+    }
+    if (path === "/api/v1/channels/{channelID}") {
+      return Promise.resolve({
+        data: { code: "ok", data: { id: "ch_abc", morningID: "mo_local", type: "wechat", name: "微信客服", online: true } },
+        response: new Response(null),
+      });
+    }
+    return Promise.resolve({ data: { code: "ok", data: { items: [], pagination: {} } }, response: new Response(null) });
+  }) as never);
+
+  const roQuery = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const roHistory = createMemoryHistory({ initialEntries: ["/channels/ch_abc/info"] });
+  const roRouter = createAppRouter(roQuery, roHistory);
+  render(<QueryClientProvider client={roQuery}><RouterProvider router={roRouter} /></QueryClientProvider>);
+  expect(await screen.findByRole("link", { name: channelsText.enterChannel })).toBeTruthy();
+  expect(screen.queryByRole("navigation", { name: "设置" })).toBeNull();
 });

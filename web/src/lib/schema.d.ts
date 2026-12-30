@@ -669,8 +669,8 @@ export interface paths {
         put: operations["updateChannel"];
         post?: never;
         /**
-         * Delete an offline remote Channel
-         * @description Administrator only. Local and online remote Channels cannot be deleted. Supports disabled and undecided remote Channels. When requireDetached=true, returns 409 Conflict unless the Channel is currently detached (no live route and no active direct-peer offer).
+         * Delete an offline Channel
+         * @description Administrator only. Deletes an offline local or remote Channel; online Channels return 409 Conflict. For enabled managed local Agent Channels, atomically disables the Agent and stops its supervisor before deleting. By default clears L1 directory cache, freezes L2 identity snapshots, writes a tombstone, and retains L2 archived entities and local message backup; pass deleteEntities=true to deep-purge L2 entities/labels/relations and deleteBackup=true to remove local message backup files. When requireDetached=true for a remote Channel, returns 409 Conflict unless detached.
          */
         delete: operations["deleteRemoteChannel"];
         options?: never;
@@ -751,6 +751,26 @@ export interface paths {
          * @description Read a synced contact by Channel and source business key; deleted items return 404. displayName uses the source's synced value; groups lists only synced group memberships and group nicknames, not all source groups. Read the cache by default; flush=1 refreshes only this contact without scanning or refreshing groups; unknown scalar values use zero values.
          */
         get: operations["getContact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/{channelID}/delete-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Channel delete preview
+         * @description Administrator only. Returns deterministic online/remote/local-agent status, directory and identity counts, local backup footprint, and affected automations, webhooks, and pending outbox items before deleting a Channel.
+         */
+        get: operations["getChannelDeletePreview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6287,6 +6307,24 @@ export interface components {
             sha256: string;
             /** @description Title is an optional display title; the host still draws the Channel name. */
             title?: string;
+        };
+        "http.ChannelDeletePreviewResp": {
+            affectedAutomations?: components["schemas"]["http.AffectedItemResp"][];
+            affectedOutbox?: components["schemas"]["http.AffectedItemResp"][];
+            affectedWebhooks?: components["schemas"]["http.AffectedItemResp"][];
+            backupBytes?: number;
+            contactsCount?: number;
+            /** @enum {string} */
+            detachedReason?: "source_removed" | "withdrawn";
+            groupsCount?: number;
+            hasActiveRemoteOffer?: boolean;
+            hasBackup?: boolean;
+            identitiesCount?: number;
+            impact?: components["schemas"]["http.ChannelImpactCountsResp"];
+            localAgent?: boolean;
+            localAgentEnabled?: boolean;
+            online?: boolean;
+            remote?: boolean;
         };
         "http.ChannelIconResp": {
             /** @enum {string} */
@@ -12400,6 +12438,18 @@ export interface components {
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.ChannelAccessResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_ChannelDeletePreviewResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.ChannelDeletePreviewResp"];
             /** @description Message is an optional result description. */
             message?: string;
         };
@@ -19453,12 +19503,16 @@ export interface operations {
     deleteRemoteChannel: {
         parameters: {
             query?: {
-                /** @description When true, require the Channel to be detached before deletion (returns 409 if recovered) */
+                /** @description When true, require a remote Channel to be detached before deletion (returns 409 if recovered) */
                 requireDetached?: boolean;
+                /** @description When true, also permanently delete L2 identities, labels, person links, and relations for this Channel */
+                deleteEntities?: boolean;
+                /** @description When true (local Channels only), also delete the local message backup directory on disk */
+                deleteBackup?: boolean;
             };
             header?: never;
             path: {
-                /** @description Remote Channel ID */
+                /** @description Channel ID */
                 channelID: string;
             };
             cookie?: never;
@@ -19474,7 +19528,7 @@ export interface operations {
                     "application/json": components["schemas"]["http.Response"];
                 };
             };
-            /** @description Invalid Channel ID or local Channel cannot be deleted */
+            /** @description Invalid Channel ID */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -19492,7 +19546,7 @@ export interface operations {
                     "application/json": components["schemas"]["http.Response"];
                 };
             };
-            /** @description Channel is online or no longer detached */
+            /** @description Channel is online, local Agent supervisor cannot be stopped, or remote Channel is no longer detached */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19800,6 +19854,73 @@ export interface operations {
                 };
             };
             /** @description Business or storage failure; do not blindly retry writes */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    getChannelDeletePreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel ID */
+                channelID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_ChannelDeletePreviewResp"];
+                };
+            };
+            /** @description Invalid Channel ID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Channel not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
             default: {
                 headers: {
                     [name: string]: unknown;

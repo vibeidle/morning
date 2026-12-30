@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	stderrors "errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -563,6 +564,66 @@ func (s *Service) DeleteMessageBackup(ctx context.Context, id base.ChannelID) er
 	}
 
 	return os.RemoveAll(filepath.Join(b.home, string(id)))
+}
+
+// detachMessageBackup stops any active backup worker and closes open handles for id without removing files on disk.
+func (s *Service) detachMessageBackup(id base.ChannelID) {
+	b := s.backups
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	e := b.entries[id]
+	if e != nil {
+		delete(b.entries, id)
+	}
+	b.mu.Unlock()
+	if e == nil {
+		return
+	}
+	e.operation.Lock()
+	defer e.operation.Unlock()
+	b.stopEntry(e)
+	s.sessionTargets.SetBackupEnabled(id, false)
+	s.sessionTargets.InvalidateChannel(id)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle != nil {
+		_ = e.handle.Close()
+		e.handle = nil
+		e.migrated = false
+		e.indexProbed = false
+		e.indexState = db.BackupIndexState{}
+	}
+}
+
+// backupFootprint reports whether local backup files exist on disk for id and their total byte size.
+func (s *Service) backupFootprint(id base.ChannelID) (bool, *int64) {
+	b := s.backups
+	if b == nil || b.home == "" {
+		return false, nil
+	}
+	dir := filepath.Join(b.home, string(id))
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return false, nil
+	}
+	var total int64
+	hasFile := false
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
+			return nil
+		}
+		hasFile = true
+		if fi, statErr := d.Info(); statErr == nil {
+			total += fi.Size()
+		}
+		return nil
+	})
+	if !hasFile {
+		return false, nil
+	}
+	return true, &total
 }
 
 // MessageBackupProgress returns a read-only summary, with zero progress when no backup directory exists.
