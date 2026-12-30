@@ -88,7 +88,7 @@ func TestBuiltinCatalogGate(t *testing.T) {
 	t.Parallel()
 	databasetest.RunConfig(t, func(t *testing.T, connection database.Config) {
 		app := startAssembledApp(t, connection)
-		want := map[string]int{"doc": 6, "table": 9, "inbox": 1, "channel": 5, "local_agent": 2, "message": 3, "identity": 6, "directory": 1, "person": 2, "outbox": 4, "file": 3, "plugin": 9, "bot": 4, "automation": 3, "run": 2, "attention": 1, "pending_action": 1, "analyze": 2, "model": 3, "skill": 2, "httptool": 2, "storage": 2, "apikey": 2, "remote": 2, "webhook": 2, "system": 3, "chat": 3, "mcp": 5}
+		want := map[string]int{"doc": 6, "table": 9, "inbox": 1, "channel": 5, "local_agent": 2, "message": 3, "identity": 6, "directory": 1, "person": 2, "outbox": 4, "file": 3, "plugin": 9, "bot": 4, "automation": 3, "run": 2, "attention": 1, "pending_action": 1, "analyze": 3, "model": 3, "skill": 2, "httptool": 2, "storage": 2, "apikey": 2, "remote": 2, "webhook": 2, "system": 3, "chat": 3, "mcp": 5}
 		got := map[string]int{}
 		var direct []string
 		byID := map[string]gateTool{}
@@ -126,8 +126,8 @@ func TestBuiltinCatalogGate(t *testing.T) {
 		for _, n := range got {
 			total += n
 		}
-		if total != 90 {
-			t.Errorf("domain tools = %d, want 90", total)
+		if total != 91 {
+			t.Errorf("domain tools = %d, want 91", total)
 		}
 		if once, ok := byID["automation.once"]; ok {
 			t.Errorf("removed legacy plugin follow-up tool automation.once must not be registered: %+v", once)
@@ -313,6 +313,7 @@ func TestCatalogRecall100Intents(t *testing.T) {
 			{q: "cancel a running job", want: "run.manage"},
 			{q: "delete a run", want: "run.manage", domain: "run"},
 			{q: "chunk and extract records from a session", want: "analyze.map"},
+			{q: "reduce and synthesize a large table", want: "analyze.reduce"},
 			{q: "start a one-off session analysis summary report", want: "analyze.summarize"},
 			{q: "list available models", want: "model.list"},
 			{q: "test model connectivity", want: "model.check"},
@@ -364,8 +365,8 @@ func TestCatalogRecall100Intents(t *testing.T) {
 			{q: "lead", want: "crm.score_lead", domain: "crm", kind: "read"},
 			{q: "sync contacts", want: "crm.sync_contacts", kind: "write"},
 		}
-		if len(intents) != 111 {
-			t.Fatalf("intent set has %d entries, want 111", len(intents))
+		if len(intents) != 112 {
+			t.Fatalf("intent set has %d entries, want 112", len(intents))
 		}
 		covered := map[string]bool{}
 		for _, intent := range intents {
@@ -481,7 +482,7 @@ func TestAnalyzeSummarySkillToolReferencesExistInCatalog(t *testing.T) {
 				t.Errorf("built-in skill %s references unregistered tool %q", model.SkillAnalyzeSummaryID, ref)
 			}
 		}
-		for _, required := range []string{"directory.search", "identity.get", "doc.search", "analyze.map"} {
+		for _, required := range []string{"directory.search", "identity.get", "doc.search", "analyze.map", "analyze.reduce"} {
 			if !slices.Contains(refs, required) {
 				t.Errorf("built-in skill %s missing expected tool reference %q (found: %v)", model.SkillAnalyzeSummaryID, required, refs)
 			}

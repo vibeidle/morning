@@ -362,6 +362,16 @@ func buildReplyAnchors(msgs []model.Message) map[string]model.Message {
 	return anchors
 }
 
+// analysisInputBudget returns the safe model input token budget after subtracting prompt/schema overhead.
+// When ContextWindow is unknown (<= 0), fallbackBudget is returned unchanged.
+func analysisInputBudget(resolvedModel llm.ResolvedModel, overheadTokens, fallbackBudget int64) int64 {
+	if resolvedModel.Info.ContextWindow <= 0 {
+		return fallbackBudget
+	}
+	modelInputLimit := resolvedModel.Info.AnalysisInputLimit()
+	return max(int64(minSafeModelChunkBudget), modelInputLimit-overheadTokens)
+}
+
 func (s *Service) resolveEffectiveChunkBudget(resolvedModel llm.ResolvedModel, prompt string, cfg *mapPreparedConfig) int64 {
 	budget := s.chunkBudget
 	if budget <= 0 {
@@ -370,15 +380,13 @@ func (s *Service) resolveEffectiveChunkBudget(resolvedModel llm.ResolvedModel, p
 	if resolvedModel.Info.ContextWindow <= 0 {
 		return budget
 	}
-	modelInputLimit := resolvedModel.Info.AnalysisInputLimit()
 	overhead := int64(chunkPromptBaseOverhead) + llm.EstimateTokens(prompt)
 	if cfg != nil {
 		overhead += llm.EstimateTokens(string(cfg.outputSchema))
 		overhead += llm.EstimateTokens(cfg.selectOptionGuidance)
 		overhead += int64(cfg.overlap) * overlapMessageTokenReserve
 	}
-	safeModelBudget := max(int64(minSafeModelChunkBudget), modelInputLimit-overhead)
-	return min(budget, safeModelBudget)
+	return min(budget, analysisInputBudget(resolvedModel, overhead, budget))
 }
 
 type mapPreparedConfig struct {

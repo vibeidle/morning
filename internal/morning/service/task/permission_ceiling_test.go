@@ -33,6 +33,7 @@ func TestActionExecutionContextEnforcesPermissionCeiling(t *testing.T) {
 			{"doc.write", false},
 			{"table.upsert", false},
 			{"analyze.map", false},
+			{"analyze.reduce", true},
 			{"call", false},
 			{"execute", false},
 		} {

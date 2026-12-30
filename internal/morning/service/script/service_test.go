@@ -1184,3 +1184,91 @@ func TestExecuteAnalyzeMapGuardsM1M2M3(t *testing.T) {
 		}
 	})
 }
+
+func TestExecuteRejectsAnalyzeReduce(t *testing.T) {
+	t.Parallel()
+	databasetest.RunSQLite(t, func(t *testing.T, h *database.Handle) {
+		var reduceCalls int
+		var modelCalls int
+		service, catalog, _, _, ctx := fixture(t, h, func(reg *agenttool.Registry, _ *morningtool.Catalog, _ *accounts) {
+			if err := reg.Register(agenttool.Entry{
+				Definition: agenttool.ToolDefinition{
+					ID:             "analyze.reduce",
+					Name:           "Hierarchical table reduction",
+					ReadOnly:       true,
+					TimeoutSeconds: 1800,
+					InputSchema:    jsontext.Value(`{"type":"object","additionalProperties":true}`),
+				},
+				Execute: func(_ context.Context, _ agenttool.ResolvedTool, _ jsontext.Value) (string, error) {
+					reduceCalls++
+					return `{"coverage":{"complete":true},"events":[],"omittedTopClusters":[]}`, nil
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		service.model = fixtureModel(func(_ context.Context, req llm.Request, _ func(llm.Event) error) (llm.Response, error) {
+			modelCalls++
+			if len(req.Messages) == 1 {
+				return call("call", jsontext.Value(`{"name":"analyze.reduce","args":{}}`)), nil
+			}
+			return answer("reduce_done"), nil
+		})
+
+		assertRejected := func(label string, err error) {
+			t.Helper()
+			if err == nil {
+				t.Fatalf("%s: expected rejection, got nil", label)
+			}
+			if !agenttool.IsCorrectable(err) || !errors.Is(err, errors.ErrInvalidArgument) {
+				t.Fatalf("%s: expected Correctable ErrInvalidArgument, got %v (correctable=%v)", label, err, agenttool.IsCorrectable(err))
+			}
+			if !strings.Contains(err.Error(), "analyze.reduce cannot be called inside execute (240s deadline); call analyze.reduce directly via call") {
+				t.Fatalf("%s: unexpected error message: %v", label, err)
+			}
+		}
+
+		_, err := service.Run(ctx, request(`export default () => morning.call("analyze.reduce", {table:"/collections/x",prompt:"p"})`))
+		assertRejected("temp execute direct", err)
+
+		_, err = service.Run(ctx, request(`export default () => morning.agent.run({prompt:"reduce",tools:["analyze.reduce"],maxSteps:2}).text`))
+		assertRejected("temp execute agent.run", err)
+
+		nestedReq := request(`export default () => morning.call("execute", {code: 'export default () => morning.call("analyze.reduce", {})'}, {channel: "x"})`)
+		nestedReq.Installed, nestedReq.RunOwned = true, true
+		_, err = service.Run(ctx, nestedReq)
+		assertRejected("nested execute with channel", err)
+
+		nestedAgentReq := request(`export default () => morning.call("execute", {code: 'export default () => morning.agent.run({prompt:"reduce",tools:["analyze.reduce"],maxSteps:2}).text'})`)
+		nestedAgentReq.Installed, nestedAgentReq.RunOwned = true, true
+		_, err = service.Run(ctx, nestedAgentReq)
+		assertRejected("nested execute agent.run", err)
+
+		if reduceCalls != 0 || modelCalls != 0 {
+			t.Fatalf("blocked execute paths leaked calls: reduceCalls=%d modelCalls=%d", reduceCalls, modelCalls)
+		}
+
+		autoReq := request(`export default () => morning.call("analyze.reduce", {})`)
+		autoReq.RunOwned = true
+		if _, err := service.Run(ctx, autoReq); err != nil {
+			t.Fatalf("RunOwned script calling analyze.reduce must succeed, got %v", err)
+		}
+
+		installedReq := request(`export default () => morning.call("analyze.reduce", {})`)
+		installedReq.Installed = true
+		if _, err := service.Run(ctx, installedReq); err != nil {
+			t.Fatalf("installed function calling analyze.reduce must succeed, got %v", err)
+		}
+
+		resolved, callArgs, err := catalog.ResolveCall(ctx, agenttool.ResolvedTool{ID: "call"}, jsontext.Value(`{"name":"analyze.reduce","args":{}}`))
+		if err != nil {
+			t.Fatalf("ResolveCall(analyze.reduce): %v", err)
+		}
+		if _, _, err := catalog.ExecuteWithReceipt(ctx, resolved, callArgs); err != nil {
+			t.Fatalf("direct call analyze.reduce failed: %v", err)
+		}
+		if reduceCalls != 3 {
+			t.Fatalf("expected 3 allowed analyze.reduce calls, got %d", reduceCalls)
+		}
+	})
+}
