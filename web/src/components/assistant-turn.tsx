@@ -10,7 +10,7 @@ import { BotAvatar } from "@/components/bots/bot-avatar";
 import { EntityMentionChip } from "@/components/entity-mention-chip";
 import { decodeWorkspaceMentionPath, parsePromptSegments } from "@/lib/prompt-mentions";
 import { parseRouterTarget, workspaceLink } from "@/lib/workspace";
-import { MediaView } from "@/components/media";
+import { MediaView } from "@/components/conversation/media/media-view";
 import { Button } from "@/components/ui/button";
 import { Badge, LoadError } from "@/components/ui/display";
 import { client, unwrap, type Message, type Page, type Submessage, type SubmessagePage } from "@/lib/api";

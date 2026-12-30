@@ -172,6 +172,7 @@ export type ChannelWorkspaceController = {
   messageMenuActions: ResolvedPluginAction[];
   contextActions: MorningContextAction[];
   toggleAside: () => void;
+  closeAside: () => void;
   openAsidePanel: (pluginName: string, panelID: string, actionEvent?: ViewHeaderActionEvent) => void;
   invokeHeaderAction: (action: ResolvedHeaderAction) => void;
   invokePluginAction: (
@@ -637,6 +638,10 @@ export function ChannelWorkspace() {
     setAsideOpen((prev) => !prev);
   }, []);
 
+  const closeAside = useCallback(() => {
+    setAsideOpen(false);
+  }, []);
+
   const openAsidePanel = useCallback(
     (pluginName: string, panelID: string, actionEvent?: ViewHeaderActionEvent) => {
       const key = `${pluginName}/${panelID}`;
@@ -782,6 +787,7 @@ export function ChannelWorkspace() {
     messageMenuActions,
     contextActions,
     toggleAside,
+    closeAside,
     openAsidePanel,
     invokeHeaderAction,
     invokePluginAction,
@@ -815,6 +821,7 @@ export function ChannelWorkspace() {
     messageMenuActions,
     contextActions,
     toggleAside,
+    closeAside,
     openAsidePanel,
     invokeHeaderAction,
     invokePluginAction,
@@ -905,7 +912,7 @@ export function ChannelWorkspace() {
         {showSidebar && dockedOpen && !drawerOpen && (
           <aside
             aria-label={sidebarAriaLabel}
-            className="hidden w-[236px] shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground subnav:flex wide:w-[236px]"
+            className="hidden w-[240px] shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground subnav:flex wide:w-[240px]"
           >
             {renderSidebar()}
           </aside>
@@ -921,7 +928,7 @@ export function ChannelWorkspace() {
               ref={drawerRef}
               role="dialog"
               aria-label={sidebarAriaLabel}
-              className="absolute inset-y-0 left-0 z-40 flex w-[236px] max-w-[85%] flex-col border-r bg-sidebar text-sidebar-foreground shadow-peek subnav:hidden"
+              className="absolute inset-y-0 left-0 z-40 flex w-[240px] max-w-[85%] flex-col border-r bg-sidebar text-sidebar-foreground shadow-peek subnav:hidden"
             >
               {renderSidebar(() => setDrawerOpen(false))}
             </aside>

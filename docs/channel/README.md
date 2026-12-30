@@ -64,3 +64,11 @@ Useful scaffold flags:
 - `--transport stdio|ws|yamux` (defaults to `stdio`, or `yamux` for `go`)
 - `--tier t0|t2|t3` (defaults to `t2`)
 - `--with-ui` to include a zero-build `ui://manifest` view
+
+## Built-In Conversation View & Standard Payload Fields
+
+IM Channels that declare `{"builtinView": "conversation"}` in `ui://manifest` (or omit `ui://manifest` entirely) render directly in morning's built-in Conversation View without shipping a custom frontend bundle. Minimal Channels that only populate `content` and `media` work out of the box with graceful fallbacks; Channels can progressively populate optional standard payload schemas in [openapi.json](openapi.json) (`MessagePayload` and `SessionPayload`, also typed in Go via `pkg/channel/content`) to unlock rich components:
+
+- **`Message.payload` (`MessagePayload`)**: `quote` (jumpable reply & excerpt highlights), `link` (`kind`: `article|video|live|product|post|music|app`, `aspectRatio`, `metrics`, `status`), `location` (map preview & live location), `contact`, `forward` (nested multi-level viewer), `transcript` / `transcriptState`, `entities` (UTF-16 rich text formatting, code blocks, spoilers, mentions, custom emoji), `sender` (`handle`, `title`, `role`, `bot`, `avatar`), `meta` (`editedAt`, `pinned`, `delivery`, `albumID`, `recalled`), `mediaHints` (index-aligned per-attachment `waveform`, `spoiler`, `presentation`, `preview`), `forwardOrigin`, `reactions`, `poll`, `notice`, `announcement`, `call`, `payment`, `inlineKeyboard`, `post`, and `event` (standardized system event `kind`).
+- **`Session.payload` (`SessionPayload`)**: `chatType`, `handle`, `description`, `pinned`, `muted`, `archived`, `unreadCount`, `unreadMentionsCount`, `lastReadMessageID`, `memberCount`, `onlineCount`, `online`, `pinnedMessages`, and `readOnlyReason`.
+- All new payload fields are optional and backward-compatible with Channel Protocol v1; `Message.type` and `Media` stay unchanged, and unknown or malformed fields degrade gracefully.

@@ -23,9 +23,9 @@ describe("payloadOf", () => {
   it("ignores absent, malformed and out-of-range fields", () => {
     expect(payloadOf(undefined)).toEqual({});
     expect(payloadOf("nope")).toEqual({});
-    expect(payloadOf({ location: { latitude: 95, longitude: 181 } }).location).toEqual({ latitude: undefined, longitude: undefined, name: undefined, address: undefined, scale: undefined });
+    expect(payloadOf({ location: { latitude: 95, longitude: 181 } }).location).toBeUndefined();
     expect(payloadOf({ location: "某地" }).location).toBeUndefined();
-    expect(payloadOf({ forward: { items: ["nope", 3] } }).forward).toEqual({ title: undefined });
+    expect(payloadOf({ forward: { items: ["nope", 3] } }).forward).toBeUndefined();
   });
 
   it("accepts only absolute HTTP(S) links", () => {

@@ -5,13 +5,28 @@ import { useCallback, useMemo, useRef, useState, type Dispatch, type SetStateAct
 import { toast } from "sonner";
 import { channelPlatformActions } from "@/components/channel/channel-platform-actions";
 import { ChannelPluginHeaderActions, useChannelDraftInserter, useChannelWorkspace } from "@/components/channel/channel-workspace";
-import { SessionDetailDrawer } from "@/components/channel/session-detail-drawer";
-import { SessionFindBar, SessionFindButton } from "@/components/channel/session-find-bar";
+import {
+  INITIAL_SESSION_FIND_STATE,
+  SessionFindBar,
+  SessionFindButton,
+  type SessionFindState,
+} from "@/components/channel/session-find-bar";
+import { SessionInspector } from "@/components/channel/session-inspector";
 import { ChatTranscript, defaultTranscriptStyle } from "@/components/chat-transcript";
 import { SearchInput } from "@/components/common";
 import { ComposerBox } from "@/components/composer-box";
+import {
+  ConversationLightboxContext,
+  FloatingPills,
+  MediaLightbox,
+  MessageRow,
+  PinnedBar,
+  SelectionBar,
+  ThreadDrawer,
+  type LightboxMediaItem,
+  type OpenLightboxOptions,
+} from "@/components/conversation";
 import { PageHeader } from "@/components/layout/page";
-import { MessageItem } from "@/components/message";
 import { SourceAvatar } from "@/components/source-avatar";
 import { SummarizeDialog } from "@/components/summarize-dialog";
 import { Button } from "@/components/ui/button";
@@ -24,21 +39,42 @@ import { messagesKey, readSessionPage, resetLatestMessageWindow, sessionCwd, ses
 import { chatLink, type ChatSearchParams } from "@/lib/chat-link";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { useChatViewport } from "@/lib/chat-viewport";
+import {
+  sameSearchParams,
+  useConversationSessionState,
+  useConversationWindowLifecycle,
+  type FlashTarget,
+  type PendingRestore,
+  type ReturnSpot,
+  type RightPanelState,
+} from "@/lib/conversation-state";
 import { channelOf, useEvents, type CloudEvent } from "@/lib/events";
 import { useComposerAttachments } from "@/lib/file-upload";
 import { patchLive, refreshLive } from "@/lib/live-cache";
 import { isLocalAgentChannelType } from "@/lib/local-agents";
+import type { Contact, Quote } from "@/lib/message-payload";
+import { formatSelectionMarkdown, formatSelectionText } from "@/lib/message-text";
 import { retryPage } from "@/lib/query";
+import { sessionPayloadOf } from "@/lib/session-payload";
+import { buildTimelineRows } from "@/lib/timeline";
 import { useTransientFlag } from "@/lib/use-transient-flag";
-import { cn, compareTime, formatRelative } from "@/lib/utils";
+import { cn, compareTime, formatDateTime, formatRelative } from "@/lib/utils";
+import { formatIdentityURI } from "@/lib/workspace";
 import { channelsText } from "@/locales/channels";
 import { chatText } from "@/locales/chat";
+import { conversationText } from "@/locales/conversation";
 import { formatMessage } from "@/locales/format-message";
 import { liveCopy } from "@/locales/operations-copy";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
 import { shared } from "@/locales/shared";
 import { shellText } from "@/locales/workspace";
+
+type LightboxHostState = {
+  items: LightboxMediaItem[];
+  startIndex: number;
+  options?: OpenLightboxOptions;
+};
 
 /** SessionAvatar uses the session's own avatarURL when supplied, falling back to the synced group or contact avatar. */
 function SessionAvatar({ channelID, session, id, size }: { channelID: string; session?: Session; id: string; size: number }) {
@@ -190,37 +226,111 @@ function removeMessage(data: MessagePages | undefined, id: string): MessagePages
   return { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.filter((m) => m.id !== id) })) };
 }
 
-/** Conversation keeps the unsent draft, reply target and sender labels when a new location or filter resets the reading window. */
+/**
+ * Conversation hosts session-scoped persistent state above ConversationTarget so jumps,
+ * filters, and return-stack restores preserve draft, search results, inspector/thread panel,
+ * and the single top-level MediaLightbox.
+ */
 export function Conversation({ channel, sessionID }: { channel: Channel; sessionID: string }) {
   const search = useSearch({ strict: false }) as ChatSearchParams;
   const { message, at, date, start, end, sender, type } = search;
+  const workspace = useChannelWorkspace();
+
   const [text, setText] = useState("");
   const [media, setMedia] = useState<Message["media"]>([]);
   const [replyTarget, setReplyTarget] = useState<Message>();
   const [senderLabels, setSenderLabels] = useState<Record<string, string>>({});
+  const [findState, setFindState] = useState<SessionFindState>(INITIAL_SESSION_FIND_STATE);
+  const [lightboxState, setLightboxState] = useState<LightboxHostState | null>(null);
+  const lightboxStateRef = useRef<LightboxHostState | null>(null);
+  lightboxStateRef.current = lightboxState;
+
+  const sessionState = useConversationSessionState({
+    channelID: channel.id,
+    sessionID,
+    asideOpen: workspace?.asideOpen,
+    closeAside: workspace?.closeAside,
+  });
+
+  const openLightbox = useCallback(
+    (items: LightboxMediaItem[], startIndex = 0, options?: OpenLightboxOptions) => {
+      const next = { items, startIndex, options };
+      lightboxStateRef.current = next;
+      setLightboxState(next);
+    },
+    [],
+  );
+
+  const closeLightbox = useCallback(() => {
+    const prev = lightboxStateRef.current;
+    lightboxStateRef.current = null;
+    setLightboxState(null);
+    prev?.options?.onClose?.();
+  }, []);
+
+  const lightboxController = useMemo(
+    () => ({ openLightbox, closeLightbox }),
+    [openLightbox, closeLightbox],
+  );
+
   const conversationKey = `${channel.id}/${sessionID}`;
   const windowKey = `${message ?? ""}/${at ?? ""}/${date ?? ""}/${start ?? ""}/${end ?? ""}/${sender ?? ""}/${type ?? ""}`;
+
   return (
-    <ConversationTarget
-      key={`${conversationKey}/${windowKey}`}
-      channel={channel}
-      sessionID={sessionID}
-      messageID={message}
-      at={at}
-      date={date}
-      start={start}
-      end={end}
-      senderID={sender}
-      type={type}
-      text={text}
-      setText={setText}
-      media={media}
-      setMedia={setMedia}
-      replyTarget={replyTarget}
-      setReplyTarget={setReplyTarget}
-      senderLabels={senderLabels}
-      setSenderLabels={setSenderLabels}
-    />
+    <ConversationLightboxContext.Provider value={lightboxController}>
+      <ConversationTarget
+        key={`${conversationKey}/${windowKey}`}
+        channel={channel}
+        sessionID={sessionID}
+        messageID={message}
+        at={at}
+        date={date}
+        start={start}
+        end={end}
+        senderID={sender}
+        type={type}
+        text={text}
+        setText={setText}
+        media={media}
+        setMedia={setMedia}
+        replyTarget={replyTarget}
+        setReplyTarget={setReplyTarget}
+        senderLabels={senderLabels}
+        setSenderLabels={setSenderLabels}
+        returnStack={sessionState.returnStack}
+        pushReturnSpot={sessionState.pushReturnSpot}
+        popReturnSpot={sessionState.popReturnSpot}
+        clearReturnStack={sessionState.clearReturnStack}
+        pendingRestore={sessionState.pendingRestore}
+        beginRestore={sessionState.beginRestore}
+        clearPendingRestore={sessionState.clearPendingRestore}
+        findState={findState}
+        setFindState={setFindState}
+        activeRightPanel={sessionState.activeRightPanel}
+        setRightPanel={sessionState.setRightPanel}
+        flashTarget={sessionState.flashTarget}
+        triggerFlash={sessionState.triggerFlash}
+        queueFlash={sessionState.queueFlash}
+        consumePendingFlash={sessionState.consumePendingFlash}
+        pinnedIndex={sessionState.pinnedIndex}
+        setPinnedIndex={sessionState.setPinnedIndex}
+        unreadAnchorID={sessionState.unreadAnchorID}
+        unreadComputedRef={sessionState.unreadComputedRef}
+        setUnreadAnchorID={sessionState.setUnreadAnchorID}
+      />
+
+      {lightboxState && (
+        <MediaLightbox
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) closeLightbox();
+          }}
+          items={lightboxState.items}
+          startIndex={lightboxState.startIndex}
+          onJumpToMessage={lightboxState.options?.onJumpToMessage}
+        />
+      )}
+    </ConversationLightboxContext.Provider>
   );
 }
 
@@ -242,6 +352,26 @@ type ConversationProps = {
   setReplyTarget: Dispatch<SetStateAction<Message | undefined>>;
   senderLabels: Record<string, string>;
   setSenderLabels: Dispatch<SetStateAction<Record<string, string>>>;
+  returnStack: ReturnSpot[];
+  pushReturnSpot: (spot: ReturnSpot) => void;
+  popReturnSpot: () => ReturnSpot | undefined;
+  clearReturnStack: () => void;
+  pendingRestore: PendingRestore | null;
+  beginRestore: (spot: ReturnSpot) => void;
+  clearPendingRestore: () => void;
+  findState: SessionFindState;
+  setFindState: Dispatch<SetStateAction<SessionFindState>>;
+  activeRightPanel: RightPanelState;
+  setRightPanel: (updater: RightPanelState | ((prev: RightPanelState) => RightPanelState)) => void;
+  flashTarget: FlashTarget | null;
+  triggerFlash: (messageID: string, excerpt?: string) => void;
+  queueFlash: (messageID: string, excerpt?: string) => void;
+  consumePendingFlash: (messageID: string) => string | undefined;
+  pinnedIndex: number;
+  setPinnedIndex: Dispatch<SetStateAction<number>>;
+  unreadAnchorID?: string;
+  unreadComputedRef: React.MutableRefObject<boolean>;
+  setUnreadAnchorID: Dispatch<SetStateAction<string | undefined>>;
 };
 
 function ConversationTarget(props: ConversationProps) {
@@ -265,8 +395,8 @@ function ConversationTarget(props: ConversationProps) {
 }
 
 /**
- * ConversationWindow renders the session stream with date-jump calendar, 4-branch search,
- * group-member drawer, hover Reply -> anchorMessageID on ComposerBox, and quiet read-only bars.
+ * ConversationWindow renders the v2 IM conversation stream with pinned bar, return-stack
+ * navigation, multi-select copy, unified right panel (Inspector / Thread), and Esc arbitration.
  */
 function ConversationWindow({
   channel,
@@ -286,6 +416,26 @@ function ConversationWindow({
   setReplyTarget,
   senderLabels,
   setSenderLabels,
+  returnStack,
+  pushReturnSpot,
+  popReturnSpot,
+  clearReturnStack,
+  pendingRestore,
+  beginRestore,
+  clearPendingRestore,
+  findState,
+  setFindState,
+  activeRightPanel,
+  setRightPanel,
+  flashTarget,
+  triggerFlash,
+  queueFlash,
+  consumePendingFlash,
+  pinnedIndex,
+  setPinnedIndex,
+  unreadAnchorID,
+  unreadComputedRef,
+  setUnreadAnchorID,
   attempt,
   sourceChanged,
   restart,
@@ -297,15 +447,18 @@ function ConversationWindow({
   const navigate = useNavigate();
   const { user, isAdmin } = useSession();
   const workspace = useChannelWorkspace();
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const [summarizeOpen, setSummarizeOpen] = useState(false);
+
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIDs, setSelectedIDs] = useState<Set<string>>(() => new Set());
+  const lastSelectedIDRef = useRef<string | undefined>(undefined);
 
   const localAgent = isLocalAgentChannelType(channel.type);
   const builtinView = channel.uiManifest?.builtinView;
   const transcriptStyle = defaultTranscriptStyle(channel.type, builtinView);
 
   const [newMessage, setNewMessage] = useState(false);
+  const [newMessageCount, setNewMessageCount] = useState(0);
   const [announcement, setAnnouncement] = useState<{ sender?: string; content: string }>();
 
   const toolsQuery = useQuery({
@@ -327,6 +480,28 @@ function ConversationWindow({
   });
   const { locating, jumpingDate, strictRange, filtered, dateFallback, target, session, messages, items, source, atNewest, failure, sourceConflict, key } = history;
   const isFilteredOrJumped = locating || filtered;
+  const sessionPayload = useMemo(() => sessionPayloadOf(session.data?.payload), [session.data?.payload]);
+
+  const prevAlbumKeysRef = useRef<Map<string, string>>(new Map());
+  const timelineResult = useMemo(() => {
+    if (transcriptStyle !== "im") return undefined;
+    const res = buildTimelineRows(items, {
+      unreadBeforeMessageID: unreadAnchorID,
+      prevAlbumKeyByMessageID: prevAlbumKeysRef.current,
+    });
+    prevAlbumKeysRef.current = res.albumKeyByMessageID;
+    return res;
+  }, [transcriptStyle, items, unreadAnchorID]);
+
+  const resolveRowID = useCallback(
+    (id: string) => timelineResult?.rowKeyByMessageID.get(id) ?? id,
+    [timelineResult],
+  );
+
+  const currentSearchParams = useMemo<ChatSearchParams>(
+    () => ({ message: messageID, at, date, start, end, sender: senderID, type }),
+    [messageID, at, date, start, end, senderID, type],
+  );
 
   const senderOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -345,9 +520,104 @@ function ConversationWindow({
     : notice === "original-unavailable" ? formatMessage(chatText.originalUnavailable, { fallback: target.data?.time ? chatText.showingMessagesNearThatTime : chatText.openedTheLatestMessages })
     : undefined;
   const retryMessages = () => target.error || sourceConflict ? restart() : retryPage(messages, locating ? restart : messages.refetch);
-  const { scroller, content, topSentinel, bottomSentinel, located, detached, scrollEvents, followLatest, scanExhausted, continueScan } = useChatViewport(history, messageID);
+
+  const restoreTarget = useMemo(() => {
+    if (!pendingRestore) return null;
+    const onSpotWindow = sameSearchParams(pendingRestore.spot.searchParams, currentSearchParams);
+    const onFallbackLocate = locating && messageID === pendingRestore.spot.messageID;
+    if (!onSpotWindow && !onFallbackLocate) return null;
+    return {
+      messageID: pendingRestore.spot.messageID,
+      offsetTopPx: pendingRestore.spot.offsetTopPx,
+      seq: pendingRestore.seq,
+    };
+  }, [pendingRestore, currentSearchParams, locating, messageID]);
+
+  const handleRestoreApplied = useCallback(() => {
+    clearPendingRestore();
+  }, [clearPendingRestore]);
+
+  const {
+    scroller,
+    content,
+    topSentinel,
+    bottomSentinel,
+    located,
+    detached,
+    scrollEvents,
+    followLatest,
+    scanExhausted,
+    continueScan,
+    captureSpot,
+    scrollToMessage,
+  } = useChatViewport(history, messageID, {
+    resolveRowID,
+    restoreTarget,
+    onRestoreApplied: handleRestoreApplied,
+    onUserScroll: clearPendingRestore,
+  });
+
   const atNewestRef = useRef(atNewest);
   atNewestRef.current = atNewest;
+  const detachedRef = useRef(detached);
+  detachedRef.current = detached;
+
+  const handleClearNewMessages = useCallback(() => {
+    setNewMessage(false);
+    setNewMessageCount(0);
+  }, []);
+
+  const handleFallbackLocate = useCallback(
+    (targetID: string, targetTime?: string) => {
+      void navigate({
+        ...chatLink({ channelID, sessionID, messageID: targetID, at: targetTime }),
+        replace: true,
+      });
+    },
+    [navigate, channelID, sessionID],
+  );
+
+  const handleClearReply = useCallback(() => setReplyTarget(undefined), [setReplyTarget]);
+  const handleCloseFind = useCallback(() => setFindState((prev) => ({ ...prev, open: false })), [setFindState]);
+  const handleCloseRightPanel = useCallback(() => setRightPanel({ kind: "none" }), [setRightPanel]);
+
+  useConversationWindowLifecycle({
+    items,
+    messagesSuccess: messages.isSuccess,
+    messagesFetching: messages.isFetching,
+    hasPreviousPage: Boolean(messages.hasPreviousPage),
+    atNewest,
+    detached,
+    isFilteredOrJumped,
+    onClearNewMessages: handleClearNewMessages,
+    filtered,
+    sessionLoaded: Boolean(session.data),
+    sessionFetching: session.isFetching,
+    sessionPayload,
+    unreadComputedRef,
+    setUnreadAnchorID,
+    pendingRestore,
+    currentSearchParams,
+    locating,
+    located,
+    messageID,
+    failure,
+    scanExhausted,
+    onFallbackLocate: handleFallbackLocate,
+    clearPendingRestore,
+    flashTarget,
+    triggerFlash,
+    consumePendingFlash,
+    selectMode,
+    setSelectMode,
+    setSelectedIDs,
+    hasReplyTarget: Boolean(replyTarget),
+    clearReplyTarget: handleClearReply,
+    findOpen: findState.open,
+    closeFind: handleCloseFind,
+    rightPanelOpen: activeRightPanel.kind !== "none",
+    closeRightPanel: handleCloseRightPanel,
+  });
 
   const updateSearch = useCallback((patch: Partial<ChatSearchParams>) => {
     const next: ChatSearchParams = {
@@ -368,10 +638,92 @@ function ConversationWindow({
     });
   }, [navigate, channelID, sessionID, messageID, at, date, start, end, senderID, type]);
 
+  const jumpToTarget = useCallback(
+    (opts: {
+      messageID: string;
+      time?: string;
+      excerpt?: string;
+      pushReturn?: boolean;
+      targetSessionID?: string;
+      forceNavigate?: boolean;
+    }) => {
+      clearPendingRestore();
+      if (opts.targetSessionID && opts.targetSessionID !== sessionID) {
+        clearReturnStack();
+        void navigate({
+          ...chatLink({
+            channelID,
+            sessionID: opts.targetSessionID,
+            messageID: opts.messageID,
+            at: opts.time,
+          }),
+        });
+        return;
+      }
+
+      if (opts.pushReturn) {
+        const spot = captureSpot();
+        if (spot) {
+          const spotMsg = items.find((m) => m.id === spot.messageID);
+          pushReturnSpot({
+            messageID: spot.messageID,
+            time: spotMsg?.time,
+            offsetTopPx: spot.offsetTopPx,
+            searchParams: currentSearchParams,
+          });
+        }
+      }
+
+      const loaded = !opts.forceNavigate && items.some((m) => m.id === opts.messageID);
+      if (loaded && scrollToMessage(opts.messageID)) {
+        triggerFlash(opts.messageID, opts.excerpt);
+        return;
+      }
+
+      queueFlash(opts.messageID, opts.excerpt);
+      void navigate({
+        ...chatLink({ channelID, sessionID, messageID: opts.messageID, at: opts.time }),
+        replace: true,
+      });
+    },
+    [
+      clearPendingRestore,
+      clearReturnStack,
+      sessionID,
+      channelID,
+      navigate,
+      captureSpot,
+      items,
+      pushReturnSpot,
+      currentSearchParams,
+      scrollToMessage,
+      triggerFlash,
+      queueFlash,
+    ],
+  );
+
+  const handleReturnToSpot = useCallback(() => {
+    const spot = popReturnSpot();
+    if (!spot) return;
+    beginRestore(spot);
+    if (!sameSearchParams(spot.searchParams, currentSearchParams)) {
+      void navigate({
+        to: "/chat/$channelID/$sessionID",
+        params: { channelID, sessionID },
+        search: spot.searchParams,
+        replace: true,
+      });
+    }
+  }, [popReturnSpot, beginRestore, currentSearchParams, navigate, channelID, sessionID]);
+
   /** jumpToLatest clears all jump/filter windows and returns to the live tail. */
   const jumpToLatest = () => {
     setNewMessage(false);
+    setNewMessageCount(0);
+    clearReturnStack();
+    clearPendingRestore();
     if (isFilteredOrJumped) {
+      setFindState((prev) => (prev.open ? { ...prev, open: false } : prev));
       void queryClient.resetQueries({ queryKey: messagesKey(channelID, sessionID), exact: true });
       void navigate({ ...chatLink({ channelID, sessionID }), replace: true });
       return;
@@ -391,9 +743,15 @@ function ConversationWindow({
           return upsertMessage(d, { ...(data as Message), channelID }, false);
         });
         if (event.type === "message.created") {
-          if (isFilteredOrJumped || !atNewestRef.current) setNewMessage(true);
-          else if (source !== "backup") {
+          if (isFilteredOrJumped || !atNewestRef.current) {
+            setNewMessage(true);
+            setNewMessageCount((n) => n + 1);
+          } else if (source !== "backup") {
             patchLive<MessagePages>(queryClient, { queryKey: messagesKey(channelID, sessionID), exact: true }, (d) => upsertMessage(d, { ...(data as Message), channelID }, true));
+            if (detachedRef.current && !data.isSelf) {
+              setNewMessage(true);
+              setNewMessageCount((n) => n + 1);
+            }
             if (atNewestRef.current && !data.isSelf) setAnnouncement({ sender: data.senderName || data.senderID, content: data.content ?? "" });
           }
         }
@@ -436,7 +794,7 @@ function ConversationWindow({
   });
 
   const readOnlyChannels = useReadOnlyChannels([channel]);
-  const readOnly = localAgent || readOnlyChannels.has(channel.id);
+  const readOnly = localAgent || readOnlyChannels.has(channel.id) || Boolean(sessionPayload.readOnlyReason);
   const writable = !!channel?.online && !readOnly && !send.isPending;
 
   const [draftFilled, pulseDraftFilled] = useTransientFlag(900);
@@ -458,12 +816,206 @@ function ConversationWindow({
   const canSend = writable && !composerFiles.attaching && (!!text.trim() || !!media?.length);
   const submit = () => canSend && !composerFiles.locked() && send.mutate({ content: text.trim(), media, anchorMessageID: replyTarget?.id });
 
+  const handleToggleSelect = useCallback(
+    (targetID: string, shiftKey: boolean, orderedSelectableIDs: string[]) => {
+      const rowOf = (id: string) =>
+        timelineResult?.rows.find((r) => r.primary.id === id || r.messages.some((m) => m.id === id));
+      const idsOfRow = (id: string): string[] => {
+        const row = rowOf(id);
+        return row ? row.messages.map((m) => m.id) : [id];
+      };
+      setSelectedIDs((prev) => {
+        const next = new Set(prev);
+        if (shiftKey && lastSelectedIDRef.current) {
+          const lastPrimary = rowOf(lastSelectedIDRef.current)?.primary.id ?? lastSelectedIDRef.current;
+          const currPrimary = rowOf(targetID)?.primary.id ?? targetID;
+          const a = orderedSelectableIDs.indexOf(lastPrimary);
+          const b = orderedSelectableIDs.indexOf(currPrimary);
+          if (a >= 0 && b >= 0) {
+            const [lo, hi] = a < b ? [a, b] : [b, a];
+            for (let i = lo; i <= hi; i += 1) {
+              for (const memberID of idsOfRow(orderedSelectableIDs[i])) {
+                next.add(memberID);
+              }
+            }
+            lastSelectedIDRef.current = currPrimary;
+            return next;
+          }
+        }
+        const rowIDs = idsOfRow(targetID);
+        const alreadySelected = rowIDs.some((id) => next.has(id));
+        if (alreadySelected) {
+          for (const id of rowIDs) next.delete(id);
+        } else {
+          for (const id of rowIDs) next.add(id);
+        }
+        lastSelectedIDRef.current = rowOf(targetID)?.primary.id ?? targetID;
+        return next;
+      });
+    },
+    [timelineResult],
+  );
+
+  const handleEnterSelectMode = useCallback(
+    (m: Message) => {
+      const row = timelineResult?.rows.find((r) => r.messages.some((item) => item.id === m.id));
+      const initialIDs = row ? row.messages.map((item) => item.id) : [m.id];
+      setSelectMode(true);
+      setSelectedIDs(new Set(initialIDs));
+      lastSelectedIDRef.current = row?.primary.id ?? m.id;
+    },
+    [timelineResult],
+  );
+
+  const selectedRows = useMemo(() => {
+    if (!timelineResult) return [];
+    return timelineResult.rows.filter(
+      (r) => r.kind !== "notice" && r.messages.some((m) => selectedIDs.has(m.id)),
+    );
+  }, [timelineResult, selectedIDs]);
+
+  const selectedMessages = useMemo(
+    () => selectedRows.flatMap((r) => r.messages),
+    [selectedRows],
+  );
+
+  const handleCopySelected = useCallback(
+    (markdownMode: boolean) => {
+      if (selectedMessages.length === 0) return;
+      const formatted = markdownMode
+        ? formatSelectionMarkdown(selectedMessages, (t) => formatDateTime(t))
+        : formatSelectionText(selectedMessages, (t) => formatDateTime(t));
+      void copyTextToClipboard(formatted)
+        .then(() => {
+          toast.success(conversationText.copied);
+          setSelectMode(false);
+          setSelectedIDs(new Set());
+        })
+        .catch(() => {
+          toast.error(liveCopy(() => shared.copyFailed));
+        });
+    },
+    [selectedMessages],
+  );
+
+  const handleJumpToQuote = useCallback(
+    (quote: Quote) => {
+      if (!quote.messageID) return;
+      jumpToTarget({
+        messageID: quote.messageID,
+        time: quote.time,
+        excerpt: quote.excerpt ? quote.content : undefined,
+        pushReturn: true,
+        targetSessionID: quote.sessionID,
+      });
+    },
+    [jumpToTarget],
+  );
+
+  const handleFilterSender = useCallback(
+    (contactID: string, displayName: string) => {
+      setSenderLabels((prev) => ({ ...prev, [contactID]: displayName }));
+      updateSearch({ sender: contactID, message: undefined, at: undefined });
+    },
+    [setSenderLabels, updateSearch],
+  );
+
+  const handleViewInDirectory = useCallback(
+    (contactID: string) => {
+      const uri = formatIdentityURI(channelID, "contact", contactID);
+      void navigate({ to: "/entities", search: { uri, scope: "all", tab: "overview" } });
+    },
+    [channelID, navigate],
+  );
+
+  const handleSelectContact = useCallback(
+    (contact: Contact) => {
+      if (!contact.contactID) return;
+      handleViewInDirectory(contact.contactID);
+    },
+    [handleViewInDirectory],
+  );
+
+  const handleJumpToMessage = useCallback(
+    (targetID: string, targetTime?: string) => {
+      jumpToTarget({ messageID: targetID, time: targetTime, pushReturn: true });
+    },
+    [jumpToTarget],
+  );
+
+  const handleOpenThread = useCallback(
+    (anchorMsg: Message) => {
+      setRightPanel({ kind: "thread", message: anchorMsg });
+    },
+    [setRightPanel],
+  );
+
+  const handleOpenComments = useCallback(
+    (targetSessionID: string, targetMessageID?: string) => {
+      void navigate({
+        ...chatLink({ channelID, sessionID: targetSessionID, messageID: targetMessageID }),
+      });
+    },
+    [channelID, navigate],
+  );
+
+  const handleViewEvents = useCallback(
+    (targetMessage: Message) => {
+      void navigate({
+        to: "/events",
+        search: { view: "any", channelID, messageID: targetMessage.id },
+      });
+    },
+    [channelID, navigate],
+  );
+
+  const messagePluginActions = useMemo(
+    () =>
+      isAdmin && workspace?.messageMenuActions.length
+        ? workspace.messageMenuActions.map((item) => ({
+            key: item.key,
+            title: item.title,
+            icon: item.action.icon,
+          }))
+        : undefined,
+    [isAdmin, workspace?.messageMenuActions],
+  );
+
+  const handleInvokePluginAction = useCallback(
+    (actionKey: string, targetMessage: Message) => {
+      const matched = workspace?.messageMenuActions.find((item) => item.key === actionKey);
+      if (matched) {
+        workspace?.invokePluginAction(matched, {
+          channelID,
+          sessionID,
+          messageID: targetMessage.id,
+        });
+      }
+    },
+    [workspace, channelID, sessionID],
+  );
+
   const headingTitle = session.data ? sessionTitle(session.data) : chatText.chatConversations;
+  const memberSubtitle =
+    sessionPayload.memberCount !== undefined
+      ? sessionPayload.onlineCount !== undefined
+        ? formatMessage(conversationText.memberOnlineSummary, {
+            count: sessionPayload.memberCount,
+            online: sessionPayload.onlineCount,
+          })
+        : formatMessage(conversationText.memberCountSummary, { count: sessionPayload.memberCount })
+      : undefined;
   const cwd = sessionCwd(session.data);
   const showFloatingLatest = (isFilteredOrJumped || detached) && (items.length > 0 || isFilteredOrJumped);
+  const inspectorOpen = activeRightPanel.kind === "inspector";
 
   const headerControls = (
     <div className="flex shrink-0 items-center gap-1">
+      {memberSubtitle && (
+        <span className="mr-1 hidden text-xs text-muted-foreground tabular wide:inline">
+          {memberSubtitle}
+        </span>
+      )}
       {isAdmin && (
         <Button
           type="button"
@@ -476,15 +1028,22 @@ function ConversationWindow({
           {channelsText.analyzeSummarize}
         </Button>
       )}
-      <SessionFindButton open={searchOpen} onToggle={() => setSearchOpen((prev) => !prev)} />
+      <SessionFindButton
+        open={findState.open}
+        onToggle={() => setFindState((prev) => ({ ...prev, open: !prev.open }))}
+      />
       <Button
         type="button"
-        variant={detailsOpen ? "secondary" : "ghost"}
+        variant={inspectorOpen ? "secondary" : "ghost"}
         size="icon-sm"
         aria-label={chatText.sessionDetails}
         title={chatText.sessionDetails}
-        aria-pressed={detailsOpen}
-        onClick={() => setDetailsOpen((prev) => !prev)}
+        aria-pressed={inspectorOpen}
+        onClick={() =>
+          setRightPanel((prev) =>
+            prev.kind === "inspector" ? { kind: "none" } : { kind: "inspector", tab: "info" },
+          )
+        }
         className="app-no-drag"
       >
         <Info className="size-4" aria-hidden />
@@ -516,180 +1075,324 @@ function ConversationWindow({
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-
-      <SessionFindBar
-        channel={channel}
-        sessionID={sessionID}
-        tools={toolsQuery.data?.items}
-        source={source}
-        localAgent={localAgent}
-        open={searchOpen}
-        senderID={senderID}
-        senders={senderOptions}
-        type={type}
-        date={date}
-        start={start}
-        end={end}
-        onChangeSender={(next) => updateSearch({ sender: next, message: undefined, at: undefined })}
-        onChangeType={(next) => updateSearch({ type: next, message: undefined, at: undefined })}
-        onJumpDate={(nextDate) => updateSearch({ date: nextDate, start: undefined, end: undefined, message: undefined, at: undefined })}
-        onSelectDateRange={(nextStart, nextEnd) => updateSearch({ date: undefined, start: nextStart, end: nextEnd, message: undefined, at: undefined })}
-        onClearDate={() => updateSearch({ date: undefined, start: undefined, end: undefined })}
-        onClearAllFilters={() => updateSearch({ sender: undefined, type: undefined, date: undefined, start: undefined, end: undefined })}
-        onSelectHit={(hit) => {
-          setSearchOpen(false);
-          void navigate({ ...chatLink({ channelID, sessionID: hit.sessionID || sessionID, messageID: hit.id, at: hit.time }), replace: true });
-        }}
-        onClose={() => setSearchOpen(false)}
-      />
-
-      {session.isError && <p className="px-3 py-2 text-xs text-muted-foreground">{chatText.conversationDetailsUnavailable} {sessionID}</p>}
-      {locating && (
-        <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-xs" role="status">
-          <span className="min-w-0 flex-1">{sourceChanged && !located ? chatText.messageSourceChangedLocateTheMessageAgain : newMessage ? chatText.newMessages : located && target.data?.message ? chatText.originalMessageContext : located ? chatText.nearbyMessages : chatText.locatingMessage}</span>
-          <Button variant="outline" size="sm" aria-label={chatText.backToLatestMessage} onClick={jumpToLatest}>{chatText.backToLatest} <ArrowDown /></Button>
-        </div>
-      )}
-      {jumpingDate && dateFallback && date && (
-        <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground" role="status">
-          <span className="min-w-0 flex-1">{formatMessage(chatText.noMessagesOnDateShowingEarlier, { date })}</span>
-        </div>
-      )}
-
-      <div className="relative min-h-0 flex-1">
-        <div
-          ref={scroller}
-          className="h-full overflow-y-auto px-3 pb-6 [overflow-anchor:none] md:px-5"
-          {...scrollEvents}
-          tabIndex={0}
-          aria-label={chatText.chatMessages}
-          aria-busy={messages.isFetching || (locating && target.isPending)}
-        >
-          {noticeText && <p className="py-3 text-xs text-muted-foreground">{noticeText}</p>}
-          {locating && target.isPending && <div className="flex justify-center p-4"><Spinner /></div>}
-          {failure && !(sourceConflict || failure instanceof ApiError && [403, 503].includes(failure.status)) ? (
-            <LoadError resource="messages" error={failure} onRetry={retryMessages}>{[channelID, sessionID, messageID].filter(Boolean).join(" / ")}</LoadError>
-          ) : failure && (
-            <div className="grid gap-2 py-3">
-              <p className="text-sm">{sourceConflict ? chatText.messageSourceChangedLocateTheMessageAgain : failure instanceof ApiError && failure.status === 403 ? chatText.youCannotViewThisConversation : chatText.theSourceIsTemporarilyUnavailable}</p>
-              <p className="break-all text-xs text-muted-foreground">{channelID} / {sessionID}{messageID && ` / ${messageID}`}</p>
-              <Button variant="outline" size="sm" className="justify-self-start" onClick={retryMessages}>{chatText.retry}</Button>
-            </div>
-          )}
-          {locating && target.data?.message && !located && !messages.isFetching && (scanExhausted || !messages.hasPreviousPage) && (
-            <div className="my-3 rounded-md border p-3" aria-label={chatText.originalMessagePreview}>
-              {target.data.time && <p className="text-xs">{chatText.thisMessageWasNotFound}</p>}
-              <MessageItem message={target.data.message} />
-              {messages.hasPreviousPage && <Button variant="outline" size="sm" onClick={continueScan}>{chatText.continueLocating}</Button>}
-            </div>
-          )}
-          <div ref={topSentinel} aria-hidden />
-          {messages.hasNextPage && (
-            <div className="flex h-10 items-center justify-center text-xs text-muted-foreground">
-              {messages.isFetchingNextPage ? <Spinner /> : messages.isFetchNextPageError ? (
-                <Button variant="ghost" size="sm" onClick={() => void messages.fetchNextPage()}>
-                  <ArrowUp /> {chatText.reloadEarlierMessages}
-                </Button>
-              ) : (
-                chatText.scrollUpToLoadEarlierMessages
-              )}
-            </div>
-          )}
-          {!messages.hasNextPage && messages.isSuccess && items.length > 0 && !locating && !strictRange && <p className="py-3 text-center text-xs text-muted-foreground">{chatText.noEarlierMessages}</p>}
-          {messages.isPending && (!locating || !!target.data?.time || !!target.data?.latest) && (
-            <div className="flex h-full items-center justify-center text-muted-foreground">
-              <Spinner />
-            </div>
-          )}
-          {messages.isSuccess && !items.length && <EmptyState title={chatText.noMessagesYet} />}
-          <div ref={content} className={cn(transcriptStyle === "agent" && "[&>div]:py-2")}>
-            <ChatTranscript
-              channelID={channelID}
-              channelType={channel.type}
-              builtinView={builtinView}
-              items={items}
-              locating={locating}
-              messageID={messageID}
-              onReply={writable && !localAgent ? setReplyTarget : undefined}
-              onViewEvents={
-                isAdmin && !localAgent
-                  ? (targetMessage) => {
-                      void navigate({
-                        to: "/events",
-                        search: { view: "any", channelID, messageID: targetMessage.id },
-                      });
-                    }
-                  : undefined
+          <SessionFindBar
+            channel={channel}
+            sessionID={sessionID}
+            tools={toolsQuery.data?.items}
+            source={source}
+            localAgent={localAgent}
+            open={findState.open}
+            findState={findState}
+            onFindStateChange={setFindState}
+            senderID={senderID}
+            senders={senderOptions}
+            type={type}
+            date={date}
+            start={start}
+            end={end}
+            onChangeSender={(next) => updateSearch({ sender: next, message: undefined, at: undefined })}
+            onChangeType={(next) => updateSearch({ type: next, message: undefined, at: undefined })}
+            onJumpDate={(nextDate) => updateSearch({ date: nextDate, start: undefined, end: undefined, message: undefined, at: undefined })}
+            onSelectDateRange={(nextStart, nextEnd) => updateSearch({ date: undefined, start: nextStart, end: nextEnd, message: undefined, at: undefined })}
+            onClearDate={() => updateSearch({ date: undefined, start: undefined, end: undefined })}
+            onClearAllFilters={() => updateSearch({ sender: undefined, type: undefined, date: undefined, start: undefined, end: undefined })}
+            onSelectHit={(hit) => {
+              if (hit.id) {
+                jumpToTarget({
+                  messageID: hit.id,
+                  time: hit.time,
+                  pushReturn: true,
+                  targetSessionID: hit.sessionID || sessionID,
+                  forceNavigate: localAgent,
+                });
               }
-              pluginActions={
-                isAdmin && workspace?.messageMenuActions.length
-                  ? workspace.messageMenuActions.map((item) => ({
-                      key: item.key,
-                      title: item.title,
-                      icon: item.action.icon,
-                    }))
-                  : undefined
+            }}
+            onStepHit={(hit) => {
+              if (hit.id) {
+                jumpToTarget({
+                  messageID: hit.id,
+                  time: hit.time,
+                  pushReturn: false,
+                  targetSessionID: hit.sessionID || sessionID,
+                  forceNavigate: localAgent,
+                });
               }
-              onInvokePluginAction={
-                isAdmin && workspace?.messageMenuActions.length
-                  ? (actionKey, targetMessage) => {
-                      const matched = workspace.messageMenuActions.find((item) => item.key === actionKey);
-                      if (matched) {
-                        workspace.invokePluginAction(matched, {
-                          channelID,
-                          sessionID,
-                          messageID: targetMessage.id,
-                        });
-                      }
-                    }
-                  : undefined
+            }}
+            onClose={() => setFindState((prev) => ({ ...prev, open: false }))}
+          />
+
+          {!localAgent && sessionPayload.pinnedMessages && sessionPayload.pinnedMessages.length > 0 && (
+            <PinnedBar
+              pins={sessionPayload.pinnedMessages}
+              index={pinnedIndex}
+              onIndexChange={setPinnedIndex}
+              onJumpToPinned={(pin) =>
+                jumpToTarget({
+                  messageID: pin.messageID,
+                  time: pin.time,
+                  pushReturn: false,
+                })
               }
             />
-          </div>
-          {messages.hasPreviousPage && (
-            <div className="flex h-10 items-center justify-center text-xs text-muted-foreground">
-              {messages.isFetchingPreviousPage ? <Spinner /> : messages.isFetchPreviousPageError ? (
-                <Button variant="ghost" size="sm" onClick={() => void messages.fetchPreviousPage()}>
-                  <ArrowDown /> {chatText.reloadNewerMessages}
-                </Button>
-              ) : (
-                chatText.scrollDownToLoadNewerMessages
-              )}
+          )}
+
+          {session.isError && <p className="px-3 py-2 text-xs text-muted-foreground">{chatText.conversationDetailsUnavailable} {sessionID}</p>}
+          {locating && (
+            <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-xs" role="status">
+              <span className="min-w-0 flex-1">{sourceChanged && !located ? chatText.messageSourceChangedLocateTheMessageAgain : newMessage ? chatText.newMessages : located && target.data?.message ? chatText.originalMessageContext : located ? chatText.nearbyMessages : chatText.locatingMessage}</span>
+              <Button variant="outline" size="sm" aria-label={chatText.backToLatestMessage} onClick={jumpToLatest}>{chatText.backToLatest} <ArrowDown /></Button>
             </div>
           )}
-          <div ref={bottomSentinel} aria-hidden />
+          {jumpingDate && dateFallback && date && (
+            <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground" role="status">
+              <span className="min-w-0 flex-1">{formatMessage(chatText.noMessagesOnDateShowingEarlier, { date })}</span>
+            </div>
+          )}
+
+          <div className="relative min-h-0 flex-1">
+            <div
+              ref={scroller}
+              className="h-full overflow-y-auto pb-6 [overflow-anchor:none] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/40"
+              {...scrollEvents}
+              tabIndex={0}
+              aria-label={chatText.chatMessages}
+              aria-busy={messages.isFetching || (locating && target.isPending)}
+            >
+              {noticeText && <p className="px-4 py-3 text-xs text-muted-foreground docked:px-6">{noticeText}</p>}
+              {locating && target.isPending && <div className="flex justify-center p-4"><Spinner /></div>}
+              {failure && !(sourceConflict || failure instanceof ApiError && [403, 503].includes(failure.status)) ? (
+                <div className="px-4 docked:px-6">
+                  <LoadError resource="messages" error={failure} onRetry={retryMessages}>{[channelID, sessionID, messageID].filter(Boolean).join(" / ")}</LoadError>
+                </div>
+              ) : failure && (
+                <div className="grid gap-2 px-4 py-3 docked:px-6">
+                  <p className="text-sm">{sourceConflict ? chatText.messageSourceChangedLocateTheMessageAgain : failure instanceof ApiError && failure.status === 403 ? chatText.youCannotViewThisConversation : chatText.theSourceIsTemporarilyUnavailable}</p>
+                  <p className="break-all text-xs text-muted-foreground">{channelID} / {sessionID}{messageID && ` / ${messageID}`}</p>
+                  <Button variant="outline" size="sm" className="justify-self-start" onClick={retryMessages}>{chatText.retry}</Button>
+                </div>
+              )}
+              {locating && target.data?.message && !located && !messages.isFetching && (scanExhausted || !messages.hasPreviousPage) && (
+                <div className="mx-4 my-3 rounded-card border p-3 docked:mx-6" aria-label={chatText.originalMessagePreview}>
+                  {target.data.time && <p className="mb-1 text-xs text-muted-foreground">{chatText.thisMessageWasNotFound}</p>}
+                  <MessageRow message={target.data.message} readOnly />
+                  {messages.hasPreviousPage && <Button variant="outline" size="sm" onClick={continueScan}>{chatText.continueLocating}</Button>}
+                </div>
+              )}
+              <div ref={topSentinel} aria-hidden />
+              {messages.hasNextPage && (
+                <div className="flex h-10 items-center justify-center text-xs text-muted-foreground">
+                  {messages.isFetchingNextPage ? <Spinner /> : messages.isFetchNextPageError ? (
+                    <Button variant="ghost" size="sm" onClick={() => void messages.fetchNextPage()}>
+                      <ArrowUp /> {chatText.reloadEarlierMessages}
+                    </Button>
+                  ) : (
+                    chatText.scrollUpToLoadEarlierMessages
+                  )}
+                </div>
+              )}
+              {!messages.hasNextPage && messages.isSuccess && items.length > 0 && !locating && !strictRange && <p className="py-3 text-center text-xs text-muted-foreground">{chatText.noEarlierMessages}</p>}
+              {messages.isPending && (!locating || !!target.data?.time || !!target.data?.latest) && (
+                <div className="flex h-full items-center justify-center text-muted-foreground">
+                  <Spinner />
+                </div>
+              )}
+              {messages.isSuccess && !items.length && <EmptyState title={chatText.noMessagesYet} />}
+              <div ref={content} className={cn(transcriptStyle === "agent" && "px-3 md:px-5 [&>div]:py-2")}>
+                <ChatTranscript
+                  channelID={channelID}
+                  channelType={channel.type}
+                  builtinView={builtinView}
+                  items={items}
+                  timelineRows={timelineResult?.rows}
+                  groupID={session.data?.groupID}
+                  locating={locating}
+                  messageID={messageID}
+                  highlightID={flashTarget?.messageID}
+                  highlightExcerpt={flashTarget?.excerpt}
+                  unreadBeforeMessageID={unreadAnchorID}
+                  selectMode={selectMode}
+                  selectedIDs={selectedIDs}
+                  onToggleSelect={handleToggleSelect}
+                  onEnterSelectMode={!localAgent ? handleEnterSelectMode : undefined}
+                  onReply={writable && !localAgent ? setReplyTarget : undefined}
+                  onJumpToQuote={handleJumpToQuote}
+                  onJumpToMessage={handleJumpToMessage}
+                  onFilterBySender={!localAgent ? handleFilterSender : undefined}
+                  onViewInDirectory={!localAgent ? handleViewInDirectory : undefined}
+                  onSelectContact={!localAgent ? handleSelectContact : undefined}
+                  onMentionClick={!localAgent ? handleViewInDirectory : undefined}
+                  onOpenThread={!localAgent ? handleOpenThread : undefined}
+                  onOpenComments={handleOpenComments}
+                  onViewEvents={isAdmin && !localAgent ? handleViewEvents : undefined}
+                  pluginActions={messagePluginActions}
+                  onInvokePluginAction={messagePluginActions ? handleInvokePluginAction : undefined}
+                />
+              </div>
+              {messages.hasPreviousPage && (
+                <div className="flex h-10 items-center justify-center text-xs text-muted-foreground">
+                  {messages.isFetchingPreviousPage ? <Spinner /> : messages.isFetchPreviousPageError ? (
+                    <Button variant="ghost" size="sm" onClick={() => void messages.fetchPreviousPage()}>
+                      <ArrowDown /> {chatText.reloadNewerMessages}
+                    </Button>
+                  ) : (
+                    chatText.scrollDownToLoadNewerMessages
+                  )}
+                </div>
+              )}
+              <div ref={bottomSentinel} aria-hidden />
+            </div>
+
+            <FloatingPills
+              canReturn={returnStack.length > 0}
+              showBackToLatest={showFloatingLatest && !locating}
+              unreadCount={newMessageCount}
+              hasNewMessages={newMessage}
+              onReturn={handleReturnToSpot}
+              onBackToLatest={jumpToLatest}
+            />
+          </div>
+
+          {selectMode ? (
+            <SelectionBar
+              count={selectedRows.length}
+              onCopyText={() => handleCopySelected(false)}
+              onCopyMarkdown={() => handleCopySelected(true)}
+              onCancel={() => {
+                setSelectMode(false);
+                setSelectedIDs(new Set());
+              }}
+            />
+          ) : localAgent ? (
+            <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-4 text-xs text-muted-foreground">
+              <span className="shrink-0">{chatText.readOnlyLocalSession}</span>
+              {cwd && (
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <Folder className="size-3 shrink-0 text-faint" aria-hidden />
+                  <span className="truncate font-mono text-[11px]" title={cwd}>{cwd}</span>
+                  <button
+                    type="button"
+                    aria-label={chatText.copyWorkingDirectory}
+                    title={chatText.copyWorkingDirectory}
+                    onClick={async () => {
+                      try {
+                        await copyTextToClipboard(cwd);
+                        toast.success(liveCopy(() => channelsText.copied));
+                      } catch {
+                        toast.error(liveCopy(() => shared.copyFailed));
+                      }
+                    }}
+                    className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-hover hover:text-foreground"
+                  >
+                    <Copy className="size-3" aria-hidden />
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : readOnly ? (
+            <div data-chat-composer="" className="flex min-h-9 shrink-0 items-center border-t bg-muted/20 px-4 py-2">
+              <p className="text-xs text-muted-foreground">
+                {sessionPayload.readOnlyReason ||
+                  (!canWriteChannel(user, channelID) ? chatText.thisChannelCannotSendMessages : chatText.sourceReadOnly)}
+              </p>
+            </div>
+          ) : (
+            <div
+              data-chat-composer=""
+              data-draft-filled={draftFilled ? "true" : undefined}
+              className={cn(
+                "shrink-0 bg-background px-3 pt-1 pb-3 transition-shadow duration-200 docked:px-6",
+                draftFilled && "ring-2 ring-inset ring-primary/40",
+              )}
+            >
+              <input {...composerFiles.input} hidden type="file" multiple />
+              <ComposerBox
+                value={text}
+                onChange={setText}
+                onSubmit={submit}
+                disabled={!channel?.online}
+                canSubmit={canSend}
+                placeholder={channel?.online ? chatText.enterToSendShiftEnter : chatText.channelOffline}
+                ariaLabel={chatText.messageContent}
+                submitLabel={chatText.send}
+                attaching={composerFiles.attaching}
+                onAttachClick={composerFiles.choose}
+                onPaste={composerFiles.paste}
+                onDrop={composerFiles.drop}
+                onEscape={replyTarget ? () => setReplyTarget(undefined) : undefined}
+                notice={!channel?.online ? (
+                  <p className="mb-1.5 text-xs text-muted-foreground">{chatText.accountOfflineSendingIsUnavailable}</p>
+                ) : undefined}
+                quote={replyTarget ? (
+                  <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-muted/40 px-3 py-1.5 text-xs">
+                    <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                      <strong className="font-medium text-foreground">
+                        {formatMessage(chatText.replyingTo, { name: replyTarget.senderName || replyTarget.senderID || chatText.sender })}
+                      </strong>
+                      {replyTarget.content ? `${colon}${replyTarget.content}` : ""}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={chatText.cancelReply}
+                      onClick={() => setReplyTarget(undefined)}
+                      className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-hover hover:text-foreground"
+                    >
+                      <X className="size-3.5" aria-hidden />
+                    </button>
+                  </div>
+                ) : undefined}
+                attachmentStrip={media?.length ? (
+                  <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2 text-xs">
+                    <span className="text-muted-foreground">{shellText("AssistantAttachments")}</span>
+                    {media.map((item, index) => (
+                      <Button
+                        key={`${item.url}:${index}`}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={send.isPending}
+                        aria-label={formatMessage(shellText("AssistantRemoveAttachment"), { name: item.name || item.type || "file" })}
+                        onClick={() => setMedia((current) => current?.filter((_, position) => position !== index))}
+                        className="h-6 px-2 text-xs"
+                      >
+                        {item.name || item.type} ×
+                      </Button>
+                    ))}
+                  </div>
+                ) : undefined}
+              />
+            </div>
+          )}
         </div>
 
-        {showFloatingLatest && !locating && (
-          <div className="pointer-events-none absolute right-0 bottom-3 left-0 z-10 flex justify-center">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label={chatText.backToLatestMessage}
-              onClick={jumpToLatest}
-              className="pointer-events-auto h-7 gap-1.5 rounded-pill bg-background/95 px-3 text-xs shadow-popover backdrop-blur-xs"
-            >
-              {newMessage && <span aria-hidden className="size-1.5 rounded-full bg-primary" />}
-              <ArrowDown className="size-3.5" aria-hidden />
-              <span>{newMessage ? chatText.newMessagesBackToLatest : chatText.backToLatest}</span>
-            </Button>
-          </div>
+        {activeRightPanel.kind === "inspector" && (
+          <SessionInspector
+            channel={channel}
+            sessionID={sessionID}
+            session={session.data}
+            traits={traits}
+            isAdmin={isAdmin}
+            tab={activeRightPanel.tab}
+            onTabChange={(nextTab) => setRightPanel({ kind: "inspector", tab: nextTab })}
+            loadedItems={items}
+            onClose={() => setRightPanel({ kind: "none" })}
+            onFilterSender={(contactID, displayName) => {
+              handleFilterSender(contactID, displayName);
+            }}
+            onJumpToMessage={(targetID, targetTime) => {
+              jumpToTarget({ messageID: targetID, time: targetTime, pushReturn: true });
+            }}
+          />
         )}
 
-        <SessionDetailDrawer
-          channel={channel}
-          sessionID={sessionID}
-          session={session.data}
-          traits={traits}
-          isAdmin={isAdmin}
-          open={detailsOpen}
-          onClose={() => setDetailsOpen(false)}
-          onFilterSender={(contactID, displayName) => {
-            setSenderLabels((prev) => ({ ...prev, [contactID]: displayName }));
-            updateSearch({ sender: contactID, message: undefined, at: undefined });
-          }}
-        />
+        {activeRightPanel.kind === "thread" && (
+          <ThreadDrawer
+            channelID={channelID}
+            sessionID={sessionID}
+            anchor={activeRightPanel.message}
+            onClose={() => setRightPanel({ kind: "none" })}
+          />
+        )}
+
         {isAdmin && (
           <SummarizeDialog
             open={summarizeOpen}
@@ -699,108 +1402,6 @@ function ConversationWindow({
             targetName={headingTitle}
           />
         )}
-      </div>
-
-      {localAgent ? (
-        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-4 text-xs text-muted-foreground">
-          <span className="shrink-0">{chatText.readOnlyLocalSession}</span>
-          {cwd && (
-            <div className="flex min-w-0 items-center gap-1.5">
-              <Folder className="size-3 shrink-0 text-faint" aria-hidden />
-              <span className="truncate font-mono text-[11px]" title={cwd}>{cwd}</span>
-              <button
-                type="button"
-                aria-label={chatText.copyWorkingDirectory}
-                title={chatText.copyWorkingDirectory}
-                onClick={async () => {
-                  try {
-                    await copyTextToClipboard(cwd);
-                    toast.success(liveCopy(() => channelsText.copied));
-                  } catch {
-                    toast.error(liveCopy(() => shared.copyFailed));
-                  }
-                }}
-                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-hover hover:text-foreground"
-              >
-                <Copy className="size-3" aria-hidden />
-              </button>
-            </div>
-          )}
-        </div>
-      ) : readOnly ? (
-        <div data-chat-composer="" className="flex min-h-9 shrink-0 items-center border-t bg-muted/20 px-4 py-2">
-          <p className="text-xs text-muted-foreground">
-            {!canWriteChannel(user, channelID) ? chatText.thisChannelCannotSendMessages : chatText.sourceReadOnly}
-          </p>
-        </div>
-      ) : (
-        <div
-          data-chat-composer=""
-          data-draft-filled={draftFilled ? "true" : undefined}
-          className={cn(
-            "shrink-0 border-t px-3 py-2.5 transition-shadow duration-200 md:px-5",
-            draftFilled && "ring-2 ring-inset ring-primary/40",
-          )}
-        >
-          <input {...composerFiles.input} hidden type="file" multiple />
-          <ComposerBox
-            value={text}
-            onChange={setText}
-            onSubmit={submit}
-            disabled={!channel?.online}
-            canSubmit={canSend}
-            placeholder={channel?.online ? chatText.enterToSendShiftEnter : chatText.channelOffline}
-            ariaLabel={chatText.messageContent}
-            submitLabel={chatText.send}
-            attaching={composerFiles.attaching}
-            onAttachClick={composerFiles.choose}
-            onPaste={composerFiles.paste}
-            onDrop={composerFiles.drop}
-            onEscape={replyTarget ? () => setReplyTarget(undefined) : undefined}
-            notice={!channel?.online ? (
-              <p className="mb-1.5 text-xs text-muted-foreground">{chatText.accountOfflineSendingIsUnavailable}</p>
-            ) : undefined}
-            quote={replyTarget ? (
-              <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-muted/40 px-3 py-1.5 text-xs">
-                <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                  <strong className="font-medium text-foreground">
-                    {formatMessage(chatText.replyingTo, { name: replyTarget.senderName || replyTarget.senderID || chatText.sender })}
-                  </strong>
-                  {replyTarget.content ? `${colon}${replyTarget.content}` : ""}
-                </span>
-                <button
-                  type="button"
-                  aria-label={chatText.cancelReply}
-                  onClick={() => setReplyTarget(undefined)}
-                  className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-hover hover:text-foreground"
-                >
-                  <X className="size-3.5" aria-hidden />
-                </button>
-              </div>
-            ) : undefined}
-            attachmentStrip={media?.length ? (
-              <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2 text-xs">
-                <span className="text-muted-foreground">{shellText("AssistantAttachments")}</span>
-                {media.map((item, index) => (
-                  <Button
-                    key={`${item.url}:${index}`}
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={send.isPending}
-                    aria-label={formatMessage(shellText("AssistantRemoveAttachment"), { name: item.name || item.type || "file" })}
-                    onClick={() => setMedia((current) => current?.filter((_, position) => position !== index))}
-                    className="h-6 px-2 text-xs"
-                  >
-                    {item.name || item.type} ×
-                  </Button>
-                ))}
-              </div>
-            ) : undefined}
-          />
-        </div>
-      )}
-        </div>
       </div>
     </div>
   );

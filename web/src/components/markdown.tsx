@@ -6,7 +6,7 @@ import remarkGfm from "remark-gfm";
 import { useChatPluginPeek } from "@/components/chat-plugin-peek";
 import { EntityMentionChip, type EntityMentionKind } from "@/components/entity-mention-chip";
 import { useEvidencePeek } from "@/components/evidence-peek";
-import { MediaView, MessageMedia } from "@/components/media";
+import { MediaView, MessageMedia } from "@/components/conversation/media/media-view";
 import { DocumentFile, DocumentImage } from "@/components/workspace/document-file";
 import type { Media } from "@/lib/api";
 import { cn, externalHref, fileHref } from "@/lib/utils";

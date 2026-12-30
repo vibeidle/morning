@@ -17,17 +17,25 @@ export function osmLink({ lat, lng }: { lat: number; lng: number }): string {
  * and a Referer: tile requests send only the origin, never a path containing Channel or session IDs.
  * Coordinates are shown as the source gave them, without datum conversion.
  */
-export function LocationMap({ location }: { location: { lat: number; lng: number } }) {
+export function LocationMap({
+  location,
+  width = WIDTH,
+  height = HEIGHT,
+}: {
+  location: { lat: number; lng: number };
+  width?: number;
+  height?: number;
+}) {
   const center = tileOf(location.lat, location.lng, ZOOM);
-  const left = center.x * TILE - WIDTH / 2;
-  const top = center.y * TILE - HEIGHT / 2;
+  const left = center.x * TILE - width / 2;
+  const top = center.y * TILE - height / 2;
   const tiles: { x: number; y: number }[] = [];
-  for (let x = Math.floor(left / TILE); x <= Math.floor((left + WIDTH) / TILE); x++) {
-    for (let y = Math.floor(top / TILE); y <= Math.floor((top + HEIGHT) / TILE); y++) tiles.push({ x, y });
+  for (let x = Math.floor(left / TILE); x <= Math.floor((left + width) / TILE); x++) {
+    for (let y = Math.floor(top / TILE); y <= Math.floor((top + height) / TILE); y++) tiles.push({ x, y });
   }
   const max = 2 ** ZOOM;
   return (
-    <div className="relative overflow-hidden bg-muted" style={{ width: WIDTH, height: HEIGHT }} aria-hidden>
+    <div className="relative w-full overflow-hidden bg-muted" style={{ maxWidth: width, height }} aria-hidden>
       {tiles.map(({ x, y }) => (
         <img
           key={`${x}/${y}`}
@@ -40,7 +48,7 @@ export function LocationMap({ location }: { location: { lat: number; lng: number
           style={{ width: TILE, height: TILE, left: x * TILE - left, top: y * TILE - top }}
         />
       ))}
-      <MapPin className="absolute size-7 -translate-x-1/2 -translate-y-full fill-destructive text-background drop-shadow" style={{ left: WIDTH / 2, top: HEIGHT / 2 }} />
+      <MapPin className="absolute size-7 -translate-x-1/2 -translate-y-full fill-destructive text-background drop-shadow" style={{ left: "50%", top: height / 2 }} />
       <span className="absolute right-0 bottom-0 rounded-tl bg-background/80 px-1 text-[10px] text-muted-foreground">© OpenStreetMap contributors</span>
     </div>
   );

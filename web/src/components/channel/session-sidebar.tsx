@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, Folder, ListFilter, Loader2, MoreHorizontal, Search, SlidersHorizontal, User, Users, X } from "lucide-react";
+import { Archive, BellOff, Bot, ChevronDown, ChevronRight, Folder, ListFilter, Loader2, Megaphone, MessagesSquare, MoreHorizontal, Pin, Search, SlidersHorizontal, User, Users, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FunctionInput, objectInputErrors, type InputProblem, type InputSchema } from "@/components/function-input";
 import { PluginIcon } from "@/components/plugins/plugin-icon";
@@ -15,8 +15,11 @@ import { readSessionPage, resetLatestMessageWindow, sessionCwd, sessionPreview, 
 import { chatLink } from "@/lib/chat-link";
 import { isLocalAgentChannelType } from "@/lib/local-agents";
 import { compact, CursorTracker, retryPage } from "@/lib/query";
+import { resolveSessionChatType, sessionPayloadOf, type SessionChatType } from "@/lib/session-payload";
 import { cn, formatRelative, parseTime } from "@/lib/utils";
 import { chatText } from "@/locales/chat";
+import { conversationText } from "@/locales/conversation";
+import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
 import { shared } from "@/locales/shared";
@@ -449,16 +452,90 @@ export function SessionSidebar({
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([dir]) => dir);
   }, [allItems]);
 
+  const [scope, setScope] = useState<"all" | "unread" | "groups" | "direct" | "channels">("all");
+  const [archivedOpen, setArchivedOpen] = useState(false);
+
+  const enrichedItems = useMemo(
+    () =>
+      allItems.map((item) => {
+        const sp = sessionPayloadOf(item.payload);
+        const chatType = resolveSessionChatType(item);
+        return { item, sp, chatType };
+      }),
+    [allItems],
+  );
+
+  const scopeCounts = useMemo(() => {
+    let unread = 0;
+    let groups = 0;
+    let direct = 0;
+    let channels = 0;
+    for (const entry of enrichedItems) {
+      if (entry.sp.archived) continue;
+      if ((entry.sp.unreadCount ?? 0) > 0) unread += 1;
+      if (entry.chatType === "group" || entry.chatType === "forum") groups += 1;
+      else if (entry.chatType === "channel") channels += 1;
+      else direct += 1;
+    }
+    return { unread, groups, direct, channels };
+  }, [enrichedItems]);
+
+  const availableScopes = useMemo(() => {
+    if (localAgent) return [];
+    const pills: { id: "all" | "unread" | "groups" | "direct" | "channels"; label: string }[] = [];
+    const distinctTypes =
+      (scopeCounts.groups > 0 ? 1 : 0) +
+      (scopeCounts.direct > 0 ? 1 : 0) +
+      (scopeCounts.channels > 0 ? 1 : 0);
+    if (scopeCounts.unread === 0 && distinctTypes < 2) return [];
+    pills.push({ id: "all", label: conversationText.scopeAll });
+    if (scopeCounts.unread > 0) {
+      pills.push({ id: "unread", label: `${conversationText.scopeUnread} ${scopeCounts.unread}` });
+    }
+    if (scopeCounts.groups > 0) pills.push({ id: "groups", label: conversationText.scopeGroups });
+    if (scopeCounts.direct > 0) pills.push({ id: "direct", label: conversationText.scopeDirect });
+    if (scopeCounts.channels > 0) pills.push({ id: "channels", label: conversationText.scopeChannels });
+    return pills;
+  }, [localAgent, scopeCounts]);
+
+  const activeScope = availableScopes.some((p) => p.id === scope) ? scope : "all";
+
   const trimmedKeyword = quickKeyword.trim().toLowerCase();
-  const visibleItems = useMemo(() => {
-    if (!trimmedKeyword) return allItems;
-    return allItems.filter((item) => {
-      const title = sessionTitle(item).toLowerCase();
-      const preview = (item.content ?? "").toLowerCase();
-      const cwd = (sessionCwd(item) ?? "").toLowerCase();
-      return title.includes(trimmedKeyword) || preview.includes(trimmedKeyword) || cwd.includes(trimmedKeyword);
-    });
-  }, [allItems, trimmedKeyword]);
+  const { visibleItems, archivedItems } = useMemo(() => {
+    const matchesKeyword = (entry: { item: Session; sp: ReturnType<typeof sessionPayloadOf> }) => {
+      if (!trimmedKeyword) return true;
+      const title = sessionTitle(entry.item).toLowerCase();
+      const preview = (entry.item.content ?? "").toLowerCase();
+      const cwd = (sessionCwd(entry.item) ?? "").toLowerCase();
+      const handle = (entry.sp.handle ?? "").toLowerCase();
+      return (
+        title.includes(trimmedKeyword) ||
+        preview.includes(trimmedKeyword) ||
+        cwd.includes(trimmedKeyword) ||
+        handle.includes(trimmedKeyword)
+      );
+    };
+    const matchesScope = (entry: { sp: ReturnType<typeof sessionPayloadOf>; chatType: SessionChatType }) => {
+      if (activeScope === "all") return true;
+      if (activeScope === "unread") return (entry.sp.unreadCount ?? 0) > 0;
+      if (activeScope === "groups") return entry.chatType === "group" || entry.chatType === "forum";
+      if (activeScope === "channels") return entry.chatType === "channel";
+      return entry.chatType === "direct" || entry.chatType === "bot";
+    };
+
+    const main: typeof enrichedItems = [];
+    const archived: typeof enrichedItems = [];
+    for (const entry of enrichedItems) {
+      if (!matchesKeyword(entry)) continue;
+      if (entry.sp.archived && !trimmedKeyword) {
+        archived.push(entry);
+        continue;
+      }
+      if (!matchesScope(entry)) continue;
+      main.push(entry);
+    }
+    return { visibleItems: main, archivedItems: archived };
+  }, [enrichedItems, trimmedKeyword, activeScope]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomSentinel = useRef<HTMLDivElement>(null);
@@ -639,6 +716,31 @@ export function SessionSidebar({
         )}
       </div>
 
+      {availableScopes.length > 0 && (
+        <div role="tablist" aria-label={chatText.filterSessions} className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle px-2 py-1.5">
+          {availableScopes.map((pill) => {
+            const active = activeScope === pill.id;
+            return (
+              <button
+                key={pill.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setScope(pill.id)}
+                className={cn(
+                  "h-6 shrink-0 rounded-pill px-2 text-[11px] font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  active
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-hover hover:text-foreground",
+                )}
+              >
+                {pill.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {filtersPausedOffline && (
         <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-warning-soft/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
           <span className="min-w-0 truncate">{chatText.offlineFiltersPaused}</span>
@@ -696,14 +798,14 @@ export function SessionSidebar({
             ))}
           </div>
         )}
-        {!sessions.isPending && !sessions.error && visibleItems.length === 0 && (
+        {!sessions.isPending && !sessions.error && visibleItems.length === 0 && archivedItems.length === 0 && (
           <EmptyState
-            title={trimmedKeyword || effectiveFilter ? chatText.noMatchingConversations : chatText.noConversationsYet}
-            description={trimmedKeyword || effectiveFilter ? undefined : chatText.conversationsAppearWhenAnAccountIsOnline}
+            title={trimmedKeyword || effectiveFilter || activeScope !== "all" ? chatText.noMatchingConversations : chatText.noConversationsYet}
+            description={trimmedKeyword || effectiveFilter || activeScope !== "all" ? undefined : chatText.conversationsAppearWhenAnAccountIsOnline}
           />
         )}
         <ul className="space-y-0.5">
-          {visibleItems.map((item) => {
+          {visibleItems.map(({ item, sp, chatType }) => {
             const active = selectedSessionID === item.id;
             const title = sessionTitle(item);
             const cwd = sessionCwd(item);
@@ -712,6 +814,8 @@ export function SessionSidebar({
             const sameDayTime = messageTime && messageTime.toDateString() === new Date().toDateString()
               ? `${String(messageTime.getHours()).padStart(2, "0")}:${String(messageTime.getMinutes()).padStart(2, "0")}`
               : undefined;
+            const unread = sp.unreadCount ?? 0;
+            const mentions = sp.unreadMentionsCount ?? 0;
             return (
               <li key={item.id} className="group/session relative flex items-center">
                 <Link
@@ -722,44 +826,72 @@ export function SessionSidebar({
                   }}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "flex min-w-0 flex-1 items-start gap-2 rounded-control px-2 py-2 transition-colors",
+                    "flex min-h-[52px] min-w-0 flex-1 items-center gap-2.5 rounded-control px-2 py-[7px] transition-colors",
                     sessionMenuActions && sessionMenuActions.length > 0 && "pr-7",
                     active ? "sidebar-active text-foreground font-medium" : "text-muted-foreground hover:bg-hover hover:text-foreground",
                   )}
                 >
                   {!localAgent && (
-                    <SourceAvatar
-                      channelID={channelID}
-                      groupID={item.groupID}
-                      contactID={item.groupID ? undefined : item.contactID}
-                      avatarURL={item.avatarURL}
-                      prefetched={Boolean(item.avatarURL)}
-                      name={title}
-                      id={item.id}
-                      size={28}
-                    />
+                    <span className="relative shrink-0">
+                      <SourceAvatar
+                        channelID={channelID}
+                        groupID={item.groupID}
+                        contactID={item.groupID ? undefined : item.contactID}
+                        avatarURL={item.avatarURL}
+                        prefetched={Boolean(item.avatarURL)}
+                        name={title}
+                        id={item.id}
+                        size={36}
+                      />
+                      {sp.online && chatType === "direct" && (
+                        <span
+                          aria-label={chatText.online}
+                          className="absolute right-0 bottom-0 size-2.5 rounded-full bg-success ring-2 ring-sidebar"
+                        />
+                      )}
+                    </span>
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-1.5">
-                      <span className={cn("min-w-0 flex-1 truncate text-[13px]", active ? "font-medium text-foreground" : "font-medium text-sidebar-foreground")} title={title}>
+                    <div className="flex items-center gap-1.5">
+                      <span className={cn("min-w-0 flex-1 truncate text-sm", active ? "font-medium text-foreground" : "font-medium text-sidebar-foreground")} title={title}>
                         {title}
                       </span>
+                      {sp.muted && <BellOff className="size-3 shrink-0 text-muted-foreground" aria-hidden />}
+                      {sp.pinned && <Pin className="size-3 shrink-0 text-muted-foreground" aria-hidden />}
                       {item.indexingState === "indexing" ? (
                         <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-primary">
                           <Loader2 className="size-2.5 animate-spin" aria-hidden />
                           {chatText.indexing}
                         </span>
                       ) : item.lastMessageTime ? (
-                        <span className="shrink-0 text-[11px] text-faint tabular">
+                        <span className="shrink-0 text-[11px] text-sidebar-foreground/70 tabular">
                           {sameDayTime ?? formatRelative(item.lastMessageTime)}
                         </span>
                       ) : null}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1">
-                      {item.groupID && <Users className="size-3 shrink-0 text-faint" aria-label={chatText.groupConversation} />}
+                    <div className="mt-0.5 flex items-center gap-1.5">
+                      {chatType === "group" && <Users className="size-3 shrink-0 text-muted-foreground" aria-label={chatText.groupConversation} />}
+                      {chatType === "channel" && <Megaphone className="size-3 shrink-0 text-muted-foreground" aria-hidden />}
+                      {chatType === "forum" && <MessagesSquare className="size-3 shrink-0 text-muted-foreground" aria-hidden />}
+                      {chatType === "bot" && <Bot className="size-3 shrink-0 text-muted-foreground" aria-hidden />}
                       <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
                         {subtitle || "\u00a0"}
                       </span>
+                      {mentions > 0 && (
+                        <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-pill bg-primary px-1 text-[11px] font-semibold text-primary-foreground">
+                          @
+                        </span>
+                      )}
+                      {unread > 0 && (
+                        <span
+                          className={cn(
+                            "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-pill px-1.5 text-[11px] font-semibold tabular",
+                            sp.muted ? "bg-muted text-muted-foreground" : "bg-primary text-primary-foreground",
+                          )}
+                        >
+                          {unread > 99 ? "99+" : unread}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </Link>
@@ -771,7 +903,7 @@ export function SessionSidebar({
                         aria-label={`${pt("PluginActions")}: ${title}`}
                         title={pt("PluginActions")}
                         onClick={(event) => event.stopPropagation()}
-                        className="absolute right-1 inline-flex size-6 items-center justify-center rounded-control text-muted-foreground opacity-0 transition-opacity hover:bg-hover hover:text-foreground focus-visible:opacity-100 group-hover/session:opacity-100 data-[state=open]:opacity-100"
+                        className="pointer-events-none absolute right-1 inline-flex size-6 items-center justify-center rounded-control text-muted-foreground opacity-0 transition-opacity hover:bg-hover hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/session:pointer-events-auto group-hover/session:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:opacity-100"
                       >
                         <MoreHorizontal className="size-3.5" aria-hidden />
                       </button>
@@ -793,6 +925,46 @@ export function SessionSidebar({
             );
           })}
         </ul>
+        {archivedItems.length > 0 && (
+          <div className="mt-2 border-t border-border-subtle pt-1.5">
+            <button
+              type="button"
+              onClick={() => setArchivedOpen((prev) => !prev)}
+              aria-expanded={archivedOpen}
+              className="flex w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-hover hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {archivedOpen ? <ChevronDown className="size-3.5 shrink-0" aria-hidden /> : <ChevronRight className="size-3.5 shrink-0" aria-hidden />}
+              <Archive className="size-3.5 shrink-0" aria-hidden />
+              <span>{formatMessage(conversationText.archivedSection, { count: archivedItems.length })}</span>
+            </button>
+            {archivedOpen && (
+              <ul className="mt-0.5 space-y-0.5">
+                {archivedItems.map(({ item }) => {
+                  const active = selectedSessionID === item.id;
+                  const title = sessionTitle(item);
+                  return (
+                    <li key={item.id}>
+                      <Link
+                        {...chatLink({ channelID, sessionID: item.id })}
+                        onClick={() => {
+                          if (!active) resetLatestMessageWindow(queryClient, channelID, item.id);
+                          onNavigate?.();
+                        }}
+                        aria-current={active ? "page" : undefined}
+                        className={cn(
+                          "flex min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-xs transition-colors",
+                          active ? "sidebar-active text-foreground font-medium" : "text-muted-foreground hover:bg-hover hover:text-foreground",
+                        )}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{title}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        )}
         <div ref={bottomSentinel} aria-hidden className="h-1" />
         {sessions.hasNextPage && (
           <Button

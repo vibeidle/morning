@@ -15,8 +15,8 @@ package content
 
 import (
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -38,9 +38,21 @@ type Quote struct {
 	Type string `json:"type,omitempty"`
 	// Content is the quoted message's fully rendered text for nested display.
 	Content string `json:"content,omitempty"`
+	// SessionID is the source session ID when the quoted message lives in another session.
+	SessionID string `json:"sessionID,omitempty"`
+	// SessionName is a display snapshot of the quoted session name.
+	SessionName string `json:"sessionName,omitempty"`
+	// Excerpt indicates Content is a partial passage selected by the author.
+	Excerpt bool `json:"excerpt,omitzero"`
+	// Entities styles Content with UTF-16 offsets relative to Quote.Content.
+	Entities []Entity `json:"entities,omitzero"`
+	// Thumbnail is a media:// reference for a quoted attachment preview.
+	Thumbnail string `json:"thumbnail,omitempty"`
+	// Deleted indicates the original quoted message was deleted at the source.
+	Deleted bool `json:"deleted,omitzero"`
 }
 
-// Link is shared content such as a link, article, or application item.
+// Link is shared content such as a link, article, feed item, or application item.
 type Link struct {
 	// URL is the target address and must be HTTP(S) when nonempty; empty when no address can be opened, such as a source item without a public address, without placeholder URLs.
 	URL string `json:"url"`
@@ -52,6 +64,22 @@ type Link struct {
 	Source string `json:"source,omitempty"`
 	// Thumbnail is a stable media reference for the cover image; empty when absent.
 	Thumbnail string `json:"thumbnail,omitempty"`
+	// Kind selects the card layout: article, video, live, product, post, music, or app.
+	Kind string `json:"kind,omitempty"`
+	// Author identifies the creator of the shared item.
+	Author *LinkAuthor `json:"author,omitempty"`
+	// Icon is a media:// reference for the source or app icon.
+	Icon string `json:"icon,omitempty"`
+	// DurationMs is the media duration in milliseconds for video or music links.
+	DurationMs int64 `json:"durationMs,omitzero"`
+	// AspectRatio is cover width divided by height; values below 1 indicate portrait media.
+	AspectRatio float64 `json:"aspectRatio,omitzero"`
+	// Price is a formatted display price including currency symbol for product links.
+	Price string `json:"price,omitempty"`
+	// Status is live, ended, or scheduled for live links.
+	Status string `json:"status,omitempty"`
+	// Metrics carries optional engagement counters for feed, video, live, or product links.
+	Metrics *LinkMetrics `json:"metrics,omitempty"`
 }
 
 // Location is a shared location. Coordinates retain source values without declaring a coordinate system or converting datums.
@@ -66,6 +94,8 @@ type Location struct {
 	Address string `json:"address,omitempty"`
 	// Scale is the map zoom level from the source; zero means absent.
 	Scale int `json:"scale,omitzero"`
+	// LiveUntil is the RFC3339 expiration time of a live location share.
+	LiveUntil string `json:"liveUntil,omitempty"`
 }
 
 // Contact is a shared contact card.
@@ -76,12 +106,20 @@ type Contact struct {
 	Name string `json:"name,omitempty"`
 	// Avatar is a media reference or HTTP(S) URL for the avatar; empty when absent.
 	Avatar string `json:"avatar,omitempty"`
+	// Handle is the optional username or handle.
+	Handle string `json:"handle,omitempty"`
+	// Description is an optional bio or subtitle.
+	Description string `json:"description,omitempty"`
+	// Kind is user, bot, group, channel, or organization.
+	Kind string `json:"kind,omitempty"`
 }
 
-// Forward is a merged forward; record nodes are stored in Message.Submessages, while payload retains only the title.
+// Forward is a merged forward; record nodes are stored in Message.Submessages, while payload retains title and optional total count.
 type Forward struct {
 	// Title is the record title, such as "Group chat history".
 	Title string `json:"title,omitempty"`
+	// Count is the total record count when Submessages is truncated; nil means unknown.
+	Count *int64 `json:"count,omitempty"`
 }
 
 // Payload contains standard structured message fields and is serialized into payload in the message JSON.
@@ -91,7 +129,7 @@ type Forward struct {
 type Payload struct {
 	// Quote is the quoted message; empty when there is no quote.
 	Quote *Quote `json:"quote,omitempty"`
-	// Link is the shared link, used when type is link.
+	// Link is the shared link, used when type is link or as a link preview on text messages.
 	Link *Link `json:"link,omitempty"`
 	// Location is the shared location, used when type is location.
 	Location *Location `json:"location,omitempty"`
@@ -101,6 +139,36 @@ type Payload struct {
 	Forward *Forward `json:"forward,omitempty"`
 	// Transcript is the voice transcription, used when type is voice.
 	Transcript string `json:"transcript,omitempty"`
+	// TranscriptState is pending or failed when transcription is in progress or failed.
+	TranscriptState string `json:"transcriptState,omitempty"`
+	// Entities styles Content as plain text; nil means Content is Markdown and a non-nil empty slice means unstyled plain text.
+	Entities []Entity `json:"entities,omitzero"`
+	// ForwardOrigin attributes a single forwarded message.
+	ForwardOrigin *ForwardOrigin `json:"forwardOrigin,omitempty"`
+	// MediaHints carries per-attachment presentation metadata aligned by index with Message.Media.
+	MediaHints []MediaHint `json:"mediaHints,omitempty"`
+	// Reactions lists aggregated reactions on the message.
+	Reactions []Reaction `json:"reactions,omitempty"`
+	// Poll carries a read-only poll or quiz snapshot.
+	Poll *Poll `json:"poll,omitempty"`
+	// InlineKeyboard carries rows of inline action buttons.
+	InlineKeyboard [][]KeyboardButton `json:"inlineKeyboard,omitempty"`
+	// Notice carries an app or bot notification card.
+	Notice *Notice `json:"notice,omitempty"`
+	// Announcement carries a group or channel announcement card.
+	Announcement *Announcement `json:"announcement,omitempty"`
+	// Call carries a voice or video call record card.
+	Call *Call `json:"call,omitempty"`
+	// Payment carries a read-only red packet, transfer, payment request, or refund card.
+	Payment *Payment `json:"payment,omitempty"`
+	// Post carries broadcast or channel-post metadata.
+	Post *Post `json:"post,omitempty"`
+	// Event carries a structured system event for localization.
+	Event *Event `json:"event,omitempty"`
+	// Sender carries optional per-message sender display metadata.
+	Sender *Sender `json:"sender,omitempty"`
+	// Meta carries delivery, edit, pin, album, and recall metadata.
+	Meta *Meta `json:"meta,omitempty"`
 }
 
 // Render returns the complete message text for an Agent with English fixed labels.
@@ -154,12 +222,291 @@ func (l *labels) render(message model.Message, payload *Payload) string {
 		return l.fallback(message)
 	case model.MessageTypeMixed:
 		return l.renderWithMedia(message, payload)
+	case model.MessageTypeSystem:
+		if payload != nil && payload.Event != nil {
+			if rendered := l.renderEvent(*payload.Event); rendered != "" {
+				return rendered
+			}
+		}
+		return l.fallback(message)
 	default:
+		if payload != nil {
+			if rendered := l.renderRichCards(payload); rendered != "" {
+				return rendered
+			}
+		}
 		if text := strings.TrimSpace(message.Content); text != "" {
 			return text
 		}
 		return "[" + l.typeLabel(message.Type) + "]"
 	}
+}
+
+func (l *labels) renderRichCards(payload *Payload) string {
+	var blocks []string
+	if payload.Poll != nil {
+		if rendered := l.renderPoll(*payload.Poll); rendered != "" {
+			blocks = append(blocks, rendered)
+		}
+	}
+	if payload.Notice != nil {
+		if rendered := l.renderNotice(*payload.Notice); rendered != "" {
+			blocks = append(blocks, rendered)
+		}
+	}
+	if payload.Announcement != nil {
+		if rendered := l.renderAnnouncement(*payload.Announcement); rendered != "" {
+			blocks = append(blocks, rendered)
+		}
+	}
+	if payload.Call != nil {
+		if rendered := l.renderCall(*payload.Call); rendered != "" {
+			blocks = append(blocks, rendered)
+		}
+	}
+	if payload.Payment != nil {
+		if rendered := l.renderPayment(*payload.Payment); rendered != "" {
+			blocks = append(blocks, rendered)
+		}
+	}
+	return strings.Join(blocks, "\n\n")
+}
+
+func (l *labels) renderPoll(poll Poll) string {
+	question := strings.TrimSpace(poll.Question)
+	if question == "" || len(poll.Options) == 0 {
+		return ""
+	}
+	var lines []string
+	lines = append(lines, "["+l.poll+"|"+singleLineLabel(question)+"]")
+	idx := 0
+	for _, opt := range poll.Options {
+		text := strings.TrimSpace(opt.Text)
+		if opt.ID == "" || text == "" {
+			continue
+		}
+		idx++
+		lines = append(lines, strconv.Itoa(idx)+". "+text)
+	}
+	if idx == 0 {
+		return ""
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (l *labels) renderNotice(notice Notice) string {
+	title := strings.TrimSpace(notice.Title)
+	body := strings.TrimSpace(notice.Body)
+	appName := strings.TrimSpace(notice.AppName)
+	var validFields []NoticeField
+	for _, f := range notice.Fields {
+		if strings.TrimSpace(f.Label) != "" || strings.TrimSpace(f.Value) != "" {
+			validFields = append(validFields, f)
+		}
+	}
+	if title == "" && body == "" && appName == "" && len(validFields) == 0 {
+		return ""
+	}
+	label := l.notice
+	if appName != "" {
+		label = appName
+	}
+	header := "[" + markdownLabel(label)
+	if title != "" {
+		header += "|" + singleLineLabel(title)
+	}
+	header += "]"
+	if safeURL := safeHTTPURL(notice.URL); safeURL != "" {
+		header += "(" + markdownTarget(safeURL) + ")"
+	}
+	lines := []string{header}
+	if body != "" {
+		lines = append(lines, body)
+	}
+	for _, f := range validFields {
+		val := strings.TrimSpace(f.Value)
+		if unit := strings.TrimSpace(f.Unit); unit != "" {
+			val = strings.TrimSpace(val + " " + unit)
+		}
+		if lbl := strings.TrimSpace(f.Label); lbl != "" {
+			lines = append(lines, lbl+": "+val)
+		} else if val != "" {
+			lines = append(lines, val)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (l *labels) renderAnnouncement(ann Announcement) string {
+	title := strings.TrimSpace(ann.Title)
+	body := strings.TrimSpace(ann.Content)
+	if title == "" && body == "" {
+		return ""
+	}
+	header := "[" + l.announcement + "]"
+	if title != "" {
+		header = "[" + l.announcement + "|" + singleLineLabel(title) + "]"
+	}
+	if body == "" {
+		return header
+	}
+	return header + "\n" + body
+}
+
+func (l *labels) renderCall(call Call) string {
+	var kindLabel string
+	switch call.Kind {
+	case "voice":
+		kindLabel = l.voiceCall
+	case "video":
+		kindLabel = l.videoCall
+	default:
+		return ""
+	}
+	var statusLabel string
+	switch call.Status {
+	case "completed":
+		statusLabel = l.callCompleted
+	case "missed":
+		statusLabel = l.callMissed
+	case "declined":
+		statusLabel = l.callDeclined
+	case "canceled":
+		statusLabel = l.callCanceled
+	case "busy":
+		statusLabel = l.callBusy
+	case "ongoing":
+		statusLabel = l.callOngoing
+	default:
+		return ""
+	}
+	detail := statusLabel
+	if call.DurationMs > 0 {
+		detail += durationSuffix(model.Media{DurationMilliseconds: call.DurationMs})
+	}
+	return "[" + kindLabel + "|" + singleLineLabel(detail) + "]"
+}
+
+func (l *labels) renderPayment(payment Payment) string {
+	var kindLabel string
+	switch payment.Kind {
+	case "red_packet":
+		kindLabel = l.redPacket
+	case "transfer":
+		kindLabel = l.transfer
+	case "request":
+		kindLabel = l.paymentRequest
+	case "refund":
+		kindLabel = l.refund
+	case "payment":
+		kindLabel = l.payment
+	default:
+		return ""
+	}
+	parts := []string{}
+	if amount := strings.TrimSpace(payment.Amount); amount != "" {
+		if cur := strings.TrimSpace(payment.Currency); cur != "" {
+			parts = append(parts, amount+" "+cur)
+		} else {
+			parts = append(parts, amount)
+		}
+	}
+	if note := strings.TrimSpace(payment.Note); note != "" {
+		parts = append(parts, note)
+	}
+	if len(parts) == 0 {
+		return "[" + kindLabel + "]"
+	}
+	return "[" + kindLabel + "|" + singleLineLabel(strings.Join(parts, " ")) + "]"
+}
+
+func (l *labels) renderEvent(ev Event) string {
+	actor := ""
+	if ev.Actor != nil {
+		actor = strings.TrimSpace(ev.Actor.Name)
+		if actor == "" {
+			actor = strings.TrimSpace(ev.Actor.ID)
+		}
+	}
+	var targetNames []string
+	for _, target := range ev.Targets {
+		if name := strings.TrimSpace(target.Name); name != "" {
+			targetNames = append(targetNames, name)
+		} else if id := strings.TrimSpace(target.ID); id != "" {
+			targetNames = append(targetNames, id)
+		}
+	}
+	title := strings.TrimSpace(ev.Title)
+	var action string
+	switch ev.Kind {
+	case "member_joined":
+		if len(targetNames) > 0 {
+			action = fmt.Sprintf(l.eventInvited, strings.Join(targetNames, l.listSep))
+		} else {
+			action = l.eventJoined
+		}
+	case "member_left":
+		action = l.eventLeft
+	case "member_removed":
+		if len(targetNames) > 0 {
+			action = fmt.Sprintf(l.eventRemoved, strings.Join(targetNames, l.listSep))
+		} else {
+			action = l.eventLeft
+		}
+	case "title_changed":
+		if title != "" {
+			action = fmt.Sprintf(l.eventTitleChanged, title)
+		} else {
+			return ""
+		}
+	case "photo_changed":
+		action = l.eventPhotoChanged
+	case "photo_removed":
+		action = l.eventPhotoRemoved
+	case "message_pinned":
+		action = l.eventMessagePinned
+	case "announcement_updated":
+		action = l.eventAnnouncement
+	case "group_created":
+		if title != "" {
+			action = fmt.Sprintf(l.eventGroupCreated, title)
+		} else {
+			return ""
+		}
+	case "call_started":
+		action = l.eventCallStarted
+	case "call_ended":
+		if ev.DurationMs > 0 {
+			return l.eventCallEnded + durationSuffix(model.Media{DurationMilliseconds: ev.DurationMs})
+		}
+		return l.eventCallEnded
+	case "ttl_changed":
+		if ev.DurationMs <= 0 {
+			action = l.eventTTLDisabled
+		} else {
+			action = fmt.Sprintf(l.eventTTLChanged, formatEventDuration(ev.DurationMs))
+		}
+	default:
+		return ""
+	}
+	if actor != "" {
+		return actor + " " + action
+	}
+	return action
+}
+
+func formatEventDuration(ms int64) string {
+	secs := ms / 1000
+	if secs >= 86400 && secs%86400 == 0 {
+		return strconv.FormatInt(secs/86400, 10) + "d"
+	}
+	if secs >= 3600 && secs%3600 == 0 {
+		return strconv.FormatInt(secs/3600, 10) + "h"
+	}
+	if secs >= 60 && secs%60 == 0 {
+		return strconv.FormatInt(secs/60, 10) + "m"
+	}
+	return strconv.FormatInt(secs, 10) + "s"
 }
 
 // fallback returns the source body when structured fields are unavailable; an empty body shows the category to avoid empty output.
@@ -478,16 +825,9 @@ func (l *labels) forwardItemText(item model.Submessage, payload *Payload) string
 	return l.render(model.Message{Type: item.Type, Media: item.Media}, payload)
 }
 
-// submessagePayload parses a node's standard payload fields; invalid JSON is treated as absent structured fields.
+// submessagePayload parses a node's standard payload fields; invalid JSON or malformed fields are treated as absent.
 func submessagePayload(raw jsontext.Value) *Payload {
-	if len(raw) == 0 {
-		return nil
-	}
-	var payload Payload
-	if json.Unmarshal(raw, &payload) != nil {
-		return nil
-	}
-	return &payload
+	return DecodePayload(raw)
 }
 
 func (l *labels) forwardTitle(title string) string {
@@ -536,6 +876,23 @@ func (l *labels) typeLabel(kind string) string {
 	default:
 		return l.message
 	}
+}
+
+// safeHTTPURL validates that raw is an absolute http or https URL with a non-empty host.
+func safeHTTPURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return ""
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if (scheme != "http" && scheme != "https") || parsed.Host == "" {
+		return ""
+	}
+	return trimmed
 }
 
 // markdownTarget preserves HTTP, media, and local paths while escaping Markdown target delimiters.

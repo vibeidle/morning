@@ -1,12 +1,11 @@
-import { chatText } from "@/locales/chat";
-import { getLocale } from "@/locales/locale-state";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { AgentTranscript } from "@/components/agent-transcript";
-import { MessageItem, shouldGroup, type MessageMenuActionItem } from "@/components/message";
+import { Timeline, type MessageMenuActionItem } from "@/components/conversation";
 import type { Message } from "@/lib/api";
 import { isLocalAgentChannelType } from "@/lib/local-agents";
+import type { Contact, Quote } from "@/lib/message-payload";
+import { buildTimelineRows, type TimelineRow } from "@/lib/timeline";
 import { buildRows, type Live } from "@/lib/turn";
-import { cn, parseTime } from "@/lib/utils";
 import { MorningRefsBoundary } from "@/lib/workspace-refs";
 
 export type TranscriptStyle = "agent" | "im";
@@ -25,19 +24,6 @@ export function defaultTranscriptStyle(
   return isLocalAgentChannelType(channelType) || channelType === "morning-cli" ? "agent" : "im";
 }
 
-function dayKey(raw?: string): string {
-  const dt = parseTime(raw);
-  if (!dt) return "";
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
-}
-
-function formatDayDivider(raw?: string): string {
-  const dt = parseTime(raw);
-  if (!dt) return "";
-  const locale = getLocale() === "zh-Hans" ? "zh-CN" : "en-US";
-  return dt.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric", weekday: "short" });
-}
-
 export type ChatTranscriptProps = {
   channelID: string;
   /** Channel.type from the API; the page passes it for the default style. */
@@ -45,64 +31,124 @@ export type ChatTranscriptProps = {
   /** Optional explicit builtinView from Channel uiManifest. */
   builtinView?: "conversation" | "agent-turn";
   items: Message[];
+  timelineRows?: readonly TimelineRow[];
+  groupID?: string;
   locating?: boolean;
   messageID?: string;
+  highlightID?: string;
+  highlightExcerpt?: string;
+  unreadBeforeMessageID?: string;
+  selectMode?: boolean;
+  selectedIDs?: ReadonlySet<string>;
+  onToggleSelect?: (messageID: string, shiftKey: boolean, orderedSelectableIDs: string[]) => void;
+  onEnterSelectMode?: (message: Message) => void;
   live?: Live;
   onReply?: (message: Message) => void;
   onViewEvents?: (message: Message) => void;
+  onJumpToQuote?: (quote: Quote) => void;
+  onJumpToMessage?: (messageID: string, time?: string) => void;
+  onFilterBySender?: (senderID: string, senderName: string) => void;
+  onViewInDirectory?: (senderID: string) => void;
+  onSelectContact?: (contact: Contact) => void;
+  onMentionClick?: (contactID: string) => void;
+  onOpenThread?: (message: Message) => void;
+  onOpenComments?: (sessionID: string, messageID?: string) => void;
   pluginActions?: readonly MessageMenuActionItem[];
   onInvokePluginAction?: (actionKey: string, message: Message) => void;
 };
 
 /**
  * ChatTranscript renders the chat page's history in the fixed style for the Channel type or builtinView.
- * Agent style groups reply segments through buildRows; IM style stays the existing avatar/bubble stream
- * with the same row anchors and location highlight, plus day dividers and optional hover Reply actions.
+ * Agent style keeps AgentTranscript untouched; IM style uses the v2 left-aligned Timeline with stable album keys.
  */
-export function ChatTranscript({ channelID, channelType, builtinView, items, locating = false, messageID, live, onReply, onViewEvents, pluginActions, onInvokePluginAction }: ChatTranscriptProps) {
+export function ChatTranscript({
+  channelID,
+  channelType,
+  builtinView,
+  items,
+  timelineRows,
+  groupID,
+  locating = false,
+  messageID,
+  highlightID,
+  highlightExcerpt,
+  unreadBeforeMessageID,
+  selectMode,
+  selectedIDs,
+  onToggleSelect,
+  onEnterSelectMode,
+  live,
+  onReply,
+  onViewEvents,
+  onJumpToQuote,
+  onJumpToMessage,
+  onFilterBySender,
+  onViewInDirectory,
+  onSelectContact,
+  onMentionClick,
+  onOpenThread,
+  onOpenComments,
+  pluginActions,
+  onInvokePluginAction,
+}: ChatTranscriptProps) {
   const selected = defaultTranscriptStyle(channelType, builtinView);
-  const rows = useMemo(() => (selected === "agent" ? buildRows(items) : []), [selected, items]);
+  const agentRows = useMemo(() => (selected === "agent" ? buildRows(items) : []), [selected, items]);
   const visibleTexts = useMemo(() => (selected === "im" ? items.map((m) => m.content) : []), [selected, items]);
+  const prevAlbumKeysRef = useRef<Map<string, string>>(new Map());
+
+  const timelineResult = useMemo(() => {
+    if (selected !== "im" || timelineRows) return undefined;
+    return buildTimelineRows(items, {
+      unreadBeforeMessageID,
+      prevAlbumKeyByMessageID: prevAlbumKeysRef.current,
+    });
+  }, [selected, timelineRows, items, unreadBeforeMessageID]);
+
+  useEffect(() => {
+    if (timelineResult) {
+      prevAlbumKeysRef.current = timelineResult.albumKeyByMessageID;
+    }
+  }, [timelineResult]);
 
   if (selected === "agent") {
-    return <AgentTranscript channelID={channelID} rows={rows} live={live} mid flush locatedID={locating ? messageID : undefined} />;
+    return (
+      <AgentTranscript
+        channelID={channelID}
+        rows={agentRows}
+        live={live}
+        mid
+        flush
+        locatedID={locating ? messageID : undefined}
+      />
+    );
   }
 
   return (
     <MorningRefsBoundary texts={visibleTexts}>
-      {items.map((message, index) => {
-        const located = locating && message.id === messageID;
-        const currentDay = dayKey(message.time);
-        const prevDay = index > 0 ? dayKey(items[index - 1]?.time) : "";
-        const showDivider = Boolean(currentDay && currentDay !== prevDay && index > 0);
-        return (
-          <div
-            key={message.id}
-            data-mid={message.id}
-            data-located={located ? "true" : undefined}
-            className={cn(located && "my-2 rounded-lg border border-primary/50 bg-primary/5 px-2")}
-            aria-label={located ? chatText.locatingMessage : undefined}
-          >
-            {showDivider && (
-              <div className="my-4 flex items-center gap-3" role="separator">
-                <span className="h-px flex-1 bg-border-subtle" />
-                <span className="text-[11px] text-faint tabular whitespace-nowrap">{formatDayDivider(message.time)}</span>
-                <span className="h-px flex-1 bg-border-subtle" />
-              </div>
-            )}
-            {located && <p className="pt-2 text-xs font-medium">{chatText.locatingMessage}</p>}
-            <MessageItem
-              message={message}
-              compact={!showDivider && shouldGroup(items[index - 1], message)}
-              avatars
-              onReply={onReply}
-              onViewEvents={onViewEvents}
-              pluginActions={pluginActions}
-              onInvokePluginAction={onInvokePluginAction}
-            />
-          </div>
-        );
-      })}
+      <Timeline
+        rows={timelineRows ?? timelineResult?.rows ?? []}
+        avatars
+        groupID={groupID}
+        highlightID={highlightID}
+        highlightExcerpt={highlightExcerpt}
+        locatedID={locating ? messageID : undefined}
+        selectMode={selectMode}
+        selectedIDs={selectedIDs}
+        onToggleSelect={onToggleSelect}
+        onEnterSelectMode={onEnterSelectMode}
+        onReply={onReply}
+        onViewEvents={onViewEvents}
+        onJumpToQuote={onJumpToQuote}
+        onJumpToMessage={onJumpToMessage}
+        onFilterBySender={onFilterBySender}
+        onViewInDirectory={onViewInDirectory}
+        onSelectContact={onSelectContact}
+        onMentionClick={onMentionClick}
+        onOpenThread={onOpenThread}
+        onOpenComments={onOpenComments}
+        pluginActions={pluginActions}
+        onInvokePluginAction={onInvokePluginAction}
+      />
     </MorningRefsBoundary>
   );
 }
