@@ -391,26 +391,31 @@ func (s *LocalAgents) DeleteManagedChannel(ctx context.Context, id base.ChannelI
 		return err
 	}
 
+	unbindCtx := context.WithoutCancel(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if updated, rErr := s.readSetting(ctx); rErr == nil {
-		if updated.Agents == nil {
-			updated.Agents = make(map[string]model.LocalAgentEntry)
-		}
-		cur := updated.Agents[targetAgent]
-		cur.Enabled = false
-		if cur.ChannelID == id {
-			cur.ChannelID = ""
-		}
-		for distro, wslID := range cur.WSLChannels {
-			if wslID == id {
-				delete(cur.WSLChannels, distro)
-			}
-		}
-		updated.Agents[targetAgent] = cur
-		_ = s.writeSetting(ctx, updated)
-		s.syncDisabledLocked(updated)
+	updated, rErr := s.readSetting(unbindCtx)
+	if rErr != nil {
+		return rErr
 	}
+	if updated.Agents == nil {
+		updated.Agents = make(map[string]model.LocalAgentEntry)
+	}
+	cur := updated.Agents[targetAgent]
+	cur.Enabled = false
+	if cur.ChannelID == id {
+		cur.ChannelID = ""
+	}
+	for distro, wslID := range cur.WSLChannels {
+		if wslID == id {
+			delete(cur.WSLChannels, distro)
+		}
+	}
+	updated.Agents[targetAgent] = cur
+	if wErr := s.writeSetting(unbindCtx, updated); wErr != nil {
+		return wErr
+	}
+	s.syncDisabledLocked(updated)
 	return nil
 }
 

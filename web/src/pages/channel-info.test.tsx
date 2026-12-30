@@ -1677,4 +1677,77 @@ describe("ChannelInfoPage Wave 2B", () => {
     expect(aliasInput.value).toBe("draft-2");
     expect((screen.getByRole("button", { name: channelsText.saveButton }) as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it("M3 reopen isolation: issues a fresh preview GET on each open and ignores an abandoned prior preview response", async () => {
+    const offlineLocal: Channel = {
+      id: "ch_m3_iso",
+      morningID: "mo_local",
+      morningName: "Workstation",
+      remote: false,
+      type: "wechat",
+      name: "离线微信独立预览",
+      online: false,
+    };
+
+    const previewResolvers: Array<(val: unknown) => void> = [];
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels/{channelID}") return ok(offlineLocal);
+      if (path === "/api/v1/channels/{channelID}/delete-preview") {
+        return await new Promise((resolve) => {
+          previewResolvers.push(resolve);
+        });
+      }
+      return ok({ items: [] });
+    }) as never);
+
+    mountInfo("ch_m3_iso");
+    fireEvent.click(await screen.findByRole("button", { name: channelsText.deleteChannelAction }));
+    const dialog1 = await screen.findByRole("dialog");
+    await waitFor(() => expect(previewResolvers.length).toBe(1));
+
+    fireEvent.click(within(dialog1).getByRole("button", { name: /取消|Cancel/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: channelsText.deleteChannelAction }));
+    const dialog2 = await screen.findByRole("dialog");
+    await waitFor(() => expect(previewResolvers.length).toBe(2));
+
+    previewResolvers[0]?.(
+      ok({
+        online: false,
+        remote: false,
+        localAgent: false,
+        localAgentEnabled: false,
+        hasActiveRemoteOffer: false,
+        hasBackup: false,
+        contactsCount: 5,
+        groupsCount: 1,
+        identitiesCount: 6,
+        impact: { automations: 0, webhooks: 0, pendingOutbox: 0 },
+      }),
+    );
+
+    const submitStillPending = within(dialog2).getByRole("button", { name: channelsText.deleteConfirmButton }) as HTMLButtonElement;
+    expect(submitStillPending.disabled).toBe(true);
+
+    previewResolvers[1]?.(
+      ok({
+        online: false,
+        remote: false,
+        localAgent: false,
+        localAgentEnabled: false,
+        hasActiveRemoteOffer: false,
+        hasBackup: false,
+        contactsCount: 8,
+        groupsCount: 2,
+        identitiesCount: 10,
+        impact: { automations: 0, webhooks: 0, pendingOutbox: 0 },
+      }),
+    );
+
+    await waitFor(() => {
+      const btn = within(dialog2).getByRole("button", { name: channelsText.deleteConfirmButton }) as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+    });
+  });
 });

@@ -368,3 +368,87 @@ func TestDeleteLocalAgentHoldsAgentLockAcrossDBDeletion(t *testing.T) {
 		}
 	})
 }
+
+func TestDeleteLocalAgentUnbindsEvenWhenCallerContextCancelsAfterCommit(t *testing.T) {
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		channels, err := New(8, ToolConfig{Timeout: time.Second, TimeoutMax: time.Minute, RetentionDays: 7, RetentionCount: 1000}, store, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		channels.SetSocketAddress(filepath.Join(t.TempDir(), "channel.sock"))
+		t.Cleanup(func() {
+			if err := channels.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+
+		settings := setting.New(store)
+		command := func(_ context.Context, agent, lockedAccount string) (LocalConfig, error) {
+			spec, ok := base.LookupLocalAgent(agent)
+			if !ok {
+				return LocalConfig{}, errors.ErrInvalidArgument
+			}
+			account := lockedAccount
+			if account == "" {
+				account = "dev@host"
+			}
+			return LocalConfig{
+				Info:    model.Channel{ChannelType: spec.ChannelType, AccountID: account},
+				Command: os.Args[0],
+				Args:    []string{"-test.run=^TestLocalAgentHelperProcess$"},
+				Env:     []string{"MORNING_LOCAL_AGENTS_TEST_SLEEP=1"},
+				Grace:   time.Second,
+			}, nil
+		}
+		probe := func(agent string) (string, bool) {
+			return "/synthetic/" + agent, agent == "claude"
+		}
+		manager, err := NewLocalAgents(ctx, channels, settings, command, probe)
+		if err != nil {
+			t.Fatalf("NewLocalAgents: %v", err)
+		}
+		t.Cleanup(manager.Close)
+
+		st, err := manager.SetEnabled(ctx, "claude", true)
+		if err != nil {
+			t.Fatalf("SetEnabled(claude, true): %v", err)
+		}
+		oldID := st.ChannelID
+
+		reqCtx, cancelReq := context.WithCancel(ctx)
+		store.OnChannelLabelsChanged(func(change db.ChannelLabelChange) {
+			if change.ChannelID == oldID {
+				cancelReq()
+			}
+		})
+
+		if err := channels.DeleteChannelWithOptions(reqCtx, oldID, model.DeleteRemoteChannelOptions{}); err != nil {
+			t.Fatalf("DeleteChannelWithOptions with post-commit cancel: %v", err)
+		}
+		store.OnChannelLabelsChanged(nil)
+
+		list, err := manager.List(ctx)
+		if err != nil {
+			t.Fatalf("manager.List: %v", err)
+		}
+		for _, item := range list {
+			if item.Agent == "claude" {
+				if item.Enabled {
+					t.Fatal("expected claude disabled after delete despite post-commit caller ctx cancellation")
+				}
+				if item.ChannelID != "" {
+					t.Fatalf("expected claude channelID cleared after delete, got %q", item.ChannelID)
+				}
+			}
+		}
+
+		next, err := manager.SetEnabled(ctx, "claude", true)
+		if err != nil {
+			t.Fatalf("re-enable claude: %v", err)
+		}
+		if next.ChannelID == "" || next.ChannelID == oldID {
+			t.Fatalf("expected fresh channelID on re-enable, got %q (old=%q)", next.ChannelID, oldID)
+		}
+	})
+}

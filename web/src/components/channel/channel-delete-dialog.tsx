@@ -64,6 +64,7 @@ export function ChannelDeleteDialog({
   const [deleteEntities, setDeleteEntities] = useState(false);
   const [deleteBackup, setDeleteBackup] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  const [openSeq, setOpenSeq] = useState(0);
   const sessionKey = `${open}:${channel.id}`;
   const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
   if (prevSessionKey !== sessionKey) {
@@ -71,6 +72,9 @@ export function ChannelDeleteDialog({
     setDeleteEntities(false);
     setDeleteBackup(false);
     setSubmitError("");
+    if (open) {
+      setOpenSeq((n) => n + 1);
+    }
   }
   const entitiesID = useId();
   const backupID = useId();
@@ -80,7 +84,7 @@ export function ChannelDeleteDialog({
   const sourceDevice = channelSourceDeviceName(channel) || channel.morningName || channel.morningID;
 
   const previewQuery = useQuery({
-    queryKey: ["channel-delete-preview", channel.id],
+    queryKey: ["channel-delete-preview", channel.id, openSeq],
     enabled: open && Boolean(channel.id),
     staleTime: 0,
     gcTime: 0,
@@ -109,6 +113,9 @@ export function ChannelDeleteDialog({
 
   const handleOpenChange = (next: boolean) => {
     if (remove.isPending) return;
+    if (!next) {
+      void queryClient.cancelQueries({ queryKey: ["channel-delete-preview", channel.id] });
+    }
     resetDialogState();
     onOpenChange(next);
   };
