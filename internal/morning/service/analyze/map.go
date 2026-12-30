@@ -4762,22 +4762,24 @@ func stripSetFieldsFromItemSchema(
 		return ok && setFieldIDs[f.ID]
 	}
 	changed := false
-	if stripProperties {
-		if propsRaw, ok := obj["properties"]; ok && propsRaw.Kind() == '{' {
-			var props map[string]jsontext.Value
-			if json.Unmarshal(propsRaw, &props) == nil {
-				propsChanged := false
-				for k := range props {
-					if isSetKey(k) {
+	if propsRaw, ok := obj["properties"]; ok && propsRaw.Kind() == '{' {
+		var props map[string]jsontext.Value
+		if json.Unmarshal(propsRaw, &props) == nil {
+			propsChanged := false
+			for k := range props {
+				if isSetKey(k) {
+					if stripProperties {
 						delete(props, k)
-						propsChanged = true
+					} else {
+						props[k] = jsontext.Value("{}")
 					}
+					propsChanged = true
 				}
-				if propsChanged {
-					if encoded, err := json.Marshal(props, json.Deterministic(true)); err == nil {
-						obj["properties"] = encoded
-						changed = true
-					}
+			}
+			if propsChanged {
+				if encoded, err := json.Marshal(props, json.Deterministic(true)); err == nil {
+					obj["properties"] = encoded
+					changed = true
 				}
 			}
 		}

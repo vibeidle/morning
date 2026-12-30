@@ -7,7 +7,6 @@ import (
 	"encoding/json/v2"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -174,7 +173,6 @@ type tableWriteState struct {
 	participantCountFields map[string]bool
 	updateOnly             bool
 	existingByURI          map[string]base.WorkspaceRowID
-	existingByMatchKey     map[string]bool
 	insertedRows           int
 	updatedRows            int
 	skippedUnmatched       int
@@ -201,7 +199,6 @@ func newTableWriteState(tbl *resolvedTableInfo, matchFields []string, matchField
 		matchFieldIDs:         matchFieldIDs,
 		updateOnly:            updateOnly,
 		existingByURI:         map[string]base.WorkspaceRowID{},
-		existingByMatchKey:    map[string]bool{},
 		fieldStats:            map[string]*fieldStatAccum{},
 		pendingRawLabels:      map[base.WorkspaceRowID]map[string][]string{},
 		pendingRowSeen:        map[base.WorkspaceRowID]bool{},
@@ -284,265 +281,6 @@ func needsFallbackParticipantStrip(st *tableWriteState, values map[string]jsonte
 		}
 	}
 	return false
-}
-
-func normalizeMatchCellKey(f model.TableFieldInfo, raw jsontext.Value) (string, bool) {
-	if len(raw) == 0 || raw.Kind() == 'n' {
-		return "", false
-	}
-	switch f.Kind {
-	case "number":
-		var n float64
-		if json.Unmarshal(raw, &n) == nil {
-			return strconv.FormatFloat(n, 'g', -1, 64), true
-		}
-		return "", false
-	case "checkbox":
-		var b bool
-		if json.Unmarshal(raw, &b) == nil {
-			if b {
-				return "true", true
-			}
-			return "false", true
-		}
-		return "", false
-	case "select":
-		var s string
-		if json.Unmarshal(raw, &s) != nil {
-			return "", false
-		}
-		trimmed := strings.TrimSpace(s)
-		if trimmed == "" {
-			return "", false
-		}
-		lower := strings.ToLower(trimmed)
-		for _, opt := range f.Config.Options {
-			if string(opt.ID) == trimmed || strings.ToLower(strings.TrimSpace(opt.Name)) == lower {
-				return string(opt.ID), true
-			}
-		}
-		return lower, true
-	case "message":
-		var s string
-		if json.Unmarshal(raw, &s) != nil {
-			return "", false
-		}
-		trimmed := strings.TrimSpace(s)
-		if trimmed == "" {
-			return "", false
-		}
-		if ref, err := uri.ParseMessageURI(trimmed); err == nil {
-			return uri.FormatMessageURI(ref.ChannelID, ref.SessionID, ref.MessageID), true
-		}
-		return trimmed, true
-	case "identity":
-		var s string
-		if json.Unmarshal(raw, &s) != nil {
-			return "", false
-		}
-		trimmed := strings.TrimSpace(s)
-		if trimmed == "" {
-			return "", false
-		}
-		if canonical, _, err := uri.NormalizeIdentityURI(trimmed); err == nil {
-			return canonical, true
-		}
-		return trimmed, true
-	case "session":
-		var s string
-		if json.Unmarshal(raw, &s) != nil {
-			return "", false
-		}
-		trimmed := strings.TrimSpace(s)
-		if trimmed == "" {
-			return "", false
-		}
-		if ref, err := uri.ParseSessionURI(trimmed); err == nil {
-			return uri.FormatSessionURI(ref.ChannelID, ref.SessionID), true
-		}
-		return trimmed, true
-	case "date":
-		var s string
-		if json.Unmarshal(raw, &s) != nil {
-			return "", false
-		}
-		trimmed := strings.TrimSpace(s)
-		if trimmed == "" {
-			return "", false
-		}
-		if f.Config.WithTime {
-			if t, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
-				return t.UTC().Format(time.RFC3339Nano), true
-			}
-		}
-		return trimmed, true
-	default:
-		if raw.Kind() == '"' {
-			var s string
-			if json.Unmarshal(raw, &s) == nil {
-				trimmed := strings.TrimSpace(s)
-				if trimmed == "" {
-					return "", false
-				}
-				return trimmed, true
-			}
-		}
-		trimmed := strings.TrimSpace(string(raw))
-		if trimmed == "" {
-			return "", false
-		}
-		return trimmed, true
-	}
-}
-
-func buildMatchKeyFromRowValues(tbl *resolvedTableInfo, matchFields []string, values map[string]jsontext.Value, byFieldID bool) (string, bool) {
-	if tbl == nil || len(matchFields) == 0 || len(values) == 0 {
-		return "", false
-	}
-	parts := make([]string, len(matchFields))
-	for i, ref := range matchFields {
-		f, ok := resolveTableField(tbl, ref)
-		if !ok {
-			return "", false
-		}
-		lookupKey := f.Name
-		if byFieldID {
-			lookupKey = string(f.ID)
-		}
-		rawVal, present := values[lookupKey]
-		if !present {
-			return "", false
-		}
-		norm, valid := normalizeMatchCellKey(f, rawVal)
-		if !valid {
-			return "", false
-		}
-		parts[i] = norm
-	}
-	encoded, err := json.Marshal(parts)
-	if err != nil {
-		return "", false
-	}
-	return string(encoded), true
-}
-
-func (s *Service) lookupExistingMatchKeys(ctx context.Context, st *tableWriteState, tuples []map[string]jsontext.Value) error {
-	if st == nil || st.tbl == nil || len(st.matchFields) == 0 || len(tuples) == 0 {
-		return nil
-	}
-	matchInfos := make([]model.TableFieldInfo, 0, len(st.matchFields))
-	fieldIDs := make([]string, 0, len(st.matchFields))
-	for _, ref := range st.matchFields {
-		f, ok := resolveTableField(st.tbl, ref)
-		if !ok {
-			return nil
-		}
-		matchInfos = append(matchInfos, f)
-		fieldIDs = append(fieldIDs, string(f.ID))
-	}
-
-	var unknown []map[string]jsontext.Value
-	seenUnknown := map[string]bool{}
-	for _, vals := range tuples {
-		mk, ok := buildMatchKeyFromRowValues(st.tbl, st.matchFields, vals, false)
-		if !ok || st.existingByMatchKey[mk] || seenUnknown[mk] {
-			continue
-		}
-		seenUnknown[mk] = true
-		unknown = append(unknown, vals)
-	}
-	if len(unknown) == 0 {
-		return nil
-	}
-
-	queryFilter := func(filter any) error {
-		after := ""
-		seenCursors := map[string]bool{}
-		for {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			req := map[string]any{
-				"fields": fieldIDs,
-				"filter": filter,
-				"limit":  500,
-				"keys":   "id",
-				"refs":   false,
-			}
-			if after != "" {
-				req["after"] = after
-			}
-			body, err := json.Marshal(req)
-			if err != nil {
-				return err
-			}
-			page, err := s.workspace.Rows(ctx, st.tbl.target, body)
-			if err != nil {
-				return err
-			}
-			for _, row := range page.Items {
-				if mk, ok := buildMatchKeyFromRowValues(st.tbl, st.matchFields, row.Values, true); ok {
-					st.existingByMatchKey[mk] = true
-				}
-			}
-			if !page.Pagination.HasMoreAfter || page.Pagination.AfterCursor == "" || seenCursors[page.Pagination.AfterCursor] {
-				break
-			}
-			seenCursors[page.Pagination.AfterCursor] = true
-			after = page.Pagination.AfterCursor
-		}
-		return nil
-	}
-
-	if len(matchInfos) == 1 {
-		f := matchInfos[0]
-		for chunk := range slices.Chunk(unknown, 100) {
-			vals := make([]jsontext.Value, 0, len(chunk))
-			for _, rowVals := range chunk {
-				vals = append(vals, rowVals[f.Name])
-			}
-			if err := queryFilter(map[string]any{
-				"op":     "in",
-				"field":  string(f.ID),
-				"values": vals,
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
-	batchSize := max(1, 80/(1+len(matchInfos)))
-	for chunk := range slices.Chunk(unknown, batchSize) {
-		orArgs := make([]any, 0, len(chunk))
-		for _, rowVals := range chunk {
-			andArgs := make([]any, 0, len(matchInfos))
-			for _, f := range matchInfos {
-				andArgs = append(andArgs, map[string]any{
-					"op":    "eq",
-					"field": string(f.ID),
-					"value": rowVals[f.Name],
-				})
-			}
-			orArgs = append(orArgs, map[string]any{
-				"op":   "and",
-				"args": andArgs,
-			})
-		}
-		var filter any
-		if len(orArgs) == 1 {
-			filter = orArgs[0]
-		} else {
-			filter = map[string]any{
-				"op":   "or",
-				"args": orArgs,
-			}
-		}
-		if err := queryFilter(filter); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func isNonEmptyTableValue(val jsontext.Value) bool {
@@ -1271,75 +1009,112 @@ func (s *Service) commitTableItemsWithFallback(
 			return nil
 		}
 
-		if len(st.participantCountFields) > 0 {
-			var lookupTuples []map[string]jsontext.Value
-			for _, pr := range projected {
-				if needsFallbackParticipantStrip(st, pr.values, pr.fallbackPC) && hasAllMatchValues(st.tbl, st.matchFields, pr.values) {
-					lookupTuples = append(lookupTuples, pr.values)
+		execMatchUpsert := func(run []projectedRow) error {
+			for batch := range slices.Chunk(run, tableWriteBatchSize) {
+				rowsToWrite := make([]map[string]jsontext.Value, len(batch))
+				for i, pr := range batch {
+					rowsToWrite[i] = pr.values
 				}
-			}
-			if len(lookupTuples) > 0 {
-				if err := s.lookupExistingMatchKeys(commitCtx, st, lookupTuples); err != nil {
+				reqID := uuid.NewV7().String()
+				body, err := json.Marshal(map[string]any{
+					"rows":          rowsToWrite,
+					"match":         st.matchFields,
+					"createOptions": false,
+					"requestID":     reqID,
+				})
+				if err != nil {
 					return err
 				}
+				receipt, err := s.workspace.Insert(commitCtx, st.tbl.target, body, "")
+				if err != nil {
+					return err
+				}
+				if err := checkTableWriteReceipt("upsert", receipt); err != nil {
+					return err
+				}
+				for _, it := range receipt.Items {
+					switch it.Action {
+					case "update":
+						if it.Status == "applied" || it.Status == "unchanged" {
+							st.updatedRows++
+						}
+					default:
+						if it.Status == "applied" {
+							st.insertedRows++
+						}
+					}
+				}
+				for i, pr := range batch {
+					var rowID base.WorkspaceRowID
+					if i < len(receipt.Items) {
+						rowID = receipt.Items[i].RowID
+					}
+					recordCommittedSample(rowID, rowsToWrite[i], pr.selMeta)
+				}
 			}
+			return nil
 		}
 
-		seenInBatch := map[string]bool{}
-		for batch := range slices.Chunk(projected, tableWriteBatchSize) {
-			rowsToWrite := make([]map[string]jsontext.Value, len(batch))
-			batchMatchKeys := make([]string, len(batch))
-			for i, pr := range batch {
-				rowVals := pr.values
-				if len(st.participantCountFields) > 0 {
-					if mk, hasMK := buildMatchKeyFromRowValues(st.tbl, st.matchFields, pr.values, false); hasMK {
-						batchMatchKeys[i] = mk
-						if st.existingByMatchKey[mk] || seenInBatch[mk] {
-							rowVals = stripFallbackParticipantCountValues(st, pr.values, pr.fallbackPC)
-						}
-						seenInBatch[mk] = true
-					}
+		if len(st.participantCountFields) == 0 {
+			return execMatchUpsert(projected)
+		}
+
+		for start := 0; start < len(projected); {
+			needsStrip := needsFallbackParticipantStrip(st, projected[start].values, projected[start].fallbackPC)
+			end := start + 1
+			for end < len(projected) && needsFallbackParticipantStrip(st, projected[end].values, projected[end].fallbackPC) == needsStrip {
+				end++
+			}
+			run := projected[start:end]
+			start = end
+
+			if !needsStrip {
+				if err := execMatchUpsert(run); err != nil {
+					return err
 				}
-				rowsToWrite[i] = rowVals
+				continue
 			}
-			reqID := uuid.NewV7().String()
-			body, err := json.Marshal(map[string]any{
-				"rows":          rowsToWrite,
-				"match":         st.matchFields,
-				"createOptions": false,
-				"requestID":     reqID,
-			})
-			if err != nil {
-				return err
-			}
-			receipt, err := s.workspace.Insert(commitCtx, st.tbl.target, body, "")
-			if err != nil {
-				return err
-			}
-			if err := checkTableWriteReceipt("upsert", receipt); err != nil {
-				return err
-			}
-			for _, it := range receipt.Items {
-				switch it.Action {
-				case "update":
+
+			for batch := range slices.Chunk(run, tableWriteBatchSize) {
+				strippedRows := make([]map[string]jsontext.Value, len(batch))
+				for i, pr := range batch {
+					strippedRows[i] = stripFallbackParticipantCountValues(st, pr.values, pr.fallbackPC)
+				}
+				reqID := uuid.NewV7().String()
+				body, err := json.Marshal(map[string]any{
+					"rows":          strippedRows,
+					"match":         st.matchFields,
+					"matchMode":     "update_only",
+					"createOptions": false,
+					"requestID":     reqID,
+				})
+				if err != nil {
+					return err
+				}
+				receipt, err := s.workspace.Insert(commitCtx, st.tbl.target, body, "")
+				if err != nil {
+					return err
+				}
+				if err := checkTableWriteReceipt("upsert", receipt); err != nil {
+					return err
+				}
+				var unmatched []projectedRow
+				for i, pr := range batch {
+					if i >= len(receipt.Items) || receipt.Items[i].RowID == "" {
+						unmatched = append(unmatched, pr)
+						continue
+					}
+					it := receipt.Items[i]
 					if it.Status == "applied" || it.Status == "unchanged" {
 						st.updatedRows++
-					}
-				default:
-					if it.Status == "applied" {
-						st.insertedRows++
+						recordCommittedSample(it.RowID, strippedRows[i], pr.selMeta)
 					}
 				}
-			}
-			for i, pr := range batch {
-				if batchMatchKeys[i] != "" {
-					st.existingByMatchKey[batchMatchKeys[i]] = true
+				if len(unmatched) > 0 {
+					if err := execMatchUpsert(unmatched); err != nil {
+						return err
+					}
 				}
-				var rowID base.WorkspaceRowID
-				if i < len(receipt.Items) {
-					rowID = receipt.Items[i].RowID
-				}
-				recordCommittedSample(rowID, rowsToWrite[i], pr.selMeta)
 			}
 		}
 		return nil

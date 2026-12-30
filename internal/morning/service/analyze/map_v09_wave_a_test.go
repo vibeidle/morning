@@ -881,7 +881,7 @@ func TestAnalyzeMapV09WaveA_ReviewM3_CustomSchemaStripsSetFieldsAndRequired(t *t
 					"properties": {
 						"Topic": {"type": "string"},
 						"Participants": {"type": "array", "items": {"type": "string"}},
-						"ParticipantCount": {"type": "integer"},
+						"ParticipantCount": {"type": "integer", "maximum": 100},
 						"message": {"type": "string"}
 					},
 					"required": ["Topic", "ParticipantCount"],
@@ -897,7 +897,7 @@ func TestAnalyzeMapV09WaveA_ReviewM3_CustomSchemaStripsSetFieldsAndRequired(t *t
 						"properties": {
 							"Topic": {"type": "string"},
 							"Participants": {"type": "array", "items": {"type": "string"}},
-							"ParticipantCount": {"type": "integer"},
+							"ParticipantCount": {"type": "integer", "maximum": 100},
 							"message": {"type": "string"}
 						},
 						"required": ["Topic", "ParticipantCount"],
@@ -917,7 +917,7 @@ func TestAnalyzeMapV09WaveA_ReviewM3_CustomSchemaStripsSetFieldsAndRequired(t *t
 								"properties": {
 									"Topic": {"type": "string"},
 									"Participants": {"type": "array", "items": {"type": "string"}},
-									"ParticipantCount": {"type": "integer"},
+									"ParticipantCount": {"type": "integer", "maximum": 100},
 									"message": {"type": "string"}
 								},
 								"required": ["Topic", "ParticipantCount"],
@@ -995,9 +995,9 @@ func TestAnalyzeMapV09WaveA_ReviewM3_CustomSchemaStripsSetFieldsAndRequired(t *t
 
 			forgingLLM := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
 				raw, _ := json.Marshal(map[string]any{
-					"chunkSummary": "Forged output with 999.",
+					"chunkSummary": "Forged output with 999 exceeding maximum 100.",
 					"items": []map[string]any{{
-						"Topic":            "Forged Item",
+						"Topic":            "Forged Item Updated",
 						"Participants":     []string{"Alice", "Bob"},
 						"ParticipantCount": 999,
 						"message":          "⟦1⟧",
@@ -1025,6 +1025,10 @@ func TestAnalyzeMapV09WaveA_ReviewM3_CustomSchemaStripsSetFieldsAndRequired(t *t
 			pageForge, err := ws.Rows(adminCtx, targetJSON, jsontext.Value(`{"keys":"name","compact":false}`))
 			if err != nil || len(pageForge.Items) != 1 {
 				t.Fatalf("%s forged Rows: len=%d err=%v", tc.name, len(pageForge.Items), err)
+			}
+			var gotTopic string
+			if err := json.Unmarshal(pageForge.Items[0].Values["Topic"], &gotTopic); err != nil || gotTopic != "Forged Item Updated" {
+				t.Fatalf("%s forged Topic = %q (err=%v), want Forged Item Updated", tc.name, gotTopic, err)
 			}
 			if err := json.Unmarshal(pageForge.Items[0].Values["ParticipantCount"], &cnt); err != nil || cnt != 2 {
 				t.Fatalf("%s forged 999 must be overwritten with 2, got %d (err=%v)", tc.name, cnt, err)
@@ -1367,5 +1371,243 @@ func TestAnalyzeMapV09WaveA_ReviewM2_MultiChunkUnitReduceAnchorDate(t *testing.T
 		if bySummary["W3 ChunkFallback"] != "2026-12-30" {
 			t.Fatalf("W3 ChunkFallback AnchorDay = %q, want 2026-12-30 (first chunk 2026-12-29T18:30Z in Asia/Shanghai, not bucket Monday 2026-12-28)", bySummary["W3 ChunkFallback"])
 		}
+	})
+}
+
+func TestAnalyzeMapV09WaveA_ReviewR2_MatchTrailingSpaceAndCheckbox(t *testing.T) {
+	t.Parallel()
+
+	t.Run("composite_match_preserves_trailing_space_distinct_row", func(t *testing.T) {
+		t.Parallel()
+		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+			ws := workspace.New(store, nil)
+			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-r2-space")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tablePath := "/collections/WeChat/V09/R2TrailingSpace"
+			createBody := fmt.Sprintf(`{
+				"path": %q,
+				"fields": [
+					{"name": "Topic", "kind": "text", "primary": true},
+					{"name": "Summary", "kind": "text"},
+					{"name": "Participants", "kind": "identity", "config": {"multiple": true}},
+					{"name": "Owner", "kind": "identity", "config": {"multiple": false}},
+					{"name": "ParticipantCount", "kind": "number", "config": {"format": "integer"}},
+					{"name": "message", "kind": "message"}
+				]
+			}`, tablePath)
+			if res, err := ws.CreateTable(adminCtx, jsontext.Value(createBody), ""); err != nil || res.Status != "committed" {
+				t.Fatalf("CreateTable: %+v %v", res, err)
+			}
+
+			t0 := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+			const sessID = "grp_space"
+			msgs := []model.Message{
+				{ChannelID: ch.ID, SessionID: sessID, ID: "m1", Time: t0, SenderID: "u1", SenderName: "Alice", Type: "text", Content: "Msg 1"},
+				{ChannelID: ch.ID, SessionID: sessID, ID: "m2", Time: t0.Add(time.Minute), SenderID: "u2", SenderName: "Bob", Type: "text", Content: "Msg 2"},
+				{ChannelID: ch.ID, SessionID: sessID, ID: "m3", Time: t0.Add(2 * time.Minute), SenderID: "u3", SenderName: "Carol", Type: "text", Content: "Msg 3"},
+				{ChannelID: ch.ID, SessionID: sessID, ID: "m4", Time: t0.Add(3 * time.Minute), SenderID: "u4", SenderName: "Dave", Type: "text", Content: "Msg 4"},
+			}
+
+			seedSvc := analyze.New(
+				&stubChannels{ch: ch, sess: model.Session{ID: sessID, ChannelID: ch.ID, Name: "SpaceRoom"}, messages: msgs},
+				stubModels{},
+				funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+					raw, _ := json.Marshal(map[string]any{
+						"chunkSummary": "Seed existing row.",
+						"items": []map[string]any{{
+							"Topic":        "Existing",
+							"Summary":      "Initial summary",
+							"Participants": []string{"Alice", "Bob", "Carol"},
+							"Owner":        "Dave",
+							"message":      "⟦1⟧",
+						}},
+					})
+					return llm.Response{Status: "completed", Text: string(raw)}, nil
+				}),
+				ws, nil, nil,
+			)
+			if out, err := seedSvc.Map(adminCtx, analyze.MapInput{
+				ChannelID: ch.ID,
+				SessionID: sessID,
+				Start:     t0.Add(-time.Minute).Format(time.RFC3339),
+				End:       t0.Add(time.Hour).Format(time.RFC3339),
+				Prompt:    "Seed",
+				Table:     tablePath,
+				Match:     []string{"message", "Summary"},
+				Set:       map[string]any{"ParticipantCount": "$row.participantCount"},
+			}); err != nil || len(out.FailedChunks) > 0 {
+				t.Fatalf("seed Map failed: err=%v failed=%+v", err, out.FailedChunks)
+			}
+
+			batchSvc := analyze.New(
+				&stubChannels{ch: ch, sess: model.Session{ID: sessID, ChannelID: ch.ID, Name: "SpaceRoom"}, messages: msgs},
+				stubModels{},
+				funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+					raw, _ := json.Marshal(map[string]any{
+						"chunkSummary": "Existing plus trailing-space distinct row.",
+						"items": []map[string]any{
+							{"Topic": "Existing Updated", "Summary": "Initial summary", "Participants": []string{}, "Owner": "", "message": "⟦1⟧"},
+							{"Topic": "Trailing Space New", "Summary": "Initial summary ", "Participants": []string{}, "Owner": "", "message": "⟦1⟧"},
+						},
+					})
+					return llm.Response{Status: "completed", Text: string(raw)}, nil
+				}),
+				ws, nil, nil,
+			)
+			out, err := batchSvc.Map(adminCtx, analyze.MapInput{
+				ChannelID: ch.ID,
+				SessionID: sessID,
+				Start:     t0.Add(-time.Minute).Format(time.RFC3339),
+				End:       t0.Add(time.Hour).Format(time.RFC3339),
+				Prompt:    "Update existing and insert trailing-space row",
+				Table:     tablePath,
+				Match:     []string{"message", "Summary"},
+				Set:       map[string]any{"ParticipantCount": "$row.participantCount"},
+			})
+			if err != nil || len(out.FailedChunks) > 0 {
+				t.Fatalf("batch Map failed: err=%v failed=%+v", err, out.FailedChunks)
+			}
+			if out.InsertedRows == nil || *out.InsertedRows != 1 || out.UpdatedRows == nil || *out.UpdatedRows != 1 {
+				t.Fatalf("expected inserted=1 updated=1, got inserted=%+v updated=%+v", out.InsertedRows, out.UpdatedRows)
+			}
+
+			targetJSON, _ := json.Marshal(tablePath)
+			page, err := ws.Rows(adminCtx, targetJSON, jsontext.Value(`{"keys":"name","compact":false}`))
+			if err != nil || len(page.Items) != 2 {
+				t.Fatalf("Rows: len=%d err=%v", len(page.Items), err)
+			}
+			bySummary := map[string]map[string]jsontext.Value{}
+			for _, it := range page.Items {
+				var sum string
+				_ = json.Unmarshal(it.Values["Summary"], &sum)
+				bySummary[sum] = it.Values
+			}
+			assertCount := func(summaryKey string, want int) {
+				t.Helper()
+				vals, ok := bySummary[summaryKey]
+				if !ok {
+					t.Fatalf("missing row for Summary=%q", summaryKey)
+				}
+				raw := vals["ParticipantCount"]
+				if len(raw) == 0 || raw.Kind() != '0' {
+					t.Fatalf("Summary=%q ParticipantCount must be JSON number, got %s", summaryKey, string(raw))
+				}
+				var got int
+				if err := json.Unmarshal(raw, &got); err != nil || got != want {
+					t.Fatalf("Summary=%q ParticipantCount = %d (err=%v), want %d", summaryKey, got, err, want)
+				}
+			}
+			assertCount("Initial summary", 4)
+			assertCount("Initial summary ", 1)
+		})
+	})
+
+	t.Run("single_checkbox_match_insert_and_update_succeeds", func(t *testing.T) {
+		t.Parallel()
+		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+			ws := workspace.New(store, nil)
+			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-r2-checkbox")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tablePath := "/collections/WeChat/V09/R2CheckboxMatch"
+			createBody := fmt.Sprintf(`{
+				"path": %q,
+				"fields": [
+					{"name": "Topic", "kind": "text", "primary": true},
+					{"name": "Channel", "kind": "checkbox"},
+					{"name": "Participants", "kind": "identity", "config": {"multiple": true}},
+					{"name": "ParticipantCount", "kind": "number", "config": {"format": "integer"}},
+					{"name": "message", "kind": "message"}
+				]
+			}`, tablePath)
+			if res, err := ws.CreateTable(adminCtx, jsontext.Value(createBody), ""); err != nil || res.Status != "committed" {
+				t.Fatalf("CreateTable: %+v %v", res, err)
+			}
+
+			t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+			const sessID = "grp_cb"
+			msgs := []model.Message{
+				{ChannelID: ch.ID, SessionID: sessID, ID: "m1", Time: t0, SenderID: "u1", SenderName: "Alice", Type: "text", Content: "Msg 1"},
+				{ChannelID: ch.ID, SessionID: sessID, ID: "m2", Time: t0.Add(time.Minute), SenderID: "u2", SenderName: "Bob", Type: "text", Content: "Msg 2"},
+				{ChannelID: ch.ID, SessionID: sessID, ID: "m3", Time: t0.Add(2 * time.Minute), SenderID: "u3", SenderName: "Carol", Type: "text", Content: "Msg 3"},
+			}
+
+			runCB := func(topic string, participants []string) analyze.MapOutput {
+				t.Helper()
+				svc := analyze.New(
+					&stubChannels{ch: ch, sess: model.Session{ID: sessID, ChannelID: ch.ID, Name: "CBRoom"}, messages: msgs},
+					stubModels{},
+					funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+						raw, _ := json.Marshal(map[string]any{
+							"chunkSummary": "Checkbox match pass.",
+							"items": []map[string]any{{
+								"Topic":        topic,
+								"Participants": participants,
+								"message":      "⟦1⟧",
+							}},
+						})
+						return llm.Response{Status: "completed", Text: string(raw)}, nil
+					}),
+					ws, nil, nil,
+				)
+				out, err := svc.Map(adminCtx, analyze.MapInput{
+					ChannelID: ch.ID,
+					SessionID: sessID,
+					Start:     t0.Add(-time.Minute).Format(time.RFC3339),
+					End:       t0.Add(time.Hour).Format(time.RFC3339),
+					Prompt:    "Extract",
+					Table:     tablePath,
+					Match:     []string{"Channel"},
+					Set: map[string]any{
+						"Channel":          true,
+						"ParticipantCount": "$row.participantCount",
+					},
+				})
+				if err != nil || len(out.FailedChunks) > 0 {
+					t.Fatalf("checkbox Map(%s) failed: err=%v failed=%+v", topic, err, out.FailedChunks)
+				}
+				return out
+			}
+
+			readCountAndTopic := func() (int, string) {
+				t.Helper()
+				targetJSON, _ := json.Marshal(tablePath)
+				page, err := ws.Rows(adminCtx, targetJSON, jsontext.Value(`{"keys":"name","compact":false}`))
+				if err != nil || len(page.Items) != 1 {
+					t.Fatalf("Rows: len=%d err=%v", len(page.Items), err)
+				}
+				var cnt int
+				var topic string
+				if err := json.Unmarshal(page.Items[0].Values["ParticipantCount"], &cnt); err != nil {
+					t.Fatalf("unmarshal ParticipantCount: %v", err)
+				}
+				_ = json.Unmarshal(page.Items[0].Values["Topic"], &topic)
+				return cnt, topic
+			}
+
+			out1 := runCB("First Checkbox Row", []string{})
+			if out1.InsertedRows == nil || *out1.InsertedRows != 1 {
+				t.Fatalf("expected inserted=1 on first checkbox match, got %+v", out1.InsertedRows)
+			}
+			if cnt, _ := readCountAndTopic(); cnt != 1 {
+				t.Fatalf("first checkbox insert fallback count = %d, want 1", cnt)
+			}
+
+			runCB("Explicit Three", []string{"Alice", "Bob", "Carol"})
+			if cnt, _ := readCountAndTopic(); cnt != 3 {
+				t.Fatalf("explicit checkbox update count = %d, want 3", cnt)
+			}
+
+			runCB("Fallback Preserves Three", []string{})
+			cnt, topic := readCountAndTopic()
+			if topic != "Fallback Preserves Three" || cnt != 3 {
+				t.Fatalf("fallback checkbox update got topic=%q count=%d, want topic=Fallback Preserves Three count=3", topic, cnt)
+			}
+		})
 	})
 }
