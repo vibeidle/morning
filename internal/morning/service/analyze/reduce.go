@@ -67,7 +67,7 @@ const (
 
 var (
 	reducePools              = []string{"hot", "disagreement", "low_freq_high_impact", "evolving"}
-	morningMessageURIPattern = regexp.MustCompile(`morning://[^\s\]\)\>"'\x60,;]+/messages/[^\s\]\)\>"'\x60,;]+`)
+	morningMessageURIPattern = regexp.MustCompile(`morning://channels/[A-Za-z0-9._~%-]+/sessions/[A-Za-z0-9._~%-]+/messages/[A-Za-z0-9._~%-]+`)
 )
 
 const reduceStage1OutputSchema = `{"type":"object","properties":{"candidates":{"type":"array","items":{"type":"object","properties":{"pool":{"type":"string","enum":["hot","disagreement","low_freq_high_impact","evolving"]},"title":{"type":"string"},"rowRefs":{"type":"array","items":{"type":"string"}},"dateRange":{"type":"string"},"keyFacts":{"type":"array","items":{"type":"string"}},"counterEvidence":{"type":"string"},"currentStatus":{"type":"string"}},"required":["pool","title","rowRefs","keyFacts"],"additionalProperties":false}}},"required":["candidates"],"additionalProperties":false}`
@@ -95,6 +95,44 @@ func scrubMorningMessageURIs(s string) string {
 		return s
 	}
 	return morningMessageURIPattern.ReplaceAllString(s, "[message-ref]")
+}
+
+func estimateEncodedTextTokens(text string) int64 {
+	if text == "" {
+		return 0
+	}
+	raw, err := json.Marshal(text)
+	if err != nil {
+		return llm.EstimateTokens(text)
+	}
+	return llm.EstimateTokens(string(raw))
+}
+
+func formatReduceGroupLabel(field *model.TableFieldInfo, key string) string {
+	trimmed := strings.TrimSpace(key)
+	if field == nil || trimmed == "" {
+		return ""
+	}
+	switch field.Kind {
+	case "identity":
+		if ref, err := uri.ParseIdentityURI(trimmed); err == nil && ref.SourceID != "" {
+			return ref.SourceID
+		}
+		if strings.HasPrefix(trimmed, "morning://") {
+			return ""
+		}
+		return scrubMorningMessageURIs(trimmed)
+	case "session":
+		if idx := strings.LastIndex(trimmed, "/"); idx >= 0 && idx+1 < len(trimmed) {
+			return trimmed[idx+1:]
+		}
+		if strings.HasPrefix(trimmed, "morning://") {
+			return ""
+		}
+		return scrubMorningMessageURIs(trimmed)
+	default:
+		return scrubMorningMessageURIs(trimmed)
+	}
 }
 
 func pastReduceSoftDeadline(ctx context.Context) bool {
@@ -322,24 +360,18 @@ func (s *Service) Reduce(ctx context.Context, in ReduceInput) (ReduceOutput, err
 		stage1Cap = s.chunkBudget
 	}
 	stage1Overhead := int64(reduceEnvelopeMarginTokens) +
-		llm.EstimateTokens(prompt) +
-		llm.EstimateTokens(buildReduceStage1Instructions()) +
-		llm.EstimateTokens(reduceStage1OutputSchema)
+		estimateEncodedTextTokens(prompt) +
+		estimateEncodedTextTokens(buildReduceStage1Instructions()) +
+		estimateEncodedTextTokens(reduceStage1OutputSchema)
 	stage1Budget := min(stage1Cap, analysisInputBudget(resolvedModel, stage1Overhead, stage1Cap))
 
 	stage2Overhead := int64(reduceEnvelopeMarginTokens) +
-		llm.EstimateTokens(prompt) +
-		llm.EstimateTokens(buildReduceConsolidateInstructions(false)) +
-		llm.EstimateTokens(reduceConsolidateOutputSchema)
+		estimateEncodedTextTokens(prompt) +
+		estimateEncodedTextTokens(buildReduceConsolidateInstructions(false)) +
+		estimateEncodedTextTokens(reduceConsolidateOutputSchema)
 	stage2Budget := analysisInputBudget(resolvedModel, stage2Overhead, defaultReduceStage2Fallback)
 
-	fastAuditReserve := llm.EstimateTokens(renderTopAuditList(topAuditList, rowByHandle))
-	effectiveStage1Budget := stage1Budget
-	if maxFastContent := stage2Budget - fastAuditReserve; maxFastContent > 200 && maxFastContent < effectiveStage1Budget {
-		effectiveStage1Budget = maxFastContent
-	}
-
-	batches, truncatedRows := packReduceBatches(clusters, effectiveStage1Budget)
+	batches, truncatedRows, truncatedSet := packReduceBatches(clusters, stage1Budget)
 
 	plannedUnits := len(batches)
 	if len(batches) > 1 {
@@ -399,7 +431,7 @@ func (s *Service) Reduce(ctx context.Context, in ReduceInput) (ReduceOutput, err
 		assignCandidateHandles(candidates)
 
 		presentedForAudit := collectPresentedRowsFromCandidates(candidates, rowByHandle)
-		auditTokens := llm.EstimateTokens(renderTopAuditList(topAuditList, presentedForAudit))
+		auditTokens := estimateEncodedTextTokens(boundedTopAuditBlock(topAuditList, presentedForAudit, stage2Budget))
 		if len(candidates) > 0 && estimateCandidatesTokens(candidates)+auditTokens > stage2Budget {
 			treeLevels = 2
 			merged := s.runReduceStage2Merge(
@@ -409,7 +441,7 @@ func (s *Service) Reduce(ctx context.Context, in ReduceInput) (ReduceOutput, err
 			candidates = merged
 			assignCandidateHandles(candidates)
 			presentedForAudit = collectPresentedRowsFromCandidates(candidates, rowByHandle)
-			auditTokens = llm.EstimateTokens(renderTopAuditList(topAuditList, presentedForAudit))
+			auditTokens = estimateEncodedTextTokens(boundedTopAuditBlock(topAuditList, presentedForAudit, stage2Budget))
 		}
 
 		if len(candidates) > 0 && estimateCandidatesTokens(candidates)+auditTokens > stage2Budget {
@@ -452,13 +484,17 @@ func (s *Service) Reduce(ctx context.Context, in ReduceInput) (ReduceOutput, err
 	} else {
 		runConsolidate := func(targetMaxEvents int) (reduceConsolidateRaw, []model.AnalyzeReduceEvent, map[string]bool, map[string]bool, error) {
 			auditBlock := boundedTopAuditBlock(topAuditList, presentedRows, stage2Budget)
+			instructions := buildReduceConsolidateInstructions(len(batches) == 1)
 			var userBody string
 			if len(batches) == 1 {
+				fitFastPathBatchToBudget(
+					resolvedModel, instructions, prompt, targetMaxEvents,
+					&batches[0], auditBlock, stage2Budget, &truncatedRows, truncatedSet,
+				)
 				userBody = buildReduceFastPathConsolidatePrompt(prompt, targetMaxEvents, batches[0], auditBlock)
 			} else {
 				userBody = buildReduceConsolidatePrompt(prompt, targetMaxEvents, candidates, auditBlock)
 			}
-			instructions := buildReduceConsolidateInstructions(len(batches) == 1)
 			var (
 				parsed  reduceConsolidateRaw
 				evs     []model.AnalyzeReduceEvent
@@ -609,19 +645,76 @@ func collectPresentedRowsFromCandidates(candidates []reduceCandidate, rowByHandl
 func boundedTopAuditBlock(topAuditList []*reduceCluster, presentedRows map[string]*reduceRow, stage2Budget int64) string {
 	block := renderTopAuditList(topAuditList, presentedRows)
 	maxAuditTokens := max(int64(256), stage2Budget/3)
-	if llm.EstimateTokens(block) <= maxAuditTokens {
+	if estimateEncodedTextTokens(block) <= maxAuditTokens {
 		return block
 	}
 	var sb strings.Builder
 	sb.WriteString("TOP_CLUSTERS_TO_AUDIT:\n")
 	for _, c := range topAuditList {
 		line := renderSingleAuditLine(c, presentedRows, 48)
-		if llm.EstimateTokens(sb.String()+line) > maxAuditTokens {
+		if estimateEncodedTextTokens(sb.String()+line) > maxAuditTokens {
 			break
 		}
 		sb.WriteString(line)
 	}
 	return sb.String()
+}
+
+func fitFastPathBatchToBudget(
+	resolved llm.ResolvedModel,
+	instructions string,
+	prompt string,
+	targetMaxEvents int,
+	batch *reduceBatch,
+	auditBlock string,
+	stage2Budget int64,
+	truncatedRows *int,
+	truncatedSet map[string]bool,
+) {
+	if batch == nil || len(batch.rows) == 0 {
+		return
+	}
+	for range 16 {
+		userBody := buildReduceFastPathConsolidatePrompt(prompt, targetMaxEvents, *batch, auditBlock)
+		var excess int64
+		if resolved.Info.ContextWindow > 0 {
+			req := llm.Request{
+				Model:        resolved,
+				Instructions: instructions,
+				Messages:     []llm.Message{llm.UserMessage(userBody, nil)},
+				OutputSchema: jsontext.Value(reduceConsolidateOutputSchema),
+				Strict:       true,
+				DisableTools: true,
+			}
+			if used, limit, err := req.InputBudget(); err == nil && used > limit {
+				excess = used - limit + 128
+			}
+		}
+		if excess == 0 {
+			if bodyTok := estimateEncodedTextTokens(userBody); bodyTok > stage2Budget {
+				excess = bodyTok - stage2Budget + 64
+			}
+		}
+		if excess <= 0 {
+			return
+		}
+		var longestRow *reduceRow
+		var longestTok int64
+		for _, r := range batch.rows {
+			if tok := estimateEncodedTextTokens(renderReduceRowLine(r)); tok > longestTok {
+				longestTok = tok
+				longestRow = r
+			}
+		}
+		if longestRow == nil || longestTok <= 32 {
+			return
+		}
+		targetTok := max(int64(32), longestTok-excess)
+		if truncateRowToBudget(longestRow, targetTok) && !truncatedSet[longestRow.handle] {
+			truncatedSet[longestRow.handle] = true
+			*truncatedRows++
+		}
+	}
 }
 
 func (s *Service) loadReduceSchemaAndRows(ctx context.Context, tablePath string, in ReduceInput) (*reduceSchemaInfo, []model.TableRowValue, error) {
@@ -1063,7 +1156,7 @@ func buildReduceClusters(schema *reduceSchemaInfo, rawRows []model.TableRowValue
 		canonicalKey := groups[bestIdx].key
 		groupLabel := ""
 		if showGroupLabel && !strings.HasPrefix(canonicalKey, "row:") {
-			groupLabel = TruncateText(scrubMorningMessageURIs(canonicalKey), maxReduceSampleTitleRunes)
+			groupLabel = TruncateText(formatReduceGroupLabel(schema.groupByField, canonicalKey), maxReduceSampleTitleRunes)
 		}
 		clusters = append(clusters, &reduceCluster{
 			clusterKey:       canonicalKey,
@@ -1128,22 +1221,9 @@ func compareDatesNonEmptyFirst(a, b string) int {
 }
 
 func hasNonDegenerateClusters(clusters []*reduceCluster) bool {
-	seenWeight := false
-	firstWeight := 0
 	for _, c := range clusters {
-		if len(c.rows) > 1 {
+		if len(c.rows) > 1 || (c.hasWeight && c.peakWindowWeight > 1) {
 			return true
-		}
-		if c.hasWeight {
-			if c.peakWindowWeight > 1 {
-				return true
-			}
-			if !seenWeight {
-				seenWeight = true
-				firstWeight = c.peakWindowWeight
-			} else if c.peakWindowWeight != firstWeight {
-				return true
-			}
 		}
 	}
 	return false
@@ -1461,7 +1541,7 @@ func truncateRowToBudget(r *reduceRow, maxRowTokens int64) bool {
 	if maxRowTokens < 32 {
 		maxRowTokens = 32
 	}
-	if llm.EstimateTokens(renderReduceRowLine(r)) <= maxRowTokens {
+	if estimateEncodedTextTokens(renderReduceRowLine(r)) <= maxRowTokens {
 		return false
 	}
 
@@ -1480,7 +1560,7 @@ func truncateRowToBudget(r *reduceRow, maxRowTokens int64) bool {
 	}
 
 	for range 64 {
-		if llm.EstimateTokens(renderReduceRowLine(r)) <= maxRowTokens {
+		if estimateEncodedTextTokens(renderReduceRowLine(r)) <= maxRowTokens {
 			return true
 		}
 		longestIdx := -1
@@ -1497,7 +1577,7 @@ func truncateRowToBudget(r *reduceRow, maxRowTokens int64) bool {
 		}
 		orig := []rune(getSlot(longestIdx))
 		setSlot(longestIdx, "")
-		if llm.EstimateTokens(renderReduceRowLine(r)) >= maxRowTokens {
+		if estimateEncodedTextTokens(renderReduceRowLine(r)) >= maxRowTokens {
 			continue
 		}
 		hi := max(sort.Search(len(orig)+1, func(k int) bool {
@@ -1506,7 +1586,7 @@ func truncateRowToBudget(r *reduceRow, maxRowTokens int64) bool {
 			} else {
 				setSlot(longestIdx, string(orig[:k])+"…")
 			}
-			return llm.EstimateTokens(renderReduceRowLine(r)) > maxRowTokens
+			return estimateEncodedTextTokens(renderReduceRowLine(r)) > maxRowTokens
 		})-1, 0)
 		if hi == 0 {
 			setSlot(longestIdx, "")
@@ -1518,12 +1598,13 @@ func truncateRowToBudget(r *reduceRow, maxRowTokens int64) bool {
 	return true
 }
 
-func packReduceBatches(clusters []*reduceCluster, stage1Budget int64) ([]reduceBatch, int) {
+func packReduceBatches(clusters []*reduceCluster, stage1Budget int64) ([]reduceBatch, int, map[string]bool) {
 	if stage1Budget < 200 {
 		stage1Budget = 200
 	}
 	var batches []reduceBatch
 	truncatedRows := 0
+	truncatedSet := map[string]bool{}
 
 	var cur reduceBatch
 	flush := func() {
@@ -1541,7 +1622,7 @@ func packReduceBatches(clusters []*reduceCluster, stage1Budget int64) ([]reduceB
 
 	for _, c := range clusters {
 		hdr := renderClusterHeader(c)
-		hdrTok := llm.EstimateTokens(hdr)
+		hdrTok := estimateEncodedTextTokens(hdr)
 		rowBudget := max(int64(64), stage1Budget-hdrTok)
 
 		rowTokens := make([]int64, len(c.rows))
@@ -1549,8 +1630,9 @@ func packReduceBatches(clusters []*reduceCluster, stage1Budget int64) ([]reduceB
 		for i, r := range c.rows {
 			if truncateRowToBudget(r, rowBudget) {
 				truncatedRows++
+				truncatedSet[r.handle] = true
 			}
-			rowTokens[i] = llm.EstimateTokens(renderReduceRowLine(r))
+			rowTokens[i] = estimateEncodedTextTokens(renderReduceRowLine(r))
 			totalClusterTok += rowTokens[i]
 		}
 
@@ -1589,7 +1671,7 @@ func packReduceBatches(clusters []*reduceCluster, stage1Budget int64) ([]reduceB
 		}
 	}
 	flush()
-	return batches, truncatedRows
+	return batches, truncatedRows, truncatedSet
 }
 
 type reduceStage1Result struct {
@@ -1885,7 +1967,7 @@ func (s *Service) runReduceStage2Merge(
 	var cur []reduceCandidate
 	var curTok int64
 	for _, c := range candidates {
-		ct := llm.EstimateTokens(renderCandidateBlock(c))
+		ct := estimateEncodedTextTokens(renderCandidateBlock(c))
 		if len(cur) > 0 && curTok+ct > groupBudget {
 			groups = append(groups, cur)
 			cur = nil
@@ -2068,7 +2150,7 @@ func pruneCandidatesByPoolAndWeight(candidates []reduceCandidate, budgetTokens i
 			for cursors[p] < len(list) {
 				cand := list[cursors[p]]
 				cursors[p]++
-				tok := llm.EstimateTokens(renderCandidateBlock(cand))
+				tok := estimateEncodedTextTokens(renderCandidateBlock(cand))
 				if len(selected) == 0 || usedTok+tok <= budgetTokens {
 					selected = append(selected, cand)
 					usedTok += tok
@@ -2616,7 +2698,7 @@ func renderCandidateBlock(c reduceCandidate) string {
 func estimateCandidatesTokens(candidates []reduceCandidate) int64 {
 	var total int64
 	for _, c := range candidates {
-		total += llm.EstimateTokens(renderCandidateBlock(c))
+		total += estimateEncodedTextTokens(renderCandidateBlock(c))
 	}
 	return total
 }

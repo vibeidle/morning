@@ -862,3 +862,382 @@ func (w *sizedRowsWorkspace) Insert(context.Context, jsontext.Value, jsontext.Va
 func (w *sizedRowsWorkspace) Update(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error) {
 	return model.WorkspaceWriteResult{}, errors.ErrPermissionDenied
 }
+
+func TestAnalyzeReduceV08_ReviewM2_ChineseTextAndHTTPSPreservedAfterMessageURI(t *testing.T) {
+	t.Parallel()
+	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		chID := base.NewChannelID()
+		tablePath := "/collections/Test/ReviewM2_Chinese"
+		body := fmt.Sprintf(`{
+			"path": %q,
+			"fields": [
+				{"name": "Topic", "kind": "text", "primary": true},
+				{"name": "Body", "kind": "text"},
+				{"name": "Group", "kind": "message"},
+				{"name": "Weight", "kind": "number", "config": {"format": "integer"}},
+				{"name": "message", "kind": "message"}
+			]
+		}`, tablePath)
+		if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
+			t.Fatalf("CreateTable: %+v %v", res, err)
+		}
+
+		msgURI := uri.FormatMessageURI(string(chID), "s1", "msg_zh_1")
+		anchor1 := uri.FormatMessageURI(string(chID), "s1", "anchor_zh_1")
+		anchor2 := uri.FormatMessageURI(string(chID), "s1", "anchor_zh_2")
+		const httpsDoc = "https://example.com/docs/42"
+		const zhCorrection = "更正为12毫秒"
+		mixedLine := "详情见" + msgURI + "，" + zhCorrection + "，文档见" + httpsDoc
+
+		mustInsertRows(t, adminCtx, ws, tablePath, []map[string]any{
+			{
+				"Topic":   "中文延迟讨论",
+				"Body":    mixedLine,
+				"Group":   uri.FormatMessageURI(string(chID), "s1", "root_zh_1"),
+				"Weight":  8,
+				"message": anchor1,
+			},
+			{
+				"Topic":   "次要话题",
+				"Body":    "补充说明",
+				"Group":   uri.FormatMessageURI(string(chID), "s1", "root_zh_2"),
+				"Weight":  4,
+				"message": anchor2,
+			},
+		})
+
+		var seenPrompt string
+		llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+			seenPrompt = req.Messages[0].Text()
+			raw, _ := json.Marshal(map[string]any{
+				"events": []map[string]any{{
+					"title":   "延迟更正",
+					"pool":    "disagreement",
+					"rowRefs": []string{"R1"},
+					"facts":   []string{mixedLine},
+				}},
+				"omittedTopClusters": []map[string]any{{
+					"clusterRef": "C2",
+					"reason":     mixedLine,
+				}},
+			})
+			return llm.Response{Status: "completed", Text: string(raw)}, nil
+		})
+
+		svc := analyze.New(nil, fixedModels{resolved: llm.ResolvedModel{
+			ModelID: "big", Protocol: llm.ProtocolCompletions,
+			Info: llm.ModelInfo{Kind: llm.KindLLM, ContextWindow: 128000},
+		}}, llmStub, ws, nil, nil)
+
+		out, err := svc.Reduce(adminCtx, analyze.ReduceInput{
+			Table:           tablePath,
+			Prompt:          "Synthesize",
+			GroupByField:    "Group",
+			WeightField:     "Weight",
+			TopClusterAudit: new(2),
+		})
+		if err != nil {
+			t.Fatalf("Reduce failed: %v", err)
+		}
+		if strings.Contains(seenPrompt, "morning://") {
+			t.Fatalf("prompt leaked morning:// URI: %s", seenPrompt)
+		}
+		if !strings.Contains(seenPrompt, zhCorrection) || !strings.Contains(seenPrompt, httpsDoc) {
+			t.Fatalf("prompt lost Chinese correction or HTTPS URL after message URI:\n%s", seenPrompt)
+		}
+		if len(out.Events) != 1 || !strings.Contains(out.Events[0].Facts[0], zhCorrection) || !strings.Contains(out.Events[0].Facts[0], httpsDoc) || strings.Contains(out.Events[0].Facts[0], "morning://") {
+			t.Fatalf("event fact corrupted or leaked URI: %+v", out.Events)
+		}
+		if len(out.OmittedTopClusters) != 1 || !strings.Contains(out.OmittedTopClusters[0].Reason, zhCorrection) || !strings.Contains(out.OmittedTopClusters[0].Reason, httpsDoc) || strings.Contains(out.OmittedTopClusters[0].Reason, "morning://") {
+			t.Fatalf("omitted reason corrupted or leaked URI: %+v", out.OmittedTopClusters)
+		}
+	})
+}
+
+func TestAnalyzeReduceV08_ReviewM4_IdentityGroupByRendersSourceIDNotRawURI(t *testing.T) {
+	t.Parallel()
+	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-m4-identity")
+		if err != nil {
+			t.Fatalf("EnsureChannel: %v", err)
+		}
+		tablePath := "/collections/Test/ReviewM4_IdentityGroup"
+		body := fmt.Sprintf(`{
+			"path": %q,
+			"fields": [
+				{"name": "Topic", "kind": "text", "primary": true},
+				{"name": "Owner", "kind": "identity"},
+				{"name": "Weight", "kind": "number", "config": {"format": "integer"}}
+			]
+		}`, tablePath)
+		if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
+			t.Fatalf("CreateTable: %+v %v", res, err)
+		}
+
+		ownerURI := uri.FormatIdentityURI(string(ch.ID), model.IdentityKindContact, "alice_src")
+		mustInsertRows(t, adminCtx, ws, tablePath, []map[string]any{
+			{"Topic": "Deal 1", "Owner": ownerURI, "Weight": 5},
+		})
+
+		var seenPrompt string
+		llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+			seenPrompt = req.Messages[0].Text()
+			raw, _ := json.Marshal(map[string]any{
+				"events": []map[string]any{{
+					"title":   "Owner Deal",
+					"pool":    "hot",
+					"rowRefs": []string{"R1"},
+					"facts":   []string{"Owned by alice_src"},
+				}},
+				"omittedTopClusters": []map[string]any{},
+			})
+			return llm.Response{Status: "completed", Text: string(raw)}, nil
+		})
+
+		svc := analyze.New(nil, fixedModels{resolved: llm.ResolvedModel{
+			ModelID: "big", Protocol: llm.ProtocolCompletions,
+			Info: llm.ModelInfo{Kind: llm.KindLLM, ContextWindow: 128000},
+		}}, llmStub, ws, nil, nil)
+
+		out, err := svc.Reduce(adminCtx, analyze.ReduceInput{
+			Table:           tablePath,
+			Prompt:          "Synthesize",
+			GroupByField:    "Owner",
+			WeightField:     "Weight",
+			TopClusterAudit: new(1),
+		})
+		if err != nil {
+			t.Fatalf("Reduce failed: %v", err)
+		}
+		if strings.Contains(seenPrompt, "morning://") {
+			t.Fatalf("identity groupByField exposed raw morning:// URI in prompt:\n%s", seenPrompt)
+		}
+		if !strings.Contains(seenPrompt, "alice_src") {
+			t.Fatalf("expected concise sourceID alice_src in cluster header / audit list:\n%s", seenPrompt)
+		}
+		if len(out.Events) != 1 || len(out.Events[0].ClusterKeys) != 1 || out.Events[0].ClusterKeys[0] != ownerURI {
+			t.Fatalf("internal clusterKey must remain stable identity URI %s, got %+v", ownerURI, out.Events)
+		}
+	})
+}
+
+func TestAnalyzeReduceV08_ReviewM5_DegenerateSingleRowClustersDoNotTriggerAudit(t *testing.T) {
+	t.Parallel()
+	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+
+		for _, tc := range []struct {
+			name string
+			wA   int
+			wB   int
+		}{
+			{"weights_0_and_1", 0, 1},
+			{"weights_neg7_and_neg2", -7, -2},
+		} {
+			tablePath := "/collections/Test/ReviewM5_Degenerate_" + tc.name
+			body := fmt.Sprintf(`{
+				"path": %q,
+				"fields": [
+					{"name": "Topic", "kind": "text", "primary": true},
+					{"name": "Group", "kind": "text"},
+					{"name": "Weight", "kind": "number", "config": {"format": "integer"}}
+				]
+			}`, tablePath)
+			if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
+				t.Fatalf("CreateTable %s: %+v %v", tc.name, res, err)
+			}
+			mustInsertRows(t, adminCtx, ws, tablePath, []map[string]any{
+				{"Topic": "A1", "Group": "A", "Weight": tc.wA},
+				{"Topic": "B1", "Group": "B", "Weight": tc.wB},
+			})
+
+			llmStub := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+				raw, _ := json.Marshal(map[string]any{
+					"events": []map[string]any{{
+						"title":   "Only R1",
+						"pool":    "hot",
+						"rowRefs": []string{"R1"},
+						"facts":   []string{"Single row"},
+					}},
+					"omittedTopClusters": []map[string]any{},
+				})
+				return llm.Response{Status: "completed", Text: string(raw)}, nil
+			})
+
+			svc := analyze.New(nil, fixedModels{resolved: llm.ResolvedModel{
+				ModelID: "big", Protocol: llm.ProtocolCompletions,
+				Info: llm.ModelInfo{Kind: llm.KindLLM, ContextWindow: 128000},
+			}}, llmStub, ws, nil, nil)
+
+			out, err := svc.Reduce(adminCtx, analyze.ReduceInput{
+				Table:           tablePath,
+				Prompt:          "Synthesize",
+				GroupByField:    "Group",
+				WeightField:     "Weight",
+				TopClusterAudit: new(2),
+			})
+			if err != nil {
+				t.Fatalf("%s: Reduce failed: %v", tc.name, err)
+			}
+			if out.Coverage.TopClustersAudited != 0 || out.Coverage.TopClustersCovered != 0 || out.Coverage.TopClustersOmitted != 0 {
+				t.Fatalf("%s: expected audited=covered=omitted=0 for degenerate single-row clusters, got %+v", tc.name, out.Coverage)
+			}
+			if len(out.Events) != 1 || out.Events[0].ClusterKeys[0] != "B" || out.Events[0].PeakWindowWeight != tc.wB {
+				t.Fatalf("%s: expected B (weight %d) ranked first, got %+v", tc.name, tc.wB, out.Events)
+			}
+		}
+	})
+}
+
+func TestAnalyzeReduceV08_ReviewM6_EscapedTitleBudgetAndStage1NoAuditReserve(t *testing.T) {
+	t.Parallel()
+	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+
+		escapedTable := "/collections/Test/ReviewM6_Escaped"
+		bodyEsc := fmt.Sprintf(`{
+			"path": %q,
+			"fields": [
+				{"name": "Topic", "kind": "text", "primary": true},
+				{"name": "Body", "kind": "text"},
+				{"name": "Group", "kind": "text"},
+				{"name": "Weight", "kind": "number", "config": {"format": "integer"}}
+			]
+		}`, escapedTable)
+		if res, err := ws.CreateTable(adminCtx, jsontext.Value(bodyEsc), ""); err != nil || res.Status != "committed" {
+			t.Fatalf("CreateTable escaped: %+v %v", res, err)
+		}
+		mustInsertRows(t, adminCtx, ws, escapedTable, []map[string]any{{
+			"Topic":  strings.Repeat(`"x",`, 10000),
+			"Body":   strings.Repeat("y", 60),
+			"Group":  "A",
+			"Weight": 5,
+		}})
+
+		svcEsc := analyze.New(nil, fixedModels{resolved: llm.ResolvedModel{
+			ModelID:   "ctx-32k",
+			ForwardID: "ctx-32k",
+			Protocol:  llm.ProtocolCompletions,
+			Info:      llm.ModelInfo{Kind: llm.KindLLM, ContextWindow: 32000, MaxOutputTokens: 8192},
+		}}, funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+			if err := req.CheckInputBudget(); err != nil {
+				return llm.Response{}, err
+			}
+			raw, _ := json.Marshal(map[string]any{
+				"events": []map[string]any{{
+					"title":   "Escaped Fit",
+					"pool":    "hot",
+					"rowRefs": []string{"R1"},
+					"facts":   []string{"Passed CheckInputBudget"},
+				}},
+				"omittedTopClusters": []map[string]any{},
+			})
+			return llm.Response{Status: "completed", Text: string(raw)}, nil
+		}), ws, nil, nil)
+
+		outEsc, err := svcEsc.Reduce(adminCtx, analyze.ReduceInput{
+			Table:           escapedTable,
+			Prompt:          "Synthesize",
+			GroupByField:    "Group",
+			WeightField:     "Weight",
+			TopClusterAudit: new(1),
+		})
+		if err != nil {
+			t.Fatalf("escaped Reduce failed: %v", err)
+		}
+		if !outEsc.Coverage.Consolidated || outEsc.Coverage.TruncatedRows != 1 {
+			t.Fatalf("expected consolidated=true truncatedRows=1 on escaped title, got %+v", outEsc.Coverage)
+		}
+
+		multiTable := "/collections/Test/ReviewM6_50ClustersAudit"
+		bodyMulti := fmt.Sprintf(`{
+			"path": %q,
+			"fields": [
+				{"name": "Topic", "kind": "text", "primary": true},
+				{"name": "Body", "kind": "text"},
+				{"name": "Group", "kind": "text"},
+				{"name": "Weight", "kind": "number", "config": {"format": "integer"}}
+			]
+		}`, multiTable)
+		if res, err := ws.CreateTable(adminCtx, jsontext.Value(bodyMulti), ""); err != nil || res.Status != "committed" {
+			t.Fatalf("CreateTable multi: %+v %v", res, err)
+		}
+		rows50 := make([]map[string]any, 0, 50)
+		title60 := strings.Repeat("数据", 60)
+		for i := range 50 {
+			b := "normal detail"
+			if i == 0 {
+				b = strings.Repeat("x", 30000) + " LASTDETAIL"
+			}
+			rows50 = append(rows50, map[string]any{
+				"Topic":  title60,
+				"Body":   b,
+				"Group":  fmt.Sprintf("Group%02d", i),
+				"Weight": 100 - i,
+			})
+		}
+		mustInsertRows(t, adminCtx, ws, multiTable, rows50)
+
+		var sawLastDetail atomic.Bool
+		svcMulti := analyze.New(nil, fixedModels{resolved: llm.ResolvedModel{
+			ModelID:   "ctx-32k",
+			ForwardID: "ctx-32k",
+			Protocol:  llm.ProtocolCompletions,
+			Info:      llm.ModelInfo{Kind: llm.KindLLM, ContextWindow: 32000, MaxOutputTokens: 8192},
+		}}, funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+			if err := req.CheckInputBudget(); err != nil {
+				return llm.Response{}, err
+			}
+			txt := req.Messages[0].Text()
+			if strings.Contains(txt, "LASTDETAIL") {
+				sawLastDetail.Store(true)
+			}
+			if strings.Contains(txt, "STAGE1_CANDIDATES:") {
+				cands := extractHandles(txt, reCandidateHandle)
+				raw, _ := json.Marshal(map[string]any{
+					"events": []map[string]any{{
+						"title":         "Top Event",
+						"pool":          "hot",
+						"candidateRefs": cands[:min(2, len(cands))],
+						"facts":         []string{"Saw full body"},
+					}},
+					"omittedTopClusters": []map[string]any{},
+				})
+				return llm.Response{Status: "completed", Text: string(raw)}, nil
+			}
+			rowRefs := extractHandles(txt, reRowHandle)
+			raw, _ := json.Marshal(map[string]any{
+				"candidates": []map[string]any{{
+					"pool":     "hot",
+					"title":    "Cand " + rowRefs[0],
+					"rowRefs":  rowRefs[:1],
+					"keyFacts": []string{"Fact"},
+				}},
+			})
+			return llm.Response{Status: "completed", Text: string(raw)}, nil
+		}), ws, nil, nil)
+
+		outMulti, err := svcMulti.Reduce(adminCtx, analyze.ReduceInput{
+			Table:           multiTable,
+			Prompt:          "Synthesize",
+			GroupByField:    "Group",
+			WeightField:     "Weight",
+			TopClusterAudit: new(50),
+		})
+		if err != nil {
+			t.Fatalf("multi 50-cluster Reduce failed: %v", err)
+		}
+		if outMulti.Coverage.TruncatedRows != 0 || !outMulti.Coverage.Complete {
+			t.Fatalf("expected truncatedRows=0 complete=true with topClusterAudit=50 in multi-batch Stage 1, got %+v", outMulti.Coverage)
+		}
+		if !sawLastDetail.Load() {
+			t.Fatalf("Stage 1 batch dropped LASTDETAIL due to final audit reserve")
+		}
+	})
+}
