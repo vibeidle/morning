@@ -224,6 +224,8 @@ func (b *workUnitBudget) Used() int64 {
 type resolvedTableInfo struct {
 	nodeID               base.WorkspaceNodeID
 	path                 string
+	canonicalPath        string
+	definitionETag       string
 	target               jsontext.Value
 	fields               []model.TableFieldInfo
 	byExactName          map[string]model.TableFieldInfo
@@ -399,6 +401,8 @@ type mapPreparedConfig struct {
 	overlap                int
 	tablePath              string
 	tbl                    *resolvedTableInfo
+	ledgerPath             string
+	ledgerTbl              *resolvedTableInfo
 	setFieldIDs            map[base.WorkspaceFieldID]bool
 	setByFieldName         map[string]any
 	anchorDateFields       []string
@@ -484,7 +488,22 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 	}
 
 	tablePath := strings.TrimSpace(in.Table)
+	ledgerPath := strings.TrimSpace(in.Ledger)
 	hasCustomSchema := len(in.Schema) > 0 && in.Schema.Kind() != 'n'
+	if ledgerPath != "" {
+		if tablePath == "" {
+			return nil, errors.ErrInvalidArgument.New("table is required when ledger is specified")
+		}
+		if hasMulti {
+			return nil, errors.ErrInvalidArgument.New("ledger is only supported in single-session mode (omit sessions)")
+		}
+		if bucketizer != nil {
+			return nil, errors.ErrInvalidArgument.New("ledger is only supported in free-extraction mode (omit grain)")
+		}
+		if strings.TrimSpace(in.StartMsgID) != "" || strings.TrimSpace(in.AfterMsgID) != "" || strings.TrimSpace(in.EndMsgID) != "" {
+			return nil, errors.ErrInvalidArgument.New("ledger cannot be combined with startMsgID, afterMsgID, or endMsgID")
+		}
+	}
 	if hasMulti {
 		if hasCustomSchema {
 			return nil, errors.ErrInvalidArgument.New("custom schema is not allowed when sessions is specified")
@@ -512,6 +531,7 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 	}
 
 	var tbl *resolvedTableInfo
+	var ledgerTbl *resolvedTableInfo
 	if tablePath != "" {
 		if s.workspace == nil {
 			return nil, errors.ErrUnavailable.New("Library workspace service is unavailable")
@@ -519,6 +539,15 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 		tbl, err = s.loadTableSchema(ctx, tablePath)
 		if err != nil {
 			return nil, err
+		}
+		if ledgerPath != "" {
+			ledgerTbl, err = s.loadTableSchema(ctx, ledgerPath)
+			if err != nil {
+				return nil, err
+			}
+			if ledgerTbl.nodeID != "" && tbl.nodeID != "" && ledgerTbl.nodeID == tbl.nodeID {
+				return nil, errors.ErrInvalidArgument.New("ledger cannot reference the same table as target table")
+			}
 		}
 	} else {
 		if len(in.Match) > 0 {
@@ -682,6 +711,8 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 		overlap:                overlap,
 		tablePath:              tablePath,
 		tbl:                    tbl,
+		ledgerPath:             ledgerPath,
+		ledgerTbl:              ledgerTbl,
 		setFieldIDs:            setFieldIDs,
 		setByFieldName:         setByFieldName,
 		anchorDateFields:       anchorDateFields,
@@ -715,6 +746,9 @@ func (s *Service) Map(ctx context.Context, in MapInput) (MapOutput, error) {
 
 	if len(cfg.sessions) > 0 {
 		return s.runMultiSessionMap(ctx, in, cfg, resolvedModel)
+	}
+	if cfg.ledgerPath != "" {
+		return s.runIncrementalLedgerFreeMap(ctx, in, cfg, resolvedModel)
 	}
 
 	ch, err := s.channels.GetChannel(ctx, string(in.ChannelID))
@@ -4354,6 +4388,8 @@ func (s *Service) loadTableSchema(ctx context.Context, tablePath string) (*resol
 		return nil, err
 	}
 	var tableNodeID base.WorkspaceNodeID
+	var tableDefETag string
+	var tableCanonicalPath string
 	var allFields []model.TableFieldInfo
 	cursor := ""
 	seen := map[string]bool{}
@@ -4370,6 +4406,12 @@ func (s *Service) loadTableSchema(ctx context.Context, tablePath string) (*resol
 		if tableNodeID == "" && page.Table.ID != "" {
 			tableNodeID = page.Table.ID
 		}
+		if tableDefETag == "" && page.Table.DefinitionETag != "" {
+			tableDefETag = page.Table.DefinitionETag
+		}
+		if tableCanonicalPath == "" && page.Table.Path != "" {
+			tableCanonicalPath = page.Table.Path
+		}
 		allFields = append(allFields, page.Fields...)
 		if page.Complete || page.NextCursor == "" || seen[page.NextCursor] {
 			break
@@ -4378,13 +4420,15 @@ func (s *Service) loadTableSchema(ctx context.Context, tablePath string) (*resol
 		cursor = page.NextCursor
 	}
 	info := &resolvedTableInfo{
-		nodeID:      tableNodeID,
-		path:        tablePath,
-		target:      target,
-		fields:      allFields,
-		byExactName: make(map[string]model.TableFieldInfo, len(allFields)),
-		byLowerName: make(map[string]model.TableFieldInfo, len(allFields)),
-		byID:        make(map[string]model.TableFieldInfo, len(allFields)),
+		nodeID:         tableNodeID,
+		path:           tablePath,
+		canonicalPath:  cmp.Or(tableCanonicalPath, tablePath),
+		definitionETag: tableDefETag,
+		target:         target,
+		fields:         allFields,
+		byExactName:    make(map[string]model.TableFieldInfo, len(allFields)),
+		byLowerName:    make(map[string]model.TableFieldInfo, len(allFields)),
+		byID:           make(map[string]model.TableFieldInfo, len(allFields)),
 	}
 	for i := range allFields {
 		f := allFields[i]
