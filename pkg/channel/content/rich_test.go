@@ -9,10 +9,6 @@ import (
 	"github.com/vibeidle/morning/pkg/channel/model"
 )
 
-func int64Ptr(v int64) *int64 {
-	return &v
-}
-
 func TestUTF16Range(t *testing.T) {
 	t.Parallel()
 	text := "hi \U0001F680 \U00020000 测!"
@@ -65,8 +61,8 @@ func TestPayloadMarshalTags(t *testing.T) {
 		Entities: []Entity{},
 		Poll: &Poll{
 			Question:    "Pick",
-			Options:     []PollOption{{ID: "a", Text: "A", Votes: int64Ptr(0)}},
-			TotalVoters: int64Ptr(0),
+			Options:     []PollOption{{ID: "a", Text: "A", Votes: new(int64(0))}},
+			TotalVoters: new(int64(0)),
 		},
 	})
 	if err != nil {
