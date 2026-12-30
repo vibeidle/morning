@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -43,6 +44,7 @@ const (
 	reduceBatchConcurrency      = 4
 	minReduceContextWindow      = 32000
 	maxReduceRows               = 10000
+	maxReduceSchemaPages        = 512
 	reduceRowPageLimit          = 500
 	defaultReduceMaxEvents      = 20
 	minReduceMaxEvents          = 5
@@ -54,16 +56,19 @@ const (
 	maxReduceBatchCandidates    = 12
 	maxReduceKeyFacts           = 5
 	maxReduceKeyFactRunes       = 200
+	maxReduceSampleTitleRunes   = 120
 	maxReduceEventEvidence      = 3
 	maxReduceBisectDepth        = 3
 	minReduceBisectRows         = 4
 	reduceSoftDeadlineReserve   = 5 * time.Minute
-	reduceStage1BaseOverhead    = 1400
-	reduceStage2BaseOverhead    = 2000
+	reduceEnvelopeMarginTokens  = 800
 	defaultOmittedReason        = "not_selected_within_event_budget"
 )
 
-var reducePools = []string{"hot", "disagreement", "low_freq_high_impact", "evolving"}
+var (
+	reducePools              = []string{"hot", "disagreement", "low_freq_high_impact", "evolving"}
+	morningMessageURIPattern = regexp.MustCompile(`morning://[^\s\]\)\>"'\x60,;]+/messages/[^\s\]\)\>"'\x60,;]+`)
+)
 
 const reduceStage1OutputSchema = `{"type":"object","properties":{"candidates":{"type":"array","items":{"type":"object","properties":{"pool":{"type":"string","enum":["hot","disagreement","low_freq_high_impact","evolving"]},"title":{"type":"string"},"rowRefs":{"type":"array","items":{"type":"string"}},"dateRange":{"type":"string"},"keyFacts":{"type":"array","items":{"type":"string"}},"counterEvidence":{"type":"string"},"currentStatus":{"type":"string"}},"required":["pool","title","rowRefs","keyFacts"],"additionalProperties":false}}},"required":["candidates"],"additionalProperties":false}`
 
@@ -83,6 +88,18 @@ func mustCompileReduceSchema(raw string) *jsonschema.Schema {
 		panic("analyze.reduce invalid built-in schema: " + err.Error())
 	}
 	return compiled
+}
+
+func scrubMorningMessageURIs(s string) string {
+	if !strings.Contains(s, "morning://") {
+		return s
+	}
+	return morningMessageURIPattern.ReplaceAllString(s, "[message-ref]")
+}
+
+func pastReduceSoftDeadline(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	return ok && time.Until(deadline) < reduceSoftDeadlineReserve
 }
 
 type reduceSchemaInfo struct {
@@ -111,6 +128,7 @@ type reduceRow struct {
 	title        string
 	earliestDate string
 	groupKey     string
+	hasWeight    bool
 	weight       int
 	anchorURI    string
 	evidenceURIs []string
@@ -121,7 +139,10 @@ type reduceRow struct {
 type reduceCluster struct {
 	handle           string
 	clusterKey       string
+	groupFieldName   string
+	groupLabel       string
 	rows             []*reduceRow
+	hasWeight        bool
 	peakWindowWeight int
 	earliestDate     string
 	latestDate       string
@@ -151,6 +172,7 @@ type reduceCandidate struct {
 	keyFacts         []string
 	counterEvidence  string
 	currentStatus    string
+	hasWeight        bool
 	peakWindowWeight int
 	sourceOrder      int
 }
@@ -299,13 +321,25 @@ func (s *Service) Reduce(ctx context.Context, in ReduceInput) (ReduceOutput, err
 	if s.chunkBudget > 0 && s.chunkBudget < stage1Cap {
 		stage1Cap = s.chunkBudget
 	}
-	stage1Overhead := int64(reduceStage1BaseOverhead) + llm.EstimateTokens(prompt) + llm.EstimateTokens(reduceStage1OutputSchema)
+	stage1Overhead := int64(reduceEnvelopeMarginTokens) +
+		llm.EstimateTokens(prompt) +
+		llm.EstimateTokens(buildReduceStage1Instructions()) +
+		llm.EstimateTokens(reduceStage1OutputSchema)
 	stage1Budget := min(stage1Cap, analysisInputBudget(resolvedModel, stage1Overhead, stage1Cap))
 
-	stage2Overhead := int64(reduceStage2BaseOverhead) + llm.EstimateTokens(prompt) + llm.EstimateTokens(reduceConsolidateOutputSchema)
+	stage2Overhead := int64(reduceEnvelopeMarginTokens) +
+		llm.EstimateTokens(prompt) +
+		llm.EstimateTokens(buildReduceConsolidateInstructions(false)) +
+		llm.EstimateTokens(reduceConsolidateOutputSchema)
 	stage2Budget := analysisInputBudget(resolvedModel, stage2Overhead, defaultReduceStage2Fallback)
 
-	batches, truncatedRows := packReduceBatches(clusters, stage1Budget)
+	fastAuditReserve := llm.EstimateTokens(renderTopAuditList(topAuditList, rowByHandle))
+	effectiveStage1Budget := stage1Budget
+	if maxFastContent := stage2Budget - fastAuditReserve; maxFastContent > 200 && maxFastContent < effectiveStage1Budget {
+		effectiveStage1Budget = maxFastContent
+	}
+
+	batches, truncatedRows := packReduceBatches(clusters, effectiveStage1Budget)
 
 	plannedUnits := len(batches)
 	if len(batches) > 1 {
@@ -346,7 +380,6 @@ func (s *Service) Reduce(ctx context.Context, in ReduceInput) (ReduceOutput, err
 	)
 
 	if len(batches) > 1 {
-
 		stage1Results := s.runReduceStage1(
 			ctx, flow, parentID, tablePath, prompt, resolvedModel,
 			batches, workBudget, &strictDowngraded, recordUsage,
@@ -357,7 +390,7 @@ func (s *Service) Reduce(ctx context.Context, in ReduceInput) (ReduceOutput, err
 			failedRowCount += res.failedRowCount
 			emptyBatches += res.emptyBatches
 			for _, cand := range res.candidates {
-				cand.peakWindowWeight = maxClusterWeightForRows(cand.rowRefs, rowByHandle, clusters)
+				cand.peakWindowWeight, cand.hasWeight = maxClusterWeightForRows(cand.rowRefs, rowByHandle, clusters)
 				cand.sourceOrder = nextSourceOrder
 				nextSourceOrder++
 				candidates = append(candidates, cand)
@@ -365,7 +398,8 @@ func (s *Service) Reduce(ctx context.Context, in ReduceInput) (ReduceOutput, err
 		}
 		assignCandidateHandles(candidates)
 
-		auditTokens := llm.EstimateTokens(renderTopAuditList(topAuditList))
+		presentedForAudit := collectPresentedRowsFromCandidates(candidates, rowByHandle)
+		auditTokens := llm.EstimateTokens(renderTopAuditList(topAuditList, presentedForAudit))
 		if len(candidates) > 0 && estimateCandidatesTokens(candidates)+auditTokens > stage2Budget {
 			treeLevels = 2
 			merged := s.runReduceStage2Merge(
@@ -374,101 +408,126 @@ func (s *Service) Reduce(ctx context.Context, in ReduceInput) (ReduceOutput, err
 			)
 			candidates = merged
 			assignCandidateHandles(candidates)
+			presentedForAudit = collectPresentedRowsFromCandidates(candidates, rowByHandle)
+			auditTokens = llm.EstimateTokens(renderTopAuditList(topAuditList, presentedForAudit))
 		}
 
 		if len(candidates) > 0 && estimateCandidatesTokens(candidates)+auditTokens > stage2Budget {
 			before := len(candidates)
-			candBudget := max(int64(minSafeModelChunkBudget), stage2Budget-auditTokens)
+			candBudget := max(int64(256), stage2Budget-auditTokens)
 			candidates = pruneCandidatesByPoolAndWeight(candidates, candBudget)
 			candidatesDropped = before - len(candidates)
 			assignCandidateHandles(candidates)
 		}
 	}
 
-	var (
-		omittedReasons map[string]string
-		consolidated   = true
-	)
-
 	candByHandle := make(map[string]reduceCandidate, len(candidates))
 	for _, c := range candidates {
 		candByHandle[c.handle] = c
 	}
 
-	runConsolidate := func(targetMaxEvents int) (reduceConsolidateRaw, error) {
-		var userBody string
-		if len(batches) == 1 {
-			userBody = buildReduceFastPathConsolidatePrompt(prompt, targetMaxEvents, batches[0], topAuditList)
-		} else {
-			userBody = buildReduceConsolidatePrompt(prompt, targetMaxEvents, candidates, topAuditList)
+	var presentedRows map[string]*reduceRow
+	if len(batches) == 1 {
+		presentedRows = make(map[string]*reduceRow, len(batches[0].rows))
+		for _, r := range batches[0].rows {
+			presentedRows[r.handle] = r
 		}
-		instructions := buildReduceConsolidateInstructions(len(batches) == 1)
-		var parsed reduceConsolidateRaw
-		stepFn := func(stepCtx context.Context) error {
-			raw, u, callErr := s.callReduceStructuredLLM(
-				stepCtx, resolvedModel, instructions, userBody,
-				jsontext.Value(reduceConsolidateOutputSchema), reduceConsolidateCompiledSchema,
-				2, &strictDowngraded,
-			)
-			recordUsage(u)
-			if callErr != nil {
-				return callErr
-			}
-			if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-				return llm.ErrOutputSchema.Wrap(err, "failed to decode consolidate response")
-			}
-			return nil
-		}
-		if flow != nil {
-			err := runReduceFlowStep(ctx, flow, "analyze.reduce/consolidate", reduceStepInput{
-				ParentID: parentID,
-				Phase:    "consolidate",
-				RowCount: len(rawRows),
-				Table:    tablePath,
-			}, func(stepCtx context.Context) (reduceStepOutput, error) {
-				err := stepFn(stepCtx)
-				if err != nil {
-					return reduceStepOutput{Status: "failed", Error: formatChunkError(err)}, err
-				}
-				return reduceStepOutput{Status: "ok", Events: len(parsed.Events)}, nil
-			})
-			return parsed, err
-		}
-		return parsed, stepFn(ctx)
+	} else {
+		presentedRows = collectPresentedRowsFromCandidates(candidates, rowByHandle)
 	}
 
-	consolidateParsed, consolidateErr := runConsolidate(effectiveMaxEvents)
-	if consolidateErr != nil && ctx.Err() == nil {
-		halved := max(minReduceMaxEvents, effectiveMaxEvents/2)
-		effectiveMaxEvents = halved
-		consolidateParsed, consolidateErr = runConsolidate(effectiveMaxEvents)
-	}
-
+	hasValidInput := (len(batches) == 1 && len(batches[0].rows) > 0) || len(candidates) > 0
 	var (
+		omittedReasons    = map[string]string{}
+		consolidated      = true
 		finalEvents       []model.AnalyzeReduceEvent
 		citedRowSet       map[string]bool
 		coveredClusterSet map[string]bool
 	)
-	if consolidateErr == nil {
-		omittedReasons = make(map[string]string, len(consolidateParsed.OmittedTopClusters))
-		for _, om := range consolidateParsed.OmittedTopClusters {
-			ref := strings.TrimSpace(om.ClusterRef)
-			reason := strings.TrimSpace(om.Reason)
-			if ref != "" && reason != "" {
-				if _, exists := omittedReasons[ref]; !exists {
-					omittedReasons[ref] = reason
+
+	if !hasValidInput {
+		consolidated = false
+		citedRowSet = map[string]bool{}
+		coveredClusterSet = map[string]bool{}
+	} else {
+		runConsolidate := func(targetMaxEvents int) (reduceConsolidateRaw, []model.AnalyzeReduceEvent, map[string]bool, map[string]bool, error) {
+			auditBlock := boundedTopAuditBlock(topAuditList, presentedRows, stage2Budget)
+			var userBody string
+			if len(batches) == 1 {
+				userBody = buildReduceFastPathConsolidatePrompt(prompt, targetMaxEvents, batches[0], auditBlock)
+			} else {
+				userBody = buildReduceConsolidatePrompt(prompt, targetMaxEvents, candidates, auditBlock)
+			}
+			instructions := buildReduceConsolidateInstructions(len(batches) == 1)
+			var (
+				parsed  reduceConsolidateRaw
+				evs     []model.AnalyzeReduceEvent
+				cited   map[string]bool
+				covered map[string]bool
+			)
+			stepFn := func(stepCtx context.Context) error {
+				raw, u, callErr := s.callReduceStructuredLLM(
+					stepCtx, resolvedModel, instructions, userBody,
+					jsontext.Value(reduceConsolidateOutputSchema), reduceConsolidateCompiledSchema,
+					2, workBudget, &strictDowngraded,
+				)
+				recordUsage(u)
+				if callErr != nil {
+					return callErr
+				}
+				if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+					return llm.ErrOutputSchema.Wrap(err, "failed to decode consolidate response")
+				}
+				evs, cited, covered = materializeEventsWithAudit(
+					parsed, candByHandle, presentedRows, clusters, targetMaxEvents,
+				)
+				if len(evs) == 0 {
+					return llm.ErrOutputSchema.New("consolidate returned zero grounded events citing presented handles")
+				}
+				return nil
+			}
+			if flow != nil {
+				err := runReduceFlowStep(ctx, flow, "analyze.reduce/consolidate", reduceStepInput{
+					ParentID: parentID,
+					Phase:    "consolidate",
+					RowCount: len(rawRows),
+					Table:    tablePath,
+				}, func(stepCtx context.Context) (reduceStepOutput, error) {
+					err := stepFn(stepCtx)
+					if err != nil {
+						return reduceStepOutput{Status: "failed", Error: formatChunkError(err)}, err
+					}
+					return reduceStepOutput{Status: "ok", Events: len(evs)}, nil
+				})
+				return parsed, evs, cited, covered, err
+			}
+			err := stepFn(ctx)
+			return parsed, evs, cited, covered, err
+		}
+
+		consolidateParsed, evs, cited, covered, consolidateErr := runConsolidate(effectiveMaxEvents)
+		if consolidateErr != nil && ctx.Err() == nil && workBudget.TryReserve(1) {
+			effectiveMaxEvents = max(minReduceMaxEvents, effectiveMaxEvents/2)
+			consolidateParsed, evs, cited, covered, consolidateErr = runConsolidate(effectiveMaxEvents)
+		}
+
+		if consolidateErr == nil {
+			for _, om := range consolidateParsed.OmittedTopClusters {
+				ref := strings.TrimSpace(om.ClusterRef)
+				reason := strings.TrimSpace(scrubMorningMessageURIs(om.Reason))
+				if ref != "" && reason != "" {
+					if _, exists := omittedReasons[ref]; !exists {
+						omittedReasons[ref] = reason
+					}
 				}
 			}
+			finalEvents, citedRowSet, coveredClusterSet = evs, cited, covered
+		} else {
+			consolidated = false
+			finalEvents, citedRowSet, coveredClusterSet = buildDeterministicFallbackEventsWithAudit(
+				candidates, clusters, rowByHandle, effectiveMaxEvents,
+			)
 		}
-		finalEvents, citedRowSet, coveredClusterSet = materializeEventsWithAudit(
-			consolidateParsed, candByHandle, rowByHandle, clusters, effectiveMaxEvents,
-		)
-	} else {
-		consolidated = false
-		omittedReasons = map[string]string{}
-		finalEvents, citedRowSet, coveredClusterSet = buildDeterministicFallbackEventsWithAudit(
-			candidates, clusters, rowByHandle, effectiveMaxEvents,
-		)
 	}
 
 	if finalEvents == nil {
@@ -488,10 +547,14 @@ func (s *Service) Reduce(ctx context.Context, in ReduceInput) (ReduceOutput, err
 		if reason == "" {
 			reason = defaultOmittedReason
 		}
+		peak := 0
+		if c.hasWeight {
+			peak = c.peakWindowWeight
+		}
 		omitted = append(omitted, model.AnalyzeReduceOmittedCluster{
 			ClusterKey:       c.clusterKey,
 			SampleTitle:      c.sampleTitle,
-			PeakWindowWeight: c.peakWindowWeight,
+			PeakWindowWeight: peak,
 			RowCount:         len(c.rows),
 			AnchorURI:        c.anchorURI,
 			Reason:           reason,
@@ -529,6 +592,36 @@ func (s *Service) Reduce(ctx context.Context, in ReduceInput) (ReduceOutput, err
 		OmittedTopClusters: omitted,
 		Usage:              totalUsage,
 	}, nil
+}
+
+func collectPresentedRowsFromCandidates(candidates []reduceCandidate, rowByHandle map[string]*reduceRow) map[string]*reduceRow {
+	out := make(map[string]*reduceRow, len(candidates))
+	for _, c := range candidates {
+		for _, rh := range c.rowRefs {
+			if r, ok := rowByHandle[rh]; ok {
+				out[rh] = r
+			}
+		}
+	}
+	return out
+}
+
+func boundedTopAuditBlock(topAuditList []*reduceCluster, presentedRows map[string]*reduceRow, stage2Budget int64) string {
+	block := renderTopAuditList(topAuditList, presentedRows)
+	maxAuditTokens := max(int64(256), stage2Budget/3)
+	if llm.EstimateTokens(block) <= maxAuditTokens {
+		return block
+	}
+	var sb strings.Builder
+	sb.WriteString("TOP_CLUSTERS_TO_AUDIT:\n")
+	for _, c := range topAuditList {
+		line := renderSingleAuditLine(c, presentedRows, 48)
+		if llm.EstimateTokens(sb.String()+line) > maxAuditTokens {
+			break
+		}
+		sb.WriteString(line)
+	}
+	return sb.String()
 }
 
 func (s *Service) loadReduceSchemaAndRows(ctx context.Context, tablePath string, in ReduceInput) (*reduceSchemaInfo, []model.TableRowValue, error) {
@@ -575,7 +668,8 @@ func (s *Service) loadReduceSchema(ctx context.Context, target jsontext.Value, t
 
 	cursor := ""
 	seenCursors := map[string]bool{}
-	for range 64 {
+	schemaCompleted := false
+	for range maxReduceSchemaPages {
 		args := map[string]any{}
 		if cursor != "" {
 			args["cursor"] = cursor
@@ -600,7 +694,6 @@ func (s *Service) loadReduceSchema(ctx context.Context, target jsontext.Value, t
 				optionSeenByField[f.ID] = seenOpts
 				continue
 			}
-
 			seenOpts := optionSeenByField[f.ID]
 			for _, opt := range f.Config.Options {
 				if !seenOpts[opt.ID] {
@@ -610,11 +703,18 @@ func (s *Service) loadReduceSchema(ctx context.Context, target jsontext.Value, t
 			}
 			existing.OptionsPage = f.OptionsPage
 		}
-		if page.Complete || page.NextCursor == "" || seenCursors[page.NextCursor] {
+		if page.Complete || page.NextCursor == "" {
+			schemaCompleted = page.Complete || page.NextCursor == ""
 			break
+		}
+		if seenCursors[page.NextCursor] {
+			return nil, errors.ErrInternal.Newf("table %s schema pagination repeated cursor before completion", tablePath)
 		}
 		seenCursors[page.NextCursor] = true
 		cursor = page.NextCursor
+	}
+	if !schemaCompleted {
+		return nil, errors.ErrInternal.Newf("table %s schema pagination did not complete within %d pages", tablePath, maxReduceSchemaPages)
 	}
 
 	for _, id := range orderedIDs {
@@ -906,6 +1006,12 @@ func buildReduceClusters(schema *reduceSchemaInfo, rawRows []model.TableRowValue
 		compMembers[root] = append(compMembers[root], i)
 	}
 
+	showGroupLabel := schema.groupByField != nil && schema.groupByField.Kind != "message"
+	groupFieldName := ""
+	if showGroupLabel {
+		groupFieldName = schema.groupByField.Name
+	}
+
 	clusters := make([]*reduceCluster, 0, len(compMembers))
 	for _, memberIdxs := range compMembers {
 		bestIdx := memberIdxs[0]
@@ -919,7 +1025,6 @@ func buildReduceClusters(schema *reduceSchemaInfo, rawRows []model.TableRowValue
 		for _, idx := range memberIdxs {
 			mergedRows = append(mergedRows, groups[idx].rows...)
 		}
-
 		slices.SortFunc(mergedRows, func(a, b *reduceRow) int {
 			if c := compareDatesNonEmptyFirst(a.earliestDate, b.earliestDate); c != 0 {
 				return c
@@ -927,13 +1032,17 @@ func buildReduceClusters(schema *reduceSchemaInfo, rawRows []model.TableRowValue
 			return strings.Compare(a.rowID, b.rowID)
 		})
 
+		hasWeight := false
 		peakWeight := 0
 		earliest := ""
 		latest := ""
 		anchorURI := ""
 		for _, r := range mergedRows {
-			if r.weight > peakWeight {
-				peakWeight = r.weight
+			if r.hasWeight {
+				if !hasWeight || r.weight > peakWeight {
+					peakWeight = r.weight
+					hasWeight = true
+				}
 			}
 			if r.earliestDate != "" {
 				if earliest == "" || r.earliestDate < earliest {
@@ -949,11 +1058,19 @@ func buildReduceClusters(schema *reduceSchemaInfo, rawRows []model.TableRowValue
 		}
 		sampleTitle := ""
 		if len(mergedRows) > 0 {
-			sampleTitle = mergedRows[0].title
+			sampleTitle = TruncateText(scrubMorningMessageURIs(mergedRows[0].title), maxReduceSampleTitleRunes)
+		}
+		canonicalKey := groups[bestIdx].key
+		groupLabel := ""
+		if showGroupLabel && !strings.HasPrefix(canonicalKey, "row:") {
+			groupLabel = TruncateText(scrubMorningMessageURIs(canonicalKey), maxReduceSampleTitleRunes)
 		}
 		clusters = append(clusters, &reduceCluster{
-			clusterKey:       groups[bestIdx].key,
+			clusterKey:       canonicalKey,
+			groupFieldName:   groupFieldName,
+			groupLabel:       groupLabel,
 			rows:             mergedRows,
+			hasWeight:        hasWeight,
 			peakWindowWeight: peakWeight,
 			earliestDate:     earliest,
 			latestDate:       latest,
@@ -963,8 +1080,16 @@ func buildReduceClusters(schema *reduceSchemaInfo, rawRows []model.TableRowValue
 	}
 
 	slices.SortFunc(clusters, func(a, b *reduceCluster) int {
-		if c := cmp.Compare(b.peakWindowWeight, a.peakWindowWeight); c != 0 {
-			return c
+		if a.hasWeight != b.hasWeight {
+			if a.hasWeight {
+				return -1
+			}
+			return 1
+		}
+		if a.hasWeight {
+			if c := cmp.Compare(b.peakWindowWeight, a.peakWindowWeight); c != 0 {
+				return c
+			}
 		}
 		if c := cmp.Compare(len(b.rows), len(a.rows)); c != 0 {
 			return c
@@ -1003,9 +1128,22 @@ func compareDatesNonEmptyFirst(a, b string) int {
 }
 
 func hasNonDegenerateClusters(clusters []*reduceCluster) bool {
+	seenWeight := false
+	firstWeight := 0
 	for _, c := range clusters {
-		if c.peakWindowWeight > 1 || len(c.rows) > 1 {
+		if len(c.rows) > 1 {
 			return true
+		}
+		if c.hasWeight {
+			if c.peakWindowWeight > 1 {
+				return true
+			}
+			if !seenWeight {
+				seenWeight = true
+				firstWeight = c.peakWindowWeight
+			} else if c.peakWindowWeight != firstWeight {
+				return true
+			}
 		}
 	}
 	return false
@@ -1048,7 +1186,7 @@ func extractReduceRow(schema *reduceSchemaInfo, raw model.TableRowValue) *reduce
 
 	if schema.weightField != nil {
 		if val, ok := raw.Values[string(schema.weightField.ID)]; ok {
-			r.weight = extractWeightValue(val)
+			r.weight, r.hasWeight = extractWeightValue(val)
 		}
 	}
 
@@ -1122,40 +1260,64 @@ func extractGroupKeyValue(schema *reduceSchemaInfo, f model.TableFieldInfo, val 
 			return ""
 		}
 		optMap := schema.optionNames[f.ID]
-		if name, ok := optMap[items[0]]; ok && name != "" {
-			return name
+		if name, ok := optMap[items[0]]; ok && strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
 		}
 		return strings.TrimSpace(items[0])
 	}
-	items := DecodeStringOrSlice(val)
-	if len(items) > 0 {
-		return strings.TrimSpace(items[0])
-	}
-	raw := strings.TrimSpace(string(val))
-	if raw == "" || raw == "null" {
+	switch val.Kind() {
+	case '"':
+		var s string
+		if json.Unmarshal(val, &s) != nil {
+			return ""
+		}
+		return strings.TrimSpace(s)
+	case '[':
+		var list []string
+		if json.Unmarshal(val, &list) == nil {
+			for _, item := range list {
+				if t := strings.TrimSpace(item); t != "" {
+					return t
+				}
+			}
+		}
+		return ""
+	case '0':
+		var n float64
+		if json.Unmarshal(val, &n) == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+			if n == math.Trunc(n) {
+				return strconv.FormatInt(int64(n), 10)
+			}
+			return strconv.FormatFloat(n, 'f', -1, 64)
+		}
+		return ""
+	case 't':
+		return "true"
+	case 'f':
+		return "false"
+	default:
 		return ""
 	}
-	return raw
 }
 
-func extractWeightValue(val jsontext.Value) int {
+func extractWeightValue(val jsontext.Value) (int, bool) {
 	if len(val) == 0 || val.Kind() == 'n' {
-		return 0
+		return 0, false
 	}
 	var n float64
 	if json.Unmarshal(val, &n) == nil {
-		if n <= 0 || math.IsNaN(n) || math.IsInf(n, 0) {
-			return 0
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0, false
 		}
-		return int(math.Round(n))
+		return int(math.Round(n)), true
 	}
 	var s string
 	if json.Unmarshal(val, &s) == nil {
-		if f, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && f > 0 {
-			return int(math.Round(f))
+		if f, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return int(math.Round(f)), true
 		}
 	}
-	return 0
+	return 0, false
 }
 
 func renderReduceCellValue(schema *reduceSchemaInfo, f model.TableFieldInfo, val jsontext.Value) string {
@@ -1172,9 +1334,9 @@ func renderReduceCellValue(schema *reduceSchemaInfo, f model.TableFieldInfo, val
 		out := make([]string, 0, len(items))
 		for _, id := range items {
 			if name, ok := optMap[id]; ok && name != "" {
-				out = append(out, name)
+				out = append(out, scrubMorningMessageURIs(name))
 			} else if !strings.HasPrefix(id, "opt_") {
-				out = append(out, id)
+				out = append(out, scrubMorningMessageURIs(id))
 			}
 		}
 		return strings.Join(out, ", ")
@@ -1235,7 +1397,7 @@ func renderReduceCellValue(schema *reduceSchemaInfo, f model.TableFieldInfo, val
 		if items := DecodeStringOrSlice(val); len(items) > 0 {
 			cleaned := make([]string, 0, len(items))
 			for _, it := range items {
-				s := collapseWhitespace(it)
+				s := collapseWhitespace(scrubMorningMessageURIs(it))
 				if s != "" {
 					cleaned = append(cleaned, s)
 				}
@@ -1246,7 +1408,7 @@ func renderReduceCellValue(schema *reduceSchemaInfo, f model.TableFieldInfo, val
 		if rawStr == "" || rawStr == "null" || rawStr == "[]" || rawStr == "{}" {
 			return ""
 		}
-		return collapseWhitespace(rawStr)
+		return collapseWhitespace(scrubMorningMessageURIs(rawStr))
 	}
 }
 
@@ -1260,8 +1422,16 @@ func collapseWhitespace(s string) string {
 
 func renderClusterHeader(c *reduceCluster) string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "### %s (rows=%d", c.handle, len(c.rows))
-	if c.peakWindowWeight > 0 {
+	fmt.Fprintf(&sb, "### %s", c.handle)
+	if c.groupLabel != "" {
+		if c.groupFieldName != "" {
+			fmt.Fprintf(&sb, " [%s: %s]", c.groupFieldName, c.groupLabel)
+		} else {
+			fmt.Fprintf(&sb, " [%s]", c.groupLabel)
+		}
+	}
+	fmt.Fprintf(&sb, " (rows=%d", len(c.rows))
+	if c.hasWeight {
 		fmt.Fprintf(&sb, ", peakWindowWeight=%d", c.peakWindowWeight)
 	}
 	if c.earliestDate != "" {
@@ -1295,12 +1465,26 @@ func truncateRowToBudget(r *reduceRow, maxRowTokens int64) bool {
 		return false
 	}
 
-	for range 16 {
+	getSlot := func(idx int) string {
+		if idx < 0 {
+			return r.title
+		}
+		return r.fields[idx].text
+	}
+	setSlot := func(idx int, val string) {
+		if idx < 0 {
+			r.title = val
+			return
+		}
+		r.fields[idx].text = val
+	}
+
+	for range 64 {
 		if llm.EstimateTokens(renderReduceRowLine(r)) <= maxRowTokens {
 			return true
 		}
 		longestIdx := -1
-		longestLen := 0
+		longestLen := utf8.RuneCountInString(r.title)
 		for i, f := range r.fields {
 			n := utf8.RuneCountInString(f.text)
 			if n > longestLen {
@@ -1308,29 +1492,28 @@ func truncateRowToBudget(r *reduceRow, maxRowTokens int64) bool {
 				longestIdx = i
 			}
 		}
-		if longestIdx >= 0 && longestLen > 16 {
-			orig := []rune(r.fields[longestIdx].text)
-
-			r.fields[longestIdx].text = ""
-			baseTok := llm.EstimateTokens(renderReduceRowLine(r))
-			if baseTok >= maxRowTokens {
-
-				r.fields[longestIdx].text = string(orig[:min(16, len(orig))]) + "…"
-				continue
+		if longestLen == 0 {
+			return true
+		}
+		orig := []rune(getSlot(longestIdx))
+		setSlot(longestIdx, "")
+		if llm.EstimateTokens(renderReduceRowLine(r)) >= maxRowTokens {
+			continue
+		}
+		hi := max(sort.Search(len(orig)+1, func(k int) bool {
+			if k == 0 {
+				setSlot(longestIdx, "")
+			} else {
+				setSlot(longestIdx, string(orig[:k])+"…")
 			}
-			hi := max(sort.Search(len(orig)+1, func(k int) bool {
-				r.fields[longestIdx].text = string(orig[:k]) + "…"
-				return llm.EstimateTokens(renderReduceRowLine(r)) > maxRowTokens
-			})-1, 0)
-			r.fields[longestIdx].text = string(orig[:hi]) + "…"
-			return true
+			return llm.EstimateTokens(renderReduceRowLine(r)) > maxRowTokens
+		})-1, 0)
+		if hi == 0 {
+			setSlot(longestIdx, "")
+		} else {
+			setSlot(longestIdx, string(orig[:hi])+"…")
 		}
-
-		origTitle := []rune(r.title)
-		if len(origTitle) <= 16 {
-			return true
-		}
-		r.title = string(origTitle[:len(origTitle)/2]) + "…"
+		return true
 	}
 	return true
 }
@@ -1362,7 +1545,7 @@ func packReduceBatches(clusters []*reduceCluster, stage1Budget int64) ([]reduceB
 		rowBudget := max(int64(64), stage1Budget-hdrTok)
 
 		rowTokens := make([]int64, len(c.rows))
-		var totalClusterTok int64 = hdrTok
+		totalClusterTok := hdrTok
 		for i, r := range c.rows {
 			if truncateRowToBudget(r, rowBudget) {
 				truncatedRows++
@@ -1448,8 +1631,7 @@ func (s *Service) runReduceStage1(
 
 	for i := range batches {
 		batch := batches[i]
-
-		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < reduceSoftDeadlineReserve {
+		if pastReduceSoftDeadline(ctx) {
 			results[i] = reduceStage1Result{failedBatches: 1, failedRowCount: len(batch.rows)}
 			advanceStage(context.WithoutCancel(ctx))
 			continue
@@ -1457,6 +1639,12 @@ func (s *Service) runReduceStage1(
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
+			results[i] = reduceStage1Result{failedBatches: 1, failedRowCount: len(batch.rows)}
+			advanceStage(context.WithoutCancel(ctx))
+			continue
+		}
+		if pastReduceSoftDeadline(ctx) {
+			<-sem
 			results[i] = reduceStage1Result{failedBatches: 1, failedRowCount: len(batch.rows)}
 			advanceStage(context.WithoutCancel(ctx))
 			continue
@@ -1559,7 +1747,6 @@ func splitReduceBatchHalf(batch reduceBatch) (reduceBatch, reduceBatch) {
 		for _, r := range rows {
 			b.rowSet[r.handle] = true
 		}
-
 		for _, seg := range batch.segments {
 			var kept []*reduceRow
 			for _, r := range seg.rows {
@@ -1589,6 +1776,9 @@ func (s *Service) executeReduceStage1Batch(
 	if len(batch.rows) == 0 {
 		return reduceStage1Result{}
 	}
+	if pastReduceSoftDeadline(ctx) {
+		return reduceStage1Result{failedBatches: 1, failedRowCount: len(batch.rows)}
+	}
 	instructions := buildReduceStage1Instructions()
 	userBody := buildReduceStage1Prompt(prompt, batch)
 
@@ -1600,7 +1790,7 @@ func (s *Service) executeReduceStage1Batch(
 		raw, u, err := s.callReduceStructuredLLM(
 			ctx, resolved, instructions, body,
 			jsontext.Value(reduceStage1OutputSchema), reduceStage1CompiledSchema,
-			2, strictDowngraded,
+			2, workBudget, strictDowngraded,
 		)
 		recordUsage(u)
 		if err != nil {
@@ -1615,7 +1805,9 @@ func (s *Service) executeReduceStage1Batch(
 
 	cands, err := callOnce("")
 	if err == nil && len(cands) == 0 && len(batch.rows) > 0 {
-
+		if pastReduceSoftDeadline(ctx) || !workBudget.TryReserve(1) {
+			return reduceStage1Result{emptyBatches: 1}
+		}
 		cands, err = callOnce("IMPORTANT: This batch is non-empty and returned zero valid candidates. Extract at least one grounded candidate citing valid R<n> handles from the input above.")
 		if err == nil && len(cands) == 0 {
 			return reduceStage1Result{emptyBatches: 1}
@@ -1625,10 +1817,20 @@ func (s *Service) executeReduceStage1Batch(
 		return reduceStage1Result{candidates: cands}
 	}
 
-	if isReduceBisectableErr(err) && len(batch.rows) >= minReduceBisectRows && depth < maxReduceBisectDepth && workBudget.TryReserve(2) {
+	if !pastReduceSoftDeadline(ctx) && isReduceBisectableErr(err) && len(batch.rows) >= minReduceBisectRows && depth < maxReduceBisectDepth && workBudget.TryReserve(2) {
 		leftBatch, rightBatch := splitReduceBatchHalf(batch)
-		leftRes := s.executeReduceStage1Batch(ctx, prompt, resolved, leftBatch, depth+1, workBudget, strictDowngraded, recordUsage)
-		rightRes := s.executeReduceStage1Batch(ctx, prompt, resolved, rightBatch, depth+1, workBudget, strictDowngraded, recordUsage)
+		var leftRes, rightRes reduceStage1Result
+		if pastReduceSoftDeadline(ctx) {
+			workBudget.Release(2)
+			return reduceStage1Result{failedBatches: 1, failedRowCount: len(batch.rows)}
+		}
+		leftRes = s.executeReduceStage1Batch(ctx, prompt, resolved, leftBatch, depth+1, workBudget, strictDowngraded, recordUsage)
+		if pastReduceSoftDeadline(ctx) {
+			workBudget.Release(1)
+			rightRes = reduceStage1Result{failedBatches: 1, failedRowCount: len(rightBatch.rows)}
+		} else {
+			rightRes = s.executeReduceStage1Batch(ctx, prompt, resolved, rightBatch, depth+1, workBudget, strictDowngraded, recordUsage)
+		}
 		return reduceStage1Result{
 			candidates:     append(leftRes.candidates, rightRes.candidates...),
 			failedBatches:  leftRes.failedBatches + rightRes.failedBatches,
@@ -1652,12 +1854,12 @@ func sanitizeStage1Candidates(parsed reduceStage1Raw, batchRowSet map[string]boo
 		}
 		out = append(out, reduceCandidate{
 			pool:            normalizeReducePool(raw.Pool),
-			title:           strings.TrimSpace(raw.Title),
+			title:           strings.TrimSpace(scrubMorningMessageURIs(raw.Title)),
 			rowRefs:         validRefs,
-			dateRange:       strings.TrimSpace(raw.DateRange),
+			dateRange:       strings.TrimSpace(scrubMorningMessageURIs(raw.DateRange)),
 			keyFacts:        sanitizeKeyFacts(raw.KeyFacts),
-			counterEvidence: strings.TrimSpace(raw.CounterEvidence),
-			currentStatus:   strings.TrimSpace(raw.CurrentStatus),
+			counterEvidence: strings.TrimSpace(scrubMorningMessageURIs(raw.CounterEvidence)),
+			currentStatus:   strings.TrimSpace(scrubMorningMessageURIs(raw.CurrentStatus)),
 		})
 	}
 	return out
@@ -1678,7 +1880,6 @@ func (s *Service) runReduceStage2Merge(
 	strictDowngraded *atomic.Bool,
 	recordUsage func(*llm.Usage),
 ) []reduceCandidate {
-
 	groupBudget := max(int64(minSafeModelChunkBudget), stage2Budget/2)
 	var groups [][]reduceCandidate
 	var cur []reduceCandidate
@@ -1709,17 +1910,24 @@ func (s *Service) runReduceStage2Merge(
 
 	for i := range groups {
 		grp := groups[i]
-		if !workBudget.TryReserve(1) {
+		if pastReduceSoftDeadline(ctx) {
 			mergedByGroup[i] = grp
 			continue
 		}
-		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < reduceSoftDeadlineReserve {
+		if !workBudget.TryReserve(1) {
 			mergedByGroup[i] = grp
 			continue
 		}
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
+			workBudget.Release(1)
+			mergedByGroup[i] = grp
+			continue
+		}
+		if pastReduceSoftDeadline(ctx) {
+			<-sem
+			workBudget.Release(1)
 			mergedByGroup[i] = grp
 			continue
 		}
@@ -1737,7 +1945,7 @@ func (s *Service) runReduceStage2Merge(
 			raw, u, err := s.callReduceStructuredLLM(
 				stepCtx, resolved, instructions, body,
 				jsontext.Value(reduceMergeOutputSchema), reduceMergeCompiledSchema,
-				2, strictDowngraded,
+				2, workBudget, strictDowngraded,
 			)
 			recordUsage(u)
 			if err != nil {
@@ -1774,15 +1982,17 @@ func (s *Service) runReduceStage2Merge(
 				if len(resolvedRows) == 0 {
 					continue
 				}
+				peakW, hasW := maxClusterWeightForRows(resolvedRows, rowByHandle, clusters)
 				out = append(out, reduceCandidate{
 					pool:             normalizeReducePool(mc.Pool),
-					title:            strings.TrimSpace(mc.Title),
+					title:            strings.TrimSpace(scrubMorningMessageURIs(mc.Title)),
 					rowRefs:          resolvedRows,
-					dateRange:        strings.TrimSpace(mc.DateRange),
+					dateRange:        strings.TrimSpace(scrubMorningMessageURIs(mc.DateRange)),
 					keyFacts:         sanitizeKeyFacts(mc.KeyFacts),
-					counterEvidence:  strings.TrimSpace(mc.CounterEvidence),
-					currentStatus:    strings.TrimSpace(mc.CurrentStatus),
-					peakWindowWeight: maxClusterWeightForRows(resolvedRows, rowByHandle, clusters),
+					counterEvidence:  strings.TrimSpace(scrubMorningMessageURIs(mc.CounterEvidence)),
+					currentStatus:    strings.TrimSpace(scrubMorningMessageURIs(mc.CurrentStatus)),
+					hasWeight:        hasW,
+					peakWindowWeight: peakW,
 				})
 			}
 			if len(out) == 0 {
@@ -1878,8 +2088,16 @@ func pruneCandidatesByPoolAndWeight(candidates []reduceCandidate, budgetTokens i
 }
 
 func compareReduceCandidatesDesc(a, b reduceCandidate) int {
-	if c := cmp.Compare(b.peakWindowWeight, a.peakWindowWeight); c != 0 {
-		return c
+	if a.hasWeight != b.hasWeight {
+		if a.hasWeight {
+			return -1
+		}
+		return 1
+	}
+	if a.hasWeight {
+		if c := cmp.Compare(b.peakWindowWeight, a.peakWindowWeight); c != 0 {
+			return c
+		}
 	}
 	if c := cmp.Compare(len(b.rowRefs), len(a.rowRefs)); c != 0 {
 		return c
@@ -1893,23 +2111,28 @@ func assignCandidateHandles(candidates []reduceCandidate) {
 	}
 }
 
-func maxClusterWeightForRows(rowRefs []string, rowByHandle map[string]*reduceRow, clusters []*reduceCluster) int {
+func maxClusterWeightForRows(rowRefs []string, rowByHandle map[string]*reduceRow, clusters []*reduceCluster) (int, bool) {
+	hasWeight := false
 	maxW := 0
 	for _, ref := range rowRefs {
 		if r, ok := rowByHandle[ref]; ok && r.clusterIdx >= 0 && r.clusterIdx < len(clusters) {
-			if clusters[r.clusterIdx].peakWindowWeight > maxW {
-				maxW = clusters[r.clusterIdx].peakWindowWeight
+			c := clusters[r.clusterIdx]
+			if c.hasWeight {
+				if !hasWeight || c.peakWindowWeight > maxW {
+					maxW = c.peakWindowWeight
+					hasWeight = true
+				}
 			}
 		}
 	}
-	return maxW
+	return maxW, hasWeight
 }
 
 func resolveEventRowRefs(
 	candidateRefs []string,
 	directRowRefs []string,
 	candByHandle map[string]reduceCandidate,
-	rowByHandle map[string]*reduceRow,
+	allowedRows map[string]*reduceRow,
 ) []*reduceRow {
 	seen := map[string]bool{}
 	var out []*reduceRow
@@ -1918,7 +2141,7 @@ func resolveEventRowRefs(
 		if h == "" || seen[h] {
 			return
 		}
-		if r, ok := rowByHandle[h]; ok {
+		if r, ok := allowedRows[h]; ok {
 			seen[h] = true
 			out = append(out, r)
 		}
@@ -1946,6 +2169,7 @@ func materializeReduceEvent(
 ) model.AnalyzeReduceEvent {
 	clusterIdxSet := map[int]bool{}
 	var clusterIdxs []int
+	hasWeight := false
 	peakWeight := 0
 	earliest := ""
 	latest := ""
@@ -1956,8 +2180,12 @@ func materializeReduceEvent(
 		if r.clusterIdx >= 0 && r.clusterIdx < len(clusters) && !clusterIdxSet[r.clusterIdx] {
 			clusterIdxSet[r.clusterIdx] = true
 			clusterIdxs = append(clusterIdxs, r.clusterIdx)
-			if clusters[r.clusterIdx].peakWindowWeight > peakWeight {
-				peakWeight = clusters[r.clusterIdx].peakWindowWeight
+			c := clusters[r.clusterIdx]
+			if c.hasWeight {
+				if !hasWeight || c.peakWindowWeight > peakWeight {
+					peakWeight = c.peakWindowWeight
+					hasWeight = true
+				}
 			}
 		}
 		if r.earliestDate != "" {
@@ -1985,7 +2213,7 @@ func materializeReduceEvent(
 		clusterKeys = append(clusterKeys, clusters[ci].clusterKey)
 	}
 
-	dr := strings.TrimSpace(dateRange)
+	dr := strings.TrimSpace(scrubMorningMessageURIs(dateRange))
 	if dr == "" && earliest != "" {
 		if latest != "" && latest != earliest {
 			dr = earliest + ".." + latest
@@ -1996,31 +2224,36 @@ func materializeReduceEvent(
 
 	cleanFacts := make([]string, 0, len(facts))
 	for _, f := range facts {
-		if t := strings.TrimSpace(f); t != "" {
+		if t := strings.TrimSpace(scrubMorningMessageURIs(f)); t != "" {
 			cleanFacts = append(cleanFacts, t)
 		}
 	}
 	if len(cleanFacts) == 0 && len(citedRows) > 0 {
-		cleanFacts = []string{citedRows[0].title}
+		cleanFacts = []string{scrubMorningMessageURIs(citedRows[0].title)}
 	}
 
-	cleanTitle := strings.TrimSpace(title)
+	cleanTitle := strings.TrimSpace(scrubMorningMessageURIs(title))
 	if cleanTitle == "" && len(citedRows) > 0 {
-		cleanTitle = citedRows[0].title
+		cleanTitle = scrubMorningMessageURIs(citedRows[0].title)
+	}
+
+	finalPeak := 0
+	if hasWeight {
+		finalPeak = peakWeight
 	}
 
 	return model.AnalyzeReduceEvent{
 		ID:                         fmt.Sprintf("evt_%02d", seq),
 		Title:                      cleanTitle,
-		Category:                   strings.TrimSpace(category),
+		Category:                   strings.TrimSpace(scrubMorningMessageURIs(category)),
 		Pool:                       normalizeReducePool(pool),
 		DateRange:                  dr,
 		ClusterKeys:                clusterKeys,
 		RowCount:                   len(citedRows),
-		PeakWindowWeight:           peakWeight,
+		PeakWindowWeight:           finalPeak,
 		Facts:                      cleanFacts,
-		DisagreementsOrCorrections: strings.TrimSpace(disagreements),
-		CurrentStatus:              strings.TrimSpace(status),
+		DisagreementsOrCorrections: strings.TrimSpace(scrubMorningMessageURIs(disagreements)),
+		CurrentStatus:              strings.TrimSpace(scrubMorningMessageURIs(status)),
 		Evidence:                   evidence,
 	}
 }
@@ -2028,7 +2261,7 @@ func materializeReduceEvent(
 func materializeEventsWithAudit(
 	parsed reduceConsolidateRaw,
 	candByHandle map[string]reduceCandidate,
-	rowByHandle map[string]*reduceRow,
+	allowedRows map[string]*reduceRow,
 	clusters []*reduceCluster,
 	maxEvents int,
 ) ([]model.AnalyzeReduceEvent, map[string]bool, map[string]bool) {
@@ -2040,7 +2273,7 @@ func materializeEventsWithAudit(
 		if len(events) >= maxEvents {
 			break
 		}
-		validRows := resolveEventRowRefs(ev.CandidateRefs, ev.RowRefs, candByHandle, rowByHandle)
+		validRows := resolveEventRowRefs(ev.CandidateRefs, ev.RowRefs, candByHandle, allowedRows)
 		if len(validRows) == 0 {
 			continue
 		}
@@ -2142,7 +2375,7 @@ func buildDeterministicFallbackEventsWithAudit(
 		coveredClusters[c.handle] = true
 		facts := make([]string, 0, min(maxReduceKeyFacts, len(c.rows)))
 		for _, r := range c.rows[:min(maxReduceKeyFacts, len(c.rows))] {
-			facts = append(facts, TruncateText(r.title, maxReduceKeyFactRunes))
+			facts = append(facts, TruncateText(scrubMorningMessageURIs(r.title), maxReduceKeyFactRunes))
 		}
 		events = append(events, materializeReduceEvent(
 			len(events)+1,
@@ -2168,6 +2401,7 @@ func (s *Service) callReduceStructuredLLM(
 	outputSchema jsontext.Value,
 	validationSchema *jsonschema.Schema,
 	maxAttempts int,
+	workBudget *workUnitBudget,
 	strictDowngraded *atomic.Bool,
 ) (string, *llm.Usage, error) {
 	if maxAttempts < 1 {
@@ -2180,8 +2414,15 @@ func (s *Service) callReduceStructuredLLM(
 	var totalUsage *llm.Usage
 	useStrict := strictDowngraded == nil || !strictDowngraded.Load()
 	localStrictDowngraded := !useStrict
+	var lastErr error
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 && workBudget != nil && !workBudget.TryReserve(1) {
+			if lastErr != nil {
+				return "", totalUsage, lastErr
+			}
+			return "", totalUsage, errors.ErrResourceExhausted.New("analyze.reduce work unit budget exhausted")
+		}
 		req := llm.Request{
 			Model:        resolved,
 			Instructions: instructions,
@@ -2196,7 +2437,11 @@ func (s *Service) callReduceStructuredLLM(
 			totalUsage = addLLMUsage(totalUsage, resp.Usage)
 		}
 		if err != nil {
+			lastErr = err
 			if useStrict && !localStrictDowngraded && ctx.Err() == nil && isStrictUnsupportedErr(err) {
+				if workBudget != nil && !workBudget.TryReserve(1) {
+					return "", totalUsage, err
+				}
 				xlog.WithError(zerolog.Ctx(ctx).Warn().Str("model", resolved.ModelID).Str("protocol", resolved.Protocol), err).Msg("analyze.reduce strict structured output rejected; retrying with strict=false")
 				useStrict = false
 				localStrictDowngraded = true
@@ -2236,6 +2481,7 @@ func (s *Service) callReduceStructuredLLM(
 		rawVal := jsontext.Value(cleaned)
 		if cleaned == "" || !rawVal.IsValid() {
 			valErr := llm.ErrOutputSchema.New("Response is not valid JSON")
+			lastErr = valErr
 			if attempt+1 < maxAttempts {
 				messages = []llm.Message{
 					baseMsg,
@@ -2248,6 +2494,7 @@ func (s *Service) callReduceStructuredLLM(
 		if validationSchema != nil {
 			if valErr := agenttool.ValidateJSON(validationSchema, rawVal); valErr != nil {
 				schemaErr := llm.ErrOutputSchema.Wrap(valErr, "Model output violated analyze.reduce schema: "+errors.Describe(valErr).Detail)
+				lastErr = schemaErr
 				if attempt+1 < maxAttempts {
 					messages = []llm.Message{
 						baseMsg,
@@ -2331,7 +2578,7 @@ func sanitizeKeyFacts(facts []string) []string {
 		if len(out) >= maxReduceKeyFacts {
 			break
 		}
-		t := strings.TrimSpace(f)
+		t := strings.TrimSpace(scrubMorningMessageURIs(f))
 		if t == "" {
 			continue
 		}
@@ -2342,7 +2589,11 @@ func sanitizeKeyFacts(facts []string) []string {
 
 func renderCandidateBlock(c reduceCandidate) string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "- [%s] (%s, peakWindowWeight=%d, rows=%d", c.handle, c.pool, c.peakWindowWeight, len(c.rowRefs))
+	fmt.Fprintf(&sb, "- [%s] (%s", c.handle, c.pool)
+	if c.hasWeight {
+		fmt.Fprintf(&sb, ", peakWindowWeight=%d", c.peakWindowWeight)
+	}
+	fmt.Fprintf(&sb, ", rows=%d", len(c.rowRefs))
 	if c.dateRange != "" {
 		fmt.Fprintf(&sb, ", dates=%s", c.dateRange)
 	}
@@ -2370,20 +2621,46 @@ func estimateCandidatesTokens(candidates []reduceCandidate) int64 {
 	return total
 }
 
-func renderTopAuditList(topAuditList []*reduceCluster) string {
+func renderSingleAuditLine(c *reduceCluster, presentedRows map[string]*reduceRow, maxTitleRunes int) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "- [%s]", c.handle)
+	if c.groupLabel != "" {
+		if c.groupFieldName != "" {
+			fmt.Fprintf(&sb, " (%s: %s)", c.groupFieldName, TruncateText(c.groupLabel, maxTitleRunes))
+		} else {
+			fmt.Fprintf(&sb, " (%s)", TruncateText(c.groupLabel, maxTitleRunes))
+		}
+	}
+	if c.hasWeight {
+		fmt.Fprintf(&sb, " peakWindowWeight=%d", c.peakWindowWeight)
+	}
+	fmt.Fprintf(&sb, " rows=%d sample=%q", len(c.rows), TruncateText(c.sampleTitle, maxTitleRunes))
+	if presentedRows != nil {
+		rowHandles := make([]string, 0, min(8, len(c.rows)))
+		for _, r := range c.rows {
+			if _, ok := presentedRows[r.handle]; ok {
+				rowHandles = append(rowHandles, r.handle)
+				if len(rowHandles) >= 8 {
+					break
+				}
+			}
+		}
+		if len(rowHandles) > 0 {
+			fmt.Fprintf(&sb, " rows=[%s]", strings.Join(rowHandles, ","))
+		}
+	}
+	sb.WriteByte('\n')
+	return sb.String()
+}
+
+func renderTopAuditList(topAuditList []*reduceCluster, presentedRows map[string]*reduceRow) string {
 	if len(topAuditList) == 0 {
 		return ""
 	}
 	var sb strings.Builder
 	sb.WriteString("TOP_CLUSTERS_TO_AUDIT:\n")
 	for _, c := range topAuditList {
-		rowHandles := make([]string, 0, min(8, len(c.rows)))
-		for _, r := range c.rows[:min(8, len(c.rows))] {
-			rowHandles = append(rowHandles, r.handle)
-		}
-		fmt.Fprintf(&sb, "- [%s] peakWindowWeight=%d rows=%d sample=%q rows=[%s]\n",
-			c.handle, c.peakWindowWeight, len(c.rows), c.sampleTitle, strings.Join(rowHandles, ","),
-		)
+		sb.WriteString(renderSingleAuditLine(c, presentedRows, maxReduceSampleTitleRunes))
 	}
 	return sb.String()
 }
@@ -2415,7 +2692,7 @@ func buildReduceStage1Prompt(prompt string, batch reduceBatch) string {
 
 func buildReduceMergeInstructions() string {
 	return `You are the intermediate merge stage of a hierarchical semantic reduction pipeline.
-Merge overlapping or duplicate Stage 1 candidates into at most 12 consolidated candidates while preserving all 4 pools ("hot", "disagreement", "low_freq_high_impact", "evolving"), concrete numbers, disagreements/corrections, and current status.
+Merge overlapping or duplicate Stage 1 candidates into at most 12 merged candidates while preserving all 4 pools ("hot", "disagreement", "low_freq_high_impact", "evolving"), concrete numbers, disagreements/corrections, and current status.
 Cite exact K<n> handles in candidateRefs (and optionally R<n> in rowRefs) from the input only. Never invent handles or URIs.
 Keep keyFacts to at most 5 items (<= 200 characters each). Reply with valid JSON matching the schema only.`
 }
@@ -2445,7 +2722,7 @@ Rules:
 4. Reply with one valid JSON object matching the output schema only.`
 }
 
-func buildReduceFastPathConsolidatePrompt(prompt string, maxEvents int, batch reduceBatch, topAuditList []*reduceCluster) string {
+func buildReduceFastPathConsolidatePrompt(prompt string, maxEvents int, batch reduceBatch, auditBlock string) string {
 	var sb strings.Builder
 	sb.WriteString("SYNTHESIS_FOCUS:\n")
 	sb.WriteString(prompt)
@@ -2456,14 +2733,14 @@ func buildReduceFastPathConsolidatePrompt(prompt string, maxEvents int, batch re
 			sb.WriteString(renderReduceRowLine(r))
 		}
 	}
-	if audit := renderTopAuditList(topAuditList); audit != "" {
+	if auditBlock != "" {
 		sb.WriteString("\n")
-		sb.WriteString(audit)
+		sb.WriteString(auditBlock)
 	}
 	return sb.String()
 }
 
-func buildReduceConsolidatePrompt(prompt string, maxEvents int, candidates []reduceCandidate, topAuditList []*reduceCluster) string {
+func buildReduceConsolidatePrompt(prompt string, maxEvents int, candidates []reduceCandidate, auditBlock string) string {
 	var sb strings.Builder
 	sb.WriteString("SYNTHESIS_FOCUS:\n")
 	sb.WriteString(prompt)
@@ -2471,9 +2748,9 @@ func buildReduceConsolidatePrompt(prompt string, maxEvents int, candidates []red
 	for _, c := range candidates {
 		sb.WriteString(renderCandidateBlock(c))
 	}
-	if audit := renderTopAuditList(topAuditList); audit != "" {
+	if auditBlock != "" {
 		sb.WriteString("\n")
-		sb.WriteString(audit)
+		sb.WriteString(auditBlock)
 	}
 	return sb.String()
 }

@@ -661,9 +661,10 @@ func TestAnalyzeReduceV08_ACB3_AdmissionFastPathMergePruneBisectTruncateLimitAnd
 
 			pools := []string{"hot", "disagreement", "low_freq_high_impact", "evolving"}
 			longFact := strings.Repeat("detailed engineering measurement fact ", 5)
+			var mergeCalls atomic.Int32
 			llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
 				txt := req.Messages[0].Text()
-				if strings.Contains(txt, "TOP_CLUSTERS_TO_AUDIT") || strings.Contains(req.Instructions, "consolidat") {
+				if strings.Contains(txt, "STAGE1_CANDIDATES:") || strings.Contains(txt, "ALL_TABLE_ROWS:") {
 					cands := extractHandles(txt, reCandidateHandle)
 					raw, _ := json.Marshal(map[string]any{
 						"events": []map[string]any{{
@@ -676,8 +677,8 @@ func TestAnalyzeReduceV08_ACB3_AdmissionFastPathMergePruneBisectTruncateLimitAnd
 					})
 					return llm.Response{Status: "completed", Text: string(raw)}, nil
 				}
-				if strings.Contains(req.Instructions, "merge") || strings.Contains(txt, "CANDIDATES_TO_MERGE") {
-
+				if strings.Contains(txt, "CANDIDATES_TO_MERGE:") {
+					mergeCalls.Add(1)
 					cands := extractHandles(txt, reCandidateHandle)
 					outCands := make([]map[string]any, 0, 12)
 					for i := range min(12, len(cands)) {
@@ -722,8 +723,8 @@ func TestAnalyzeReduceV08_ACB3_AdmissionFastPathMergePruneBisectTruncateLimitAnd
 			if err != nil {
 				t.Fatalf("Reduce failed: %v", err)
 			}
-			if out.Coverage.TreeLevels != 2 {
-				t.Fatalf("expected treeLevels=2, got %d", out.Coverage.TreeLevels)
+			if out.Coverage.TreeLevels != 2 || mergeCalls.Load() == 0 {
+				t.Fatalf("expected treeLevels=2 and mergeCalls>0, got treeLevels=%d mergeCalls=%d", out.Coverage.TreeLevels, mergeCalls.Load())
 			}
 			if out.Coverage.CandidatesDropped <= 0 || out.Coverage.Complete {
 				t.Fatalf("expected candidatesDropped > 0 and complete=false, got %+v", out.Coverage)
