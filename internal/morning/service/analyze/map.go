@@ -278,7 +278,7 @@ func selectTableMessageFields(tbl *resolvedTableInfo, setFieldIDs map[base.Works
 	case tier3 != nil:
 		tbl.messageField = tier3
 	case !hasNonSetMessageKind:
-		if f, ok := tbl.byLowerName["message"]; ok && f.Writable && !setFieldIDs[f.ID] {
+		if f, ok := tbl.byLowerName["message"]; ok && f.Writable && f.Kind == "text" && !setFieldIDs[f.ID] {
 			cp := f
 			tbl.messageField = &cp
 		}
@@ -300,8 +300,8 @@ func selectTableMessageFields(tbl *resolvedTableInfo, setFieldIDs map[base.Works
 	}
 }
 
-// canFallbackMessageKey reports whether reading or deleting item["message"] as a primary anchor
-// fallback is safe without colliding with a set column, auxiliary message column, or distinct text column.
+// canFallbackMessageKey reports whether reading, deleting, or emitting an implicit "message"
+// primary anchor key is safe without colliding with another real table column named "message".
 func canFallbackMessageKey(tbl *resolvedTableInfo) bool {
 	if tbl == nil {
 		return true
@@ -310,13 +310,30 @@ func canFallbackMessageKey(tbl *resolvedTableInfo) bool {
 	if !ok {
 		return true
 	}
-	if tbl.setFieldIDs[f.ID] || tbl.extraMessageFieldIDs[f.ID] {
-		return false
+	return tbl.messageField != nil && f.ID == tbl.messageField.ID
+}
+
+// canUseLegacyMessageAnchorAlias reports whether "messageAnchor" can be treated as a legacy
+// alias for the primary anchor column without colliding with a real writable field named "messageAnchor".
+func canUseLegacyMessageAnchorAlias(tbl *resolvedTableInfo) bool {
+	if tbl == nil {
+		return true
 	}
-	if tbl.messageField != nil && f.ID != tbl.messageField.ID {
-		return false
+	f, ok := tbl.byLowerName["messageanchor"]
+	return !ok || !f.Writable
+}
+
+func legacyAnchorAliasTarget(tbl *resolvedTableInfo) string {
+	if !canUseLegacyMessageAnchorAlias(tbl) {
+		return ""
 	}
-	return true
+	if tbl != nil && tbl.messageField != nil {
+		return tbl.messageField.Name
+	}
+	if canFallbackMessageKey(tbl) {
+		return "message"
+	}
+	return ""
 }
 
 type contactProfile struct {
@@ -2038,6 +2055,22 @@ func resolveSetMap(setByFieldName map[string]any, pctx setPlaceholderContext) ma
 	return out
 }
 
+func stripSetFieldsFromItem(item map[string]jsontext.Value, tbl *resolvedTableInfo) {
+	if tbl == nil || len(tbl.setFieldIDs) == 0 || len(item) == 0 {
+		return
+	}
+	for _, f := range tbl.fields {
+		if !tbl.setFieldIDs[f.ID] {
+			continue
+		}
+		for k := range item {
+			if k == f.Name || strings.EqualFold(k, f.Name) || k == string(f.ID) {
+				delete(item, k)
+			}
+		}
+	}
+}
+
 func applySetToItem(item map[string]jsontext.Value, tbl *resolvedTableInfo, resolvedSet map[string]any) {
 	if len(resolvedSet) == 0 {
 		return
@@ -2149,11 +2182,8 @@ func (s *Service) executeUnitReduce(
 		cfg.selectOptionGuidance +
 		"Return valid JSON only."
 
-	anchorFieldName := "message"
-	if cfg.tbl != nil && cfg.tbl.messageField != nil {
-		anchorFieldName = cfg.tbl.messageField.Name
-	}
-	items, summary, usage, err, _ := s.callLLMWithCleanRetry(ctx, resolved, instructions, sb.String(), cfg.outputSchema, cfg.validationSchema, anchorFieldName, maxChunkAttempts, mapCallControls{
+	legacyTarget := legacyAnchorAliasTarget(cfg.tbl)
+	items, summary, usage, err, _ := s.callLLMWithCleanRetry(ctx, resolved, instructions, sb.String(), cfg.outputSchema, cfg.validationSchema, legacyTarget, maxChunkAttempts, mapCallControls{
 		strictDowngraded: strictDowngraded,
 		workBudget:       workBudget,
 	})
@@ -2183,6 +2213,7 @@ func (s *Service) executeUnitReduce(
 	merged := maps.Clone(items[0])
 	verifyReducedItemMessageFields(merged, cfg.tbl, cfg.setFieldIDs, allowedURIs, fallbackPrimaryURI)
 	sanitizeItemLocalAnchors(merged, cfg.tbl)
+	stripSetFieldsFromItem(merged, cfg.tbl)
 	applySetToItem(merged, cfg.tbl, resolvedSet)
 	summary = sanitizeLocalAnchorsInText(summary)
 	raw, _ := json.Marshal(merged)
@@ -2664,9 +2695,11 @@ func (s *Service) executeChunkWithSplit(
 		idResolver = buildIdentityResolver(channelID, meta, chSlice.Messages, contacts)
 	}
 
-	anchorFieldName := "message"
+	anchorFieldName := ""
 	if tbl != nil && tbl.messageField != nil {
 		anchorFieldName = tbl.messageField.Name
+	} else if canFallbackMessageKey(tbl) {
+		anchorFieldName = "message"
 	}
 
 	var extraMultiMsgNames []string
@@ -2680,9 +2713,11 @@ func (s *Service) executeChunkWithSplit(
 
 	instructions := "You are analyzing one chronological chunk of a chat transcript (<transcript v=2>). " +
 		"Messages in 'context (read-only, not citable)' are background overlap only; do not extract records solely from overlap context or cite overlap messages. " +
-		"Messages under 'messages:' are prefixed with local anchors ⟦1⟧, ⟦2⟧, etc. " +
-		"When an extracted record comes from one specific source message, put its local anchor (e.g. \"⟦12⟧\") in the \"" + anchorFieldName + "\" field. " +
-		"If a record spans multiple messages, pick the single most representative initiating or concluding message anchor like ⟦12⟧ (leave empty only if truly no single message applies) — never invent or guess anchors. "
+		"Messages under 'messages:' are prefixed with local anchors ⟦1⟧, ⟦2⟧, etc. "
+	if anchorFieldName != "" {
+		instructions += "When an extracted record comes from one specific source message, put its local anchor (e.g. \"⟦12⟧\") in the \"" + anchorFieldName + "\" field. " +
+			"If a record spans multiple messages, pick the single most representative initiating or concluding message anchor like ⟦12⟧ (leave empty only if truly no single message applies) — never invent or guess anchors. "
+	}
 	if len(extraMultiMsgNames) > 0 {
 		instructions += "For the multi-anchor evidence column(s) " + strings.Join(extraMultiMsgNames, ", ") + ", put up to 5 local anchors like [\"⟦12⟧\", \"⟦45⟧\"] pointing directly to messages with key numbers, counter-evidence, or corrections (empty array [] if none). "
 	}
@@ -2706,7 +2741,8 @@ func (s *Service) executeChunkWithSplit(
 	instructions += "Return valid JSON only."
 
 	userContent := prompt + "\n\n" + transcript
-	items, summary, totalUsage, err, isSchemaErr := s.callLLMWithCleanRetry(ctx, resolved, instructions, userContent, outputSchema, validationSchema, anchorFieldName, maxAttempts, mapCallControls{
+	legacyTarget := legacyAnchorAliasTarget(tbl)
+	items, summary, totalUsage, err, isSchemaErr := s.callLLMWithCleanRetry(ctx, resolved, instructions, userContent, outputSchema, validationSchema, legacyTarget, maxAttempts, mapCallControls{
 		strictDowngraded: strictDowngraded,
 		workBudget:       workBudget,
 		probeState:       probeState,
@@ -2778,6 +2814,7 @@ func (s *Service) executeChunkWithSplit(
 			resolveItemIdentities(resolvedItem, nonSetIdentityFields, idResolver, anchorSenderURI)
 		}
 		sanitizeItemLocalAnchors(resolvedItem, tbl)
+		stripSetFieldsFromItem(resolvedItem, tbl)
 		applySetToItem(resolvedItem, tbl, resolvedSet)
 		if len(anchorDateFields) > 0 && !anchorMsg.Time.IsZero() {
 			anchorDate := anchorMsg.Time.In(anchorLoc).Format(time.DateOnly)
@@ -3358,6 +3395,7 @@ func resolveItemMessageFields(
 		msgField = tbl.messageField
 	}
 	allowFallbackMsg := canFallbackMessageKey(tbl)
+	allowLegacyAlias := canUseLegacyMessageAnchorAlias(tbl)
 
 	extractFirstString := func(v jsontext.Value) string {
 		if v.Kind() == '"' {
@@ -3410,13 +3448,15 @@ func resolveItemMessageFields(
 			hasPrimaryVal = true
 		}
 	}
-	if !hasPrimaryVal || len(DecodeStringOrSlice(rawPrimaryVal)) == 0 {
-		if v, ok := out["messageAnchor"]; ok && len(DecodeStringOrSlice(v)) > 0 {
-			rawPrimaryVal = v
-			hasPrimaryVal = true
+	if allowLegacyAlias {
+		if !hasPrimaryVal || len(DecodeStringOrSlice(rawPrimaryVal)) == 0 {
+			if v, ok := out["messageAnchor"]; ok && len(DecodeStringOrSlice(v)) > 0 {
+				rawPrimaryVal = v
+				hasPrimaryVal = true
+			}
 		}
+		delete(out, "messageAnchor")
 	}
-	delete(out, "messageAnchor")
 
 	var anchorMsg model.Message
 	if msgField != nil {
@@ -3486,7 +3526,9 @@ func verifyReducedItemMessageFields(
 	if tbl == nil || item == nil {
 		return
 	}
-	delete(item, "messageAnchor")
+	if canUseLegacyMessageAnchorAlias(tbl) {
+		delete(item, "messageAnchor")
+	}
 	filterAllowed := func(raw jsontext.Value, limit int) []string {
 		var kept []string
 		seen := map[string]bool{}
@@ -4136,12 +4178,15 @@ func (s *Service) lookupMessageAnchorsByURIs(ctx context.Context, tbl *resolvedT
 					continue
 				}
 				for _, u := range DecodeStringOrSlice(raw) {
-					canonical := u
-					if ref, pErr := uri.ParseMessageURI(u); pErr == nil {
+					canonical := strings.TrimSpace(u)
+					if ref, pErr := uri.ParseMessageURI(canonical); pErr == nil {
 						canonical = uri.FormatMessageURI(ref.ChannelID, ref.SessionID, ref.MessageID)
+					} else if tbl.messageField.Kind == "message" {
+						continue
 					}
 					if canonical != "" {
 						out[canonical] = row.RowID
+						break
 					}
 				}
 			}

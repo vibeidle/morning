@@ -545,9 +545,16 @@ func projectItemToTableRowWithOptions(
 		}
 		if v.Kind() == '[' {
 			for _, s := range DecodeStringOrSlice(v) {
-				if trimmed := strings.TrimSpace(s); trimmed != "" {
-					return trimmed
+				trimmed := strings.TrimSpace(s)
+				if trimmed == "" {
+					continue
 				}
+				if tbl.messageField != nil && tbl.messageField.Kind == "message" {
+					if _, err := uri.ParseMessageURI(trimmed); err != nil {
+						continue
+					}
+				}
+				return trimmed
 			}
 		}
 		return ""
@@ -568,7 +575,7 @@ func projectItemToTableRowWithOptions(
 			msgURI = readMsgCandidate(rawMsg)
 		}
 	}
-	if msgURI == "" {
+	if msgURI == "" && canUseLegacyMessageAnchorAlias(tbl) {
 		if rawMsg, ok := item["messageAnchor"]; ok {
 			msgURI = readMsgCandidate(rawMsg)
 		}
