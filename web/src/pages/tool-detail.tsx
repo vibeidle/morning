@@ -164,6 +164,7 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
   const effectiveMode = argMode === "form" ? mode : argMode === "json" ? "json" : "none";
 
   const switchMode = (next: "form" | "json") => {
+    if (next === mode) return;
     setMode(next);
     setInvalidFields({});
   };

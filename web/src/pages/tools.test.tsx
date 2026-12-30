@@ -795,6 +795,11 @@ it("M2: clears stale Form draft invalidFields when switching to JSON mode and ty
     const runBtn = screen.getByRole("button", { name: channelsText.run }) as HTMLButtonElement;
     expect(runBtn.disabled).toBe(true);
 
+    fireEvent.click(screen.getByRole("button", { name: toolsChinese.formTab }));
+    expect((screen.getByRole("button", { name: channelsText.run }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: channelsText.run }));
+    expect(postSpy).not.toHaveBeenCalled();
+
     fireEvent.click(screen.getByRole("button", { name: toolsChinese.jsonTab }));
     const jsonArea = screen.getByRole("textbox", { name: automationsText.functionInputJsonObject });
     fireEvent.change(jsonArea, { target: { value: JSON.stringify({ limit: 10 }) } });
