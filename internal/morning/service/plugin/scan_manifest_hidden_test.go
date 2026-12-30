@@ -151,7 +151,6 @@ func TestDocsCodeAndPageStillRequireCapabilityApproval(t *testing.T) {
 		f := setup(t, h)
 		f.service.SetAutoApprove(false)
 
-		// Scenario 1: approved v1 updates to v2 moving script into docs/tool.ts with a new external domain + credential read.
 		v1Dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(v1Dir, "plugin.json"), []byte(`{
 			"name": "docs-update-guard",
@@ -182,7 +181,6 @@ func TestDocsCodeAndPageStillRequireCapabilityApproval(t *testing.T) {
 			t.Fatalf("InstallSourceWithOptions v1: %v", err)
 		}
 
-		// Update the same source directory in place to v2 moving the script under docs/tool.ts.
 		if err := os.Remove(filepath.Join(v1Dir, "tool.ts")); err != nil {
 			t.Fatal(err)
 		}
@@ -224,7 +222,6 @@ func TestDocsCodeAndPageStillRequireCapabilityApproval(t *testing.T) {
 			t.Fatalf("unapproved update with docs/tool.ts new domain = %v, want ErrApprovalRequired", err)
 		}
 
-		// Scenario 2: page-only plugin with entry docs/index.html contacting an external domain must require approval.
 		pageDir := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(pageDir, "docs"), 0o700); err != nil {
 			t.Fatal(err)
