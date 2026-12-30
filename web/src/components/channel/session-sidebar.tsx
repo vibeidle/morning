@@ -903,7 +903,7 @@ export function SessionSidebar({
                         aria-label={`${pt("PluginActions")}: ${title}`}
                         title={pt("PluginActions")}
                         onClick={(event) => event.stopPropagation()}
-                        className="absolute right-1 inline-flex size-6 items-center justify-center rounded-control text-muted-foreground opacity-0 transition-opacity hover:bg-hover hover:text-foreground focus-visible:opacity-100 group-hover/session:opacity-100 data-[state=open]:opacity-100"
+                        className="pointer-events-none absolute right-1 inline-flex size-6 items-center justify-center rounded-control text-muted-foreground opacity-0 transition-opacity hover:bg-hover hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/session:pointer-events-auto group-hover/session:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:opacity-100"
                       >
                         <MoreHorizontal className="size-3.5" aria-hidden />
                       </button>

@@ -242,6 +242,8 @@ export function Conversation({ channel, sessionID }: { channel: Channel; session
   const [senderLabels, setSenderLabels] = useState<Record<string, string>>({});
   const [findState, setFindState] = useState<SessionFindState>(INITIAL_SESSION_FIND_STATE);
   const [lightboxState, setLightboxState] = useState<LightboxHostState | null>(null);
+  const lightboxStateRef = useRef<LightboxHostState | null>(null);
+  lightboxStateRef.current = lightboxState;
 
   const sessionState = useConversationSessionState({
     channelID: channel.id,
@@ -252,16 +254,18 @@ export function Conversation({ channel, sessionID }: { channel: Channel; session
 
   const openLightbox = useCallback(
     (items: LightboxMediaItem[], startIndex = 0, options?: OpenLightboxOptions) => {
-      setLightboxState({ items, startIndex, options });
+      const next = { items, startIndex, options };
+      lightboxStateRef.current = next;
+      setLightboxState(next);
     },
     [],
   );
 
   const closeLightbox = useCallback(() => {
-    setLightboxState((curr) => {
-      curr?.options?.onClose?.();
-      return null;
-    });
+    const prev = lightboxStateRef.current;
+    lightboxStateRef.current = null;
+    setLightboxState(null);
+    prev?.options?.onClose?.();
   }, []);
 
   const lightboxController = useMemo(
@@ -555,6 +559,13 @@ function ConversationWindow({
 
   const atNewestRef = useRef(atNewest);
   atNewestRef.current = atNewest;
+  const detachedRef = useRef(detached);
+  detachedRef.current = detached;
+
+  const handleClearNewMessages = useCallback(() => {
+    setNewMessage(false);
+    setNewMessageCount(0);
+  }, []);
 
   const handleFallbackLocate = useCallback(
     (targetID: string, targetTime?: string) => {
@@ -576,6 +587,9 @@ function ConversationWindow({
     messagesFetching: messages.isFetching,
     hasPreviousPage: Boolean(messages.hasPreviousPage),
     atNewest,
+    detached,
+    isFilteredOrJumped,
+    onClearNewMessages: handleClearNewMessages,
     filtered,
     sessionLoaded: Boolean(session.data),
     sessionFetching: session.isFetching,
@@ -734,6 +748,10 @@ function ConversationWindow({
             setNewMessageCount((n) => n + 1);
           } else if (source !== "backup") {
             patchLive<MessagePages>(queryClient, { queryKey: messagesKey(channelID, sessionID), exact: true }, (d) => upsertMessage(d, { ...(data as Message), channelID }, true));
+            if (detachedRef.current && !data.isSelf) {
+              setNewMessage(true);
+              setNewMessageCount((n) => n + 1);
+            }
             if (atNewestRef.current && !data.isSelf) setAnnouncement({ sender: data.senderName || data.senderID, content: data.content ?? "" });
           }
         }
@@ -918,6 +936,65 @@ function ConversationWindow({
     [handleViewInDirectory],
   );
 
+  const handleJumpToMessage = useCallback(
+    (targetID: string, targetTime?: string) => {
+      jumpToTarget({ messageID: targetID, time: targetTime, pushReturn: true });
+    },
+    [jumpToTarget],
+  );
+
+  const handleOpenThread = useCallback(
+    (anchorMsg: Message) => {
+      setRightPanel({ kind: "thread", message: anchorMsg });
+    },
+    [setRightPanel],
+  );
+
+  const handleOpenComments = useCallback(
+    (targetSessionID: string, targetMessageID?: string) => {
+      void navigate({
+        ...chatLink({ channelID, sessionID: targetSessionID, messageID: targetMessageID }),
+      });
+    },
+    [channelID, navigate],
+  );
+
+  const handleViewEvents = useCallback(
+    (targetMessage: Message) => {
+      void navigate({
+        to: "/events",
+        search: { view: "any", channelID, messageID: targetMessage.id },
+      });
+    },
+    [channelID, navigate],
+  );
+
+  const messagePluginActions = useMemo(
+    () =>
+      isAdmin && workspace?.messageMenuActions.length
+        ? workspace.messageMenuActions.map((item) => ({
+            key: item.key,
+            title: item.title,
+            icon: item.action.icon,
+          }))
+        : undefined,
+    [isAdmin, workspace?.messageMenuActions],
+  );
+
+  const handleInvokePluginAction = useCallback(
+    (actionKey: string, targetMessage: Message) => {
+      const matched = workspace?.messageMenuActions.find((item) => item.key === actionKey);
+      if (matched) {
+        workspace?.invokePluginAction(matched, {
+          channelID,
+          sessionID,
+          messageID: targetMessage.id,
+        });
+      }
+    },
+    [workspace, channelID, sessionID],
+  );
+
   const headingTitle = session.data ? sessionTitle(session.data) : chatText.chatConversations;
   const memberSubtitle =
     sessionPayload.memberCount !== undefined
@@ -1075,7 +1152,7 @@ function ConversationWindow({
           <div className="relative min-h-0 flex-1">
             <div
               ref={scroller}
-              className="h-full overflow-y-auto pb-6 [overflow-anchor:none]"
+              className="h-full overflow-y-auto pb-6 [overflow-anchor:none] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/40"
               {...scrollEvents}
               tabIndex={0}
               aria-label={chatText.chatMessages}
@@ -1139,56 +1216,16 @@ function ConversationWindow({
                   onEnterSelectMode={!localAgent ? handleEnterSelectMode : undefined}
                   onReply={writable && !localAgent ? setReplyTarget : undefined}
                   onJumpToQuote={handleJumpToQuote}
-                  onJumpToMessage={(targetID, targetTime) =>
-                    jumpToTarget({ messageID: targetID, time: targetTime, pushReturn: true })
-                  }
+                  onJumpToMessage={handleJumpToMessage}
                   onFilterBySender={!localAgent ? handleFilterSender : undefined}
                   onViewInDirectory={!localAgent ? handleViewInDirectory : undefined}
                   onSelectContact={!localAgent ? handleSelectContact : undefined}
                   onMentionClick={!localAgent ? handleViewInDirectory : undefined}
-                  onOpenThread={
-                    !localAgent
-                      ? (anchorMsg) => setRightPanel({ kind: "thread", message: anchorMsg })
-                      : undefined
-                  }
-                  onOpenComments={(targetSessionID, targetMessageID) => {
-                    void navigate({
-                      ...chatLink({ channelID, sessionID: targetSessionID, messageID: targetMessageID }),
-                    });
-                  }}
-                  onViewEvents={
-                    isAdmin && !localAgent
-                      ? (targetMessage) => {
-                          void navigate({
-                            to: "/events",
-                            search: { view: "any", channelID, messageID: targetMessage.id },
-                          });
-                        }
-                      : undefined
-                  }
-                  pluginActions={
-                    isAdmin && workspace?.messageMenuActions.length
-                      ? workspace.messageMenuActions.map((item) => ({
-                          key: item.key,
-                          title: item.title,
-                          icon: item.action.icon,
-                        }))
-                      : undefined
-                  }
-                  onInvokePluginAction={
-                    isAdmin && workspace?.messageMenuActions.length
-                      ? (actionKey, targetMessage) => {
-                          const matched = workspace.messageMenuActions.find((item) => item.key === actionKey);
-                          if (matched) {
-                            workspace.invokePluginAction(matched, {
-                              channelID,
-                              sessionID,
-                              messageID: targetMessage.id,
-                            });
-                          }
-                        }
-                      : undefined
-                  }
+                  onOpenThread={!localAgent ? handleOpenThread : undefined}
+                  onOpenComments={handleOpenComments}
+                  onViewEvents={isAdmin && !localAgent ? handleViewEvents : undefined}
+                  pluginActions={messagePluginActions}
+                  onInvokePluginAction={messagePluginActions ? handleInvokePluginAction : undefined}
                 />
               </div>
               {messages.hasPreviousPage && (

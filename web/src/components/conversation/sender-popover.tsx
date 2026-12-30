@@ -9,9 +9,9 @@ import { Avatar } from "@/components/ui/display";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { client, unwrap, type Contact, type GroupMember, type Page } from "@/lib/api";
 import { channelKeys } from "@/lib/channels";
-import { copyTextToClipboard } from "@/lib/clipboard";
 import { contactHandleOf, memberTitleOf, type Sender } from "@/lib/message-payload";
 import { mediaHref } from "@/lib/utils";
+import { useCopyFeedback } from "./use-copy-feedback";
 
 function SenderDirectoryLookup({
   channelID,
@@ -95,7 +95,7 @@ export function SenderPopover({
   useLocale();
   const queryClient = useContext(QueryClientContext);
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback();
 
   if (!senderID) return <>{children}</>;
 
@@ -154,12 +154,7 @@ export function SenderPopover({
             {handle && <span className="truncate text-xs text-muted-foreground">{handle}</span>}
             <button
               type="button"
-              onClick={() => {
-                void copyTextToClipboard(senderID).then(() => {
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
-                });
-              }}
+              onClick={() => copy(senderID)}
               className="mt-0.5 inline-flex w-fit max-w-full items-center gap-1 rounded-chip text-[11px] text-muted-foreground hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
               title={conversationText.copyId}
             >

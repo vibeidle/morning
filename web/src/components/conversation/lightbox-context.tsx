@@ -8,6 +8,7 @@ export type LightboxMediaItem = {
   name?: string;
   width?: number;
   height?: number;
+  spoiler?: boolean;
   messageID?: string;
   messageTime?: string;
 };

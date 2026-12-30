@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { memo, useCallback, useRef, type ReactNode } from "react";
 import { useLocale } from "@/locales/runtime";
 import { chatText } from "@/locales/chat";
 import { conversationText } from "@/locales/conversation";
@@ -67,7 +67,7 @@ export type TimelineProps = {
  * Timeline renders pre-built TimelineRows with day/unread dividers kept inside each [data-mid]
  * wrapper so useChatViewport maintains scroll anchoring across page loads and album merges.
  */
-export function Timeline({
+export const Timeline = memo(function Timeline({
   rows,
   avatars,
   readOnly,
@@ -100,6 +100,13 @@ export function Timeline({
     .filter((r) => r.kind !== "notice")
     .map((r) => r.primary.id);
 
+  const handleRowToggleSelect = useCallback(
+    (id: string, shift: boolean) => {
+      onToggleSelect?.(id, shift, orderedSelectableIDsRef.current);
+    },
+    [onToggleSelect],
+  );
+
   return (
     <>
       {rows.map((row) => {
@@ -131,11 +138,7 @@ export function Timeline({
               highlightExcerpt={isHighlighted ? highlightExcerpt : undefined}
               selectMode={selectMode}
               selected={isSelected}
-              onToggleSelect={
-                onToggleSelect
-                  ? (id, shift) => onToggleSelect(id, shift, orderedSelectableIDsRef.current)
-                  : undefined
-              }
+              onToggleSelect={onToggleSelect ? handleRowToggleSelect : undefined}
               onEnterSelectMode={onEnterSelectMode}
               onReply={onReply}
               onViewEvents={onViewEvents}
@@ -159,4 +162,4 @@ export function Timeline({
       })}
     </>
   );
-}
+});

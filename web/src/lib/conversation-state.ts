@@ -64,6 +64,8 @@ export function useConversationSessionState({
   const returnStackRef = useRef<ReturnSpot[]>([]);
   const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null);
   const [activeRightPanel, setActiveRightPanel] = useState<RightPanelState>({ kind: "none" });
+  const activeRightPanelRef = useRef<RightPanelState>({ kind: "none" });
+  activeRightPanelRef.current = activeRightPanel;
   const [flashTarget, setFlashTarget] = useState<FlashTarget | null>(null);
   const [pinnedIndex, setPinnedIndex] = useState(0);
   const [unreadAnchorID, setUnreadAnchorID] = useState<string | undefined>(undefined);
@@ -88,13 +90,12 @@ export function useConversationSessionState({
 
   const setRightPanel = useCallback(
     (updater: RightPanelState | ((prev: RightPanelState) => RightPanelState)) => {
-      setActiveRightPanel((prev) => {
-        const next = typeof updater === "function" ? updater(prev) : updater;
-        if (next.kind !== "none" && asideOpen) {
-          closeAside?.();
-        }
-        return next;
-      });
+      const next = typeof updater === "function" ? updater(activeRightPanelRef.current) : updater;
+      activeRightPanelRef.current = next;
+      setActiveRightPanel(next);
+      if (next.kind !== "none" && asideOpen) {
+        closeAside?.();
+      }
     },
     [asideOpen, closeAside],
   );
@@ -184,6 +185,9 @@ export function useConversationWindowLifecycle({
   messagesFetching,
   hasPreviousPage,
   atNewest,
+  detached,
+  isFilteredOrJumped,
+  onClearNewMessages,
   filtered,
   sessionLoaded,
   sessionFetching,
@@ -217,6 +221,9 @@ export function useConversationWindowLifecycle({
   messagesFetching: boolean;
   hasPreviousPage: boolean;
   atNewest: boolean;
+  detached: boolean;
+  isFilteredOrJumped: boolean;
+  onClearNewMessages: () => void;
   filtered: boolean;
   sessionLoaded: boolean;
   sessionFetching: boolean;
@@ -245,6 +252,12 @@ export function useConversationWindowLifecycle({
   rightPanelOpen: boolean;
   closeRightPanel: () => void;
 }) {
+  useEffect(() => {
+    if (!detached && atNewest && !isFilteredOrJumped) {
+      onClearNewMessages();
+    }
+  }, [detached, atNewest, isFilteredOrJumped, onClearNewMessages]);
+
   useEffect(() => {
     if (
       unreadComputedRef.current ||

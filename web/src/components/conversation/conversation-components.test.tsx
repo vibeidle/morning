@@ -409,4 +409,70 @@ describe("Conversation v2 standardized components", () => {
     expect(screen.queryByText("LIVE")).toBeNull();
     expect(screen.getByText("Live")).toBeTruthy();
   });
+
+  it("uses pure CSS hover visibility for MessageRow toolbar, portrait video card ratio, and blurred lightbox spoiler thumbs", () => {
+    const { container } = render(
+      <div>
+        <MessageRow
+          message={msg({ id: "m_css_1", content: "Row one" })}
+          onReply={() => undefined}
+        />
+        <MessageRow
+          message={msg({ id: "m_css_2", content: "Row two" })}
+          onReply={() => undefined}
+        />
+        <LinkCard
+          link={{
+            kind: "video",
+            url: "https://example.com/v-portrait",
+            title: "Portrait clip",
+            thumbnail: IMG_URL_1,
+            aspectRatio: 9 / 16,
+          }}
+        />
+        <VoicePlayer
+          href="/files/file_01jqrt5cy4e008000000000004/voice1.ogg"
+          media={{ url: AUD_URL_1, type: "voice", durationMs: 5000 }}
+          hint={{ waveform: [10, 80, 40, 90, 20, 60] }}
+        />
+        <MessageRow
+          message={msg({
+            id: "m_album_spoiler",
+            type: "image",
+            content: "",
+            media: [
+              { url: IMG_URL_1, type: "image", name: "hidden.jpg" },
+              { url: IMG_URL_2, type: "image", name: "open.jpg" },
+            ],
+            payload: { mediaHints: [{ spoiler: true }, {}] },
+          })}
+        />
+      </div>,
+    );
+
+    const toolbars = container.querySelectorAll("[data-message-toolbar]");
+    expect(toolbars).toHaveLength(2);
+    for (const bar of toolbars) {
+      expect(bar.className).toContain("opacity-0");
+      expect(bar.className).toContain("pointer-events-none");
+      expect(bar.className).toContain("group-hover/row:opacity-100");
+      expect(bar.className).not.toContain("-top-2.5");
+    }
+
+    const portraitThumb = container.querySelector(".w-\\[68px\\]");
+    expect(portraitThumb).not.toBeNull();
+
+    const slider = screen.getByRole("slider");
+    expect(slider.querySelectorAll("span").length).toBeGreaterThanOrEqual(24);
+
+    const openImgBtn = screen.getByRole("button", { name: /View full image: open\.jpg/i });
+    const openImg = openImgBtn.querySelector("img");
+    if (openImg) fireEvent.load(openImg);
+    fireEvent.click(openImgBtn);
+
+    const dialog = screen.getByRole("dialog");
+    const thumbs = dialog.querySelectorAll("button[aria-label*='1 / 2'] img, button[aria-label*='2 / 2'] img");
+    expect(thumbs[0]?.className).toContain("blur-md");
+    expect(thumbs[1]?.className).not.toContain("blur-md");
+  });
 });

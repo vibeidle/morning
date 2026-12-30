@@ -1,5 +1,5 @@
 import { AlertCircle, Check, CheckCheck, Clock, Pin } from "lucide-react";
-import { memo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { memo, useState, type MouseEvent, type ReactNode } from "react";
 import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
 import { messageText } from "@/locales/message";
@@ -135,9 +135,7 @@ export const MessageRow = memo(function MessageRow({
   groupID,
 }: MessageRowProps) {
   useLocale();
-  const [actionsActive, setActionsActive] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const menuOpenRef = useRef(false);
 
   const payload = payloadOf(message.payload);
   if (isNoticeMessage(message) || payload.meta?.recalled) {
@@ -196,24 +194,6 @@ export const MessageRow = memo(function MessageRow({
   return (
     <div
       onClick={handleRowClick}
-      onMouseEnter={hasActions ? () => setActionsActive(true) : undefined}
-      onMouseLeave={
-        hasActions
-          ? () => {
-              if (!menuOpenRef.current) setActionsActive(false);
-            }
-          : undefined
-      }
-      onFocus={hasActions ? () => setActionsActive(true) : undefined}
-      onBlur={
-        hasActions
-          ? (e) => {
-              if (!menuOpenRef.current && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                setActionsActive(false);
-              }
-            }
-          : undefined
-      }
       className={cn(
         "group group/row relative flex items-start gap-3 px-3 transition-colors docked:px-6",
         compact ? "py-1" : "pt-3 pb-1.5",
@@ -242,7 +222,7 @@ export const MessageRow = memo(function MessageRow({
           <time
             dateTime={message.time}
             title={fullTimeTitle}
-            className="pt-0.5 text-[11px] text-muted-foreground opacity-0 transition-opacity tabular group-hover/row:opacity-100 group-focus-within/row:opacity-100"
+            className="pt-0.5 text-[11px] text-muted-foreground opacity-0 transition-opacity tabular group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100"
           >
             {shortClock}
           </time>
@@ -363,18 +343,23 @@ export const MessageRow = memo(function MessageRow({
         {extra}
       </div>
 
-      {hasActions && (actionsActive || menuOpen) && (
-        <div className="absolute -top-2.5 right-3 z-10 docked:right-6">
+      {hasActions && (
+        <div
+          data-message-toolbar=""
+          className={cn(
+            "absolute right-3 transition-opacity duration-100 docked:right-6",
+            compact ? "top-0.5" : "top-1",
+            menuOpen
+              ? "pointer-events-auto z-20 opacity-100"
+              : "pointer-events-none z-10 opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
+          )}
+        >
           <MessageToolbar
             message={message}
             replyMessage={replyMessage}
             copyContent={replyMessage?.content ?? message.content}
             menuOpen={menuOpen}
-            onMenuOpenChange={(nextOpen) => {
-              menuOpenRef.current = nextOpen;
-              setMenuOpen(nextOpen);
-              if (!nextOpen) setActionsActive(false);
-            }}
+            onMenuOpenChange={setMenuOpen}
             onReply={onReply}
             onSelectMode={onEnterSelectMode}
             onViewEvents={onViewEvents}

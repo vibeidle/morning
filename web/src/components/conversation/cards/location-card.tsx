@@ -1,19 +1,18 @@
 import { Check, Copy, ExternalLink, MapPin, Radio } from "lucide-react";
-import { useState } from "react";
 import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
 import { formatMessage } from "@/locales/format-message";
 import { messageText } from "@/locales/message";
 import { LocationMap, osmLink } from "@/components/location-map";
-import { copyTextToClipboard } from "@/lib/clipboard";
 import type { Location } from "@/lib/message-payload";
 import { formatRelative } from "@/lib/utils";
+import { useCopyFeedback } from "../use-copy-feedback";
 import { CardFrame } from "./card-frame";
 
 /** LocationCard renders coordinates on an embedded OpenStreetMap preview with copy & OSM links. */
 export function LocationCard({ location }: { location: Location }) {
   useLocale();
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback();
   const known =
     location.latitude !== undefined &&
     location.longitude !== undefined &&
@@ -61,12 +60,7 @@ export function LocationCard({ location }: { location: Location }) {
                 type="button"
                 aria-label={conversationText.copyCoordinates}
                 title={conversationText.copyCoordinates}
-                onClick={() => {
-                  void copyTextToClipboard(coords).then(() => {
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1500);
-                  });
-                }}
+                onClick={() => copy(coords)}
                 className="inline-flex size-6 items-center justify-center rounded-chip text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
               >
                 {copied ? <Check className="size-3 text-success" aria-hidden /> : <Copy className="size-3" aria-hidden />}

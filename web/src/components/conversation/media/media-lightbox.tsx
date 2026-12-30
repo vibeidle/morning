@@ -8,7 +8,7 @@ import { messageText } from "@/locales/message";
 import { claimPlayback, releasePlayback } from "@/lib/media-playback";
 import { cn } from "@/lib/utils";
 import type { LightboxMediaItem } from "../lightbox-context";
-import { MediaUnavailable } from "./media-fallback";
+import { MediaUnavailable, SpoilerVeil } from "./media-fallback";
 
 export type MediaLightboxProps = {
   open: boolean;
@@ -140,14 +140,17 @@ export function MediaLightbox({
         : [];
   const safeStart = Math.min(Math.max(0, startIndex), Math.max(0, normalized.length - 1));
   const [index, setIndex] = useState(safeStart);
+  const [revealedSpoilers, setRevealedSpoilers] = useState<Set<number>>(() => new Set());
 
   useEffect(() => {
     if (open) {
       setIndex(safeStart);
+      setRevealedSpoilers(new Set());
     }
   }, [open, safeStart, normalized.length]);
 
   const current = normalized[index] ?? normalized[0];
+  const currentHiddenSpoiler = Boolean(current?.spoiler && !revealedSpoilers.has(index));
   const isGallery = normalized.length > 1;
   const canPrev = isGallery && index > 0;
   const canNext = isGallery && index < normalized.length - 1;
@@ -262,15 +265,37 @@ export function MediaLightbox({
             )}
 
             {current.kind === "video" ? (
-              <LightboxVideoStage key={`${index}-${current.src}`} item={current} playbackOwner={playbackOwner} />
+              currentHiddenSpoiler ? (
+                <div className="relative h-64 w-96 max-w-full overflow-hidden rounded-card border bg-muted" onClick={(e) => e.stopPropagation()}>
+                  {current.poster && (
+                    <img src={current.poster} alt="" referrerPolicy="no-referrer" className="size-full object-cover blur-xl" />
+                  )}
+                  <SpoilerVeil
+                    revealed={false}
+                    onReveal={() => setRevealedSpoilers((prev) => new Set(prev).add(index))}
+                  />
+                </div>
+              ) : (
+                <LightboxVideoStage key={`${index}-${current.src}`} item={current} playbackOwner={playbackOwner} />
+              )
             ) : (
-              <img
-                src={current.src}
-                alt={current.alt}
-                referrerPolicy="no-referrer"
-                className="max-h-[calc(100dvh-9rem)] max-w-full rounded-card object-contain shadow-dialog"
-                onClick={(e) => e.stopPropagation()}
-              />
+              <div className="relative inline-flex max-h-[calc(100dvh-9rem)] max-w-full overflow-hidden rounded-card" onClick={(e) => e.stopPropagation()}>
+                <img
+                  src={current.src}
+                  alt={current.alt}
+                  referrerPolicy="no-referrer"
+                  className={cn(
+                    "max-h-[calc(100dvh-9rem)] max-w-full rounded-card object-contain shadow-dialog",
+                    currentHiddenSpoiler && "blur-2xl",
+                  )}
+                />
+                {currentHiddenSpoiler && (
+                  <SpoilerVeil
+                    revealed={false}
+                    onReveal={() => setRevealedSpoilers((prev) => new Set(prev).add(index))}
+                  />
+                )}
+              </div>
             )}
 
             {isGallery && (
@@ -313,7 +338,15 @@ export function MediaLightbox({
                     )}
                   >
                     {thumbSrc ? (
-                      <img src={thumbSrc} alt="" referrerPolicy="no-referrer" className="size-full object-cover" />
+                      <img
+                        src={thumbSrc}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className={cn(
+                          "size-full object-cover",
+                          item.spoiler && !revealedSpoilers.has(idx) && "blur-md scale-110",
+                        )}
+                      />
                     ) : (
                       <span className="flex size-full items-center justify-center text-[10px] text-muted-foreground">
                         {messageText.video}

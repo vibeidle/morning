@@ -106,11 +106,17 @@ export function LinkCard({ link }: { link: Link }) {
   let inner: React.ReactNode;
 
   if (kind === "video") {
+    const thumbSizeClass =
+      link.aspectRatio !== undefined && link.aspectRatio < 0.85
+        ? "h-[112px] w-[68px]"
+        : link.aspectRatio !== undefined && link.aspectRatio <= 1.15
+          ? "size-[88px]"
+          : "h-[88px] w-[124px]";
     inner = (
       <>
         <div className="flex gap-3 p-3">
           {thumbHref && (
-            <div className="relative h-[88px] w-[124px] shrink-0 overflow-hidden rounded-control bg-muted">
+            <div className={cn("relative shrink-0 overflow-hidden rounded-control bg-muted", thumbSizeClass)}>
               <img src={thumbHref} alt="" referrerPolicy="no-referrer" className="size-full object-cover" />
               <span className="absolute inset-0 flex items-center justify-center">
                 <span className="inline-flex size-8 items-center justify-center rounded-pill bg-media-overlay text-media-overlay-foreground">

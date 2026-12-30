@@ -13,12 +13,17 @@ import { useConversationLightbox, type LightboxMediaItem } from "../lightbox-con
 import { MediaUnavailable, SpoilerVeil } from "./media-fallback";
 import { MediaLightbox } from "./media-lightbox";
 
-function toLightboxItems(items: readonly EnrichedMedia[], messageTime?: string): LightboxMediaItem[] {
+function toLightboxItems(
+  items: readonly EnrichedMedia[],
+  revealedKeys: ReadonlySet<string>,
+  messageTime?: string,
+): LightboxMediaItem[] {
   const out: LightboxMediaItem[] = [];
   for (const entry of items) {
     const src = mediaHref(entry.media.url);
     if (!src) continue;
     const isVideo = kindOfMedia(entry.media) === "video";
+    const key = `${entry.messageID}:${entry.media.url}`;
     out.push({
       kind: isVideo ? "video" : "image",
       src,
@@ -27,6 +32,7 @@ function toLightboxItems(items: readonly EnrichedMedia[], messageTime?: string):
       name: entry.media.name,
       width: entry.media.width,
       height: entry.media.height,
+      spoiler: Boolean(entry.hint?.spoiler && !revealedKeys.has(key)),
       messageID: entry.messageID,
       messageTime,
     });
@@ -40,6 +46,8 @@ function AlbumCell({
   single,
   className,
   overflowCount,
+  revealed,
+  onReveal,
   onOpen,
 }: {
   entry: EnrichedMedia;
@@ -47,6 +55,8 @@ function AlbumCell({
   single?: boolean;
   className?: string;
   overflowCount?: number;
+  revealed: boolean;
+  onReveal: () => void;
   onOpen: () => void;
 }) {
   useLocale();
@@ -58,7 +68,6 @@ function AlbumCell({
     : href;
   const previewHref = mediaHref(entry.hint?.preview);
   const retry = useMediaRetry(posterHref);
-  const [revealed, setRevealed] = useState(!entry.hint?.spoiler);
 
   const name = entry.media.name || (isVideo ? messageText.video : messageText.image);
   const duration = durationText(entry.media.durationMs);
@@ -102,7 +111,7 @@ function AlbumCell({
             type="button"
             onClick={() => {
               if (!revealed) {
-                setRevealed(true);
+                onReveal();
                 return;
               }
               onOpen();
@@ -144,7 +153,7 @@ function AlbumCell({
             </span>
           </button>
         )}
-        <SpoilerVeil revealed={revealed} onReveal={() => setRevealed(true)} />
+        <SpoilerVeil revealed={revealed} onReveal={onReveal} />
       </div>
     );
   }
@@ -220,7 +229,7 @@ function AlbumCell({
         disabled={!isVideo && loading}
         onClick={() => {
           if (!revealed) {
-            setRevealed(true);
+            onReveal();
             return;
           }
           onOpen();
@@ -276,7 +285,7 @@ function AlbumCell({
         )}
       </button>
 
-      <SpoilerVeil revealed={revealed} onReveal={() => setRevealed(true)} />
+      <SpoilerVeil revealed={revealed} onReveal={onReveal} />
     </div>
   );
 }
@@ -298,10 +307,20 @@ export function AlbumGrid({
 }) {
   const lightbox = useConversationLightbox();
   const [localIndex, setLocalIndex] = useState<number | null>(null);
+  const [revealedKeys, setRevealedKeys] = useState<Set<string>>(() => new Set());
 
   if (items.length === 0) return null;
 
-  const lightboxItems = toLightboxItems(items, messageTime);
+  const lightboxItems = toLightboxItems(items, revealedKeys, messageTime);
+
+  const revealKey = (key: string) => {
+    setRevealedKeys((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
 
   const openAt = (entryIdx: number) => {
     const targetEntry = items[entryIdx];
@@ -342,13 +361,17 @@ export function AlbumGrid({
       >
         {visibleItems.map((entry, idx) => {
           const overflow = count > 5 && idx === 4 ? count - 5 : undefined;
+          const cellKey = `${entry.messageID}:${entry.media.url}`;
+          const cellRevealed = !entry.hint?.spoiler || revealedKeys.has(cellKey);
           return (
-            <div key={`${entry.messageID}:${entry.media.url}`} className={cellSpanClass(idx)}>
+            <div key={cellKey} className={cellSpanClass(idx)}>
               <AlbumCell
                 entry={entry}
                 compact={compact}
                 single={count === 1}
                 overflowCount={overflow}
+                revealed={cellRevealed}
+                onReveal={() => revealKey(cellKey)}
                 onOpen={() => openAt(idx)}
               />
             </div>

@@ -1,4 +1,4 @@
-import { Activity, CheckSquare, Copy, CornerUpLeft, MoreHorizontal } from "lucide-react";
+import { Activity, Check, CheckSquare, Copy, CornerUpLeft, MoreHorizontal } from "lucide-react";
 import { useLocale } from "@/locales/runtime";
 import { chatText } from "@/locales/chat";
 import { conversationText } from "@/locales/conversation";
@@ -7,7 +7,7 @@ import { pt } from "@/locales/plugins";
 import { PluginIcon } from "@/components/plugins/plugin-icon";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/menu";
 import type { Message, Schemas } from "@/lib/api";
-import { copyTextToClipboard } from "@/lib/clipboard";
+import { useCopyFeedback } from "./use-copy-feedback";
 
 export interface MessageMenuActionItem {
   key: string;
@@ -43,6 +43,7 @@ export function MessageToolbar({
   onInvokePluginAction?: (actionKey: string, message: Message) => void;
 }) {
   useLocale();
+  const { copied, copy } = useCopyFeedback({ toastSuccess: true });
   const hasPluginActions = Boolean(pluginActions && pluginActions.length > 0 && onInvokePluginAction);
   const canViewEvents = Boolean(onViewEvents && message.id);
   const hasMoreMenu = hasPluginActions || canViewEvents;
@@ -68,11 +69,11 @@ export function MessageToolbar({
         <button
           type="button"
           aria-label={chatText.copyText}
-          title={chatText.copyText}
-          onClick={() => void copyTextToClipboard(textToCopy).catch(() => undefined)}
+          title={copied ? conversationText.copied : chatText.copyText}
+          onClick={() => copy(textToCopy)}
           className="inline-flex size-7 items-center justify-center rounded-chip text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
         >
-          <Copy className="size-3.5" aria-hidden />
+          {copied ? <Check className="size-3.5 text-success" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
         </button>
       )}
 

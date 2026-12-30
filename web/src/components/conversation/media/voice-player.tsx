@@ -13,6 +13,21 @@ import { MediaUnavailable } from "./media-fallback";
 
 type PlayStatus = "idle" | "loading" | "playing" | "paused" | "error";
 
+const MIN_WAVEFORM_BARS = 24;
+const TARGET_WAVEFORM_BARS = 28;
+
+function normalizeWaveformBars(raw: readonly number[]): number[] {
+  if (raw.length >= MIN_WAVEFORM_BARS || raw.length === 0) return [...raw];
+  if (raw.length === 1) return Array.from({ length: TARGET_WAVEFORM_BARS }, () => raw[0]);
+  return Array.from({ length: TARGET_WAVEFORM_BARS }, (_, i) => {
+    const pos = (i * (raw.length - 1)) / (TARGET_WAVEFORM_BARS - 1);
+    const lo = Math.floor(pos);
+    const hi = Math.min(raw.length - 1, lo + 1);
+    const t = pos - lo;
+    return Math.round(raw[lo] * (1 - t) + raw[hi] * t);
+  });
+}
+
 /**
  * VoicePlayer renders an IM voice message with real optional waveform bars (or a clean progress
  * track when no waveform is supplied), global exclusive playback, and optional transcript.
@@ -130,7 +145,7 @@ export function VoicePlayer({
     );
   }
 
-  const waveform = hint?.waveform && hint.waveform.length > 0 ? hint.waveform : undefined;
+  const waveform = hint?.waveform && hint.waveform.length > 0 ? normalizeWaveformBars(hint.waveform) : undefined;
   const progress = durationSec > 0 ? Math.min(1, Math.max(0, currentTime / durationSec)) : 0;
   const timeDisplay =
     playStatus === "playing" || currentTime > 0
@@ -221,7 +236,7 @@ export function VoicePlayer({
                     key={idx}
                     style={{ height: `${heightPct}%` }}
                     className={cn(
-                      "w-[2.5px] flex-1 rounded-pill transition-colors",
+                      "min-w-[2px] max-w-[3.5px] flex-1 rounded-pill transition-colors",
                       filled ? "bg-foreground" : "bg-border",
                     )}
                   />

@@ -1,10 +1,8 @@
 import { ArrowUpRight, Check, Copy } from "lucide-react";
-import { useState } from "react";
-import { toast } from "sonner";
 import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
-import { copyTextToClipboard } from "@/lib/clipboard";
 import type { KeyboardButton } from "@/lib/message-payload";
+import { useCopyFeedback } from "../use-copy-feedback";
 
 /**
  * InlineKeyboard renders interactive bot/message button grids: url buttons open external links,
@@ -12,7 +10,7 @@ import type { KeyboardButton } from "@/lib/message-payload";
  */
 export function InlineKeyboard({ rows }: { rows: readonly (readonly KeyboardButton[])[] }) {
   useLocale();
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const { copiedKey, copy } = useCopyFeedback({ toastSuccess: true });
   if (rows.length === 0) return null;
 
   return (
@@ -45,13 +43,7 @@ export function InlineKeyboard({ rows }: { rows: readonly (readonly KeyboardButt
                 <button
                   key={key}
                   type="button"
-                  onClick={() => {
-                    void copyTextToClipboard(btn.copyText!).then(() => {
-                      setCopiedKey(key);
-                      toast.success(conversationText.copied);
-                      setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1500);
-                    });
-                  }}
+                  onClick={() => copy(btn.copyText!, key)}
                   className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-control border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring outline-none"
                 >
                   <span className="truncate">{btn.text}</span>

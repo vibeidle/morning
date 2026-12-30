@@ -313,7 +313,7 @@ function MediaTabPanel({
       })
       .sort((a, b) => compareTime(b.time, a.time));
 
-    const out: { key: string; message: Message; media: Media; kind: "image" | "video"; src: string; poster?: string }[] = [];
+    const out: { key: string; message: Message; media: Media; kind: "image" | "video"; src: string; poster?: string; spoiler?: boolean }[] = [];
     for (const m of sorted) {
       for (const entry of enrichedMediaOf(m)) {
         const k = kindOfMedia(entry.media);
@@ -327,6 +327,7 @@ function MediaTabPanel({
           kind: k,
           src,
           poster: mediaHref(entry.media.thumbnail) ?? mediaHref(entry.hint?.preview),
+          spoiler: Boolean(entry.hint?.spoiler),
         });
       }
     }
@@ -343,6 +344,7 @@ function MediaTabPanel({
         name: item.media.name,
         width: item.media.width,
         height: item.media.height,
+        spoiler: item.spoiler,
         messageID: item.message.id,
         messageTime: item.message.time,
       })),
@@ -414,7 +416,12 @@ function MediaTabPanel({
                 className="group relative aspect-square overflow-hidden rounded-chip border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {thumb ? (
-                  <img src={thumb} alt="" referrerPolicy="no-referrer" className="size-full object-cover" />
+                  <img
+                    src={thumb}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className={cn("size-full object-cover", item.spoiler && "blur-md scale-110")}
+                  />
                 ) : (
                   <span className="flex size-full items-center justify-center text-muted-foreground">
                     <Play className="size-5" aria-hidden />

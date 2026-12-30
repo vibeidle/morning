@@ -2,17 +2,17 @@ import { Check, Copy } from "lucide-react";
 import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
-import { copyTextToClipboard } from "@/lib/clipboard";
 import type { Entity } from "@/lib/message-payload";
 import { buildEntitySegments, type TextSegment } from "@/lib/rich-entities";
 import { cn, mediaHref } from "@/lib/utils";
 import { MorningRefsBoundary } from "@/lib/workspace-refs";
+import { useCopyFeedback } from "./use-copy-feedback";
 
 const Markdown = lazy(() => import("../markdown"));
 
 function CodeBlock({ code, language }: { code: string; language?: string }) {
   useLocale();
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback();
 
   return (
     <div className="my-1.5 max-w-[560px] overflow-hidden rounded-card border bg-muted/60">
@@ -21,12 +21,7 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
         <button
           type="button"
           aria-label={conversationText.copyCode}
-          onClick={() => {
-            void copyTextToClipboard(code).then(() => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            });
-          }}
+          onClick={() => copy(code)}
           className="inline-flex items-center gap-1 rounded-chip px-1.5 py-0.5 text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
         >
           {copied ? <Check className="size-3 text-success" aria-hidden /> : <Copy className="size-3" aria-hidden />}
@@ -85,10 +80,16 @@ function isStandardEntity(e: TextSegment["entities"][number]): e is Entity {
   return e.type !== "__quote_highlight";
 }
 
+function isBlockSegment(seg?: TextSegment): boolean {
+  if (!seg) return false;
+  return seg.entities.some((e) => e.type === "pre" || e.type === "blockquote");
+}
+
 function renderSegment(
   seg: TextSegment,
   idx: number,
   onMentionClick?: (contactID: string) => void,
+  trimLeadingNewline = false,
 ): ReactNode {
   const stdEntities = seg.entities.filter(isStandardEntity);
   const hasQuoteHighlight = seg.entities.some((e) => e.type === "__quote_highlight");
@@ -98,6 +99,9 @@ function renderSegment(
     return <CodeBlock key={idx} code={seg.text} language={preEntity.language} />;
   }
 
+  const displayText = trimLeadingNewline ? seg.text.replace(/^\r?\n/, "") : seg.text;
+  if (trimLeadingNewline && displayText.length === 0) return null;
+
   const emojiEntity = stdEntities.find((e) => e.type === "emoji" && e.image);
   if (emojiEntity && emojiEntity.image) {
     const imgHref = mediaHref(emojiEntity.image);
@@ -106,8 +110,8 @@ function renderSegment(
         <img
           key={idx}
           src={imgHref}
-          alt={seg.text}
-          title={seg.text}
+          alt={displayText}
+          title={displayText}
           referrerPolicy="no-referrer"
           className="inline-block size-5 align-text-bottom object-contain"
         />
@@ -117,10 +121,10 @@ function renderSegment(
 
   let node: ReactNode = hasQuoteHighlight ? (
     <mark className="rounded-[3px] bg-highlight px-0.5 text-foreground ring-1 ring-inset ring-warning/40">
-      {seg.text}
+      {displayText}
     </mark>
   ) : (
-    seg.text
+    displayText
   );
   const hasBold = stdEntities.some((e) => e.type === "bold");
   const hasItalic = stdEntities.some((e) => e.type === "italic");
@@ -225,7 +229,9 @@ export function RichText({
         data-locale-data
         className={cn("max-w-[78ch] text-base leading-[1.6] text-foreground whitespace-pre-wrap wrap-anywhere", className)}
       >
-        {segments.map((seg, idx) => renderSegment(seg, idx, onMentionClick))}
+        {segments.map((seg, idx) =>
+          renderSegment(seg, idx, onMentionClick, idx > 0 && isBlockSegment(segments[idx - 1]) && !isBlockSegment(seg)),
+        )}
       </div>
     );
   }
