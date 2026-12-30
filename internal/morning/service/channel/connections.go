@@ -89,8 +89,10 @@ type Service struct {
 	offlineMonitorStarted bool
 	offlineTimers         map[base.ChannelID]*offlineEntry
 	offlineEmitted        map[base.ChannelID]bool
+	deleting              map[base.ChannelID]bool
+	beforeLocalDelete     func(base.ChannelID)
 	channelDisabled       atomic.Pointer[func(base.ChannelID) bool]
-	localAgentDeleter     atomic.Pointer[func(context.Context, base.ChannelID) error]
+	localAgentDeleter     atomic.Pointer[func(context.Context, base.ChannelID, func(context.Context) error) error]
 }
 
 type offlineEntry struct {
@@ -134,6 +136,7 @@ func newConnections(limit int, config ToolConfig, load func(context.Context, str
 	m.offlineThreshold = DefaultOfflineThreshold
 	m.offlineTimers = make(map[base.ChannelID]*offlineEntry)
 	m.offlineEmitted = make(map[base.ChannelID]bool)
+	m.deleting = make(map[base.ChannelID]bool)
 	m.toolContext, m.stopTools = context.WithCancel(context.Background())
 	m.wg.Go(func() {
 		ticker := time.NewTicker(checkInterval)
@@ -202,6 +205,14 @@ func (m *Service) register(ctx context.Context, info model.Channel, save func(co
 		m.mu.Unlock()
 		return model.Registration{}, errors.ErrUnavailable
 	}
+	if info.RequestedChannelID != "" && m.deleting[info.RequestedChannelID] {
+		m.mu.Unlock()
+		return model.Registration{}, errors.ErrConflict.New("Channel is being deleted.")
+	}
+	if old != nil && m.deleting[old.info.ID] {
+		m.mu.Unlock()
+		return model.Registration{}, errors.ErrConflict.New("Channel is being deleted.")
+	}
 	if old != nil && m.bindings[old.info.ID] != old {
 		old = nil
 	}
@@ -257,7 +268,7 @@ func (m *Service) register(ctx context.Context, info model.Channel, save func(co
 		}
 	}
 	m.mu.Lock()
-	if m.closed {
+	if m.closed || m.deleting[resource.ID] {
 		m.mu.Unlock()
 		return model.Registration{}, errors.ErrUnavailable
 	}
@@ -355,6 +366,10 @@ func (m *Service) WithSession(ctx context.Context, id base.ChannelID, finger str
 // A closed connection's binding cannot be reused while its watcher is still cleaning it up.
 func (m *Service) Connect(ctx context.Context, id base.ChannelID, finger string, upgrade func() (*tunnel.Session, error)) error {
 	m.mu.Lock()
+	if m.deleting[id] {
+		m.mu.Unlock()
+		return errors.ErrConflict.New("Channel is being deleted.")
+	}
 	b, err := m.authorized(id, finger)
 	if err != nil {
 		m.mu.Unlock()
@@ -393,7 +408,7 @@ func (m *Service) Connect(ctx context.Context, id base.ChannelID, finger string,
 		return err
 	}
 	m.mu.Lock()
-	if m.closed || m.bindings[id] != b || b.ctx.Err() != nil {
+	if m.closed || m.deleting[id] || m.bindings[id] != b || b.ctx.Err() != nil {
 		m.mu.Unlock()
 		_ = session.Close()
 		return errors.ErrUnavailable
@@ -434,6 +449,10 @@ func (m *Service) Connect(ctx context.Context, id base.ChannelID, finger string,
 // Only Morning->Channel reverse calls travel over the WebSocket; registration, heartbeat, events and tasks remain on HTTP.
 func (m *Service) ConnectRPC(ctx context.Context, id base.ChannelID, finger string, upgrade func() (*channelrpc.Peer, error)) error {
 	m.mu.Lock()
+	if m.deleting[id] {
+		m.mu.Unlock()
+		return errors.ErrConflict.New("Channel is being deleted.")
+	}
 	b, err := m.authorized(id, finger)
 	if err != nil {
 		m.mu.Unlock()
@@ -473,7 +492,7 @@ func (m *Service) ConnectRPC(ctx context.Context, id base.ChannelID, finger stri
 		return err
 	}
 	m.mu.Lock()
-	if m.closed || m.bindings[id] != b || b.ctx.Err() != nil {
+	if m.closed || m.deleting[id] || m.bindings[id] != b || b.ctx.Err() != nil {
 		m.mu.Unlock()
 		_ = peer.Close()
 		return errors.ErrUnavailable
@@ -535,7 +554,7 @@ func (m *Service) prepareClient(probe context.Context, id base.ChannelID, b *bin
 	b.commit.Lock()
 	defer b.commit.Unlock()
 	m.mu.Lock()
-	if m.closed || m.bindings[id] != b || !b.alive() || b.ctx.Err() != nil {
+	if m.closed || m.deleting[id] || m.bindings[id] != b || !b.alive() || b.ctx.Err() != nil {
 		m.mu.Unlock()
 		return errors.ErrUnavailable
 	}
@@ -553,7 +572,7 @@ func (m *Service) prepareClient(probe context.Context, id base.ChannelID, b *bin
 		return err
 	}
 	m.mu.Lock()
-	if m.closed || m.bindings[id] != b || b.ctx.Err() != nil {
+	if m.closed || m.deleting[id] || m.bindings[id] != b || b.ctx.Err() != nil {
 		m.mu.Unlock()
 		return errors.ErrUnavailable
 	}
@@ -682,8 +701,8 @@ func (m *Service) SetChannelDisabledChecker(fn func(base.ChannelID) bool) {
 	m.channelDisabled.Store(&fn)
 }
 
-// SetLocalAgentDeleter registers a callback that atomically disables and detaches a managed local Agent Channel before deletion.
-func (m *Service) SetLocalAgentDeleter(fn func(context.Context, base.ChannelID) error) {
+// SetLocalAgentDeleter registers a critical-section wrapper that atomically disables, stops, deletes, and detaches a managed local Agent Channel.
+func (m *Service) SetLocalAgentDeleter(fn func(context.Context, base.ChannelID, func(context.Context) error) error) {
 	if m == nil {
 		return
 	}

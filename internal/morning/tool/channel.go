@@ -310,17 +310,17 @@ type LocalAgents interface {
 	IsChannelDisabled(base.ChannelID) bool
 }
 
-// LocalAgentEntries exposes the manageable local coding agents; the service is bound after startup.
+// LocalAgentEntries exposes the manageable local agents; the service is bound after startup.
 func LocalAgentEntries(accounts Accounts, agents *Late[LocalAgents]) []agenttool.Entry {
 	return []agenttool.Entry{
-		entry(accounts, builtin("local_agent.list", "List local coding agents", "List the supported local coding agents (claude, codex, pi, agy) with detected source path, enabled flag, allocated Channel ID and live collector state. Reading never creates directories or indexes history.", true, true, 15, object(``), "claude", "codex", "pi", "agy", "antigravity", "collector", "history"), func(ctx context.Context, _ Access, _ struct{}) (any, error) {
+		entry(accounts, builtin("local_agent.list", "List local agents", "List the supported local agents (claude, codex, pi, agy) with detected source path, enabled flag, allocated Channel ID and live collector state. Reading never creates directories or indexes history.", true, true, 15, object(``), "claude", "codex", "pi", "agy", "antigravity", "collector", "history"), func(ctx context.Context, _ Access, _ struct{}) (any, error) {
 			local, ok := agents.Get()
 			if !ok {
 				return nil, errors.ErrUnavailable
 			}
 			return local.List(ctx)
 		}),
-		entry(accounts, builtin("local_agent.set", "Enable a local coding agent", "Enable or disable collecting one local coding agent's session history as a Channel. Disabling stops the collector and keeps collected data.", false, true, 15, object(`"agent":`+enum("claude", "codex", "pi", "agy")+`,"enabled":{"type":"boolean"}`, "agent", "enabled"), "claude", "codex", "pi", "agy", "antigravity", "collector", "enable", "disable"), func(ctx context.Context, _ Access, in struct {
+		entry(accounts, builtin("local_agent.set", "Enable a local agent", "Enable or disable collecting one local agent's session history as a Channel. Disabling stops the collector and keeps collected data.", false, true, 15, object(`"agent":`+enum("claude", "codex", "pi", "agy")+`,"enabled":{"type":"boolean"}`, "agent", "enabled"), "claude", "codex", "pi", "agy", "antigravity", "collector", "enable", "disable"), func(ctx context.Context, _ Access, in struct {
 			Agent   string `json:"agent"`
 			Enabled bool   `json:"enabled"`
 		}) (any, error) {

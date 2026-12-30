@@ -64,6 +64,14 @@ export function ChannelDeleteDialog({
   const [deleteEntities, setDeleteEntities] = useState(false);
   const [deleteBackup, setDeleteBackup] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  const sessionKey = `${open}:${channel.id}`;
+  const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
+  if (prevSessionKey !== sessionKey) {
+    setPrevSessionKey(sessionKey);
+    setDeleteEntities(false);
+    setDeleteBackup(false);
+    setSubmitError("");
+  }
   const entitiesID = useId();
   const backupID = useId();
 
@@ -86,18 +94,22 @@ export function ChannelDeleteDialog({
   });
 
   const preview = previewQuery.data;
-  const showBackupOption = Boolean(preview && !preview.remote && preview.hasBackup);
+  const previewLoading = previewQuery.isPending || previewQuery.isFetching;
+  const previewReady = previewQuery.isSuccess && !previewQuery.isFetching && Boolean(preview);
+  const showBackupOption = Boolean(previewReady && preview && !preview.remote && preview.hasBackup);
   const effectiveDeleteBackup = showBackupOption && deleteBackup;
-  const identitiesCount = preview?.identitiesCount ?? 0;
-  const backupSizeText = preview?.backupBytes && preview.backupBytes > 0 ? formatBytes(preview.backupBytes) : "";
+  const identitiesCount = previewReady ? (preview?.identitiesCount ?? 0) : 0;
+  const backupSizeText = previewReady && preview?.backupBytes && preview.backupBytes > 0 ? formatBytes(preview.backupBytes) : "";
+
+  const resetDialogState = () => {
+    setDeleteEntities(false);
+    setDeleteBackup(false);
+    setSubmitError("");
+  };
 
   const handleOpenChange = (next: boolean) => {
     if (remove.isPending) return;
-    if (!next) {
-      setDeleteEntities(false);
-      setDeleteBackup(false);
-      setSubmitError("");
-    }
+    resetDialogState();
     onOpenChange(next);
   };
 
@@ -138,9 +150,7 @@ export function ChannelDeleteDialog({
       void queryClient.invalidateQueries({ queryKey: localAgentKeys.all() });
       invalidateDirectoryAndEntityCaches(queryClient);
       toast.success(liveCopy(() => formatMessage(channelsText.deleteChannelSuccessToast, { name: label })));
-      setDeleteEntities(false);
-      setDeleteBackup(false);
-      setSubmitError("");
+      resetDialogState();
       onOpenChange(false);
       onDeleted();
     },
@@ -158,6 +168,7 @@ export function ChannelDeleteDialog({
             ),
           ),
         );
+        resetDialogState();
         onOpenChange(false);
         return;
       }
@@ -166,7 +177,8 @@ export function ChannelDeleteDialog({
   });
 
   const hasImpact = Boolean(
-    preview &&
+    previewReady &&
+      preview &&
       ((preview.impact?.automations ?? 0) > 0 ||
         (preview.impact?.webhooks ?? 0) > 0 ||
         (preview.impact?.pendingOutbox ?? 0) > 0),
@@ -175,7 +187,7 @@ export function ChannelDeleteDialog({
   const webhookNames = formatAffectedNames(preview?.affectedWebhooks);
   const outboxNames = formatAffectedNames(preview?.affectedOutbox);
   const hasLocalAliasOrNote = Boolean(channel.alias?.trim() || channel.comment?.trim());
-  const canConfirm = !previewQuery.isPending && !previewQuery.isError && !preview?.online && !remove.isPending;
+  const canConfirm = previewReady && !preview?.online && !remove.isPending;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -185,11 +197,11 @@ export function ChannelDeleteDialog({
           description={channelsText.deleteChannelDialogDesc}
         />
 
-        {previewQuery.isPending ? (
+        {previewLoading ? (
           <Skeleton className="h-32" />
         ) : previewQuery.error ? (
           <LoadError resource="channel" error={previewQuery.error} onRetry={() => void previewQuery.refetch()} />
-        ) : preview ? (
+        ) : previewReady && preview ? (
           <div className="grid gap-3">
             {preview.online && (
               <div role="alert" className="flex items-start gap-2 rounded-control border border-warning/40 bg-warning-soft/50 px-3 py-2 text-xs text-foreground">

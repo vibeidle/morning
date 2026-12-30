@@ -2187,8 +2187,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List local coding agents
-         * @description Administrator only. Returns the supported manageable local coding agents (claude, codex, pi, agy) in fixed order with detected source paths, persisted enabled flags, allocated Channel IDs, and live supervision state. Reading this resource never creates agent directories or indexes history.
+         * List local agents
+         * @description Administrator only. Returns the supported manageable local agents (claude, codex, pi, agy) in fixed order with detected source paths, persisted enabled flags, allocated Channel IDs, and live supervision state. Reading this resource never creates agent directories or indexes history.
          */
         get: operations["listLocalAgents"];
         put?: never;
@@ -2208,8 +2208,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Update a local coding agent
-         * @description Administrator only. Enables or stops the supervised collector process for one local coding agent (claude, codex, pi, or agy). Enabling allocates a dedicated Channel if absent, locks the shared local accountID on first enable, and starts a lower-priority supervised child under MORNING_HOME/agents/<agent>; re-enabling a failed child retries startup. Disabling stops only that agent's child and retains its Channel identity and index database on disk. Cookie writes require same-origin protection.
+         * Update a local agent
+         * @description Administrator only. Enables or stops the supervised collector process for one local agent (claude, codex, pi, or agy). Enabling allocates a dedicated Channel if absent, locks the shared local accountID on first enable, and starts a lower-priority supervised child under MORNING_HOME/agents/<agent>; re-enabling a failed child retries startup. Disabling stops only that agent's child and retains its Channel identity and index database on disk. Cookie writes require same-origin protection.
          */
         put: operations["updateLocalAgent"];
         post?: never;
@@ -8505,7 +8505,7 @@ export interface components {
             sourcePath?: string;
             /** @description Supported reports whether local background collection is supported on the host OS. */
             supported: boolean;
-            /** @description Title is the default display title for this local coding agent. */
+            /** @description Title is the default display title for this local agent. */
             title: string;
         };
         "http.LocalAgentsResp": {
@@ -25683,7 +25683,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Local coding agent key */
+                /** @description Local agent key */
                 agent: "claude" | "codex" | "pi" | "agy";
             };
             cookie?: never;

@@ -22,7 +22,8 @@ import { ChannelIcon, type ChannelIconSpec } from "@/components/channel-icon";
 import { StatusBadge } from "@/components/common";
 import { PageHeader } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog, Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/dialog";
+import { DirtyLeaveDialog, useDirtyLeaveGuard } from "@/components/ui/dirty-leave-guard";
 import { Badge, ErrorState, LoadError, Skeleton, Spinner, Timestamp } from "@/components/ui/display";
 import { Field, FormAdvancedSection, FormRow, FormSection, Input, Switch, Textarea } from "@/components/ui/form";
 import { ApiError, client, errorMessage, unwrap, type Channel, type Schemas } from "@/lib/api";
@@ -43,7 +44,6 @@ import {
   useChannelTraits,
 } from "@/lib/channels";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import { useLeaveGuard } from "@/lib/leave-guard";
 import { isLocalAgentChannelType, useLocalAgents, useToggleLocalAgent } from "@/lib/local-agents";
 import {
   isAgentSessionChannelType,
@@ -76,6 +76,7 @@ export function ChannelNamesSection({
   const [alias, setAlias] = useState(channel.alias ?? "");
   const [comment, setComment] = useState(channel.comment ?? "");
   const initialRef = useRef({ name: channel.name ?? "", alias: channel.alias ?? "", comment: channel.comment ?? "" });
+  const draftRef = useRef({ name: channel.name ?? "", alias: channel.alias ?? "", comment: channel.comment ?? "" });
 
   const isDirty = (nextName: string, nextAlias: string, nextComment: string) =>
     (!channel.remote && nextName !== initialRef.current.name) ||
@@ -83,38 +84,53 @@ export function ChannelNamesSection({
     nextComment !== initialRef.current.comment;
 
   const save = useMutation({
-    mutationFn: () => updateChannel(queryClient, channel.id, { ...(channel.remote ? {} : { name }), alias, comment }),
+    mutationFn: (submitted: { name: string; alias: string; comment: string }) =>
+      updateChannel(queryClient, channel.id, {
+        ...(channel.remote ? {} : { name: submitted.name }),
+        alias: submitted.alias,
+        comment: submitted.comment,
+      }),
     onMutate: () => {
-      onStateChange?.({ dirty: isDirty(name, alias, comment), pending: true });
+      const cur = draftRef.current;
+      onStateChange?.({ dirty: isDirty(cur.name, cur.alias, cur.comment), pending: true });
     },
-    onSuccess: (value) => {
+    onSuccess: (value, submitted) => {
       const nextInitial = { name: value.name ?? "", alias: value.alias ?? "", comment: value.comment ?? "" };
       initialRef.current = nextInitial;
-      setName(nextInitial.name);
-      setAlias(nextInitial.alias);
-      setComment(nextInitial.comment);
-      onStateChange?.({ dirty: false, pending: false });
+      const cur = draftRef.current;
+      const nextName = cur.name === submitted.name ? nextInitial.name : cur.name;
+      const nextAlias = cur.alias === submitted.alias ? nextInitial.alias : cur.alias;
+      const nextComment = cur.comment === submitted.comment ? nextInitial.comment : cur.comment;
+      draftRef.current = { name: nextName, alias: nextAlias, comment: nextComment };
+      setName(nextName);
+      setAlias(nextAlias);
+      setComment(nextComment);
+      onStateChange?.({ dirty: isDirty(nextName, nextAlias, nextComment), pending: false });
       queryClient.setQueryData(channelKeys.detail(channel.id), value);
       void queryClient.invalidateQueries({ queryKey: channelKeys.all() });
       toast.success(liveCopy(() => channelsText.accountNamesSaved));
       onSaved?.();
     },
     onError: () => {
-      onStateChange?.({ dirty: isDirty(name, alias, comment), pending: false });
+      const cur = draftRef.current;
+      onStateChange?.({ dirty: isDirty(cur.name, cur.alias, cur.comment), pending: false });
     },
   });
 
   const handleNameChange = (next: string) => {
+    draftRef.current = { ...draftRef.current, name: next };
     setName(next);
-    onStateChange?.({ dirty: isDirty(next, alias, comment), pending: save.isPending });
+    onStateChange?.({ dirty: isDirty(next, draftRef.current.alias, draftRef.current.comment), pending: save.isPending });
   };
   const handleAliasChange = (next: string) => {
+    draftRef.current = { ...draftRef.current, alias: next };
     setAlias(next);
-    onStateChange?.({ dirty: isDirty(name, next, comment), pending: save.isPending });
+    onStateChange?.({ dirty: isDirty(draftRef.current.name, next, draftRef.current.comment), pending: save.isPending });
   };
   const handleCommentChange = (next: string) => {
+    draftRef.current = { ...draftRef.current, comment: next };
     setComment(next);
-    onStateChange?.({ dirty: isDirty(name, alias, next), pending: save.isPending });
+    onStateChange?.({ dirty: isDirty(draftRef.current.name, draftRef.current.alias, next), pending: save.isPending });
   };
 
   const sourceDevice = channelSourceDeviceName(channel);
@@ -126,7 +142,7 @@ export function ChannelNamesSection({
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          save.mutate();
+          save.mutate({ ...draftRef.current });
         }}
       >
         <FormRow cols={2}>
@@ -1004,7 +1020,6 @@ export default function ChannelInfoPage() {
   const [techOpen, setTechOpen] = useState(false);
   const [namesState, setNamesState] = useState({ dirty: false, pending: false });
   const [resetSignal, setResetSignal] = useState(0);
-  const [leavePrompt, setLeavePrompt] = useState<{ resolve: (leave: boolean) => void } | null>(null);
 
   const handleChannelDeleted = useCallback(() => {
     if (!workspace && channelID) {
@@ -1016,24 +1031,7 @@ export default function ChannelInfoPage() {
 
   useChannelsLive();
 
-  const confirmLeave = useCallback(() => {
-    if (!namesState.dirty) return Promise.resolve(false);
-    return new Promise<boolean>((resolve) => {
-      setLeavePrompt({ resolve });
-    }).then((leave) => !leave);
-  }, [namesState.dirty]);
-
-  useLeaveGuard({
-    shouldBlockFn: () => {
-      if (!namesState.dirty || channelDeleteGuarded) return false;
-      return confirmLeave();
-    },
-    shouldBlockReload: () => {
-      if (!namesState.dirty || channelDeleteGuarded) return false;
-      return confirmLeave();
-    },
-    enableBeforeUnload: () => namesState.dirty && !channelDeleteGuarded,
-  });
+  const leaveGuard = useDirtyLeaveGuard(namesState.dirty && !channelDeleteGuarded && !disabledSnapshot);
 
   const standaloneChannel = useQuery({
     queryKey: channelKeys.detail(channelID),
@@ -1133,6 +1131,7 @@ export default function ChannelInfoPage() {
       if (!c) return;
       const ds = directoryQuery.data ?? c.directoryState;
       const totalCacheCount = (ds?.contactsCount ?? 0) + (ds?.groupsCount ?? 0) + (ds?.membersCount ?? 0);
+      setNamesState({ dirty: false, pending: false });
       setDisabledSnapshot({
         channelID: c.id,
         name: channelLabel(c),
@@ -1174,55 +1173,79 @@ export default function ChannelInfoPage() {
     setNamesState(next);
   }, []);
 
+  const leaveDialog = (
+    <DirtyLeaveDialog
+      open={leaveGuard.open}
+      title={channelsText.discardChangesTitle}
+      description={channelsText.discardChangesDesc}
+      confirmLabel={channelsText.discardChanges}
+      cancelLabel={channelsText.continueEditing}
+      onConfirmLeave={leaveGuard.confirmLeave}
+      onStay={leaveGuard.stay}
+    />
+  );
+
   if (deleteGuard === "deleted") {
-    return null;
+    return leaveDialog;
   }
 
   const activeDisabled = disabledSnapshot ?? (isNotFound && !c ? disabledLookupQuery.data ?? null : null);
   if (activeDisabled) {
     return (
-      <DisabledRemoteChannelView
-        snapshot={activeDisabled}
-        onReEnabled={() => {
-          queryClient.removeQueries({ queryKey: ["disabled-remote-channel-lookup", channelID] });
-          setDisabledSnapshot(null);
-          void channelQuery.refetch();
-        }}
-        onPurged={(count) => {
-          setDisabledSnapshot({ ...activeDisabled, purged: true, purgedCount: count });
-        }}
-      />
+      <>
+        <DisabledRemoteChannelView
+          snapshot={activeDisabled}
+          onReEnabled={() => {
+            queryClient.removeQueries({ queryKey: ["disabled-remote-channel-lookup", channelID] });
+            setDisabledSnapshot(null);
+            void channelQuery.refetch();
+          }}
+          onPurged={(count) => {
+            setDisabledSnapshot({ ...activeDisabled, purged: true, purgedCount: count });
+          }}
+        />
+        {leaveDialog}
+      </>
     );
   }
 
   if (channelQuery.error) {
     if (isNotFound && isAdmin && disabledLookupQuery.isPending) {
       return (
+        <>
+          <div className="flex min-h-0 flex-1 flex-col">
+            <PageHeader title={channelsText.channelInfo} crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]} />
+            <div className="mx-auto w-full max-w-(--doc-width) p-4 docked:p-8">
+              <Skeleton className="h-48" />
+            </div>
+          </div>
+          {leaveDialog}
+        </>
+      );
+    }
+    return (
+      <>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <PageHeader title={channelsText.channelInfo} crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]} />
+          <div className="mx-auto w-full max-w-(--doc-width) p-4 docked:p-8">
+            <LoadError resource="channel" error={channelQuery.error} onRetry={() => void channelQuery.refetch()} />
+          </div>
+        </div>
+        {leaveDialog}
+      </>
+    );
+  }
+  if (!c) {
+    return (
+      <>
         <div className="flex min-h-0 flex-1 flex-col">
           <PageHeader title={channelsText.channelInfo} crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]} />
           <div className="mx-auto w-full max-w-(--doc-width) p-4 docked:p-8">
             <Skeleton className="h-48" />
           </div>
         </div>
-      );
-    }
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <PageHeader title={channelsText.channelInfo} crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]} />
-        <div className="mx-auto w-full max-w-(--doc-width) p-4 docked:p-8">
-          <LoadError resource="channel" error={channelQuery.error} onRetry={() => void channelQuery.refetch()} />
-        </div>
-      </div>
-    );
-  }
-  if (!c) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <PageHeader title={channelsText.channelInfo} crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]} />
-        <div className="mx-auto w-full max-w-(--doc-width) p-4 docked:p-8">
-          <Skeleton className="h-48" />
-        </div>
-      </div>
+        {leaveDialog}
+      </>
     );
   }
 
@@ -1579,41 +1602,7 @@ export default function ChannelInfoPage() {
         />
       )}
 
-      <Dialog
-        open={leavePrompt !== null}
-        onOpenChange={(open) => {
-          if (!open && leavePrompt) {
-            leavePrompt.resolve(false);
-            setLeavePrompt(null);
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogHeader title={channelsText.discardChangesTitle} description={channelsText.discardChangesDesc} />
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                leavePrompt?.resolve(false);
-                setLeavePrompt(null);
-              }}
-            >
-              {channelsText.continueEditing}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => {
-                leavePrompt?.resolve(true);
-                setLeavePrompt(null);
-              }}
-            >
-              {channelsText.discardChanges}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {leaveDialog}
     </div>
   );
 }
