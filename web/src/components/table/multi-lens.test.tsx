@@ -325,7 +325,7 @@ it("renders view_needs_repair banner for deleted groupByFieldID and repairs via 
 
   expect(await screen.findByText(wt("RepairBoardGroupHint"))).toBeTruthy();
   const picker = screen.getByRole("combobox", { name: wt("GroupByField") });
-  expect((picker as HTMLSelectElement).value).toBe("fld_status");
+  expect(picker.textContent).toContain("Status");
   await user.click(screen.getByRole("button", { name: wt("RepairApply") }));
 
   await waitFor(() => expect(patched).toHaveLength(1));

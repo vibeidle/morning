@@ -13,7 +13,7 @@ import { useSession } from "@/lib/auth";
 import { isPrimaryModifier } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { basename, libraryName, moveTarget, moveWorkspaceNode, observedNode, parentPath, readNode, requestID, type Receipt, type WorkspaceNode } from "@/lib/workspace";
-import { readWorkspaceNodes, useDebouncedValue, workspaceKeys, type WorkspaceNodeMatch } from "@/lib/workspace-listing";
+import { readAllWorkspaceDirectories, readWorkspaceNodes, useDebouncedValue, workspaceKeys, type WorkspaceNodeMatch } from "@/lib/workspace-listing";
 import { LIBRARY_DRAG_MIME, readDraggedLibraryNode, setDraggedLibraryNode, usePinnedFolders } from "@/lib/workspace-pins";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
@@ -219,7 +219,7 @@ export function LibraryShell() {
 
   const railDirectoriesQuery = useQuery({
     queryKey: workspaceKeys.railDirectories(),
-    queryFn: ({ signal }) => readWorkspaceNodes({ kind: "directory", sort: "name_asc", limit: 200 }, signal),
+    queryFn: ({ signal }) => readAllWorkspaceDirectories(signal),
     enabled: canReadWorkspace,
     staleTime: 10_000,
     retry: false,

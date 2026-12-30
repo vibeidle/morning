@@ -382,12 +382,6 @@ export function DocumentEditor({
     if (fromPopover) {
       pendingTocScrollRef.current = id;
       setTocOpen(false);
-      requestAnimationFrame(() => {
-        if (pendingTocScrollRef.current === id) {
-          pendingTocScrollRef.current = undefined;
-          scrollHeadingIntoView(id);
-        }
-      });
       return;
     }
     scrollHeadingIntoView(id);

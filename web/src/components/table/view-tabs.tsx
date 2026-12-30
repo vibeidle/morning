@@ -4,7 +4,6 @@ import { Check, ChevronDown, Copy, Link2, MoreVertical, Plus, SquarePen, Trash2 
 import { PluginIcon, type PluginIconSpec } from "@/components/plugins/plugin-icon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
-import { NativeSelect } from "@/components/ui/form";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,6 +12,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/menu";
+import { FieldIcon } from "./field-icon";
+import { TableSelect } from "./table-select";
 import { useOptionalAdmin } from "@/lib/auth";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { isPanelMountAccepted, localizePluginTitle, pluginListQuery } from "@/lib/plugins";
@@ -437,8 +438,11 @@ export function ViewTabs({
                       <button
                         type="button"
                         {...identity}
-                        aria-haspopup="menu"
-                        onClick={(event) => openTabMenu(item.id, event.currentTarget)}
+                        onDoubleClick={() => {
+                          if (manage && !tools.busy) {
+                            setRename({ id: item.id, name: item.name });
+                          }
+                        }}
                         onContextMenu={(event) => {
                           event.preventDefault();
                           openTabMenu(item.id, event.currentTarget);
@@ -689,76 +693,80 @@ export function ViewTabs({
                 (selectFields.length === 0 ? (
                   <p className="text-sm text-muted-foreground">{wt("NoSelectFieldsForBoard")}</p>
                 ) : (
-                  <label className="grid gap-1.5 text-sm font-medium">
-                    {wt("GroupByField")}
-                    <NativeSelect
+                  <div className="grid gap-1.5">
+                    <span className="text-sm font-medium">{wt("GroupByField")}</span>
+                    <TableSelect
                       aria-label={wt("GroupByField")}
                       value={chosenGroupID}
-                      onChange={(event) => setChosenGroupID(event.target.value)}
-                    >
-                      {selectFields.map((field) => (
-                        <option key={field.id} value={field.id}>
-                          {field.name}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  </label>
+                      options={selectFields.map((field) => ({
+                        value: field.id,
+                        label: field.name,
+                        icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                      }))}
+                      onChange={setChosenGroupID}
+                    />
+                  </div>
                 ))}
               {activeDialogSpec.dateField !== "forbidden" &&
                 (activeDialogSpec.dateField === "required" && dateFields.length === 0 ? (
                   <p className="text-sm text-muted-foreground">{wt("NoDateFieldsForView")}</p>
                 ) : (
-                  <label className="grid gap-1.5 text-sm font-medium">
-                    {activeDialogSpec.endDateField !== "forbidden" ? wt("StartDateField") : wt("DateField")}
-                    <NativeSelect
+                  <div className="grid gap-1.5">
+                    <span className="text-sm font-medium">
+                      {activeDialogSpec.endDateField !== "forbidden" ? wt("StartDateField") : wt("DateField")}
+                    </span>
+                    <TableSelect
                       aria-label={activeDialogSpec.endDateField !== "forbidden" ? wt("StartDateField") : wt("DateField")}
                       value={chosenDateID}
-                      onChange={(event) => setChosenDateID(event.target.value)}
-                    >
-                      {activeDialogSpec.dateField === "optional" && (
-                        <option value="">{wt("DateFieldDefault")}</option>
-                      )}
-                      {dateFields.map((field) => (
-                        <option key={field.id} value={field.id}>
-                          {field.name}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  </label>
+                      options={[
+                        ...(activeDialogSpec.dateField === "optional"
+                          ? [{ value: "", label: wt("DateFieldDefault") }]
+                          : []),
+                        ...dateFields.map((field) => ({
+                          value: field.id,
+                          label: field.name,
+                          icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                        })),
+                      ]}
+                      onChange={setChosenDateID}
+                    />
+                  </div>
                 ))}
               {activeDialogSpec.endDateField === "optional" && dateFields.length > 0 && (
-                <label className="grid gap-1.5 text-sm font-medium">
-                  {wt("EndDateField")}
-                  <NativeSelect
+                <div className="grid gap-1.5">
+                  <span className="text-sm font-medium">{wt("EndDateField")}</span>
+                  <TableSelect
                     aria-label={wt("EndDateField")}
                     value={chosenEndDateID}
-                    onChange={(event) => setChosenEndDateID(event.target.value)}
-                  >
-                    <option value="">{wt("EndDateFieldNone")}</option>
-                    {dateFields.map((field) => (
-                      <option key={field.id} value={field.id}>
-                        {field.name}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </label>
+                    options={[
+                      { value: "", label: wt("EndDateFieldNone") },
+                      ...dateFields.map((field) => ({
+                        value: field.id,
+                        label: field.name,
+                        icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                      })),
+                    ]}
+                    onChange={setChosenEndDateID}
+                  />
+                </div>
               )}
               {activeDialogSpec.groupByField === "optional" && selectFields.length > 0 && (
-                <label className="grid gap-1.5 text-sm font-medium">
-                  {wt("GroupByField")}
-                  <NativeSelect
+                <div className="grid gap-1.5">
+                  <span className="text-sm font-medium">{wt("GroupByField")}</span>
+                  <TableSelect
                     aria-label={wt("GroupByField")}
                     value={chosenGroupID}
-                    onChange={(event) => setChosenGroupID(event.target.value)}
-                  >
-                    <option value="">{wt("GroupByFieldNone")}</option>
-                    {selectFields.map((field) => (
-                      <option key={field.id} value={field.id}>
-                        {field.name}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </label>
+                    options={[
+                      { value: "", label: wt("GroupByFieldNone") },
+                      ...selectFields.map((field) => ({
+                        value: field.id,
+                        label: field.name,
+                        icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                      })),
+                    ]}
+                    onChange={setChosenGroupID}
+                  />
+                </div>
               )}
             </div>
             <DialogFooter>

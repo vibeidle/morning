@@ -3,15 +3,19 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { client } from "@/lib/api";
+import { ApiError, client } from "@/lib/api";
 import type { Table } from "@/lib/workspace-rows";
+import type { Receipt } from "@/lib/workspace";
 import { wt } from "@/locales/workspace";
 import { rowField, tableFixture } from "@/test/row-fixtures";
 import { TableTools, useTableTools } from "./definition";
+import { clearOptionUsageCache } from "./field-config-form";
 import { TableSettings } from "./table-settings";
+import { TableSettingsSaveQueue } from "./table-settings-queue";
 
 afterEach(() => {
   cleanup();
+  clearOptionUsageCache();
   vi.restoreAllMocks();
 });
 
@@ -62,12 +66,14 @@ function makeSettingsTable(): Table {
   };
 }
 
-describe("3-Tab TableSettings & Shared FieldConfigForm (AC-4)", () => {
-  it("switches across all 3 tabs: General rename/primary, Fields search/create/shared FieldConfigForm/sync order, and Advanced fullText/autoIndexes without a Record page tab", async () => {
+describe("Dual-Pane TableSettings, Unified FieldInspector & SaveQueue", () => {
+  it("switches across all 5 sections: General instant rename + explicit Primary, Fields master-detail + option usage + sync order + create field, Views, Search & indexes, and inline Danger Zone delete using UUIDv7", async () => {
     const user = userEvent.setup();
     const initialTable = makeSettingsTable();
     const patchCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
     const postCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const deleteHeaders: Array<Record<string, unknown>> = [];
+    let etagCounter = 1;
 
     vi.spyOn(client, "PATCH").mockImplementation(async (path, options) => {
       const body = (options as { body: Record<string, unknown> }).body;
@@ -81,32 +87,56 @@ describe("3-Tab TableSettings & Shared FieldConfigForm (AC-4)", () => {
           items: [{ action: "updateView", nodeID: initialTable.id, viewID: initialTable.defaultView.view.id, viewETag: "v2", status: "applied" }],
         });
       }
+      etagCounter++;
+      const nextETag = `d${etagCounter}`;
       if (String(path).includes("/fields/")) {
         const fid = (options as { params?: { path?: { fid?: string } } }).params?.path?.fid ?? "fld_notes";
         return ok({
           requestID: reqID,
           status: "committed",
           committed: true,
-          items: [{ action: "configure", nodeID: initialTable.id, fieldID: fid, definitionETag: "d2", status: "applied" }],
+          items: [{ action: "configure", nodeID: initialTable.id, fieldID: fid, definitionETag: nextETag, status: "applied" }],
         });
       }
       return ok({
         requestID: reqID,
         status: "committed",
         committed: true,
-        items: [{ action: "tableSettings", nodeID: initialTable.id, definitionETag: "d2", status: "applied" }],
+        items: [{ action: "tableSettings", nodeID: initialTable.id, definitionETag: nextETag, status: "applied" }],
       });
     });
 
     vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
       const body = (options as { body: Record<string, unknown> }).body;
+      if (String(path).includes("/rows/query")) {
+        return ok({
+          kind: "aggregate",
+          items: [
+            { group: { fld_status: "opt_open" }, n: 12 },
+            { group: { fld_status: "opt_done" }, n: 5 },
+          ],
+          pagination: { has_more_before: false, has_more_after: false },
+        });
+      }
       postCalls.push({ path: String(path), body });
       const reqID = String(body.requestID ?? "req_post");
+      etagCounter++;
       return ok({
         requestID: reqID,
         status: "committed",
         committed: true,
-        items: [{ action: "add", nodeID: initialTable.id, fieldID: "fld_created", definitionETag: "d2", status: "applied" }],
+        items: [{ action: "add", nodeID: initialTable.id, fieldID: "fld_created", definitionETag: `d${etagCounter}`, status: "applied" }],
+      });
+    });
+
+    vi.spyOn(client, "DELETE").mockImplementation(async (_path, options) => {
+      const header = (options as { params?: { header?: Record<string, unknown> } }).params?.header ?? {};
+      deleteHeaders.push(header);
+      return ok({
+        requestID: String(header["Idempotency-Key"] ?? "req_del"),
+        status: "committed",
+        committed: true,
+        items: [{ action: "deleteTable", nodeID: initialTable.id, status: "applied" }],
       });
     });
 
@@ -117,7 +147,16 @@ describe("3-Tab TableSettings & Shared FieldConfigForm (AC-4)", () => {
         table.defaultView,
         false,
         async (item) => {
-          const next = { ...table, definitionETag: item?.definitionETag ?? table.definitionETag };
+          const lastPatch = patchCalls[patchCalls.length - 1];
+          const next: Table = {
+            ...table,
+            definitionETag: item?.definitionETag ?? table.definitionETag,
+          };
+          if (lastPatch?.path === "/api/v1/workspace/tables/{id}") {
+            if (typeof lastPatch.body.name === "string") next.name = lastPatch.body.name;
+            if (lastPatch.body.primary !== undefined) next.primary = lastPatch.body.primary as string | null;
+            if (Array.isArray(lastPatch.body.fullText)) next.fullText = lastPatch.body.fullText as string[];
+          }
           if (item?.fieldID === "fld_created") {
             next.fields = [...table.fields, rowField("fld_created", "Region", "text")];
           }
@@ -132,46 +171,52 @@ describe("3-Tab TableSettings & Shared FieldConfigForm (AC-4)", () => {
     render(<Harness />);
 
     const dialog = within(await screen.findByRole("dialog"));
-    expect(dialog.getAllByRole("tab")).toHaveLength(3);
+    expect(dialog.getAllByRole("tab")).toHaveLength(5);
 
     const nameInput = dialog.getByRole("textbox", { name: wt("Name") });
     await user.clear(nameInput);
-    await user.type(nameInput, "Enterprise Orders");
-    await user.selectOptions(dialog.getByRole("combobox", { name: wt("Primary") }), "fld_notes");
+    await user.type(nameInput, "Enterprise Orders{Enter}");
+    await waitFor(() => expect(patchCalls.some((c) => c.body.name === "Enterprise Orders")).toBe(true));
 
-    await user.click(dialog.getByRole("tab", { name: wt("SettingsTabAdvanced") }));
+    await user.click(dialog.getByRole("combobox", { name: wt("Primary") }));
+    await user.click(await screen.findByRole("option", { name: "Notes" }));
+
+    await user.click(dialog.getByRole("tab", { name: new RegExp(wt("SettingsTabSearchIndex")) }));
     const autoSection = within(dialog.getByRole("region", { name: wt("AutoIndexes") }));
     expect(autoSection.getByText("wsai_orders_status")).toBeTruthy();
     expect(autoSection.getByText("Status")).toBeTruthy();
     expect(autoSection.getByText(wt("AutoIndexPriorityMatch"))).toBeTruthy();
 
-    await user.click(dialog.getByRole("checkbox", { name: `${wt("FullText")} Notes` }));
-
-    await user.click(dialog.getByRole("button", { name: wt("Save") }));
-    await waitFor(() => expect(patchCalls.some((c) => c.path === "/api/v1/workspace/tables/{id}")).toBe(true));
-    const tableSettingsBody = patchCalls.find((c) => c.path === "/api/v1/workspace/tables/{id}")!.body;
-    expect(tableSettingsBody).toMatchObject({
-      name: "Enterprise Orders",
+    await user.click(dialog.getByRole("switch", { name: `${wt("FullText")} Notes` }));
+    await user.click(dialog.getByRole("button", { name: wt("SettingsApplyChanges") }));
+    await waitFor(() => expect(patchCalls.some((c) => c.body.primary === "fld_notes")).toBe(true));
+    const applyCall = patchCalls.find((c) => c.body.primary === "fld_notes")!;
+    expect(applyCall.body).toMatchObject({
       primary: "fld_notes",
       fullText: ["fld_name", "fld_notes"],
     });
-    expect(tableSettingsBody).not.toHaveProperty("recordPage");
+    expect(applyCall.body).not.toHaveProperty("recordPage");
 
-    await user.click(dialog.getByRole("tab", { name: wt("SettingsTabFields") }));
+    await user.click(dialog.getByRole("tab", { name: new RegExp(wt("SettingsTabFields")) }));
     const search = dialog.getByRole("textbox", { name: wt("SearchFields") });
     await user.type(search, "Notes");
-    expect(dialog.queryByText("Amount")).toBeNull();
-    expect(dialog.getByText("Notes")).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: `${wt("EditProperty")} Amount` })).toBeNull();
+    expect(dialog.getByRole("button", { name: `${wt("EditProperty")} Notes` })).toBeTruthy();
     await user.clear(search);
 
     await user.click(dialog.getByRole("button", { name: `${wt("EditProperty")} Notes` }));
     const fieldForm = within(dialog.getByTestId("field-config-form-fld_notes"));
-    await user.type(fieldForm.getByRole("textbox", { name: wt("Description") }), "Long meeting notes");
-    await user.click(fieldForm.getByRole("button", { name: wt("Save") }));
+    await user.type(fieldForm.getByRole("textbox", { name: wt("Description") }), "Long meeting notes{Enter}");
     await waitFor(() => expect(patchCalls.some((c) => c.path === "/api/v1/workspace/tables/{id}/fields/{fid}")).toBe(true));
     expect(patchCalls.find((c) => c.path === "/api/v1/workspace/tables/{id}/fields/{fid}")!.body).toMatchObject({
       description: "Long meeting notes",
     });
+
+    await user.click(dialog.getByRole("button", { name: `${wt("EditProperty")} Status` }));
+    const statusForm = within(dialog.getByTestId("field-config-form-fld_status"));
+    expect(await statusForm.findByText(/12/)).toBeTruthy();
+    expect(statusForm.getByDisplayValue("Open")).toBeTruthy();
+    expect(statusForm.getByDisplayValue("Done")).toBeTruthy();
 
     await user.click(dialog.getByRole("button", { name: wt("SyncFieldOrderToView") }));
     await waitFor(() => expect(patchCalls.some((c) => c.path === "/api/v1/workspace/tables/{id}/views/{vid}")).toBe(true));
@@ -180,15 +225,25 @@ describe("3-Tab TableSettings & Shared FieldConfigForm (AC-4)", () => {
     });
 
     await user.click(dialog.getByRole("button", { name: wt("NewField") }));
-    await user.type(dialog.getByRole("textbox", { name: wt("PropertyName") }), "Region");
-    await user.click(dialog.getByRole("button", { name: wt("AddField") }));
+    const newFieldPop = await screen.findByRole("dialog", { name: wt("NewField") });
+    await user.type(within(newFieldPop).getByRole("textbox", { name: wt("PropertyName") }), "Region");
+    await user.click(within(newFieldPop).getByRole("button", { name: wt("AddField") }));
     await waitFor(() => expect(postCalls).toHaveLength(1));
     expect(postCalls[0].body).toMatchObject({
       field: { name: "Region", kind: "text" },
     });
+
+    await user.click(dialog.getByRole("tab", { name: new RegExp(wt("SettingsTabDanger")) }));
+    await user.click(dialog.getByRole("button", { name: wt("DeleteTable") }));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    const confirmDeleteBtns = dialog.getAllByRole("button", { name: wt("DeleteTable") });
+    await user.click(confirmDeleteBtns[confirmDeleteBtns.length - 1]);
+    await waitFor(() => expect(deleteHeaders).toHaveLength(1));
+    const key = String(deleteHeaders[0]["Idempotency-Key"]);
+    expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
   });
 
-  it("shares FieldConfigForm with the column header Edit property dialog", async () => {
+  it("shares unified FieldConfigForm with the column header Edit property dialog", async () => {
     const user = userEvent.setup();
     const initialTable = makeSettingsTable();
 
@@ -209,16 +264,18 @@ describe("3-Tab TableSettings & Shared FieldConfigForm (AC-4)", () => {
 
     const form = await screen.findByTestId("field-config-form-fld_status");
     expect(within(form).getByDisplayValue("Status")).toBeTruthy();
-    expect(within(form).getByText("Open")).toBeTruthy();
-    expect(within(form).getByText("Done")).toBeTruthy();
+    expect(within(form).getByDisplayValue("Open")).toBeTruthy();
+    expect(within(form).getByDisplayValue("Done")).toBeTruthy();
   });
 
-  it("keeps TableSettings open on Tab 2 and collapses the inline form after saving a field", async () => {
+  it("keeps TableSettings open on Fields master-detail with initialTab fields:<id> and preserves unrelated drafts across refresh", async () => {
     const user = userEvent.setup();
     const initialTable = makeSettingsTable();
+    const patchCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
 
-    vi.spyOn(client, "PATCH").mockImplementation(async (_path, options) => {
+    vi.spyOn(client, "PATCH").mockImplementation(async (path, options) => {
       const body = (options as { body: Record<string, unknown> }).body;
+      patchCalls.push({ path: String(path), body });
       return ok({
         requestID: String(body.requestID ?? "req_tab2"),
         status: "committed",
@@ -227,8 +284,16 @@ describe("3-Tab TableSettings & Shared FieldConfigForm (AC-4)", () => {
       });
     });
 
+    let triggerExternalRefresh: (() => void) | undefined;
+
     function ModalTab2Harness() {
       const [table, setTable] = useState(initialTable);
+      triggerExternalRefresh = () =>
+        setTable((prev) => ({
+          ...prev,
+          definitionETag: "d2",
+          fields: prev.fields.map((f) => (f.id === "fld_notes" ? { ...f, name: "Meeting Notes" } : f)),
+        }));
       const tools = useTableTools(
         table,
         table.defaultView,
@@ -237,7 +302,6 @@ describe("3-Tab TableSettings & Shared FieldConfigForm (AC-4)", () => {
           const next = {
             ...table,
             definitionETag: item?.definitionETag ?? table.definitionETag,
-            fields: table.fields.map((f) => (f.id === "fld_notes" ? { ...f, description: "Updated inline" } : f)),
           };
           setTable(next);
           return next;
@@ -246,7 +310,7 @@ describe("3-Tab TableSettings & Shared FieldConfigForm (AC-4)", () => {
       );
       return (
         <>
-          <button type="button" onClick={() => tools.open("TableSettings", "fields")}>
+          <button type="button" onClick={() => tools.open("TableSettings", "fields:fld_notes")}>
             OpenTableSettingsFields
           </button>
           <TableTools table={table} view={table.defaultView} tools={tools} rowsKey={table.definitionETag} />
@@ -258,95 +322,21 @@ describe("3-Tab TableSettings & Shared FieldConfigForm (AC-4)", () => {
     await user.click(screen.getByRole("button", { name: "OpenTableSettingsFields" }));
 
     const dialog = within(await screen.findByRole("dialog"));
-    expect(dialog.getByRole("tab", { name: wt("SettingsTabFields") }).getAttribute("aria-selected")).toBe("true");
+    expect(dialog.getByRole("tab", { name: new RegExp(wt("SettingsTabFields")) }).getAttribute("aria-selected")).toBe("true");
 
-    await user.click(dialog.getByRole("button", { name: `${wt("EditProperty")} Notes` }));
     const fieldForm = within(dialog.getByTestId("field-config-form-fld_notes"));
-    await user.type(fieldForm.getByRole("textbox", { name: wt("Description") }), "Updated inline");
-    await user.click(fieldForm.getByRole("button", { name: wt("Save") }));
+    await user.type(fieldForm.getByRole("textbox", { name: wt("Description") }), "Draft in progress");
+    act(() => {
+      triggerExternalRefresh?.();
+    });
 
-    await waitFor(() => expect(dialog.queryByTestId("field-config-form-fld_notes")).toBeNull());
+    await waitFor(() => expect((fieldForm.getByRole("textbox", { name: wt("PropertyName") }) as HTMLInputElement).value).toBe("Meeting Notes"));
+    expect((fieldForm.getByRole("textbox", { name: wt("Description") }) as HTMLInputElement).value).toBe("Draft in progress");
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(dialog.getByRole("tab", { name: wt("SettingsTabFields") }).getAttribute("aria-selected")).toBe("true");
+    expect(patchCalls).toHaveLength(0);
   });
 
-  it("Opus M2: refreshes unmodified drafts when Tab 2 changes primary so saving Advanced does not revert primary", async () => {
-    const user = userEvent.setup();
-    const initialTable = makeSettingsTable();
-    const patchCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
-
-    vi.spyOn(client, "PATCH").mockImplementation(async (path, options) => {
-      const body = (options as { body: Record<string, unknown> }).body;
-      patchCalls.push({ path: String(path), body });
-      const nextETag = patchCalls.length === 1 ? "d2" : "d3";
-      return ok({
-        requestID: String(body.requestID ?? "req_m2"),
-        status: "committed",
-        committed: true,
-        items: [{ action: "tableSettings", nodeID: initialTable.id, definitionETag: nextETag, status: "applied" }],
-      });
-    });
-
-    function PrimaryFlowHarness() {
-      const [table, setTable] = useState(initialTable);
-      const tools = useTableTools(
-        table,
-        table.defaultView,
-        false,
-        async (item) => {
-          const lastBody = patchCalls[patchCalls.length - 1]?.body ?? {};
-          const nextPrimary = typeof lastBody.primary === "string" || lastBody.primary === null
-            ? (lastBody.primary as string | null)
-            : table.primary;
-          const next: Table = {
-            ...table,
-            definitionETag: item?.definitionETag ?? table.definitionETag,
-            primary: nextPrimary,
-            fields: table.fields.map((f) => ({ ...f, primary: f.id === nextPrimary })),
-          };
-          setTable(next);
-          return next;
-        },
-        () => {},
-      );
-      return (
-        <>
-          <button type="button" onClick={() => tools.open("TableSettings", "fields")}>
-            OpenSettingsTab2
-          </button>
-          <TableTools table={table} view={table.defaultView} tools={tools} rowsKey={table.definitionETag} />
-        </>
-      );
-    }
-
-    render(<PrimaryFlowHarness />);
-    await user.click(screen.getByRole("button", { name: "OpenSettingsTab2" }));
-    const dialog = within(await screen.findByRole("dialog"));
-
-    await user.click(dialog.getByRole("button", { name: `${wt("EditProperty")} Notes` }));
-    const fieldForm = within(dialog.getByTestId("field-config-form-fld_notes"));
-    await user.click(fieldForm.getByRole("button", { name: wt("Primary") }));
-    await waitFor(() => expect(patchCalls).toHaveLength(1));
-    expect(patchCalls[0].body).toMatchObject({ primary: "fld_notes" });
-
-    await user.click(dialog.getByRole("tab", { name: wt("SettingsTabGeneral") }));
-    const primarySelect = dialog.getByRole("combobox", { name: wt("Primary") }) as HTMLSelectElement;
-    expect(primarySelect.value).toBe("fld_notes");
-    expect((dialog.getByRole("button", { name: wt("Save") }) as HTMLButtonElement).disabled).toBe(true);
-
-    await user.click(dialog.getByRole("tab", { name: wt("SettingsTabAdvanced") }));
-    await user.click(dialog.getByRole("checkbox", { name: `${wt("FullText")} Notes` }));
-    await user.click(dialog.getByRole("button", { name: wt("Save") }));
-
-    await waitFor(() => expect(patchCalls).toHaveLength(2));
-    expect(patchCalls[1].body).toMatchObject({
-      ifDefinitionETag: "d2",
-      fullText: ["fld_name", "fld_notes"],
-    });
-    expect(patchCalls[1].body).not.toHaveProperty("primary");
-  });
-
-  it("Opus M2: strips deleted fields from dirty fullText draft when definitionETag advances", async () => {
+  it("strips deleted fields from dirty fullText draft when definitionETag advances", async () => {
     const user = userEvent.setup();
     const base = makeSettingsTable();
     const initialTable: Table = {
@@ -398,15 +388,142 @@ describe("3-Tab TableSettings & Shared FieldConfigForm (AC-4)", () => {
     render(<DeleteFieldSyncHarness />);
     const dialog = within(await screen.findByRole("dialog"));
 
-    await user.click(dialog.getByRole("tab", { name: wt("SettingsTabAdvanced") }));
-    await user.click(dialog.getByRole("checkbox", { name: `${wt("FullText")} Summary` }));
+    await user.click(dialog.getByRole("tab", { name: new RegExp(wt("SettingsTabSearchIndex")) }));
+    await user.click(dialog.getByRole("switch", { name: `${wt("FullText")} Summary` }));
 
     act(() => {
       triggerDeleteNotes?.();
     });
 
-    await user.click(dialog.getByRole("button", { name: wt("Save") }));
+    await user.click(dialog.getByRole("button", { name: wt("SettingsApplyChanges") }));
     await waitFor(() => expect(patchCalls).toHaveLength(1));
-    expect(patchCalls[0].body.fullText).toEqual(["fld_name", "fld_summary"]);
+    expect(patchCalls[0].body).toMatchObject({
+      ifDefinitionETag: "d2",
+      fullText: ["fld_name", "fld_summary"],
+    });
+  });
+
+  it("exits inline delete confirmation on Escape before closing TableSettings dialog", async () => {
+    const user = userEvent.setup();
+    const initialTable = makeSettingsTable();
+    const onCloseSpy = vi.fn();
+
+    function EscapeHarness() {
+      const tools = useTableTools(initialTable, initialTable.defaultView, false, async () => initialTable, () => {});
+      return <TableSettings table={initialTable} view={initialTable.defaultView} tools={{ ...tools, close: onCloseSpy }} initialTab="danger" />;
+    }
+
+    render(<EscapeHarness />);
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: wt("DeleteTable") }));
+    expect(dialog.getByText(wt("SettingsDeleteConfirmInline"))).toBeTruthy();
+
+    await user.keyboard("{Escape}");
+    expect(dialog.queryByText(wt("SettingsDeleteConfirmInline"))).toBeNull();
+    expect(onCloseSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("TableSettingsSaveQueue", () => {
+  it("coalesces duplicate pending keys, chains definitionETag, retries once on safe 409, and reports inline conflict when server changed target prop", async () => {
+    const base = makeSettingsTable();
+    let currentServerTable: Table = { ...base, definitionETag: "d1", name: "Orders" };
+    const sent: Array<{ etag: string; value: string }> = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const queue = new TableSettingsSaveQueue({
+      getDefinitionETag: () => currentServerTable.definitionETag,
+      readLatestTable: async () => currentServerTable,
+    });
+
+    queue.enqueue<string>({
+      key: "table:name",
+      baseline: "Orders",
+      readServerValue: (t) => t.name,
+      execute: async (etag, reqID) => {
+        sent.push({ etag, value: "First" });
+        await firstGate;
+        currentServerTable = { ...currentServerTable, name: "First", definitionETag: "d2" };
+        return {
+          requestID: reqID,
+          status: "committed",
+          committed: true,
+          items: [{ nodeID: base.id, action: "tableSettings", status: "applied", definitionETag: "d2" }],
+        } as Receipt;
+      },
+    });
+
+    queue.enqueue<string>({
+      key: "field:fld_notes:desc",
+      baseline: "",
+      readServerValue: (t) => t.fields.find((f) => f.id === "fld_notes")?.description ?? "",
+      execute: async (etag, reqID) => {
+        sent.push({ etag, value: "ShouldBeCoalesced" });
+        return { requestID: reqID, atomicity: "atomic", status: "committed", committed: true, items: [] } as Receipt;
+      },
+    });
+
+    let safeRetryCommitted = false;
+    queue.enqueue<string>({
+      key: "field:fld_notes:desc",
+      baseline: "ignored-coalesced-baseline",
+      readServerValue: (t) => t.fields.find((f) => f.id === "fld_notes")?.description ?? "",
+      execute: async (etag, reqID) => {
+        sent.push({ etag, value: "FinalDesc" });
+        if (etag === "d2") {
+          currentServerTable = { ...currentServerTable, definitionETag: "d3" };
+          throw new ApiError(409, "conflict", "", { code: "etag_conflict" }, "etag_conflict");
+        }
+        currentServerTable = {
+          ...currentServerTable,
+          definitionETag: "d4",
+          fields: currentServerTable.fields.map((f) =>
+            f.id === "fld_notes" ? { ...f, description: "FinalDesc" } : f,
+          ),
+        };
+        return {
+          requestID: reqID,
+          status: "committed",
+          committed: true,
+          items: [{ nodeID: base.id, action: "configure", status: "applied", definitionETag: "d4" }],
+        } as Receipt;
+      },
+      onCommitted: () => {
+        safeRetryCommitted = true;
+      },
+    });
+
+    let conflictReported = "";
+    queue.enqueue<string>({
+      key: "table:name:conflict",
+      baseline: "StaleName",
+      readServerValue: (t) => t.name,
+      execute: async (etag, reqID) => {
+        sent.push({ etag, value: "WillConflict" });
+        return {
+          requestID: reqID,
+          status: "failed",
+          error: { code: "etag_conflict", message: "Changed elsewhere" },
+        } as Receipt;
+      },
+      onConflict: (_latest, message) => {
+        conflictReported = message;
+      },
+    });
+
+    releaseFirst();
+
+    await waitFor(() => expect(queue.pendingCount).toBe(0));
+    expect(safeRetryCommitted).toBe(true);
+    expect(conflictReported).toBe("Changed elsewhere");
+    expect(sent).toEqual([
+      { etag: "d1", value: "First" },
+      { etag: "d2", value: "FinalDesc" },
+      { etag: "d3", value: "FinalDesc" },
+      { etag: "d4", value: "WillConflict" },
+    ]);
   });
 });

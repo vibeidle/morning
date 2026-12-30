@@ -36,16 +36,83 @@ const SCALAR_HEADER_KINDS = new Set([
 
 const RELATION_OR_ASSET_KINDS = new Set(["relation", "attachment", "file"]);
 
+export type EffectiveRecordPageMode = "side_peek" | "full_page";
+
 export function effectiveRecordPageMode(
   config: RecordPageConfig | undefined,
   fullPage?: boolean,
-): RecordPageMode {
+): EffectiveRecordPageMode {
   if (fullPage) return "full_page";
   const mode = config?.mode;
-  if (mode === "center_modal" || mode === "full_page" || mode === "side_peek") {
-    return mode;
+  if (mode === "center_modal" || mode === "full_page") {
+    return "full_page";
   }
   return "side_peek";
+}
+
+/**
+ * Classifies whether a text field should render as a full-width long-text reading section
+ * or a compact top property based on view-independent sample rows.
+ */
+export function classifyTextFieldDisplay(
+  field: FieldInfo,
+  sampleValues: readonly unknown[],
+  truncatedCount = 0,
+): "long" | "short" {
+  const explicit = (field.config as { display?: unknown } | undefined)?.display;
+  if (explicit === "long" || explicit === "short") return explicit;
+  if (field.kind !== "text") return "short";
+  const nonEmpty: string[] = [];
+  for (const val of sampleValues) {
+    if (typeof val === "string" && val.trim().length > 0) {
+      nonEmpty.push(val);
+    }
+  }
+  const safeTruncated = Math.max(0, Math.floor(truncatedCount));
+  const totalNonEmpty = Math.max(nonEmpty.length, safeTruncated);
+  if (totalNonEmpty === 0) return "short";
+  let longByText = 0;
+  for (const text of nonEmpty) {
+    if (text.length >= 120 || (text.includes("\n") && text.length >= 40)) {
+      longByText++;
+    }
+  }
+  const longCount = Math.max(longByText, safeTruncated);
+  return longCount / totalNonEmpty >= 0.2 ? "long" : "short";
+}
+
+/**
+ * Converts standalone CJK bracketed heading lines outside fenced code blocks
+ * into Markdown H3 headings for display-only rendering without mutating stored text.
+ */
+export function formatRecordLongTextForMarkdown(raw: string): string {
+  const lines = raw.replace(/\r\n?/g, "\n").split("\n");
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
+  const out = lines.map((line) => {
+    const trimmed = line.trim();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      const ch = marker[0] as "`" | "~";
+      if (!fenceChar) {
+        fenceChar = ch;
+        fenceLen = marker.length;
+      } else if (fenceChar === ch && marker.length >= fenceLen && trimmed.slice(marker.length).trim() === "") {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      return line;
+    }
+    if (!fenceChar) {
+      const headingMatch = /^【([^】\n]{1,40})】$/.exec(trimmed);
+      if (headingMatch) {
+        return `### ${headingMatch[1].trim()}`;
+      }
+    }
+    return line;
+  });
+  return out.join("\n");
 }
 
 export function resolveRecordPageTitleField(

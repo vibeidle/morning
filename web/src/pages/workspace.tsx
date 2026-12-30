@@ -1,5 +1,5 @@
 import { useCallback, useContext, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClientContext, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDownWideNarrow,
   AtSign,
@@ -71,7 +71,7 @@ import {
 } from "@/lib/workspace";
 import {
   afterCursor,
-  readWorkspaceNodes,
+  readAllWorkspaceDirectories,
   useDebouncedValue,
   useWorkspaceListing,
   useWorkspaceNodes,
@@ -174,7 +174,8 @@ export function WorkspaceSearch({
   initialQuery?: string;
 }) {
   useLocale();
-  const principal = useCachedPrincipal();
+  const queryClient = useContext(QueryClientContext);
+  const principal = queryClient?.getQueryData<{ admin?: boolean } | null>(["me"]);
   const readOnlySession = principal?.admin === false;
   const visibleKindOptions = readOnlySession
     ? SEARCH_KIND_OPTIONS.filter((option) => option.id !== "plugin")
@@ -627,7 +628,7 @@ function WorkspaceContent({
   const debouncedSearch = useDebouncedValue(trimmedSearch, 150);
   const rootDirectoriesQuery = useQuery({
     queryKey: workspaceKeys.railDirectories(),
-    queryFn: ({ signal }) => readWorkspaceNodes({ kind: "directory", sort: "name_asc", limit: 200 }, signal),
+    queryFn: ({ signal }) => readAllWorkspaceDirectories(signal),
     enabled: isFlatBrowse && listView === "all",
     staleTime: 10_000,
     retry: false,

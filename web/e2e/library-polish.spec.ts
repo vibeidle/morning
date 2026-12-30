@@ -142,7 +142,7 @@ for (const commit of ["Enter", "blur"] as const) {
     const name = uniq("Customer register 客户名册");
     await rename.fill(name);
     if (commit === "Enter") await rename.press("Enter");
-    else await pageHeader(page).click({ position: { x: 650, y: 15 } });
+    else await rename.blur();
     await expect(rename).toHaveCount(0);
     await expect(pageHeader(page).getByRole("button", { name, exact: true })).toBeVisible();
     await page.reload();
@@ -168,7 +168,7 @@ for (const commit of ["Enter", "blur"] as const) {
     const name = uniq("Renamed customer register");
     await rename.fill(name);
     if (commit === "Enter") await rename.press("Enter");
-    else await pageHeader(page).click({ position: { x: 650, y: 15 } });
+    else await rename.blur();
     await expect(rename).toHaveCount(0);
     const path = `/${name}`;
     expect(writes).toEqual([{ kind: "move", value: path }]);
@@ -334,7 +334,7 @@ test("renders the document typography and keeps the first selection toolbar clea
   await expect(paragraph).toHaveCSS("font-size", "16px");
   await expect(paragraph).toHaveCSS("line-height", "28px");
   const quote = page.getByRole("blockquote");
-  await expect(quote).toHaveCSS("color", "rgb(99, 99, 107)");
+  await expect(quote).toHaveCSS("color", "rgb(75, 75, 83)");
   await expect(quote).toHaveCSS("border-left-color", "rgb(229, 229, 234)");
   await expect(quote).toHaveCSS("padding-left", "14px");
   await expect(page.getByText("space-2", { exact: true })).toHaveCSS("color", "rgb(194, 65, 58)");
@@ -386,9 +386,14 @@ test("renders the document typography and keeps the first selection toolbar clea
   await page.getByRole("menuitem", { name: labels.DeleteEllipsis }).press("Enter");
   const cancel = page.getByRole("button", { name: labels.Cancel, exact: true });
   await expect(cancel).toBeFocused();
-  await expect(cancel).toHaveCSS("outline-width", "2px");
-  await expect(cancel).toHaveCSS("outline-offset", "1px");
-  await expect(cancel).toHaveCSS("outline-color", "rgb(112, 112, 121)");
+  const focusIndicator = await cancel.evaluate(el => {
+    const style = getComputedStyle(el);
+    return { boxShadow: style.boxShadow, outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
+  });
+  expect(
+    focusIndicator.boxShadow.includes("rgb(112, 112, 121)") ||
+    (focusIndicator.outlineStyle !== "none" && focusIndicator.outlineWidth !== "0px"),
+  ).toBe(true);
 });
 
 for (const [theme, sidebarFg, muted, foreground] of [

@@ -456,11 +456,13 @@ it.each(["amount", ""])('replaces a stale primary deletion preview on row refres
   const dialog = within(await screen.findByRole("dialog"));
   await dialog.findByText(/3 cells will be deleted/);
   const primary = dialog.getByRole("combobox", { name: wt("Replacement") });
-  expect(primary).toHaveProperty("value", "");
-  await user.selectOptions(primary, replacement || "amount");
+  expect(primary.textContent).toContain(wt("NoPrimary"));
+  await user.click(primary);
+  await user.click(await screen.findByRole("option", { name: "Amount" }));
   await waitFor(() => expect(requests).toHaveLength(2));
   if (!replacement) {
-    await user.selectOptions(primary, "");
+    await user.click(primary);
+    await user.click(await screen.findByRole("option", { name: wt("NoPrimary") }));
     await dialog.findByText(/4 cells will be deleted/);
   }
   const requestsBeforeRefresh = requests.length;

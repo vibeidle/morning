@@ -234,7 +234,8 @@ it("BoardView uses single /rows/window batch + exact readStats counts, switches 
   expect(screen.queryByRole("combobox", { name: wt("CoverField") })).toBeNull();
   await user.click(screen.getByRole("button", { name: wt("ViewConfig") }));
   const coverSelect = await screen.findByRole("combobox", { name: wt("CoverField") });
-  await user.selectOptions(coverSelect, "fld_cover");
+  await user.click(coverSelect);
+  await user.click(await screen.findByRole("option", { name: "Cover" }));
 
   await waitFor(() => expect(viewPatches).toHaveLength(1));
   expect(viewPatches[0]).toMatchObject({ ifViewETag: "vb_1", coverFieldID: "fld_cover" });

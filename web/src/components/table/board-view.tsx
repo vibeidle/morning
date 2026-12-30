@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightLeft, Calendar } from "lucide-react";
+import { ArrowRightLeft, Calendar, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/menu";
 import { client, errorMessage, type Schemas } from "@/lib/api";
@@ -76,6 +76,7 @@ function BoardCard({
   currentLaneID,
   chipFields,
   messageFields,
+  summaryField,
   moving,
   readOnly,
   onOpenRow,
@@ -92,6 +93,7 @@ function BoardCard({
   currentLaneID: string;
   chipFields: FieldInfo[];
   messageFields: FieldInfo[];
+  summaryField?: FieldInfo;
   moving: boolean;
   readOnly: boolean;
   onOpenRow: (rowID: string) => void;
@@ -100,6 +102,8 @@ function BoardCard({
   onDragEnd: () => void;
 }) {
   const title = rowTitle(table, row, wt("Untitled"), refs);
+  const summaryRaw = summaryField ? row.values[summaryField.id] : undefined;
+  const summaryText = typeof summaryRaw === "string" ? summaryRaw.replace(/\s+/g, " ").trim() : "";
   const currentOptionID = currentLaneID === UNSET_LANE_ID ? undefined : currentLaneID;
   const moveTargets = lanes.filter(lane => lane.id !== currentLaneID);
   const cover = resolveBoardCover(row, coverFieldID, refs);
@@ -180,6 +184,12 @@ function BoardCard({
           )}
         </div>
 
+        {summaryText && (
+          <p className="mt-1.5 line-clamp-2 text-xs leading-[1.45] text-muted-foreground">
+            {summaryText}
+          </p>
+        )}
+
         {chipFields.length > 0 && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {chipFields.map(field => {
@@ -252,6 +262,7 @@ function BoardLaneShell({
   onLoadMore,
   chipFields,
   messageFields,
+  summaryField,
   movingRowID,
   readOnly,
   dragging,
@@ -260,6 +271,7 @@ function BoardLaneShell({
   onDragStart,
   onDragEnd,
   onDropOnLane,
+  onCreateInLane,
 }: {
   table: Table;
   groupField: FieldInfo;
@@ -277,6 +289,7 @@ function BoardLaneShell({
   onLoadMore: () => void;
   chipFields: FieldInfo[];
   messageFields: FieldInfo[];
+  summaryField?: FieldInfo;
   movingRowID?: string;
   readOnly: boolean;
   dragging?: DragPayload;
@@ -285,6 +298,7 @@ function BoardLaneShell({
   onDragStart: (payload: DragPayload) => void;
   onDragEnd: () => void;
   onDropOnLane: (payload: DragPayload, targetLane: LaneSpec) => void;
+  onCreateInLane?: (initialValues: Record<string, unknown>) => void;
 }) {
   const [dragOver, setDragOver] = useState(false);
 
@@ -352,6 +366,7 @@ function BoardLaneShell({
               currentLaneID={lane.id}
               chipFields={chipFields}
               messageFields={messageFields}
+              summaryField={summaryField}
               moving={movingRowID === row.rowID}
               readOnly={readOnly}
               onOpenRow={onOpenRow}
@@ -374,6 +389,22 @@ function BoardLaneShell({
           </Button>
         )}
       </div>
+      {!readOnly && groupField.writable && onCreateInLane && (
+        <div className="shrink-0 border-t border-border/50 p-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            data-board-add-card={lane.id}
+            aria-label={`${wt("BoardAddCard")} · ${lane.label}`}
+            className="h-7 w-full justify-start gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => onCreateInLane(lane.optionID ? { [groupField.id]: lane.optionID } : {})}
+          >
+            <Plus className="size-3.5" aria-hidden />
+            <span>{wt("BoardAddCard")}</span>
+          </Button>
+        </div>
+      )}
     </section>
   );
 }
@@ -398,6 +429,7 @@ function BoardLane({
   cardFieldIDs,
   chipFields,
   messageFields,
+  summaryField,
   movingRowID,
   readOnly,
   dragging,
@@ -406,6 +438,7 @@ function BoardLane({
   onDragStart,
   onDragEnd,
   onDropOnLane,
+  onCreateInLane,
 }: {
   table: Table;
   view: View;
@@ -426,6 +459,7 @@ function BoardLane({
   cardFieldIDs: string[];
   chipFields: FieldInfo[];
   messageFields: FieldInfo[];
+  summaryField?: FieldInfo;
   movingRowID?: string;
   readOnly: boolean;
   dragging?: DragPayload;
@@ -434,6 +468,7 @@ function BoardLane({
   onDragStart: (payload: DragPayload) => void;
   onDragEnd: () => void;
   onDropOnLane: (payload: DragPayload, targetLane: LaneSpec) => void;
+  onCreateInLane?: (initialValues: Record<string, unknown>) => void;
 }) {
   const filterKey = JSON.stringify(lane.filter);
   const sortKey = JSON.stringify(view.view.sort);
@@ -481,6 +516,7 @@ function BoardLane({
       onLoadMore={isLegacyMode ? () => void legacyQuery.fetchNextPage() : onBatchLoadMore}
       chipFields={chipFields}
       messageFields={messageFields}
+      summaryField={summaryField}
       movingRowID={movingRowID}
       readOnly={readOnly}
       dragging={dragging}
@@ -489,6 +525,7 @@ function BoardLane({
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onDropOnLane={onDropOnLane}
+      onCreateInLane={onCreateInLane}
     />
   );
 }
@@ -505,12 +542,14 @@ export function BoardView({
   filter,
   readOnly,
   onOpenRow,
+  onCreateInLane,
 }: {
   table: Table;
   view: View;
   filter?: TableFilter;
   readOnly: boolean;
   onOpenRow: (rowID: string) => void;
+  onCreateInLane?: (initialValues: Record<string, unknown>) => void;
   onPersistPresentation?: (patch: ViewPresentationPatch) => void;
 }) {
   useLocale();
@@ -554,15 +593,21 @@ export function BoardView({
     [visible],
   );
 
+  const summaryField = useMemo(
+    () => visible.find(field => field.kind === "text" && field.id !== table.primary),
+    [visible, table.primary],
+  );
+
   const cardFieldIDs = useMemo(() => {
     const ids = new Set<string>();
     if (table.primary) ids.add(table.primary);
     if (groupField) ids.add(groupField.id);
+    if (summaryField) ids.add(summaryField.id);
     for (const field of chipFields) ids.add(field.id);
     for (const field of messageFields) ids.add(field.id);
     for (const field of attachmentFields) ids.add(field.id);
     return [...ids];
-  }, [table.primary, groupField, chipFields, messageFields, attachmentFields]);
+  }, [table.primary, groupField, summaryField, chipFields, messageFields, attachmentFields]);
 
   const lanes = useMemo<LaneSpec[]>(() => {
     if (!groupField) return [];
@@ -815,6 +860,7 @@ export function BoardView({
               cardFieldIDs={cardFieldIDs}
               chipFields={chipFields}
               messageFields={messageFields}
+              summaryField={summaryField}
               movingRowID={movingRowID}
               readOnly={readOnly}
               dragging={dragging}
@@ -828,6 +874,7 @@ export function BoardView({
               onDropOnLane={(payload, targetLane) => {
                 void moveRow(payload.rowID, payload.fromOptionID, targetLane.optionID);
               }}
+              onCreateInLane={onCreateInLane}
             />
           );
         })}

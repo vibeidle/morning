@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, Copy, EyeOff, ListFilter, Pin, PinOff, SquarePen, Trash2, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input, NativeSelect } from "@/components/ui/form";
+import { Field, FormRow, Input, Switch } from "@/components/ui/form";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { ApiError, client, errorMessage, type Schemas } from "@/lib/api";
 import {
@@ -32,11 +32,13 @@ import { tableFieldTerm, tableText, wt, workspaceNoticeText, type WorkspaceNotic
 import { LocalizedError } from "@/locales/localized-error";
 import { shared } from "@/locales/shared";
 import { ProblemView, useWorkspaceWrite, WriteView } from "./write";
-import { LayoutEditor, TableSettings } from "./view-controls";
+import { LayoutEditor } from "./view-controls";
+import { TableSettings } from "./table-settings";
 import { FieldConfigForm } from "./field-config-form";
 import { CommandMenu } from "./command-menu";
 import { TablePickerCombobox } from "./table-picker-combobox";
 import { FieldIcon } from "@/components/table/field-icon";
+import { TableSelect } from "@/components/table/table-select";
 
 type PanelMode =
   | "Field"
@@ -613,6 +615,7 @@ export function TableTools({
           key={`${field.id}:${table.definitionETag}:FieldSettings`}
           title={`${tableText("EditProperty")}: ${field.name}`}
           close={tools.close}
+          className="w-[calc(100%-2rem)] max-w-[520px]"
         >
           <FieldConfigForm
             table={table}
@@ -620,6 +623,7 @@ export function TableTools({
             tools={tools}
             rowsKey={rowsKey}
             onCancel={tools.close}
+            onSaved={tools.close}
           />
         </ToolDialog>
       )}
@@ -922,25 +926,29 @@ function FieldEditor({
         <ConfigInputs kind={kind} config={config} set={set} currentTablePath={table.path} />
       )}
       {needsReplacement && (
-        <label>
-          {tableText("Replacement")}{" "}
-          <NativeSelect
-            value={replacement}
-            onChange={(event) => {
-              discard();
-              replace(event.target.value);
-            }}
-          >
-            <option value="">{tableText("NoPrimary")}</option>
-            {table.fields
-              .filter((entry) => entry.id !== field.id && primaryEligible(entry.kind, entry.config))
-              .map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.name}
-                </option>
-              ))}
-          </NativeSelect>
-        </label>
+        <Field label={tableText("Replacement")}>
+          {({ id }) => (
+            <TableSelect
+              id={id}
+              aria-label={tableText("Replacement")}
+              value={replacement}
+              options={[
+                { value: "", label: tableText("NoPrimary") },
+                ...table.fields
+                  .filter((entry) => entry.id !== field.id && primaryEligible(entry.kind, entry.config))
+                  .map((entry) => ({
+                    value: entry.id,
+                    label: entry.name,
+                    icon: <FieldIcon kind={entry.kind} className="size-3.5" />,
+                  })),
+              ]}
+              onChange={(nextValue) => {
+                discard();
+                replace(nextValue);
+              }}
+            />
+          )}
+        </Field>
       )}
       {loading && <p role="status">{tableText("Loading")}</p>}
       {!!error && (
@@ -958,7 +966,7 @@ function FieldEditor({
     </ToolDialog>
   );
 }
-function LossyChangeSamples({ impact }: { impact: Impact }) {
+export function LossyChangeSamples({ impact }: { impact: Impact }) {
   const count = impact.counts.clearCount;
   return <div className="pt-1 pb-2.5">
     {impact.samples.length > 0 && <div className="rounded-control bg-sidebar px-2.5 py-2 text-sm leading-[1.45]">{impact.samples.slice(0, 3).map(sample => <div key={sample.rowID} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 py-0.5"><span className="truncate">“{typeof sample.before === "string" ? sample.before : JSON.stringify(sample.before)}”</span><span className="text-faint">→ {tableText("EmptyAfterChange")}</span></div>)}
@@ -971,93 +979,121 @@ export function ConfigInputs({
   config,
   set,
   currentTablePath,
+  disabled = false,
+  onFormatCommit,
+  onDetailBlur,
 }: {
   kind: string;
   config: Config;
   set: (value: Config) => void;
   currentTablePath?: string;
+  disabled?: boolean;
+  onFormatCommit?: (next: Config) => void;
+  onDetailBlur?: (prop: "decimals" | "currency" | "timezone", next: Config) => void;
 }) {
   if (kind === "number")
     return (
-      <>
-        <label>
-          {tableText("Format")}{" "}
-          <NativeSelect
-            value={config.format ?? "plain"}
-            onChange={(event) =>
-              set({
-                format: event.target.value,
-                decimals: event.target.value === "integer" ? 0 : config.decimals,
-                ...(event.target.value === "currency" ? { currency: "CNY" } : {}),
-              })
-            }
-          >
-            {(["plain", "integer", "percent", "currency"] as const).map((format) => (
-              <option key={format} value={format}>
-                {tableFieldTerm(format)}
-              </option>
-            ))}
-          </NativeSelect>
-        </label>
-        <label>
-          {tableText("Decimals")}{" "}
-          <Input
-            type="number"
-            min="0"
-            step="1"
-            disabled={config.format === "integer"}
-            value={config.decimals ?? ""}
-            onChange={(event) =>
-              set({ ...config, decimals: event.target.value ? Number(event.target.value) : undefined })
-            }
-          />
-        </label>
+      <div className="grid gap-3">
+        <FormRow cols={2}>
+          <Field label={tableText("Format")}>
+            {({ id }) => (
+              <TableSelect
+                id={id}
+                aria-label={tableText("Format")}
+                value={config.format ?? "plain"}
+                disabled={disabled}
+                options={(["plain", "integer", "percent", "currency"] as const).map((format) => ({
+                  value: format,
+                  label: tableFieldTerm(format),
+                }))}
+                onChange={(nextFormat) => {
+                  const nextConfig: Config = {
+                    format: nextFormat,
+                    decimals: nextFormat === "integer" ? 0 : config.decimals,
+                    ...(nextFormat === "currency" ? { currency: config.currency || "CNY" } : {}),
+                  };
+                  set(nextConfig);
+                  onFormatCommit?.(nextConfig);
+                }}
+              />
+            )}
+          </Field>
+          <Field label={tableText("Decimals")}>
+            {({ id }) => (
+              <Input
+                id={id}
+                aria-label={tableText("Decimals")}
+                type="number"
+                min="0"
+                step="1"
+                disabled={disabled || config.format === "integer"}
+                value={config.decimals ?? ""}
+                onChange={(event) =>
+                  set({ ...config, decimals: event.target.value ? Number(event.target.value) : undefined })
+                }
+                onBlur={() => onDetailBlur?.("decimals", config)}
+              />
+            )}
+          </Field>
+        </FormRow>
         {config.format === "currency" && (
-          <label>
-            {tableText("Currency")}{" "}
-            <Input
-              value={config.currency ?? ""}
-              onChange={(event) => set({ ...config, currency: event.target.value.toUpperCase() })}
-            />
-          </label>
+          <Field label={tableText("Currency")}>
+            {({ id }) => (
+              <Input
+                id={id}
+                aria-label={tableText("Currency")}
+                disabled={disabled}
+                value={config.currency ?? ""}
+                onChange={(event) => set({ ...config, currency: event.target.value.toUpperCase() })}
+                onBlur={() => onDetailBlur?.("currency", config)}
+              />
+            )}
+          </Field>
         )}
-      </>
+      </div>
     );
   if (kind === "date")
     return (
-      <>
-        <label>
-          <input
-            type="checkbox"
+      <div className="grid gap-3">
+        <div className="flex items-center justify-between gap-2 rounded-control border border-border-subtle bg-background px-3 py-2">
+          <span className="text-sm font-medium text-foreground">{tableText("WithTime")}</span>
+          <Switch
+            aria-label={tableText("WithTime")}
             checked={!!config.withTime}
-            onChange={(event) =>
-              set(event.target.checked ? { withTime: true, timezone: "UTC" } : { withTime: false })
+            disabled={disabled}
+            onCheckedChange={(checked) =>
+              set(checked ? { withTime: true, timezone: config.timezone || "UTC" } : { withTime: false })
             }
-          />{" "}
-          {tableText("WithTime")}
-        </label>
+          />
+        </div>
         {config.withTime && (
-          <label>
-            {tableText("Timezone")}{" "}
-            <Input
-              value={config.timezone ?? "UTC"}
-              onChange={(event) => set({ ...config, timezone: event.target.value })}
-            />
-          </label>
+          <Field label={tableText("Timezone")}>
+            {({ id }) => (
+              <Input
+                id={id}
+                aria-label={tableText("Timezone")}
+                disabled={disabled}
+                value={config.timezone ?? "UTC"}
+                onChange={(event) => set({ ...config, timezone: event.target.value })}
+                onBlur={() => onDetailBlur?.("timezone", config)}
+              />
+            )}
+          </Field>
         )}
-      </>
+      </div>
     );
   if (kind === "file" || kind === "relation" || kind === "identity" || kind === "message" || kind === "session")
     return (
-      <>
-        <label>
-          <input
-            type="checkbox"
+      <div className="grid gap-3">
+        <div className="flex items-center justify-between gap-2 rounded-control border border-border-subtle bg-background px-3 py-2">
+          <span className="text-sm font-medium text-foreground">{tableText("Multiple")}</span>
+          <Switch
+            aria-label={tableText("Multiple")}
             checked={!!config.multiple}
-            onChange={(event) => set({ ...config, multiple: event.target.checked })}
-          />{" "}
-          {tableText("Multiple")}
-        </label>
+            disabled={disabled}
+            onCheckedChange={(checked) => set({ ...config, multiple: checked })}
+          />
+        </div>
         {kind === "relation" && (
           <RelationTarget
             id={typeof config.table === "string" ? config.table : ""}
@@ -1065,7 +1101,7 @@ export function ConfigInputs({
             currentTablePath={currentTablePath}
           />
         )}
-      </>
+      </div>
     );
   return null;
 }

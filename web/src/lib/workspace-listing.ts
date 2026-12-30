@@ -118,6 +118,27 @@ export const readWorkspaceNodes = (
     }),
   );
 
+export async function readAllWorkspaceDirectories(signal?: AbortSignal): Promise<WorkspaceNodeMatch[]> {
+  const all: WorkspaceNodeMatch[] = [];
+  const seen = new Set<string>();
+  let after: string | undefined;
+  for (let pageIndex = 0; pageIndex < 25; pageIndex++) {
+    const page = await readWorkspaceNodes({ kind: "directory", sort: "name_asc", after, limit: 200 }, signal);
+    const items = Array.isArray(page) ? page : [];
+    let added = 0;
+    for (const item of items) {
+      if (!item?.nodeID || seen.has(item.nodeID)) continue;
+      seen.add(item.nodeID);
+      all.push(item);
+      added++;
+    }
+    if (items.length < 200 || added === 0) break;
+    after = items.at(-1)?.nodeID;
+    if (!after) break;
+  }
+  return all;
+}
+
 export function useDebouncedValue<T>(value: T, delayMs = 150): T {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {

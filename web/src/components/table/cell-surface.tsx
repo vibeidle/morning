@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type TextareaHTMLAttributes } from "react";
+import { lazy, memo, Suspense, useCallback, useRef, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type TextareaHTMLAttributes } from "react";
 import { AlertTriangle, Check, CircleAlert, ExternalLink, PanelRightOpen, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input } from "@/components/ui/form";
@@ -21,11 +21,13 @@ import { dateDraft, DateEditor, dateLabel } from "./date";
 import { CellPopover, OptionChip, optionClasses } from "./editor-ui";
 import type { Cell, GridEvent, GridState, ReferenceCaption } from "./machine";
 import { OptionList } from "./option-list";
+import { formatRecordLongTextForMarkdown } from "./record-page";
 import { IdentityPicker, PageLinkPicker, ReferenceChips, referenceCaptions, referenceIDs, RelationPicker, URIRefPicker } from "./references";
 import type { OptimisticInsert } from "./use-optimistic-inserts";
 import type { PendingCell } from "./writes";
 
 export const rowHeight = 34;
+const LazyMarkdown = lazy(() => import("@/components/markdown"));
 const keyCap = "rounded-[4px] bg-background px-[5px] py-px font-sans text-[11px] font-medium text-muted-foreground shadow-[inset_0_0_0_1px_var(--input),0_1px_0_var(--input)]";
 const numberFormats = new WeakMap<FieldInfo, Map<string, Intl.NumberFormat>>();
 const integerFormats = new Map<string, Intl.NumberFormat>();
@@ -622,17 +624,57 @@ export function CellSurface({
       : "flex min-h-8 items-center";
   const followsReference = (referenceKind(field.kind) && referenceIDs(field, value).length > 0) || (field.kind === "attachment" && Array.isArray(value) && value.length > 0);
   const href = field.kind === "url" ? webHref(value) : undefined;
+  const rawProseText = isProseText && typeof value === "string" ? value : "";
   const titleClass = title
     ? titleSize === "large"
-      ? "mb-4 text-[26px] leading-tight font-bold tracking-tight"
-      : "mb-4 text-title leading-tight font-bold"
+      ? "mb-4 text-[28px] leading-tight font-bold tracking-tight"
+      : "mb-4 text-[24px] leading-tight font-bold tracking-tight"
     : "min-h-8";
 
   return <div className={`group relative min-w-0 rounded-control ${titleClass} ${pending?.state === "rejected" ? "ring-1 ring-inset ring-destructive" : ""} ${writeIndicator(pending)} ${!editor && followsReference ? "flex items-start" : ""}`}>
     {!editor && followsReference && <div className="min-h-8 min-w-0 content-center px-2 py-1">{rendered}</div>}
-    {editor ? <div className={`min-h-8 rounded-control px-2 outline outline-2 ${active && surface.validationText ? "outline-destructive" : "outline-primary"}`}>{editor}</div> : field.kind === "checkbox" && !pending ? content : editable || pending ?
-      <button type="button" data-peek-value={field.id} className={`rounded-control px-2 text-left whitespace-pre-wrap wrap-anywhere hover:bg-hover ${valueLayout} ${followsReference ? "shrink-0 text-sm text-muted-foreground" : "w-full"} ${href ? "pe-12" : ""}`} onClick={event => surface.activatePeekCell(row, field, event.currentTarget)} aria-label={surface.preview || followsReference ? `${wt("Edit")} ${field.name}` : undefined}>{followsReference ? wt("Edit") : rendered || <span className="text-muted-foreground">{wt(title ? "Untitled" : "NotSet")}</span>}</button> :
-      !followsReference && <div className="px-2 py-1 whitespace-pre-wrap break-words">{rendered}</div>}
+    {editor ? (
+      <div key="editor" className={`min-h-8 rounded-control px-2 outline outline-2 ${active && surface.validationText ? "outline-destructive" : "outline-primary"}`}>{editor}</div>
+    ) : field.kind === "checkbox" && !pending ? (
+      content
+    ) : isProseText && rawProseText ? (
+      <div
+        key="prose-view"
+        role={editable || pending ? "button" : undefined}
+        tabIndex={editable || pending ? 0 : undefined}
+        data-peek-value={field.id}
+        data-prose-markdown="true"
+        aria-label={surface.preview ? `${wt("Edit")} ${field.name}` : undefined}
+        className={`rounded-control px-2 py-1.5 text-left transition-colors ${editable || pending ? "cursor-text hover:bg-hover/60 focus-visible:outline-2 focus-visible:outline-ring" : ""}`}
+        onClick={(event) => {
+          if (!editable && !pending) return;
+          const target = event.target as HTMLElement | null;
+          if (target?.closest("a, button")) return;
+          surface.activatePeekCell(row, field, event.currentTarget);
+        }}
+        onKeyDown={(event) => {
+          if (!editable && !pending) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            surface.activatePeekCell(row, field, event.currentTarget);
+          }
+        }}
+      >
+        <Suspense fallback={<div className="whitespace-pre-wrap wrap-anywhere text-sm leading-[1.65]">{rawProseText}</div>}>
+          <LazyMarkdown
+            text={formatRecordLongTextForMarkdown(rawProseText)}
+            variant="prose"
+            refs={surface.refs}
+            resolveWorkspacePaths
+            className="prose-morning text-sm leading-[1.65]"
+          />
+        </Suspense>
+      </div>
+    ) : editable || pending ? (
+      <button type="button" data-peek-value={field.id} className={`rounded-control px-2 text-left whitespace-pre-wrap wrap-anywhere hover:bg-hover ${valueLayout} ${followsReference ? "shrink-0 text-sm text-muted-foreground" : "w-full"} ${href ? "pe-12" : ""}`} onClick={event => surface.activatePeekCell(row, field, event.currentTarget)} aria-label={surface.preview || followsReference ? `${wt("Edit")} ${field.name}` : undefined}>{followsReference ? wt("Edit") : rendered || <span className="text-muted-foreground">{wt(title ? "Untitled" : "NotSet")}</span>}</button>
+    ) : (
+      !followsReference && <div className="px-2 py-1 whitespace-pre-wrap break-words">{rendered}</div>
+    )}
     {!editor && href && <a href={href} target="_blank" rel="noopener noreferrer" className="absolute right-1 top-1 rounded-control bg-background p-1 text-xs text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-hover">{wt("Open")}</a>}
     {optionPopover}
     {active && surface.validationText && field.kind !== "date" && <p role="alert" className="px-2 text-xs text-destructive">{surface.validationText}</p>}

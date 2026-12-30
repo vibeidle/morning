@@ -1,59 +1,62 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, Link2, Maximize2, MoreHorizontal, PanelRight, Pencil, Square, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, Link2, Maximize2, MoreHorizontal, PanelRight, Pencil, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
-import { NativeSelect } from "@/components/ui/form";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/menu";
 import { RecordHeaderPluginActions } from "@/components/plugins/table-plugin-actions";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { readOnly, workspaceLink } from "@/lib/workspace";
 import type { WorkspaceRefs } from "@/lib/workspace-refs";
-import { referenceKind, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/workspace-rows";
+import { readRowsWindow, referenceKind, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/workspace-rows";
 import { cn, formatRelative } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { tableText as wt } from "@/locales/workspace";
-import { CellSurface, displayCellValue, type CellSurfaceHandle } from "./cell-surface";
+import { CellSurface, displayCellValue, displayedValue, type CellSurfaceHandle } from "./cell-surface";
 import { FieldIcon } from "./field-icon";
 import { RecordDetailPluginPanels } from "./record-detail-plugin-panels";
 import {
+  classifyTextFieldDisplay,
   effectiveRecordPageMode,
   resolveRecordPageLayout,
+  type EffectiveRecordPageMode,
   type RecordPageConfigInput,
   type RecordPageMode,
   type ResolvedRecordPageSection,
 } from "./record-page";
 import { RecordPageDesigner, sectionTitleSizeClass, sectionToneClass } from "./record-page-designer";
+import { TableSelect } from "./table-select";
 
-const MODAL_FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const recordTextSampleCache = new Map<string, Map<string, "long" | "short">>();
 
-function getModalFocusables(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE_SELECTOR)).filter(
-    el => !el.hasAttribute("disabled") && !el.closest('[aria-hidden="true"], [hidden], [inert]'),
-  );
+export function clearRecordTextSampleCache() {
+  recordTextSampleCache.clear();
 }
 
-function isInsideNestedOverlay(node: EventTarget | null, modalRoot: HTMLElement | null): boolean {
-  if (!(node instanceof Element)) return false;
-  if (modalRoot?.contains(node)) return false;
-  return !!node.closest(
-    '[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
-  );
+function isEmptyRecordFieldValue(field: FieldInfo, value: unknown): boolean {
+  if (value == null) return true;
+  if (field.kind === "checkbox") return false;
+  if (typeof value === "string") return value.trim().length === 0;
+  if (Array.isArray(value)) return value.length === 0;
+  return false;
 }
 
 export function rowDetailsTitle(table: Table, row: Row, refs?: WorkspaceRefs) {
   return rowTitle(table, row, `${table.name} · ${formatRelative(row.meta?.createdAt) || wt("Row")}`, refs);
 }
 
-function RowAttribution({ meta, refs }: { meta: NonNullable<Row["meta"]>; refs?: WorkspaceRefs }) {
-  const principal = meta.updatedBy;
-  const name = principal ? refs?.principals?.[principal]?.name : undefined;
-  const stamp = meta.updatedAt;
+function RowAttribution({ meta }: { meta: NonNullable<Row["meta"]> }) {
+  const stamp = meta.updatedAt || meta.createdAt;
   const relative = formatRelative(stamp);
-  if (!principal && !relative) return null;
-  const editor = principal === "local_admin" ? wt("LocalRowEditor") : name || wt("UnknownRowEditor");
-  return <p className="mt-4 px-1.5 text-xs text-faint">{formatMessage(wt("RowEditedBy"), { name: editor })}{relative && <> · <time dateTime={stamp} title={stamp}>{relative}</time></>}</p>;
+  if (!stamp || !relative) return null;
+  return (
+    <p className="mt-6 px-1.5 text-xs text-faint">
+      {formatMessage(wt("RecordUpdatedAt"), { time: "" }).trim()}{" "}
+      <time dateTime={stamp} title={stamp}>
+        {relative}
+      </time>
+    </p>
+  );
 }
 
 export type RowPeekTarget = {
@@ -100,6 +103,11 @@ export type RowPeekProps = {
   designerPortalContainer?: HTMLElement | null;
 };
 
+function normalizeActiveMode(mode: RecordPageMode | undefined): EffectiveRecordPageMode | undefined {
+  if (!mode) return undefined;
+  return mode === "full_page" || mode === "center_modal" ? "full_page" : "side_peek";
+}
+
 export function RecordOpenPage({
   panelRef,
   table,
@@ -117,17 +125,17 @@ export function RecordOpenPage({
   const { rowIDs, onClose, onFullPage, navigate, canLoadNeighbors = false, onLoadNeighbor } = navigation;
   const { deleting, addProperty, rowOperation, deleteRow, onSaveRecordPage, savingRecordPage } = actions;
   const [showHidden, setShowHidden] = useState(false);
+  const [showEmptyFields, setShowEmptyFields] = useState(false);
   const [about, setAbout] = useState<string>();
   const [confirm, setConfirm] = useState<{ row: Pick<Row, "rowID" | "etag">; name: string }>();
   const [copyError, setCopyError] = useState(false);
-  const [localMode, setLocalMode] = useState<RecordPageMode | undefined>(undefined);
+  const [localMode, setLocalMode] = useState<EffectiveRecordPageMode | undefined>(undefined);
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [designerOpen, setDesignerOpen] = useState(false);
+  const [sampledTextDisplay, setSampledTextDisplay] = useState<Map<string, "long" | "short">>();
   const customizeButtonRef = useRef<HTMLButtonElement>(null);
   const restoreCustomizeFocusRef = useRef(false);
   const matched = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const wasCenterModalRef = useRef(false);
   const hasRow = !!row;
 
   const configuredMode = effectiveRecordPageMode(table.recordPage, fullPage);
@@ -135,7 +143,9 @@ export function RecordOpenPage({
     setLocalMode(undefined);
   }, [configuredMode, fullPage]);
 
-  const activeMode: RecordPageMode = fullPage ? "full_page" : (controlledMode ?? localMode ?? configuredMode);
+  const activeMode: EffectiveRecordPageMode = fullPage
+    ? "full_page"
+    : (normalizeActiveMode(controlledMode) ?? localMode ?? configuredMode);
 
   useLayoutEffect(() => {
     if (designerOpen || !restoreCustomizeFocusRef.current) return;
@@ -143,54 +153,7 @@ export function RecordOpenPage({
     customizeButtonRef.current?.focus({ preventScroll: true });
   }, [designerOpen]);
 
-  useLayoutEffect(() => {
-    if (activeMode !== "center_modal") {
-      wasCenterModalRef.current = false;
-      return;
-    }
-    if (designerOpen) return;
-    const container = panelRef.current;
-    if (!wasCenterModalRef.current) {
-      const currentActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      if (currentActive && !container?.contains(currentActive)) {
-        previousFocusRef.current = currentActive;
-      }
-      wasCenterModalRef.current = true;
-    }
-    if (container && !container.contains(document.activeElement)) {
-      const focusables = getModalFocusables(container);
-      (focusables[0] ?? container).focus({ preventScroll: true });
-    }
-    const handleFocusIn = (event: FocusEvent) => {
-      const root = panelRef.current;
-      if (!root) return;
-      const eventTarget = event.target;
-      if (eventTarget instanceof Node && root.contains(eventTarget)) return;
-      if (isInsideNestedOverlay(eventTarget, root)) return;
-      const focusables = getModalFocusables(root);
-      (focusables[0] ?? root).focus({ preventScroll: true });
-    };
-    document.addEventListener("focusin", handleFocusIn, true);
-    return () => {
-      document.removeEventListener("focusin", handleFocusIn, true);
-    };
-  }, [activeMode, designerOpen, panelRef]);
-
-  useEffect(() => {
-    return () => {
-      if (!wasCenterModalRef.current) return;
-      wasCenterModalRef.current = false;
-      const targetEl = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (targetEl && targetEl.isConnected) {
-        targetEl.focus({ preventScroll: true });
-        return;
-      }
-      surface.proxyRef.current?.focus({ preventScroll: true });
-    };
-  }, [surface.proxyRef]);
-
-  function switchMode(next: RecordPageMode) {
+  function switchMode(next: EffectiveRecordPageMode) {
     if (deleting) return;
     if (next === "full_page" && !fullPage && onFullPage) {
       onModeChange?.(next);
@@ -215,10 +178,87 @@ export function RecordOpenPage({
     ? !(title ? displayCellValue(title, row.values[title.id], surface.locale) : rowTitle(table, row, "", surface.refs))
     : false;
 
+  const autoTextFields = useMemo(
+    () =>
+      layout.hasCustomLayout
+        ? []
+        : table.fields.filter((field) => field.kind === "text" && field.id !== title?.id),
+    [layout.hasCustomLayout, table.fields, title?.id],
+  );
+  const autoTextFieldKey = autoTextFields.map((field) => field.id).join(",");
+  const sampleCacheKey = `${table.id}:${table.definitionETag}:${autoTextFieldKey}`;
+
+  useEffect(() => {
+    if (layout.hasCustomLayout || autoTextFields.length === 0) {
+      setSampledTextDisplay(undefined);
+      return;
+    }
+    const cached = recordTextSampleCache.get(sampleCacheKey);
+    if (cached) {
+      setSampledTextDisplay(cached);
+      return;
+    }
+    const controller = new AbortController();
+    const fieldIDs = autoTextFields.map((field) => field.id);
+    void readRowsWindow(table, undefined, { fields: fieldIDs, limit: 50 }, controller.signal)
+      .then((win) => {
+        if (controller.signal.aborted) return;
+        const map = new Map<string, "long" | "short">();
+        for (const field of autoTextFields) {
+          const sampleValues = win.items.map((sampleRow) => sampleRow.values[field.id]);
+          const truncatedCount = win.items.filter((sampleRow) =>
+            sampleRow.truncatedFields?.includes(field.id),
+          ).length;
+          map.set(field.id, classifyTextFieldDisplay(field, sampleValues, truncatedCount));
+        }
+        recordTextSampleCache.set(sampleCacheKey, map);
+        setSampledTextDisplay(map);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSampledTextDisplay(undefined);
+      });
+    return () => controller.abort();
+  }, [autoTextFieldKey, autoTextFields, layout.hasCustomLayout, sampleCacheKey, table]);
+
   const visibleOther = layout.otherFields.filter(field => field.id === fieldPath || !view.view.hidden.includes(field.id));
   const hiddenOther = layout.followViewHidden
     ? []
     : layout.otherFields.filter(field => field.id !== fieldPath && view.view.hidden.includes(field.id));
+
+  const classifyFieldForDefaultLayout = (field: FieldInfo): "long" | "short" => {
+    if (field.kind !== "text") return "short";
+    const sampled = sampledTextDisplay?.get(field.id);
+    if (sampled) return sampled;
+    if (!row) return "short";
+    return classifyTextFieldDisplay(
+      field,
+      [row.values[field.id]],
+      row.truncatedFields?.includes(field.id) ? 1 : 0,
+    );
+  };
+
+  const defaultLongTextFields = layout.hasCustomLayout
+    ? []
+    : visibleOther.filter((field) => classifyFieldForDefaultLayout(field) === "long");
+  const defaultShortFields = layout.hasCustomLayout
+    ? []
+    : visibleOther.filter((field) => classifyFieldForDefaultLayout(field) !== "long");
+
+  const isFieldPopulatedOrActive = (field: FieldInfo): boolean => {
+    if (!row) return true;
+    if (field.id === fieldPath) return true;
+    if (surface.editing?.cell.rowID === row.rowID && surface.editing.cell.fieldID === field.id) return true;
+    const pending = surface.cellStatus(row.rowID, field.id);
+    if (pending) return true;
+    const val = displayedValue(field, row.values[field.id], pending);
+    return !isEmptyRecordFieldValue(field, val);
+  };
+
+  const populatedShortFields = defaultShortFields.filter(isFieldPopulatedOrActive);
+  const emptyShortFields = defaultShortFields.filter((field) => !isFieldPopulatedOrActive(field));
+  const shouldCollapseEmptyShort =
+    emptyShortFields.length > 0 && (populatedShortFields.length > 0 || defaultLongTextFields.length > 0);
+  const shownShortFields = shouldCollapseEmptyShort ? populatedShortFields : defaultShortFields;
 
   const index = rowIDs.indexOf(rowID);
   const previous = index > 0 ? rowIDs[index - 1] : undefined;
@@ -322,14 +362,14 @@ export function RecordOpenPage({
         className={`grid min-h-[34px] ${
           showLabel
             ? compact
-              ? "grid-cols-[min(120px,38%)_minmax(0,1fr)]"
-              : "grid-cols-[min(160px,42%)_minmax(0,1fr)]"
+              ? "grid-cols-[min(112px,38%)_minmax(0,1fr)]"
+              : "grid-cols-[min(150px,42%)_minmax(0,1fr)]"
             : "grid-cols-1"
-        } items-start gap-2 ${field.id === fieldPath ? "border-l-2 border-primary pl-2" : ""}`}
+        } items-start gap-1.5 ${field.id === fieldPath ? "border-l-2 border-primary pl-2" : ""}`}
       >
         {showLabel && (
           <div
-            className="flex min-h-[34px] min-w-0 flex-nowrap items-center gap-2 px-1.5 text-base leading-[1.45] text-muted-foreground"
+            className="flex min-h-[34px] min-w-0 flex-nowrap items-center gap-1.5 px-1.5 text-xs font-medium text-muted-foreground"
             title={field.name}
           >
             {showFieldIcon && <FieldIcon kind={field.kind} primary={field.id === table.primary} className="size-3.5 shrink-0" />}
@@ -395,7 +435,7 @@ export function RecordOpenPage({
               )}
             </div>
           ) : (
-            <div className={sec.columns === 2 ? "grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2" : "grid grid-cols-1 gap-y-2"}>
+            <div className={sec.columns === 2 ? "grid grid-cols-1 gap-x-6 gap-y-2 @min-[520px]/record:grid-cols-2" : "grid grid-cols-1 gap-y-2"}>
               {sec.fields.map(field =>
                 property(field, {
                   compact: sec.columns === 2,
@@ -413,30 +453,6 @@ export function RecordOpenPage({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || designerOpen) return;
-    if (activeMode === "center_modal" && event.key === "Tab") {
-      const container = panelRef.current;
-      if (!container) return;
-      const active = document.activeElement;
-      if (active && isInsideNestedOverlay(active, container)) return;
-      const focusables = getModalFocusables(container);
-      if (focusables.length === 0) {
-        event.preventDefault();
-        container.focus({ preventScroll: true });
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (event.shiftKey) {
-        if (!active || active === first || active === container || !container.contains(active)) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (!active || active === last || !container.contains(active)) {
-        event.preventDefault();
-        first.focus();
-      }
-      return;
-    }
     if (event.key === "Escape") { event.preventDefault(); onClose(); }
     else if (event.metaKey || event.ctrlKey) {
       const direction = event.key === "ArrowUp" ? "previous" : event.key === "ArrowDown" ? "next" : undefined;
@@ -468,17 +484,6 @@ export function RecordOpenPage({
               onClick={() => switchMode("side_peek")}
             >
               <PanelRight className="size-3.5" />
-            </Button>
-            <Button
-              size="icon-sm"
-              variant={activeMode === "center_modal" ? "secondary" : "ghost"}
-              aria-label={wt("RecordPageModeCenterModal")}
-              title={wt("RecordPageModeCenterModal")}
-              aria-pressed={activeMode === "center_modal"}
-              disabled={deleting}
-              onClick={() => switchMode("center_modal")}
-            >
-              <Square className="size-3.5" />
             </Button>
             <Button
               size="icon-sm"
@@ -529,74 +534,149 @@ export function RecordOpenPage({
         </DropdownMenu>
         <Button size="icon-sm" variant="ghost" aria-label={wt("Close")} title={wt("Close")} disabled={deleting} onClick={onClose}><X /></Button>
       </header>
-      <div className={`min-h-0 flex-1 overflow-auto px-5 pt-6 pb-20 ${activeMode === "center_modal" ? "sm:px-8" : "sm:px-12"}`}>
-        {copyError && <p role="alert" className="text-sm text-destructive">{wt("CopyValueFailed")}</p>}
-        {rowOperation}
-        {row ? <>
-          {fieldPath && !table.fields.some(field => field.id === fieldPath) && <p role="alert" className="text-sm text-destructive">{wt("MissingField")}</p>}
-          {titleEmpty && <h3 className="mb-1 px-2 text-xs font-normal text-muted-foreground">{name}</h3>}
-          {title && (
-            <div {...fieldLocation(title.id)} className={title.id === fieldPath ? "border-l-2 border-primary pl-2" : undefined}>
-              {matchLabel(title)}
-              <CellSurface surface={surface} row={row} field={title} title titleSize={layout.titleSize} />
-            </div>
-          )}
-
-          {layout.hasCustomLayout ? (
-            <>
-              {layout.sections.map(renderSection)}
-              {visibleOther.length > 0 && (
-                <section
-                  data-record-section="other"
-                  aria-label={wt("OtherFields")}
-                  className="mt-5 border-t pt-3"
-                >
-                  <h4 className="mb-2 px-1.5 text-xs font-semibold tracking-wide text-muted-foreground">
-                    {wt("OtherFields")}
-                  </h4>
-                  <div className="grid grid-cols-1 gap-y-1">
-                    {visibleOther.map(field => property(field))}
-                  </div>
-                </section>
-              )}
-            </>
-          ) : (
-            visibleOther.map(field => property(field))
-          )}
-
-          {!!hiddenOther.length && <>
-            <Button size="sm" variant="ghost" className="mt-2 text-muted-foreground" aria-expanded={showHidden} onClick={() => setShowHidden(!showHidden)}>
-              {formatMessage(wt(hiddenOther.length === 1 ? "HiddenProperty" : "HiddenProperties"), { count: hiddenOther.length })}
-            </Button>
-            {showHidden && hiddenOther.map(field => property(field))}
-          </>}
-          <div className="mt-2">{addProperty}</div>
-          {showBacklinks && (
-            <section data-record-backlinks="true" aria-label={wt("Backlinks")} className="mt-5 border-t pt-3">
-              <div className="flex items-center gap-1.5 px-1.5 text-xs font-medium text-muted-foreground">
-                <Link2 className="size-3.5 shrink-0" />
-                <span>{wt("Backlinks")}</span>
+      <div className="@container/record min-h-0 flex-1 overflow-auto px-5 pt-6 pb-20 sm:px-10">
+        <div className={activeMode === "full_page" ? "mx-auto w-full max-w-(--doc-width)" : "w-full"}>
+          {copyError && <p role="alert" className="text-sm text-destructive">{wt("CopyValueFailed")}</p>}
+          {rowOperation}
+          {row ? <>
+            {fieldPath && !table.fields.some(field => field.id === fieldPath) && <p role="alert" className="text-sm text-destructive">{wt("MissingField")}</p>}
+            {titleEmpty && <h3 className="mb-1 px-2 text-xs font-normal text-muted-foreground">{name}</h3>}
+            {title && (
+              <div {...fieldLocation(title.id)} className={title.id === fieldPath ? "border-l-2 border-primary pl-2" : undefined}>
+                {matchLabel(title)}
+                <CellSurface surface={surface} row={row} field={title} title titleSize={layout.titleSize} />
               </div>
-              <p className="mt-1 px-1.5 text-xs text-faint">{wt("NoBacklinks")}</p>
-            </section>
-          )}
-          {showPlugins && (
-            <RecordDetailPluginPanels
-              tableID={table.id}
-              rowID={rowID}
-              readOnly={isTableReadOnly}
-              onOpenRow={navigate}
-            />
-          )}
-          {row.meta && <RowAttribution meta={row.meta} refs={surface.refs} />}
-        </> : error ? <div role="alert" className="flex items-center gap-2 text-sm">{wt("RowsLoadError")} <Button size="sm" variant="outline" onClick={retry}>{wt("Retry")}</Button></div> : <p role="status" className="text-sm text-muted-foreground">{wt("Loading")}</p>}
+            )}
+
+            {layout.hasCustomLayout ? (
+              <>
+                {layout.sections.map(renderSection)}
+                {visibleOther.length > 0 && (
+                  <section
+                    data-record-section="other"
+                    aria-label={wt("OtherFields")}
+                    className="mt-5 border-t pt-3"
+                  >
+                    <h4 className="mb-2 px-1.5 text-xs font-semibold tracking-wide text-muted-foreground">
+                      {wt("OtherFields")}
+                    </h4>
+                    <div className="grid grid-cols-1 gap-y-1">
+                      {visibleOther.map(field => property(field))}
+                    </div>
+                  </section>
+                )}
+              </>
+            ) : (
+              <>
+                {shownShortFields.length > 0 && (
+                  <section
+                    data-record-section="properties"
+                    aria-label={wt("RecordPageDefaultSection")}
+                    className={cn(
+                      "grid grid-cols-1 gap-x-5 gap-y-1.5 rounded-card border border-border-subtle/80 bg-sidebar/35 p-3 @min-[440px]/record:grid-cols-2",
+                      activeMode === "full_page" && "@min-[700px]/record:grid-cols-3",
+                    )}
+                  >
+                    {shownShortFields.map(field => property(field, { compact: true }))}
+                  </section>
+                )}
+
+                {shouldCollapseEmptyShort && (
+                  <div className="mt-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 gap-1 px-1.5 text-xs text-muted-foreground"
+                      aria-expanded={showEmptyFields}
+                      onClick={() => setShowEmptyFields((prev) => !prev)}
+                    >
+                      {showEmptyFields ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                      {formatMessage(
+                        wt(emptyShortFields.length === 1 ? "RecordEmptyFieldOne" : "RecordEmptyFieldsCount"),
+                        { count: emptyShortFields.length },
+                      )}
+                    </Button>
+                    {showEmptyFields && (
+                      <div
+                        data-record-section="empty-properties"
+                        className={cn(
+                          "mt-1.5 grid grid-cols-1 gap-x-5 gap-y-1.5 rounded-card border border-border-subtle/60 bg-background p-3 @min-[440px]/record:grid-cols-2",
+                          activeMode === "full_page" && "@min-[700px]/record:grid-cols-3",
+                        )}
+                      >
+                        {emptyShortFields.map(field => property(field, { compact: true }))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {defaultLongTextFields.length > 0 && (
+                  <div data-record-section="long-text" className="mt-6 grid gap-6">
+                    {defaultLongTextFields.map((field) => (
+                      <section
+                        key={field.id}
+                        data-record-long-field={field.id}
+                        aria-label={field.name}
+                        className="grid gap-1.5 border-t border-border-subtle pt-4 first:border-t-0 first:pt-0"
+                      >
+                        <div className="flex items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground">
+                          <FieldIcon kind={field.kind} className="size-3.5 shrink-0" />
+                          <span>{field.name}</span>
+                          {matchLabel(field)}
+                        </div>
+                        <div {...fieldLocation(field.id)} className={field.id === fieldPath ? "border-l-2 border-primary pl-2" : undefined}>
+                          <CellSurface surface={surface} row={row} field={field} prose />
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {!!hiddenOther.length && <>
+              <Button size="sm" variant="ghost" className="mt-2 text-muted-foreground" aria-expanded={showHidden} onClick={() => setShowHidden(!showHidden)}>
+                {formatMessage(wt(hiddenOther.length === 1 ? "HiddenProperty" : "HiddenProperties"), { count: hiddenOther.length })}
+              </Button>
+              {showHidden && hiddenOther.map(field => property(field))}
+            </>}
+            <div className="mt-2">{addProperty}</div>
+            {showBacklinks && (
+              <section data-record-backlinks="true" aria-label={wt("Backlinks")} className="mt-5 border-t pt-3">
+                <div className="flex items-center gap-1.5 px-1.5 text-xs font-medium text-muted-foreground">
+                  <Link2 className="size-3.5 shrink-0" />
+                  <span>{wt("Backlinks")}</span>
+                </div>
+                <p className="mt-1 px-1.5 text-xs text-faint">{wt("NoBacklinks")}</p>
+              </section>
+            )}
+            {showPlugins && (
+              <RecordDetailPluginPanels
+                tableID={table.id}
+                rowID={rowID}
+                readOnly={isTableReadOnly}
+                onOpenRow={navigate}
+              />
+            )}
+            {row.meta && <RowAttribution meta={row.meta} />}
+          </> : error ? <div role="alert" className="flex items-center gap-2 text-sm">{wt("RowsLoadError")} <Button size="sm" variant="outline" onClick={retry}>{wt("Retry")}</Button></div> : <p role="status" className="text-sm text-muted-foreground">{wt("Loading")}</p>}
+        </div>
       </div>
       {inspected && row && <Dialog open onOpenChange={open => { if (!open) setAbout(undefined); }}>
         <DialogContent closeLabel={wt("Close")} onCloseAutoFocus={restorePanel}>
           <DialogHeader title={wt("AboutValue")} />
-          <NativeSelect aria-label={wt("Field")} value={inspected.id} onChange={event => setAbout(event.target.value)}>
-            {table.fields.map(field => <option value={field.id} key={field.id}>{field.name}</option>)}
-          </NativeSelect>
+          <TableSelect
+            aria-label={wt("Field")}
+            value={inspected.id}
+            searchable
+            options={table.fields.map((field) => ({
+              value: field.id,
+              label: field.name,
+              icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+            }))}
+            onChange={(nextFieldID) => setAbout(nextFieldID)}
+          />
           <p className="text-sm text-muted-foreground">{wt(inspectedValue === undefined ? "MissingValue" : inspectedValue === null ? "ValueIsNull" : "ValueIsSet")}</p>
           <dl className="grid gap-2 text-sm">
             {[[wt("RowID"), rowID], [wt("PropertyID"), inspected.id], ...valueIDs.map(id => [wt("ValueID"), id])].map(([label, id]) => <div key={`${label}-${id}`} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2">
@@ -634,35 +714,6 @@ export function RecordOpenPage({
       : designerElement
     : null;
 
-  if (activeMode === "center_modal") {
-    if (renderedDesigner) {
-      return renderedDesigner;
-    }
-    const modal = (
-      <div
-        data-record-backdrop="center_modal"
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 sm:p-8"
-        onMouseDown={event => {
-          if (event.target === event.currentTarget && !deleting && !designerOpen) onClose();
-        }}
-      >
-        <aside
-          ref={panelRef}
-          tabIndex={-1}
-          role="dialog"
-          aria-modal="true"
-          aria-label={wt("Details")}
-          data-record-mode="center_modal"
-          className="relative z-10 flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border bg-background shadow-2xl outline-none"
-          onKeyDown={handleKeyDown}
-        >
-          {panelContent}
-        </aside>
-      </div>
-    );
-    return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
-  }
-
   return (
     <>
       <aside
@@ -673,7 +724,7 @@ export function RecordOpenPage({
         data-record-mode={activeMode}
         className={
           activeMode === "full_page"
-            ? "mx-auto flex min-h-0 w-full max-w-4xl flex-col outline-none"
+            ? "mx-auto flex min-h-0 w-full flex-col outline-none"
             : "max-sm:fixed max-sm:inset-0 max-sm:z-50 max-sm:w-screen max-sm:max-w-none max-sm:border-0 sm:absolute sm:inset-y-0 sm:right-0 z-40 flex w-[min(var(--peek-width),100%)] flex-col border-l bg-background @min-[1000px]/row-peek:shadow-none @max-[1000px]/row-peek:shadow-peek outline-none"
         }
         onKeyDown={handleKeyDown}

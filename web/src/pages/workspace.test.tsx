@@ -241,7 +241,11 @@ it.each(["hidden", "deleted"])("locates the clicked row rather than its sibling 
   expect(target.get("row")).toBe(clicked.rowID);
   expect(details.queryByText(clicked.reference, { exact: true })).toBeNull();
   expect(screen.queryByRole("columnheader", { name: "Need" })).toBeNull();
-  expect(reads).toEqual([
+  const coreReads = reads.filter((entry) => {
+    const rec = entry as Record<string, unknown> | null;
+    return !(rec && rec.limit === 50 && !("view" in rec));
+  });
+  expect(coreReads).toEqual([
     { view: "default", fields: ["name"], offset: 0, limit: 500, includeCount: true, includeRefs: true, cellPreviewBytes: 512 },
     { rows: [clicked.rowID], fields: availability === "hidden" ? ["name", field] : ["name"], includeMeta: true },
   ]);

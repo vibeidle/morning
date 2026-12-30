@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useElementScrollRestoration, useRouter, type AnyRouter } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, Plus, Rows3, Search, Settings2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Plus, Rows3, Search, Settings2, X } from "lucide-react";
 import { toast } from "sonner";
 import { FilePreviewDrawer } from "@/components/files/file-preview-drawer";
 import {
@@ -13,23 +13,26 @@ import {
 } from "@/components/plugins/table-plugin-actions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
-import { Input, NativeSelect } from "@/components/ui/form";
+import { Input } from "@/components/ui/form";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
 import { RelationTarget, TableTools, ToolDialog } from "@/components/workspace/definition";
-import { FieldConfigPopover, FilterChip, FilterToolbar, SortPopover, ViewConfigPopover, filterChips } from "@/components/workspace/view-controls";
-import { ApiError, errorMessage, type Schemas } from "@/lib/api";
+import { FieldConfigPopover, FilterToolbar, SortPopover, ViewConfigPopover } from "@/components/workspace/view-controls";
+import { ApiError, client, errorMessage, type Schemas } from "@/lib/api";
 import { useOptionalAdmin } from "@/lib/auth";
 import { canAccessPluginViews, useCachedMePrincipal } from "@/lib/plugins";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { browserDropFiles, uploadDropError, useFileDropHandles, type UploadSource } from "@/lib/file-upload";
 import { useLeaveGuard, useReloadGuard } from "@/lib/leave-guard";
 import { isPrimaryModifier } from "@/lib/platform";
-import { object, parentPath, readOnly, type Receipt, type WorkspaceNode } from "@/lib/workspace";
+import { object, parentPath, readOnly, requestID, type Receipt, type WorkspaceNode } from "@/lib/workspace";
 import { workspaceKeys } from "@/lib/workspace-listing";
 import { captionToWorkspaceRefs, emptyWorkspaceRefs, mergeWorkspaceRefs, RefsProvider, type WorkspaceRefs } from "@/lib/workspace-refs";
 import { admitView, exactNumber, readDetails, readExactMany, readRows, readTable, readView, referenceKind, rowTitle, sameCell, visibleFields, WorkspaceReadMismatch, WorkspaceRowVersionMismatch, type FieldInfo, type Row, type Table, type Update, type View } from "@/lib/workspace-rows";
 import { copyTSV, formatPasteError, PasteError, planPaste, type PasteErrorDetail } from "@/lib/workspace-clipboard";
 import { combineTableFilters, completeOptions, kinds, moveBefore, normalizeSchemaName, type Kind, type OptionOp } from "@/lib/workspace-fields";
+import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
+import { FieldIcon } from "./field-icon";
+import { TableSelect } from "./table-select";
 import { formatMessage } from "@/locales/format-message";
 import { liveCopy } from "@/locales/operations-copy";
 import { shellText, tableFieldTerm, tableText as wt, workspaceLocale, type workspaceEnglish } from "@/locales/workspace";
@@ -62,7 +65,6 @@ import {
 } from "./canvas";
 import { auditKind, canClear, canEdit, displayCellValue, displayedValue, formatInteger, optionKind, optionValue, textValue, webHref, type CellSurfaceHandle } from "./cell-surface";
 import { dateDraft, dateValue } from "./date";
-import { FieldIcon } from "./field-icon";
 import { computeMoveTarget, gridBounds, gridMachine, resolveOptionChoice, type Cell, type GridEvent, type GridState, type ReferenceCaption } from "./machine";
 import { PluginTableView } from "./plugin-table-view";
 import { referenceCaptions, referenceDuplicates, referenceIDs } from "./references";
@@ -100,12 +102,77 @@ class TruncatedRowChangedError extends Error {
     super("truncated_row_changed");
   }
 }
-const DENSITY_OPTIONS: ReadonlyArray<{ value: RowDensity; labelKey: keyof typeof workspaceEnglish }> = [
-  { value: "short", labelKey: "RowHeightShort" },
-  { value: "medium", labelKey: "RowHeightMedium" },
-  { value: "tall", labelKey: "RowHeightTall" },
-  { value: "extraTall", labelKey: "RowHeightExtraTall" },
+const DENSITY_OPTIONS: ReadonlyArray<{ value: RowDensity; labelKey: keyof typeof workspaceEnglish; lines: number }> = [
+  { value: "short", labelKey: "RowHeightShort", lines: 1 },
+  { value: "medium", labelKey: "RowHeightMedium", lines: 2 },
+  { value: "tall", labelKey: "RowHeightTall", lines: 3 },
+  { value: "extraTall", labelKey: "RowHeightExtraTall", lines: 4 },
 ];
+
+export type SelectionAggregation = {
+  cellCount: number;
+  nonEmptyCount: number;
+  numericOnly: boolean;
+  sum?: number;
+  avg?: number;
+  max?: number;
+};
+
+export function computeSelectionStats(
+  range: CanvasSelectionRect | null,
+  rows: readonly Row[],
+  hydrated: ReadonlyMap<string, Row>,
+  fields: readonly FieldInfo[],
+): SelectionAggregation | undefined {
+  if (!range) return undefined;
+  const cellCount = (range.bottom - range.top + 1) * (range.right - range.left + 1);
+  if (cellCount <= 1) return undefined;
+  let nonEmptyCount = 0;
+  let numericOnly = true;
+  let sum = 0;
+  let numericCount = 0;
+  let max = -Infinity;
+  for (let c = range.left; c <= range.right; c++) {
+    const field = fields[c];
+    if (!field) continue;
+    if (field.kind !== "number") numericOnly = false;
+    for (let r = range.top; r <= range.bottom; r++) {
+      const base = rows[r];
+      if (!base) continue;
+      const row = hydrated.get(base.rowID) ?? base;
+      const raw = row.values[field.id];
+      const empty = raw === undefined || raw === null || raw === "" || (Array.isArray(raw) && raw.length === 0);
+      if (empty) continue;
+      nonEmptyCount++;
+      if (field.kind === "number" && typeof raw === "number" && Number.isFinite(raw)) {
+        sum += raw;
+        numericCount++;
+        if (raw > max) max = raw;
+      }
+    }
+  }
+  if (numericOnly && numericCount > 0) {
+    return {
+      cellCount,
+      nonEmptyCount,
+      numericOnly: true,
+      sum,
+      avg: sum / numericCount,
+      max,
+    };
+  }
+  return { cellCount, nonEmptyCount, numericOnly: false };
+}
+
+function DensityGlyph({ lines }: { lines: number }) {
+  return (
+    <span aria-hidden="true" className="inline-flex h-4 w-4 shrink-0 flex-col justify-center gap-[2px] text-muted-foreground">
+      {Array.from({ length: lines }, (_, idx) => (
+        <span key={idx} className="block h-[1.5px] w-full rounded-full bg-current" />
+      ))}
+    </span>
+  );
+}
 const IS_JSDOM = typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent);
 const inspectedReloads = new WeakSet<AnyRouter>();
 
@@ -223,14 +290,18 @@ function ViewNeedsRepairPanel({
             <p className="text-xs text-muted-foreground">{wt("RepairBoardGroupHint")}</p>
             {selectFields.length > 0 ? (
               <div className="flex flex-wrap items-center gap-2">
-                <NativeSelect
+                <TableSelect
                   aria-label={wt("GroupByField")}
                   value={effectiveGroupChoice}
-                  onChange={event => setGroupChoice(event.target.value)}
+                  size="sm"
                   className="max-w-64"
-                >
-                  {selectFields.map(field => <option key={field.id} value={field.id}>{field.name}</option>)}
-                </NativeSelect>
+                  options={selectFields.map(field => ({
+                    value: field.id,
+                    label: field.name,
+                    icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                  }))}
+                  onChange={setGroupChoice}
+                />
                 <Button
                   type="button"
                   size="sm"
@@ -254,15 +325,21 @@ function ViewNeedsRepairPanel({
               <p className="text-xs text-destructive">{wt("NoDateFieldsForView")}</p>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <NativeSelect
+                <TableSelect
                   aria-label={wt("DateField")}
                   value={effectiveDateChoice}
-                  onChange={event => setDateChoice(event.target.value)}
+                  size="sm"
                   className="max-w-64"
-                >
-                  {!requiresDateField && <option value="">{wt("DateFieldDefault")}</option>}
-                  {dateFields.map(field => <option key={field.id} value={field.id}>{field.name}</option>)}
-                </NativeSelect>
+                  options={[
+                    ...(!requiresDateField ? [{ value: "", label: wt("DateFieldDefault") }] : []),
+                    ...dateFields.map(field => ({
+                      value: field.id,
+                      label: field.name,
+                      icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                    })),
+                  ]}
+                  onChange={setDateChoice}
+                />
                 <Button
                   type="button"
                   size="sm"
@@ -486,6 +563,8 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   }, [table, view]);
   const definitions = useViewDefinitions(table, view);
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
+  const [createDrawerInitialValues, setCreateDrawerInitialValues] = useState<Record<string, unknown> | undefined>(undefined);
+  const [viewToolbarRightSlot, setViewToolbarRightSlot] = useState<HTMLDivElement | null>(null);
   const addRecordButtonRef = useRef<HTMLButtonElement>(null);
   const [search, setSearch] = useState("");
   const [searchQueryState, setSearchQueryState] = useState<{ query: string; revision: number }>({ query: "", revision: 0 });
@@ -2789,7 +2868,26 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
       } : undefined,
     }}
   />;
-  const filters = filterChips(table, view.view.filter);
+  const handleDrawerCreateOption = useCallback(async (field: FieldInfo, optionName: string): Promise<string | undefined> => {
+    const clean = normalizeSchemaName(optionName);
+    if (!clean) return undefined;
+    try {
+      const receipt = await unwrapWorkspace<Receipt>(
+        client.PATCH("/api/v1/workspace/tables/{id}/fields/{fid}", {
+          ...rawResponse,
+          params: { path: { id: table.id, fid: field.id } },
+          body: { optionOps: [{ op: "add", name: clean }], ifDefinitionETag: table.definitionETag, requestID: requestID() },
+        }),
+      );
+      if (receipt.status !== "committed") return undefined;
+      await reloadProperties();
+      const latest = await readTable(table.id);
+      const updatedField = latest.fields.find((item) => item.id === field.id);
+      return updatedField?.config.options?.find((opt) => opt.name === clean)?.id;
+    } catch {
+      return undefined;
+    }
+  }, [reloadProperties, table]);
   const pasteInvalidated = pasteConfirm?.invalidated || pasteConfirm?.layout !== pasteLayout;
   const blockedLeave = dirty || hasPendingCells || hasFailedInserts || hasInFlightInsert || !!deletion || !!writes.duplicate;
   const tabs = <ViewTabs table={table} view={view} definitions={definitions} tools={tools} selectView={selectView} tabsID={tabsID} manage={!preview && !readError} renameNewView={renameNewView} setRenameNewView={setRenameNewView} blockedLeave={blockedLeave} />;
@@ -2831,6 +2929,11 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
     if (!activeCoord) return null;
     return { top: activeCoord.rowIndex, bottom: activeCoord.rowIndex, left: activeCoord.colIndex, right: activeCoord.colIndex };
   }, [activeCoord, bounds]);
+
+  const selectionStats = useMemo(
+    () => (layout === "table" ? computeSelectionStats(activeSelectionRange, rows, hydrated, fields) : undefined),
+    [activeSelectionRange, fields, hydrated, layout, rows],
+  );
 
   const [activeMatchState, setActiveMatchState] = useState<{ query: string; revision: number; index: number }>({
     query: "",
@@ -3248,7 +3351,10 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
                 disabled={tools.busy}
                 aria-label={wt("AddRecord")}
                 title={wt("AddRecord")}
-                onClick={() => setCreateDrawerOpen(true)}
+                onClick={() => {
+                  setCreateDrawerInitialValues(undefined);
+                  setCreateDrawerOpen(true);
+                }}
               >
                 <Plus className="size-3.5 text-primary" aria-hidden />
                 <span className="@max-[760px]/row-peek:hidden">{wt("AddRecord")}</span>
@@ -3263,6 +3369,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
               view={view}
               tools={tools}
               onAddField={!readOnly(table.path) ? () => tools.open("TableSettings", "fields") : undefined}
+              onEditField={!readOnly(table.path) ? (fieldID) => tools.open("TableSettings", `fields:${fieldID}`) : undefined}
             />
           )}
           {!preview && (
@@ -3274,9 +3381,19 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
               onFreezeUpTo={viewSession.freezeUpTo}
               onUnfreezeAll={viewSession.unfreezeAll}
               onPersistPresentation={viewSession.persistViewPresentation}
+              showGanttRowMode={layout !== "gantt"}
             />
           )}
-          {!preview && <FilterToolbar table={table} view={view} tools={tools} request={filterRequest} onRequestHandled={() => setFilterRequest(undefined)} />}
+          {!preview && (
+            <FilterToolbar
+              table={table}
+              view={view}
+              tools={tools}
+              request={filterRequest}
+              onRequestHandled={() => setFilterRequest(undefined)}
+              totalCount={count}
+            />
+          )}
           {!preview && <SortPopover table={table} view={view} tools={tools} />}
           {!preview && layout === "table" && (
             <DropdownMenu>
@@ -3292,13 +3409,16 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
                   <span className="@max-[760px]/row-peek:hidden">{wt("RowHeight")}</span>
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
+              <DropdownMenuContent align="start" className="w-44">
                 <DropdownMenuLabel>{wt("RowHeight")}</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 {DENSITY_OPTIONS.map(option => (
                   <DropdownMenuItem key={option.value} onSelect={() => viewSession.setDensity(option.value)}>
-                    <span className="flex w-full items-center justify-between gap-3">
-                      <span>{wt(option.labelKey)}</span>
+                    <span className="flex w-full items-center justify-between gap-2.5">
+                      <span className="flex items-center gap-2">
+                        <DensityGlyph lines={option.lines} />
+                        <span>{wt(option.labelKey)}</span>
+                      </span>
                       {viewSession.density === option.value && <Check className="size-3.5 text-primary" aria-hidden />}
                     </span>
                   </DropdownMenuItem>
@@ -3307,7 +3427,8 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             </DropdownMenu>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1">
+          <div ref={setViewToolbarRightSlot} className="flex items-center gap-1 empty:hidden" />
           {searchOpen ? (
             <div
               className="flex h-7 items-center gap-0.5 rounded-control border border-input bg-background pl-2 pr-1 focus-within:ring-2 focus-within:ring-ring/40"
@@ -3424,52 +3545,6 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
         </div>
       </div>
       <div id={`${tabsID}-panel`} role="tabpanel" aria-labelledby={`${tabsID}-${view.view.id}`} className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {(filters.length > 0 || view.view.sort.length > 0) && <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b border-grid-line bg-background px-2 py-1 text-sm">
-          {view.view.sort.map(item => {
-            const Direction = item.desc ? ArrowDown : ArrowUp;
-            const name = table.fields.find(field => field.id === item.field)?.name ?? item.field;
-            if (preview) {
-              return <span key={item.field} role="img" aria-label={`${name} · ${wt(item.desc ? "DescendingDirection" : "AscendingDirection")}`} className="inline-flex h-[26px] min-w-0 items-center gap-1 rounded-pill bg-primary-soft px-2 font-semibold text-primary">
-                <Direction aria-hidden="true" className="size-3.5 shrink-0" /><span className="truncate">{name}</span>
-              </span>;
-            }
-            return (
-              <span key={item.field} className="inline-flex h-[26px] min-w-0 items-center rounded-pill bg-primary-soft text-primary">
-                <button
-                  type="button"
-                  disabled={tools.busy}
-                  aria-label={`${name} · ${wt(item.desc ? "DescendingDirection" : "AscendingDirection")}`}
-                  onClick={() => tools.patchView({ sort: view.view.sort.map(entry => entry.field === item.field ? { ...entry, desc: !entry.desc } : entry) })}
-                  className="inline-flex h-full min-w-0 items-center gap-1 rounded-l-pill pl-2 pr-1 font-semibold hover:brightness-95"
-                >
-                  <Direction aria-hidden="true" className="size-3.5 shrink-0" />
-                  <span className="truncate">{name}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={tools.busy}
-                  aria-label={`${wt("Remove")} ${name}`}
-                  onClick={() => tools.patchView({ sort: view.view.sort.filter(entry => entry.field !== item.field) })}
-                  className="inline-flex h-full items-center justify-center rounded-r-pill pr-1.5 pl-0.5 text-primary/70 hover:text-destructive"
-                >
-                  <X className="size-3" aria-hidden />
-                </button>
-              </span>
-            );
-          })}
-          {filters.map(entry => preview ? <span key={entry.key} className="rounded-pill bg-primary-soft px-2 py-1 text-primary">{entry.label}</span> : <FilterChip key={entry.key} table={table} view={view} tools={tools} path={entry.path} label={entry.label} />)}
-          {!preview && <button type="button" className="inline-flex h-[26px] items-center gap-1 rounded-pill px-2 text-xs text-muted-foreground hover:bg-hover" onClick={event => setFilterRequest({ anchor: event.currentTarget })}><Plus className="size-3.5" />{wt("AddFilter")}</button>}
-          {!preview && (
-            <button
-              type="button"
-              disabled={tools.busy}
-              className="ml-auto inline-flex h-[26px] items-center rounded-pill px-2 text-xs text-muted-foreground hover:bg-hover hover:text-destructive"
-              onClick={() => tools.patchView({ ...(view.view.filter ? { filter: null } : {}), ...(view.view.sort.length ? { sort: [] } : {}) })}
-            >
-              {wt("ClearAll")}
-            </button>
-          )}
-        </div>}
         {layout === "board" ? (
           <BoardView
             table={table}
@@ -3477,6 +3552,10 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             filter={effectiveFullFilter}
             readOnly={readOnly(table.path)}
             onOpenRow={showPeek}
+            onCreateInLane={(initialValues) => {
+              setCreateDrawerInitialValues(initialValues);
+              setCreateDrawerOpen(true);
+            }}
             onPersistPresentation={viewSession.persistViewPresentation}
           />
         ) : layout === "timeline" ? (
@@ -3492,6 +3571,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             view={view}
             filter={effectiveFullFilter}
             readOnly={readOnly(table.path)}
+            toolbarPortalContainer={viewToolbarRightSlot}
             onOpenRow={showPeek}
             onPatchView={patch => tools.patchView(patch)}
             onPersistPresentation={viewSession.persistViewPresentation}
@@ -3502,6 +3582,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             view={view}
             filter={effectiveFullFilter}
             readOnly={readOnly(table.path)}
+            toolbarPortalContainer={viewToolbarRightSlot}
             onOpenRow={showPeek}
             onPatchView={patch => tools.patchView(patch)}
             onPersistPresentation={viewSession.persistViewPresentation}
@@ -3774,7 +3855,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
         )}
         <div
           data-table-status-bar=""
-          className={layout === "table" ? "flex h-7 shrink-0 items-center justify-between border-t border-grid-line bg-background px-3 text-xs text-muted-foreground tabular-nums" : "hidden"}
+          className={layout === "table" ? "flex h-7 shrink-0 items-center justify-between gap-3 border-t border-grid-line bg-background px-3 text-xs text-muted-foreground tabular-nums" : "hidden"}
           aria-live="polite"
         >
           <span>
@@ -3795,6 +3876,23 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
                 })()
               : ""}
           </span>
+          {selectionStats && (
+            <span data-selection-stats="" className="flex items-center gap-2 truncate text-xs text-muted-foreground">
+              <span>{formatMessage(wt("SelectionCellsCount"), { count: selectionStats.cellCount })}</span>
+              <span>·</span>
+              <span>{formatMessage(wt("SelectionNonEmpty"), { count: selectionStats.nonEmptyCount })}</span>
+              {selectionStats.numericOnly && selectionStats.sum !== undefined && selectionStats.avg !== undefined && selectionStats.max !== undefined && (
+                <>
+                  <span>·</span>
+                  <span>{formatMessage(wt("SelectionSum"), { value: new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }).format(selectionStats.sum) })}</span>
+                  <span>·</span>
+                  <span>{formatMessage(wt("SelectionAvg"), { value: new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(selectionStats.avg) })}</span>
+                  <span>·</span>
+                  <span>{formatMessage(wt("SelectionMax"), { value: new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }).format(selectionStats.max) })}</span>
+                </>
+              )}
+            </span>
+          )}
         </div>
         {menu && <DropdownMenu open onOpenChange={open => !open && setMenu(undefined)}>
           <DropdownMenuTrigger tabIndex={-1} aria-label={wt("RowMenu")} className="pointer-events-none fixed h-px w-px opacity-0" style={{ left: menu.left, top: menu.top }} />
@@ -3949,8 +4047,13 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
         view={view}
         refs={refs}
         locale={locale}
+        initialValues={createDrawerInitialValues}
         returnFocusRef={addRecordButtonRef}
-        onClose={() => setCreateDrawerOpen(false)}
+        onCreateOption={handleDrawerCreateOption}
+        onClose={() => {
+          setCreateDrawerOpen(false);
+          setCreateDrawerInitialValues(undefined);
+        }}
         onCreated={handleRecordCreated}
       />
     )}

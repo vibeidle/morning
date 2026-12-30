@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { client } from "@/lib/api";
 import { modKeyLabel } from "@/lib/platform";
 import { resizeTextareaToContent } from "@/lib/use-autogrow-textarea";
 import type { Row, Table } from "@/lib/workspace-rows";
@@ -10,11 +11,19 @@ import { formatMessage } from "@/locales/format-message";
 import { tableText as wt } from "@/locales/workspace";
 import { rowField, tableFixture } from "@/test/row-fixtures";
 import type { CellSurfaceHandle } from "./cell-surface";
-import { buildRecordPagePreset, resolveTimelineBodyField, type RecordPageConfigInput } from "./record-page";
-import { RecordOpenPage } from "./row-peek";
+import {
+  buildRecordPagePreset,
+  classifyTextFieldDisplay,
+  effectiveRecordPageMode,
+  formatRecordLongTextForMarkdown,
+  resolveTimelineBodyField,
+  type RecordPageConfigInput,
+} from "./record-page";
+import { clearRecordTextSampleCache, RecordOpenPage } from "./row-peek";
 
 afterEach(() => {
   cleanup();
+  clearRecordTextSampleCache();
   vi.restoreAllMocks();
 });
 
@@ -223,7 +232,7 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
     expect(within(otherSec).getByText("Files")).toBeTruthy();
   });
 
-  it("supports center_modal with Escape and backdrop dismiss, plus runtime mode switching to side_peek and full_page", async () => {
+  it("maps legacy center_modal to full_page without backdrop and switches cleanly between side_peek and full_page", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     const onFullPage = vi.fn();
@@ -252,20 +261,16 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
       />,
     );
 
-    const dialog = screen.getByRole("dialog", { name: wt("Details") });
-    expect(dialog.getAttribute("data-record-mode")).toBe("center_modal");
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
-    const backdrop = document.body.querySelector('[data-record-backdrop="center_modal"]') as HTMLElement;
-    expect(backdrop).toBeTruthy();
-    expect(backdrop.parentElement).toBe(document.body);
+    const region = screen.getByRole("region", { name: wt("Details") });
+    expect(region.getAttribute("data-record-mode")).toBe("full_page");
+    expect(document.body.querySelector('[data-record-backdrop="center_modal"]')).toBeNull();
     expect(container.querySelector('[data-record-backdrop="center_modal"]')).toBeNull();
+    const modeGroup = screen.getByRole("group", { name: wt("RecordPageMode") });
+    expect(within(modeGroup).getAllByRole("button")).toHaveLength(2);
 
-    dialog.focus();
+    region.focus();
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(1);
-
-    await user.click(backdrop);
-    expect(onClose).toHaveBeenCalledTimes(2);
 
     await user.click(screen.getByRole("button", { name: wt("RecordPageModeSidePeek") }));
     expect(screen.getByRole("region", { name: wt("Details") }).getAttribute("data-record-mode")).toBe("side_peek");
@@ -315,19 +320,18 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
     expect(container.querySelector('[data-record-section="sec_body_1"]')).toBeTruthy();
   });
 
-  it("M2: traps Tab and Shift+Tab inside center_modal without escaping to background grid and restores focus on close", async () => {
+  it("M2: closes legacy center_modal (mapped to full_page) on Escape cleanly", async () => {
     const user = userEvent.setup();
     const table = makeRichTable({ mode: "center_modal" });
     const surface = makeSurface(table);
 
-    function ModalHarness() {
+    function LegacyModeHarness() {
       const [open, setOpen] = useState(false);
       return (
         <div>
           <button type="button" onClick={() => setOpen(true)}>
             OpenModalRow
           </button>
-          <button type="button">BackgroundGridButton</button>
           {open && (
             <RecordOpenPage
               panelRef={createRef()}
@@ -352,36 +356,14 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
       );
     }
 
-    render(<ModalHarness />);
+    render(<LegacyModeHarness />);
+    await user.click(screen.getByRole("button", { name: "OpenModalRow" }));
 
-    const trigger = screen.getByRole("button", { name: "OpenModalRow" });
-    const backgroundBtn = screen.getByRole("button", { name: "BackgroundGridButton" });
-    trigger.focus();
-    await user.click(trigger);
-
-    const dialog = await screen.findByRole("dialog", { name: wt("Details") });
-    expect(dialog.contains(document.activeElement)).toBe(true);
-
-    const focusables = Array.from(
-      dialog.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ),
-    );
-    expect(focusables.length).toBeGreaterThan(1);
-
-    focusables[0].focus();
-    await user.tab({ shift: true });
-    expect(document.activeElement).toBe(focusables[focusables.length - 1]);
-    expect(document.activeElement).not.toBe(backgroundBtn);
-
-    await user.tab();
-    expect(document.activeElement).toBe(focusables[0]);
-    expect(dialog.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement).not.toBe(backgroundBtn);
-
+    const region = await screen.findByRole("region", { name: wt("Details") });
+    expect(region.getAttribute("data-record-mode")).toBe("full_page");
+    region.focus();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: wt("Details") })).toBeNull();
-    expect(document.activeElement).toBe(trigger);
+    expect(screen.queryByRole("region", { name: wt("Details") })).toBeNull();
   });
 
   it("M3: shows backlinks section by default when recordPage is unset and hides it when showBacklinks is false", () => {
@@ -931,7 +913,7 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
     expect(document.activeElement).toBe(customizeBtn);
   });
 
-  it("hides center_modal fixed backdrop while RecordPageDesigner is open in table section and restores modal + Customize focus on close", async () => {
+  it("opens RecordPageDesigner in table section for legacy center_modal config (mapped to full_page) and restores Customize focus on close", async () => {
     const user = userEvent.setup();
     const table = makeRichTable({ mode: "center_modal" });
     const surface = makeSurface(table);
@@ -967,21 +949,18 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
     render(<CenterModalDesignerHarness />);
 
     const section = screen.getByRole("region", { name: table.name });
-    const backdropBefore = document.body.querySelector('[data-record-backdrop="center_modal"]');
-    expect(backdropBefore?.parentElement).toBe(document.body);
+    expect(document.body.querySelector('[data-record-backdrop="center_modal"]')).toBeNull();
 
     const customizeBtn = screen.getByRole("button", { name: wt("CustomizeRecordPage") });
     await user.click(customizeBtn);
 
     const designer = await screen.findByRole("dialog", { name: wt("CustomizeRecordPageTitle") });
     expect(designer.parentElement).toBe(section);
-    expect(document.body.querySelector('[data-record-backdrop="center_modal"]')).toBeNull();
+    expect(within(designer).getByRole("button", { name: wt("RecordPageModeSidePeek") })).toBeTruthy();
+    expect(within(designer).getByRole("button", { name: wt("RecordPageModeFullPage") })).toBeTruthy();
 
     await user.click(within(designer).getByRole("button", { name: wt("Cancel") }));
     expect(screen.queryByRole("dialog", { name: wt("CustomizeRecordPageTitle") })).toBeNull();
-
-    const backdropAfter = document.body.querySelector('[data-record-backdrop="center_modal"]');
-    expect(backdropAfter?.parentElement).toBe(document.body);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: wt("CustomizeRecordPage") }));
   });
 
@@ -1055,5 +1034,124 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
     await user.click(completeBtn);
     expect(savedPayloads).toHaveLength(1);
     expect(screen.queryByRole("dialog", { name: wt("CustomizeRecordPageTitle") })).toBeNull();
+  });
+
+  it("classifies text fields via classifyTextFieldDisplay thresholds, formats 【小节】 headings outside fences, and uses a view-independent 50-row sample only when no custom layout exists", async () => {
+    const textField = rowField("fld_body", "Body", "text");
+    expect(classifyTextFieldDisplay(textField, ["", "   ", null, undefined], 0)).toBe("short");
+    expect(classifyTextFieldDisplay(textField, ["x".repeat(120), "a", "b", "c", "d"], 0)).toBe("long");
+    expect(classifyTextFieldDisplay(textField, ["x".repeat(119), "a", "b", "c", "d"], 0)).toBe("short");
+    expect(classifyTextFieldDisplay(textField, ["x".repeat(120), "a", "b", "c", "d", "e"], 0)).toBe("short");
+    expect(classifyTextFieldDisplay(textField, ["line1\n" + "b".repeat(34), "a", "b", "c", "d"], 0)).toBe("long");
+    expect(classifyTextFieldDisplay(textField, ["line1\n" + "b".repeat(33), "a", "b", "c", "d"], 0)).toBe("short");
+    expect(classifyTextFieldDisplay(textField, ["short1", "short2", "short3", "short4", "short5"], 1)).toBe("long");
+    expect(effectiveRecordPageMode({ mode: "center_modal" })).toBe("full_page");
+
+    expect(
+      formatRecordLongTextForMarkdown("【核心结论】\n正文段落\n```\n【代码块内】\n```"),
+    ).toBe("### 核心结论\n正文段落\n```\n【代码块内】\n```");
+
+    const table = makeRichTable(undefined);
+    const shortRow: Row = {
+      rowID: "row_short",
+      etag: "e_short",
+      values: {
+        fld_title: "Brief item",
+        fld_status: "opt_a",
+        fld_owner: "Ada",
+        fld_body: "【摘要】\n简短分析正文",
+      },
+      meta: {
+        createdAt: "2026-12-10T09:00:00Z",
+        createdBy: "local_admin",
+        updatedAt: "2026-12-11T10:00:00Z",
+        updatedBy: "local_admin",
+      },
+    };
+    const windowBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
+      if (String(path).includes("/rows/window")) {
+        const body = (options as { body: Record<string, unknown> }).body;
+        windowBodies.push(body);
+        const requested = (body.fields as string[]) ?? [];
+        return {
+          data: {
+            code: "ok",
+            data: {
+              tableID: table.id,
+              definitionETag: table.definitionETag,
+              fields: requested.map((id) => {
+                const f = table.fields.find((item) => item.id === id)!;
+                return { id: f.id, name: f.name, kind: f.kind };
+              }),
+              items: [
+                { rowID: "s1", etag: "es1", values: { fld_owner: "Ada", fld_body: "y".repeat(140) } },
+                { rowID: "s2", etag: "es2", values: { fld_owner: "Bob", fld_body: "short" } },
+                { rowID: "s3", etag: "es3", values: { fld_owner: "Cal", fld_body: "short" } },
+                { rowID: "s4", etag: "es4", values: { fld_owner: "Dan", fld_body: "short" } },
+                { rowID: "s5", etag: "es5", values: { fld_owner: "Eve", fld_body: "short" } },
+              ],
+              total: 5,
+              offset: 0,
+              hasMore: false,
+            },
+          },
+          response: new Response(JSON.stringify({ code: "ok" })),
+        } as never;
+      }
+      throw new Error(`Unexpected POST ${String(path)}`);
+    });
+
+    const boardStyleView = {
+      ...table.defaultView,
+      view: {
+        ...table.defaultView.view,
+        layout: "board" as const,
+        groupByFieldID: "fld_status",
+        hidden: [],
+      },
+    };
+    const surface = makeSurface(table);
+    const { container, unmount } = render(
+      <RecordOpenPage
+        panelRef={createRef()}
+        table={table}
+        view={boardStyleView}
+        surface={surface}
+        target={{ rowID: shortRow.rowID, row: shortRow, error: false, retry: () => {} }}
+        fullPage={false}
+        navigation={{ rowIDs: [shortRow.rowID], onClose: () => {}, navigate: () => {} }}
+        actions={{ deleting: false, addProperty: null, rowOperation: null }}
+      />,
+    );
+
+    await waitFor(() => expect(windowBodies).toHaveLength(1));
+    expect(windowBodies[0]).toMatchObject({ limit: 50 });
+    expect(windowBodies[0]).not.toHaveProperty("view");
+    expect(windowBodies[0]).not.toHaveProperty("filter");
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-record-long-field="fld_body"]')).toBeTruthy();
+    });
+    expect(container.querySelector('[data-record-long-field="fld_owner"]')).toBeNull();
+    expect(container.querySelector('[data-record-long-field="fld_body"] h3')?.textContent).toBe("摘要");
+    expect(screen.queryByText(/MORNING_ADMIN_KEY|local_admin/)).toBeNull();
+    unmount();
+
+    windowBodies.length = 0;
+    const customTable = makeRichTable(buildRecordPagePreset(table, "single_column"));
+    render(
+      <RecordOpenPage
+        panelRef={createRef()}
+        table={customTable}
+        view={customTable.defaultView}
+        surface={makeSurface(customTable)}
+        target={{ rowID: shortRow.rowID, row: shortRow, error: false, retry: () => {} }}
+        fullPage={false}
+        navigation={{ rowIDs: [shortRow.rowID], onClose: () => {}, navigate: () => {} }}
+        actions={{ deleting: false, addProperty: null, rowOperation: null }}
+      />,
+    );
+    expect(windowBodies).toHaveLength(0);
   });
 });

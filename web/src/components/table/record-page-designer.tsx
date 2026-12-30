@@ -13,13 +13,12 @@ import {
   Rows2,
   Search,
   Settings2,
-  Square,
   Trash2,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
-import { Checkbox, Input, NativeSelect } from "@/components/ui/form";
+import { Input, Switch } from "@/components/ui/form";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -35,6 +34,7 @@ import type { WorkspaceRefs } from "@/lib/workspace-refs";
 import { referenceKind, rowTitle, type FieldInfo, type Row, type Table } from "@/lib/workspace-rows";
 import { cellFace, displayCellValue, optionKind } from "./cell-surface";
 import { FieldIcon } from "./field-icon";
+import { TableSelect } from "./table-select";
 import {
   buildRecordPagePreset,
   effectiveRecordPageMode,
@@ -510,7 +510,6 @@ export function RecordPageDesigner({
 
   const modeOptions: Array<{ value: RecordPageMode; label: string; icon: typeof PanelRight }> = [
     { value: "side_peek", label: wt("RecordPageModeSidePeek"), icon: PanelRight },
-    { value: "center_modal", label: wt("RecordPageModeCenterModal"), icon: Square },
     { value: "full_page", label: wt("RecordPageModeFullPage"), icon: Maximize2 },
   ];
 
@@ -1080,28 +1079,31 @@ export function RecordPageDesigner({
           {selection.kind === "page" && (
             <div className="grid gap-4">
 
-              <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">
-                {wt("RecordPageTitleField")}
-                <NativeSelect
+              <div className="grid gap-1.5 text-xs font-medium text-muted-foreground">
+                <span>{wt("RecordPageTitleField")}</span>
+                <TableSelect
                   aria-label={wt("RecordPageTitleField")}
                   value={draft.titleFieldID ?? ""}
-                  onChange={(event) => {
-                    const nextID = event.target.value || undefined;
+                  searchable
+                  options={[
+                    {
+                      value: "",
+                      label: table.fields.find((f) => f.id === table.primary)?.name ?? wt("Primary"),
+                    },
+                    ...table.fields
+                      .filter((f) => f.id !== table.primary)
+                      .map((field) => ({
+                        value: field.id,
+                        label: field.name,
+                        icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                      })),
+                  ]}
+                  onChange={(nextValue) => {
+                    const nextID = nextValue || undefined;
                     mutateDraft((prev) => ({ ...prev, titleFieldID: nextID }));
                   }}
-                >
-                  <option value="">
-                    {table.fields.find((f) => f.id === table.primary)?.name ?? wt("Primary")}
-                  </option>
-                  {table.fields
-                    .filter((f) => f.id !== table.primary)
-                    .map((field) => (
-                      <option key={field.id} value={field.id}>
-                        {field.name}
-                      </option>
-                    ))}
-                </NativeSelect>
-              </label>
+                />
+              </div>
 
               <div className="grid gap-1.5">
                 <span className="text-xs font-medium text-muted-foreground">{wt("RecordPageTitleSize")}</span>
@@ -1131,7 +1133,7 @@ export function RecordPageDesigner({
 
               <div className="grid gap-1.5">
                 <span className="text-xs font-medium text-muted-foreground">{wt("RecordPageMode")}</span>
-                <div className="grid grid-cols-3 gap-1 rounded-control bg-muted/50 p-0.5">
+                <div className="grid grid-cols-2 gap-1 rounded-control bg-muted/50 p-0.5">
                   {modeOptions.map((opt) => {
                     const Icon = opt.icon;
                     const active = effectiveRecordPageMode(draft) === opt.value;
@@ -1176,7 +1178,8 @@ export function RecordPageDesigner({
               <div className="grid gap-2.5 border-t border-border pt-3 text-xs">
                 <label className="flex items-center justify-between gap-2">
                   <span>{wt("RecordPageFollowViewHidden")}</span>
-                  <Checkbox
+                  <Switch
+                    aria-label={wt("RecordPageFollowViewHidden")}
                     checked={!!draft.followViewHidden}
                     onCheckedChange={(checked) =>
                       mutateDraft((prev) => ({ ...prev, followViewHidden: checked === true }))
@@ -1185,7 +1188,8 @@ export function RecordPageDesigner({
                 </label>
                 <label className="flex items-center justify-between gap-2">
                   <span>{wt("RecordPageShowBacklinks")}</span>
-                  <Checkbox
+                  <Switch
+                    aria-label={wt("RecordPageShowBacklinks")}
                     checked={draft.showBacklinks !== false}
                     onCheckedChange={(checked) =>
                       mutateDraft((prev) => ({ ...prev, showBacklinks: checked === true }))
@@ -1194,7 +1198,8 @@ export function RecordPageDesigner({
                 </label>
                 <label className="flex items-center justify-between gap-2">
                   <span>{wt("RecordPageShowPlugins")}</span>
-                  <Checkbox
+                  <Switch
+                    aria-label={wt("RecordPageShowPlugins")}
                     checked={draft.showPlugins !== false}
                     onCheckedChange={(checked) =>
                       mutateDraft((prev) => ({ ...prev, showPlugins: checked === true }))
@@ -1229,8 +1234,10 @@ export function RecordPageDesigner({
                       className="h-8 text-xs"
                     />
                   </label>
-                  <label className="flex items-center gap-2 text-xs">
-                    <Checkbox
+                  <label className="flex items-center justify-between gap-2 text-xs">
+                    <span>{wt("RecordPageShowTitle")}</span>
+                    <Switch
+                      aria-label={wt("RecordPageShowTitle")}
                       checked={norm.showTitle}
                       onCheckedChange={(checked) =>
                         updateSection(norm.id, (sec) => ({
@@ -1240,7 +1247,6 @@ export function RecordPageDesigner({
                         }))
                       }
                     />
-                    <span>{wt("RecordPageShowTitle")}</span>
                   </label>
                   <div className="grid grid-cols-3 gap-1 rounded-control bg-muted/50 p-0.5">
                     {(
@@ -1352,7 +1358,8 @@ export function RecordPageDesigner({
 
                   <label className="flex items-center justify-between gap-2 text-xs">
                     <span>{wt("RecordPageShowFieldName")}</span>
-                    <Checkbox
+                    <Switch
+                      aria-label={wt("RecordPageShowFieldName")}
                       checked={norm.showFieldName}
                       onCheckedChange={(checked) =>
                         updateSection(norm.id, (sec) => ({ ...sec, showFieldName: checked === true }))
@@ -1362,7 +1369,8 @@ export function RecordPageDesigner({
 
                   <label className="flex items-center justify-between gap-2 text-xs">
                     <span>{wt("RecordPageShowFieldIcon")}</span>
-                    <Checkbox
+                    <Switch
+                      aria-label={wt("RecordPageShowFieldIcon")}
                       checked={norm.showFieldIcon}
                       onCheckedChange={(checked) =>
                         updateSection(norm.id, (sec) => ({ ...sec, showFieldIcon: checked === true }))
@@ -1422,7 +1430,8 @@ export function RecordPageDesigner({
                   </div>
                   <label className="flex items-center justify-between gap-2 text-xs">
                     <span>{wt("RecordPageBordered")}</span>
-                    <Checkbox
+                    <Switch
+                      aria-label={wt("RecordPageBordered")}
                       checked={norm.bordered}
                       onCheckedChange={(checked) =>
                         updateSection(norm.id, (sec) => ({ ...sec, bordered: checked === true }))
