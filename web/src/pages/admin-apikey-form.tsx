@@ -214,7 +214,7 @@ function APIKeyForm({
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeysSummary() });
     if (apiKey?.id) {
-      void queryClient.invalidateQueries({ queryKey: ["admin", "apikey", apiKey.id] });
+      void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeyDetail(apiKey.id) });
     }
     if (returnCtx.remoteID) {
       void queryClient.invalidateQueries({ queryKey: remoteKeys.detail(returnCtx.remoteID) });
@@ -666,7 +666,7 @@ export function AdminAPIKeyEditPage() {
   };
 
   const detailQuery = useQuery({
-    queryKey: ["admin", "apikey", apiKeyID],
+    queryKey: adminKeys.apiKeyDetail(apiKeyID),
     queryFn: () =>
       unwrap<APIKey>(
         client.GET("/api/v1/apikeys/{apiKeyID}", {
@@ -674,6 +674,9 @@ export function AdminAPIKeyEditPage() {
         }),
       ),
     retry: false,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
   });
 
   if (detailQuery.error) {
@@ -687,7 +690,7 @@ export function AdminAPIKeyEditPage() {
     );
   }
 
-  if (detailQuery.isPending) {
+  if (detailQuery.isPending || (detailQuery.isFetching && !detailQuery.isFetchedAfterMount)) {
     return (
       <SettingsFormShell
         title={apiKeyID}
@@ -721,7 +724,7 @@ export function AdminAPIKeyEditPage() {
 
   return (
     <APIKeyForm
-      key={detailQuery.data.id}
+      key={`${detailQuery.data.id}:${detailQuery.dataUpdatedAt}`}
       apiKey={detailQuery.data}
       returnCtx={{ from: search.from, remoteID: search.remoteID }}
     />

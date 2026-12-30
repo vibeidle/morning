@@ -611,6 +611,10 @@ export function ProviderModelSelector({
                   value={search}
                   onChange={(e) => onSearchChange(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      return;
+                    }
                     if (e.key !== "Escape" || !search) return;
                     e.stopPropagation();
                     onSearchChange("");
@@ -777,6 +781,10 @@ export function ProviderPresetPicker({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                return;
+              }
               if (e.key !== "Escape" || !search) return;
               e.stopPropagation();
               setSearch("");
@@ -966,6 +974,15 @@ function AvailableModelsSection({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  return;
+                }
+                if (e.key !== "Escape" || !search) return;
+                e.stopPropagation();
+                setSearch("");
+              }}
               placeholder={t.searchModels}
               aria-label={t.searchModels}
               className="pl-8"

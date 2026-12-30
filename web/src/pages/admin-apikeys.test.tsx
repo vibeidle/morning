@@ -579,3 +579,121 @@ it.each([
     query.clear();
   }
 });
+
+it("M1: preserves disabled status when cancelling edit, disabling key in list, re-entering edit, and renaming", async () => {
+  window.scrollTo = () => {};
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
+
+  let keyRecord = {
+    id: "key_m1",
+    name: "Office Key",
+    key: "sk-m1-secret-1234",
+    admin: false,
+    readOnly: false,
+    status: 1,
+    allChannels: true,
+    allChannelsReadOnly: true,
+    channelPermissions: [],
+    channelAccess: false,
+    morningAccess: true,
+    workspaceRead: false,
+  };
+
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/apikeys") return ok({ items: [{ ...keyRecord }], pagination: {} });
+    if (path === "/api/v1/apikeys/{apiKeyID}") return ok({ ...keyRecord });
+    return ok({ items: [], pagination: {} });
+  });
+  const put = vi.spyOn(client, "PUT").mockImplementation(async (_path: string, opts: unknown) => {
+    const body = (opts as { body: Partial<typeof keyRecord> }).body;
+    keyRecord = { ...keyRecord, ...body };
+    return ok({ ...keyRecord });
+  });
+
+  const q = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { router } = renderAPIKeys(q, "/admin/apikeys/key_m1");
+  try {
+    expect(await screen.findByRole("heading", { level: 1, name: "Office Key" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: copy.status }).getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys"));
+
+    fireEvent.pointerDown(
+      await screen.findByRole("button", { name: formatMessage(operationsControlsText.actionsFor, { name: "Office Key" }) }),
+      { button: 0, ctrlKey: false, pointerType: "mouse" },
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.disable }));
+    await waitFor(() => expect(keyRecord.status).toBe(2));
+
+    fireEvent.click(await screen.findByRole("link", { name: "Office Key" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys/key_m1"));
+    await waitFor(() => expect(screen.getByRole("switch", { name: copy.status }).getAttribute("aria-checked")).toBe("false"));
+
+    fireEvent.change(screen.getByLabelText(copy.name), { target: { value: "Office Key Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: copy.save }));
+    await waitFor(() =>
+      expect(put).toHaveBeenLastCalledWith("/api/v1/apikeys/{apiKeyID}", {
+        params: { path: { apiKeyID: "key_m1" } },
+        body: expect.objectContaining({ name: "Office Key Renamed", status: 2 }),
+      }),
+    );
+    expect(keyRecord.status).toBe(2);
+  } finally {
+    q.clear();
+  }
+});
+
+it("M7: navigates to API key edit page when clicking a non-interactive cell on an editable row, while ignoring buttons and read-only env rows", async () => {
+  window.scrollTo = () => {};
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
+  const editableKey = {
+    id: "key_click_1",
+    name: "Clickable Key",
+    key: "sk-click-secret-1234",
+    admin: false,
+    readOnly: false,
+    status: 1,
+    allChannels: false,
+    allChannelsReadOnly: false,
+    channelPermissions: [],
+    channelAccess: true,
+    morningAccess: false,
+    workspaceRead: false,
+  };
+  const envKey = {
+    id: "key_env_1",
+    name: "Env Key",
+    key: "sk-env-secret-9999",
+    admin: true,
+    readOnly: true,
+    status: 1,
+    allChannels: false,
+    allChannelsReadOnly: false,
+    channelPermissions: [],
+    channelAccess: false,
+    morningAccess: false,
+    workspaceRead: false,
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/apikeys") return ok({ items: [editableKey, envKey], pagination: {} });
+    if (path === "/api/v1/apikeys/{apiKeyID}") return ok(editableKey);
+    return ok({ items: [], pagination: {} });
+  });
+
+  const q = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { router } = renderAPIKeys(q);
+  try {
+    const envRow = (await screen.findByText("Env Key")).closest("tr")!;
+    fireEvent.click(within(envRow).getAllByRole("cell")[2]);
+    expect(router.state.location.pathname).toBe("/admin/apikeys");
+
+    const editableRow = screen.getByText("Clickable Key").closest("tr")!;
+    fireEvent.click(within(editableRow).getAllByRole("cell")[2]);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys/key_click_1"));
+  } finally {
+    q.clear();
+  }
+});

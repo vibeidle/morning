@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@/components/ui/menu";
 import { client } from "@/lib/api";
 import { chooseLocale } from "@/locales/locale-state";
 import { adminStorageChinese as zh, adminStorageEnglish as en } from "@/locales/admin-storage";
@@ -34,9 +35,11 @@ function mountStorageApp(query: QueryClient, initialPath = "/admin/storage") {
   return {
     router,
     ...render(
-      <QueryClientProvider client={query}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
+      <TooltipProvider>
+        <QueryClientProvider client={query}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </TooltipProvider>,
     ),
   };
 }
@@ -150,6 +153,55 @@ it("creates and edits storage via full-page forms with dynamic sections, validat
       params: { path: { storageID: "archive-s3" } },
     }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/admin/storage"));
+  } finally {
+    query.clear();
+  }
+});
+
+it("M7: navigates to storage edit page when clicking a non-interactive cell on an editable row while keeping env rows non-navigable", async () => {
+  const storages = [
+    {
+      id: "archive-s3",
+      name: "华东归档",
+      type: "s3" as const,
+      source: "web",
+      active: false,
+      files: 2,
+      bytes: 1024,
+      publicDomain: "",
+      config: { bucket_name: "b", region: "us-east-1" },
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    },
+    {
+      id: "env-local",
+      name: "环境存储",
+      type: "local" as const,
+      source: "env",
+      active: true,
+      files: 1,
+      bytes: 512,
+      publicDomain: "",
+      config: { base_path: "/tmp" },
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    },
+  ];
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/storages") return ok({ items: storages });
+    return ok({});
+  });
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { router } = mountStorageApp(query);
+  try {
+    const envRow = await screen.findByRole("row", { name: /环境存储/ });
+    fireEvent.click(within(envRow).getAllByRole("cell")[1]);
+    expect(router.state.location.pathname).toBe("/admin/storage");
+
+    const editableRow = screen.getByRole("row", { name: /华东归档/ });
+    fireEvent.click(within(editableRow).getAllByRole("cell")[1]);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/storage/archive-s3"));
   } finally {
     query.clear();
   }

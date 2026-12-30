@@ -290,6 +290,9 @@ export function ReplaceKeyDialog({ apiKey, onClose }: { apiKey?: APIKey; onClose
         }
       }
       void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
+      if (apiKey?.id) {
+        void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeyDetail(apiKey.id) });
+      }
       setKey("");
     },
     onError: (err) => toast.error(errorMessage(err)),

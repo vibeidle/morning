@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { KeyRound, LockKeyhole, Plus } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useState, type MouseEvent } from "react";
 import { toast } from "sonner";
 import { CopyButton, LoadMore, Table, TableSkeleton, Td, Th } from "@/components/common";
 import { ConfirmRowAction, MenuRow, RowMenu } from "@/components/object-list";
@@ -52,6 +52,7 @@ export function APIKeysPanel() {
   const refreshLiveKeys = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeysSummary() });
+    void queryClient.invalidateQueries({ queryKey: ["admin", "apikey"] });
   }, [queryClient]);
 
   useEvents(
@@ -73,6 +74,9 @@ export function APIKeysPanel() {
     toast.success(copy.updated);
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeysSummary() });
+    if (k.id) {
+      void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeyDetail(k.id) });
+    }
   };
 
   const toggleStatus = useMutation({
@@ -85,6 +89,9 @@ export function APIKeysPanel() {
     toast.success(copy.deleted);
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeysSummary() });
+    if (k.id) {
+      queryClient.removeQueries({ queryKey: adminKeys.apiKeyDetail(k.id) });
+    }
   };
 
   const summaryKeys = keysSummaryQuery.data ?? list.items;
@@ -151,8 +158,16 @@ export function APIKeysPanel() {
                 const linkedDevices = k.linkedDevices ?? [];
                 const registeredChannels = k.registeredChannels ?? [];
                 const canEdit = !k.readOnly && Boolean(k.id);
+                const handleRowClick = (event: MouseEvent<HTMLTableRowElement>) => {
+                  if (!canEdit || !k.id) return;
+                  const target = event.target as HTMLElement | null;
+                  if (!target || !event.currentTarget.contains(target)) return;
+                  if (target.closest("button, a, input, select, textarea, [role='switch'], [role='menuitem'], [role='checkbox']")) return;
+                  if (window.getSelection()?.toString()) return;
+                  void navigate({ to: "/admin/apikeys/$apiKeyID", params: { apiKeyID: k.id }, search: {} });
+                };
                 return (
-                  <MenuRow key={k.id} menu={!k.readOnly}>
+                  <MenuRow key={k.id} menu={!k.readOnly} onClick={handleRowClick} className={canEdit ? "cursor-pointer" : undefined}>
                     <Td>
                       <div className="flex items-center gap-2 font-medium">
                         {k.readOnly ? (
@@ -161,14 +176,16 @@ export function APIKeysPanel() {
                           <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                         )}
                         {canEdit ? (
-                          <Link
-                            to="/admin/apikeys/$apiKeyID"
-                            params={{ apiKeyID: k.id! }}
-                            search={{}}
-                            className="truncate text-foreground underline-offset-2 hover:underline"
-                          >
-                            {k.name || copy.unnamed}
-                          </Link>
+                          <span data-row-title className="min-w-0 truncate">
+                            <Link
+                              to="/admin/apikeys/$apiKeyID"
+                              params={{ apiKeyID: k.id! }}
+                              search={{}}
+                              className="truncate text-foreground underline-offset-2 hover:underline"
+                            >
+                              {k.name || copy.unnamed}
+                            </Link>
+                          </span>
                         ) : (
                           <span>{k.name || copy.unnamed}</span>
                         )}

@@ -134,6 +134,15 @@ function RemoteConnectForm({
   const [cleanupProgress, setCleanupProgress] = useState<CleanupProgress | null>(null);
   const [cleanupResult, setCleanupResult] = useState<CleanupResult | null>(null);
 
+  const baselineReplaceMode: "replace" | "keep_separate" = candidate?.previousStillConnected ? "keep_separate" : "replace";
+  const baselineChecked = buildInitialChecked(candidate);
+  const candidateDirty =
+    Boolean(candidate && !candidate.identityUnchanged) &&
+    (replaceMode !== baselineReplaceMode ||
+      (candidate?.cleanableChannels ?? []).some(
+        (ch) => Boolean(checkedChannels[ch.channelID]) !== Boolean(baselineChecked[ch.channelID]),
+      ));
+
   const isDirty =
     !pairedDevice &&
     !cleanupResult &&
@@ -141,7 +150,8 @@ function RemoteConnectForm({
     (url !== baselineURL ||
       key.trim() !== "" ||
       inlineKey.trim() !== "" ||
-      (!isUpdatingKey && policy !== "ask"));
+      (!isUpdatingKey && policy !== "ask") ||
+      candidateDirty);
 
   const leaveGuard = useDirtyLeaveGuard(isDirty);
 

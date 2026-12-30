@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, RefreshCw, Zap } from "lucide-react";
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { ProviderVendorIcon } from "@/components/model-vendor-icon";
 import {
@@ -61,22 +61,6 @@ export default function ModelProviderNewPage() {
   const activePreset = !isCustom ? presetList.find((p) => p.id === rawPreset) : undefined;
   const isLocalMagpie = !isCustom && rawPreset === "magpie";
   const isOllama = !isCustom && rawPreset === "ollama";
-  const isBedrockLike = !isCustom && !!activePreset && !activePreset.canListModels;
-  const hasMultiRegion = !isCustom && (activePreset?.baseURLs.length ?? 0) > 1;
-  const isStandardVendor =
-    !isCustom &&
-    !!activePreset &&
-    !isLocalMagpie &&
-    !isBedrockLike &&
-    !isOllama &&
-    activePreset.baseURLs.length > 0;
-  const addressAlwaysVisible = isCustom || isBedrockLike || isOllama;
-
-  const initialDefaultName = isCustom
-    ? ""
-    : activePreset
-      ? localizedPresetName(activePreset.id, activePreset, t)
-      : rawPreset;
 
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [regionIndex, setRegionIndex] = useState(0);
@@ -86,6 +70,26 @@ export default function ModelProviderNewPage() {
   const [customProtocol, setCustomProtocol] = useState("auto");
   const [importDraft, setImportDraft] = useState<ImportDraft | null>(null);
   const [error, setError] = useState("");
+  const probeSeqRef = useRef(0);
+
+  const customPresetObj = isCustom && customProtocol !== "auto" ? presetList.find((p) => p.id === customProtocol) : undefined;
+  const selectedPreset = isCustom ? customPresetObj : activePreset;
+  const isDirectCreate = !isLocalMagpie && !!selectedPreset && !selectedPreset.canListModels;
+  const hasMultiRegion = !isCustom && (activePreset?.baseURLs.length ?? 0) > 1;
+  const isStandardVendor =
+    !isCustom &&
+    !!activePreset &&
+    !isLocalMagpie &&
+    !isDirectCreate &&
+    !isOllama &&
+    activePreset.baseURLs.length > 0;
+  const addressAlwaysVisible = isCustom || isDirectCreate || isOllama;
+
+  const initialDefaultName = isCustom
+    ? ""
+    : activePreset
+      ? localizedPresetName(activePreset.id, activePreset, t)
+      : rawPreset;
 
   const initialDefaultURL =
     search.baseURL ??
@@ -93,14 +97,13 @@ export default function ModelProviderNewPage() {
     activePreset?.baseURLs[0] ??
     (isLocalMagpie ? "http://127.0.0.1:3425/v1" : "");
 
-  const name = nameDraft ?? initialDefaultName;
+  const name = nameDraft ?? (isCustom ? (importDraft?.name ?? "") : initialDefaultName);
   const baseURL = urlDraft ?? initialDefaultURL;
 
-  const customPresetObj = isCustom && customProtocol !== "auto" ? presetList.find((p) => p.id === customProtocol) : undefined;
-  const keyRequired = isCustom ? !!customPresetObj?.keyRequired : !!activePreset?.keyRequired;
+  const keyRequired = !!selectedPreset?.keyRequired;
 
   const dirty =
-    (isCustom ? name.trim() !== "" : nameDraft !== null && nameDraft !== initialDefaultName) ||
+    (isCustom ? (nameDraft !== null && nameDraft.trim() !== "") : nameDraft !== null && nameDraft !== initialDefaultName) ||
     (isCustom ? baseURL.trim() !== "" : urlDraft !== null && urlDraft !== initialDefaultURL) ||
     apiKey.trim() !== "" ||
     customProtocol !== "auto" ||
@@ -108,8 +111,15 @@ export default function ModelProviderNewPage() {
 
   const leaveGuard = useDirtyLeaveGuard(dirty);
 
+  const resetProbeState = () => {
+    probeSeqRef.current += 1;
+    setImportDraft(null);
+    setError("");
+  };
+
   const probeModels = useMutation({
     mutationFn: async () => {
+      const seq = ++probeSeqRef.current;
       const trimmedURL = baseURL.trim();
       const trimmedKey = apiKey.trim();
       if (isLocalMagpie) {
@@ -117,13 +127,16 @@ export default function ModelProviderNewPage() {
         const presetID = discovered.detectedPreset || "magpie";
         const preset = presetList.find((p) => p.id === presetID);
         return {
-          source: { kind: "preset", presetID: "magpie" } as ConnectView,
-          presetID,
-          protocol: preset?.protocol ?? "openai-completions",
-          name: name.trim() || localizedPresetName(presetID, preset, t),
-          baseURL: discovered.detectedBaseURL || "http://127.0.0.1:3425/v1",
-          apiKey: "",
-          discoveredItems: discovered.items ?? [],
+          seq,
+          next: {
+            source: { kind: "preset", presetID: "magpie" } as ConnectView,
+            presetID,
+            protocol: preset?.protocol ?? "openai-completions",
+            name: name.trim() || localizedPresetName(presetID, preset, t),
+            baseURL: discovered.detectedBaseURL || "http://127.0.0.1:3425/v1",
+            apiKey: "",
+            discoveredItems: discovered.items ?? [],
+          },
         };
       }
 
@@ -139,23 +152,24 @@ export default function ModelProviderNewPage() {
       const resolvedPreset = presetList.find((p) => p.id === resolvedPresetID);
       const resolvedBaseURL = discovered.detectedBaseURL || trimmedURL || resolvedPreset?.baseURLs[0] || "";
       return {
-        source,
-        presetID: resolvedPresetID,
-        protocol: resolvedPreset?.protocol ?? "openai-completions",
-        name: name.trim() || localizedPresetName(resolvedPresetID, resolvedPreset, t),
-        baseURL: resolvedBaseURL,
-        apiKey: trimmedKey,
-        discoveredItems: discovered.items ?? [],
+        seq,
+        next: {
+          source,
+          presetID: resolvedPresetID,
+          protocol: resolvedPreset?.protocol ?? "openai-completions",
+          name: name.trim() || localizedPresetName(resolvedPresetID, resolvedPreset, t),
+          baseURL: resolvedBaseURL,
+          apiKey: trimmedKey,
+          discoveredItems: discovered.items ?? [],
+        },
       };
     },
-    onSuccess: (next) => {
+    onSuccess: ({ seq, next }) => {
+      if (seq !== probeSeqRef.current) return;
       setError("");
       setImportDraft((prev) => reduceImportDraft(prev, { type: "reconcile", next }));
-      if (next.baseURL && urlDraft === null) {
+      if (next.baseURL && next.baseURL !== baseURL.trim()) {
         setUrlDraft(next.baseURL);
-      }
-      if (!name.trim() && next.name) {
-        setNameDraft(next.name);
       }
     },
     onError: (e) => setError(errorMessage(e)),
@@ -166,13 +180,13 @@ export default function ModelProviderNewPage() {
       const trimmedURL = baseURL.trim();
       const trimmedKey = apiKey.trim();
 
-      if (isBedrockLike && activePreset) {
+      if (isDirectCreate && selectedPreset) {
         const created = await unwrap<ModelProvider>(
           client.POST("/api/v1/modelproviders", {
             body: {
-              id: uniqueProviderID(activePreset.id, taken),
-              name: name.trim() || localizedPresetName(activePreset.id, activePreset, t),
-              preset: activePreset.id,
+              id: uniqueProviderID(selectedPreset.id, taken),
+              name: name.trim() || localizedPresetName(selectedPreset.id, selectedPreset, t),
+              preset: selectedPreset.id,
               baseURL: trimmedURL,
               ...(trimmedKey ? { apiKey: trimmedKey } : {}),
               models: [],
@@ -187,8 +201,8 @@ export default function ModelProviderNewPage() {
       }
 
       const finalName = name.trim() || importDraft.name || localizedPresetName(importDraft.presetID, presetList.find((p) => p.id === importDraft.presetID), t);
-      const finalBaseURL = trimmedURL || importDraft.baseURL;
-      const finalKey = isLocalMagpie ? "" : (trimmedKey || importDraft.apiKey);
+      const finalBaseURL = importDraft.baseURL || trimmedURL;
+      const finalKey = isLocalMagpie ? "" : trimmedKey;
       const created = await unwrap<ModelProvider>(
         client.POST("/api/v1/modelproviders", {
           body: {
@@ -224,20 +238,20 @@ export default function ModelProviderNewPage() {
 
   const busy = probeModels.isPending || saveProvider.isPending;
 
-  const canProbe = isLocalMagpie
+  const canProbe = !isDirectCreate && (isLocalMagpie
     ? !busy
-    : !busy && Boolean(baseURL.trim()) && (!keyRequired || Boolean(apiKey.trim()));
+    : !busy && Boolean(baseURL.trim()) && (!keyRequired || Boolean(apiKey.trim())));
 
-  const canSubmit = isBedrockLike
+  const canSubmit = isDirectCreate
     ? !busy && Boolean(baseURL.trim()) && (!keyRequired || Boolean(apiKey.trim()))
     : importDraft !== null
-      ? !busy && Boolean((name.trim() || importDraft.name).trim()) && Boolean((baseURL.trim() || importDraft.baseURL).trim())
+      ? !busy && Boolean((name.trim() || importDraft.name).trim()) && Boolean((importDraft.baseURL || baseURL.trim()).trim())
       : canProbe;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
-    if (isBedrockLike || importDraft !== null) {
+    if (isDirectCreate || importDraft !== null) {
       saveProvider.mutate();
       return;
     }
@@ -266,7 +280,7 @@ export default function ModelProviderNewPage() {
     { label: t.addProvider, link: { to: "/ai/models/new" as const } },
   ];
 
-  const primaryButtonLabel = isBedrockLike
+  const primaryButtonLabel = isDirectCreate
     ? t.connectProvider
     : importDraft !== null
       ? t.confirmImport
@@ -417,6 +431,7 @@ export default function ModelProviderNewPage() {
                             onClick={() => {
                               setRegionIndex(idx);
                               setUrlDraft(null);
+                              resetProbeState();
                             }}
                             className={cn(
                               "rounded-sm px-3 py-1 text-xs font-medium transition-colors",
@@ -440,6 +455,7 @@ export default function ModelProviderNewPage() {
                         value={baseURL}
                         onChange={(e) => {
                           setUrlDraft(e.target.value);
+                          resetProbeState();
                         }}
                         placeholder={activePreset?.baseURLs[0] || "https://api.example.com/v1"}
                         className="font-mono"
@@ -458,7 +474,10 @@ export default function ModelProviderNewPage() {
                       type="password"
                       autoComplete="off"
                       value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
+                      onChange={(e) => {
+                        setApiKey(e.target.value);
+                        resetProbeState();
+                      }}
                       placeholder={keyRequired ? "sk-…" : t.optionalKey}
                       className="font-mono"
                       disabled={busy}
@@ -486,6 +505,7 @@ export default function ModelProviderNewPage() {
                             value={baseURL}
                             onChange={(e) => {
                               setUrlDraft(e.target.value);
+                              resetProbeState();
                             }}
                             placeholder={activePreset?.baseURLs[regionIndex] || ""}
                             className="font-mono"
@@ -505,7 +525,10 @@ export default function ModelProviderNewPage() {
                       <NativeSelect
                         {...p}
                         value={customProtocol}
-                        onChange={(e) => setCustomProtocol(e.target.value)}
+                        onChange={(e) => {
+                          setCustomProtocol(e.target.value);
+                          resetProbeState();
+                        }}
                         disabled={busy}
                       >
                         <option value="auto">{t.autoDetect}</option>
@@ -526,7 +549,7 @@ export default function ModelProviderNewPage() {
             title={t.modelsSectionTitle}
             description={t.modelsSectionNewDesc}
             action={
-              !isBedrockLike ? (
+              !isDirectCreate ? (
                 <Button
                   type="button"
                   size="sm"
@@ -544,7 +567,7 @@ export default function ModelProviderNewPage() {
               ) : undefined
             }
           >
-            {isBedrockLike ? (
+            {isDirectCreate ? (
               <p className="rounded-card border border-border-subtle bg-card px-4 py-4 text-xs text-muted-foreground">
                 {t.bedrockNoDiscoveryHint}
               </p>

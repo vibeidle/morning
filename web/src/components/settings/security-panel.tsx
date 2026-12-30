@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { HardDrive, Plus } from "lucide-react";
+import type { MouseEvent } from "react";
 import { toast } from "sonner";
 import { Table, TableSkeleton, Td, Th } from "@/components/common";
 import { ConfirmRowAction, MenuRow, RowMenu } from "@/components/object-list";
@@ -170,19 +171,29 @@ function StorageRow({ storage }: { storage: Storage }) {
   });
   const blocker = storageDeleteBlocker(storage);
   const canEdit = storage.source !== "env";
+  const handleRowClick = (event: MouseEvent<HTMLTableRowElement>) => {
+    if (!canEdit) return;
+    const target = event.target as HTMLElement | null;
+    if (!target || !event.currentTarget.contains(target)) return;
+    if (target.closest("button, a, input, select, textarea, [role='switch'], [role='menuitem'], [role='checkbox']")) return;
+    if (window.getSelection()?.toString()) return;
+    void navigate({ to: "/admin/storage/$storageID", params: { storageID: storage.id } });
+  };
 
   return (
-    <MenuRow menu={!test.isPending && !activate.isPending}>
+    <MenuRow menu={!test.isPending && !activate.isPending} onClick={handleRowClick} className={canEdit ? "cursor-pointer" : undefined}>
       <Td>
         {canEdit ? (
-          <Link
-            to="/admin/storage/$storageID"
-            params={{ storageID: storage.id }}
-            className="block rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <div className="font-medium text-foreground">{storage.name || storage.id}</div>
-            <div className="font-mono text-xs text-muted-foreground">{storage.id}</div>
-          </Link>
+          <div data-row-title>
+            <Link
+              to="/admin/storage/$storageID"
+              params={{ storageID: storage.id }}
+              className="block rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <div className="font-medium text-foreground">{storage.name || storage.id}</div>
+              <div className="font-mono text-xs text-muted-foreground">{storage.id}</div>
+            </Link>
+          </div>
         ) : (
           <div>
             <div className="font-medium text-foreground">{storage.name || storage.id}</div>

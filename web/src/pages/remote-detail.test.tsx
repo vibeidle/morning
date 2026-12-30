@@ -1855,3 +1855,75 @@ it("R2-M5: restricted key with likelyReplacedBy keeps checkbox unchecked and dir
   await waitFor(() => expect(postSpy).toHaveBeenCalledWith("/api/v1/remotes/{ref}/replace", expect.anything()));
   expect(deleteSpy).not.toHaveBeenCalled();
 });
+
+it("M5: triggers dirty leave guard in identity replace preview after toggling cleanable channels or switching replace mode", async () => {
+  const idChangedRemote: Schemas["http.RemoteResp"] = {
+    ...baseRemote,
+    id: "mo_old_m5",
+    name: "WorkstationM5",
+    enabled: false,
+    outboundConnected: false,
+    inboundConnected: false,
+    lastErrorCode: "link.identity_changed",
+  };
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/remotes/{ref}") return ok(idChangedRemote);
+    if (path === "/api/v1/remotes/{ref}/channels") return ok({ items: [] });
+    if (path === "/api/v1/channel-claims") return ok({ items: [] });
+    return ok({ items: [] });
+  }) as never);
+  vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/remotes/{ref}/replace-preview") {
+      return ok({
+        previousMorningID: "mo_old_m5",
+        previousMorningName: "WorkstationM5",
+        newMorningID: "mo_new_m5",
+        newMorningName: "WorkstationM5-New",
+        url: "https://hub.example.com",
+        keyValid: true,
+        keyRestricted: false,
+        probeStatus: "ok",
+        matchedChannels: [],
+        cleanableChannels: [
+          {
+            channelID: "ch_old_m5",
+            name: "旧清理通道",
+            type: "discord",
+            ownedByPrevious: true,
+            enablement: "enabled",
+            cleanableReason: "unmatched",
+            defaultChecked: true,
+            contactsCount: 5,
+            groupsCount: 1,
+            membersCount: 10,
+            archivedCount: 0,
+          },
+        ],
+      });
+    }
+    return ok({});
+  }) as never);
+
+  const { router } = mountDetail("mo_old_m5", "/admin/remotes/mo_old_m5/connect?mode=replace");
+
+  const checkbox = await screen.findByRole("checkbox", { name: "旧清理通道" });
+  expect(checkbox.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(checkbox);
+  expect(checkbox.getAttribute("aria-checked")).toBe("false");
+
+  fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+  const confirm1 = await screen.findByRole("alertdialog");
+  expect(within(confirm1).getByText(copy.discardTitle)).toBeTruthy();
+  fireEvent.click(within(confirm1).getByRole("button", { name: "取消" }));
+  expect(router.state.location.pathname).toBe("/admin/remotes/mo_old_m5/connect");
+
+  fireEvent.click(checkbox);
+  const separateRadio = screen.getByRole("radio", { name: new RegExp(copy.identitySeparateTitle) });
+  fireEvent.click(separateRadio);
+  expect(separateRadio.getAttribute("aria-checked")).toBe("true");
+
+  fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+  const confirm2 = await screen.findByRole("alertdialog");
+  fireEvent.click(within(confirm2).getByRole("button", { name: "放弃并离开" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/remotes/mo_old_m5"));
+});

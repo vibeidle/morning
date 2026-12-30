@@ -62,6 +62,7 @@ const fullPresets = [
   { id: "custom-completions", name: "Custom OpenAI Chat Completions", protocol: "openai-completions", baseURLs: [], keyRequired: false, canListModels: true, compat: {} },
   { id: "custom-anthropic", name: "Custom Anthropic Messages", protocol: "anthropic-messages", baseURLs: [], keyRequired: false, canListModels: true, compat: {} },
   { id: "custom-gemini", name: "Custom Google Gemini", protocol: "google-gemini", baseURLs: [], keyRequired: false, canListModels: true, compat: {} },
+  { id: "custom-systemone", name: "Custom System One", protocol: "systemone", baseURLs: [], keyRequired: true, canListModels: false, compat: {} },
 ];
 
 function makeModelInfo(id: string, name = id, overrides: Record<string, unknown> = {}) {
@@ -639,6 +640,737 @@ it("AvailableModelsSection splits multi-provider models, blocks colliding split 
 
     fireEvent.click(within(avail).getByRole("button", { name: formatMessage(modelsChinese.setDefaultModelFor, { id: "openai/m-1" }) }));
     await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/settings", { body: { defaultModelID: "openai/m-1" } }));
+  } finally {
+    query.clear();
+  }
+});
+
+it("M2: custom provider submits normalized discovered /v1 baseURL and clears stale probe, old key, and old preset when clearing key or switching protocol", async () => {
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/modelpresets") return ok({ items: fullPresets }) as never;
+    if (path === "/api/v1/modelproviders") return ok({ items: [] }) as never;
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" }) as never;
+    return ok({ items: [] }) as never;
+  });
+
+  const post = vi.spyOn(client, "POST").mockImplementation(async (path: string, opts: unknown) => {
+    const body = (opts as { body: Record<string, unknown> }).body;
+    if (path === "/api/v1/model-discovery") {
+      if (body.preset === "custom-anthropic") {
+        return ok({
+          detectedPreset: "custom-anthropic",
+          detectedBaseURL: "https://relay.example.com/v1",
+          items: [{
+            upstreamModelID: "claude-sonnet-4.5",
+            status: "new",
+            known: true,
+            model: { modelID: "claude-sonnet-4.5" },
+            info: makeModelInfo("claude-sonnet-4.5", "Claude Sonnet 4.5"),
+          }],
+        }) as never;
+      }
+      return ok({
+        detectedPreset: "custom-completions",
+        detectedBaseURL: "https://relay.example.com/v1",
+        items: [{
+          upstreamModelID: "gpt-4o",
+          status: "new",
+          known: true,
+          model: { modelID: "gpt-4o" },
+          info: makeModelInfo("gpt-4o", "GPT-4o"),
+        }],
+      }) as never;
+    }
+    if (path === "/api/v1/modelproviders") {
+      return ok({
+        id: body.id,
+        name: body.name,
+        preset: body.preset,
+        protocol: "openai-completions",
+        baseURL: body.baseURL,
+        apiKey: body.apiKey ? "sk-***" : "",
+        disabled: false,
+        weight: 1,
+        compat: {},
+        headers: [],
+        models: body.models,
+        source: "",
+      }) as never;
+    }
+    return ok({}) as never;
+  });
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { router } = mountModelsApp(query, "/ai/models/new/custom");
+  try {
+    const urlInput = (await screen.findByLabelText(new RegExp(`^${modelsChinese.apiAddress}`))) as HTMLInputElement;
+    const keyInput = screen.getByLabelText(new RegExp(`^${modelsChinese.apiKey}`)) as HTMLInputElement;
+
+    fireEvent.change(urlInput, { target: { value: "https://relay.example.com" } });
+    fireEvent.change(keyInput, { target: { value: "sk-old-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.fetchModels }));
+
+    expect(await screen.findByRole("checkbox", { name: "gpt-4o" })).toBeTruthy();
+    expect(urlInput.value).toBe("https://relay.example.com/v1");
+
+    fireEvent.change(keyInput, { target: { value: "" } });
+    expect(screen.queryByRole("checkbox", { name: "gpt-4o" })).toBeNull();
+    expect(screen.getByText(modelsChinese.fetchModelsIdleHint)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${modelsChinese.protocol}`)), { target: { value: "custom-anthropic" } });
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.fetchModels }));
+    expect(await screen.findByRole("checkbox", { name: "claude-sonnet-4.5" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: "gpt-4o" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.confirmImport }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/v1/modelproviders", {
+        body: expect.objectContaining({
+          preset: "custom-anthropic",
+          baseURL: "https://relay.example.com/v1",
+          models: [expect.objectContaining({ modelID: "claude-sonnet-4.5" })],
+        }),
+      }),
+    );
+    const postCalls = post.mock.calls as unknown as [string, { body?: Record<string, unknown> }][];
+    const createCall = postCalls.find(([path]) => path === "/api/v1/modelproviders");
+    expect(createCall?.[1]?.body?.apiKey).toBeUndefined();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/models"));
+  } finally {
+    query.clear();
+  }
+});
+
+it("M3: allows direct creation of non-discoverable custom protocol (custom-systemone) without discovery and opens manual add on edit page", async () => {
+  let providers: ModelProvider[] = [];
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/modelpresets") return ok({ items: fullPresets }) as never;
+    if (path === "/api/v1/modelproviders") return ok({ items: providers }) as never;
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" }) as never;
+    return ok({ items: [] }) as never;
+  });
+
+  const post = vi.spyOn(client, "POST").mockImplementation(async (path: string, opts: unknown) => {
+    if (path === "/api/v1/modelproviders") {
+      const body = (opts as { body: Record<string, unknown> }).body;
+      const created: ModelProvider = {
+        id: String(body.id),
+        name: String(body.name),
+        preset: String(body.preset),
+        protocol: "systemone",
+        baseURL: String(body.baseURL),
+        apiKey: "sk-sys-***",
+        disabled: false,
+        weight: 1,
+        compat: {},
+        headers: [],
+        models: [],
+        source: "",
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      };
+      providers = [created];
+      return ok(created) as never;
+    }
+    return ok({}) as never;
+  });
+  const put = vi.spyOn(client, "PUT").mockImplementation(async (_path: string, opts: unknown) => {
+    const body = (opts as { body: Record<string, unknown> }).body;
+    providers = [{ ...providers[0], ...body, updatedAt: "2026-01-02T00:00:00Z" } as ModelProvider];
+    return ok(providers[0]) as never;
+  });
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { router } = mountModelsApp(query, "/ai/models/new/custom");
+  try {
+    fireEvent.change(await screen.findByLabelText(new RegExp(`^${modelsChinese.protocol}`)), {
+      target: { value: "custom-systemone" },
+    });
+    expect(screen.queryByRole("button", { name: modelsChinese.fetchModels })).toBeNull();
+    expect(screen.getByText(modelsChinese.bedrockNoDiscoveryHint)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${modelsChinese.apiAddress}`)), {
+      target: { value: "https://systemone.example.com/v1" },
+    });
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${modelsChinese.apiKey}`)), {
+      target: { value: "sk-systemone-live" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.connectProvider }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/models/custom-systemone"));
+    const postCalls = post.mock.calls as unknown as [string, { body?: Record<string, unknown> }][];
+    expect(postCalls.some(([path]) => path === "/api/v1/model-discovery")).toBe(false);
+    expect(post).toHaveBeenCalledWith("/api/v1/modelproviders", {
+      body: expect.objectContaining({
+        preset: "custom-systemone",
+        baseURL: "https://systemone.example.com/v1",
+        apiKey: "sk-systemone-live",
+        models: [],
+      }),
+    });
+
+    const manualInput = await screen.findByLabelText(modelsChinese.modelID);
+    fireEvent.change(manualInput, { target: { value: "decide-v1" } });
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.addModel }));
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.save }));
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/api/v1/modelproviders/{id}", {
+        params: { path: { id: "custom-systemone" } },
+        body: expect.objectContaining({
+          models: [expect.objectContaining({ modelID: "decide-v1", kind: "decision" })],
+        }),
+      }),
+    );
+  } finally {
+    query.clear();
+  }
+});
+
+it("M4: pressing Enter in model search never submits create or edit forms and filtered bulk selection matches submitted models", async () => {
+  const existingProvider: ModelProvider = {
+    id: "openai",
+    name: "OpenAI",
+    preset: "openai",
+    protocol: "openai-responses",
+    baseURL: "https://api.openai.com/v1",
+    apiKey: "sk-***",
+    disabled: false,
+    weight: 1,
+    compat: {},
+    headers: [],
+    models: [
+      { modelID: "gpt-4o", schemaMode: "native" },
+      { modelID: "gpt-4o-mini", reasoning: "low" },
+      { modelID: "o3-mini", toolCalling: false },
+    ],
+    source: "",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/modelpresets") return ok({ items: fullPresets }) as never;
+    if (path === "/api/v1/modelproviders") return ok({ items: [existingProvider] }) as never;
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" }) as never;
+    return ok({ items: [] }) as never;
+  });
+
+  const post = vi.spyOn(client, "POST").mockImplementation(async (path: string, opts: unknown) => {
+    if (path === "/api/v1/model-discovery") {
+      return ok({
+        detectedPreset: "openai",
+        detectedBaseURL: "https://api.openai.com/v1",
+        items: [
+          { upstreamModelID: "gpt-5", status: "new", known: true, model: { modelID: "gpt-5" }, info: makeModelInfo("gpt-5", "GPT-5") },
+          { upstreamModelID: "gpt-5-mini", status: "new", known: true, model: { modelID: "gpt-5-mini" }, info: makeModelInfo("gpt-5-mini", "GPT-5 Mini") },
+          { upstreamModelID: "o4-mini", status: "new", known: true, model: { modelID: "o4-mini" }, info: makeModelInfo("o4-mini", "o4-mini") },
+        ],
+      }) as never;
+    }
+    const body = (opts as { body: Record<string, unknown> }).body;
+    return ok({ ...existingProvider, id: body.id, models: body.models }) as never;
+  });
+  const put = vi.spyOn(client, "PUT").mockResolvedValue(ok({ ...existingProvider, updatedAt: "2026-01-02T00:00:00Z" }) as never);
+
+  const qNew = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const newView = mountModelsApp(qNew, "/ai/models/new/openai");
+  try {
+    fireEvent.change(await screen.findByLabelText(new RegExp(`^${modelsChinese.apiKey}`)), { target: { value: "sk-enter-test" } });
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.fetchModels }));
+    expect(await screen.findByRole("checkbox", { name: "gpt-5" })).toBeTruthy();
+
+    const searchInput = screen.getByLabelText(modelsChinese.searchModels);
+    fireEvent.change(searchInput, { target: { value: "gpt-5" } });
+    fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter", charCode: 13 });
+    const postCalls = post.mock.calls as unknown as [string, { body?: Record<string, unknown> }][];
+    expect(postCalls.filter(([p]) => p === "/api/v1/modelproviders")).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.clearSelection }));
+    fireEvent.change(searchInput, { target: { value: "" } });
+    expect(screen.getByRole("checkbox", { name: "gpt-5" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("checkbox", { name: "o4-mini" }).getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.confirmImport }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/v1/modelproviders", {
+        body: expect.objectContaining({
+          models: [expect.objectContaining({ modelID: "o4-mini" })],
+        }),
+      }),
+    );
+  } finally {
+    qNew.clear();
+    newView.unmount();
+  }
+
+  const qEdit = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const editView = mountModelsApp(qEdit, "/ai/models/openai");
+  try {
+    const searchInput = await screen.findByLabelText(modelsChinese.searchModels);
+    fireEvent.change(searchInput, { target: { value: "gpt-4o" } });
+    fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter", charCode: 13 });
+    expect(put).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.clearSelection }));
+    fireEvent.change(searchInput, { target: { value: "" } });
+    expect(screen.getByRole("checkbox", { name: formatMessage(modelsChinese.toggleModel, { id: "o3-mini" }) }).getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.save }));
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/api/v1/modelproviders/{id}", {
+        params: { path: { id: "openai" } },
+        body: expect.objectContaining({
+          models: [expect.objectContaining({ modelID: "o3-mini", toolCalling: false })],
+        }),
+      }),
+    );
+  } finally {
+    qEdit.clear();
+    editView.unmount();
+  }
+});
+
+it("M7: handles empty-state local Magpie fallback link, multi-region switch, and providers omitting optional fields", async () => {
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/modelpresets") return ok({ items: fullPresets }) as never;
+    if (path === "/api/v1/modelproviders") return ok({ items: [] }) as never;
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" }) as never;
+    return ok({ items: [] }) as never;
+  });
+  let magpieAttempts = 0;
+  const post = vi.spyOn(client, "POST").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/model-discovery") {
+      magpieAttempts += 1;
+      if (magpieAttempts === 1) {
+        return { error: { code: "upstream", message: "Local Magpie unreachable" }, response: new Response(null, { status: 502 }) } as never;
+      }
+      return ok({
+        detectedPreset: "magpie",
+        detectedBaseURL: "http://127.0.0.1:3425/v1",
+        items: [{ upstreamModelID: "local-qwen", status: "new", known: true, model: { modelID: "local-qwen" }, info: makeModelInfo("local-qwen", "Local Qwen") }],
+      }) as never;
+    }
+    return ok({}) as never;
+  });
+
+  const q1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const v1 = mountModelsApp(q1, "/ai/models");
+  try {
+    expect(await screen.findByText(modelsChinese.addFirstProvider)).toBeTruthy();
+    fireEvent.click(v1.container.querySelector<HTMLElement>("[data-preset-tile='magpie']")!);
+    await waitFor(() => expect(v1.router.state.location.pathname).toBe("/ai/models/new/magpie"));
+
+    fireEvent.click(await screen.findByRole("button", { name: modelsChinese.fetchModels }));
+    expect(await screen.findByText("Local Magpie unreachable")).toBeTruthy();
+    expect(screen.getByRole("link", { name: modelsChinese.useCustomAddressInstead }).getAttribute("href")).toBe("/ai/models/new/custom");
+
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.fetchModels }));
+    expect(await screen.findByRole("checkbox", { name: "local-qwen" })).toBeTruthy();
+    expect(post).toHaveBeenCalledWith("/api/v1/model-discovery", { body: { localMagpie: true } });
+
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.cancel }));
+    const discardDlg = await screen.findByRole("alertdialog");
+    fireEvent.click(within(discardDlg).getByRole("button", { name: modelsChinese.discardChanges }));
+    await waitFor(() => expect(v1.router.state.location.pathname).toBe("/ai/models"));
+
+    await v1.router.navigate({ to: "/ai/models/new/$preset", params: { preset: "dashscope" }, search: {} });
+    const intlBtn = await screen.findByRole("button", { name: modelsChinese.regionInternational });
+    fireEvent.click(intlBtn);
+    expect(intlBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${modelsChinese.apiKey}`)), { target: { value: "sk-dash-intl" } });
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.fetchModels }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/v1/model-discovery", {
+        body: {
+          preset: "dashscope",
+          baseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+          apiKey: "sk-dash-intl",
+        },
+      }),
+    );
+  } finally {
+    q1.clear();
+    v1.unmount();
+  }
+
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/modelpresets") return ok({ items: fullPresets }) as never;
+    if (path === "/api/v1/modelproviders") {
+      return ok({
+        items: [{ id: "sparse", name: "Sparse", preset: "custom-completions", protocol: "openai-completions", disabled: false, weight: 1 }],
+      }) as never;
+    }
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" }) as never;
+    return ok({ items: [] }) as never;
+  });
+  const q2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const v2 = mountModelsApp(q2, "/ai/models");
+  try {
+    expect(await screen.findByText("Sparse")).toBeTruthy();
+  } finally {
+    q2.clear();
+    v2.unmount();
+  }
+});
+
+it("M7: keeps edit page closed when clicking inside row delete ConfirmDialog and deletes provider cleanly", async () => {
+  const provider: ModelProvider = {
+    id: "deepseek",
+    name: "DeepSeek",
+    preset: "deepseek",
+    protocol: "openai-completions",
+    baseURL: "https://api.deepseek.com",
+    apiKey: "sk-ds",
+    disabled: false,
+    weight: 1,
+    compat: {},
+    headers: [],
+    models: [{ modelID: "deepseek-chat" }],
+    source: "",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+  let list: ModelProvider[] = [provider];
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/modelpresets") return ok({ items: fullPresets }) as never;
+    if (path === "/api/v1/modelproviders") return ok({ items: list }) as never;
+    if (path === "/api/v1/settings") return ok({ defaultModelID: list.length ? "deepseek-chat" : "" }) as never;
+    return ok({ items: [] }) as never;
+  });
+  const del = vi.spyOn(client, "DELETE").mockImplementation(async () => {
+    list = [];
+    return ok({}) as never;
+  });
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { router } = mountModelsApp(query, "/ai/models");
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: modelsChinese.delete }));
+    const dlg = await screen.findByRole("alertdialog");
+    expect(router.state.location.pathname).toBe("/ai/models");
+    fireEvent.click(within(dlg).getByRole("button", { name: modelsChinese.cancel }));
+    expect(router.state.location.pathname).toBe("/ai/models");
+
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.delete }));
+    const dlg2 = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dlg2).getByRole("button", { name: modelsChinese.delete }));
+    await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/modelproviders/{id}", { params: { path: { id: "deepseek" } } }));
+    expect(await screen.findByText(modelsChinese.addFirstProvider)).toBeTruthy();
+  } finally {
+    query.clear();
+  }
+});
+
+it("M7: Edit Provider keeps stable vendor order on toggle, supports view tabs, preserves draft across Save PUT failure & retry, blocks concurrent PUTs, and syncs cache on success", async () => {
+  let provider: ModelProvider = {
+    id: "openrouter",
+    name: "OpenRouter",
+    preset: "openrouter",
+    protocol: "openai-completions",
+    baseURL: "https://openrouter.ai/api/v1",
+    apiKey: "sk-or-****",
+    disabled: false,
+    weight: 1,
+    compat: {},
+    headers: [],
+    models: [
+      { modelID: "openai/gpt-4o", name: "GPT-4o" },
+      { modelID: "openai/gpt-4o-mini", name: "GPT-4o Mini" },
+      { modelID: "anthropic/claude-sonnet-4.5", name: "Claude Sonnet 4.5" },
+    ],
+    source: "",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/modelpresets") return ok({ items: fullPresets }) as never;
+    if (path === "/api/v1/modelproviders") return ok({ items: [provider] }) as never;
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" }) as never;
+    return ok({ items: [] }) as never;
+  });
+
+  let putCount = 0;
+  let releaseSecondPut: ((value: never) => void) | undefined;
+  const put = vi.spyOn(client, "PUT").mockImplementation(async (_path, opts: unknown) => {
+    putCount += 1;
+    const body = (opts as { body: Record<string, unknown> }).body;
+    if (putCount === 1) {
+      return { error: { code: "internal", message: "Transient save error" }, response: new Response(null, { status: 500 }) } as never;
+    }
+    return new Promise((resolve) => {
+      releaseSecondPut = () => {
+        provider = { ...provider, ...body, updatedAt: "2026-01-02T00:00:00Z" } as ModelProvider;
+        resolve(ok(provider) as never);
+      };
+    }) as never;
+  });
+  vi.spyOn(toast, "error").mockImplementation(() => "err");
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container, router } = mountModelsApp(query, "/ai/models/openrouter");
+  try {
+    await screen.findByRole("heading", { level: 1, name: "OpenRouter" });
+    const rowOrderBefore = Array.from(container.querySelectorAll<HTMLElement>("[data-model-row]")).map((el) => el.getAttribute("data-model-row"));
+
+    fireEvent.click(screen.getByRole("checkbox", { name: formatMessage(modelsChinese.toggleModel, { id: "openai/gpt-4o" }) }));
+    const rowOrderAfter = Array.from(container.querySelectorAll<HTMLElement>("[data-model-row]")).map((el) => el.getAttribute("data-model-row"));
+    expect(rowOrderAfter).toEqual(rowOrderBefore);
+
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${modelsChinese.filterDisabled}`) }));
+    expect(Array.from(container.querySelectorAll<HTMLElement>("[data-model-row]")).map((el) => el.getAttribute("data-model-row"))).toEqual(["openai/gpt-4o"]);
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${modelsChinese.filterEnabled}`) }));
+    expect(Array.from(container.querySelectorAll<HTMLElement>("[data-model-row]")).map((el) => el.getAttribute("data-model-row"))).toEqual([
+      "openai/gpt-4o-mini",
+      "anthropic/claude-sonnet-4.5",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${modelsChinese.filterAll}`) }));
+
+    const saveBtn = screen.getByRole("button", { name: modelsChinese.save }) as HTMLButtonElement;
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(router.state.location.pathname).toBe("/ai/models/openrouter");
+    expect(screen.getByRole("checkbox", { name: formatMessage(modelsChinese.toggleModel, { id: "openai/gpt-4o" }) }).getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(saveBtn.disabled).toBe(true));
+    fireEvent.click(saveBtn);
+    expect(put).toHaveBeenCalledTimes(2);
+
+    await act(async () => releaseSecondPut?.(undefined as never));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/models"));
+
+    await router.navigate({ to: "/ai/models/$providerID", params: { providerID: "openrouter" }, search: {} });
+    await screen.findByRole("heading", { level: 1, name: "OpenRouter" });
+    expect(container.querySelector('[data-model-row="openai/gpt-4o"]')).toBeNull();
+    expect(container.querySelector('[data-model-row="openai/gpt-4o-mini"]')).not.toBeNull();
+  } finally {
+    query.clear();
+  }
+});
+
+it("M7: Edit Provider refresh discovery respects apiKey modes, backfills fast and reasoningLevels, handles removedUpstream & errors, and preserves suggestions on Reset", async () => {
+  const provider: ModelProvider = {
+    id: "openai",
+    name: "OpenAI",
+    preset: "openai",
+    protocol: "openai-responses",
+    baseURL: "https://api.openai.com/v1",
+    apiKey: "sk-saved-****",
+    disabled: false,
+    weight: 1,
+    compat: {},
+    headers: [],
+    models: [
+      { modelID: "gpt-5", name: "GPT-5" },
+      { modelID: "legacy-model", name: "Legacy" },
+    ],
+    source: "",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/modelpresets") return ok({ items: fullPresets }) as never;
+    if (path === "/api/v1/modelproviders") return ok({ items: [provider] }) as never;
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" }) as never;
+    return ok({ items: [] }) as never;
+  });
+
+  let call = 0;
+  const post = vi.spyOn(client, "POST").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/model-discovery") {
+      call += 1;
+      if (call === 1) {
+        return { error: { code: "upstream", message: "Upstream 503" }, response: new Response(null, { status: 503 }) } as never;
+      }
+      return ok({
+        items: [
+          {
+            upstreamModelID: "gpt-5",
+            status: "existing",
+            known: true,
+            model: { modelID: "gpt-5", fast: true, reasoningLevels: ["low", "high"] },
+            info: makeModelInfo("gpt-5", "GPT-5", { fast: true, reasoningLevels: ["low", "high"] }),
+          },
+          {
+            upstreamModelID: "gpt-5-new",
+            status: "new",
+            known: true,
+            model: { modelID: "gpt-5-new" },
+            info: makeModelInfo("gpt-5-new", "GPT-5 New"),
+          },
+        ],
+        removed: [{ modelID: "legacy-model" }],
+      }) as never;
+    }
+    return ok({}) as never;
+  });
+  const put = vi.spyOn(client, "PUT").mockResolvedValue(ok({ ...provider, updatedAt: "2026-01-02T00:00:00Z" }) as never);
+  vi.spyOn(toast, "error").mockImplementation(() => "err");
+  vi.spyOn(toast, "success").mockImplementation(() => "ok");
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container } = mountModelsApp(query, "/ai/models/openai");
+  try {
+    await screen.findByRole("heading", { level: 1, name: "OpenAI" });
+
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.refreshModels }));
+    expect(await screen.findByText(/Upstream 503/)).toBeTruthy();
+    expect((post.mock.calls[0]?.[1] as { body: Record<string, unknown> }).body.apiKey).toBeUndefined();
+
+    fireEvent.click(screen.getByRole("switch", { name: modelsChinese.clearSavedKey }));
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.retry }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect((post.mock.calls[1]?.[1] as { body: Record<string, unknown> }).body.apiKey).toBe("");
+
+    expect(await screen.findByText(modelsChinese.removedUpstream)).toBeTruthy();
+    expect(container.querySelector('[data-model-row="gpt-5-new"]')).not.toBeNull();
+    expect(put).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.resetDraft }));
+    expect(screen.getByText(modelsChinese.removedUpstream)).toBeTruthy();
+    expect(container.querySelector('[data-model-row="gpt-5-new"]')).not.toBeNull();
+
+    fireEvent.change(screen.getByLabelText(modelsChinese.apiKey), { target: { value: "sk-replacement" } });
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.refreshModels }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect((post.mock.calls[2]?.[1] as { body: Record<string, unknown> }).body.apiKey).toBe("sk-replacement");
+
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.save }));
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/api/v1/modelproviders/{id}", {
+        params: { path: { id: "openai" } },
+        body: expect.objectContaining({
+          apiKey: "sk-replacement",
+          models: expect.arrayContaining([
+            expect.objectContaining({ modelID: "gpt-5", fast: true, reasoningLevels: ["low", "high"] }),
+          ]),
+        }),
+      }),
+    );
+  } finally {
+    query.clear();
+  }
+});
+
+it("M7: AvailableModelsSection blocks colliding split and non-LLM stars, handles mixed disabled splits, and pins default model across search", async () => {
+  const providers: ModelProvider[] = [
+    {
+      id: "a",
+      name: "Provider A",
+      preset: "openai",
+      protocol: "openai-responses",
+      baseURL: "https://a.example.com/v1",
+      apiKey: "sk-a",
+      disabled: false,
+      weight: 1,
+      compat: {},
+      headers: [],
+      models: [{ modelID: "shared" }, { modelID: "a/shared" }],
+      source: "",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    },
+    {
+      id: "b",
+      name: "Provider B",
+      preset: "openai",
+      protocol: "openai-responses",
+      baseURL: "https://b.example.com/v1",
+      apiKey: "sk-b",
+      disabled: true,
+      weight: 1,
+      compat: {},
+      headers: [],
+      models: [{ modelID: "shared" }, { modelID: "only-b" }],
+      source: "",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    },
+    {
+      id: "sys",
+      name: "SystemOne",
+      preset: "custom-systemone",
+      protocol: "systemone",
+      baseURL: "https://sys.example.com/v1",
+      apiKey: "sk-s",
+      disabled: false,
+      weight: 1,
+      compat: {},
+      headers: [],
+      models: [{ modelID: "decide-1", kind: "decision" }],
+      source: "",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    },
+  ];
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/modelpresets") return ok({ items: fullPresets }) as never;
+    if (path === "/api/v1/modelproviders") return ok({ items: providers }) as never;
+    if (path === "/api/v1/models") {
+      return ok({
+        items: [
+          {
+            info: makeModelInfo("shared", "Shared Model"),
+            providers: [
+              { providerID: "a", providerName: "Provider A", disabled: false, weight: 1, info: makeModelInfo("shared", "Shared Model") },
+              { providerID: "b", providerName: "Provider B", disabled: true, weight: 1, info: makeModelInfo("shared", "Shared Model") },
+            ],
+          },
+          {
+            info: makeModelInfo("a/shared", "Literal A Shared"),
+            providers: [
+              { providerID: "a", providerName: "Provider A", disabled: false, weight: 1, info: makeModelInfo("a/shared", "Literal A Shared") },
+            ],
+          },
+          {
+            info: makeModelInfo("only-b", "Only B Disabled"),
+            providers: [
+              { providerID: "b", providerName: "Provider B", disabled: true, weight: 1, info: makeModelInfo("only-b", "Only B Disabled") },
+            ],
+          },
+          {
+            info: makeModelInfo("decide-1", "Decision Model", { kind: "decision", toolCalling: false }),
+            providers: [
+              { providerID: "sys", providerName: "SystemOne", disabled: false, weight: 1, info: makeModelInfo("decide-1", "Decision Model", { kind: "decision", toolCalling: false }) },
+            ],
+          },
+        ],
+      }) as never;
+    }
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "shared" }) as never;
+    return ok({ items: [] }) as never;
+  });
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container } = mountModelsApp(query, "/ai/models");
+  try {
+    const avail = await waitFor(() => {
+      const el = container.querySelector<HTMLElement>("[data-section='available-models']");
+      expect(el?.querySelectorAll("li").length).toBeGreaterThan(0);
+      return el!;
+    });
+
+    expect(within(avail).queryByText("Only B Disabled")).toBeNull();
+    expect(within(avail).getByText("Provider B")).toBeTruthy();
+
+    const collidingStar = within(avail).getByRole("button", {
+      name: formatMessage(modelsChinese.cannotSetDefaultCollision, { id: "a/shared" }),
+    }) as HTMLButtonElement;
+    expect(collidingStar.disabled).toBe(true);
+
+    const nonLLMStar = within(avail).getByRole("button", {
+      name: modelsChinese.cannotSetDefaultNonLLM,
+    }) as HTMLButtonElement;
+    expect(nonLLMStar.disabled).toBe(true);
+
+    const disabledStar = within(avail).getByRole("button", {
+      name: modelsChinese.cannotSetDefaultInactive,
+    }) as HTMLButtonElement;
+    expect(disabledStar.disabled).toBe(true);
+
+    const searchInput = within(avail).getByLabelText(modelsChinese.searchModels);
+    fireEvent.change(searchInput, { target: { value: "Decision" } });
+    expect(within(avail).getByText("Decision Model")).toBeTruthy();
+    expect(within(avail).queryByText("Literal A Shared")).toBeNull();
   } finally {
     query.clear();
   }
