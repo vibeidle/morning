@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { adminKeys } from "@/lib/admin-queries";
 import { client } from "@/lib/api";
 import { events } from "@/lib/events";
 import { formatMessage } from "@/locales/format-message";
@@ -693,6 +694,65 @@ it("M7: navigates to API key edit page when clicking a non-interactive cell on a
     const editableRow = screen.getByText("Clickable Key").closest("tr")!;
     fireEvent.click(within(editableRow).getAllByRole("cell")[2]);
     await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys/key_click_1"));
+  } finally {
+    q.clear();
+  }
+});
+
+it("syncs background detail refetches when API key edit form is clean, and preserves unsaved edits and leave guard when dirty", async () => {
+  window.scrollTo = () => {};
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
+
+  let serverRecord = {
+    id: "key_bg",
+    name: "Initial Name",
+    key: "sk-bg-secret-1234",
+    admin: false,
+    readOnly: false,
+    status: 1,
+    allChannels: true,
+    allChannelsReadOnly: true,
+    channelPermissions: [],
+    channelAccess: false,
+    morningAccess: true,
+    workspaceRead: false,
+  };
+
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/apikeys/{apiKeyID}") return ok({ ...serverRecord });
+    return ok({ items: [], pagination: {} });
+  });
+
+  const q = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { router } = renderAPIKeys(q, "/admin/apikeys/key_bg");
+  try {
+    expect(await screen.findByRole("heading", { level: 1, name: "Initial Name" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: copy.status }).getAttribute("aria-checked")).toBe("true");
+
+    serverRecord = { ...serverRecord, status: 2 };
+    await act(async () => {
+      await q.invalidateQueries({ queryKey: adminKeys.apiKeyDetail("key_bg") });
+    });
+    await waitFor(() => expect(screen.getByRole("switch", { name: copy.status }).getAttribute("aria-checked")).toBe("false"));
+
+    const nameInput = screen.getByLabelText(copy.name) as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: "Unsaved Local Edit" } });
+    expect(nameInput.value).toBe("Unsaved Local Edit");
+
+    serverRecord = { ...serverRecord, name: "Remote Changed Name", status: 1 };
+    await act(async () => {
+      await q.invalidateQueries({ queryKey: adminKeys.apiKeyDetail("key_bg") });
+    });
+    await waitFor(() => expect(q.isFetching({ queryKey: adminKeys.apiKeyDetail("key_bg") })).toBe(0));
+
+    expect((screen.getByLabelText(copy.name) as HTMLInputElement).value).toBe("Unsaved Local Edit");
+    expect(screen.getByRole("switch", { name: copy.status }).getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(within(confirm).getByText(copy.discardDraftPrompt)).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/admin/apikeys/key_bg");
   } finally {
     q.clear();
   }

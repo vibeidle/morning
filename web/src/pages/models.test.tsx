@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -871,6 +872,7 @@ it("M4: pressing Enter in model search never submits create or edit forms and fi
   });
   const put = vi.spyOn(client, "PUT").mockResolvedValue(ok({ ...existingProvider, updatedAt: "2026-01-02T00:00:00Z" }) as never);
 
+  const user = userEvent.setup();
   const qNew = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const newView = mountModelsApp(qNew, "/ai/models/new/openai");
   try {
@@ -879,8 +881,7 @@ it("M4: pressing Enter in model search never submits create or edit forms and fi
     expect(await screen.findByRole("checkbox", { name: "gpt-5" })).toBeTruthy();
 
     const searchInput = screen.getByLabelText(modelsChinese.searchModels);
-    fireEvent.change(searchInput, { target: { value: "gpt-5" } });
-    fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter", charCode: 13 });
+    await user.type(searchInput, "gpt-5{Enter}");
     const postCalls = post.mock.calls as unknown as [string, { body?: Record<string, unknown> }][];
     expect(postCalls.filter(([p]) => p === "/api/v1/modelproviders")).toHaveLength(0);
 
@@ -906,8 +907,10 @@ it("M4: pressing Enter in model search never submits create or edit forms and fi
   const editView = mountModelsApp(qEdit, "/ai/models/openai");
   try {
     const searchInput = await screen.findByLabelText(modelsChinese.searchModels);
-    fireEvent.change(searchInput, { target: { value: "gpt-4o" } });
-    fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter", charCode: 13 });
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${modelsChinese.name}`)), { target: { value: "OpenAI Edited" } });
+    expect((screen.getByRole("button", { name: modelsChinese.save }) as HTMLButtonElement).disabled).toBe(false);
+
+    await user.type(searchInput, "gpt-4o{Enter}");
     expect(put).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: modelsChinese.clearSelection }));
@@ -919,6 +922,7 @@ it("M4: pressing Enter in model search never submits create or edit forms and fi
       expect(put).toHaveBeenCalledWith("/api/v1/modelproviders/{id}", {
         params: { path: { id: "openai" } },
         body: expect.objectContaining({
+          name: "OpenAI Edited",
           models: [expect.objectContaining({ modelID: "o3-mini", toolCalling: false })],
         }),
       }),
@@ -973,9 +977,19 @@ it("M7: handles empty-state local Magpie fallback link, multi-region switch, and
     await waitFor(() => expect(v1.router.state.location.pathname).toBe("/ai/models"));
 
     await v1.router.navigate({ to: "/ai/models/new/$preset", params: { preset: "dashscope" }, search: {} });
-    const intlBtn = await screen.findByRole("button", { name: modelsChinese.regionInternational });
+    const chinaBtn = await screen.findByRole("button", { name: modelsChinese.regionChina });
+    const intlBtn = screen.getByRole("button", { name: modelsChinese.regionInternational });
+    expect(chinaBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${modelsChinese.apiKey}`)), { target: { value: "sk-dash-cn" } });
+    fireEvent.click(screen.getByRole("button", { name: modelsChinese.fetchModels }));
+    expect(await screen.findByRole("checkbox", { name: "local-qwen" })).toBeTruthy();
+
+    fireEvent.click(chinaBtn);
+    expect(screen.getByRole("checkbox", { name: "local-qwen" })).toBeTruthy();
+
     fireEvent.click(intlBtn);
     expect(intlBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("checkbox", { name: "local-qwen" })).toBeNull();
     fireEvent.change(screen.getByLabelText(new RegExp(`^${modelsChinese.apiKey}`)), { target: { value: "sk-dash-intl" } });
     fireEvent.click(screen.getByRole("button", { name: modelsChinese.fetchModels }));
     await waitFor(() =>

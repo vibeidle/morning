@@ -65,6 +65,61 @@ function navigateBack(navigate: ReturnType<typeof useNavigate>, ctx: ReturnConte
   void navigate({ to: "/admin/apikeys" });
 }
 
+type APIKeyFormValues = {
+  preset: APIKeyPreset;
+  name: string;
+  enabled: boolean;
+  scope: ChannelScope;
+  allReadOnly: boolean;
+  channelPermissions: APIKey["channelPermissions"];
+  morningAccess: boolean;
+  channelAccess: boolean;
+  workspaceRead: boolean;
+  admin: boolean;
+  externalURL: string;
+};
+
+function valuesFromAPIKey(apiKey: APIKey | undefined, defaultPreset: APIKeyPreset): APIKeyFormValues {
+  const editing = Boolean(apiKey);
+  return {
+    preset: editing ? "custom" : defaultPreset,
+    name: apiKey?.name ?? "",
+    enabled: (apiKey?.status ?? 1) === 1,
+    scope: editing ? initialScopeOf(apiKey) : defaultPreset === "channel_register" ? "none" : "all",
+    allReadOnly: editing ? Boolean(apiKey?.allChannelsReadOnly) : defaultPreset !== "channel_register",
+    channelPermissions: apiKey?.channelPermissions ?? [],
+    morningAccess: editing ? Boolean(apiKey?.morningAccess) : defaultPreset === "device_link",
+    channelAccess: editing ? Boolean(apiKey?.channelAccess) : defaultPreset === "channel_register",
+    workspaceRead: apiKey?.workspaceRead ?? false,
+    admin: apiKey?.admin ?? false,
+    externalURL: "",
+  };
+}
+
+function sameChannelPermissions(a: APIKey["channelPermissions"], b: APIKey["channelPermissions"]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((grant) => {
+    const match = b.find((p) => p.channelID === grant.channelID);
+    return Boolean(match) && Boolean(match?.readOnly) === Boolean(grant.readOnly);
+  });
+}
+
+function sameFormValues(a: APIKeyFormValues, b: APIKeyFormValues): boolean {
+  return (
+    a.preset === b.preset &&
+    a.name === b.name &&
+    a.enabled === b.enabled &&
+    a.scope === b.scope &&
+    a.allReadOnly === b.allReadOnly &&
+    sameChannelPermissions(a.channelPermissions, b.channelPermissions) &&
+    a.morningAccess === b.morningAccess &&
+    a.channelAccess === b.channelAccess &&
+    a.workspaceRead === b.workspaceRead &&
+    a.admin === b.admin &&
+    a.externalURL.trim() === b.externalURL.trim()
+  );
+}
+
 function APIKeyForm({
   apiKey,
   defaultPreset = "device_link",
@@ -85,86 +140,86 @@ function APIKeyForm({
   const channels = useChannels();
   const settings = useQuery(adminSettingsQuery());
 
-  const initialPreset: APIKeyPreset = editing ? "custom" : defaultPreset;
-  const initialName = apiKey?.name ?? "";
-  const initialEnabled = (apiKey?.status ?? 1) === 1;
-  const initialScope: ChannelScope = editing
-    ? initialScopeOf(apiKey)
-    : defaultPreset === "channel_register"
-      ? "none"
-      : "all";
-  const initialAllReadOnly = editing ? Boolean(apiKey?.allChannelsReadOnly) : defaultPreset !== "channel_register";
-  const initialPerms = apiKey?.channelPermissions ?? [];
-  const initialMorningAccess = editing ? Boolean(apiKey?.morningAccess) : defaultPreset === "device_link";
-  const initialChannelAccess = editing ? Boolean(apiKey?.channelAccess) : defaultPreset === "channel_register";
-  const initialWorkspaceRead = apiKey?.workspaceRead ?? false;
-  const initialAdmin = apiKey?.admin ?? false;
-
-  const [preset, setPreset] = useState<APIKeyPreset>(initialPreset);
-  const [name, setName] = useState(initialName);
-  const [enabled, setEnabled] = useState(initialEnabled);
-  const [scope, setScope] = useState<ChannelScope>(initialScope);
-  const [allReadOnly, setAllReadOnly] = useState(initialAllReadOnly);
-  const [channelPermissions, setChannelPermissions] = useState<APIKey["channelPermissions"]>(initialPerms);
-  const [morningAccess, setMorningAccess] = useState(initialMorningAccess);
-  const [channelAccess, setChannelAccess] = useState(initialChannelAccess);
-  const [workspaceRead, setWorkspaceRead] = useState(initialWorkspaceRead);
-  const [admin, setAdmin] = useState(initialAdmin);
-  const [externalURL, setExternalURL] = useState("");
+  const baseValues = valuesFromAPIKey(apiKey, defaultPreset);
+  const [draftState, setDraftState] = useState<{ base: APIKeyFormValues; values: APIKeyFormValues } | null>(null);
   const [created, setCreated] = useState<APIKey | undefined>();
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  const permsChanged =
-    channelPermissions.length !== initialPerms.length ||
-    channelPermissions.some((grant) => {
-      const match = initialPerms.find((p) => p.channelID === grant.channelID);
-      return !match || Boolean(match.readOnly) !== Boolean(grant.readOnly);
-    });
+  const values = draftState ? draftState.values : baseValues;
+  const {
+    preset,
+    name,
+    enabled,
+    scope,
+    allReadOnly,
+    channelPermissions,
+    morningAccess,
+    channelAccess,
+    workspaceRead,
+    admin,
+    externalURL,
+  } = values;
 
-  const isDirty =
-    !created &&
-    !fromEnv &&
-    (preset !== initialPreset ||
-      name !== initialName ||
-      enabled !== initialEnabled ||
-      scope !== initialScope ||
-      allReadOnly !== initialAllReadOnly ||
-      permsChanged ||
-      morningAccess !== initialMorningAccess ||
-      channelAccess !== initialChannelAccess ||
-      workspaceRead !== initialWorkspaceRead ||
-      admin !== initialAdmin ||
-      externalURL.trim() !== "");
+  const updateValues = (updater: (prev: APIKeyFormValues) => APIKeyFormValues) => {
+    setDraftState((prev) => {
+      const base = prev?.base ?? baseValues;
+      const nextValues = updater(prev?.values ?? baseValues);
+      return sameFormValues(nextValues, base) ? null : { base, values: nextValues };
+    });
+  };
+
+  const setName = (next: string) => updateValues((prev) => ({ ...prev, name: next }));
+  const setEnabled = (next: boolean) => updateValues((prev) => ({ ...prev, enabled: next }));
+  const setScope = (next: ChannelScope) => updateValues((prev) => ({ ...prev, scope: next }));
+  const setAllReadOnly = (next: boolean) => updateValues((prev) => ({ ...prev, allReadOnly: next }));
+  const setChannelPermissions = (next: APIKey["channelPermissions"]) =>
+    updateValues((prev) => ({ ...prev, channelPermissions: next }));
+  const setMorningAccess = (next: boolean) => updateValues((prev) => ({ ...prev, morningAccess: next }));
+  const setChannelAccess = (next: boolean) => updateValues((prev) => ({ ...prev, channelAccess: next }));
+  const setWorkspaceRead = (next: boolean) => updateValues((prev) => ({ ...prev, workspaceRead: next }));
+  const setAdmin = (next: boolean) => updateValues((prev) => ({ ...prev, admin: next }));
+  const setExternalURL = (next: string) => updateValues((prev) => ({ ...prev, externalURL: next }));
+
+  const isDirty = !created && !fromEnv && draftState !== null && !sameFormValues(draftState.values, draftState.base);
 
   const leaveGuard = useDirtyLeaveGuard(isDirty);
 
   const effectivePreset: APIKeyPreset = editing ? "custom" : preset;
 
   const selectPreset = (next: APIKeyPreset) => {
-    setPreset(next);
-    if (next === "device_link") {
-      setAdmin(false);
-      setScope("all");
-      setAllReadOnly(true);
-      setMorningAccess(true);
-      setChannelAccess(false);
-      setWorkspaceRead(false);
-    } else if (next === "channel_register") {
-      setAdmin(false);
-      setScope("none");
-      setAllReadOnly(false);
-      setChannelPermissions([]);
-      setMorningAccess(false);
-      setChannelAccess(true);
-      setWorkspaceRead(false);
-    }
+    updateValues((prev) => {
+      if (next === "device_link") {
+        return {
+          ...prev,
+          preset: next,
+          admin: false,
+          scope: "all",
+          allReadOnly: true,
+          morningAccess: true,
+          channelAccess: false,
+          workspaceRead: false,
+        };
+      }
+      if (next === "channel_register") {
+        return {
+          ...prev,
+          preset: next,
+          admin: false,
+          scope: "none",
+          allReadOnly: false,
+          channelPermissions: [],
+          morningAccess: false,
+          channelAccess: true,
+          workspaceRead: false,
+        };
+      }
+      return { ...prev, preset: next };
+    });
   };
 
   const resetForNew = () => {
     setCreated(undefined);
-    setName("");
-    setExternalURL("");
-    selectPreset(defaultPreset);
+    setDraftState(null);
   };
 
   const hasChannelGrant = scope === "all" || (scope === "selected" && channelPermissions.length > 0);
@@ -724,7 +779,7 @@ export function AdminAPIKeyEditPage() {
 
   return (
     <APIKeyForm
-      key={`${detailQuery.data.id}:${detailQuery.dataUpdatedAt}`}
+      key={detailQuery.data.id}
       apiKey={detailQuery.data}
       returnCtx={{ from: search.from, remoteID: search.remoteID }}
     />

@@ -429,6 +429,7 @@ export default function ModelProviderNewPage() {
                             aria-pressed={active}
                             disabled={busy}
                             onClick={() => {
+                              if (idx === regionIndex) return;
                               setRegionIndex(idx);
                               setUrlDraft(null);
                               resetProbeState();
