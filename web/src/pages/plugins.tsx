@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
 import { AlertCircle, Download, ExternalLink, Pin, PinOff, Puzzle, RefreshCw, RotateCcw, RotateCw } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
@@ -18,10 +18,8 @@ import { extractViewRouteState, useHostLayout, type ViewRouteHost, type ViewTarg
 import {
   canAccessPluginViews,
   exportPluginBundle,
-  isPagePinned,
   localizePluginText,
   localizePluginTitle,
-  pluginKeys,
   pluginViewCatalogQuery,
   pluginViewConfigQuery,
   useVisiblePluginCatalog,
@@ -167,7 +165,6 @@ export default function PluginsPage() {
 
 export function PluginViewPage() {
   const locale = useLocale();
-  const queryClient = useQueryClient();
   const { user, isAdmin } = useSession();
   const canView = canAccessPluginViews(user, isAdmin);
   const hostLayout = useHostLayout();
@@ -191,11 +188,9 @@ export function PluginViewPage() {
   const title = localizePluginTitle(page?.title ?? pluginName, page?.titles, locale);
   const entryKey = `${pluginName}/${pageID}`;
   const [pinnedOverride, setPinnedOverride] = useState<{ key: string; value: boolean } | null>(null);
-  const [sidebarBusy, setSidebarBusy] = useState(false);
   const [undoBusy, setUndoBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const pinned = pinnedOverride?.key === entryKey ? pinnedOverride.value : Boolean(page?.keepAlive);
-  const sidebarPinned = Boolean(pkg && isPagePinned(pkg, pageID));
   const isBoardPage = Boolean(page?.board);
 
   const handleExport = async () => {
@@ -212,21 +207,6 @@ export function PluginViewPage() {
       toast.error(errorMessage(err));
     } finally {
       setExportBusy(false);
-    }
-  };
-
-  const toggleSidebarPin = async () => {
-    if (!pkg || sidebarBusy) return;
-    setSidebarBusy(true);
-    try {
-      const current = pkg.pinnedPages ?? [];
-      const next = sidebarPinned ? current.filter((id) => id !== pageID) : [...current, pageID];
-      await unwrap(client.PUT("/api/v1/plugins/{name}/pin", { params: { path: { name: pluginName } }, body: { pinnedPages: next } }));
-      await queryClient.invalidateQueries({ queryKey: pluginKeys.all() });
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setSidebarBusy(false);
     }
   };
 
@@ -387,18 +367,6 @@ export function PluginViewPage() {
               <Button type="button" size="sm" variant="outline" disabled={undoBusy} onClick={() => void handleUndo()}>
                 <RotateCcw className="size-3.5" aria-hidden />
                 <span>{pt("UndoLastEdit")}</span>
-              </Button>
-            )}
-            {isAdmin && page && !page.replaces && (
-              <Button
-                type="button"
-                size="sm"
-                variant={sidebarPinned ? "secondary" : "outline"}
-                disabled={sidebarBusy}
-                onClick={() => void toggleSidebarPin()}
-              >
-                {sidebarPinned ? <PinOff className="size-3.5" aria-hidden /> : <Pin className="size-3.5" aria-hidden />}
-                <span>{sidebarPinned ? pt("UnpinFromSidebar") : pt("PinToSidebar")}</span>
               </Button>
             )}
           </div>

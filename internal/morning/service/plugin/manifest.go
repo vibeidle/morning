@@ -365,7 +365,9 @@ func validateIcon(icon *model.PluginIcon) error {
 var (
 	allowedPanelSlots        = []string{"channel.aside", "entity.detail", "table.view", "dashboard.widget", "record.detail"}
 	databaseActionPlacements = []string{"table.toolbar", "row.menu", "record.header"}
-	allowedActionPlacements  = []string{"channel.header", "session.menu", "message.menu", "table.toolbar", "row.menu", "record.header"}
+	// "channel.header" is deprecated and no longer rendered by the host UI,
+	// but remains accepted by Manifest v1 validation for backward compatibility.
+	allowedActionPlacements = []string{"channel.header", "session.menu", "message.menu", "table.toolbar", "row.menu", "record.header"}
 )
 
 func isAllowedUIEntryExt(p string) bool {

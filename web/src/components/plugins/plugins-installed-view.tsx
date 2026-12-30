@@ -101,13 +101,11 @@ export default function PluginsInstalledPage() {
     target: string;
     targetVersion?: string;
     targetChannel?: string;
-    canUnlockToChannel?: string;
     preserveSource?: boolean;
     sourceSpec?: string;
     currentPermissions?: readonly string[];
     approvalRequired?: boolean;
     isUpgrade: boolean;
-    defaultLock: boolean;
   } | null>(null);
 
   const listQuery = useQuery(pluginListQuery(true));
@@ -240,13 +238,11 @@ export default function PluginsInstalledPage() {
           target: targetInfo.target,
           targetVersion: first.update?.revision,
           targetChannel: targetInfo.targetChannel,
-          canUnlockToChannel: targetInfo.canUnlockToChannel,
           preserveSource: targetInfo.preserveSource,
           sourceSpec: targetInfo.sourceSpec,
           currentPermissions: first.permissions,
           approvalRequired: Boolean(first.update?.approvalRequired),
           isUpgrade: true,
-          defaultLock: false,
         });
       }
     }
@@ -376,13 +372,11 @@ export default function PluginsInstalledPage() {
           target: targetInfo.target,
           targetVersion: item.updateVersion,
           targetChannel: targetInfo.targetChannel,
-          canUnlockToChannel: targetInfo.canUnlockToChannel,
           preserveSource: targetInfo.preserveSource,
           sourceSpec: targetInfo.sourceSpec,
           currentPermissions: pkg.permissions,
           approvalRequired: Boolean(item.updateRequiresApproval || pkg.update?.approvalRequired),
           isUpgrade: true,
-          defaultLock: false,
         });
         return;
       }
@@ -561,7 +555,7 @@ export default function PluginsInstalledPage() {
                     : track.mode === "none" && !usesDirectSourceUpdate(pkg)
                       ? ""
                       : track.mode === "pinned"
-                        ? pt("StatusPinned")
+                        ? ""
                         : pt("StatusUpToDate");
 
                   return (

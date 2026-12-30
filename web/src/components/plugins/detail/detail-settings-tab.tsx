@@ -22,6 +22,7 @@ import {
 } from "@/lib/plugin-replacements";
 import {
   isActionMountAccepted,
+  isDeprecatedActionPlacement,
   isPagePinned,
   isPanelMountAccepted,
   localizePluginTitle,
@@ -445,7 +446,7 @@ export function DetailSettingsTab({
 
   const pages = detail.ui?.pages ?? [];
   const panels = detail.ui?.panels ?? [];
-  const actions = detail.ui?.actions ?? [];
+  const actions = (detail.ui?.actions ?? []).filter((a) => !isDeprecatedActionPlacement(a.placement));
   const hasPlaces = pages.length > 0 || panels.length > 0 || actions.length > 0;
 
   const canNarrowVisibility =
@@ -626,22 +627,12 @@ export function DetailSettingsTab({
                       {slotLabel(panel.slot)} · {scope}
                     </div>
                   </div>
-                  {mounted ? (
-                    <Switch
-                      checked
-                      disabled={busyPlace === `panel:${panel.id}`}
-                      aria-label={title}
-                      onCheckedChange={() => void handleTogglePanelMount(panel)}
-                    />
-                  ) : (
-                    <Button
-                      size="sm"
-                      disabled={busyPlace === `panel:${panel.id}`}
-                      onClick={() => void handleTogglePanelMount(panel)}
-                    >
-                      {pt("SettingsMountButton")}
-                    </Button>
-                  )}
+                  <Switch
+                    checked={mounted}
+                    disabled={busyPlace === `panel:${panel.id}`}
+                    aria-label={title}
+                    onCheckedChange={() => void handleTogglePanelMount(panel)}
+                  />
                 </div>
               );
             })}
@@ -659,22 +650,12 @@ export function DetailSettingsTab({
                       {slotLabel(action.placement)} · {scope}
                     </div>
                   </div>
-                  {mounted ? (
-                    <Switch
-                      checked
-                      disabled={busyPlace === `action:${action.id}`}
-                      aria-label={title}
-                      onCheckedChange={() => void handleToggleActionMount(action)}
-                    />
-                  ) : (
-                    <Button
-                      size="sm"
-                      disabled={busyPlace === `action:${action.id}`}
-                      onClick={() => void handleToggleActionMount(action)}
-                    >
-                      {pt("SettingsMountButton")}
-                    </Button>
-                  )}
+                  <Switch
+                    checked={mounted}
+                    disabled={busyPlace === `action:${action.id}`}
+                    aria-label={title}
+                    onCheckedChange={() => void handleToggleActionMount(action)}
+                  />
                 </div>
               );
             })}

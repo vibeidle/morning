@@ -560,10 +560,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       </QueryClientProvider>,
     );
     const select = await screen.findByLabelText(pluginsChinese.TrackSelectLabel);
-    fireEvent.change(select, { target: { value: "pinned" } });
-    expect(onReqSwitch).toHaveBeenCalledWith(
-      expect.objectContaining({ target: "0.2.0", defaultLock: true }),
-    );
+    expect(within(select).queryByRole("option", { name: /固定/ })).toBeNull();
 
     const qc = makeQueryClient();
     cleanup();
@@ -2011,7 +2008,6 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
             targetVersion: "1.1.0",
             fromVersion: "1.0.0",
             isUpgrade: true,
-            defaultLock: false,
             approvalRequired: true,
           }}
           onClose={vi.fn()}

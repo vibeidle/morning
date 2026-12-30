@@ -570,8 +570,6 @@ type PluginSwitchDialogRequest = {
   publishedAt?: string;
   changelog?: string;
   isUpgrade: boolean;
-  defaultLock: boolean;
-  canUnlockToChannel?: string;
   preserveSource?: boolean;
   sourceSpec?: string;
   currentPermissions?: readonly string[];
@@ -588,7 +586,7 @@ export function PluginSwitchVersionDialog({
   onSwitched: (res: Schemas["http.PluginSwitchVersionResp"]) => void;
 }) {
   if (!request) return null;
-  const dialogKey = `${request.pluginName}:${request.target}:${request.sourceSpec ?? ""}:${String(request.defaultLock)}:${String(Boolean(request.approvalRequired))}`;
+  const dialogKey = `${request.pluginName}:${request.target}:${request.sourceSpec ?? ""}:${String(Boolean(request.approvalRequired))}`;
   return (
     <PluginSwitchVersionDialogBody
       key={dialogKey}
@@ -608,19 +606,12 @@ function PluginSwitchVersionDialogBody({
   onClose: () => void;
   onSwitched: (res: Schemas["http.PluginSwitchVersionResp"]) => void;
 }) {
-  const [lock, setLock] = useState(request.defaultLock);
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState("");
 
-  const pinTarget = request.targetVersion || request.target || "";
-  const channelTarget = request.canUnlockToChannel || request.targetChannel;
-  const usePreserveSource = Boolean(request.preserveSource && !lock && request.sourceSpec);
-  const effectiveTarget = lock
-    ? pinTarget
-    : usePreserveSource
-      ? request.sourceSpec ?? ""
-      : channelTarget || request.target;
+  const usePreserveSource = Boolean(request.preserveSource && request.sourceSpec);
+  const effectiveTarget = usePreserveSource ? request.sourceSpec ?? "" : request.target;
 
   const previewQuery = useQuery({
     queryKey: [
@@ -671,12 +662,11 @@ function PluginSwitchVersionDialogBody({
   const toVersion = preview?.toVersion || request.targetVersion || request.target;
   const fromVersion = preview?.fromVersion || request.fromVersion || "";
   const isTrackingOnlySwitch = Boolean(!usePreserveSource && fromVersion && toVersion && fromVersion === toVersion);
-  const isPinningTracking = Boolean(isTrackingOnlySwitch && (lock || !request.targetChannel));
   const verb = isTrackingOnlySwitch
-    ? (isPinningTracking ? pt("SwitchVersionPinAction") : pt("SwitchVersionFollowAction"))
+    ? pt("SwitchVersionFollowAction")
     : (request.isUpgrade ? pt("Update") : pt("Rollback"));
   const title = isTrackingOnlySwitch
-    ? formatMessage(isPinningTracking ? pt("SwitchVersionPinTitle") : pt("SwitchVersionFollowTitle"), { name: displayName })
+    ? formatMessage(pt("SwitchVersionFollowTitle"), { name: displayName })
     : request.isUpgrade
       ? formatMessage(pt("SwitchVersionUpdateTitle"), { name: displayName })
       : formatMessage(pt("SwitchVersionRollbackTitle"), { name: displayName });
@@ -739,15 +729,11 @@ function PluginSwitchVersionDialogBody({
             </>
           )}
           <span className="font-mono text-lg font-semibold text-foreground">{toVersion}</span>
-          {isPinningTracking ? (
-            <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
-              {pt("TrackPinned")}
-            </Badge>
-          ) : request.targetChannel ? (
+          {request.targetChannel && (
             <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
               {request.targetChannel}
             </Badge>
-          ) : null}
+          )}
           {request.publishedAt && (
             <span className="text-xs tabular text-muted-foreground">{request.publishedAt.slice(0, 10)}</span>
           )}
@@ -867,13 +853,6 @@ function PluginSwitchVersionDialogBody({
                   {preview.digest}
                 </div>
               </details>
-            )}
-
-            {request.canUnlockToChannel && (
-              <label className="flex cursor-pointer items-center gap-2.5 text-sm">
-                <Checkbox checked={lock} onCheckedChange={(checked) => setLock(checked === true)} />
-                <span>{formatMessage(pt("SwitchVersionLockCheckbox"), { version: toVersion })}</span>
-              </label>
             )}
 
             {needsApproval && (

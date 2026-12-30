@@ -4,6 +4,7 @@ import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { client, type Schemas } from "@/lib/api";
+import { computePluginAttention } from "@/lib/plugin-helpers";
 import { chooseLocale } from "@/locales/locale-state";
 import { pluginsChinese } from "@/locales/plugins";
 import { createAppRouter } from "@/router";
@@ -551,6 +552,10 @@ describe("Wave F1: Settings -> Plugins & Standalone Detail", () => {
     expect(tablist.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual([
       "介绍", "设置", "工具", "技能", "自动化", "版本", "运行",
     ]);
+    const settingsTab = tablist.getByRole("tab", { name: "设置" });
+    expect(settingsTab.querySelector(".bg-warning")).toBeNull();
+    expect(screen.queryByText(/待确认/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "去确认" })).toBeNull();
 
     fireEvent.click(hooksBtn);
     const hookScriptBtn = await screen.findByRole("button", { name: "hooks/prepare.ts" });
@@ -568,7 +573,10 @@ describe("Wave F1: Settings -> Plugins & Standalone Detail", () => {
     fireEvent.click(tablist.getByRole("tab", { name: "设置" }));
     expect(await screen.findByText(pluginsChinese.SettingsConfigCard)).toBeTruthy();
     expect(screen.getByText(pluginsChinese.SettingsPlacesCard)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: pluginsChinese.SettingsMountButton }));
+    const summarizeSwitch = screen.getByRole("switch", { name: "生成摘要" });
+    expect(summarizeSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByRole("button", { name: "启用" })).toBeNull();
+    fireEvent.click(summarizeSwitch);
     await waitFor(() =>
       expect(putCalls).toContainEqual(
         expect.objectContaining({
@@ -659,5 +667,108 @@ describe("Wave F1: Settings -> Plugins & Standalone Detail", () => {
         }),
       ),
     );
+  });
+
+  it("Goal A & B: suppresses attention badges/banners for unmounted slots, renders switches for off slots, and hides deprecated channel.header placements", async () => {
+    const headerOnlyDetail: Schemas["http.PluginDetailResp"] = {
+      ...fullDetailPlugin,
+      name: "legacy-header-pkg",
+      title: "旧顶栏插件",
+      configurable: false,
+      needsConfig: false,
+      hooks: [],
+      tools: [],
+      skills: [],
+      automationGroups: [],
+      standaloneRules: [],
+      acceptedMounts: { panels: [], actions: [] },
+      ui: {
+        digest: "e".repeat(64),
+        pages: [],
+        panels: [],
+        actions: [{ id: "open-legacy", title: "管理旧插件", placement: "channel.header", channelTypes: ["telegram"], open: "main" }],
+      },
+    };
+    const unmountedPanelPkg: Schemas["http.PluginResp"] = {
+      name: "calm-panel-pkg",
+      title: "安静面板插件",
+      description: "关闭显示位置不应出现告警",
+      version: "1.0.0",
+      origin: "installed",
+      enabled: true,
+      builtin: false,
+      needsConfig: false,
+      approvalRequired: false,
+      riskLevel: "sandboxed",
+      permissions: [],
+      documents: [],
+      tools: [],
+      acceptedMounts: { panels: [], actions: [] },
+      ui: {
+        digest: "f".repeat(64),
+        pages: [],
+        panels: [{ id: "aside", title: "账号侧栏", slot: "channel.aside", channelTypes: ["telegram"] }],
+        actions: [
+          { id: "hdr", title: "管理 Telegram", placement: "channel.header", channelTypes: ["telegram"], open: "aside" },
+          { id: "msg", title: "转存资料库", placement: "message.menu", channelTypes: ["telegram"], open: "aside" },
+        ],
+      },
+    };
+    const unmountedPanelDetail: Schemas["http.PluginDetailResp"] = {
+      ...fullDetailPlugin,
+      name: "calm-panel-pkg",
+      title: "安静面板插件",
+      configurable: false,
+      needsConfig: false,
+      hooks: [],
+      tools: [],
+      skills: [],
+      automationGroups: [],
+      standaloneRules: [],
+      acceptedMounts: unmountedPanelPkg.acceptedMounts,
+      ui: unmountedPanelPkg.ui,
+    };
+
+    expect(computePluginAttention(unmountedPanelPkg)).toEqual([]);
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string, opts?: { params?: { path?: { name?: string } } }) => {
+      if (path === "/api/v1/plugins") return ok({ items: [unmountedPanelPkg] });
+      if (path === "/api/v1/plugins/{name}") {
+        const name = opts?.params?.path?.name;
+        return ok(name === "legacy-header-pkg" ? headerOnlyDetail : unmountedPanelDetail);
+      }
+      if (path === "/api/v1/plugins/{name}/docs") return ok({ name: opts?.params?.path?.name ?? "", documents: [] });
+      if (path === "/api/v1/plugins/jobs") return ok({ items: [] });
+      if (path === "/api/v1/plugin-services") return ok({ items: [] });
+      if (path === "/api/v1/plugin-settings") {
+        return ok({ checkUpdatesEnabled: true, defaultAutoUpdate: "manual", pinNewPagesDefault: true, sidebarOrder: [], replacementOrder: {} });
+      }
+      if (path === "/api/v1/remotes") return ok({ items: [] });
+      return ok({});
+    }) as never);
+
+    const { router } = renderApp("/settings/plugins");
+    expect(await screen.findByText("安静面板插件")).toBeTruthy();
+
+    const settingsNav = screen.getByRole("navigation", { name: "设置" });
+    const installedLink = within(settingsNav).getByRole("link", { name: pluginsChinese.NavInstalled });
+    expect(installedLink.textContent?.trim()).toBe(pluginsChinese.NavInstalled);
+
+    const needBtn = screen.getByRole("button", { name: new RegExp(pluginsChinese.NeedsAttention) });
+    expect(needBtn.textContent).toContain("0");
+
+    await router.navigate({ to: "/settings/plugins/installed/$name", params: { name: "calm-panel-pkg" }, search: { tab: "settings" } });
+    expect(await screen.findByText(pluginsChinese.SettingsPlacesCard)).toBeTruthy();
+    expect(screen.queryByText("管理 Telegram")).toBeNull();
+    const panelSwitch = screen.getByRole("switch", { name: "账号侧栏" });
+    const actionSwitch = screen.getByRole("switch", { name: "转存资料库" });
+    expect(panelSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(actionSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByRole("button", { name: "启用" })).toBeNull();
+
+    await router.navigate({ to: "/settings/plugins/installed/$name", params: { name: "legacy-header-pkg" }, search: { tab: "settings" } });
+    expect(await screen.findByText(pluginsChinese.SettingsAccessUpdatesCard)).toBeTruthy();
+    expect(screen.queryByText(pluginsChinese.SettingsPlacesCard)).toBeNull();
+    expect(screen.queryByText("管理旧插件")).toBeNull();
   });
 });

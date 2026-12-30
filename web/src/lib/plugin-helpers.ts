@@ -485,7 +485,6 @@ export function updateSwitchTargetOf(
 ): {
   target: string;
   targetChannel?: string;
-  canUnlockToChannel?: string;
   preserveSource?: boolean;
   sourceSpec?: string;
 } {
@@ -495,7 +494,6 @@ export function updateSwitchTargetOf(
     return {
       target: pkg.update?.revision || "",
       targetChannel: track.channel || undefined,
-      canUnlockToChannel: track.channel || undefined,
       preserveSource: true,
       sourceSpec: pkg.source?.spec || "",
     };
@@ -504,7 +502,6 @@ export function updateSwitchTargetOf(
     return {
       target: track.channel,
       targetChannel: track.channel,
-      canUnlockToChannel: track.channel,
     };
   }
   return {
@@ -526,43 +523,14 @@ export function effectiveRiskLevel(
   return "declarative";
 }
 
-export function countUnmountedSlots(
-  pkg: Pick<PluginPackage, "ui" | "acceptedMounts">,
-): number {
-  const panels = pkg.ui?.panels ?? [];
-  const actions = pkg.ui?.actions ?? [];
-  const acceptedPanels = pkg.acceptedMounts?.panels ?? [];
-  const acceptedActions = pkg.acceptedMounts?.actions ?? [];
-  const sameSet = (a?: readonly string[], b?: readonly string[]) => {
-    const sa = [...(a ?? [])].sort();
-    const sb = [...(b ?? [])].sort();
-    return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
-  };
-  let unmounted = 0;
-  for (const panel of panels) {
-    const ok = acceptedPanels.some(
-      (m) => m.panelID === panel.id && m.slot === panel.slot && sameSet(m.channelTypes, panel.channelTypes),
-    );
-    if (!ok) unmounted += 1;
-  }
-  for (const action of actions) {
-    const ok = acceptedActions.some(
-      (m) => m.actionID === action.id && m.placement === action.placement && sameSet(m.channelTypes, action.channelTypes),
-    );
-    if (!ok) unmounted += 1;
-  }
-  return unmounted;
-}
-
 export type PluginAttentionItem = {
-  kind: "load" | "approve" | "dev" | "config" | "update" | "mount" | "suspended";
+  kind: "load" | "approve" | "dev" | "config" | "update" | "suspended";
   tone: "danger" | "warn" | "plain";
   tab: "intro" | "settings" | "versions" | "activity" | "automation";
   at?: string;
   approve?: boolean;
   updateVersion?: string;
   updateRequiresApproval?: boolean;
-  unmountedCount?: number;
   suspendedCount?: number;
   detailText?: string;
 };
@@ -571,7 +539,7 @@ export type PluginAttentionItem = {
 export function computePluginAttention(
   pkg: Pick<
     PluginPackage,
-    "loadError" | "approvalRequired" | "viewError" | "needsConfig" | "update" | "ui" | "acceptedMounts" | "enabled"
+    "loadError" | "approvalRequired" | "viewError" | "needsConfig" | "update" | "enabled"
   > & {
     automationGroups?: PluginDetail["automationGroups"];
     standaloneRules?: PluginDetail["standaloneRules"];
@@ -600,10 +568,6 @@ export function computePluginAttention(
       updateRequiresApproval: ask,
       detailText: pkg.update.message,
     });
-  }
-  const unmountedCount = countUnmountedSlots(pkg);
-  if (unmountedCount > 0) {
-    items.push({ kind: "mount", tone: "plain", tab: "settings", at: "places", unmountedCount });
   }
   if (pkg.enabled) {
     const suspendedRules =

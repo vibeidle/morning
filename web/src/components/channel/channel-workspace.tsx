@@ -133,15 +133,13 @@ export interface ResolvedAsidePanel {
   title: string;
 }
 
-export interface ResolvedHeaderAction {
+export interface ResolvedPluginAction {
   key: string;
   pluginName: string;
   action: Schemas["http.PluginUIActionResp"];
   targetKind: "page" | "panel";
   title: string;
 }
-
-export type ResolvedPluginAction = ResolvedHeaderAction;
 
 export type ChannelWorkspaceController = {
   channelID?: string;
@@ -167,14 +165,12 @@ export type ChannelWorkspaceController = {
   asideOpen: boolean;
   asidePanels: ResolvedAsidePanel[];
   selectedAsideKey?: string;
-  headerActions: ResolvedHeaderAction[];
   sessionMenuActions: ResolvedPluginAction[];
   messageMenuActions: ResolvedPluginAction[];
   contextActions: MorningContextAction[];
   toggleAside: () => void;
   closeAside: () => void;
   openAsidePanel: (pluginName: string, panelID: string, actionEvent?: ViewHeaderActionEvent) => void;
-  invokeHeaderAction: (action: ResolvedHeaderAction) => void;
   invokePluginAction: (
     action: ResolvedPluginAction,
     opts?: { channelID?: string; sessionID?: string; messageID?: string },
@@ -183,53 +179,29 @@ export type ChannelWorkspaceController = {
 };
 
 /**
- * ChannelPluginHeaderActions renders administrator-only plugin channel.header action buttons
- * and the collapsible channel.aside toggle inside any Channel route's 44 px PageHeader.
+ * ChannelPluginHeaderActions renders the administrator-only collapsible channel.aside toggle
+ * inside any Channel route's 44 px PageHeader. Deprecated channel.header actions are never rendered.
  */
 export function ChannelPluginHeaderActions() {
   const { isAdmin } = useSession();
   const workspace = useChannelWorkspace();
   if (!isAdmin || !workspace) return null;
-  const { headerActions, asidePanels, asideOpen, selectedAsideKey, toggleAside, invokeHeaderAction } = workspace;
-  if (headerActions.length === 0 && asidePanels.length === 0) return null;
+  const { asidePanels, asideOpen, toggleAside } = workspace;
+  if (asidePanels.length === 0) return null;
   return (
     <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-      {headerActions.map((item) => {
-        const isActivePanel =
-          item.targetKind === "panel" &&
-          asideOpen &&
-          selectedAsideKey === `${item.pluginName}/${item.action.open}`;
-        return (
-          <Button
-            key={item.key}
-            type="button"
-            variant={isActivePanel ? "secondary" : "ghost"}
-            size="sm"
-            aria-pressed={item.targetKind === "panel" ? isActivePanel : undefined}
-            aria-label={item.title}
-            title={item.title}
-            onClick={() => invokeHeaderAction(item)}
-            className="app-no-drag h-7 gap-1 px-2 text-xs whitespace-nowrap"
-          >
-            <PluginIcon icon={item.action.icon} className="size-3.5 shrink-0" />
-            <span className="hidden sm:inline">{item.title}</span>
-          </Button>
-        );
-      })}
-      {asidePanels.length > 0 && (
-        <Button
-          type="button"
-          variant={asideOpen ? "secondary" : "ghost"}
-          size="icon-sm"
-          aria-pressed={asideOpen}
-          aria-label={pt("ToggleAside")}
-          title={pt("ToggleAside")}
-          onClick={toggleAside}
-          className="app-no-drag"
-        >
-          <PanelRight className="size-4" aria-hidden />
-        </Button>
-      )}
+      <Button
+        type="button"
+        variant={asideOpen ? "secondary" : "ghost"}
+        size="icon-sm"
+        aria-pressed={asideOpen}
+        aria-label={pt("ToggleAside")}
+        title={pt("ToggleAside")}
+        onClick={toggleAside}
+        className="app-no-drag"
+      >
+        <PanelRight className="size-4" aria-hidden />
+      </Button>
     </span>
   );
 }
@@ -572,10 +544,6 @@ export function ChannelWorkspace() {
     return out;
   }, [isAdmin, pluginCatalog.data, channel?.type, locale]);
 
-  const headerActions = useMemo<ResolvedHeaderAction[]>(
-    () => allPluginActions.filter((item) => item.action.placement === "channel.header"),
-    [allPluginActions],
-  );
   const sessionMenuActions = useMemo<ResolvedPluginAction[]>(
     () => allPluginActions.filter((item) => item.action.placement === "session.menu"),
     [allPluginActions],
@@ -693,13 +661,6 @@ export function ChannelWorkspace() {
     [isAdmin, channelID, sessionID, openAsidePanel, navigate],
   );
 
-  const invokeHeaderAction = useCallback(
-    (item: ResolvedHeaderAction) => {
-      invokePluginAction(item);
-    },
-    [invokePluginAction],
-  );
-
   const invokeContextAction = useCallback(
     (req: InvokePluginActionRequest) => {
       if (!isAdmin) {
@@ -782,14 +743,12 @@ export function ChannelWorkspace() {
     asideOpen: showAsideDrawer,
     asidePanels,
     selectedAsideKey,
-    headerActions,
     sessionMenuActions,
     messageMenuActions,
     contextActions,
     toggleAside,
     closeAside,
     openAsidePanel,
-    invokeHeaderAction,
     invokePluginAction,
     invokeContextAction,
   }), [
@@ -816,14 +775,12 @@ export function ChannelWorkspace() {
     showAsideDrawer,
     asidePanels,
     selectedAsideKey,
-    headerActions,
     sessionMenuActions,
     messageMenuActions,
     contextActions,
     toggleAside,
     closeAside,
     openAsidePanel,
-    invokeHeaderAction,
     invokePluginAction,
     invokeContextAction,
   ]);

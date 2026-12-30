@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DetailIntroTab } from "@/components/plugins/detail/detail-intro-tab";
-import { DetailVersionsTab } from "@/components/plugins/detail/detail-versions-tab";
-import { localizeScanFindingMessage } from "@/components/plugins/plugin-ui-meta";
+import { DetailVersionsTab, type VersionSwitchRequest } from "@/components/plugins/detail/detail-versions-tab";
+import { localizeScanFindingMessage, sourceAndTrackLabel } from "@/components/plugins/plugin-ui-meta";
 import { PluginArchiveUpdateDialog, PluginSwitchVersionDialog } from "@/components/plugins/plugin-dialogs";
 import PluginsInstalledView from "@/components/plugins/plugins-installed-view";
 import { client, type Schemas } from "@/lib/api";
@@ -579,9 +580,10 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     );
 
     const select = (await screen.findByLabelText(pluginsEnglish.TrackSelectLabel)) as HTMLSelectElement;
-    expect(select.value).toBe("pinned");
-    expect(within(select).getByRole("option", { name: "Pin v0.1.0" })).toBeTruthy();
+    expect(within(select).queryByRole("option", { name: /Pin/i })).toBeNull();
     expect(within(select).getByRole("option", { name: "Follow latest" })).toBeTruthy();
+    expect(screen.queryByText(/Pinned/i)).toBeNull();
+    expect(sourceAndTrackLabel(detail)).toBe("GitHub");
 
     fireEvent.change(select, { target: { value: "latest" } });
     expect(onRequestSwitch).toHaveBeenCalledWith(
@@ -589,7 +591,6 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
         pluginName: "telegram",
         target: "latest",
         targetChannel: "latest",
-        defaultLock: false,
       }),
     );
 
@@ -665,11 +666,9 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
             target: "v0.2.0",
             targetVersion: "v0.2.0",
             targetChannel: "latest",
-            canUnlockToChannel: "latest",
             preserveSource: true,
             sourceSpec: "github:vibeidle/morning-plugin-telegram",
             isUpgrade: true,
-            defaultLock: false,
           }}
           onClose={vi.fn()}
           onSwitched={vi.fn()}
@@ -683,6 +682,7 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
         pluginName: "telegram",
       }),
     );
+    expect(screen.queryByRole("checkbox", { name: /Pin at/i })).toBeNull();
   });
 
   it("localizes installed plugin list and detail header titles and full descriptions when toggling locale", async () => {
@@ -869,7 +869,6 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
             target: "v1.0.0",
             targetVersion: "v1.0.0",
             isUpgrade: true,
-            defaultLock: true,
           }}
           onClose={vi.fn()}
           onSwitched={vi.fn()}
@@ -878,7 +877,9 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     );
 
     expect(await screen.findByText(pluginsEnglish.ReviewSourceArchiveFallbackWarning)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: pluginsEnglish.SwitchVersionPinAction }));
+    expect(screen.queryByRole("checkbox", { name: /Pin at/i })).toBeNull();
+    expect(screen.queryByText(/Pinned/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: pluginsEnglish.SwitchVersionFollowAction }));
     await waitFor(() =>
       expect(switchCalls).toContainEqual({
         target: "v1.0.0",
@@ -898,11 +899,9 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
             target: "v2.0.0",
             targetVersion: "v2.0.0",
             targetChannel: "latest",
-            canUnlockToChannel: "latest",
             preserveSource: true,
             sourceSpec: "github:org/demo",
             isUpgrade: true,
-            defaultLock: false,
           }}
           onClose={vi.fn()}
           onSwitched={vi.fn()}
@@ -988,7 +987,8 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     expect(screen.queryByText(pluginsEnglish.StatusUpToDate)).toBeNull();
     const select = screen.getByLabelText(pluginsEnglish.TrackSelectLabel) as HTMLSelectElement;
     expect(select.value).toBe("latest");
-    expect(within(select).getByRole("option", { name: "Pin v1.0.0" })).toBeTruthy();
+    expect(within(select).getByRole("option", { name: "Follow latest" })).toBeTruthy();
+    expect(within(select).queryByRole("option", { name: /Pin/i })).toBeNull();
   });
 
   it("M8: recognizes pinned SemVer tag and 40-char SHA tree URLs on review page without overriding with latest", async () => {
@@ -1066,8 +1066,12 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     );
     const tagPickerBtn = await screen.findByRole("button", { name: /v1\.0\.0/ });
     expect(tagPickerBtn.textContent).toContain("v1.0.0");
-    expect(tagPickerBtn.textContent).toContain(pluginsEnglish.TrackPinned);
+    expect(tagPickerBtn.textContent).not.toContain("Pinned");
     expect(tagPickerBtn.textContent).not.toContain("latest");
+    fireEvent.click(tagPickerBtn);
+    const listbox = await screen.findByRole("listbox");
+    expect(within(listbox).queryByText("Pin version")).toBeNull();
+    expect(within(listbox).queryByText("Pinned")).toBeNull();
     unmount();
 
     const { unmount: unmountSha } = renderWithRouter(
@@ -1075,7 +1079,7 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     );
     const shaPickerBtn = await screen.findByRole("button", { name: /01234567/ });
     expect(shaPickerBtn.textContent).toContain("01234567");
-    expect(shaPickerBtn.textContent).toContain(pluginsEnglish.TrackPinned);
+    expect(shaPickerBtn.textContent).not.toContain("Pinned");
     expect(shaPickerBtn.textContent).not.toContain("latest");
     unmountSha();
 
@@ -1140,7 +1144,6 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
             targetVersion: "0.0.1",
             targetChannel: "latest",
             isUpgrade: true,
-            defaultLock: false,
           }}
           onClose={vi.fn()}
           onSwitched={vi.fn()}
@@ -1151,5 +1154,134 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
     expect(await screen.findByRole("heading", { name: "Switch Telegram tracking" })).toBeTruthy();
     const confirmBtn = screen.getByRole("button", { name: pluginsEnglish.SwitchVersionFollowAction });
     await waitFor(() => expect((confirmBtn as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("M1: omits pinned npm/HTTP version from channel dropdown and sends target=latest for both preview and submit", async () => {
+    for (const tc of [
+      {
+        sourceKind: "npm" as const,
+        sourceSpec: "npm:exact@1.0.0",
+        latestVersion: "1.2.0",
+        confirmLabel: pluginsEnglish.Update,
+      },
+      {
+        sourceKind: "http" as const,
+        sourceSpec: "https://cdn.example.com/plugins/exact/manifest.json#1.0.0",
+        latestVersion: "1.0.0",
+        confirmLabel: pluginsEnglish.SwitchVersionFollowAction,
+      },
+    ]) {
+      const switchCalls: unknown[] = [];
+      const detail = makeBaseDetail({
+        name: "exact",
+        title: "Exact Plugin",
+        version: "1.0.0",
+        permissions: [],
+        riskLevel: "declarative",
+        source: {
+          spec: tc.sourceSpec,
+          revision: "1.0.0",
+          installedAt: "2026-12-20T00:00:00Z",
+        },
+      });
+
+      vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+        if (path === "/api/v1/plugins/{name}/versions") {
+          return ok({
+            name: "exact",
+            sourceKind: tc.sourceKind,
+            sourceSpec: tc.sourceSpec,
+            supportsVersions: true,
+            currentVersion: "1.0.0",
+            currentRevision: "1.0.0",
+            pinned: true,
+            tracking: "1.0.0",
+            channels: { latest: tc.latestVersion, beta: "1.3.0-beta.1" },
+            versions: [
+              ...(tc.latestVersion !== "1.0.0"
+                ? [{ version: tc.latestVersion, publishedAt: "2026-12-28T00:00:00Z", channels: ["latest"] }]
+                : []),
+              {
+                version: "1.0.0",
+                publishedAt: "2026-12-20T00:00:00Z",
+                current: true,
+                ...(tc.latestVersion === "1.0.0" ? { channels: ["latest"] } : {}),
+              },
+            ],
+          });
+        }
+        return ok({});
+      }) as never);
+
+      vi.spyOn(client, "POST").mockImplementation((async (path: string, opts?: { body?: { target?: string; dryRun?: boolean } }) => {
+        if (path === "/api/v1/plugins/{name}/switch-version") {
+          switchCalls.push(opts?.body);
+          return ok({
+            name: "exact",
+            dryRun: Boolean(opts?.body?.dryRun),
+            switched: !opts?.body?.dryRun,
+            fromVersion: "1.0.0",
+            toVersion: tc.latestVersion,
+            target: opts?.body?.target ?? "",
+            sourceSpec: tc.sourceSpec.replace(/[@#]1\.0\.0$/, ""),
+            revision: tc.latestVersion,
+            digest: "d".repeat(64),
+            approvalRequired: false,
+            preview: {
+              name: "exact",
+              version: tc.latestVersion,
+              description: "Exact plugin",
+              digest: "d".repeat(64),
+              permissions: [],
+              findings: [],
+            },
+          });
+        }
+        return ok({});
+      }) as never);
+
+      function Harness() {
+        const [req, setReq] = useState<VersionSwitchRequest | null>(null);
+        return (
+          <>
+            <DetailVersionsTab detail={detail} onRequestSwitch={setReq} />
+            <PluginSwitchVersionDialog request={req} onClose={() => setReq(null)} onSwitched={vi.fn()} />
+          </>
+        );
+      }
+
+      render(
+        <QueryClientProvider client={makeQueryClient()}>
+          <Harness />
+        </QueryClientProvider>,
+      );
+
+      const select = (await screen.findByLabelText(pluginsEnglish.TrackSelectLabel)) as HTMLSelectElement;
+      expect(select.value).toBe("");
+      expect(within(select).queryByRole("option", { name: /1\.0\.0/ })).toBeNull();
+      expect(within(select).getByRole("option", { name: "Follow latest" })).toBeTruthy();
+      expect(within(select).getByRole("option", { name: "Follow beta" })).toBeTruthy();
+
+      fireEvent.change(select, { target: { value: "latest" } });
+      const dlg = await screen.findByRole("dialog");
+      await waitFor(() =>
+        expect(switchCalls).toContainEqual({
+          target: "latest",
+          dryRun: true,
+        }),
+      );
+      const confirmBtn = within(dlg).getByRole("button", { name: tc.confirmLabel }) as HTMLButtonElement;
+      await waitFor(() => expect(confirmBtn.disabled).toBe(false));
+      fireEvent.click(confirmBtn);
+      await waitFor(() =>
+        expect(switchCalls).toContainEqual({
+          target: "latest",
+          dryRun: false,
+        }),
+      );
+
+      cleanup();
+      vi.restoreAllMocks();
+    }
   });
 });
