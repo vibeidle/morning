@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUpRight,
   Cable,
   CheckCircle2,
   ChevronDown,
@@ -14,10 +15,10 @@ import {
   Trash2,
   Wifi,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { toast } from "sonner";
 import { ChannelIcon } from "@/components/channel-icon";
-import { Section, StatusBadge } from "@/components/common";
+import { StatusBadge } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Badge, Code, EmptyState, LoadError, Skeleton, Spinner } from "@/components/ui/display";
@@ -76,80 +77,135 @@ function localAgentStatusText(item: LocalAgent): string {
   return labels[item.processState] ?? channelsText.offline;
 }
 
+function isInteractiveRowTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest('a, button, input, [role="switch"], [role="button"]'));
+}
+
 function LocalAgentsControl() {
+  const navigate = useNavigate();
   const state = useLocalAgents();
   const toggle = useToggleLocalAgent();
   const items = state.data?.items ?? [];
   const pendingAgent = toggle.isPending ? toggle.variables?.agent : undefined;
 
   return (
-    <Section title={channelsText.localAgentSessions} description={channelsText.whenOnMorningReadsThe}>
+    <section className="grid gap-2" data-channels-group="local-agents">
+      <div className="grid gap-0.5 px-0.5">
+        <h2 className="text-xs font-medium text-muted-foreground">{channelsText.localAgentSessions}</h2>
+        <p className="text-xs text-muted-foreground">{channelsText.whenOnMorningReadsThe}</p>
+      </div>
       {state.error ? (
         <LoadError resource="collector" error={state.error} onRetry={() => state.refetch()} />
       ) : state.isPending ? (
         <Skeleton className="h-36" />
       ) : (
-        <div className="divide-y divide-border-subtle rounded-card border border-border-subtle">
+        <div className="divide-y divide-border-subtle rounded-card border border-border-subtle bg-card">
           {items.map((item) => {
             const busy = pendingAgent === item.agent;
             const statusText = localAgentStatusText(item);
+            const channelID = item.channelID || "";
+            const hasChannel = Boolean(channelID);
+            const onRowClick = (event: MouseEvent<HTMLDivElement>) => {
+              if (!hasChannel || isInteractiveRowTarget(event.target)) return;
+              void navigate({ to: "/channels/$channelID/info", params: { channelID } });
+            };
             return (
-              <div key={item.agent} className="flex items-start justify-between gap-3 px-3 py-2.5">
-                <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                  <ChannelIcon type={item.channelType} size={18} tone="tinted" className="mt-0.5" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-foreground">{item.title}</span>
-                      <span className={item.enabled && item.processState === "failed" ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
-                        {statusText}
-                      </span>
-                      {item.enabled && item.online && item.channelID && (
-                        <Link
-                          to="/channels/$channelID"
-                          params={{ channelID: item.channelID }}
-                          className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline whitespace-nowrap"
-                        >
-                          {channelsText.openChannel}
-                          <ArrowRight className="size-3" aria-hidden />
-                        </Link>
-                      )}
-                    </div>
-                    <div className="truncate text-xs text-muted-foreground" title={item.sourcePath || undefined}>
-                      {item.available && item.sourcePath ? (
-                        <span className="font-mono">{item.sourcePath}</span>
-                      ) : (
-                        <span>{channelsText.notDetected}</span>
-                      )}
-                    </div>
-                    {item.processError && (
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-destructive">
-                        <span className="break-words">{item.processError}</span>
-                        {item.enabled && item.processState === "failed" && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={busy}
-                            onClick={() => toggle.mutate({ agent: item.agent, enabled: true })}
-                          >
-                            {channelsText.retryStart}
-                          </Button>
+              <div
+                key={item.agent}
+                onClick={hasChannel ? onRowClick : undefined}
+                className={
+                  hasChannel
+                    ? "grid gap-2 px-3.5 py-2.5 transition-colors hover:bg-hover/40 cursor-pointer"
+                    : "grid gap-2 px-3.5 py-2.5"
+                }
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <ChannelIcon type={item.channelType} size={18} tone="tinted" className="mt-0.5 shrink-0" />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {hasChannel ? (
+                          <>
+                            <Link
+                              to="/channels/$channelID/info"
+                              params={{ channelID }}
+                              className="truncate text-sm font-medium text-foreground hover:underline"
+                            >
+                              {item.title}
+                            </Link>
+                            <CopyableChannelID id={channelID} />
+                          </>
+                        ) : (
+                          <span className="truncate text-sm font-medium text-foreground">{item.title}</span>
                         )}
                       </div>
+                      <div className="truncate text-xs text-muted-foreground" title={item.sourcePath || undefined}>
+                        {item.available && item.sourcePath ? (
+                          <span className="font-mono">{item.sourcePath}</span>
+                        ) : (
+                          <span>{channelsText.notDetected}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2.5">
+                    {item.enabled && item.online ? (
+                      <StatusBadge status="online" />
+                    ) : (
+                      <span
+                        className={
+                          item.enabled && item.processState === "failed"
+                            ? "text-xs text-destructive whitespace-nowrap"
+                            : "text-xs text-muted-foreground whitespace-nowrap"
+                        }
+                      >
+                        {statusText}
+                      </span>
+                    )}
+                    <Switch
+                      aria-label={formatMessage(channelsText.localAgentSwitch, { name: item.title })}
+                      checked={item.enabled}
+                      disabled={!item.supported || busy}
+                      onCheckedChange={(enabled) => toggle.mutate({ agent: item.agent, enabled })}
+                    />
+                    {hasChannel ? (
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        asChild
+                        aria-label={formatMessage(channelsText.openChannelAction, { name: item.title })}
+                        title={channelsText.openChannel}
+                      >
+                        <Link to="/channels/$channelID" params={{ channelID }}>
+                          <ArrowUpRight className="size-4 text-muted-foreground" aria-hidden />
+                        </Link>
+                      </Button>
+                    ) : (
+                      <span className="size-7 shrink-0" aria-hidden />
                     )}
                   </div>
                 </div>
-                <Switch
-                  aria-label={formatMessage(channelsText.localAgentSwitch, { name: item.title })}
-                  checked={item.enabled}
-                  disabled={!item.supported || busy}
-                  onCheckedChange={(enabled) => toggle.mutate({ agent: item.agent, enabled })}
-                />
+                {item.processError && (
+                  <div className="flex flex-wrap items-center gap-2 pl-7 text-xs text-destructive">
+                    <span className="break-words">{item.processError}</span>
+                    {item.enabled && item.processState === "failed" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => toggle.mutate({ agent: item.agent, enabled: true })}
+                      >
+                        {channelsText.retryStart}
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
       )}
-    </Section>
+    </section>
   );
 }
 
@@ -496,7 +552,10 @@ function CopyableChannelID({ id }: { id: string }) {
         type="button"
         title={channelsText.copy}
         aria-label={`${channelsText.copy} ${id}`}
-        onClick={() => void copy()}
+        onClick={(e) => {
+          e.stopPropagation();
+          void copy();
+        }}
         className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
       >
         <Copy className="size-3" aria-hidden />
@@ -512,6 +571,7 @@ function ChannelOverviewRow({
   channel: Channel;
   subtitleParts: string[];
 }) {
+  const navigate = useNavigate();
   const label = channelLabel(channel);
   const statusNode = channel.disabled || (channel.remote && channel.enablement === "disabled") ? (
     <Badge tone="neutral" className="whitespace-nowrap">{channelsText.disabled}</Badge>
@@ -528,7 +588,13 @@ function ChannelOverviewRow({
   );
 
   return (
-    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-hover/40">
+    <div
+      onClick={(event) => {
+        if (isInteractiveRowTarget(event.target)) return;
+        void navigate({ to: "/channels/$channelID/info", params: { channelID: channel.id } });
+      }}
+      className="flex cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-hover/40"
+    >
       <div className="flex min-w-0 flex-1 items-start gap-2.5">
         <ChannelIcon type={channel.type} icon={channel.icon} size={18} tone="tinted" className="mt-0.5 shrink-0" />
         <div className="min-w-0 flex-1 space-y-0.5">
@@ -551,9 +617,15 @@ function ChannelOverviewRow({
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {statusNode}
-        <Button size="icon-sm" variant="ghost" asChild aria-label={`${channelsText.channelInfo}: ${label}`}>
-          <Link to="/channels/$channelID/info" params={{ channelID: channel.id }}>
-            <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          asChild
+          aria-label={formatMessage(channelsText.openChannelAction, { name: label })}
+          title={channelsText.openChannel}
+        >
+          <Link to="/channels/$channelID" params={{ channelID: channel.id }}>
+            <ArrowUpRight className="size-4 text-muted-foreground" aria-hidden />
           </Link>
         </Button>
       </div>

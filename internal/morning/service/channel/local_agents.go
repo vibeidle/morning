@@ -98,6 +98,7 @@ func NewLocalAgents(
 		disabledIDs = append(disabledIDs, id)
 	}
 	s.channels.SetChannelDisabledChecker(s.IsChannelDisabled)
+	s.channels.SetLocalAgentDeleter(s.DeleteManagedChannel)
 	for _, id := range disabledIDs {
 		s.channels.CancelOfflineTimer(id)
 	}
@@ -279,6 +280,145 @@ func (s *LocalAgents) IsChannelDisabled(id base.ChannelID) bool {
 	return s.disabled[id]
 }
 
+// DeleteManagedChannel serializes local Agent disablement, supervisor stop, DB deletion, and ChannelID detachment
+// under the per-agent operation mutex so concurrent SetEnabled(true) cannot resurrect or bind to the deleted ID.
+func (s *LocalAgents) DeleteManagedChannel(ctx context.Context, id base.ChannelID, deleteFn func(context.Context) error) error {
+	if s == nil || id == "" {
+		return deleteFn(ctx)
+	}
+	s.mu.Lock()
+	state, err := s.readSetting(ctx)
+	s.mu.Unlock()
+	if err != nil {
+		return errors.ErrConflict.Wrap(err, "Cannot read local Agent settings before deleting Channel.")
+	}
+	var targetAgent string
+	for agent, entry := range state.Agents {
+		if _, ok := base.LookupLocalAgent(agent); !ok {
+			continue
+		}
+		if entry.ChannelID == id {
+			targetAgent = agent
+			break
+		}
+		for _, wslID := range entry.WSLChannels {
+			if wslID == id {
+				targetAgent = agent
+				break
+			}
+		}
+		if targetAgent != "" {
+			break
+		}
+	}
+	if targetAgent == "" {
+		return deleteFn(ctx)
+	}
+	if opMu := s.agentOps[targetAgent]; opMu != nil {
+		opMu.Lock()
+		defer opMu.Unlock()
+	}
+	s.mu.Lock()
+	if err := s.ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return errors.ErrConflict.Wrap(err, "Local Agent supervisor is shutting down.")
+	}
+	state, err = s.readSetting(ctx)
+	if err != nil {
+		s.mu.Unlock()
+		return errors.ErrConflict.Wrap(err, "Cannot read local Agent settings before deleting Channel.")
+	}
+	entry, ok := state.Agents[targetAgent]
+	if !ok {
+		s.mu.Unlock()
+		return deleteFn(ctx)
+	}
+	matched := entry.ChannelID == id
+	if !matched {
+		for _, wslID := range entry.WSLChannels {
+			if wslID == id {
+				matched = true
+				break
+			}
+		}
+	}
+	if !matched {
+		s.mu.Unlock()
+		return deleteFn(ctx)
+	}
+	if s.channels.IsOnline(id) {
+		s.mu.Unlock()
+		return errors.ErrConflict.New("Channel is online.")
+	}
+	wasEnabled := entry.Enabled
+	nativePhase, _ := s.channels.LocalStatus(entry.ChannelID)
+	var toStop []base.ChannelID
+	if wasEnabled {
+		toStop = s.collectAgentStopIDsLocked(targetAgent, entry, nativePhase)
+	}
+	if !wasEnabled {
+		if phase, _ := s.channels.LocalStatus(id); phase != "" && phase != "stopped" {
+			toStop = append(toStop, id)
+		}
+	}
+	entry.Enabled = false
+	if state.Agents == nil {
+		state.Agents = make(map[string]model.LocalAgentEntry)
+	}
+	state.Agents[targetAgent] = entry
+	if err := s.writeSetting(ctx, state); err != nil {
+		s.mu.Unlock()
+		return errors.ErrConflict.Wrap(err, "Cannot disable local Agent before deleting Channel.")
+	}
+	s.syncDisabledLocked(state)
+	s.mu.Unlock()
+
+	s.channels.CancelOfflineTimer(id)
+	seen := make(map[base.ChannelID]bool, len(toStop))
+	for _, stopID := range toStop {
+		if stopID == "" || seen[stopID] {
+			continue
+		}
+		seen[stopID] = true
+		s.channels.CancelOfflineTimer(stopID)
+		if err := s.channels.StopLocal(s.ctx, stopID); err != nil && !errors.Is(err, errors.ErrNotFound) {
+			return errors.ErrConflict.Wrap(err, "Cannot stop local Agent supervisor for this Channel.")
+		}
+		s.channels.CancelOfflineTimer(stopID)
+	}
+
+	if err := deleteFn(ctx); err != nil {
+		return err
+	}
+
+	unbindCtx := context.WithoutCancel(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	updated, rErr := s.readSetting(unbindCtx)
+	if rErr != nil {
+		return rErr
+	}
+	if updated.Agents == nil {
+		updated.Agents = make(map[string]model.LocalAgentEntry)
+	}
+	cur := updated.Agents[targetAgent]
+	cur.Enabled = false
+	if cur.ChannelID == id {
+		cur.ChannelID = ""
+	}
+	for distro, wslID := range cur.WSLChannels {
+		if wslID == id {
+			delete(cur.WSLChannels, distro)
+		}
+	}
+	updated.Agents[targetAgent] = cur
+	if wErr := s.writeSetting(unbindCtx, updated); wErr != nil {
+		return wErr
+	}
+	s.syncDisabledLocked(updated)
+	return nil
+}
+
 func (s *LocalAgents) statusFor(spec base.LocalAgentSpec, entry model.LocalAgentEntry, wslRoot string) model.LocalAgentStatus {
 	var sourcePath string
 	var available bool
@@ -344,7 +484,7 @@ func (s *LocalAgents) writeSetting(ctx context.Context, state model.LocalAgentsS
 	if err != nil {
 		return err
 	}
-	return s.settings.Set(ctx, localAgentsSetting, string(raw), "Local coding agent Channels consent and identity")
+	return s.settings.Set(ctx, localAgentsSetting, string(raw), "Local agent Channels consent and identity")
 }
 
 func (s *LocalAgents) syncDisabledLocked(state model.LocalAgentsSetting) {

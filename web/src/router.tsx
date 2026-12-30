@@ -251,7 +251,7 @@ const channelRoute = createRoute({
   component: lazyRouteComponent(() => import("@/pages/channel-detail")),
 });
 const channelInfoRoute = createRoute({
-  getParentRoute: () => channelWorkspaceRoute,
+  getParentRoute: () => settingsLayoutRoute,
   path: "/channels/$channelID/info",
   component: lazyRouteComponent(() => import("@/pages/channel-info")),
 });
@@ -817,7 +817,7 @@ const routeTree = rootRoute.addChildren([
     chatRoute,
     chatChannelRoute,
     assistantRoute.addChildren([assistantIndexRoute, assistantSessionRoute]),
-    channelWorkspaceRoute.addChildren([channelRoute, channelInfoRoute, channelToolsRoute, channelEventsRoute, chatSessionRoute]),
+    channelWorkspaceRoute.addChildren([channelRoute, channelToolsRoute, channelEventsRoute, chatSessionRoute]),
     channelSessionRedirectRoute,
     entitiesRoute,
     automationsRoute,
@@ -839,7 +839,7 @@ const routeTree = rootRoute.addChildren([
     outboxNewRoute,
     outboxDetailRoute,
     settingsLayoutRoute.addChildren([
-      channelsSettingsRoute, webhooksRoute, webhookRoute, modelsRoute, skillsRoute, toolsRoute, pluginsRoute,
+      channelsSettingsRoute, channelInfoRoute, webhooksRoute, webhookRoute, modelsRoute, skillsRoute, toolsRoute, pluginsRoute,
       settingsAdminRoute.addChildren([
         mcpServersRoute,
         mcpServerNewRoute,
