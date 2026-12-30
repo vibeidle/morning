@@ -3065,7 +3065,7 @@ export interface paths {
         };
         /**
          * List community plugin catalog
-         * @description Administrator only. Fetches and validates the lightweight morning-plugin community catalog configured via MORNING_PLUGIN_CATALOG (or returns disabled=true when set to "off"). Valid HTTP(S), github:owner/repo, and npm specs are returned; unsupported schemes and local paths are filtered out.
+         * @description Administrator only. Fetches and validates the lightweight morning-plugin community catalog from the official catalog by default or from MORNING_PLUGIN_CATALOG (or returns disabled=true when set to "off"). Valid owner/repo (default GitHub), http(s)://, github:owner/repo, and npm: specs are returned; unsupported schemes, bare npm names, and local paths are filtered out.
          */
         get: operations["listPluginCatalog"];
         put?: never;
@@ -9915,15 +9915,25 @@ export interface components {
             uiDigest?: string;
         };
         "http.PluginCatalogEntryResp": {
+            author?: string;
             category?: string;
             changelog?: string;
             description?: string;
+            descriptions?: {
+                [key: string]: string;
+            };
             engines?: components["schemas"]["http.PluginEnginesResp"];
+            icon?: components["schemas"]["http.PluginIconResp"];
             keywords?: string[];
             name: string;
+            official?: boolean;
             repo?: string;
             spec: string;
             stars?: number;
+            title?: string;
+            titles?: {
+                [key: string]: string;
+            };
             updatedAt?: string;
             version?: string;
         };
@@ -10352,6 +10362,8 @@ export interface components {
             findings?: components["schemas"]["http.PluginScanFindingResp"][];
             /** @description Hooks lists declared Agent and outbound message hooks. */
             hooks?: components["schemas"]["http.PluginPreviewHookResp"][];
+            /** @description Icon is the optional plugin icon declared in plugin.json. */
+            icon?: components["schemas"]["http.PluginIconResp"];
             /** @description IgnoredFileCount reports how many ignored files or directories (.git, node_modules, etc.) were skipped. */
             ignoredFileCount?: number;
             /** @description Name is the package's semantic name. */

@@ -56,14 +56,63 @@ export type SourceInputParseResult =
       text: string;
     };
 
+const BARE_GITHUB_OWNER_RE = /^[A-Za-z0-9-]+$/;
+const BARE_GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+$/;
+const GITHUB_REF_FORBIDDEN_RE = /[\s#?~^:*[]/;
+
+function parseBareGitHubShorthand(raw: string): { ownerRepo: string; subdir: string; ref: string } | null {
+  if (
+    !raw ||
+    /\s/.test(raw) ||
+    raw.includes(":") ||
+    raw.startsWith(".") ||
+    raw.startsWith("/") ||
+    raw.startsWith("~") ||
+    raw.startsWith("@")
+  ) {
+    return null;
+  }
+  const hashIdx = raw.indexOf("#");
+  const pathPart = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const ref = hashIdx >= 0 ? raw.slice(hashIdx + 1) : "";
+  if (hashIdx >= 0 && !ref) return null;
+  if (ref) {
+    if (
+      ref.startsWith("/") ||
+      ref.endsWith("/") ||
+      ref.includes("//") ||
+      ref.includes("..") ||
+      GITHUB_REF_FORBIDDEN_RE.test(ref)
+    ) {
+      return null;
+    }
+  }
+  const segments = pathPart.split("/");
+  if (segments.length < 2) return null;
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === "..") return null;
+  }
+  const [owner = "", repo = ""] = segments;
+  if (!BARE_GITHUB_OWNER_RE.test(owner) || !BARE_GITHUB_REPO_RE.test(repo)) return null;
+  return {
+    ownerRepo: `${owner}/${repo}`,
+    subdir: segments.slice(2).join("/"),
+    ref,
+  };
+}
+
 /** Classifies Discover input into empty, keyword search, invalid source syntax, or installable source spec. */
 export function parsePluginSourceInput(raw: string): SourceInputParseResult {
   const text = raw.trim();
   if (!text) return { state: "empty" };
   const isURL = /^https?:\/\//i.test(text);
   const isPath = /^(\/|~\/|[a-zA-Z]:[\\/])/.test(text);
-  const isPkg = /^(github|npm):/i.test(text);
-  if (!isURL && !isPath && !isPkg) return { state: "search", text };
+  const isExplicitGitHub = /^github:/i.test(text);
+  const isExplicitNpm = /^npm:(?!\/\/)/i.test(text);
+  const bareGitHub = !isURL && !isPath && !isExplicitGitHub && !isExplicitNpm ? parseBareGitHubShorthand(text) : null;
+  if (!isURL && !isPath && !isExplicitGitHub && !isExplicitNpm && !bareGitHub) {
+    return { state: "search", text };
+  }
   if (isURL && /^https?:\/\/[^/]*@/.test(text)) {
     return { state: "error", code: "userinfo", text };
   }
@@ -80,12 +129,12 @@ export function parsePluginSourceInput(raw: string): SourceInputParseResult {
   const githubRepoURL = /^https?:\/\/github\.com\/[^/]+\/[^/]+(\/tree\/.*)?\/?$/i.test(base);
   const kind: "https" | "github" | "npm" | "local" = isPath
     ? "local"
-    : /^npm:/i.test(text)
+    : isExplicitNpm
       ? "npm"
-      : /^github:/i.test(text) || githubRepoURL
+      : isExplicitGitHub || githubRepoURL || Boolean(bareGitHub)
         ? "github"
         : "https";
-  let wanted = ref;
+  let wanted = bareGitHub ? bareGitHub.ref : ref;
   if (kind === "npm" && !wanted) {
     const withoutPrefix = base.replace(/^npm:/i, "");
     const atIdx = withoutPrefix.startsWith("@") ? withoutPrefix.indexOf("@", 1) : withoutPrefix.indexOf("@");
@@ -107,8 +156,8 @@ export function sourceKindOf(pkg: Pick<PluginPackage, "origin" | "builtin" | "so
   if (pkg.origin === "dev") return "dev";
   if (pkg.origin === "local") return "local";
   const spec = pkg.source?.spec?.trim() ?? "";
-  if (/^npm:/i.test(spec)) return "npm";
-  if (/^github:/i.test(spec) || /^https?:\/\/github\.com\/[^/]+\/[^/]+(\/tree\/.*)?\/?$/i.test(spec.split("#")[0] ?? "")) {
+  if (/^npm:(?!\/\/)/i.test(spec)) return "npm";
+  if (parseGitHubSpec(spec) !== null) {
     return "github";
   }
   if (/^https?:\/\//i.test(spec)) return "https";
@@ -141,19 +190,56 @@ export interface ParsedGitHubSpec {
   isPinnedTreeRef: boolean;
 }
 
+function parsePrefixedGitHubShorthand(after: string): { ownerRepo: string; subdir: string; ref: string } | null {
+  if (
+    !after ||
+    after.includes("\0") ||
+    after.includes("\r") ||
+    after.includes("\n") ||
+    after.startsWith(".") ||
+    after.startsWith("/") ||
+    after.startsWith("~") ||
+    after.startsWith("@")
+  ) {
+    return null;
+  }
+  const hashIdx = after.indexOf("#");
+  const pathPart = hashIdx >= 0 ? after.slice(0, hashIdx) : after;
+  const ref = hashIdx >= 0 ? after.slice(hashIdx + 1) : "";
+  if (hashIdx >= 0 && !ref) return null;
+  if (ref) {
+    if (
+      ref.startsWith("/") ||
+      ref.endsWith("/") ||
+      ref.includes("//") ||
+      ref.includes("..") ||
+      GITHUB_REF_FORBIDDEN_RE.test(ref)
+    ) {
+      return null;
+    }
+  }
+  const segments = pathPart.split("/");
+  if (segments.length < 2) return null;
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === "..") return null;
+  }
+  const [owner = "", repo = ""] = segments;
+  if (!BARE_GITHUB_OWNER_RE.test(owner) || !BARE_GITHUB_REPO_RE.test(repo)) return null;
+  return {
+    ownerRepo: `${owner}/${repo}`,
+    subdir: segments.slice(2).join("/"),
+    ref,
+  };
+}
+
 export function parseGitHubSpec(spec: string): ParsedGitHubSpec | null {
   const trimmed = spec.trim();
   if (/^github:/i.test(trimmed)) {
     const after = trimmed.slice("github:".length);
-    const hashIdx = after.indexOf("#");
-    const pathPart = hashIdx >= 0 ? after.slice(0, hashIdx) : after;
-    const ref = hashIdx >= 0 ? after.slice(hashIdx + 1) : "";
-    const parts = pathPart.split("/").filter(Boolean);
-    if (parts.length < 2) return null;
+    const parsed = parsePrefixedGitHubShorthand(after);
+    if (!parsed) return null;
     return {
-      ownerRepo: `${parts[0]}/${parts[1]}`,
-      subdir: parts.slice(2).join("/"),
-      ref,
+      ...parsed,
       isTreeUrl: false,
       isPinnedTreeRef: false,
     };
@@ -161,7 +247,15 @@ export function parseGitHubSpec(spec: string): ParsedGitHubSpec | null {
   const urlMatch = /^https?:\/\/github\.com\/([^/?#]+)\/([^/?#]+)(?:\/tree\/([^?#]+))?\/?(?:#([^?#]+))?$/i.exec(
     trimmed,
   );
-  if (!urlMatch) return null;
+  if (!urlMatch) {
+    const bare = parseBareGitHubShorthand(trimmed);
+    if (!bare) return null;
+    return {
+      ...bare,
+      isTreeUrl: false,
+      isPinnedTreeRef: false,
+    };
+  }
   const ownerRepo = `${urlMatch[1]}/${urlMatch[2]}`;
   const treeRest = (urlMatch[3] ?? "").replace(/\/+$/, "");
   const fragRef = urlMatch[4] ?? "";
@@ -373,9 +467,9 @@ export function buildSpecForTarget(spec: string, target: string, resolvedSubdir?
   if (gh) {
     if (!target) return trimmed;
     const subdir = (resolvedSubdir?.trim() || gh.subdir).replace(/^\/+|\/+$/g, "");
-    const base = subdir ? `github:${gh.ownerRepo}/${subdir}` : `github:${gh.ownerRepo}`;
-    if (target === "latest") return base;
-    return `${base}#${target}`;
+    const base = subdir ? `${gh.ownerRepo}/${subdir}` : gh.ownerRepo;
+    const candidate = target === "latest" ? base : `${base}#${target}`;
+    return parseBareGitHubShorthand(candidate) ? candidate : `github:${candidate}`;
   }
   const base = specBaseOf(trimmed, "https");
   if (!target || target === "latest") return base;

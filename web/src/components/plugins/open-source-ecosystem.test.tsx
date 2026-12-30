@@ -225,9 +225,9 @@ describe("Wave M-2: i18n helpers and plugin-helpers", () => {
       }),
     ).toEqual({ mode: "channel", channel: "develop" });
 
-    expect(buildSpecForTarget("github:vibeidle/demo#v0.1.0", "latest")).toBe("github:vibeidle/demo");
-    expect(buildSpecForTarget("github:vibeidle/demo/plugins/a#v0.1.0", "latest")).toBe("github:vibeidle/demo/plugins/a");
-    expect(buildSpecForTarget("github:vibeidle/demo", "v0.1.0-RC1")).toBe("github:vibeidle/demo#v0.1.0-RC1");
+    expect(buildSpecForTarget("github:vibeidle/demo#v0.1.0", "latest")).toBe("vibeidle/demo");
+    expect(buildSpecForTarget("github:vibeidle/demo/plugins/a#v0.1.0", "latest")).toBe("vibeidle/demo/plugins/a");
+    expect(buildSpecForTarget("github:vibeidle/demo", "v0.1.0-RC1")).toBe("vibeidle/demo#v0.1.0-RC1");
 
     expect(canonicalPluginSourceKey("github:VibeIdle/Demo.git/plugins/a#v1.0.0")).toBe("github:vibeidle/demo");
     expect(
@@ -485,7 +485,7 @@ describe("Wave M-2: PluginReviewPage collection, conflicts, fallback, and i18n",
     fireEvent.click(screen.getByRole("button", { name: /latest/i }));
     fireEvent.click(screen.getByRole("option", { name: /^v0\.0\.2/ }));
 
-    await waitFor(() => expect(resolvedSpecs).toContain("github:vibeidle/morning-plugin-telegram#v0.0.2"));
+    await waitFor(() => expect(resolvedSpecs).toContain("vibeidle/morning-plugin-telegram#v0.0.2"));
     expect(resolvedSpecs.some((s) => s.includes("/plugin#"))).toBe(false);
   });
 });

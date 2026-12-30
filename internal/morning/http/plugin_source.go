@@ -190,6 +190,8 @@ type PluginPreviewResp struct {
 	Description string `json:"description" binding:"required"`
 	// Descriptions maps locale tags to localized package descriptions.
 	Descriptions map[string]string `json:"descriptions,omitempty"`
+	// Icon is the optional plugin icon declared in plugin.json.
+	Icon *PluginIconResp `json:"icon,omitempty"`
 	// Readme contains the candidate package's root README.md text when available.
 	Readme string `json:"readme,omitempty"`
 	// Readmes maps locale tags to localized root README.<locale>.md contents when available.
@@ -328,6 +330,7 @@ func pluginPreviewResp(v model.PluginPreview) PluginPreviewResp {
 		Visibility:       v.Visibility,
 		Description:      v.Description,
 		Descriptions:     v.Descriptions,
+		Icon:             pluginIconResp(v.Icon),
 		Readme:           v.Readme,
 		Readmes:          v.Readmes,
 		Changelog:        v.Changelog,

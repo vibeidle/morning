@@ -347,7 +347,11 @@ func TestPluginCatalogSourcesAndUpdates(t *testing.T) {
 		assertCall("local-sample", "git-one")
 		local := t.TempDir()
 		sourceFixtureDirectory(t, local, sourceFixtureBundle("local-sample", "local-one"))
-		for i, test := range []struct{ spec, resolved, output string }{{gitSpec, oldSHA, "git-one"}, {npmSpec, "1.0.0", "npm-one"}, {local, "", "local-one"}} {
+		for i, test := range []struct{ spec, wantSpec, resolved, output string }{
+			{gitSpec, "acme/tools/plugins/sample#main", oldSHA, "git-one"},
+			{npmSpec, npmSpec, "1.0.0", "npm-one"},
+			{local, local, "", "local-one"},
+		} {
 			var validated struct {
 				Valid bool   `json:"valid"`
 				Name  string `json:"name"`
@@ -365,7 +369,7 @@ func TestPluginCatalogSourcesAndUpdates(t *testing.T) {
 			installSource(test.spec)
 			assertCall("local-sample", test.output)
 			info := find("local-sample")
-			if info.Source == nil || info.Source.Spec != test.spec || info.Source.InstalledAt.IsZero() || info.Source.Revision == "" || test.resolved != "" && info.Source.Revision != test.resolved || test.spec == npmSpec && info.Source.Integrity != integrity(npmOld) {
+			if info.Source == nil || info.Source.Spec != test.wantSpec || info.Source.InstalledAt.IsZero() || info.Source.Revision == "" || test.resolved != "" && info.Source.Revision != test.resolved || test.spec == npmSpec && info.Source.Integrity != integrity(npmOld) {
 				t.Fatalf("incorrect source record: %+v", info.Source)
 			}
 		}
@@ -558,5 +562,263 @@ func TestDevMountAndPreviewOverHTTP(t *testing.T) {
 		call("fixture-admin-key", "plugin.install", dev, 200, "local-dev")
 		sourceFixtureDirectory(t, directory, sourceFixtureBundle("local-dev", "changed"))
 		call("fixture-admin-key", "local-dev.add", map[string]string{"text": "fixture", "requestID": "test"}, 200, "changed")
+	})
+}
+
+func TestBareGitHubCanonicalSourceSpecAndStrictRejection(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		raw       string
+		kind      string
+		name      string
+		subdir    string
+		ref       string
+		pinned    bool
+		pinnedTag bool
+	}{
+		{"vibeidle/morning-plugin-telegram", "github", "vibeidle/morning-plugin-telegram", "", "", false, false},
+		{"vibeidle/morning-plugins/plugins/weather", "github", "vibeidle/morning-plugins", "plugins/weather", "", false, false},
+		{"vibeidle/morning-plugin-telegram#v0.0.1", "github", "vibeidle/morning-plugin-telegram", "", "v0.0.1", true, true},
+		{"vibeidle/morning-plugin-telegram#main", "github", "vibeidle/morning-plugin-telegram", "", "main", false, false},
+		{"vibeidle/morning-plugins/plugins/p001#feature/one", "github", "vibeidle/morning-plugins", "plugins/p001", "feature/one", false, false},
+		{"github:vibeidle/morning-plugin-telegram#v0.0.1", "github", "vibeidle/morning-plugin-telegram", "", "v0.0.1", true, true},
+		{"https://github.com/vibeidle/morning-plugin-telegram", "github", "vibeidle/morning-plugin-telegram", "", "", false, false},
+		{"npm:demo", "npm", "demo", "", "latest", false, false},
+		{"npm:@scope/demo@1.2.3", "npm", "@scope/demo", "", "1.2.3", true, false},
+	} {
+		spec, err := parseSource(tc.raw)
+		if err != nil {
+			t.Errorf("parseSource(%q) unexpected error: %v", tc.raw, err)
+			continue
+		}
+		if spec.kind != tc.kind || spec.name != tc.name || spec.subdir != tc.subdir || spec.ref != tc.ref || spec.pinned != tc.pinned || spec.pinnedTag != tc.pinnedTag {
+			t.Errorf("parseSource(%q) = %+v, want kind=%q name=%q subdir=%q ref=%q pinned=%v pinnedTag=%v", tc.raw, spec, tc.kind, tc.name, tc.subdir, tc.ref, tc.pinned, tc.pinnedTag)
+		}
+	}
+
+	for _, bad := range []string{
+		"npm://foo",
+		"npm://@scope/foo",
+		"@scope/pkg",
+		"@scope/pkg@1.0.0",
+		"pkg",
+		"./rel",
+		"../rel",
+		"owner/repo/",
+		"owner/repo#",
+		"owner/.",
+		"owner/..",
+		"owner/repo/../escape",
+		"owner/repo with space",
+		"owner//repo",
+		"ftp:owner/repo",
+	} {
+		if spec, err := parseSource(bad); !errors.Is(err, errors.ErrInvalidArgument) {
+			t.Errorf("parseSource(%q) = %+v, %v; want ErrInvalidArgument", bad, spec, err)
+		}
+	}
+
+	if !sameCanonicalSource("vibeidle/morning-plugin-telegram", "github:VibeIdle/morning-plugin-telegram.git#v0.1.0") {
+		t.Fatal("bare owner/repo and github: prefixed spec must share canonical source")
+	}
+	if !sameCanonicalSource("vibeidle/morning-plugin-telegram/plugins/a", "https://github.com/vibeidle/morning-plugin-telegram/tree/main/plugins/b") {
+		t.Fatal("bare owner/repo and https://github.com URL must share canonical source")
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want string
+		ok   bool
+	}{
+		{"vibeidle/morning-plugin-telegram", "vibeidle/morning-plugin-telegram", true},
+		{"github:vibeidle/morning-plugin-telegram", "vibeidle/morning-plugin-telegram", true},
+		{"github:vibeidle/morning-plugins/plugins/weather#v1.0.0", "vibeidle/morning-plugins/plugins/weather#v1.0.0", true},
+		{"https://github.com/vibeidle/morning-plugin-telegram", "vibeidle/morning-plugin-telegram", true},
+		{"https://cdn.example.com/plugins/demo/manifest.json", "https://cdn.example.com/plugins/demo/manifest.json", true},
+		{"npm:@scope/demo@1.0.0", "npm:@scope/demo@1.0.0", true},
+		{"npm://foo", "", false},
+		{"npm://@scope/foo", "", false},
+		{"@scope/pkg", "", false},
+		{"pkg", "", false},
+		{"./rel", "", false},
+		{"../rel", "", false},
+	} {
+		got, ok := normalizeCatalogSpec(tc.raw)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("normalizeCatalogSpec(%q) = (%q, %v), want (%q, %v)", tc.raw, got, ok, tc.want, tc.ok)
+		}
+	}
+
+	if got := buildCollectionItemSpec("org/suite", "plugins/weather", ""); got != "org/suite/plugins/weather" {
+		t.Fatalf("buildCollectionItemSpec bare = %q, want org/suite/plugins/weather", got)
+	}
+	if got := buildCollectionItemSpec("org/suite", "plugins/weather", "v1.2.0"); got != "org/suite/plugins/weather#v1.2.0" {
+		t.Fatalf("buildCollectionItemSpec ref = %q, want org/suite/plugins/weather#v1.2.0", got)
+	}
+
+	baseGH := sourceSpec{kind: "github", name: "acme/ver"}
+	if got, err := buildSwitchTargetSpec(baseGH, "v0.1.0"); err != nil || got != "acme/ver#v0.1.0" {
+		t.Fatalf("buildSwitchTargetSpec pin = (%q, %v), want acme/ver#v0.1.0", got, err)
+	}
+	if got, err := buildSwitchTargetSpec(baseGH, "develop"); err != nil || got != "acme/ver#develop" {
+		t.Fatalf("buildSwitchTargetSpec branch = (%q, %v), want acme/ver#develop", got, err)
+	}
+	if got, err := buildSwitchTargetSpec(baseGH, "latest"); err != nil || got != "acme/ver" {
+		t.Fatalf("buildSwitchTargetSpec latest = (%q, %v), want acme/ver", got, err)
+	}
+}
+
+func TestGitHubSubdirSpacesAndResolvedTreeCanonicalRoundTrip(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
+		f := setup(t, handle)
+		f.service.SetAutoApprove(true)
+
+		sha := strings.Repeat("a", 40)
+		spaceBundle := makeSkillBundle("space-demo", "1.0.0", "Spaced subdir plugin")
+		spaceArchive := sourceFixtureArchive(t, "repo/plugins/My Plugin", spaceBundle, nil)
+		hashBundle := makeSkillBundle("hash-sub-demo", "1.0.0", "Hash subdir plugin")
+		hashArchive := sourceFixtureArchive(t, "repo/plugins/C# Tools", hashBundle, nil)
+		subBundle := makeSkillBundle("tree-sub-demo", "1.0.0", "Tree subdir plugin")
+		subArchive := sourceFixtureArchive(t, "repo/plugins/sub", subBundle, nil)
+		var demoArchive atomic.Pointer[[]byte]
+		demoArchive.Store(&spaceArchive)
+
+		gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.EscapedPath() {
+			case "/repos/acme/demo/commits/main", "/repos/acme/demo/commits/release%2Fv2":
+				_, _ = fmt.Fprintf(w, `{"sha":%q}`, sha)
+			case "/repos/acme/demo/releases":
+				_, _ = w.Write([]byte(`[{"tag_name":"v1.0.0","published_at":"2026-12-24T00:00:00Z","body":"v1.0.0","draft":false}]`))
+			case "/acme/demo/releases/latest":
+				w.Header().Set("Location", "/acme/demo/releases/tag/v1.0.0")
+				w.WriteHeader(http.StatusFound)
+			case "/acme/demo/releases.atom":
+				w.WriteHeader(http.StatusNotFound)
+			case "/acme/demo/tar.gz/" + sha:
+				if r.Header.Get("X-Which") == "sub" {
+					_, _ = w.Write(subArchive)
+					return
+				}
+				_, _ = w.Write(*demoArchive.Load())
+			case "/acme/demo/tar.gz/refs/tags/v1.0.0":
+				_, _ = w.Write(*demoArchive.Load())
+			case "/acme/subdemo/releases/latest", "/acme/subdemo/releases.atom":
+				w.WriteHeader(http.StatusNotFound)
+			case "/repos/acme/subdemo/releases":
+				_, _ = w.Write([]byte(`[]`))
+			case "/repos/acme/subdemo/commits/main", "/repos/acme/subdemo/commits/release%2Fv2":
+				_, _ = fmt.Fprintf(w, `{"sha":%q}`, sha)
+			case "/acme/subdemo/tar.gz/" + sha:
+				_, _ = w.Write(subArchive)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer gh.Close()
+
+		tr := newPluginHTTPTransport()
+		tr.Proxy = nil
+		f.service.sources = sourceResolver{githubAPI: gh.URL, githubArchive: gh.URL, githubWeb: gh.URL, transport: tr}
+
+		prefixedSpace := "github:acme/demo/plugins/My Plugin#" + sha
+		if _, err := f.service.InstallSource(f.ctx, prefixedSpace); err != nil {
+			t.Fatalf("InstallSource legacy github: with space subdir failed: %v", err)
+		}
+		rowPrefixed, err := f.store.PluginPackage(f.ctx, "space-demo")
+		if err != nil || rowPrefixed.Source.Spec != prefixedSpace {
+			t.Fatalf("persisted space subdir spec = %q (err=%v), want %q", rowPrefixed.Source.Spec, err, prefixedSpace)
+		}
+		versPrefixed, err := f.service.ListPluginVersions(f.ctx, "space-demo")
+		if err != nil || !versPrefixed.Pinned || versPrefixed.SourceSpec != prefixedSpace {
+			t.Fatalf("ListPluginVersions for space subdir failed: %+v err=%v", versPrefixed, err)
+		}
+		swSpace, err := f.service.SwitchPluginVersion(f.ctx, "space-demo", model.PluginSwitchVersionOptions{Target: "v1.0.0", DryRun: true})
+		if err != nil || swSpace.SourceSpec != "github:acme/demo/plugins/My Plugin#v1.0.0" {
+			t.Fatalf("SwitchPluginVersion dryRun for space subdir = %+v err=%v", swSpace, err)
+		}
+		if _, err := parseSource(swSpace.SourceSpec); err != nil {
+			t.Fatalf("SwitchPluginVersion emitted unparseable spec %q: %v", swSpace.SourceSpec, err)
+		}
+		if err := f.service.Uninstall(f.ctx, "space-demo"); err != nil {
+			t.Fatal(err)
+		}
+
+		encodedSpaceURL := "https://github.com/acme/demo/tree/" + sha + "/plugins/My%20Plugin"
+		if _, err := f.service.InstallSource(f.ctx, encodedSpaceURL); err != nil {
+			t.Fatalf("InstallSource percent-encoded space URL failed: %v", err)
+		}
+		rowEncoded, err := f.store.PluginPackage(f.ctx, "space-demo")
+		if err != nil || rowEncoded.Source.Spec != prefixedSpace {
+			t.Fatalf("persisted encoded space URL spec = %q (err=%v), want %q", rowEncoded.Source.Spec, err, prefixedSpace)
+		}
+		if _, err := f.service.ListPluginVersions(f.ctx, "space-demo"); err != nil {
+			t.Fatalf("ListPluginVersions after percent-encoded space URL install failed: %v", err)
+		}
+		catEncoded, ok := normalizeCatalogSpec(encodedSpaceURL)
+		if !ok || catEncoded != encodedSpaceURL {
+			t.Fatalf("normalizeCatalogSpec(%q) = (%q, %v), want preserved encoded URL", encodedSpaceURL, catEncoded, ok)
+		}
+		if _, err := parseSource(catEncoded); err != nil {
+			t.Fatalf("normalizeCatalogSpec emitted unparseable spec %q: %v", catEncoded, err)
+		}
+		unresolvedTree := "https://github.com/acme/subdemo/tree/release/v2/plugins/sub"
+		catTree, ok := normalizeCatalogSpec(unresolvedTree)
+		if !ok || catTree != unresolvedTree {
+			t.Fatalf("normalizeCatalogSpec must preserve unresolved tree URL: got (%q, %v)", catTree, ok)
+		}
+
+		if _, err := f.service.InstallSource(f.ctx, "https://github.com/acme/subdemo/tree/main/plugins/sub"); err != nil {
+			t.Fatalf("InstallSource tree/main/plugins/sub failed: %v", err)
+		}
+		rowMain, err := f.store.PluginPackage(f.ctx, "tree-sub-demo")
+		if err != nil || rowMain.Source.Spec != "acme/subdemo/plugins/sub#main" {
+			t.Fatalf("tree/main/plugins/sub persisted spec = %q (err=%v), want acme/subdemo/plugins/sub#main", rowMain.Source.Spec, err)
+		}
+		versMain, err := f.service.ListPluginVersions(f.ctx, "tree-sub-demo")
+		if err != nil || versMain.Tracking != "main" || versMain.Pinned {
+			t.Fatalf("ListPluginVersions after tree/main/plugins/sub = %+v err=%v", versMain, err)
+		}
+		if err := f.service.Uninstall(f.ctx, "tree-sub-demo"); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := f.service.InstallSource(f.ctx, "https://github.com/acme/subdemo/tree/release/v2/plugins/sub"); err != nil {
+			t.Fatalf("InstallSource tree/release/v2/plugins/sub failed: %v", err)
+		}
+		rowSlash, err := f.store.PluginPackage(f.ctx, "tree-sub-demo")
+		if err != nil || rowSlash.Source.Spec != "acme/subdemo/plugins/sub#release/v2" {
+			t.Fatalf("tree/release/v2/plugins/sub persisted spec = %q (err=%v), want acme/subdemo/plugins/sub#release/v2", rowSlash.Source.Spec, err)
+		}
+		versSlash, err := f.service.ListPluginVersions(f.ctx, "tree-sub-demo")
+		if err != nil || versSlash.Tracking != "release/v2" || versSlash.Pinned {
+			t.Fatalf("ListPluginVersions after tree/release/v2/plugins/sub = %+v err=%v", versSlash, err)
+		}
+
+		demoArchive.Store(&hashArchive)
+		hashTreeURL := "https://github.com/acme/demo/tree/main/plugins/C%23%20Tools"
+		if _, err := f.service.InstallSource(f.ctx, hashTreeURL); err != nil {
+			t.Fatalf("InstallSource hash subdir tree URL failed: %v", err)
+		}
+		rowHash, err := f.store.PluginPackage(f.ctx, "hash-sub-demo")
+		if err != nil || rowHash.Source.Spec != hashTreeURL {
+			t.Fatalf("hash subdir tree URL persisted spec = %q (err=%v), want %q", rowHash.Source.Spec, err, hashTreeURL)
+		}
+		parsedHash, err := parseSource(rowHash.Source.Spec)
+		if err != nil || parsedHash.name != "acme/demo" || parsedHash.subdir != "plugins/C# Tools" || parsedHash.ref != "main" {
+			t.Fatalf("stored hash subdir spec did not round-trip: %+v err=%v", parsedHash, err)
+		}
+		versHash, err := f.service.ListPluginVersions(f.ctx, "hash-sub-demo")
+		if err != nil || versHash.Tracking != "main" || versHash.Pinned {
+			t.Fatalf("ListPluginVersions after hash subdir tree URL = %+v err=%v", versHash, err)
+		}
+		swHash, err := f.service.SwitchPluginVersion(f.ctx, "hash-sub-demo", model.PluginSwitchVersionOptions{Target: "v1.0.0", DryRun: true})
+		if err != nil || swHash.SourceSpec != "https://github.com/acme/demo/tree/v1.0.0/plugins/C%23%20Tools" {
+			t.Fatalf("SwitchPluginVersion dryRun for hash subdir = %+v err=%v", swHash, err)
+		}
+		parsedSwHash, err := parseSource(swHash.SourceSpec)
+		if err != nil || parsedSwHash.name != "acme/demo" || parsedSwHash.subdir != "plugins/C# Tools" || parsedSwHash.ref != "v1.0.0" {
+			t.Fatalf("SwitchPluginVersion hash subdir spec did not round-trip: %+v err=%v", parsedSwHash, err)
+		}
 	})
 }

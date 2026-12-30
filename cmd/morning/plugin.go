@@ -124,10 +124,14 @@ func pluginCommands(connect func() (*platform.Client, error)) *cobra.Command {
 	root.AddCommand(typesCmd)
 
 	installCmd := &cobra.Command{
-		Use:   "install SOURCE|DIR",
-		Short: "install a trusted package",
-		Args:  cobra.ExactArgs(1),
+		Use:     "install SOURCE|DIR",
+		Short:   "Install a plugin from owner/repo[/subdir][#ref], http(s)://, npm:<pkg>, or a local directory",
+		Example: "  morning plugin install vibeidle/morning-plugin-telegram\n  morning plugin install ./my-plugin",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if isInvalidNPMScheme(args[0]) {
+				return failPlugin(cmd, errors.ErrInvalidArgument.New("Invalid npm source; use npm:<pkg>[@version|@tag] instead of npm://: "+args[0]))
+			}
 			input := installInput{Op: "install"}
 			if isRemotePluginSource(args[0]) {
 				input.Source = args[0]
@@ -154,10 +158,14 @@ func pluginCommands(connect func() (*platform.Client, error)) *cobra.Command {
 
 	var validateOffline bool
 	validateCmd := &cobra.Command{
-		Use:   "validate SOURCE|DIR",
-		Short: "validate a trusted package",
-		Args:  cobra.ExactArgs(1),
+		Use:     "validate SOURCE|DIR",
+		Short:   "Validate a plugin from owner/repo[/subdir][#ref], http(s)://, npm:<pkg>, or a local directory",
+		Example: "  morning plugin validate vibeidle/morning-plugin-telegram\n  morning plugin validate --offline ./my-plugin",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if isInvalidNPMScheme(args[0]) {
+				return failPlugin(cmd, errors.ErrInvalidArgument.New("Invalid npm source; use npm:<pkg>[@version|@tag] instead of npm://: "+args[0]))
+			}
 			if validateOffline {
 				if isRemotePluginSource(args[0]) {
 					return failPlugin(cmd, errors.ErrInvalidArgument.New("Offline validation only supports local plugin directories, not remote sources: "+args[0]))
@@ -205,6 +213,9 @@ func pluginCommands(connect func() (*platform.Client, error)) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := args[0]
+			if isInvalidNPMScheme(target) {
+				return errors.ErrInvalidArgument.New("Invalid npm source; use npm:<pkg>[@version|@tag] instead of npm://: " + target)
+			}
 			isLocalDir := false
 			if info, err := os.Stat(target); err == nil && info.IsDir() {
 				isLocalDir = true

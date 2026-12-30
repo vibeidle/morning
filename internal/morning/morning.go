@@ -525,6 +525,7 @@ func (s *Service) initToolingAndExtensions(ctx context.Context, cfg conf.Config,
 	s.plugins.SetChannelSocketAddress(s.channels.SocketAddress)
 	s.plugins.SetAutoApprove(cfg.PluginAutoApprove)
 	s.plugins.SetCatalogSource(cfg.PluginCatalog)
+	s.plugins.SetDefaultCatalogURLs(pluginservice.DefaultCatalogURLs())
 	s.plugins.SetBotStopCascade(s.bots.FinishDisableCascades)
 	a.ai.RegisterBuiltinSkill(pluginservice.MorningViewBuiltinSkill())
 	a.ai.SetExternalSkills(s.plugins.EnabledSkills, s.channels.ChannelSkills)

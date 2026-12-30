@@ -52,11 +52,24 @@ type pluginCreateResult struct {
 	Files     []string `json:"files"`
 }
 
+func isInvalidNPMScheme(source string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(source)), "npm://")
+}
+
 func isRemotePluginSource(source string) bool {
-	return strings.HasPrefix(source, "github:") ||
+	if strings.HasPrefix(source, "github:") ||
 		strings.HasPrefix(source, "npm:") ||
 		strings.HasPrefix(source, "https://") ||
-		strings.HasPrefix(source, "http://")
+		strings.HasPrefix(source, "http://") {
+		return true
+	}
+	if !plugin.IsBareGitHubSource(source) {
+		return false
+	}
+	if _, err := os.Stat(source); err == nil {
+		return false
+	}
+	return true
 }
 
 func pluginTitle(name string) string {

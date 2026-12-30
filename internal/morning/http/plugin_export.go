@@ -42,17 +42,23 @@ type PluginInUseResp struct {
 
 // PluginCatalogEntryResp describes one validated community plugin from the morning-plugin catalog.
 type PluginCatalogEntryResp struct {
-	Name        string             `json:"name" binding:"required"`
-	Repo        string             `json:"repo,omitempty"`
-	Spec        string             `json:"spec" binding:"required"`
-	Description string             `json:"description,omitempty"`
-	Version     string             `json:"version,omitempty"`
-	Category    string             `json:"category,omitempty"`
-	Keywords    []string           `json:"keywords,omitempty"`
-	UpdatedAt   string             `json:"updatedAt,omitempty"`
-	Engines     *PluginEnginesResp `json:"engines,omitempty"`
-	Stars       int                `json:"stars,omitempty"`
-	Changelog   string             `json:"changelog,omitempty"`
+	Name         string             `json:"name" binding:"required"`
+	Repo         string             `json:"repo,omitempty"`
+	Spec         string             `json:"spec" binding:"required"`
+	Title        string             `json:"title,omitempty"`
+	Titles       map[string]string  `json:"titles,omitempty"`
+	Description  string             `json:"description,omitempty"`
+	Descriptions map[string]string  `json:"descriptions,omitempty"`
+	Icon         *PluginIconResp    `json:"icon,omitempty"`
+	Author       string             `json:"author,omitempty"`
+	Official     bool               `json:"official,omitempty"`
+	Version      string             `json:"version,omitempty"`
+	Category     string             `json:"category,omitempty"`
+	Keywords     []string           `json:"keywords,omitempty"`
+	UpdatedAt    string             `json:"updatedAt,omitempty"`
+	Engines      *PluginEnginesResp `json:"engines,omitempty"`
+	Stars        int                `json:"stars,omitempty"`
+	Changelog    string             `json:"changelog,omitempty"`
 }
 
 // PluginCatalogResp returns the validated lightweight community plugin catalog.
@@ -180,7 +186,7 @@ func (s *Service) handleGetPluginInUse(c *gin.Context) {
 // handleListPluginCatalog returns validated community plugins from the morning-plugin topic catalog.
 //
 //	@Summary		List community plugin catalog
-//	@Description	Administrator only. Fetches and validates the lightweight morning-plugin community catalog configured via MORNING_PLUGIN_CATALOG (or returns disabled=true when set to "off"). Valid HTTP(S), github:owner/repo, and npm specs are returned; unsupported schemes and local paths are filtered out.
+//	@Description	Administrator only. Fetches and validates the lightweight morning-plugin community catalog from the official catalog by default or from MORNING_PLUGIN_CATALOG (or returns disabled=true when set to "off"). Valid owner/repo (default GitHub), http(s)://, github:owner/repo, and npm: specs are returned; unsupported schemes, bare npm names, and local paths are filtered out.
 //	@ID				listPluginCatalog
 //	@Tags			Tool
 //	@Produce		json
@@ -212,17 +218,23 @@ func (s *Service) handleListPluginCatalog(c *gin.Context) {
 			engines = &PluginEnginesResp{Morning: entry.Engines.Morning}
 		}
 		entries = append(entries, PluginCatalogEntryResp{
-			Name:        entry.Name,
-			Repo:        entry.Repo,
-			Spec:        entry.Spec,
-			Description: entry.Description,
-			Version:     entry.Version,
-			Category:    entry.Category,
-			Keywords:    entry.Keywords,
-			UpdatedAt:   entry.UpdatedAt,
-			Engines:     engines,
-			Stars:       entry.Stars,
-			Changelog:   entry.Changelog,
+			Name:         entry.Name,
+			Repo:         entry.Repo,
+			Spec:         entry.Spec,
+			Title:        entry.Title,
+			Titles:       entry.Titles,
+			Description:  entry.Description,
+			Descriptions: entry.Descriptions,
+			Icon:         pluginIconResp(entry.Icon),
+			Author:       entry.Author,
+			Official:     entry.Official,
+			Version:      entry.Version,
+			Category:     entry.Category,
+			Keywords:     entry.Keywords,
+			UpdatedAt:    entry.UpdatedAt,
+			Engines:      engines,
+			Stars:        entry.Stars,
+			Changelog:    entry.Changelog,
 		})
 	}
 	basehttp.Success(c, PluginCatalogResp{

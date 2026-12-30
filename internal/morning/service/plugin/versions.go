@@ -328,20 +328,21 @@ func buildSwitchTargetSpec(currentSpec sourceSpec, target string) (string, error
 		}
 		return next, nil
 	case "github":
-		baseSpec := "github:" + currentSpec.name
-		if currentSpec.subdir != "" {
-			baseSpec += "/" + currentSpec.subdir
-		}
 		if trimmed == "latest" {
-			return baseSpec, nil
+			next := formatCanonicalGitHubSpec(currentSpec.name, currentSpec.subdir, "")
+			if !roundTripsGitHubSpec(next, currentSpec.name, currentSpec.subdir, "") {
+				return "", errors.ErrInvalidArgument.New("Cannot switch to latest for GitHub subdirectory that requires a tree URL ref")
+			}
+			return next, nil
 		}
 		if !validGitHubRef(trimmed) {
 			return "", errors.ErrInvalidArgument.New("Invalid GitHub target ref: " + trimmed)
 		}
+		targetRef := trimmed
 		if commitSHA.MatchString(trimmed) {
-			return baseSpec + "#" + strings.ToLower(trimmed), nil
+			targetRef = strings.ToLower(trimmed)
 		}
-		return baseSpec + "#" + trimmed, nil
+		return formatCanonicalGitHubSpec(currentSpec.name, currentSpec.subdir, targetRef), nil
 	default:
 		return "", errors.ErrInvalidArgument.New("Plugin source kind does not support version switching: " + currentSpec.kind)
 	}

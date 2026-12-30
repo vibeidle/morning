@@ -242,7 +242,7 @@ func TestOpenSourceGitHubReleaseDownloadRateLimitAndIntegrity(t *testing.T) {
 			t.Fatalf("expected 1 rename hop, got %d", renameHops.Load())
 		}
 		row, err := f.store.PluginPackage(f.ctx, "tg-demo")
-		if err != nil || row.Source.Revision != "v0.1.0" || row.Source.Spec != "github:old/repo" || row.Source.Integrity != ComputeSRI256(assetBytes) {
+		if err != nil || row.Source.Revision != "v0.1.0" || row.Source.Spec != "old/repo" || row.Source.Integrity != ComputeSRI256(assetBytes) {
 			t.Fatalf("unexpected installed source: %+v err=%v", row.Source, err)
 		}
 		if err := f.service.Uninstall(f.ctx, "tg-demo"); err != nil {
@@ -517,7 +517,7 @@ func TestOpenSourceAutoDiscoveryCollectionAndSilentAdvance(t *testing.T) {
 		if sawBroken != 1 || sawDup != 2 {
 			t.Fatalf("expected 1 broken and 2 duplicate items, got broken=%d dup=%d items=%+v", sawBroken, sawDup, resolved.Collection.Items)
 		}
-		if _, err := f.service.PreviewSource(f.ctx, "github:org/plugins"); !errors.Is(err, errCollectionSource) || !strings.Contains(errors.Describe(err).Detail, "morning plugin install github:org/plugins/plugins/a") {
+		if _, err := f.service.PreviewSource(f.ctx, "github:org/plugins"); !errors.Is(err, errCollectionSource) || !strings.Contains(errors.Describe(err).Detail, "morning plugin install org/plugins/plugins/a") {
 			t.Fatalf("PreviewSource on collection must return 409 plugin.collection_source with CLI command, got: %v", err)
 		}
 
@@ -546,7 +546,7 @@ func TestOpenSourceAutoDiscoveryCollectionAndSilentAdvance(t *testing.T) {
 			t.Fatalf("ApplyUpdates after single->collection evolution failed: %v", err)
 		}
 		rowEv, err := f.store.PluginPackage(f.ctx, "legacy")
-		if err != nil || rowEv.Source.Revision != "v2.0.0" || rowEv.Source.Spec != "github:org/evolve" {
+		if err != nil || rowEv.Source.Revision != "v2.0.0" || rowEv.Source.Spec != "org/evolve" {
 			t.Fatalf("legacy plugin after update: %+v err=%v", rowEv.Source, err)
 		}
 	})
@@ -635,7 +635,7 @@ func TestOpenSourceVersionsAtomFallbackAndTrackingStateMachine(t *testing.T) {
 		}
 
 		swPin, err := f.service.SwitchPluginVersion(f.ctx, "ver-pkg", model.PluginSwitchVersionOptions{Target: "v0.1.0"})
-		if err != nil || !swPin.Switched || swPin.SourceSpec != "github:acme/ver#v0.1.0" || swPin.Revision != "v0.1.0" {
+		if err != nil || !swPin.Switched || swPin.SourceSpec != "acme/ver#v0.1.0" || swPin.Revision != "v0.1.0" {
 			t.Fatalf("switch to v0.1.0 failed: %+v err=%v", swPin, err)
 		}
 		vPinned, err := f.service.ListPluginVersions(f.ctx, "ver-pkg")
@@ -644,7 +644,7 @@ func TestOpenSourceVersionsAtomFallbackAndTrackingStateMachine(t *testing.T) {
 		}
 
 		swDev, err := f.service.SwitchPluginVersion(f.ctx, "ver-pkg", model.PluginSwitchVersionOptions{Target: "develop"})
-		if err != nil || swDev.SourceSpec != "github:acme/ver#develop" {
+		if err != nil || swDev.SourceSpec != "acme/ver#develop" {
 			t.Fatalf("switch to develop failed: %+v err=%v", swDev, err)
 		}
 		vDev, err := f.service.ListPluginVersions(f.ctx, "ver-pkg")
@@ -653,7 +653,7 @@ func TestOpenSourceVersionsAtomFallbackAndTrackingStateMachine(t *testing.T) {
 		}
 
 		swLatest, err := f.service.SwitchPluginVersion(f.ctx, "ver-pkg", model.PluginSwitchVersionOptions{Target: "latest"})
-		if err != nil || swLatest.SourceSpec != "github:acme/ver" || swLatest.Revision != "v0.2.0" {
+		if err != nil || swLatest.SourceSpec != "acme/ver" || swLatest.Revision != "v0.2.0" {
 			t.Fatalf("switch back to latest must return bare spec: %+v err=%v", swLatest, err)
 		}
 	})
