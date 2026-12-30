@@ -181,20 +181,20 @@ export function DetailVersionsTab({
     : versions.findIndex((v) => v.current || v.version === currentVersion);
   const displayPluginTitle = localizePluginTitle(detail.title || detail.name, detail.titles, locale);
 
+  const trackedChannel = !data?.pinned && data?.tracking ? data.tracking : "";
   const channels = (() => {
     const keys = Object.keys(data?.channels ?? {});
-    if (data?.tracking && !keys.includes(data.tracking)) {
-      keys.unshift(data.tracking);
+    if (trackedChannel && !keys.includes(trackedChannel)) {
+      keys.unshift(trackedChannel);
     }
     return keys;
   })();
   const canFollow = channels.length > 0;
-  const followValue = !data?.pinned && data?.tracking ? data.tracking : "";
+  const followValue = trackedChannel;
 
-  const nextTrackedVersion =
-    !data?.pinned && data?.tracking
-      ? versions.find((v, idx) => !v.current && (idx < currentIdx || currentIdx < 0) && v.channels?.includes(data.tracking!))
-      : undefined;
+  const nextTrackedVersion = trackedChannel
+    ? versions.find((v, idx) => !v.current && (idx < currentIdx || currentIdx < 0) && v.channels?.includes(trackedChannel))
+    : undefined;
 
   const handleTrackChange = (nextValue: string) => {
     if (!nextValue) return;
@@ -251,9 +251,9 @@ export function DetailVersionsTab({
                 pluginName: detail.name,
                 pluginTitle: displayPluginTitle,
                 fromVersion: currentVersion,
-                target: data?.tracking || nextTrackedVersion.version,
+                target: trackedChannel || nextTrackedVersion.version,
                 targetVersion: nextTrackedVersion.version,
-                targetChannel: data?.tracking,
+                targetChannel: trackedChannel || undefined,
                 publishedAt: nextTrackedVersion.publishedAt,
                 changelog: nextTrackedVersion.changelog,
                 isUpgrade: true,
@@ -340,7 +340,7 @@ export function DetailVersionsTab({
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      const matchesTrackedChannel = Boolean(isNewer && firstChannel && firstChannel === data?.tracking);
+                      const matchesTrackedChannel = Boolean(isNewer && firstChannel && firstChannel === trackedChannel);
                       onRequestSwitch({
                         pluginName: detail.name,
                         pluginTitle: displayPluginTitle,
