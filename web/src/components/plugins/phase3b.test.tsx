@@ -290,6 +290,49 @@ describe("Phase 3B ProductCard & ChatPluginPeek", () => {
     expect(formatted).not.toContain("err-0");
     expect(formatted).toContain("err-24");
   });
+
+  it("hides unpin/pin sidebar button in ChatPluginPeek when page is already pinned", async () => {
+    vi.spyOn(client, "GET").mockImplementation(((path: string) => {
+      if (path === "/api/v1/plugins") {
+        return Promise.resolve(
+          ok({
+            items: [
+              {
+                name: "weekly-board",
+                title: "Weekly Board",
+                description: "Pinned draft",
+                version: "0.1.0-local",
+                origin: "local",
+                enabled: true,
+                builtin: false,
+                pinnedPages: ["main"],
+                ui: {
+                  digest: "b".repeat(64),
+                  pages: [{ id: "main", title: "Weekly Board", entry: "index.html" }],
+                },
+              },
+            ],
+          }),
+        );
+      }
+      return Promise.resolve(ok({}));
+    }) as never);
+
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <ChatPluginPeek
+          target={{ pluginName: "weekly-board", pageID: "main", title: "Weekly Board" }}
+          sessionID="sess_1"
+          onClose={vi.fn()}
+          onSendToChat={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(pt("LocalDraft"))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: pt("PinToSidebar") })).toBeNull();
+    expect(screen.queryByRole("button", { name: /从一级菜单移除|Unpin from sidebar/ })).toBeNull();
+  });
 });
 
 describe("Phase 3B ShadowPluginViewFrame", () => {

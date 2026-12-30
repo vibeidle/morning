@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ExternalLink, Pin, PinOff, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
+import { AlertCircle, ExternalLink, Pin, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PluginBoardPage } from "@/components/dashboard/plugin-board-page";
@@ -280,12 +280,12 @@ export function ChatPluginPeek({
     ...recentErrors,
   ].slice(-20);
 
-  const handleTogglePin = async () => {
-    if (!pkg || busyAction) return;
+  const handlePinToSidebar = async () => {
+    if (!pkg || busyAction || pinned) return;
     setBusyAction(true);
     try {
       const current = pkg.pinnedPages ?? [];
-      const next = pinned ? current.filter((id) => id !== pageID) : [...current, pageID];
+      const next = [...current, pageID];
       await unwrap(
         client.PUT("/api/v1/plugins/{name}/pin", {
           params: { path: { name: pluginName } },
@@ -354,17 +354,17 @@ export function ChatPluginPeek({
             {isLocalDraft && <Badge tone="outline">{pt("LocalDraft")}</Badge>}
           </div>
         </div>
-        {pkg && !page?.replaces && (
+        {pkg && !page?.replaces && !pinned && (
           <Button
             type="button"
             size="sm"
-            variant={pinned ? "secondary" : "outline"}
+            variant="outline"
             className="h-7 gap-1 px-2 text-xs"
             disabled={busyAction}
-            onClick={() => void handleTogglePin()}
+            onClick={() => void handlePinToSidebar()}
           >
-            {pinned ? <PinOff className="size-3.5" aria-hidden /> : <Pin className="size-3.5" aria-hidden />}
-            <span>{pinned ? pt("UnpinFromSidebar") : pt("PinToSidebar")}</span>
+            <Pin className="size-3.5" aria-hidden />
+            <span>{pt("PinToSidebar")}</span>
           </Button>
         )}
         {pkg?.canUndo && (

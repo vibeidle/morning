@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, Code2, Copy, Download, LayoutDashboard, Pencil, Pin, PinOff, Plus, Puzzle, RefreshCw, RotateCcw } from "lucide-react";
+import { AlertTriangle, Check, Code2, Copy, Download, LayoutDashboard, Pencil, Plus, Puzzle, RefreshCw, RotateCcw } from "lucide-react";
 import { useEffect, useState, type DragEvent } from "react";
 import { toast } from "sonner";
 import { PageHeader, type BreadcrumbSegment } from "@/components/layout/page";
@@ -8,7 +8,7 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/form";
 import { ApiError, client, errorMessage, unwrap, type Schemas } from "@/lib/api";
 import { useSession } from "@/lib/auth";
-import { exportPluginBundle, isPagePinned, pluginBoardQuery, pluginKeys, type VisiblePluginEntry } from "@/lib/plugins";
+import { exportPluginBundle, pluginBoardQuery, pluginKeys, type VisiblePluginEntry } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
@@ -177,7 +177,6 @@ export function PluginBoardPage({
   const [convertConfirmOpen, setConvertConfirmOpen] = useState(false);
   const [converting, setConverting] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [sidebarBusy, setSidebarBusy] = useState(false);
   const [undoBusy, setUndoBusy] = useState(false);
   const [draggedWidgetID, setDraggedWidgetID] = useState<string | null>(null);
   const [dragOverWidgetID, setDragOverWidgetID] = useState<string | null>(null);
@@ -185,7 +184,6 @@ export function PluginBoardPage({
   const data = boardQuery.data;
   const editable = Boolean(data?.editable && isAdmin);
   const isLocal = (data?.origin ?? pkg?.origin) === "local";
-  const sidebarPinned = Boolean(pkg && isPagePinned(pkg, pageID));
 
   useEffect(() => {
     if (!data) return;
@@ -371,21 +369,6 @@ export function PluginBoardPage({
     }
   }
 
-  async function toggleSidebarPin() {
-    if (!pkg || sidebarBusy) return;
-    setSidebarBusy(true);
-    try {
-      const current = pkg.pinnedPages ?? [];
-      const next = sidebarPinned ? current.filter((id) => id !== pageID) : [...current, pageID];
-      await unwrap(client.PUT("/api/v1/plugins/{name}/pin", { params: { path: { name: pluginName } }, body: { pinnedPages: next } }));
-      await queryClient.invalidateQueries({ queryKey: pluginKeys.all() });
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setSidebarBusy(false);
-    }
-  }
-
   async function handleUndo() {
     if (!pkg?.canUndo || undoBusy) return;
     setUndoBusy(true);
@@ -448,18 +431,6 @@ export function PluginBoardPage({
                 <Button type="button" size="sm" variant="outline" disabled={undoBusy} onClick={() => void handleUndo()}>
                   <RotateCcw className="size-3.5" aria-hidden />
                   <span>{pt("UndoLastEdit")}</span>
-                </Button>
-              )}
-              {isAdmin && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={sidebarPinned ? "secondary" : "outline"}
-                  disabled={sidebarBusy}
-                  onClick={() => void toggleSidebarPin()}
-                >
-                  {sidebarPinned ? <PinOff className="size-3.5" aria-hidden /> : <Pin className="size-3.5" aria-hidden />}
-                  <span>{sidebarPinned ? pt("UnpinFromSidebar") : pt("PinToSidebar")}</span>
                 </Button>
               )}
             </div>

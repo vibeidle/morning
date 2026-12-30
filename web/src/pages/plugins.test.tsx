@@ -191,6 +191,8 @@ it("renders settings container width in PluginsPage and wires ui.setHeader actio
 
   setup(<PluginViewPage />, queries);
   const frame = await screen.findByTitle<HTMLIFrameElement>(formatMessage(pluginsChinese.ViewTitle, { name: "local.demo" }));
+  expect(screen.queryByRole("button", { name: pluginsChinese.PinToSidebar })).toBeNull();
+  expect(screen.queryByRole("button", { name: /从一级菜单移除|Unpin from sidebar/ })).toBeNull();
   const channel = connectPluginView(frame.contentWindow);
   try {
     await channel.exchange({ id: "r1", op: "ready" });
@@ -277,4 +279,45 @@ it("restores generic subpath and params into morning.context on initial load and
   } finally {
     channel.close();
   }
+});
+
+it("omits sidebar pin/unpin buttons from standalone plugin page and board page headers", async () => {
+  const pinnedPkg = {
+    ...pkg,
+    pinnedPages: ["main"],
+    ui: { digest: DIGEST_1, pages: [{ id: "main", title: "Pinned View" }] },
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path) =>
+    path === "/api/v1/plugins" ? ok({ items: [pinnedPkg] }) : ok({ items: [] }),
+  );
+  const view = setup(<PluginViewPage />);
+  await screen.findByTitle<HTMLIFrameElement>(formatMessage(pluginsChinese.ViewTitle, { name: "local.demo" }));
+  expect(screen.queryByRole("button", { name: pluginsChinese.PinToSidebar })).toBeNull();
+  expect(screen.queryByRole("button", { name: /从一级菜单移除|Unpin from sidebar/ })).toBeNull();
+  view.unmount();
+
+  const boardPkg = {
+    ...pkg,
+    pinnedPages: ["main"],
+    ui: { digest: DIGEST_1, pages: [{ id: "main", title: "Board View", board: "board.json" }] },
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/plugins") return ok({ items: [boardPkg] });
+    if (path === "/api/v1/plugins/{name}/boards/{pageID}") {
+      return ok({
+        package: "local.demo",
+        pageID: "main",
+        origin: "local",
+        editable: true,
+        digest: DIGEST_1,
+        board: { version: 1, widgets: [] },
+        resolvedBoard: { version: 1, widgets: [] },
+      });
+    }
+    return ok({ items: [] });
+  });
+  setup(<PluginViewPage />);
+  await screen.findByText("Board View");
+  expect(screen.queryByRole("button", { name: pluginsChinese.PinToSidebar })).toBeNull();
+  expect(screen.queryByRole("button", { name: /从一级菜单移除|Unpin from sidebar/ })).toBeNull();
 });
