@@ -733,10 +733,6 @@ function LinksTabPanel({
   );
 }
 
-/**
- * SessionInspector replaces SessionDetailDrawer with a tabbed 320px right panel supporting
- * Info, Members (groups), Media, Files, and Links (docked at >=1240px, overlay below).
- */
 function inspectorTabLabel(tab: InspectorTab): string {
   switch (tab) {
     case "info":
@@ -752,6 +748,10 @@ function inspectorTabLabel(tab: InspectorTab): string {
   }
 }
 
+/**
+ * SessionInspector renders a tabbed 320px right panel supporting Info, Members (groups),
+ * Media, Files, and Links (docked at >=1240px, overlay below).
+ */
 export function SessionInspector({
   channel,
   sessionID,

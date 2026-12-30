@@ -785,7 +785,7 @@ it.each([false, true])("keeps a read-only key from composing on a source that su
  } finally { query.clear(); }
 });
 
-it("preserves member display name in collapsed find bar when filtering from SessionDetailDrawer", async () => {
+it("preserves member display name in collapsed find bar when filtering from SessionInspector", async () => {
   chooseLocale("en");
   const groupSession = { ...session, groupID: "grp_1" };
   mockRequest("GET", (path) => {
@@ -998,7 +998,7 @@ it("updates cached group announcement on flush and preserves announcement on flu
   }
 });
 
-it("renders unattributed external sessions cleanly in SessionDetailDrawer without errors", async () => {
+it("renders unattributed external sessions cleanly in SessionInspector without errors", async () => {
   chooseLocale("en");
   mockRequest("GET", (path) => {
     if (path === messagesPath) return ok({ items: [], pagination: {} });
@@ -1042,7 +1042,7 @@ it("collapses find bar on Escape when filters are active and clears all filters 
   }
 });
 
-it("shows cwd and sessionID in SessionDetailDrawer and omits sender/type filters for Codex sessions", async () => {
+it("shows cwd and sessionID in SessionInspector and omits sender/type filters for Codex sessions", async () => {
   chooseLocale("en");
   const codexChannel = { id: "ch_codex", type: "codex", name: "Codex", online: true };
   const codexSession = {
