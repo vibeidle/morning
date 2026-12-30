@@ -472,11 +472,23 @@ export function inferModelCapabilities(
   };
 }
 
-export type TileGroupKey = "local" | "relays" | "vendors";
+export type TileGroupKey = "local" | "vendors";
 
 const LOCAL_ORDER = ["magpie", "ollama"];
-const RELAY_ORDER = ["openrouter", "new-api"];
-const VENDOR_ORDER = ["openai", "anthropic", "gemini", "deepseek", "volcengine", "dashscope", "bedrock"];
+const VENDOR_ORDER = ["openai", "anthropic", "gemini", "deepseek", "openrouter", "volcengine", "dashscope", "bedrock"];
+
+const PRESET_SEARCH_ALIASES: Record<string, readonly string[]> = {
+  magpie: ["local", "本机"],
+  ollama: ["local", "llama", "本机"],
+  openai: ["gpt", "chatgpt", "o1", "o3", "o4"],
+  anthropic: ["claude", "sonnet", "opus", "haiku"],
+  gemini: ["google", "gemma"],
+  deepseek: ["ds", "r1", "v3"],
+  openrouter: ["or", "router"],
+  volcengine: ["volcano", "ark", "doubao", "bytedance", "火山", "火山引擎", "方舟", "豆包", "字节"],
+  dashscope: ["aliyun", "alibaba", "qwen", "tongyi", "bailian", "阿里", "阿里云", "通义", "千问", "百炼"],
+  bedrock: ["aws", "amazon"],
+};
 
 function sortByOrder(items: Preset[], order: string[]): Preset[] {
   return [...items].sort((a, b) => {
@@ -490,21 +502,29 @@ function sortByOrder(items: Preset[], order: string[]): Preset[] {
 }
 
 export function groupTilePresets(presets: Preset[]): { key: TileGroupKey; items: Preset[] }[] {
-  const buckets: Record<TileGroupKey, Preset[]> = { local: [], relays: [], vendors: [] };
+  const buckets: Record<TileGroupKey, Preset[]> = { local: [], vendors: [] };
   for (const p of presets) {
-    if (p.id.startsWith("custom-")) continue;
+    if (p.id.startsWith("custom-") || p.id === "new-api") continue;
     if (LOCAL_ORDER.includes(p.id)) buckets.local.push(p);
-    else if (RELAY_ORDER.includes(p.id)) buckets.relays.push(p);
     else buckets.vendors.push(p);
   }
   const orderMap: Record<TileGroupKey, string[]> = {
     local: LOCAL_ORDER,
-    relays: RELAY_ORDER,
     vendors: VENDOR_ORDER,
   };
-  return (["local", "relays", "vendors"] as const)
+  return (["local", "vendors"] as const)
     .filter((key) => buckets[key].length > 0)
     .map((key) => ({ key, items: sortByOrder(buckets[key], orderMap[key]) }));
+}
+
+export function matchProviderPreset(preset: Preset, query: string, localizedName: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  if (localizedName.toLowerCase().includes(q)) return true;
+  if (preset.name.toLowerCase().includes(q)) return true;
+  if (preset.id.toLowerCase().includes(q)) return true;
+  const aliases = PRESET_SEARCH_ALIASES[preset.id] ?? [];
+  return aliases.some((alias) => alias.toLowerCase().includes(q));
 }
 
 export function customProtocolPresets(presets: Preset[]): Preset[] {
@@ -518,64 +538,4 @@ export function hostOfURL(raw?: string): string {
   } catch {
     return raw;
   }
-}
-
-export type SmartPasteResult =
-  | { kind: "preset"; presetID: string; regionIndex: number; baseURL: string; apiKey: string }
-  | { kind: "custom"; baseURL: string; apiKey: string };
-
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-
-export function parseSmartPaste(raw: string, presets: Preset[]): SmartPasteResult | null {
-  const urlMatch = raw.match(/https?:\/\/[^\s"'<>]+/i);
-  if (!urlMatch) return null;
-  const cleanURL = urlMatch[0].replace(/[,;).]+$/, "");
-  let parsed: URL;
-  try {
-    parsed = new URL(cleanURL);
-  } catch {
-    return null;
-  }
-
-  const remainder = `${raw.slice(0, urlMatch.index)} ${raw.slice((urlMatch.index ?? 0) + urlMatch[0].length)}`;
-  let apiKey = "";
-  const skMatch = remainder.match(/\bsk-[^\s"'<>,;]+/);
-  if (skMatch) {
-    apiKey = skMatch[0];
-  } else {
-    const bearerMatch = remainder.match(/\bBearer\s+([^\s"'<>,;]+)/i);
-    if (bearerMatch) {
-      apiKey = bearerMatch[1];
-    } else {
-      for (const token of remainder.split(/[\s,;'"=]+/)) {
-        if (token.length >= 20 && !/^https?:\/\//i.test(token) && /^[A-Za-z0-9._:/-]+$/.test(token)) {
-          apiKey = token;
-          break;
-        }
-      }
-    }
-  }
-
-  const targetHostname = parsed.hostname.toLowerCase();
-  const targetHost = parsed.host.toLowerCase();
-  const isLoopback = LOOPBACK_HOSTS.has(targetHostname);
-
-  for (const p of presets) {
-    if (p.id.startsWith("custom-")) continue;
-    for (let i = 0; i < (p.baseURLs ?? []).length; i++) {
-      try {
-        const candidate = new URL(p.baseURLs[i]);
-        const matched = isLoopback
-          ? candidate.host.toLowerCase() === targetHost
-          : candidate.hostname.toLowerCase() === targetHostname;
-        if (matched) {
-          return { kind: "preset", presetID: p.id, regionIndex: i, baseURL: cleanURL, apiKey };
-        }
-      } catch {
-        continue;
-      }
-    }
-  }
-
-  return { kind: "custom", baseURL: cleanURL, apiKey };
 }

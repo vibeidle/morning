@@ -71,15 +71,18 @@ export type ProviderEditDraft = {
   provider: ModelProvider;
   baseline: {
     connection: DraftConnection;
+    disabled: boolean;
     models: ProviderModel[];
   };
   connection: DraftConnection;
+  disabled: boolean;
   entries: DraftModelEntry[];
   manualError: ManualModelError | null;
 };
 
 export type ProviderEditAction =
   | { type: "update-connection"; patch: Partial<DraftConnection> }
+  | { type: "set-disabled"; disabled: boolean }
   | { type: "toggle-model"; modelID: string; enabled: boolean }
   | { type: "bulk-models"; action: ModelBulkAction; targetIDs: readonly string[] }
   | { type: "apply-override"; modelID: string; override: ModelCapabilityOverride }
@@ -261,6 +264,17 @@ export function applyModelCapabilityOverride(
   };
 }
 
+/** Returns true if the model has any explicit user capability override set. */
+export function hasModelCapabilityOverride(model: ProviderModel): boolean {
+  return (
+    Boolean(model.contextWindow) ||
+    Boolean(model.maxOutputTokens) ||
+    model.thinking != null ||
+    model.fast != null ||
+    model.inputModalities != null
+  );
+}
+
 /** Create a unified Edit-Provider local draft snapshot from a persisted ModelProvider. */
 export function createProviderEditDraft(provider: ModelProvider): ProviderEditDraft {
   const baselineConnection: DraftConnection = {
@@ -269,14 +283,17 @@ export function createProviderEditDraft(provider: ModelProvider): ProviderEditDr
     apiKey: "",
     clearKey: false,
   };
+  const baselineDisabled = Boolean(provider.disabled);
   const baselineModels = structuredClone(provider.models ?? []);
   return {
     provider: structuredClone(provider),
     baseline: {
       connection: baselineConnection,
+      disabled: baselineDisabled,
       models: baselineModels,
     },
     connection: { ...baselineConnection },
+    disabled: baselineDisabled,
     entries: baselineModels.map((model) => ({
       model: structuredClone(model),
       baselineModel: structuredClone(model),
@@ -300,6 +317,9 @@ export function reduceProviderEditDraft(draft: ProviderEditDraft, action: Provid
       }
       return { ...draft, connection: nextConnection };
     }
+
+    case "set-disabled":
+      return { ...draft, disabled: action.disabled };
 
     case "toggle-model":
       return {
@@ -428,6 +448,7 @@ export function reduceProviderEditDraft(draft: ProviderEditDraft, action: Provid
       return {
         ...draft,
         connection: { ...draft.baseline.connection },
+        disabled: draft.baseline.disabled,
         entries: [...restoredSaved, ...keptDiscovered],
         manualError: null,
       };
@@ -447,6 +468,7 @@ export function selectProviderEditSummary(
 
   const connDirty =
     draft.connection.name.trim() !== draft.baseline.connection.name.trim() ||
+    draft.disabled !== draft.baseline.disabled ||
     (!fromEnv &&
       (draft.connection.baseURL.trim() !== draft.baseline.connection.baseURL.trim() ||
         draft.connection.apiKey.trim() !== "" ||
@@ -482,13 +504,14 @@ export function selectProviderEditSummary(
   if (defaultModelID) {
     const providers = context?.providers ?? [liveProvider];
     const catalogByID = context?.catalogByID ?? EMPTY_CATALOG;
-    const replaceProviderModels = (models: ProviderModel[]) => {
-      const updated = { ...liveProvider, models };
+    const effectiveDisabled = draft.disabled !== draft.baseline.disabled ? draft.disabled : Boolean(liveProvider.disabled);
+    const replaceProviderModels = (models: ProviderModel[], disabled: boolean) => {
+      const updated = { ...liveProvider, disabled, models };
       const exists = providers.some((p) => p.id === liveProvider.id);
       return exists ? providers.map((p) => (p.id === liveProvider.id ? updated : p)) : [...providers, updated];
     };
-    const beforeProviders = replaceProviderModels(draft.baseline.models);
-    const afterProviders = replaceProviderModels(enabledModelsOrdered);
+    const beforeProviders = replaceProviderModels(draft.baseline.models, Boolean(liveProvider.disabled));
+    const afterProviders = replaceProviderModels(enabledModelsOrdered, effectiveDisabled);
     willClearDefault =
       hasExecutableLLMCandidate(beforeProviders, defaultModelID, catalogByID) &&
       !hasExecutableLLMCandidate(afterProviders, defaultModelID, catalogByID);
@@ -555,6 +578,7 @@ export function buildProviderUpdatePayload(
           : source.connection.apiKey.trim()
             ? source.connection.apiKey.trim()
             : undefined,
+        disabled: source.disabled,
         models: orderEnabledModels(source),
       }
     : source;

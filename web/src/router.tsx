@@ -677,6 +677,24 @@ const webhooksRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, p
 const webhookRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, path: "/webhooks/$webhookID", component: lazyRouteComponent(() => import("@/pages/webhook-detail")) });
 const filesRoute = createRoute({ getParentRoute: () => libraryLayoutRoute, path: "/uploads", component: lazyRouteComponent(() => import("@/pages/files")) });
 const modelsRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, path: "/ai/models", component: lazyRouteComponent(() => import("@/pages/models")) });
+const modelNewPickRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, path: "/ai/models/new", component: lazyRouteComponent(() => import("@/pages/model-provider-pick")) });
+const modelNewFormRoute = createRoute({
+  getParentRoute: () => settingsLayoutRoute,
+  path: "/ai/models/new/$preset",
+  validateSearch: (s: Record<string, unknown>): { baseURL?: string } => ({
+    baseURL: str(s.baseURL),
+  }),
+  component: lazyRouteComponent(() => import("@/pages/model-provider-new")),
+});
+const modelProviderEditRoute = createRoute({
+  getParentRoute: () => settingsLayoutRoute,
+  path: "/ai/models/$providerID",
+  validateSearch: (s: Record<string, unknown>): { manualAdd?: string; expandModel?: string } => ({
+    manualAdd: str(s.manualAdd),
+    expandModel: str(s.expandModel),
+  }),
+  component: lazyRouteComponent(() => import("@/pages/model-provider-edit")),
+});
 const skillsRoute = createRoute({
   getParentRoute: () => settingsLayoutRoute,
   path: "/ai/skills",
@@ -791,6 +809,14 @@ const mcpServerResourcesRoute = createRoute({
 const mcpServerEditRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/ai/mcp/$serverID/edit", component: lazyRouteComponent(() => import("@/pages/mcp-server-form"), "MCPServerEditPage") });
 const channelsSettingsRoute = createRoute({ getParentRoute: () => settingsLayoutRoute, path: "/channels", component: lazyRouteComponent(() => import("@/pages/channels")) });
 const remotesRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/admin/remotes", component: lazyRouteComponent(() => import("@/pages/remotes")) });
+const remoteNewRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/admin/remotes/new",
+  validateSearch: (s: Record<string, unknown>): { url?: string } => ({
+    url: str(s.url),
+  }),
+  component: lazyRouteComponent(() => import("@/pages/remote-connect"), "RemoteNewPage"),
+});
 const remoteDetailRoute = createRoute({
   getParentRoute: () => settingsAdminRoute,
   path: "/admin/remotes/$remoteID",
@@ -799,7 +825,47 @@ const remoteDetailRoute = createRoute({
   }),
   component: lazyRouteComponent(() => import("@/pages/remote-detail")),
 });
+const remoteConnectRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/admin/remotes/$remoteID/connect",
+  validateSearch: (s: Record<string, unknown>): { mode?: "update-key" | "replace" } => ({
+    mode: s.mode === "update-key" || s.mode === "replace" ? s.mode : undefined,
+  }),
+  component: lazyRouteComponent(() => import("@/pages/remote-connect"), "RemoteConnectPage"),
+});
 const adminKeysRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/admin/apikeys", component: lazyRouteComponent(() => import("@/pages/admin-apikeys")) });
+const adminKeyNewRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/admin/apikeys/new",
+  validateSearch: (s: Record<string, unknown>): {
+    preset?: "device_link" | "channel_register" | "custom";
+    from?: "network" | "remotes" | "apikeys" | "remote-detail";
+    remoteID?: string;
+  } => ({
+    preset:
+      s.preset === "device_link" || s.preset === "channel_register" || s.preset === "custom"
+        ? s.preset
+        : undefined,
+    from:
+      s.from === "network" || s.from === "remotes" || s.from === "apikeys" || s.from === "remote-detail"
+        ? s.from
+        : undefined,
+    remoteID: str(s.remoteID),
+  }),
+  component: lazyRouteComponent(() => import("@/pages/admin-apikey-form"), "AdminAPIKeyNewPage"),
+});
+const adminKeyEditRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/admin/apikeys/$apiKeyID",
+  validateSearch: (s: Record<string, unknown>): {
+    from?: "remotes" | "remote-detail" | "apikeys";
+    remoteID?: string;
+  } => ({
+    from: s.from === "remotes" || s.from === "remote-detail" || s.from === "apikeys" ? s.from : undefined,
+    remoteID: str(s.remoteID),
+  }),
+  component: lazyRouteComponent(() => import("@/pages/admin-apikey-form"), "AdminAPIKeyEditPage"),
+});
 const adminNetworkRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/admin/network", component: lazyRouteComponent(() => import("@/pages/admin-network")) });
 const adminAboutRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/admin/about", component: lazyRouteComponent(() => import("@/pages/admin-about")) });
 const adminSystemRoute = createRoute({
@@ -808,6 +874,8 @@ const adminSystemRoute = createRoute({
   component: lazyRouteComponent(() => import("@/pages/admin-system")),
 });
 const adminStorageRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/admin/storage", component: lazyRouteComponent(() => import("@/pages/admin-storage")) });
+const adminStorageNewRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/admin/storage/new", component: lazyRouteComponent(() => import("@/pages/admin-storage-form"), "AdminStorageNewPage") });
+const adminStorageEditRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/admin/storage/$storageID", component: lazyRouteComponent(() => import("@/pages/admin-storage-form"), "AdminStorageEditPage") });
 const notFoundRoute = createRoute({ ...child("$"), component: lazyRouteComponent(() => import("@/pages/not-found")) });
 
 const routeTree = rootRoute.addChildren([
@@ -839,7 +907,7 @@ const routeTree = rootRoute.addChildren([
     outboxNewRoute,
     outboxDetailRoute,
     settingsLayoutRoute.addChildren([
-      channelsSettingsRoute, webhooksRoute, webhookRoute, modelsRoute, skillsRoute, toolsRoute, pluginsRoute,
+      channelsSettingsRoute, webhooksRoute, webhookRoute, modelsRoute, modelNewPickRoute, modelNewFormRoute, modelProviderEditRoute, skillsRoute, toolsRoute, pluginsRoute,
       settingsAdminRoute.addChildren([
         mcpServersRoute,
         mcpServerNewRoute,
@@ -849,11 +917,17 @@ const routeTree = rootRoute.addChildren([
         mcpServerResourcesRoute,
         mcpServerEditRoute,
         remotesRoute,
+        remoteNewRoute,
         remoteDetailRoute,
+        remoteConnectRoute,
         adminKeysRoute,
+        adminKeyNewRoute,
+        adminKeyEditRoute,
         adminNetworkRoute,
         adminAboutRoute,
         adminStorageRoute,
+        adminStorageNewRoute,
+        adminStorageEditRoute,
         adminSystemRoute,
         pluginsInstalledRoute,
         pluginsDiscoverRoute,
