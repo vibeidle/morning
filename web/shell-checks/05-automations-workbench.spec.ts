@@ -256,17 +256,17 @@ test("lists inbound event in events log and delivers, displays, and toggles loop
   await expect(drawer).toHaveCount(0);
 
   await page.goto("/webhooks");
-  await page.getByRole("button", { name: webhooksLabels.newWebhook, exact: true }).first().click();
+  await page.getByRole("link", { name: webhooksLabels.newWebhook, exact: true }).first().click();
+  await expect(page).toHaveURL(/\/webhooks\/new(\?|$)/);
 
-  const formDrawer = page.locator("[data-webhook-form-drawer]");
-  await expect(formDrawer).toBeVisible();
-  const targetUrlInput = formDrawer.getByLabel(webhooksLabels.targetUrl, { exact: true });
+  const formScope = page.getByRole("main");
+  const targetUrlInput = formScope.getByLabel(webhooksLabels.targetUrl, { exact: true });
   await expect(targetUrlInput).toBeFocused();
   await targetUrlInput.fill(webhookReceiver!.url);
   await expect(targetUrlInput).toHaveValue(webhookReceiver!.url);
-  await formDrawer.getByLabel(webhooksLabels.nameLabel, { exact: true }).fill("Ops Loopback Hook");
+  await formScope.getByLabel(webhooksLabels.nameLabel, { exact: true }).fill("Ops Loopback Hook");
 
-  const createHookBtn = formDrawer.getByRole("button", { name: webhooksLabels.createBtn, exact: true });
+  const createHookBtn = formScope.getByRole("button", { name: webhooksLabels.createBtn, exact: true });
   await expect(createHookBtn).toBeEnabled();
   const createHookResponse = page.waitForResponse(
     res => new URL(res.url()).pathname === "/api/v1/webhooks" && res.request().method() === "POST",
