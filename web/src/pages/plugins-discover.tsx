@@ -9,24 +9,24 @@ import { Badge, LoadError, Skeleton } from "@/components/ui/display";
 import { Input } from "@/components/ui/form";
 import type { Schemas } from "@/lib/api";
 import { adminSettingsQuery } from "@/lib/admin-queries";
-import { isIncompatibleMorningVersion, parsePluginSourceInput } from "@/lib/plugin-helpers";
+import { isIncompatibleMorningVersion, parsePluginSourceInput, sameCanonicalPluginSource } from "@/lib/plugin-helpers";
 import { localizePluginText, localizePluginTitle, pluginCatalogQuery, pluginListQuery } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
 
-type DiscoverCategory = "all" | "skills" | "workflow" | "integration" | "local" | "dev";
+type DiscoverCategory = "all" | "channels" | "skills" | "workflow" | "integration" | "other";
 type DiscoverSort = "rec" | "hot" | "new";
 
 type CatalogEntry = Schemas["http.PluginCatalogEntryResp"];
 
-function catalogCategoryOf(entry: CatalogEntry): DiscoverCategory | "" {
+function catalogCategoryOf(entry: CatalogEntry): Exclude<DiscoverCategory, "all"> {
   const raw = (entry.category ?? "").trim().toLowerCase();
-  if (raw === "skills" || raw === "workflow" || raw === "integration" || raw === "local" || raw === "dev") {
+  if (raw === "channels" || raw === "skills" || raw === "workflow" || raw === "integration") {
     return raw;
   }
-  return "";
+  return "other";
 }
 
 function updatedTimestampOf(entry: CatalogEntry): number {
@@ -80,7 +80,11 @@ export default function PluginsDiscoverPage() {
       if (!searchKeyword) return true;
       return [
         entry.name,
+        entry.title ?? "",
+        ...Object.values(entry.titles ?? {}),
         entry.description ?? "",
+        ...Object.values(entry.descriptions ?? {}),
+        entry.author ?? "",
         entry.repo ?? "",
         entry.category ?? "",
         ...(entry.keywords ?? []),
@@ -175,11 +179,11 @@ export default function PluginsDiscoverPage() {
             {(
               [
                 ["all", pt("DiscoverCatAll")],
+                ["channels", pt("DiscoverCatChannels")],
                 ["skills", pt("DiscoverCatSkills")],
                 ["workflow", pt("DiscoverCatWorkflow")],
                 ["integration", pt("DiscoverCatIntegration")],
-                ["local", pt("DiscoverCatLocal")],
-                ["dev", pt("DiscoverCatDev")],
+                ["other", pt("DiscoverCatOther")],
               ] as const
             ).map(([key, label]) => (
               <FilterPill key={key} active={category === key} onClick={() => setCategory(key)}>
@@ -221,12 +225,25 @@ export default function PluginsDiscoverPage() {
           <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr))]">
             {cards.map(({ entry }, idx) => {
               const installed = installedByName.get(entry.name);
-              const cardTitle = installed
-                ? localizePluginTitle(installed.title || entry.name, installed.titles, locale)
-                : localizePluginTitle(entry.name, undefined, locale);
-              const cardDescription = installed
-                ? localizePluginText(entry.description || installed.description || "", installed.descriptions, locale)
-                : localizePluginText(entry.description ?? "", undefined, locale);
+              const isSameSourceInstalled = Boolean(
+                installed &&
+                (installed.origin === "installed" || !installed.origin) &&
+                installed.source?.spec &&
+                entry.spec &&
+                sameCanonicalPluginSource(installed.source.spec, entry.spec),
+              );
+              const isCrossSourceConflict = Boolean(installed && !isSameSourceInstalled);
+              const cardTitle = localizePluginTitle(
+                entry.title || (isSameSourceInstalled ? installed?.title : undefined) || entry.name,
+                entry.titles ?? (isSameSourceInstalled ? installed?.titles : undefined),
+                locale,
+              );
+              const cardDescription = localizePluginText(
+                entry.description || (isSameSourceInstalled ? installed?.description : undefined) || "",
+                entry.descriptions ?? (isSameSourceInstalled ? installed?.descriptions : undefined),
+                locale,
+              );
+              const cardIcon = entry.icon ?? (isSameSourceInstalled ? installed?.icon : undefined);
               const incompatible = isIncompatibleMorningVersion(
                 entry.engines?.morning,
                 currentMorningVersion,
@@ -237,7 +254,7 @@ export default function PluginsDiscoverPage() {
                   key={entry.name}
                   type="button"
                   onClick={() => {
-                    if (installed) {
+                    if (isSameSourceInstalled && installed) {
                       void navigate({
                         to: "/settings/plugins/installed/$name",
                         params: { name: installed.name },
@@ -256,13 +273,18 @@ export default function PluginsDiscoverPage() {
                   )}
                 >
                   <div className="flex w-full items-start gap-3">
-                    <PluginIconTile name={entry.name} size="lg" />
+                    <PluginIconTile name={entry.name} icon={cardIcon} size="lg" />
                     <div className="grid min-w-0 flex-1 gap-0.5">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         {sort === "hot" && Boolean(entry.stars) && (
                           <span className="text-xs font-semibold tabular text-muted-foreground">{idx + 1}</span>
                         )}
                         <span className="truncate text-sm font-semibold text-foreground">{cardTitle}</span>
+                        {entry.official && (
+                          <Badge tone="primary" className="shrink-0 rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+                            {pt("DiscoverOfficialBadge")}
+                          </Badge>
+                        )}
                       </div>
                       {cardDescription && (
                         <span className="line-clamp-2 text-xs text-muted-foreground">{cardDescription}</span>
@@ -274,9 +296,14 @@ export default function PluginsDiscoverPage() {
                           {formatMessage(pt("DiscoverRequiresMorning"), { version: minVersion })}
                         </Badge>
                       )}
-                      {installed && (
+                      {isSameSourceInstalled && (
                         <Badge tone="success" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
                           {pt("DiscoverInstalledBadge")}
+                        </Badge>
+                      )}
+                      {isCrossSourceConflict && (
+                        <Badge tone="warning" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+                          {pt("ReviewCollectionConflictBadge")}
                         </Badge>
                       )}
                     </div>
@@ -290,6 +317,7 @@ export default function PluginsDiscoverPage() {
                       </span>
                     )}
                     {entry.version && <span className="font-mono">{entry.version}</span>}
+                    {entry.author && <span className="truncate">{entry.author}</span>}
                     {entry.updatedAt && <span className="tabular">{entry.updatedAt.slice(0, 10)}</span>}
                     {entry.repo && <span className="truncate">{entry.repo.replace(/^https?:\/\//, "")}</span>}
                   </div>

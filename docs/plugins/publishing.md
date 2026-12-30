@@ -239,10 +239,10 @@ When switching back to an older version with `additionalProperties: false` in `c
 
 morning's **Plugins → Discover** tab (`GET /api/v1/plugins/catalog`) reads a lightweight JSON catalog configured via `MORNING_PLUGIN_CATALOG` (or config file):
 
-- Default (unset): empty catalog (no network request; Discover shows "No recommended plugins yet" while keeping direct URL/path install active)
-- Custom remote URL: any `http://` or `https://` URL (max `4 MiB`, 15s timeout, no userinfo)
+- Default (unset): fetches the official community catalog (`https://mornin.cc/plugins/catalog.json`, falling back to `https://raw.githubusercontent.com/vibeidle/morning-plugins/dist/catalog.json`) with process-local in-memory caching (5-minute TTL, `If-None-Match` / `If-Modified-Since` HTTP `304 Not Modified` revalidation, and concurrent request deduplication)
+- Custom remote URL: any `http://` or `https://` URL (max `4 MiB`, 15s timeout, no userinfo); never falls back to the official default URLs on error
 - Local file: an absolute file path or `file:///abs/path/catalog.json`
-- Disabled (offline / air-gapped): `"off"`, `"false"`, `"0"`, `"none"`, or `"disabled"`
+- Disabled (offline / air-gapped): `"off"`, `"false"`, `"0"`, `"none"`, or `"disabled"` (returns `disabled: true` with 0 HTTP requests)
 
 ### Catalog Entry Fields
 
@@ -250,9 +250,15 @@ morning's **Plugins → Discover** tab (`GET /api/v1/plugins/catalog`) reads a l
 | --- | --- | --- | --- |
 | `name` | Yes | Valid package name | Deduplicated by `name`; invalid names are skipped. |
 | `spec` | Yes | `http(s)://`, `github:...`, or `npm:...` | Remote specs only; local filesystem paths are rejected. |
+| `title` | No | String | Optional display title (trimmed; ≤ `2048` runes, no NUL bytes). |
+| `titles` | No | `Record<string, string>` | Optional localized display titles (up to 32 locale keys, `1..2048` runes, no NUL bytes); malformed entries are dropped gracefully. |
 | `description` | No | String | Short summary for discovery cards. |
+| `descriptions` | No | `Record<string, string>` | Optional localized descriptions (same constraints as `titles`). |
+| `icon` | No | Lucide icon name or `{ path, viewBox?, mode? }` | Validated with the same icon rules as `plugin.json`; malformed icons degrade to omitted without dropping the entry. |
+| `author` | No | String | Optional publisher/author name (≤ `256` runes, no NUL bytes). |
+| `official` | No | Boolean | Marks officially maintained plugins with an `Official` badge in Discover. |
 | `version` | No | String | Latest advertised version. |
-| `category` | No | String | Grouping label (e.g. `"channels"`, `"analytics"`, `"productivity"`). |
+| `category` | No | String | Lowercased grouping label (`"channels"`, `"skills"`, `"workflow"`, `"integration"`, `"other"`; unknown or empty values appear under `"other"`). |
 | `keywords` | No | `string[]` (max 10) | Deduplicated search tags. |
 | `updatedAt` | No | RFC 3339 timestamp | Last update timestamp. |
 | `engines` | No | `{ "morning": ">=MAJOR.MINOR.PATCH" }` | Minimum compatible morning version. |
@@ -265,13 +271,27 @@ morning's **Plugins → Discover** tab (`GET /api/v1/plugins/catalog`) reads a l
 ```json
 {
   "version": 1,
-  "generated": "2026-12-24T12:00:00Z",
+  "generated": "2026-12-31T12:00:00Z",
   "plugins": [
     {
       "name": "sample-connector",
       "repo": "example-org/sample-connector",
       "spec": "https://cdn.example.com/morning-plugins/sample-connector/manifest.json",
+      "title": "Sample Connector",
+      "titles": {
+        "zh-Hans": "示例连接器"
+      },
       "description": "Manage external connector status, device authorization, channels, and updates.",
+      "descriptions": {
+        "zh-Hans": "管理外部连接器状态、设备授权、通道与版本更新。"
+      },
+      "icon": {
+        "path": "M12 2L2 7l10 5 10-5-10-5z",
+        "viewBox": "0 0 24 24",
+        "mode": "fill"
+      },
+      "author": "vibeidle",
+      "official": true,
       "version": "0.2.0",
       "category": "channels",
       "keywords": ["channels", "messaging", "runtime"],
@@ -284,9 +304,18 @@ morning's **Plugins → Discover** tab (`GET /api/v1/plugins/catalog`) reads a l
       "name": "daily-chat-analyst",
       "repo": "example-org/daily-chat-analyst",
       "spec": "github:example-org/daily-chat-analyst",
+      "title": "Daily Chat Analyst",
+      "titles": {
+        "zh-Hans": "每日聊天洞察"
+      },
       "description": "Summarize daily conversations into a Library table.",
+      "descriptions": {
+        "zh-Hans": "自动总结每日对话并写入资料库数据表。"
+      },
+      "icon": "bar-chart-3",
+      "author": "example-org",
       "version": "0.1.0",
-      "category": "analytics",
+      "category": "workflow",
       "keywords": ["analysis", "digest", "automation"],
       "updatedAt": "2026-12-22T09:00:00Z",
       "engines": { "morning": ">=0.0.1" }

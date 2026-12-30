@@ -630,7 +630,7 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
       ) : preview ? (
         <div className="grid max-w-[1120px] gap-6">
           <header className="flex flex-wrap items-center gap-4">
-            <PluginIconTile name={preview.name} size="xl" />
+            <PluginIconTile name={preview.name} icon={preview.icon} size="xl" />
             <div className="min-w-[240px] flex-1">
               <h2 className="text-xl font-semibold text-foreground wrap-anywhere">
                 {displayTitle}

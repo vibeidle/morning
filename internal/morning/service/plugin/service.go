@@ -116,7 +116,13 @@ type Service struct {
 	builtinErr          error
 	quarantined         map[string]struct{}
 	autoApprove         bool
+	catalogMu           sync.Mutex
 	catalogSource       string
+	defaultCatalogURLs  []string
+	catalogGen          uint64
+	catalogCache        *catalogCacheEntry
+	catalogCacheTTL     time.Duration
+	catalogFlights      singleflight.Group
 	logMu               sync.Mutex
 	pluginLogs          map[string]*pluginLogRing
 	packageLocks        map[string]chan struct{}
@@ -134,30 +140,31 @@ type Service struct {
 
 func New(store *db.Store, c Catalog, r Runtime, w Workspace, directory string) *Service {
 	return &Service{
-		store:          store,
-		catalog:        c,
-		runtime:        r,
-		workspace:      w,
-		directory:      directory,
-		bundles:        map[string]*cachedBundle{},
-		compiled:       map[string]compiledPackage{},
-		updating:       map[string]chan struct{}{},
-		active:         map[string]map[string]*activeCall{},
-		documents:      pluginview.NewCache(viewCacheEntries, viewCacheBytes),
-		viewBuildSem:   make(chan struct{}, maxConcurrentViewBuilds),
-		jobs:           map[string]map[string]*execJob{},
-		services:       map[string]map[string]*managedService{},
-		jobGrace:       5 * time.Second,
-		checkGate:      make(chan struct{}, 1),
-		viewPosts:      map[string][]time.Time{},
-		eventEmits:     map[string][]time.Time{},
-		httpRecords:    map[string]*pluginHTTPRing{},
-		now:            time.Now,
-		packageLocks:   map[string]chan struct{}{},
-		lastGoodUI:     map[string]lastGoodUIEntry{},
-		viewErrors:     map[string]string{},
-		watched:        map[string]*watchedPackage{},
-		discoveryWarns: map[string]string{},
+		store:           store,
+		catalog:         c,
+		runtime:         r,
+		workspace:       w,
+		directory:       directory,
+		bundles:         map[string]*cachedBundle{},
+		compiled:        map[string]compiledPackage{},
+		updating:        map[string]chan struct{}{},
+		active:          map[string]map[string]*activeCall{},
+		documents:       pluginview.NewCache(viewCacheEntries, viewCacheBytes),
+		viewBuildSem:    make(chan struct{}, maxConcurrentViewBuilds),
+		jobs:            map[string]map[string]*execJob{},
+		services:        map[string]map[string]*managedService{},
+		jobGrace:        5 * time.Second,
+		checkGate:       make(chan struct{}, 1),
+		viewPosts:       map[string][]time.Time{},
+		eventEmits:      map[string][]time.Time{},
+		httpRecords:     map[string]*pluginHTTPRing{},
+		now:             time.Now,
+		catalogCacheTTL: defaultCatalogCacheTTL,
+		packageLocks:    map[string]chan struct{}{},
+		lastGoodUI:      map[string]lastGoodUIEntry{},
+		viewErrors:      map[string]string{},
+		watched:         map[string]*watchedPackage{},
+		discoveryWarns:  map[string]string{},
 	}
 }
 

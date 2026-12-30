@@ -91,6 +91,7 @@ start_instance() {
   local directory="$1" key="$2"
   env -i PATH="$PATH" HOME="$directory" MORNING_HOME="$directory" TZ=Asia/Shanghai \
     MORNING_HTTP_ADDR=127.0.0.1:0 MORNING_ADMIN_KEY="$key" MORNING_LOG_DIR= \
+    MORNING_PLUGIN_CATALOG=off \
     "$BINARY" server >"$directory/server.log" 2>&1 &
   INSTANCE_PID=$!
 }
