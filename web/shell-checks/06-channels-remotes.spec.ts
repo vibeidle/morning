@@ -114,7 +114,7 @@ test("shows online channel, updates alias across reload, renders history, and se
   const saveNamesResponse = page.waitForResponse(
     res => new URL(res.url()).pathname === `/api/v1/channels/${channelID}` && res.request().method() === "PUT",
   );
-  await page.getByRole("button", { name: channelsLabels.saveNames, exact: true }).click();
+  await page.getByRole("button", { name: channelsLabels.saveButton, exact: true }).click();
   expect((await saveNamesResponse).status()).toBe(200);
 
   await page.reload();
@@ -150,8 +150,8 @@ test("connects real peer Morning instance, persists alias and detail tabs across
   await expect(page).toHaveURL(/\/admin\/remotes\/new(\?|$)/);
   const connectPage = page.getByRole("main");
 
-  await connectPage.getByLabel(remotesLabels.addressLabel, { exact: true }).fill(PEER_URL);
-  await connectPage.getByLabel(remotesLabels.keyLabel, { exact: true }).fill(peerLinkKey);
+  await connectPage.getByRole("textbox", { name: remotesLabels.addressLabel, exact: true }).fill(PEER_URL);
+  await connectPage.getByLabel(remotesLabels.keyLabel).fill(peerLinkKey);
 
   const addRemoteResponse = page.waitForResponse(
     res => new URL(res.url()).pathname === "/api/v1/remotes" && res.request().method() === "POST",
@@ -160,8 +160,10 @@ test("connects real peer Morning instance, persists alias and detail tabs across
   const addedBody = (await (await addRemoteResponse).json()) as { data?: { id?: string } };
   const remoteID = addedBody.data?.id ?? "";
   expect(remoteID).toBeTruthy();
-  await expect(page).toHaveURL(/\/admin\/remotes(\?|$)/);
+  await expect(page).toHaveURL(new RegExp(`/admin/remotes/${remoteID}(\\?|$)`));
+  await expect(page.getByText(remotesLabels.statusConnected, { exact: true })).toBeVisible();
 
+  await page.goto("/admin/remotes");
   await expect(page.getByText(peerName, { exact: true })).toBeVisible();
   await expect(page.getByText(remotesLabels.statusConnected, { exact: true })).toBeVisible();
 

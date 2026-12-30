@@ -33383,6 +33383,16 @@
             "post": {
                 "description": "Administrator only. Shared keys call declared tools through the Channel's call endpoint.\nResolve and reauthorize the actual target on every call, then validate function objects against their schema or raw strings with the registered parser. A Channel extension tool is named by its source name with channel set to the Channel ID, alias or name; an ambiguous alias fails with the candidate IDs and an offline Channel fails as unavailable. Standard protocol tools are not callable this way. Execute once without retries; output preserves target text or serialized JSON, including known partial results on failure. Identity and management authority come only from authentication.",
                 "operationId": "callFunction",
+                "parameters": [
+                    {
+                        "description": "Optional call_ UUIDv7 TypeID; invalid returns 400; response headers return the actual value",
+                        "in": "header",
+                        "name": "X-Call-ID",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -33405,7 +33415,15 @@
                                 }
                             }
                         },
-                        "description": "OK"
+                        "description": "OK",
+                        "headers": {
+                            "X-Call-ID": {
+                                "description": "Actual call ID",
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
                     },
                     "default": {
                         "content": {

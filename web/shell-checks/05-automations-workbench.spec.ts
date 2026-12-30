@@ -260,7 +260,7 @@ test("lists inbound event in events log and delivers, displays, and toggles loop
   await expect(page).toHaveURL(/\/webhooks\/new(\?|$)/);
 
   const formScope = page.getByRole("main");
-  const targetUrlInput = formScope.getByLabel(webhooksLabels.targetUrl, { exact: true });
+  const targetUrlInput = formScope.getByRole("textbox", { name: webhooksLabels.targetUrl, exact: true });
   await expect(targetUrlInput).toBeFocused();
   await targetUrlInput.fill(webhookReceiver!.url);
   await expect(targetUrlInput).toHaveValue(webhookReceiver!.url);

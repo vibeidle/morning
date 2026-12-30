@@ -162,7 +162,7 @@ test("creates API key, verifies live auth, masks in list across reload, and revo
   const keyName = "E2E Audit Key";
   await createForm
     .getByRole("radiogroup", { name: apiKeysLabels.presetLabel })
-    .getByRole("radio", { name: apiKeysLabels.presetCustom, exact: true })
+    .getByRole("radio", { name: new RegExp(`^${apiKeysLabels.presetCustom}`) })
     .click();
   await createForm.getByLabel(apiKeysLabels.name, { exact: true }).fill(keyName);
   await createForm.getByLabel(apiKeysLabels.allowWorkspaceRead).click();

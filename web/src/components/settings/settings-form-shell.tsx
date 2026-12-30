@@ -42,7 +42,7 @@ export function SettingsFormShell({
   children: ReactNode;
 }) {
   const body = (
-    <div className="mx-auto w-full max-w-(--doc-width) flex-1 px-4 py-6 sm:px-8 sm:py-7">
+    <div className="mx-auto w-[calc(100%-2rem)] max-w-(--doc-width) flex-1 py-6 docked:w-[calc(100%-3rem)] docked:py-7">
       <div className={cn("grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-6", className)}>
         {children}
       </div>
@@ -54,7 +54,7 @@ export function SettingsFormShell({
       data-settings-form-footer=""
       className="sticky bottom-0 z-10 mt-auto shrink-0 border-t border-border bg-background/95 backdrop-blur-xs"
     >
-      <div className="mx-auto flex w-full max-w-(--doc-width) flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-8">
+      <div className="mx-auto flex w-[calc(100%-2rem)] max-w-(--doc-width) flex-wrap items-center justify-between gap-3 py-3 docked:w-[calc(100%-3rem)]">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           {footerLeft}
         </div>

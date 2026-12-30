@@ -512,7 +512,7 @@ export function SkillsPanel() {
               )}
             </tbody>
           </Table>
-          <LoadMore hasNextPage={list.hasNextPage} isFetchingNextPage={list.isFetchingNextPage} fetchNextPage={list.fetchNextPage} count={list.items.length} />
+          <LoadMore hasNextPage={list.hasNextPage} isFetchingNextPage={list.isFetchingNextPage} fetchNextPage={list.fetchNextPage} count={items.length} />
         </>
       )}
       <PluginDetachSkillDialog

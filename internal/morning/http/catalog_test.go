@@ -236,6 +236,42 @@ func TestCatalogCLIClientMatchesDirectInternalAndChannelCalls(t *testing.T) {
 			if res.Code != 400 {
 				t.Fatal("forged or trailing input accepted", res.Code, res.Body.String())
 			}
+			if got := base.ToolCallID(res.Header().Get("X-Call-ID")); got.Validate() != nil {
+				t.Fatalf("expected valid X-Call-ID header on 400 response, got %q", got)
+			}
+		}
+
+		okReq := httptest.NewRequest("POST", "/api/v1/call", strings.NewReader(`{"name":"skill.list","args":{}}`))
+		okReq.Header.Set("Content-Type", "application/json")
+		okReq.Header.Set("Authorization", "Bearer synthetic")
+		okRes := httptest.NewRecorder()
+		router.ServeHTTP(okRes, okReq)
+		if okRes.Code != 200 {
+			t.Fatalf("expected 200 for skill.list, got %d body=%s", okRes.Code, okRes.Body.String())
+		}
+		if got := base.ToolCallID(okRes.Header().Get("X-Call-ID")); got.Validate() != nil {
+			t.Fatalf("expected valid generated X-Call-ID header on 200 response, got %q", got)
+		}
+
+		customCallID := base.NewToolCallID()
+		echoReq := httptest.NewRequest("POST", "/api/v1/call", strings.NewReader(`{"name":"skill.list","args":{}}`))
+		echoReq.Header.Set("Content-Type", "application/json")
+		echoReq.Header.Set("Authorization", "Bearer synthetic")
+		echoReq.Header.Set("X-Call-ID", string(customCallID))
+		echoRes := httptest.NewRecorder()
+		router.ServeHTTP(echoRes, echoReq)
+		if echoRes.Code != 200 || echoRes.Header().Get("X-Call-ID") != string(customCallID) {
+			t.Fatalf("expected echoed X-Call-ID=%s on 200, got status=%d header=%q", customCallID, echoRes.Code, echoRes.Header().Get("X-Call-ID"))
+		}
+
+		badCallIDReq := httptest.NewRequest("POST", "/api/v1/call", strings.NewReader(`{"name":"skill.list","args":{}}`))
+		badCallIDReq.Header.Set("Content-Type", "application/json")
+		badCallIDReq.Header.Set("Authorization", "Bearer synthetic")
+		badCallIDReq.Header.Set("X-Call-ID", "not-a-valid-call-id")
+		badCallIDRes := httptest.NewRecorder()
+		router.ServeHTTP(badCallIDRes, badCallIDReq)
+		if badCallIDRes.Code != 400 {
+			t.Fatalf("expected 400 for invalid X-Call-ID, got %d body=%s", badCallIDRes.Code, badCallIDRes.Body.String())
 		}
 	})
 }

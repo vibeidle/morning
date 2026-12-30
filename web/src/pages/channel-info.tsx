@@ -1240,7 +1240,7 @@ export default function ChannelInfoPage() {
       <>
         <div className="flex min-h-0 flex-1 flex-col">
           <PageHeader title={channelsText.channelInfo} crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]} />
-          <div className="mx-auto w-full max-w-(--doc-width) p-4 docked:p-8">
+          <div className="mx-auto w-[calc(100%-2rem)] max-w-(--doc-width) py-5 docked:w-[calc(100%-3rem)] docked:py-7">
             <Skeleton className="h-48" />
           </div>
         </div>
@@ -1310,7 +1310,7 @@ export default function ChannelInfoPage() {
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto grid w-full min-w-0 max-w-(--doc-width) content-start gap-6 px-4 py-5 docked:px-8 docked:py-7">
+        <div className="mx-auto grid w-[calc(100%-2rem)] min-w-0 max-w-(--doc-width) content-start gap-6 py-5 docked:w-[calc(100%-3rem)] docked:py-7">
           <div className="grid gap-3">
             <div className="flex items-start gap-3.5">
               <span
@@ -1555,8 +1555,8 @@ export default function ChannelInfoPage() {
       </div>
 
       {showNamesForm && (
-        <div className="sticky bottom-0 z-10 shrink-0 border-t border-border-subtle bg-background/95 px-4 py-3 backdrop-blur-xs docked:px-8">
-          <div className="mx-auto flex w-full max-w-(--doc-width) flex-wrap items-center justify-between gap-3">
+        <div className="sticky bottom-0 z-10 shrink-0 border-t border-border-subtle bg-background/95 py-3 backdrop-blur-xs">
+          <div className="mx-auto flex w-[calc(100%-2rem)] max-w-(--doc-width) flex-wrap items-center justify-between gap-3 docked:w-[calc(100%-3rem)]">
             <div aria-live="polite" className="min-w-0 text-xs text-muted-foreground">
               {namesState.dirty
                 ? channelsText.unsavedChangesHint

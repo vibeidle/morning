@@ -37,7 +37,7 @@ export function SettingsPageContent({
       <div
         data-settings-page-body=""
         className={cn(
-          "mx-auto grid w-full min-w-0 max-w-(--doc-width) content-start gap-6 px-4 py-6 docked:px-6",
+          "mx-auto grid w-[calc(100%-2rem)] min-w-0 max-w-(--doc-width) content-start gap-6 py-6 docked:w-[calc(100%-3rem)] docked:py-7",
           bodyClassName,
         )}
       >
@@ -168,7 +168,7 @@ export function SettingsStickyFooter({
         className,
       )}
     >
-      <div className="mx-auto flex w-full max-w-(--doc-width) flex-wrap items-center justify-between gap-3 px-4 py-3 docked:px-6">
+      <div className="mx-auto flex w-[calc(100%-2rem)] max-w-(--doc-width) flex-wrap items-center justify-between gap-3 py-3 docked:w-[calc(100%-3rem)]">
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {left}
           {left && status && <span aria-hidden="true">·</span>}

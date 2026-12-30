@@ -484,3 +484,35 @@ it("detaches a plugin skill from full-page detail via confirm dialog and navigat
     query.clear();
   }
 });
+
+it("skills footer LoadMore count reflects active channel filter rather than unfiltered total", async () => {
+  const skills: Skill[] = [
+    { id: "user_1", name: "自定义一", description: "", content: "", source: "user", readOnly: false, disabled: false, overridden: false },
+    { id: "user_2", name: "自定义二", description: "", content: "", source: "user", readOnly: false, disabled: false, overridden: false },
+    { id: "builtin_1", name: "内置一", description: "", content: "", source: "builtin", readOnly: false, disabled: false, overridden: false },
+    { id: "ch_a_skill", name: "通道 A 技能", description: "", content: "", source: "channel", origin: "微信工作号", originID: "ch_a", readOnly: true, disabled: false, overridden: false },
+    { id: "ch_b_skill", name: "通道 B 技能", description: "", content: "", source: "channel", origin: "飞书", originID: "ch_b", readOnly: true, disabled: false, overridden: false },
+  ];
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/channels") {
+      return reply({
+        items: [
+          { id: "ch_a", type: "wechat", name: "微信工作号", online: true },
+          { id: "ch_b", type: "feishu", name: "飞书", online: true },
+        ],
+        pagination: {},
+      });
+    }
+    return reply({ items: skills, pagination: {} });
+  });
+
+  const { query } = mountSkillsRouter("/ai/skills?channel=ch_a");
+  try {
+    expect(await screen.findByText("通道 A 技能")).toBeTruthy();
+    expect(screen.queryByText("自定义一")).toBeNull();
+    expect(screen.getByText("已显示 1")).toBeTruthy();
+    expect(screen.queryByText("已显示 5")).toBeNull();
+  } finally {
+    query.clear();
+  }
+});

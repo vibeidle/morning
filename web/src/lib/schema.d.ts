@@ -19171,7 +19171,10 @@ export interface operations {
     callFunction: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional call_ UUIDv7 TypeID; invalid returns 400; response headers return the actual value */
+                "X-Call-ID"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -19185,6 +19188,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description Actual call ID */
+                    "X-Call-ID"?: string;
                     [name: string]: unknown;
                 };
                 content: {
