@@ -492,16 +492,19 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 	hasCustomSchema := len(in.Schema) > 0 && in.Schema.Kind() != 'n'
 	if ledgerPath != "" {
 		if tablePath == "" {
-			return nil, errors.ErrInvalidArgument.New("table is required when ledger is specified")
+			return nil, agenttool.ArgumentFailure("table is required when ledger is specified")
 		}
 		if hasMulti {
-			return nil, errors.ErrInvalidArgument.New("ledger is only supported in single-session mode (omit sessions)")
+			return nil, agenttool.ArgumentFailure("ledger is only supported in single-session mode (omit sessions)")
 		}
 		if bucketizer != nil {
-			return nil, errors.ErrInvalidArgument.New("ledger is only supported in free-extraction mode (omit grain)")
+			return nil, agenttool.ArgumentFailure("ledger is only supported in free-extraction mode (omit grain)")
 		}
 		if strings.TrimSpace(in.StartMsgID) != "" || strings.TrimSpace(in.AfterMsgID) != "" || strings.TrimSpace(in.EndMsgID) != "" {
-			return nil, errors.ErrInvalidArgument.New("ledger cannot be combined with startMsgID, afterMsgID, or endMsgID")
+			return nil, agenttool.ArgumentFailure("ledger cannot be combined with startMsgID, afterMsgID, or endMsgID")
+		}
+		if len(in.Fields) > 0 {
+			return nil, agenttool.ArgumentFailure("ledger cannot be combined with fields backfill")
 		}
 	}
 	if hasMulti {
@@ -546,7 +549,7 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 				return nil, err
 			}
 			if ledgerTbl.nodeID != "" && tbl.nodeID != "" && ledgerTbl.nodeID == tbl.nodeID {
-				return nil, errors.ErrInvalidArgument.New("ledger cannot reference the same table as target table")
+				return nil, agenttool.ArgumentFailure("ledger cannot reference the same table as target table")
 			}
 		}
 	} else {

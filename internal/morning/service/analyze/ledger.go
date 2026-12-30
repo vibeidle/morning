@@ -317,6 +317,7 @@ type ledgerReadResult struct {
 	historicalCovered []timeInterval
 	sameKeyCovered    []timeInterval
 	sameKeyMsgCount   int64
+	tableStaleRowIDs  []base.WorkspaceRowID
 }
 
 func decodeLedgerTextCell(raw jsontext.Value) string {
@@ -327,7 +328,7 @@ func decodeLedgerTextCell(raw jsontext.Value) string {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return ""
 	}
-	return strings.TrimSpace(s)
+	return s
 }
 
 func decodeLedgerNumberCell(raw jsontext.Value) (int64, bool) {
@@ -381,14 +382,17 @@ func (s *Service) readLedgerCoverage(
 			rTableID := decodeLedgerTextCell(item.Values[string(tableIDFld.ID)])
 			rChannelID := decodeLedgerTextCell(item.Values[string(channelIDFld.ID)])
 			rSessionID := decodeLedgerTextCell(item.Values[string(sessionIDFld.ID)])
+			rCov := decodeLedgerTextCell(item.Values[string(covFld.ID)])
+			ivs := parseCoverageRangesJSON(rCov)
+			if rTableID != "" && rTableID == string(targetNodeID) && len(ivs) > 0 && item.RowID != "" {
+				out.tableStaleRowIDs = append(out.tableStaleRowIDs, item.RowID)
+			}
 			if rTableID == "" || rChannelID == "" || rSessionID == "" {
 				continue
 			}
 			if rTableID != string(targetNodeID) || rChannelID != string(channelID) || rSessionID != sessionID {
 				continue
 			}
-			rCov := decodeLedgerTextCell(item.Values[string(covFld.ID)])
-			ivs := parseCoverageRangesJSON(rCov)
 			if len(ivs) > 0 {
 				out.historicalCovered = append(out.historicalCovered, ivs...)
 			}
@@ -437,6 +441,50 @@ func formatLedgerBoundaryValue(f model.TableFieldInfo, t time.Time, loc *time.Lo
 	default:
 		return "", false
 	}
+}
+
+func (s *Service) clearLedgerTableCoverage(
+	ctx context.Context,
+	ledgerTbl *resolvedTableInfo,
+	rowIDs []base.WorkspaceRowID,
+) error {
+	if ledgerTbl == nil || len(rowIDs) == 0 {
+		return nil
+	}
+	covFld, ok := resolveTableField(ledgerTbl, "coverageRanges")
+	if !ok {
+		return nil
+	}
+	type ledgerCoverageClear struct {
+		Row base.WorkspaceRowID `json:"row"`
+		Set map[string]any      `json:"set"`
+	}
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitWriteTimeout)
+	defer cancel()
+	for batch := range slices.Chunk(rowIDs, tableWriteBatchSize) {
+		updates := make([]ledgerCoverageClear, 0, len(batch))
+		for _, id := range batch {
+			updates = append(updates, ledgerCoverageClear{
+				Row: id,
+				Set: map[string]any{covFld.Name: "[]"},
+			})
+		}
+		raw, err := json.Marshal(map[string]any{
+			"requestID": uuid.NewV7().String(),
+			"updates":   updates,
+		})
+		if err != nil {
+			return err
+		}
+		receipt, err := s.workspace.Update(commitCtx, ledgerTbl.target, raw, "")
+		if err != nil {
+			return err
+		}
+		if err := checkTableWriteReceipt("ledger_clear_coverage", receipt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) upsertLedgerCoverage(
@@ -645,15 +693,20 @@ func (s *Service) runIncrementalLedgerFreeMap(
 	historicalCovered := readRes.historicalCovered
 	if ledgerReady && !in.Force {
 		targetRowsPage, rErr := s.workspace.Rows(ctx, cfg.tbl.target, jsontext.Value(`{"limit":1,"refs":false}`))
-		if rErr == nil {
-			if len(targetRowsPage.Items) == 0 {
-				if len(historicalCovered) > 0 {
-					historicalCovered = nil
-					ignoredEmptyTable = true
+		if rErr != nil {
+			historicalCovered = nil
+			ledgerWarning = appendLedgerWarning(ledgerWarning, fmt.Sprintf("target table probe failed: %v", rErr))
+		} else if len(targetRowsPage.Items) == 0 {
+			historicalCovered = nil
+			readRes.sameKeyCovered = nil
+			ignoredEmptyTable = true
+			if len(readRes.tableStaleRowIDs) > 0 {
+				if cErr := s.clearLedgerTableCoverage(ctx, ledgerTbl, readRes.tableStaleRowIDs); cErr != nil {
+					ledgerWarning = appendLedgerWarning(ledgerWarning, fmt.Sprintf("ledger stale coverage clear failed: %v", cErr))
 				}
-			} else if len(historicalCovered) == 0 {
-				ledgerWarning = appendLedgerWarning(ledgerWarning, ledgerUntrackedRowsWarning)
 			}
+		} else if len(historicalCovered) == 0 {
+			ledgerWarning = appendLedgerWarning(ledgerWarning, ledgerUntrackedRowsWarning)
 		}
 	}
 
@@ -843,10 +896,14 @@ func (s *Service) runIncrementalLedgerFreeMap(
 			if cfg.tbl != nil && cfg.tbl.nodeID != "" {
 				collector.RecordTableTarget(cfg.tbl.nodeID, cfg.tablePath)
 			}
+			var callCollector *model.RunCollector
+			if len(reused) > 0 {
+				callCollector = model.NewRunCollector()
+			}
 			for i := range execSubs {
 				sub := &execSubs[i]
 				rawIDs, noiseIDs := splitRawAndNoiseIDs(sub.allMsgs)
-				collector.RecordAnalyzeCoverage(model.RunAnalyzeCoverageObservation{
+				obs := model.RunAnalyzeCoverageObservation{
 					ChannelID:   in.ChannelID,
 					SessionID:   in.SessionID,
 					RawMsgIDs:   rawIDs,
@@ -854,9 +911,16 @@ func (s *Service) runIncrementalLedgerFreeMap(
 					Complete:    sub.coverage.Complete,
 					RangeStart:  sub.subStart,
 					RangeEnd:    sub.subEnd,
-				})
+				}
+				collector.RecordAnalyzeCoverage(obs)
+				if callCollector != nil {
+					callCollector.RecordAnalyzeCoverage(obs)
+				}
 			}
 			out.RunTotals, out.NetGaps = collector.CoverageSnapshot()
+			if callCollector != nil {
+				out.RunTotals, _ = callCollector.CoverageSnapshot()
+			}
 		}
 		return out, nil
 	}
@@ -1317,10 +1381,14 @@ func (s *Service) runIncrementalLedgerFreeMap(
 		if out.Stats.Usage != nil {
 			collector.AddUsage(out.Stats.Usage)
 		}
+		var callCollector *model.RunCollector
+		if len(reused) > 0 {
+			callCollector = model.NewRunCollector()
+		}
 		for subIdx := range execSubs {
 			sub := &execSubs[subIdx]
 			rawIDs, noiseIDs := splitRawAndNoiseIDs(sub.allMsgs)
-			collector.RecordAnalyzeCoverage(model.RunAnalyzeCoverageObservation{
+			obs := model.RunAnalyzeCoverageObservation{
 				ChannelID:    in.ChannelID,
 				SessionID:    in.SessionID,
 				RawMsgIDs:    rawIDs,
@@ -1330,9 +1398,16 @@ func (s *Service) runIncrementalLedgerFreeMap(
 				Complete:     sub.coverage.Complete,
 				RangeStart:   sub.subStart,
 				RangeEnd:     sub.subEnd,
-			})
+			}
+			collector.RecordAnalyzeCoverage(obs)
+			if callCollector != nil {
+				callCollector.RecordAnalyzeCoverage(obs)
+			}
 		}
 		out.RunTotals, out.NetGaps = collector.CoverageSnapshot()
+		if callCollector != nil {
+			out.RunTotals, _ = callCollector.CoverageSnapshot()
+		}
 	}
 
 	var newlyCovered []timeInterval

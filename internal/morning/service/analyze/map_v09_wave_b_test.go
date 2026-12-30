@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	agenttool "github.com/vibeidle/morning/internal/agent/tool"
 	"github.com/vibeidle/morning/internal/base/auth"
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/llm"
@@ -20,8 +21,13 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
 	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/internal/morning/transcript"
+	"github.com/vibeidle/morning/internal/workflow"
+	wfdb "github.com/vibeidle/morning/internal/workflow/db"
+	execution "github.com/vibeidle/morning/internal/workflow/model"
 	"github.com/vibeidle/morning/pkg/database"
+	"github.com/vibeidle/morning/pkg/database/sqltype"
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
@@ -994,4 +1000,535 @@ func (w *targetInsertFailingWorkspace) Insert(ctx context.Context, target, input
 		return model.WorkspaceWriteResult{}, errors.ErrInternal.New("simulated target table write failure")
 	}
 	return w.WorkspaceTables.Insert(ctx, target, input, headerID)
+}
+
+func TestAnalyzeMapV09WaveB_ReviewM1_ClearTargetInvalidatesStaleLedgerCoverage(t *testing.T) {
+	t.Parallel()
+
+	t.Run("clear_poison", func(t *testing.T) {
+		t.Parallel()
+		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+			ws := workspace.New(store, nil)
+			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m1-poison")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ledgerPath := "/collections/WeChat/V09M1/PoisonLedger"
+			createLegacy7ColLedgerTable(t, adminCtx, ws, ledgerPath)
+			tablePath := "/collections/WeChat/V09M1/PoisonTopics"
+			createPerspectiveTable(t, adminCtx, ws, tablePath)
+
+			pad := strings.Repeat("dense clear poison check ", 45)
+			t0 := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+			msgs := []model.Message{
+				{ChannelID: ch.ID, SessionID: "s_cp", ID: "cp1", Time: t0, SenderID: "u1", SenderName: "Alice", Type: "text", Content: "MSG_ONE " + pad},
+				{ChannelID: ch.ID, SessionID: "s_cp", ID: "cp2", Time: t0.Add(time.Minute), SenderID: "u2", SenderName: "Bob", Type: "text", Content: "MSG_TWO_POISON " + pad},
+				{ChannelID: ch.ID, SessionID: "s_cp", ID: "cp3", Time: t0.Add(2 * time.Minute), SenderID: "u3", SenderName: "Carol", Type: "text", Content: "MSG_THREE " + pad},
+			}
+			chStub := &countingLedgerChannels{ch: ch, msgs: map[string][]model.Message{"s_cp": msgs}}
+
+			var failMid atomic.Bool
+			llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+				txt := req.Messages[0].Text()
+				if failMid.Load() && strings.Contains(txt, "MSG_TWO_POISON") {
+					return llm.Response{}, errors.ErrInvalidArgument.New("upstream HTTP 400 content filter")
+				}
+				topic := "One"
+				switch {
+				case strings.Contains(txt, "MSG_TWO_POISON"):
+					topic = "Two"
+				case strings.Contains(txt, "MSG_THREE"):
+					topic = "Three"
+				}
+				raw, _ := json.Marshal(map[string]any{
+					"chunkSummary": topic,
+					"items":        []map[string]any{{"Topic": topic, "message": "⟦1⟧"}},
+				})
+				return llm.Response{Status: "completed", Text: string(raw)}, nil
+			})
+
+			svc := analyze.New(chStub, stubModels{}, llmStub, ws, nil, nil)
+			svc.SetChunkBudget(550)
+			svc.SetRangeFetchPolicy(transcript.RangeFetchPolicy{
+				Now: func() time.Time { return time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC) },
+			})
+			zeroOverlap := 0
+			baseInput := analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "s_cp",
+				Start: "2026-12-23", End: "2026-12-23", Timezone: "UTC",
+				ContextOverlap: &zeroOverlap,
+				Prompt:         "Extract", Table: tablePath, Ledger: ledgerPath,
+				Set: map[string]any{"讨论日期": "$anchor.date"},
+			}
+
+			out1, err := svc.Map(adminCtx, baseInput)
+			if err != nil {
+				t.Fatalf("pass1 failed: %v", err)
+			}
+			if out1.Incremental == nil || !out1.Incremental.IgnoredEmptyTable || !out1.Incremental.LedgerUpdated {
+				t.Fatalf("pass1 on fresh empty table must report ignoredEmptyTable=true and ledgerUpdated=true, got %+v", out1.Incremental)
+			}
+
+			ledgerTargetJSON, _ := json.Marshal(ledgerPath)
+			lk1 := out1.Incremental.LedgerKey
+			backfill1, _ := json.Marshal(map[string]any{
+				"match": []string{"runID", "tableID", "channelID", "sessionID"},
+				"rows": []map[string]any{{
+					"runID":      lk1.RunID,
+					"tableID":    lk1.TableID,
+					"channelID":  lk1.ChannelID,
+					"sessionID":  lk1.SessionID,
+					"topic":      "Historical Report 1",
+					"reportPath": "/collections/WeChat/V09M1/reports/R1",
+					"notes":      "Keep me intact",
+				}},
+			})
+			if res, err := ws.Insert(adminCtx, ledgerTargetJSON, backfill1, ""); err != nil || res.Status != "committed" {
+				t.Fatalf("backfill ledger1: %+v %v", res, err)
+			}
+
+			tableTargetJSON, _ := json.Marshal(tablePath)
+			if res, err := ws.Delete(adminCtx, tableTargetJSON, jsontext.Value(`{"filter":{"all":true},"maxRows":100}`), ""); err != nil || res.Status != "committed" {
+				t.Fatalf("clear target table: %+v %v", res, err)
+			}
+
+			failMid.Store(true)
+			out2, err := svc.Map(adminCtx, baseInput)
+			if err != nil {
+				t.Fatalf("pass2 failed: %v", err)
+			}
+			if out2.Incremental == nil || out2.Incremental.Skipped || !out2.Incremental.IgnoredEmptyTable {
+				t.Fatalf("pass2 after clearing table must set ignoredEmptyTable=true and skipped=false, got %+v", out2.Incremental)
+			}
+			if len(out2.FailedChunks) != 1 {
+				t.Fatalf("pass2 expected 1 failed chunk for poison msg, got %+v", out2.FailedChunks)
+			}
+
+			failMid.Store(false)
+			out3, err := svc.Map(adminCtx, baseInput)
+			if err != nil {
+				t.Fatalf("pass3 failed: %v", err)
+			}
+			if out3.Incremental == nil || out3.Incremental.Skipped {
+				t.Fatalf("pass3 must NOT skip poison point after table was cleared; got %+v", out3.Incremental)
+			}
+			rowsAfter, err := ws.Rows(adminCtx, tableTargetJSON, jsontext.Value(`{"keys":"name","compact":false}`))
+			if err != nil || len(rowsAfter.Items) != 3 {
+				t.Fatalf("expected all 3 rows restored after pass3, got len=%d err=%v", len(rowsAfter.Items), err)
+			}
+
+			ledgerRows, err := ws.Rows(adminCtx, ledgerTargetJSON, jsontext.Value(`{"keys":"name","compact":false}`))
+			if err != nil {
+				t.Fatalf("read ledger rows: %v", err)
+			}
+			foundHist := false
+			for _, it := range ledgerRows.Items {
+				var rid, topic, rpath, notes, cov string
+				_ = json.Unmarshal(it.Values["runID"], &rid)
+				if rid == lk1.RunID {
+					foundHist = true
+					_ = json.Unmarshal(it.Values["topic"], &topic)
+					_ = json.Unmarshal(it.Values["reportPath"], &rpath)
+					_ = json.Unmarshal(it.Values["notes"], &notes)
+					_ = json.Unmarshal(it.Values["coverageRanges"], &cov)
+					if topic != "Historical Report 1" || rpath != "/collections/WeChat/V09M1/reports/R1" || notes != "Keep me intact" {
+						t.Fatalf("clearing stale coverage must preserve historical report fields, got topic=%q rpath=%q notes=%q", topic, rpath, notes)
+					}
+					if cov != "[]" {
+						t.Fatalf("historical row coverageRanges must be cleared to [], got %q", cov)
+					}
+				}
+			}
+			if !foundHist {
+				t.Fatalf("historical ledger row %s missing", lk1.RunID)
+			}
+		})
+	})
+
+	t.Run("clear_refill", func(t *testing.T) {
+		t.Parallel()
+		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+			ws := workspace.New(store, nil)
+			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m1-refill")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ledgerPath := "/collections/WeChat/V09M1/RefillLedger"
+			createLegacy7ColLedgerTable(t, adminCtx, ws, ledgerPath)
+			tablePath := "/collections/WeChat/V09M1/RefillTopics"
+			createPerspectiveTable(t, adminCtx, ws, tablePath)
+
+			msgs := []model.Message{
+				{ChannelID: ch.ID, SessionID: "s_rf", ID: "rf23", Time: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), SenderID: "u1", SenderName: "Alice", Type: "text", Content: "Day 23 content"},
+				{ChannelID: ch.ID, SessionID: "s_rf", ID: "rf24", Time: time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC), SenderID: "u2", SenderName: "Bob", Type: "text", Content: "Day 24 content"},
+			}
+			chStub := &countingLedgerChannels{ch: ch, msgs: map[string][]model.Message{"s_rf": msgs}}
+			llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
+				txt := req.Messages[0].Text()
+				topic := "Day23"
+				if strings.Contains(txt, "Day 24") {
+					topic = "Day24"
+				}
+				raw, _ := json.Marshal(map[string]any{
+					"chunkSummary": topic,
+					"items":        []map[string]any{{"Topic": topic, "message": "⟦1⟧"}},
+				})
+				return llm.Response{Status: "completed", Text: string(raw)}, nil
+			})
+			svc := analyze.New(chStub, stubModels{}, llmStub, ws, nil, nil)
+			svc.SetRangeFetchPolicy(transcript.RangeFetchPolicy{
+				Now: func() time.Time { return time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC) },
+			})
+
+			if _, err := svc.Map(adminCtx, analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "s_rf", Start: "2026-12-23", End: "2026-12-23", Timezone: "UTC",
+				Prompt: "Extract", Table: tablePath, Ledger: ledgerPath, Set: map[string]any{"讨论日期": "$anchor.date"},
+			}); err != nil {
+				t.Fatalf("seed 12/23: %v", err)
+			}
+			if _, err := svc.Map(adminCtx, analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "s_rf", Start: "2026-12-24", End: "2026-12-24", Timezone: "UTC",
+				Prompt: "Extract", Table: tablePath, Ledger: ledgerPath, Set: map[string]any{"讨论日期": "$anchor.date"},
+			}); err != nil {
+				t.Fatalf("seed 12/24: %v", err)
+			}
+
+			tableTargetJSON, _ := json.Marshal(tablePath)
+			if res, err := ws.Delete(adminCtx, tableTargetJSON, jsontext.Value(`{"filter":{"all":true},"maxRows":100}`), ""); err != nil || res.Status != "committed" {
+				t.Fatalf("clear table: %+v %v", res, err)
+			}
+
+			out24, err := svc.Map(adminCtx, analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "s_rf", Start: "2026-12-24", End: "2026-12-24", Timezone: "UTC",
+				Prompt: "Extract", Table: tablePath, Ledger: ledgerPath, Set: map[string]any{"讨论日期": "$anchor.date"},
+			})
+			if err != nil || out24.Incremental == nil || !out24.Incremental.IgnoredEmptyTable {
+				t.Fatalf("refill 12/24 failed: err=%v inc=%+v", err, out24.Incremental)
+			}
+
+			outBoth, err := svc.Map(adminCtx, analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "s_rf", Start: "2026-12-23", End: "2026-12-24", Timezone: "UTC",
+				Prompt: "Extract", Table: tablePath, Ledger: ledgerPath, Set: map[string]any{"讨论日期": "$anchor.date"},
+			})
+			if err != nil {
+				t.Fatalf("refill 12/23..24 failed: %v", err)
+			}
+			if outBoth.Incremental == nil || outBoth.Incremental.Skipped {
+				t.Fatalf("must reuse 12/24 and re-extract 12/23 (not skipped), got %+v", outBoth.Incremental)
+			}
+			if len(outBoth.Incremental.ReusedRanges) != 1 || len(outBoth.Incremental.MappedRanges) != 1 {
+				t.Fatalf("expected 1 reused range (12/24) and 1 mapped range (12/23), got %+v", outBoth.Incremental)
+			}
+			rowsAfter, err := ws.Rows(adminCtx, tableTargetJSON, jsontext.Value(`{"keys":"name","compact":false}`))
+			if err != nil || len(rowsAfter.Items) != 2 {
+				t.Fatalf("expected 2 rows in target table after refill, got len=%d err=%v", len(rowsAfter.Items), err)
+			}
+		})
+	})
+}
+
+func TestAnalyzeMapV09WaveB_ReviewM2_SessionIDPreservesTrailingWhitespace(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m2-sess")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ledgerPath := "/collections/WeChat/V09M2/Ledger"
+		createLegacy7ColLedgerTable(t, adminCtx, ws, ledgerPath)
+		tablePath := "/collections/WeChat/V09M2/Topics"
+		createPerspectiveTable(t, adminCtx, ws, tablePath)
+
+		chStub := &countingLedgerChannels{
+			ch: ch,
+			msgs: map[string][]model.Message{
+				"S ": {{ChannelID: ch.ID, SessionID: "S ", ID: "ms1", Time: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), SenderID: "u1", SenderName: "Alice", Type: "text", Content: "Trailing space session"}},
+				"S":  {{ChannelID: ch.ID, SessionID: "S", ID: "ms2", Time: time.Date(2026, 12, 23, 11, 0, 0, 0, time.UTC), SenderID: "u2", SenderName: "Bob", Type: "text", Content: "Plain session S"}},
+			},
+		}
+		llmStub := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+			return llm.Response{Status: "completed", Text: `{"chunkSummary":"ok","items":[{"Topic":"T","message":"⟦1⟧"}]}`}, nil
+		})
+		svc := analyze.New(chStub, stubModels{}, llmStub, ws, nil, nil)
+		svc.SetRangeFetchPolicy(transcript.RangeFetchPolicy{
+			Now: func() time.Time { return time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC) },
+		})
+
+		out1, err := svc.Map(adminCtx, analyze.MapInput{
+			ChannelID: ch.ID, SessionID: "S ", Start: "2026-12-23", End: "2026-12-23", Timezone: "UTC",
+			Prompt: "Extract", Table: tablePath, Ledger: ledgerPath, Set: map[string]any{"讨论日期": "$anchor.date"},
+		})
+		if err != nil || out1.Incremental == nil || !out1.Incremental.LedgerUpdated {
+			t.Fatalf("Map session 'S ' failed: err=%v inc=%+v", err, out1.Incremental)
+		}
+
+		out2, err := svc.Map(adminCtx, analyze.MapInput{
+			ChannelID: ch.ID, SessionID: "S", Start: "2026-12-23", End: "2026-12-23", Timezone: "UTC",
+			Prompt: "Extract", Table: tablePath, Ledger: ledgerPath, Set: map[string]any{"讨论日期": "$anchor.date"},
+		})
+		if err != nil {
+			t.Fatalf("Map session 'S' failed: %v", err)
+		}
+		if out2.Incremental == nil || out2.Incremental.Skipped || !out2.Incremental.LedgerUpdated {
+			t.Fatalf("session 'S' must NOT collide with session 'S ', got %+v", out2.Incremental)
+		}
+		if out2.Stats.TotalMessages != 1 {
+			t.Fatalf("session 'S' must fetch its own 1 message, got %d", out2.Stats.TotalMessages)
+		}
+	})
+}
+
+func TestAnalyzeMapV09WaveB_ReviewM3_LedgerRejectsFieldsBackfill(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m3-fields")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ledgerPath := "/collections/WeChat/V09M3/Ledger"
+		createLegacy7ColLedgerTable(t, adminCtx, ws, ledgerPath)
+		tablePath := "/collections/WeChat/V09M3/Topics"
+		createPerspectiveTable(t, adminCtx, ws, tablePath)
+
+		svc := analyze.New(
+			&countingLedgerChannels{ch: ch},
+			stubModels{},
+			funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+				t.Fatalf("LLM must not be called when fields and ledger are combined")
+				return llm.Response{}, nil
+			}),
+			ws, nil, nil,
+		)
+
+		_, err = svc.Map(adminCtx, analyze.MapInput{
+			ChannelID: ch.ID, SessionID: "s1", Start: "2026-12-23", End: "2026-12-24", Timezone: "UTC",
+			Prompt: "Backfill", Table: tablePath, Ledger: ledgerPath, Fields: []string{"Topic"},
+		})
+		if !errors.Is(err, errors.ErrInvalidArgument) {
+			t.Fatalf("expected ErrInvalidArgument when combining fields with ledger, got %v", err)
+		}
+		if !agenttool.IsCorrectable(err) {
+			t.Fatalf("expected correctable=true for fields+ledger rejection, got err=%v", err)
+		}
+	})
+}
+
+func TestAnalyzeMapV09WaveB_ReviewM4_PartialReuseRunTotalsScopedToCurrentCall(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		wfStore := wfdb.New(handle)
+		engine, err := workflow.New(t.Context(), wfStore, 2, 4, func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(engine.Close)
+
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m4-flow")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ledgerPath := "/collections/WeChat/V09M4/Ledger"
+		createLegacy7ColLedgerTable(t, adminCtx, ws, ledgerPath)
+		tablePath := "/collections/WeChat/V09M4/Topics"
+		createPerspectiveTable(t, adminCtx, ws, tablePath)
+
+		chStub := &countingLedgerChannels{
+			ch: ch,
+			msgs: map[string][]model.Message{
+				"S": {
+					{ChannelID: ch.ID, SessionID: "S", ID: "s23", Time: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), SenderID: "u1", SenderName: "Alice", Type: "text", Content: "S day 23"},
+					{ChannelID: ch.ID, SessionID: "S", ID: "s24", Time: time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC), SenderID: "u1", SenderName: "Alice", Type: "text", Content: "S day 24"},
+				},
+				"B": {
+					{ChannelID: ch.ID, SessionID: "B", ID: "b23", Time: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), SenderID: "u2", SenderName: "Bob", Type: "text", Content: "B day 23"},
+				},
+			},
+		}
+		llmStub := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+			return llm.Response{Status: "completed", Text: `{"chunkSummary":"ok","items":[{"Topic":"T","message":"⟦1⟧"}]}`}, nil
+		})
+		svc := analyze.New(chStub, stubModels{}, llmStub, ws, nil, nil)
+		svc.SetRangeFetchPolicy(transcript.RangeFetchPolicy{
+			Now: func() time.Time { return time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC) },
+		})
+
+		runID := base.NewRunID()
+		var out3, out4 analyze.MapOutput
+		var flowErr error
+		done := make(chan struct{})
+		_, err = engine.ClaimForeground(t.Context(), func() (execution.Run, error) {
+			cfgRaw, _ := sqltype.EncodeJSON(model.RunConfig{})
+			return execution.Run{ID: runID, OriginKind: model.RunOriginAPI, MaxParallel: 4, Config: cfgRaw}, nil
+		}, func(ctx context.Context, _ execution.Run, flow *workflow.Flow) (workflow.Outcome, error) {
+			col := model.NewRunCollector()
+			runCtx := auth.WithPrincipal(model.WithRunCollector(workflow.WithFlow(ctx, flow), col), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+			if _, flowErr = svc.Map(runCtx, analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "S", Start: "2026-12-23", End: "2026-12-23", Timezone: "UTC",
+				Prompt: "Extract", Table: tablePath, Ledger: ledgerPath, Set: map[string]any{"讨论日期": "$anchor.date"},
+			}); flowErr != nil {
+				return workflow.Outcome{Status: "failed"}, flowErr
+			}
+			if _, flowErr = svc.Map(runCtx, analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "B", Start: "2026-12-23", End: "2026-12-23", Timezone: "UTC",
+				Prompt: "Extract", Table: tablePath, Ledger: ledgerPath, Set: map[string]any{"讨论日期": "$anchor.date"},
+			}); flowErr != nil {
+				return workflow.Outcome{Status: "failed"}, flowErr
+			}
+			out3, flowErr = svc.Map(runCtx, analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "S", Start: "2026-12-23", End: "2026-12-24", Timezone: "UTC",
+				Prompt: "Extract", Table: tablePath, Ledger: ledgerPath, Set: map[string]any{"讨论日期": "$anchor.date"},
+			})
+			if flowErr != nil {
+				return workflow.Outcome{Status: "failed"}, flowErr
+			}
+			out4, flowErr = svc.Map(runCtx, analyze.MapInput{
+				ChannelID: ch.ID, SessionID: "S", Start: "2026-12-23", End: "2026-12-24", Timezone: "UTC",
+				Prompt: "Extract", Table: tablePath, Ledger: ledgerPath, Set: map[string]any{"讨论日期": "$anchor.date"},
+			})
+			return workflow.Outcome{Status: "succeeded"}, flowErr
+		}, func(_ context.Context, _ execution.Run) error {
+			close(done)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		if flowErr != nil {
+			t.Fatalf("flow Map sequence failed: %v", flowErr)
+		}
+		if out3.Incremental == nil || out3.Incremental.Skipped || len(out3.Incremental.ReusedRanges) == 0 {
+			t.Fatalf("call 3 must be partial reuse, got %+v", out3.Incremental)
+		}
+		if out3.RunTotals == nil || out3.RunTotals.RawMessages != 1 || out3.RunTotals.SucceededMessages != 1 {
+			t.Fatalf("call 3 partial reuse runTotals must reflect only newly mapped 1 message, got %+v", out3.RunTotals)
+		}
+		if out4.Incremental == nil || !out4.Incremental.Skipped {
+			t.Fatalf("call 4 must be fast-path skip, got %+v", out4.Incremental)
+		}
+		if out4.RunTotals == nil || out4.RunTotals.RawMessages != 3 || out4.RunTotals.SucceededMessages != 3 {
+			t.Fatalf("call 4 fast-path skip runTotals must return RunCollector cumulative snapshot 3, got %+v", out4.RunTotals)
+		}
+	})
+}
+
+func TestAnalyzeMapV09WaveB_ReviewM5_RegistryPreWriteValidationCorrectable(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		ws := workspace.New(store, nil)
+		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m5-reg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ledgerPath := "/collections/WeChat/V09M5/Ledger"
+		createLegacy7ColLedgerTable(t, adminCtx, ws, ledgerPath)
+		tablePath := "/collections/WeChat/V09M5/Topics"
+		tableID := createPerspectiveTable(t, adminCtx, ws, tablePath)
+
+		chStub := &countingLedgerChannels{
+			ch: ch,
+			msgs: map[string][]model.Message{
+				"s1": {{ChannelID: ch.ID, SessionID: "s1", ID: "m1", Time: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), SenderID: "u1", SenderName: "Alice", Type: "text", Content: "Msg"}},
+			},
+		}
+		llmStub := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
+			return llm.Response{Status: "completed", Text: `{"chunkSummary":"ok","items":[{"Topic":"T","message":"⟦1⟧"}]}`}, nil
+		})
+		svc := analyze.New(chStub, stubModels{}, llmStub, ws, nil, nil)
+
+		entries := morningtool.AnalyzeEntries(morningtool.APIKeyAccounts(nil), svc, chStub)
+		reg, err := agenttool.NewRegistry(entries)
+		if err != nil {
+			t.Fatalf("NewRegistry: %v", err)
+		}
+		resolved, err := reg.Resolve("analyze.map", "analyze.map", "", "", nil)
+		if err != nil {
+			t.Fatalf("Resolve analyze.map: %v", err)
+		}
+		execCtx := morningtool.WithAccess(adminCtx, morningtool.Access{
+			Subject:    auth.LocalAdmin,
+			Management: true,
+		})
+
+		cases := []struct {
+			name string
+			args map[string]any
+		}{
+			{
+				name: "missing_table",
+				args: map[string]any{"channelID": ch.ID, "sessionID": "s1", "start": "2026-12-23", "end": "2026-12-24", "prompt": "x", "ledger": ledgerPath},
+			},
+			{
+				name: "with_grain",
+				args: map[string]any{"channelID": ch.ID, "sessionID": "s1", "start": "2026-12-23", "end": "2026-12-24", "prompt": "x", "table": tablePath, "grain": "day", "ledger": ledgerPath},
+			},
+			{
+				name: "with_sessions",
+				args: map[string]any{"sessions": []map[string]any{{"channelID": ch.ID, "sessionID": "s1"}}, "start": "2026-12-23", "end": "2026-12-24", "prompt": "x", "table": tablePath, "ledger": ledgerPath},
+			},
+			{
+				name: "with_startMsgID",
+				args: map[string]any{"channelID": ch.ID, "sessionID": "s1", "start": "2026-12-23", "end": "2026-12-24", "startMsgID": "m1", "prompt": "x", "table": tablePath, "ledger": ledgerPath},
+			},
+			{
+				name: "with_afterMsgID",
+				args: map[string]any{"channelID": ch.ID, "sessionID": "s1", "start": "2026-12-23", "end": "2026-12-24", "afterMsgID": "m1", "prompt": "x", "table": tablePath, "ledger": ledgerPath},
+			},
+			{
+				name: "with_endMsgID",
+				args: map[string]any{"channelID": ch.ID, "sessionID": "s1", "start": "2026-12-23", "end": "2026-12-24", "endMsgID": "m1", "prompt": "x", "table": tablePath, "ledger": ledgerPath},
+			},
+			{
+				name: "with_fields",
+				args: map[string]any{"channelID": ch.ID, "sessionID": "s1", "start": "2026-12-23", "end": "2026-12-24", "fields": []string{"Topic"}, "prompt": "x", "table": tablePath, "ledger": ledgerPath},
+			},
+			{
+				name: "self_reference_path_vs_nodeID",
+				args: map[string]any{"channelID": ch.ID, "sessionID": "s1", "start": "2026-12-23", "end": "2026-12-24", "prompt": "x", "table": tablePath, "ledger": string(tableID)},
+			},
+		}
+		for _, tc := range cases {
+			rawArgs, _ := json.Marshal(tc.args)
+			_, callErr := reg.Execute(execCtx, resolved, rawArgs, false, false)
+			if !errors.Is(callErr, errors.ErrInvalidArgument) {
+				t.Fatalf("case %s: expected ErrInvalidArgument, got %v", tc.name, callErr)
+			}
+			if !agenttool.IsCorrectable(callErr) {
+				t.Fatalf("case %s: expected correctable=true from Registry.Execute, got err=%v", tc.name, callErr)
+			}
+		}
+
+		failWS := &targetInsertFailingWorkspace{WorkspaceTables: ws, failTargetSubstring: "FailWriteReg"}
+		failTable := "/collections/WeChat/V09M5/FailWriteReg"
+		createPerspectiveTable(t, adminCtx, ws, failTable)
+		svcFail := analyze.New(chStub, stubModels{}, llmStub, failWS, nil, nil)
+		regFail, err := agenttool.NewRegistry(morningtool.AnalyzeEntries(morningtool.APIKeyAccounts(nil), svcFail, chStub))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolvedFail, err := regFail.Resolve("analyze.map", "analyze.map", "", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rawPostWrite, _ := json.Marshal(map[string]any{
+			"channelID": ch.ID, "sessionID": "s1", "start": "2026-12-23", "end": "2026-12-23",
+			"prompt": "x", "table": failTable, "ledger": ledgerPath,
+		})
+		_, postErr := regFail.Execute(execCtx, resolvedFail, rawPostWrite, false, false)
+		if postErr == nil {
+			t.Fatalf("expected post-write failure")
+		}
+		if agenttool.IsCorrectable(postErr) {
+			t.Fatalf("real post-write failure must NOT be classified as correctable, got %v", postErr)
+		}
+	})
 }
