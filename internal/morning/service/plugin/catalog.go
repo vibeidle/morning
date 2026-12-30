@@ -97,7 +97,11 @@ func normalizeCatalogSpec(raw string) (string, bool) {
 			return "", false
 		}
 		if parsed.kind == "github" {
-			return canonicalGitHubSpec(parsed, trimmed), true
+			canonical := canonicalGitHubSpec(parsed, trimmed)
+			if strings.ContainsAny(canonical, " \t") {
+				return trimmed, true
+			}
+			return canonical, true
 		}
 		return trimmed, true
 	}

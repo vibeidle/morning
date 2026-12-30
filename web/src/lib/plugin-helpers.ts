@@ -190,11 +190,53 @@ export interface ParsedGitHubSpec {
   isPinnedTreeRef: boolean;
 }
 
+function parsePrefixedGitHubShorthand(after: string): { ownerRepo: string; subdir: string; ref: string } | null {
+  if (
+    !after ||
+    after.includes("\0") ||
+    after.includes("\r") ||
+    after.includes("\n") ||
+    after.startsWith(".") ||
+    after.startsWith("/") ||
+    after.startsWith("~") ||
+    after.startsWith("@")
+  ) {
+    return null;
+  }
+  const hashIdx = after.indexOf("#");
+  const pathPart = hashIdx >= 0 ? after.slice(0, hashIdx) : after;
+  const ref = hashIdx >= 0 ? after.slice(hashIdx + 1) : "";
+  if (hashIdx >= 0 && !ref) return null;
+  if (ref) {
+    if (
+      ref.startsWith("/") ||
+      ref.endsWith("/") ||
+      ref.includes("//") ||
+      ref.includes("..") ||
+      GITHUB_REF_FORBIDDEN_RE.test(ref)
+    ) {
+      return null;
+    }
+  }
+  const segments = pathPart.split("/");
+  if (segments.length < 2) return null;
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === "..") return null;
+  }
+  const [owner = "", repo = ""] = segments;
+  if (!BARE_GITHUB_OWNER_RE.test(owner) || !BARE_GITHUB_REPO_RE.test(repo)) return null;
+  return {
+    ownerRepo: `${owner}/${repo}`,
+    subdir: segments.slice(2).join("/"),
+    ref,
+  };
+}
+
 export function parseGitHubSpec(spec: string): ParsedGitHubSpec | null {
   const trimmed = spec.trim();
   if (/^github:/i.test(trimmed)) {
     const after = trimmed.slice("github:".length);
-    const parsed = parseBareGitHubShorthand(after);
+    const parsed = parsePrefixedGitHubShorthand(after);
     if (!parsed) return null;
     return {
       ...parsed,
@@ -426,8 +468,8 @@ export function buildSpecForTarget(spec: string, target: string, resolvedSubdir?
     if (!target) return trimmed;
     const subdir = (resolvedSubdir?.trim() || gh.subdir).replace(/^\/+|\/+$/g, "");
     const base = subdir ? `${gh.ownerRepo}/${subdir}` : gh.ownerRepo;
-    if (target === "latest") return base;
-    return `${base}#${target}`;
+    const candidate = target === "latest" ? base : `${base}#${target}`;
+    return parseBareGitHubShorthand(candidate) ? candidate : `github:${candidate}`;
   }
   const base = specBaseOf(trimmed, "https");
   if (!target || target === "latest") return base;

@@ -383,6 +383,37 @@ describe("Plugin Discover Catalog & Review Icon", () => {
     expect(sameCanonicalPluginSource("vibeidle/morning-plugin-telegram", "github:VibeIdle/morning-plugin-telegram.git")).toBe(true);
     expect(sameCanonicalPluginSource("vibeidle/morning-plugin-telegram", "https://github.com/vibeidle/morning-plugin-telegram")).toBe(true);
 
+    const sha40 = "a".repeat(40);
+    const spacedPrefixed = `github:acme/demo/plugins/My Plugin#${sha40}`;
+    const spacedEncodedURL = `https://github.com/acme/demo/tree/${sha40}/plugins/My%20Plugin`;
+    expect(parsePluginSourceInput(`acme/demo/plugins/My Plugin#${sha40}`).state).toBe("search");
+    expect(parsePluginSourceInput(spacedPrefixed)).toMatchObject({ state: "source", kind: "github", wanted: sha40 });
+    expect(parseGitHubSpec(spacedPrefixed)).toEqual({
+      ownerRepo: "acme/demo",
+      subdir: "plugins/My Plugin",
+      ref: sha40,
+      isTreeUrl: false,
+      isPinnedTreeRef: false,
+    });
+    expect(
+      sourceKindOf({
+        origin: "installed",
+        builtin: false,
+        source: { spec: spacedPrefixed, revision: sha40, installedAt: "" },
+      }),
+    ).toBe("github");
+    expect(sameCanonicalPluginSource(spacedPrefixed, spacedEncodedURL)).toBe(true);
+    const switchedSpaced = buildSpecForTarget(spacedEncodedURL, "v1.0.0");
+    expect(switchedSpaced).toBe("github:acme/demo/plugins/My Plugin#v1.0.0");
+    expect(parsePluginSourceInput(switchedSpaced)).toMatchObject({ state: "source", kind: "github", wanted: "v1.0.0" });
+    expect(parseGitHubSpec(switchedSpaced)).toEqual({
+      ownerRepo: "acme/demo",
+      subdir: "plugins/My Plugin",
+      ref: "v1.0.0",
+      isTreeUrl: false,
+      isPinnedTreeRef: false,
+    });
+
     vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
       if (path === "/api/v1/system-settings") return ok({ version: "0.1.0" });
       if (path === "/api/v1/plugins") {

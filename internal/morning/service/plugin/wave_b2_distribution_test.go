@@ -694,6 +694,10 @@ func TestWaveB2GitHubSlashBranchAndReleasePinning(t *testing.T) {
 		if _, err := f.service.InstallSource(f.ctx, "https://github.com/acme/tree/tree/release/v2/plugins/sub"); err != nil {
 			t.Fatalf("install slash-branch tree URL: %v", err)
 		}
+		rowFirstInstall, err := f.store.PluginPackage(f.ctx, "tree-pkg")
+		if err != nil || rowFirstInstall.Source.Spec != "acme/tree/plugins/sub#release/v2" {
+			t.Fatalf("first install of slash-branch tree URL must persist canonical spec: got %q err=%v", rowFirstInstall.Source.Spec, err)
+		}
 		releaseHead.Store(sha2)
 		uSlash, err := f.service.CheckUpdates(f.ctx)
 		if err != nil || uSlash["tree-pkg"].State != "available" || uSlash["tree-pkg"].Revision != sha2 || pathHits.Load() < 1 {
@@ -701,7 +705,7 @@ func TestWaveB2GitHubSlashBranchAndReleasePinning(t *testing.T) {
 		}
 
 		versBefore, err := f.service.ListPluginVersions(f.ctx, "tree-pkg")
-		if err != nil || len(versBefore.Versions) != 1 || versBefore.Versions[0].Version != "2.0.0" || versBefore.Pinned {
+		if err != nil || len(versBefore.Versions) != 1 || versBefore.Versions[0].Version != "2.0.0" || versBefore.Pinned || versBefore.Tracking != "release/v2" {
 			t.Fatalf("ListPluginVersions before switch: %+v err=%v", versBefore, err)
 		}
 		wantPinnedSpec := "acme/tree/plugins/sub#2.0.0"

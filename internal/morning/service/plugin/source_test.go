@@ -667,3 +667,128 @@ func TestBareGitHubCanonicalSourceSpecAndStrictRejection(t *testing.T) {
 		t.Fatalf("buildSwitchTargetSpec latest = (%q, %v), want acme/ver", got, err)
 	}
 }
+
+func TestGitHubSubdirSpacesAndResolvedTreeCanonicalRoundTrip(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
+		f := setup(t, handle)
+		f.service.SetAutoApprove(true)
+
+		sha := strings.Repeat("a", 40)
+		spaceBundle := makeSkillBundle("space-demo", "1.0.0", "Spaced subdir plugin")
+		spaceArchive := sourceFixtureArchive(t, "repo/plugins/My Plugin", spaceBundle, nil)
+		subBundle := makeSkillBundle("tree-sub-demo", "1.0.0", "Tree subdir plugin")
+		subArchive := sourceFixtureArchive(t, "repo/plugins/sub", subBundle, nil)
+
+		gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.EscapedPath() {
+			case "/repos/acme/demo/commits/main", "/repos/acme/demo/commits/release%2Fv2":
+				_, _ = fmt.Fprintf(w, `{"sha":%q}`, sha)
+			case "/repos/acme/demo/releases":
+				_, _ = w.Write([]byte(`[{"tag_name":"v1.0.0","published_at":"2026-12-24T00:00:00Z","body":"v1.0.0","draft":false}]`))
+			case "/acme/demo/releases/latest":
+				w.Header().Set("Location", "/acme/demo/releases/tag/v1.0.0")
+				w.WriteHeader(http.StatusFound)
+			case "/acme/demo/releases.atom":
+				w.WriteHeader(http.StatusNotFound)
+			case "/acme/demo/tar.gz/" + sha:
+				if r.Header.Get("X-Which") == "sub" {
+					_, _ = w.Write(subArchive)
+					return
+				}
+				_, _ = w.Write(spaceArchive)
+			case "/acme/demo/tar.gz/refs/tags/v1.0.0":
+				_, _ = w.Write(spaceArchive)
+			case "/acme/subdemo/releases/latest", "/acme/subdemo/releases.atom":
+				w.WriteHeader(http.StatusNotFound)
+			case "/repos/acme/subdemo/releases":
+				_, _ = w.Write([]byte(`[]`))
+			case "/repos/acme/subdemo/commits/main", "/repos/acme/subdemo/commits/release%2Fv2":
+				_, _ = fmt.Fprintf(w, `{"sha":%q}`, sha)
+			case "/acme/subdemo/tar.gz/" + sha:
+				_, _ = w.Write(subArchive)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer gh.Close()
+
+		tr := newPluginHTTPTransport()
+		tr.Proxy = nil
+		f.service.sources = sourceResolver{githubAPI: gh.URL, githubArchive: gh.URL, githubWeb: gh.URL, transport: tr}
+
+		prefixedSpace := "github:acme/demo/plugins/My Plugin#" + sha
+		if _, err := f.service.InstallSource(f.ctx, prefixedSpace); err != nil {
+			t.Fatalf("InstallSource legacy github: with space subdir failed: %v", err)
+		}
+		rowPrefixed, err := f.store.PluginPackage(f.ctx, "space-demo")
+		if err != nil || rowPrefixed.Source.Spec != prefixedSpace {
+			t.Fatalf("persisted space subdir spec = %q (err=%v), want %q", rowPrefixed.Source.Spec, err, prefixedSpace)
+		}
+		versPrefixed, err := f.service.ListPluginVersions(f.ctx, "space-demo")
+		if err != nil || !versPrefixed.Pinned || versPrefixed.SourceSpec != prefixedSpace {
+			t.Fatalf("ListPluginVersions for space subdir failed: %+v err=%v", versPrefixed, err)
+		}
+		swSpace, err := f.service.SwitchPluginVersion(f.ctx, "space-demo", model.PluginSwitchVersionOptions{Target: "v1.0.0", DryRun: true})
+		if err != nil || swSpace.SourceSpec != "github:acme/demo/plugins/My Plugin#v1.0.0" {
+			t.Fatalf("SwitchPluginVersion dryRun for space subdir = %+v err=%v", swSpace, err)
+		}
+		if _, err := parseSource(swSpace.SourceSpec); err != nil {
+			t.Fatalf("SwitchPluginVersion emitted unparseable spec %q: %v", swSpace.SourceSpec, err)
+		}
+		if err := f.service.Uninstall(f.ctx, "space-demo"); err != nil {
+			t.Fatal(err)
+		}
+
+		encodedSpaceURL := "https://github.com/acme/demo/tree/" + sha + "/plugins/My%20Plugin"
+		if _, err := f.service.InstallSource(f.ctx, encodedSpaceURL); err != nil {
+			t.Fatalf("InstallSource percent-encoded space URL failed: %v", err)
+		}
+		rowEncoded, err := f.store.PluginPackage(f.ctx, "space-demo")
+		if err != nil || rowEncoded.Source.Spec != prefixedSpace {
+			t.Fatalf("persisted encoded space URL spec = %q (err=%v), want %q", rowEncoded.Source.Spec, err, prefixedSpace)
+		}
+		if _, err := f.service.ListPluginVersions(f.ctx, "space-demo"); err != nil {
+			t.Fatalf("ListPluginVersions after percent-encoded space URL install failed: %v", err)
+		}
+		catEncoded, ok := normalizeCatalogSpec(encodedSpaceURL)
+		if !ok || catEncoded != encodedSpaceURL {
+			t.Fatalf("normalizeCatalogSpec(%q) = (%q, %v), want preserved encoded URL", encodedSpaceURL, catEncoded, ok)
+		}
+		if _, err := parseSource(catEncoded); err != nil {
+			t.Fatalf("normalizeCatalogSpec emitted unparseable spec %q: %v", catEncoded, err)
+		}
+		unresolvedTree := "https://github.com/acme/subdemo/tree/release/v2/plugins/sub"
+		catTree, ok := normalizeCatalogSpec(unresolvedTree)
+		if !ok || catTree != unresolvedTree {
+			t.Fatalf("normalizeCatalogSpec must preserve unresolved tree URL: got (%q, %v)", catTree, ok)
+		}
+
+		if _, err := f.service.InstallSource(f.ctx, "https://github.com/acme/subdemo/tree/main/plugins/sub"); err != nil {
+			t.Fatalf("InstallSource tree/main/plugins/sub failed: %v", err)
+		}
+		rowMain, err := f.store.PluginPackage(f.ctx, "tree-sub-demo")
+		if err != nil || rowMain.Source.Spec != "acme/subdemo/plugins/sub#main" {
+			t.Fatalf("tree/main/plugins/sub persisted spec = %q (err=%v), want acme/subdemo/plugins/sub#main", rowMain.Source.Spec, err)
+		}
+		versMain, err := f.service.ListPluginVersions(f.ctx, "tree-sub-demo")
+		if err != nil || versMain.Tracking != "main" || versMain.Pinned {
+			t.Fatalf("ListPluginVersions after tree/main/plugins/sub = %+v err=%v", versMain, err)
+		}
+		if err := f.service.Uninstall(f.ctx, "tree-sub-demo"); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := f.service.InstallSource(f.ctx, "https://github.com/acme/subdemo/tree/release/v2/plugins/sub"); err != nil {
+			t.Fatalf("InstallSource tree/release/v2/plugins/sub failed: %v", err)
+		}
+		rowSlash, err := f.store.PluginPackage(f.ctx, "tree-sub-demo")
+		if err != nil || rowSlash.Source.Spec != "acme/subdemo/plugins/sub#release/v2" {
+			t.Fatalf("tree/release/v2/plugins/sub persisted spec = %q (err=%v), want acme/subdemo/plugins/sub#release/v2", rowSlash.Source.Spec, err)
+		}
+		versSlash, err := f.service.ListPluginVersions(f.ctx, "tree-sub-demo")
+		if err != nil || versSlash.Tracking != "release/v2" || versSlash.Pinned {
+			t.Fatalf("ListPluginVersions after tree/release/v2/plugins/sub = %+v err=%v", versSlash, err)
+		}
+	})
+}

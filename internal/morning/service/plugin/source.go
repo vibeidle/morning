@@ -234,8 +234,11 @@ func validGitHubRef(ref string) bool {
 	return validPath(ref) && !strings.Contains(ref, "..") && !strings.ContainsAny(ref, " #?~^:*[")
 }
 
-func parseGitHubShorthand(raw string) (sourceSpec, bool) {
-	if raw == "" || strings.ContainsAny(raw, " \t\x00\r\n:") || strings.HasPrefix(raw, ".") || strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "~") || strings.HasPrefix(raw, "@") {
+func parseGitHubShorthand(raw string, allowPrefixedSubdir bool) (sourceSpec, bool) {
+	if raw == "" || strings.ContainsAny(raw, "\x00\r\n") || strings.HasPrefix(raw, ".") || strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "~") || strings.HasPrefix(raw, "@") {
+		return sourceSpec{}, false
+	}
+	if !allowPrefixedSubdir && strings.ContainsAny(raw, " \t:") {
 		return sourceSpec{}, false
 	}
 	repo, ref, explicit := strings.Cut(raw, "#")
@@ -262,22 +265,29 @@ func parseGitHubShorthand(raw string) (sourceSpec, bool) {
 
 // IsBareGitHubSource reports whether raw matches the canonical unprefixed GitHub owner/repo[/subdir][#ref] syntax.
 func IsBareGitHubSource(raw string) bool {
-	_, ok := parseGitHubShorthand(raw)
+	_, ok := parseGitHubShorthand(raw, false)
 	return ok
+}
+
+func formatCanonicalGitHubSpec(repo, subdir, ref string) string {
+	out := repo
+	if subdir != "" {
+		out += "/" + subdir
+	}
+	if ref != "" {
+		out += "#" + ref
+	}
+	if !IsBareGitHubSource(out) {
+		return "github:" + out
+	}
+	return out
 }
 
 func canonicalGitHubSpec(spec sourceSpec, raw string) string {
 	if spec.kind != "github" || spec.tree != "" {
 		return raw
 	}
-	out := spec.name
-	if spec.subdir != "" {
-		out += "/" + spec.subdir
-	}
-	if spec.ref != "" {
-		out += "#" + spec.ref
-	}
-	return out
+	return formatCanonicalGitHubSpec(spec.name, spec.subdir, spec.ref)
 }
 
 func parseSource(raw string) (sourceSpec, error) {
@@ -305,7 +315,7 @@ func parseSource(raw string) (sourceSpec, error) {
 		return sourceSpec{kind: "npm", name: name, ref: cmp.Or(ref, "latest"), pinned: pinned}, nil
 	}
 	if after, ok := strings.CutPrefix(raw, "github:"); ok {
-		spec, valid := parseGitHubShorthand(after)
+		spec, valid := parseGitHubShorthand(after, true)
 		if !valid {
 			return invalid()
 		}
@@ -375,7 +385,7 @@ func parseSource(raw string) (sourceSpec, error) {
 		}
 		return sourceSpec{kind: "http", name: baseURLStr, ref: ref, pinned: pinned, explicitRef: hasFrag}, nil
 	}
-	if spec, ok := parseGitHubShorthand(raw); ok {
+	if spec, ok := parseGitHubShorthand(raw, false); ok {
 		return spec, nil
 	}
 	return invalid()
@@ -427,9 +437,9 @@ func (s sourceResolver) resolveWithOptions(ctx context.Context, raw string, opts
 		var ghRes resolvedSource
 		ghRes, err = s.githubWithOptions(ctx, spec, opts)
 		if err == nil {
-			canonical := canonicalGitHubSpec(spec, raw)
+			canonical := cmp.Or(ghRes.source.Spec, canonicalGitHubSpec(spec, raw))
 			ghRes.source.Spec = canonical
-			if ghRes.collection != nil {
+			if ghRes.collection != nil && ghRes.collection.Source.Spec == "" {
 				ghRes.collection.Source.Spec = canonical
 			}
 			out = ghRes
@@ -713,10 +723,22 @@ func (s sourceResolver) githubWithOptions(ctx context.Context, spec sourceSpec, 
 	if spec.tree != "" && resolvedSubdir != "" && !validPath(resolvedSubdir) {
 		return resolvedSource{}, errors.ErrInvalidArgument.New("Invalid package directory in GitHub tree URL")
 	}
+	wasTree := spec.tree != ""
 	if spec.ref != "" && resolvedRef != "" {
 		spec.ref = resolvedRef
 	}
-	return s.resolveGitHubCommitArchive(ctx, spec, effRepo, strings.ToLower(sha), resolvedSubdir, opts)
+	res, err := s.resolveGitHubCommitArchive(ctx, spec, effRepo, strings.ToLower(sha), resolvedSubdir, opts)
+	if err != nil {
+		return resolvedSource{}, err
+	}
+	if wasTree {
+		canonical := formatCanonicalGitHubSpec(spec.name, resolvedSubdir, spec.ref)
+		res.source.Spec = canonical
+		if res.collection != nil {
+			res.collection.Source.Spec = canonical
+		}
+	}
+	return res, nil
 }
 
 func (s sourceResolver) fetchGitHubDefaultBranch(ctx context.Context, api, repo string) (string, error) {
