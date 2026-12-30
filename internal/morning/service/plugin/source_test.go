@@ -677,8 +677,12 @@ func TestGitHubSubdirSpacesAndResolvedTreeCanonicalRoundTrip(t *testing.T) {
 		sha := strings.Repeat("a", 40)
 		spaceBundle := makeSkillBundle("space-demo", "1.0.0", "Spaced subdir plugin")
 		spaceArchive := sourceFixtureArchive(t, "repo/plugins/My Plugin", spaceBundle, nil)
+		hashBundle := makeSkillBundle("hash-sub-demo", "1.0.0", "Hash subdir plugin")
+		hashArchive := sourceFixtureArchive(t, "repo/plugins/C# Tools", hashBundle, nil)
 		subBundle := makeSkillBundle("tree-sub-demo", "1.0.0", "Tree subdir plugin")
 		subArchive := sourceFixtureArchive(t, "repo/plugins/sub", subBundle, nil)
+		var demoArchive atomic.Pointer[[]byte]
+		demoArchive.Store(&spaceArchive)
 
 		gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.EscapedPath() {
@@ -696,9 +700,9 @@ func TestGitHubSubdirSpacesAndResolvedTreeCanonicalRoundTrip(t *testing.T) {
 					_, _ = w.Write(subArchive)
 					return
 				}
-				_, _ = w.Write(spaceArchive)
+				_, _ = w.Write(*demoArchive.Load())
 			case "/acme/demo/tar.gz/refs/tags/v1.0.0":
-				_, _ = w.Write(spaceArchive)
+				_, _ = w.Write(*demoArchive.Load())
 			case "/acme/subdemo/releases/latest", "/acme/subdemo/releases.atom":
 				w.WriteHeader(http.StatusNotFound)
 			case "/repos/acme/subdemo/releases":
@@ -789,6 +793,32 @@ func TestGitHubSubdirSpacesAndResolvedTreeCanonicalRoundTrip(t *testing.T) {
 		versSlash, err := f.service.ListPluginVersions(f.ctx, "tree-sub-demo")
 		if err != nil || versSlash.Tracking != "release/v2" || versSlash.Pinned {
 			t.Fatalf("ListPluginVersions after tree/release/v2/plugins/sub = %+v err=%v", versSlash, err)
+		}
+
+		demoArchive.Store(&hashArchive)
+		hashTreeURL := "https://github.com/acme/demo/tree/main/plugins/C%23%20Tools"
+		if _, err := f.service.InstallSource(f.ctx, hashTreeURL); err != nil {
+			t.Fatalf("InstallSource hash subdir tree URL failed: %v", err)
+		}
+		rowHash, err := f.store.PluginPackage(f.ctx, "hash-sub-demo")
+		if err != nil || rowHash.Source.Spec != hashTreeURL {
+			t.Fatalf("hash subdir tree URL persisted spec = %q (err=%v), want %q", rowHash.Source.Spec, err, hashTreeURL)
+		}
+		parsedHash, err := parseSource(rowHash.Source.Spec)
+		if err != nil || parsedHash.name != "acme/demo" || parsedHash.subdir != "plugins/C# Tools" || parsedHash.ref != "main" {
+			t.Fatalf("stored hash subdir spec did not round-trip: %+v err=%v", parsedHash, err)
+		}
+		versHash, err := f.service.ListPluginVersions(f.ctx, "hash-sub-demo")
+		if err != nil || versHash.Tracking != "main" || versHash.Pinned {
+			t.Fatalf("ListPluginVersions after hash subdir tree URL = %+v err=%v", versHash, err)
+		}
+		swHash, err := f.service.SwitchPluginVersion(f.ctx, "hash-sub-demo", model.PluginSwitchVersionOptions{Target: "v1.0.0", DryRun: true})
+		if err != nil || swHash.SourceSpec != "https://github.com/acme/demo/tree/v1.0.0/plugins/C%23%20Tools" {
+			t.Fatalf("SwitchPluginVersion dryRun for hash subdir = %+v err=%v", swHash, err)
+		}
+		parsedSwHash, err := parseSource(swHash.SourceSpec)
+		if err != nil || parsedSwHash.name != "acme/demo" || parsedSwHash.subdir != "plugins/C# Tools" || parsedSwHash.ref != "v1.0.0" {
+			t.Fatalf("SwitchPluginVersion hash subdir spec did not round-trip: %+v err=%v", parsedSwHash, err)
 		}
 	})
 }

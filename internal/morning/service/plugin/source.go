@@ -269,7 +269,33 @@ func IsBareGitHubSource(raw string) bool {
 	return ok
 }
 
-func formatCanonicalGitHubSpec(repo, subdir, ref string) string {
+func roundTripsGitHubSpec(candidate, repo, subdir, ref string) bool {
+	parsed, err := parseSource(candidate)
+	return err == nil &&
+		parsed.kind == "github" &&
+		parsed.tree == "" &&
+		parsed.name == repo &&
+		parsed.subdir == subdir &&
+		parsed.ref == ref
+}
+
+func escapeGitHubTreePath(p string) string {
+	parts := strings.Split(p, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
+}
+
+func buildGitHubTreeURL(repo, subdir, ref string) string {
+	escaped := escapeGitHubTreePath(ref)
+	if subdir != "" {
+		escaped += "/" + escapeGitHubTreePath(subdir)
+	}
+	return "https://github.com/" + repo + "/tree/" + escaped
+}
+
+func formatCanonicalGitHubSpecWithFallback(repo, subdir, ref, fallbackRaw string) string {
 	out := repo
 	if subdir != "" {
 		out += "/" + subdir
@@ -277,17 +303,31 @@ func formatCanonicalGitHubSpec(repo, subdir, ref string) string {
 	if ref != "" {
 		out += "#" + ref
 	}
-	if !IsBareGitHubSource(out) {
-		return "github:" + out
+	if IsBareGitHubSource(out) && roundTripsGitHubSpec(out, repo, subdir, ref) {
+		return out
 	}
-	return out
+	prefixed := "github:" + out
+	if roundTripsGitHubSpec(prefixed, repo, subdir, ref) {
+		return prefixed
+	}
+	if fallbackRaw != "" {
+		return fallbackRaw
+	}
+	if ref != "" {
+		return buildGitHubTreeURL(repo, subdir, ref)
+	}
+	return prefixed
+}
+
+func formatCanonicalGitHubSpec(repo, subdir, ref string) string {
+	return formatCanonicalGitHubSpecWithFallback(repo, subdir, ref, "")
 }
 
 func canonicalGitHubSpec(spec sourceSpec, raw string) string {
 	if spec.kind != "github" || spec.tree != "" {
 		return raw
 	}
-	return formatCanonicalGitHubSpec(spec.name, spec.subdir, spec.ref)
+	return formatCanonicalGitHubSpecWithFallback(spec.name, spec.subdir, spec.ref, raw)
 }
 
 func parseSource(raw string) (sourceSpec, error) {
@@ -435,7 +475,7 @@ func (s sourceResolver) resolveWithOptions(ctx context.Context, raw string, opts
 		}
 	case "github":
 		var ghRes resolvedSource
-		ghRes, err = s.githubWithOptions(ctx, spec, opts)
+		ghRes, err = s.githubWithOptions(ctx, spec, raw, opts)
 		if err == nil {
 			canonical := cmp.Or(ghRes.source.Spec, canonicalGitHubSpec(spec, raw))
 			ghRes.source.Spec = canonical
@@ -675,7 +715,7 @@ func (s sourceResolver) httpSource(ctx context.Context, spec sourceSpec) (model.
 	return bundle, bundle.Manifest.Version, ComputeSRI256(data), ignored, nil
 }
 
-func (s sourceResolver) githubWithOptions(ctx context.Context, spec sourceSpec, opts resolveOptions) (resolvedSource, error) {
+func (s sourceResolver) githubWithOptions(ctx context.Context, spec sourceSpec, raw string, opts resolveOptions) (resolvedSource, error) {
 	if _, err := s.effectiveGitHubWeb(); err != nil {
 		return resolvedSource{}, err
 	}
@@ -732,7 +772,7 @@ func (s sourceResolver) githubWithOptions(ctx context.Context, spec sourceSpec, 
 		return resolvedSource{}, err
 	}
 	if wasTree {
-		canonical := formatCanonicalGitHubSpec(spec.name, resolvedSubdir, spec.ref)
+		canonical := formatCanonicalGitHubSpecWithFallback(spec.name, resolvedSubdir, spec.ref, raw)
 		res.source.Spec = canonical
 		if res.collection != nil {
 			res.collection.Source.Spec = canonical

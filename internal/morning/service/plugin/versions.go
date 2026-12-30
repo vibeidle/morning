@@ -329,7 +329,11 @@ func buildSwitchTargetSpec(currentSpec sourceSpec, target string) (string, error
 		return next, nil
 	case "github":
 		if trimmed == "latest" {
-			return formatCanonicalGitHubSpec(currentSpec.name, currentSpec.subdir, ""), nil
+			next := formatCanonicalGitHubSpec(currentSpec.name, currentSpec.subdir, "")
+			if !roundTripsGitHubSpec(next, currentSpec.name, currentSpec.subdir, "") {
+				return "", errors.ErrInvalidArgument.New("Cannot switch to latest for GitHub subdirectory that requires a tree URL ref")
+			}
+			return next, nil
 		}
 		if !validGitHubRef(trimmed) {
 			return "", errors.ErrInvalidArgument.New("Invalid GitHub target ref: " + trimmed)
