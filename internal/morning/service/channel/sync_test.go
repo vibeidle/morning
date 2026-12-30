@@ -238,6 +238,12 @@ func syncStreamResponse(seq int64, name string) *http.Response {
 	}
 }
 
+func advancePastPeriodicSlot(id base.ChannelID) {
+	// Move virtual time just past this channel's hourly slot so short observation windows
+	// cannot collide with a random channel ID's periodic reconciliation timer.
+	time.Sleep(time.Until(nextPeriodicSync(time.Now(), string(id))) + time.Second)
+}
+
 func parseSyncRefreshFlag(t *testing.T, r *http.Request) bool {
 	t.Helper()
 	raw, err := io.ReadAll(r.Body)
@@ -463,6 +469,8 @@ func TestRunConnectedCooldownMeasuredFromFinished(t *testing.T) {
 			s.tools[id] = toolCache{items: []cachedTool{{spec: channelclient.ToolSpec{Name: channelclient.ToolSyncPull}}}}
 			s.mu.Unlock()
 
+			advancePastPeriodicSlot(id)
+
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
 			go func() { defer close(done); s.RunConnected(ctx, binding.info) }()
@@ -549,6 +557,8 @@ func TestRunConnectedDropsStaleConflictSeqAfterSuccess(t *testing.T) {
 			binding.ready, binding.noHeartbeatExpiry, binding.session, binding.client = true, true, session, channelclient.New(transport, time.Minute)
 			s.tools[id] = toolCache{items: []cachedTool{{spec: channelclient.ToolSpec{Name: channelclient.ToolSyncPull}}}}
 			s.mu.Unlock()
+
+			advancePastPeriodicSlot(id)
 
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
@@ -641,6 +651,8 @@ func TestRunConnectedToolsWakeNotOverwrittenByDeltaConflict(t *testing.T) {
 			// Start WITHOUT ToolSyncPull declared so RunConnected parks waiting for tool invalidation.
 			s.tools[id] = toolCache{}
 			s.mu.Unlock()
+
+			advancePastPeriodicSlot(id)
 
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
@@ -755,6 +767,134 @@ func TestRunConnectedRefreshFlagExplicitlyPeriodicOnly(t *testing.T) {
 			want := []bool{false, true, false, false}
 			if !slices.Equal(got, want) {
 				t.Fatalf("refresh flags = %v, want %v (initial=false, periodic=true, retry=false, conflict=false)", got, want)
+			}
+		})
+	})
+}
+
+func TestRunConnectedIdleSeqRegressionTriggersRecovery(t *testing.T) {
+	databasetest.Serial("synctest bubble owns timers and goroutine lifecycle")
+	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		session := newSyncSession(t)
+		synctest.Test(t, func(t *testing.T) {
+			hub, err := events.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer hub.Close()
+			s, err := New(1, ToolConfig{Timeout: time.Minute}, store, nil, hub)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			reg, err := s.Register(t.Context(), "", true, model.Channel{ChannelType: "mock", AccountID: "idle-regression", Finger: "fixture"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := base.ChannelID(reg.ChannelID)
+
+			var calls atomic.Int32
+			transport := streamTransport(func(r *http.Request) (*http.Response, error) {
+				switch calls.Add(1) {
+				case 1:
+					return syncStreamResponse(1, "v1"), nil
+				case 2:
+					return syncStreamResponse(3, "recovered-latest"), nil
+				default:
+					return &http.Response{
+						StatusCode: http.StatusInternalServerError,
+						Header:     http.Header{"Content-Type": {"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(`{"code":"common.internal","message":"backoff boom"}`)),
+					}, nil
+				}
+			})
+			s.mu.Lock()
+			binding := s.bindings[id]
+			binding.ready, binding.noHeartbeatExpiry, binding.session, binding.client = true, true, session, channelclient.New(transport, time.Minute)
+			s.tools[id] = toolCache{items: []cachedTool{{spec: channelclient.ToolSpec{Name: channelclient.ToolSyncPull}}}}
+			s.mu.Unlock()
+
+			advancePastPeriodicSlot(id)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { defer close(done); s.RunConnected(ctx, binding.info) }()
+			defer func() { cancel(); <-done }()
+
+			synctest.Wait()
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("initial sync calls = %d, want 1", got)
+			}
+
+			// Advance baseline to seq 2 via a normal incremental delta while RunConnected is idle.
+			if err := s.WithSession(t.Context(), id, "fixture", func(sctx context.Context, _ model.Channel) error {
+				return s.applySyncDelta(sctx, string(id), model.SyncDelta{
+					Seq:      2,
+					Contacts: []model.Contact{{ID: "alice", Name: "v2"}},
+				})
+			}); err != nil {
+				t.Fatalf("apply seq 2 delta: %v", err)
+			}
+			state, err := store.SyncState(t.Context(), id)
+			if err != nil || state.LastAppliedSeq != 2 {
+				t.Fatalf("sync state after delta = (%+v, %v), want LastAppliedSeq=2", state, err)
+			}
+
+			// Source rebuilds and emits a normal delta whose seq regressed (1 < LastAppliedSeq 2) while idle.
+			// Must return conflict AND schedule full recovery after cooldown.
+			if err := s.applySyncDelta(t.Context(), string(id), model.SyncDelta{
+				Seq:      1,
+				Contacts: []model.Contact{{ID: "alice", Name: "rebuilt-delta"}},
+			}); !errors.Is(err, base.ErrSyncInvalid) {
+				t.Fatalf("regressed delta seq 1 err = %v, want ErrSyncInvalid", err)
+			}
+			synctest.Wait()
+
+			// Still within 30s cooldown from initial sync finished.
+			time.Sleep(29 * time.Second)
+			synctest.Wait()
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("recovery ran before cooldown elapsed: calls=%d, want 1", got)
+			}
+
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if got := calls.Load(); got != 2 {
+				t.Fatalf("idle seq regression did not trigger full recovery: calls=%d, want 2", got)
+			}
+			row, err := store.Contact(t.Context(), string(id), "alice")
+			if err != nil || row.Name != "recovered-latest" {
+				t.Fatalf("contact after idle seq regression recovery = (%+v, %v), want name %q", row, err, "recovered-latest")
+			}
+
+			// Trigger call #3 (which fails and enters 1s retry backoff) via a new conflict after cooldown,
+			// then verify that BOTH regressed (seq 1 < 3) and forward (seq 9 > 3) conflicts obey the backoff timer.
+			time.Sleep(30 * time.Second)
+			synctest.Wait()
+			if err := s.applySyncDelta(t.Context(), string(id), model.SyncDelta{Seq: 1}); !errors.Is(err, base.ErrSyncInvalid) {
+				t.Fatalf("second regressed delta err = %v, want ErrSyncInvalid", err)
+			}
+			synctest.Wait()
+			if got := calls.Load(); got != 3 {
+				t.Fatalf("failed sync call count = %d, want 3", got)
+			}
+
+			time.Sleep(500 * time.Millisecond)
+			synctest.Wait()
+			for _, seq := range []int64{1, 9} {
+				if err := s.applySyncDelta(t.Context(), string(id), model.SyncDelta{Seq: seq}); !errors.Is(err, base.ErrSyncInvalid) {
+					t.Fatalf("backoff delta seq %d err = %v, want ErrSyncInvalid", seq, err)
+				}
+			}
+			synctest.Wait()
+			if got := calls.Load(); got != 3 {
+				t.Fatalf("delta conflicts interrupted 1s backoff: calls=%d, want 3", got)
+			}
+
+			time.Sleep(500 * time.Millisecond)
+			synctest.Wait()
+			if got := calls.Load(); got != 4 {
+				t.Fatalf("retry did not fire at 1s backoff: calls=%d, want 4", got)
 			}
 		})
 	})

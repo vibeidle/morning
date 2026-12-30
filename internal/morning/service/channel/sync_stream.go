@@ -102,28 +102,27 @@ func (s *Service) RunConnected(ctx context.Context, info model.Channel) {
 			continue
 		}
 		attempt = 0
-		timer := time.NewTimer(time.Until(nextPeriodicSync(finished, string(info.ID))))
-		waiting := true
-		for waiting {
-			select {
-			case <-ctx.Done():
-				timer.Stop()
+		if ev := s.takeWake(wake); ev.toolsChanged || (ev.conflict && (ev.conflictUnconditional || !s.conflictCovered(ctx, info.ID, ev.conflictSeq))) {
+			refresh = false
+			if !s.waitSyncCooldown(ctx, finished) {
 				return
-			case <-timer.C:
-				refresh = true
-				waiting = false
-			case <-wake.ch:
-				ev := s.takeWake(wake)
-				if !ev.toolsChanged && (!ev.conflict || (!ev.conflictUnconditional && s.conflictCovered(ctx, info.ID, ev.conflictSeq))) {
-					continue
-				}
-				timer.Stop()
-				attempt = 0
-				refresh = false
-				if !s.waitSyncCooldown(ctx, finished) {
-					return
-				}
-				waiting = false
+			}
+			continue
+		}
+		timer := time.NewTimer(time.Until(nextPeriodicSync(finished, string(info.ID))))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+			refresh = true
+		case <-wake.ch:
+			s.takeWake(wake)
+			timer.Stop()
+			attempt = 0
+			refresh = false
+			if !s.waitSyncCooldown(ctx, finished) {
+				return
 			}
 		}
 	}
