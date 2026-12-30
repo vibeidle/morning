@@ -563,7 +563,7 @@ func projectItemToTableRowWithOptions(
 			}
 		}
 	}
-	if msgURI == "" {
+	if msgURI == "" && canFallbackMessageKey(tbl) {
 		if rawMsg, ok := item["message"]; ok {
 			msgURI = readMsgCandidate(rawMsg)
 		}
@@ -592,21 +592,25 @@ func projectItemToTableRowWithOptions(
 		if !ok || !f.Writable {
 			continue
 		}
-		if val.Kind() == 'n' {
+		isExtraMsg := tbl.extraMessageFieldIDs[f.ID]
+		if val.Kind() == 'n' && !isExtraMsg {
 			continue
 		}
 		if tbl.messageField != nil && f.ID == tbl.messageField.ID {
+			if f.Config.Multiple {
+				coerced, keep := coerceTableCellValue(f, channelID, val, false)
+				if keep {
+					row[f.Name] = coerced
+				}
+				continue
+			}
 			if msgURI == "" {
 				continue
 			}
-			if f.Config.Multiple {
-				row[f.Name], _ = json.Marshal([]string{msgURI})
-			} else {
-				row[f.Name], _ = json.Marshal(msgURI)
-			}
+			row[f.Name], _ = json.Marshal(msgURI)
 			continue
 		}
-		coerced, keep := coerceTableCellValue(f, channelID, val)
+		coerced, keep := coerceTableCellValue(f, channelID, val, isExtraMsg)
 		if !keep {
 			continue
 		}
@@ -1164,7 +1168,7 @@ func (s *Service) lookupExistingSessionRowHint(
 	row := page.Items[0]
 	var parts []string
 	for _, f := range tbl.fields {
-		if !f.Writable || setFieldIDs[f.ID] || (tbl.messageField != nil && f.ID == tbl.messageField.ID) {
+		if !f.Writable || setFieldIDs[f.ID] || f.Kind == "message" || (tbl.messageField != nil && f.ID == tbl.messageField.ID) {
 			continue
 		}
 		raw, ok := row.Values[f.Name]
@@ -1224,10 +1228,27 @@ func compactSampleItem(item map[string]jsontext.Value, contacts map[string]conta
 			}
 		}
 		if fieldKind == "message" || k == "message" {
-			var s string
-			if v.Kind() == '"' && json.Unmarshal(v, &s) == nil {
-				if ref, err := uri.ParseMessageURI(s); err == nil {
-					out[k], _ = json.Marshal("msg:" + ref.MessageID)
+			if v.Kind() == '"' {
+				var s string
+				if json.Unmarshal(v, &s) == nil {
+					if ref, err := uri.ParseMessageURI(s); err == nil {
+						out[k], _ = json.Marshal("msg:" + ref.MessageID)
+						continue
+					}
+				}
+			}
+			if v.Kind() == '[' {
+				var list []string
+				if json.Unmarshal(v, &list) == nil {
+					readable := make([]string, 0, len(list))
+					for _, u := range list {
+						if ref, err := uri.ParseMessageURI(u); err == nil {
+							readable = append(readable, "msg:"+ref.MessageID)
+						} else {
+							readable = append(readable, TruncateText(u, maxSampleFieldRunes))
+						}
+					}
+					out[k], _ = json.Marshal(readable)
 					continue
 				}
 			}

@@ -69,6 +69,7 @@ type multiSessionState struct {
 	hasPrefetched      bool
 	contacts           map[string]contactProfile
 	replyAnchors       map[string]model.Message
+	threadIndex        map[string]threadSignal
 	openRows           []OpenRowHint
 	units              []*multiUnitState
 	unitsDone          int
@@ -128,6 +129,7 @@ func (s *Service) runMultiSessionMap(
 		}
 		sess.contacts = nil
 		sess.replyAnchors = nil
+		sess.threadIndex = nil
 		sess.openRows = nil
 		sess.prefetchedAll = nil
 		sess.prefetchedMsgs = nil
@@ -234,8 +236,12 @@ func (s *Service) runMultiSessionMap(
 			if neededUnits == 0 {
 				sess.contacts = nil
 				sess.replyAnchors = nil
+				sess.threadIndex = nil
 			}
 			return neededUnits, totalChunks, nil
+		}
+		if len(cfg.threadSetFields) > 0 {
+			sess.threadIndex = buildThreadIndex(sess.ref.ChannelID, sess.ref.SessionID, allMsgs)
 		}
 		overallStats := computeUnitStats(sess.ref.ChannelID, allMsgs, contacts)
 		pctx := setPlaceholderContext{
@@ -605,12 +611,13 @@ func (s *Service) runMultiSessionMap(
 	}
 
 	type deferredPoisonTask struct {
-		sessIdx  int
-		unitIdx  int
-		chunkIdx int
-		chSlice  Chunk
-		contacts map[string]contactProfile
-		openRows []OpenRowHint
+		sessIdx     int
+		unitIdx     int
+		chunkIdx    int
+		chSlice     Chunk
+		contacts    map[string]contactProfile
+		threadIndex map[string]threadSignal
+		openRows    []OpenRowHint
 	}
 
 	nextSessionIdx := 0
@@ -712,6 +719,8 @@ func (s *Service) runMultiSessionMap(
 					cfg.nonSetIdentityFlds,
 					u.resolvedSet,
 					cfg.anchorDateFields,
+					cfg.threadSetFields,
+					sess.threadIndex,
 					cfg.selectOptionGuidance,
 					isBucketed,
 					cIdx+1,
@@ -768,12 +777,13 @@ func (s *Service) runMultiSessionMap(
 					chCopy := chSlice
 					chCopy.Messages = append([]model.Message(nil), chSlice.Messages...)
 					deferredPoison = append(deferredPoison, deferredPoisonTask{
-						sessIdx:  comp.sessIdx,
-						unitIdx:  comp.unitIdx,
-						chunkIdx: ci,
-						chSlice:  chCopy,
-						contacts: sess.contacts,
-						openRows: sess.openRows,
+						sessIdx:     comp.sessIdx,
+						unitIdx:     comp.unitIdx,
+						chunkIdx:    ci,
+						chSlice:     chCopy,
+						contacts:    sess.contacts,
+						threadIndex: sess.threadIndex,
+						openRows:    sess.openRows,
 					})
 				}
 				u.finished = true
@@ -918,6 +928,8 @@ func (s *Service) runMultiSessionMap(
 				cfg.nonSetIdentityFlds,
 				u.resolvedSet,
 				cfg.anchorDateFields,
+				cfg.threadSetFields,
+				task.threadIndex,
 				cfg.selectOptionGuidance,
 				task.chunkIdx+1,
 				workBudget,

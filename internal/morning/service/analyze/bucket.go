@@ -328,6 +328,102 @@ func groupMessagesByCalendarBucket(
 	return units
 }
 
+type threadSignal struct {
+	rootURI      string
+	messageCount int
+	senderCount  int
+}
+
+// buildThreadIndex computes O(N) reply-graph thread signals over all messages in the fetched window
+// (before noise filtering). Cycles are broken deterministically via a visited set.
+func buildThreadIndex(channelID base.ChannelID, sessionID string, allMsgs []model.Message) map[string]threadSignal {
+	if len(allMsgs) == 0 {
+		return nil
+	}
+	byID := make(map[string]model.Message, len(allMsgs))
+	for _, m := range allMsgs {
+		if m.ID != "" {
+			byID[m.ID] = m
+		}
+	}
+	if len(byID) == 0 {
+		return nil
+	}
+	rootOf := make(map[string]string, len(byID))
+	resolveRoot := func(startID string) string {
+		if r, ok := rootOf[startID]; ok {
+			return r
+		}
+		visited := map[string]bool{}
+		var path []string
+		curID := startID
+		var rootID string
+		for {
+			if r, ok := rootOf[curID]; ok {
+				rootID = r
+				break
+			}
+			if visited[curID] {
+				rootID = curID
+				break
+			}
+			visited[curID] = true
+			path = append(path, curID)
+			cur, inWindow := byID[curID]
+			if !inWindow {
+				rootID = curID
+				break
+			}
+			parentID := strings.TrimSpace(cur.ReplyTo)
+			if parentID == "" || parentID == curID {
+				rootID = curID
+				break
+			}
+			if _, parentInWindow := byID[parentID]; !parentInWindow {
+				rootID = parentID
+				break
+			}
+			curID = parentID
+		}
+		for _, pid := range path {
+			rootOf[pid] = rootID
+		}
+		return rootID
+	}
+
+	rootMsgCounts := make(map[string]int)
+	rootSenders := make(map[string]map[string]struct{})
+	for _, m := range allMsgs {
+		if m.ID == "" {
+			continue
+		}
+		r := resolveRoot(m.ID)
+		rootMsgCounts[r]++
+		if sid := strings.TrimSpace(m.SenderID); sid != "" {
+			if rootSenders[r] == nil {
+				rootSenders[r] = make(map[string]struct{})
+			}
+			rootSenders[r][sid] = struct{}{}
+		}
+	}
+
+	index := make(map[string]threadSignal, len(byID))
+	rootURIs := make(map[string]string, len(rootMsgCounts))
+	for id, r := range rootOf {
+		rootURI, ok := rootURIs[r]
+		if !ok {
+			rootURI = uri.FormatMessageURI(string(channelID), sessionID, r)
+			rootURIs[r] = rootURI
+		}
+		index[id] = threadSignal{
+			rootURI:      rootURI,
+			messageCount: rootMsgCounts[r],
+			senderCount:  len(rootSenders[r]),
+		}
+	}
+	return index
+}
+
 var knownSetPlaceholders = map[string]bool{
 	"$unit.messageCount":      true,
 	"$unit.activeSenderCount": true,
@@ -337,13 +433,16 @@ var knownSetPlaceholders = map[string]bool{
 	"$session.uri":            true,
 	"$session.identityURI":    true,
 	"$anchor.date":            true,
+	"$thread.root":            true,
+	"$thread.messageCount":    true,
+	"$thread.senderCount":     true,
 }
 
 func validateSetPlaceholders(set map[string]any) error {
 	for k, v := range set {
 		if s, ok := v.(string); ok {
 			trimmed := strings.TrimSpace(s)
-			if strings.HasPrefix(trimmed, "$unit.") || strings.HasPrefix(trimmed, "$bucket.") || strings.HasPrefix(trimmed, "$session.") || strings.HasPrefix(trimmed, "$anchor.") {
+			if strings.HasPrefix(trimmed, "$unit.") || strings.HasPrefix(trimmed, "$bucket.") || strings.HasPrefix(trimmed, "$session.") || strings.HasPrefix(trimmed, "$anchor.") || strings.HasPrefix(trimmed, "$thread.") {
 				if !knownSetPlaceholders[trimmed] {
 					return errors.ErrInvalidArgument.Newf("Unknown set placeholder %q for column %q", trimmed, k)
 				}
@@ -361,6 +460,10 @@ type setPlaceholderContext struct {
 	sessionURI         string
 	sessionIdentityURI string
 	anchorDate         string
+	threadRoot         string
+	threadMessageCount int
+	threadSenderCount  int
+	hasThread          bool
 }
 
 func resolveSetValue(val any, pctx setPlaceholderContext) (any, bool) {
@@ -410,6 +513,21 @@ func resolveSetValue(val any, pctx setPlaceholderContext) (any, bool) {
 			return nil, false
 		}
 		return pctx.anchorDate, true
+	case "$thread.root":
+		if !pctx.hasThread || pctx.threadRoot == "" {
+			return nil, false
+		}
+		return pctx.threadRoot, true
+	case "$thread.messageCount":
+		if !pctx.hasThread {
+			return nil, false
+		}
+		return pctx.threadMessageCount, true
+	case "$thread.senderCount":
+		if !pctx.hasThread {
+			return nil, false
+		}
+		return pctx.threadSenderCount, true
 	default:
 		return val, true
 	}
