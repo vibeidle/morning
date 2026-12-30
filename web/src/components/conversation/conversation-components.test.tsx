@@ -508,4 +508,131 @@ describe("Conversation v2 standardized components", () => {
     const loadingBox = container.querySelector(".h-\\[160px\\].w-\\[220px\\]");
     expect(loadingBox).not.toBeNull();
   });
+
+  it("shrink-wraps single unsized images to their fitted natural dimensions without stretching to 380px or upscaling", () => {
+    render(
+      <MessageRow
+        message={msg({
+          id: "m_unsized_small",
+          type: "image",
+          content: "",
+          media: [{ url: IMG_URL_1, type: "image", name: "thumb.webp" }],
+        })}
+      />,
+    );
+
+    const btn = screen.getByRole("button", { name: /View full image: thumb\.webp/i });
+    const card = btn.parentElement as HTMLElement;
+    expect(card.className).toContain("h-[160px]");
+    expect(card.className).toContain("w-[220px]");
+
+    const img = btn.querySelector("img") as HTMLImageElement;
+    expect(img).not.toBeNull();
+    Object.defineProperty(img, "naturalWidth", { value: 63, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 160, configurable: true });
+    fireEvent.load(img);
+
+    expect(card.className).toContain("w-fit");
+    expect(card.className).not.toContain("h-[160px]");
+    expect(card.style.width).toBe("min(63px, 100%)");
+    expect(card.style.aspectRatio).toBe("63 / 160");
+    expect(card.style.maxHeight).toBe("300px");
+    expect(img.className).toContain("size-full");
+    expect(img.className).toContain("object-contain");
+  });
+
+  it("computes fitted display width for large unsized portrait images after load", () => {
+    render(
+      <MessageRow
+        message={msg({
+          id: "m_unsized_portrait",
+          type: "image",
+          content: "",
+          media: [{ url: IMG_URL_1, type: "image", name: "screenshot.png" }],
+        })}
+      />,
+    );
+
+    const btn = screen.getByRole("button", { name: /View full image: screenshot\.png/i });
+    const card = btn.parentElement as HTMLElement;
+    const img = btn.querySelector("img") as HTMLImageElement;
+    Object.defineProperty(img, "naturalWidth", { value: 1440, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 3122, configurable: true });
+    fireEvent.load(img);
+
+    expect(card.className).toContain("w-fit");
+    expect(card.style.width).toBe("min(138px, 100%)");
+    expect(card.style.aspectRatio).toBe("1440 / 3122");
+    expect(card.style.maxHeight).toBe("300px");
+  });
+
+  it("keeps w-fit on single unsized image container when naturalWidth is unavailable", () => {
+    render(
+      <MessageRow
+        message={msg({
+          id: "m_unsized_zero",
+          type: "image",
+          content: "",
+          media: [{ url: IMG_URL_1, type: "image", name: "zero-dim.jpg" }],
+        })}
+      />,
+    );
+
+    const btn = screen.getByRole("button", { name: /View full image: zero-dim\.jpg/i });
+    const card = btn.parentElement as HTMLElement;
+    const img = btn.querySelector("img") as HTMLImageElement;
+    fireEvent.load(img);
+
+    expect(card.className).toContain("w-fit");
+    expect(card.style.width).toBe("");
+    expect(card.style.aspectRatio).toBe("");
+  });
+
+  it("fits single sized square image to 300px width instead of stretching to 380px", () => {
+    render(
+      <MessageRow
+        message={msg({
+          id: "m_sized_square",
+          type: "image",
+          content: "",
+          media: [{ url: IMG_URL_1, type: "image", name: "square.png", width: 1024, height: 1024 }],
+        })}
+      />,
+    );
+
+    const btn = screen.getByRole("button", { name: /View full image: square\.png/i });
+    const card = btn.parentElement as HTMLElement;
+    expect(card.style.width).toBe("min(300px, 100%)");
+    expect(card.style.aspectRatio).toBe("1024 / 1024");
+    expect(card.style.maxHeight).toBe("300px");
+  });
+
+  it("shrink-wraps single portrait animation image without stretching wide", () => {
+    render(
+      <MessageRow
+        message={msg({
+          id: "m_anim_portrait",
+          type: "image",
+          content: "",
+          media: [{ url: IMG_URL_1, type: "image", name: "portrait.gif" }],
+          payload: { mediaHints: [{ presentation: "animation" }] },
+        })}
+      />,
+    );
+
+    const btn = screen.getByRole("button", { name: /View full image: portrait\.gif/i });
+    const card = btn.parentElement as HTMLElement;
+    const img = btn.querySelector("img") as HTMLImageElement;
+    expect(card.className).toContain("w-fit");
+    expect(img.className).toContain("w-auto");
+    expect(img.className).not.toContain("w-full");
+
+    Object.defineProperty(img, "naturalWidth", { value: 120, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 240, configurable: true });
+    fireEvent.load(img);
+
+    expect(card.style.width).toBe("min(120px, 100%)");
+    expect(card.style.aspectRatio).toBe("120 / 240");
+    expect(card.style.maxHeight).toBe("260px");
+  });
 });

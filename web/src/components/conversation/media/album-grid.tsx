@@ -1,5 +1,5 @@
 import { Play } from "lucide-react";
-import { useState } from "react";
+import { useState, type SyntheticEvent } from "react";
 import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
 import { formatMessage } from "@/locales/format-message";
@@ -40,6 +40,21 @@ function toLightboxItems(
   return out;
 }
 
+const SINGLE_MEDIA_MAX_WIDTH = 380;
+const SINGLE_MEDIA_MAX_HEIGHT = 300;
+const SINGLE_ANIMATION_MAX_WIDTH = 280;
+const SINGLE_ANIMATION_MAX_HEIGHT = 260;
+
+function fittedNaturalStyle(width: number, height: number, maxWidth: number, maxHeight: number) {
+  const scale = Math.min(1, maxWidth / width, maxHeight / height);
+  const fittedWidth = Math.max(1, Math.round(width * scale));
+  return {
+    aspectRatio: `${width} / ${height}`,
+    width: `min(${fittedWidth}px, 100%)`,
+    maxHeight: `${maxHeight}px`,
+  };
+}
+
 function AlbumCell({
   entry,
   compact,
@@ -68,6 +83,16 @@ function AlbumCell({
     : href;
   const previewHref = mediaHref(entry.hint?.preview);
   const retry = useMediaRetry(posterHref);
+  const [loadedDims, setLoadedDims] = useState<{ href: string; width: number; height: number } | null>(null);
+  const naturalDims = loadedDims && posterHref && loadedDims.href === posterHref ? loadedDims : undefined;
+
+  const handleImageLoad = (e: SyntheticEvent<HTMLImageElement>) => {
+    const { naturalWidth, naturalHeight } = e.currentTarget;
+    if (posterHref && naturalWidth > 0 && naturalHeight > 0) {
+      setLoadedDims({ href: posterHref, width: naturalWidth, height: naturalHeight });
+    }
+    retry.onLoad();
+  };
 
   const name = entry.media.name || (isVideo ? messageText.video : messageText.image);
   const duration = durationText(entry.media.durationMs);
@@ -88,12 +113,28 @@ function AlbumCell({
   }
 
   if (isAnimation) {
+    const animDims =
+      single && !isVideo
+        ? ratio && entry.media.width && entry.media.height
+          ? { width: entry.media.width, height: entry.media.height }
+          : naturalDims
+        : undefined;
+    const animStyle = animDims
+      ? fittedNaturalStyle(
+          animDims.width,
+          animDims.height,
+          SINGLE_ANIMATION_MAX_WIDTH,
+          SINGLE_ANIMATION_MAX_HEIGHT,
+        )
+      : undefined;
+
     return (
       <div
         ref={retry.ref}
+        style={animStyle}
         className={cn(
           "relative overflow-hidden rounded-card border bg-muted",
-          single ? "max-w-[280px]" : "size-full",
+          single ? "w-fit max-w-[280px]" : "size-full",
           className,
         )}
       >
@@ -141,11 +182,15 @@ function AlbumCell({
                 src={retry.src}
                 alt={name}
                 referrerPolicy="no-referrer"
-                onLoad={retry.onLoad}
+                onLoad={handleImageLoad}
                 onError={retry.onError}
                 className={cn(
-                  "block w-full object-cover",
-                  single ? "max-h-[260px] object-contain" : "size-full",
+                  "block",
+                  single
+                    ? animStyle
+                      ? "size-full object-contain"
+                      : "h-auto w-auto max-h-[260px] max-w-[280px] object-contain"
+                    : "size-full object-cover",
                   !revealed && "blur-xl",
                 )}
               />
@@ -178,12 +223,21 @@ function AlbumCell({
   const showPosterImg = Boolean(posterHref && retry.status !== "failed" && retry.status !== "offline");
   const loading = showPosterImg && retry.status === "loading";
   const singleStyle =
-    single && !compact && ratio
-      ? {
-          aspectRatio: `${entry.media.width} / ${entry.media.height}`,
-          width: ratio >= 1 ? "min(380px, 100%)" : `min(${Math.round(300 * ratio)}px, 100%)`,
-          maxHeight: "300px",
-        }
+    single && !compact
+      ? ratio
+        ? {
+            aspectRatio: `${entry.media.width} / ${entry.media.height}`,
+            width: `min(${Math.max(1, Math.min(SINGLE_MEDIA_MAX_WIDTH, Math.round(SINGLE_MEDIA_MAX_HEIGHT * ratio)))}px, 100%)`,
+            maxHeight: `${SINGLE_MEDIA_MAX_HEIGHT}px`,
+          }
+        : !isVideo && !loading && naturalDims
+          ? fittedNaturalStyle(
+              naturalDims.width,
+              naturalDims.height,
+              SINGLE_MEDIA_MAX_WIDTH,
+              SINGLE_MEDIA_MAX_HEIGHT,
+            )
+          : undefined
       : undefined;
 
   const ariaLabel = isVideo
@@ -213,7 +267,7 @@ function AlbumCell({
                 ? "aspect-video w-[380px] max-w-full"
                 : loading
                   ? "h-[160px] w-[220px] max-w-full"
-                  : "max-h-[300px] max-w-[380px]"
+                  : "w-fit max-h-[300px] max-w-[380px]"
           : "size-full",
         loading && "animate-pulse",
         className,
@@ -251,12 +305,14 @@ function AlbumCell({
             src={retry.src}
             alt={isVideo ? "" : name}
             referrerPolicy="no-referrer"
-            onLoad={retry.onLoad}
+            onLoad={handleImageLoad}
             onError={retry.onError}
             className={cn(
               "block",
-              single && !ratio && !isVideo
-                ? "max-h-[300px] max-w-[380px] h-auto w-auto object-contain"
+              single && !compact && !ratio && !isVideo
+                ? singleStyle
+                  ? "size-full object-contain"
+                  : "max-h-[300px] max-w-[380px] h-auto w-auto object-contain"
                 : "size-full object-cover",
               loading && "opacity-0",
               !revealed && "blur-xl",
