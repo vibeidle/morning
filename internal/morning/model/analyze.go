@@ -193,6 +193,7 @@ type AnalyzeSummarizeInput struct {
 	End       string         `json:"end,omitempty"`
 	Focus     string         `json:"focus,omitempty"`
 	Model     string         `json:"model,omitempty"`
+	Language  string         `json:"language,omitempty"`
 }
 
 // AnalyzeReduceInput configures host-orchestrated hierarchical semantic reduction over a Library table.

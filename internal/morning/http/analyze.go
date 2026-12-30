@@ -1,6 +1,8 @@
 package http
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
 
 	basehttp "github.com/vibeidle/morning/internal/base/http"
@@ -44,6 +46,9 @@ func (s *Service) handleAnalyzeSummarize(c *gin.Context) {
 		return
 	}
 	in := req.input()
+	if strings.TrimSpace(in.Language) == "" {
+		in.Language = parseAcceptLanguagePrimary(c.GetHeader("Accept-Language"))
+	}
 	origin := model.RunOrigin{
 		Kind:      model.RunOriginAPI,
 		Subject:   principal.Subject,
@@ -56,4 +61,16 @@ func (s *Service) handleAnalyzeSummarize(c *gin.Context) {
 		return
 	}
 	basehttp.Success(c, runResp(run))
+}
+
+func parseAcceptLanguagePrimary(header string) string {
+	for part := range strings.SplitSeq(header, ",") {
+		tag, _, _ := strings.Cut(part, ";")
+		tag = strings.TrimSpace(tag)
+		if tag == "" || tag == "*" {
+			continue
+		}
+		return tag
+	}
+	return ""
 }

@@ -5736,6 +5736,8 @@ export interface components {
             end?: string;
             /** @description Focus supplies optional additional instructions or areas to emphasize. */
             focus?: string;
+            /** @description Language selects an optional BCP-47 locale or output language (e.g. zh-Hans, en); defaults to app/request language. */
+            language?: string;
             /** @description Model selects an optional logical model ID; empty uses the instance default. */
             model?: string;
             /** @description SessionID identifies the target session within the Channel. */

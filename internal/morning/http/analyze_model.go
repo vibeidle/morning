@@ -19,6 +19,8 @@ type AnalyzeSummarizeReq struct {
 	Focus string `json:"focus,omitempty"`
 	// Model selects an optional logical model ID; empty uses the instance default.
 	Model string `json:"model,omitempty"`
+	// Language selects an optional BCP-47 locale or output language (e.g. zh-Hans, en); defaults to app/request language.
+	Language string `json:"language,omitempty"`
 }
 
 func (r AnalyzeSummarizeReq) input() model.AnalyzeSummarizeInput {
@@ -29,5 +31,6 @@ func (r AnalyzeSummarizeReq) input() model.AnalyzeSummarizeInput {
 		End:       r.End,
 		Focus:     r.Focus,
 		Model:     r.Model,
+		Language:  r.Language,
 	}
 }

@@ -44,7 +44,7 @@ export function SummarizeDialog({
   sessionID,
   targetName,
 }: SummarizeDialogProps) {
-  useLocale();
+  const locale = useLocale();
   const navigate = useNavigate();
   const [preset, setPreset] = useState<PresetRange>("7d");
   const [customStart, setCustomStart] = useState(() => toLocalDateTimeInput(new Date(Date.now() - 7 * 24 * 3600_000)));
@@ -73,6 +73,7 @@ export function SummarizeDialog({
             sessionID,
             start: payload.start,
             end: payload.end,
+            language: locale,
             ...(payload.focus ? { focus: payload.focus } : {}),
           },
         }),

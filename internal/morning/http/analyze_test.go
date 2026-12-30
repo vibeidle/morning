@@ -330,3 +330,89 @@ func TestRunTraceMountsAnalyzeMapChunkStepsUnderParentWithUsage(t *testing.T) {
 		}
 	})
 }
+
+func TestHTTPAnalyzeSummarizeLanguageAndAcceptLanguageFallback(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		wfStore := workflowdb.New(handle)
+		if err := wfStore.Migrate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		engine, err := workflow.New(t.Context(), wfStore, 1, 4, func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(engine.Close)
+
+		ch, err := store.EnsureChannel(t.Context(), "wechat", "acct-lang")
+		if err != nil {
+			t.Fatal(err)
+		}
+		channelsStub := &analyzeHTTPChannelsStub{
+			ch:   ch,
+			sess: model.Session{ID: "grp_lang", ChannelID: ch.ID, Name: "Tea Room", GroupID: "grp_lang"},
+		}
+		tasks := taskservice.New(store, staticAdminAccounts{}, nil, engine, wfStore, nil, 60)
+		t.Cleanup(tasks.Close)
+
+		analyzeSvc := analyze.New(channelsStub, nil, nil, nil, tasks, nil)
+		gin.SetMode(gin.TestMode)
+		svc := &Service{channels: channelsStub, analyze: analyzeSvc}
+		router := gin.New()
+		router.POST("/api/v1/analyze/summarize", svc.requireAnalyze, svc.handleAnalyzeSummarize)
+
+		postAndGetPrompt := func(body, acceptLang string) string {
+			t.Helper()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/analyze/summarize", bytes.NewBufferString(body))
+			req.Header.Set("Content-Type", "application/json")
+			if acceptLang != "" {
+				req.Header.Set("Accept-Language", acceptLang)
+			}
+			req = req.WithContext(auth.WithPrincipal(req.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}))
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("POST /api/v1/analyze/summarize = %d: %s", rec.Code, rec.Body.String())
+			}
+			var resp struct {
+				Data RunResp `json:"data"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			assignment, err := store.Assignment(t.Context(), base.RunID(resp.Data.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := assignment.Config.Decode[model.RunConfig]()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return cfg.Action.Prompt
+		}
+
+		pExplicit := postAndGetPrompt(
+			`{"channelID":"`+string(ch.ID)+`","sessionID":"grp_lang","language":"zh-Hans"}`,
+			"en-US,en;q=0.9",
+		)
+		if !strings.Contains(pExplicit, "Simplified Chinese (简体中文)") {
+			t.Fatalf("explicit body language must take precedence over Accept-Language, got:\n%s", pExplicit)
+		}
+
+		pHeader := postAndGetPrompt(
+			`{"channelID":"`+string(ch.ID)+`","sessionID":"grp_lang"}`,
+			"zh-CN,zh;q=0.9,en;q=0.8",
+		)
+		if !strings.Contains(pHeader, "Simplified Chinese (简体中文)") {
+			t.Fatalf("missing body language must fall back to Accept-Language primary tag, got:\n%s", pHeader)
+		}
+
+		pWildcard := postAndGetPrompt(
+			`{"channelID":"`+string(ch.ID)+`","sessionID":"grp_lang"}`,
+			"*",
+		)
+		if strings.Contains(pWildcard, "Morning app language") {
+			t.Fatalf("wildcard Accept-Language must be ignored, got:\n%s", pWildcard)
+		}
+	})
+}

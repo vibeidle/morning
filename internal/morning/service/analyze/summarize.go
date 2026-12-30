@@ -112,7 +112,7 @@ func (s *Service) Summarize(ctx context.Context, subject string, origin model.Ru
 		}
 		permissionMode = normalized
 	}
-	prompt := buildSummarizePrompt(ch.ID, channelName, in.SessionID, sessionName, entityURI, startTime, endTime, strings.TrimSpace(in.Focus))
+	prompt := buildSummarizePrompt(ch.ID, channelName, in.SessionID, sessionName, entityURI, startTime, endTime, strings.TrimSpace(in.Focus), normalizeSummarizeLanguage(in.Language))
 	runID := base.NewRunID()
 	cfg := model.RunConfig{
 		Name:           fmt.Sprintf("Analyze Summary · %s", sessionName),
@@ -149,7 +149,30 @@ func (s *Service) Summarize(ctx context.Context, subject string, origin model.Ru
 	return row.Run(), nil
 }
 
-func buildSummarizePrompt(channelID base.ChannelID, channelName, sessionID, sessionName, entityURI string, start, end time.Time, focus string) string {
+func normalizeSummarizeLanguage(raw string) string {
+	for part := range strings.SplitSeq(raw, ",") {
+		tag, _, _ := strings.Cut(part, ";")
+		tag = strings.TrimSpace(tag)
+		if tag == "" || tag == "*" {
+			continue
+		}
+		norm := strings.ReplaceAll(tag, "_", "-")
+		lower := strings.ToLower(norm)
+		switch {
+		case lower == "zh-hant" || strings.HasPrefix(lower, "zh-hant-") || lower == "zh-tw" || lower == "zh-hk" || lower == "zh-mo":
+			return "Traditional Chinese (\u7e41\u9ad4\u4e2d\u6587)"
+		case lower == "zh" || strings.HasPrefix(lower, "zh-"):
+			return "Simplified Chinese (\u7b80\u4f53\u4e2d\u6587)"
+		case lower == "en" || strings.HasPrefix(lower, "en-"):
+			return "English"
+		default:
+			return norm
+		}
+	}
+	return ""
+}
+
+func buildSummarizePrompt(channelID base.ChannelID, channelName, sessionID, sessionName, entityURI string, start, end time.Time, focus, language string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Run a one-off analysis summary for the following session:\n")
 	fmt.Fprintf(&sb, "- Channel: %s (channelID: %s)\n", channelName, channelID)
@@ -164,6 +187,11 @@ func buildSummarizePrompt(channelID base.ChannelID, channelName, sessionID, sess
 		end.Local().Format("2006-01-02 15:04"),
 	)
 	fmt.Fprintf(&sb, "- Default Library directory (if no ANALYZE document exists yet): /collections/%s/%s\n", sanitizePathSegment(channelName), sanitizePathSegment(sessionName))
+	if language != "" {
+		fmt.Fprintf(&sb, "- Output language: %s (Morning app language; use this for ALL new table names, column names, prompt outputs, and the final Markdown report unless Extra focus explicitly requests another language)\n", language)
+	} else {
+		sb.WriteString("- Output language: match the user request language (ignore this English wrapper prompt); if unspecified, follow existing ANALYZE/table language or fall back to the dominant chat language\n")
+	}
 	if focus != "" {
 		fmt.Fprintf(&sb, "- Extra focus: %s\n", focus)
 	}
