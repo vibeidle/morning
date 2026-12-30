@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { client, type Schemas } from "@/lib/api";
 import { assistantText } from "@/locales/assistant";
+import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
+import { pluginsChinese } from "@/locales/plugins";
 import { ApprovalReceipt, ChatApprovalCard, isApprovalActive } from "./chat-approvals";
 
 beforeEach(() => chooseLocale("zh-Hans"));
@@ -251,7 +253,12 @@ it("shows execWarning, capabilities, and findings while hiding approve_session w
   expect(screen.getByText("This plugin can run arbitrary programs on your machine")).toBeTruthy();
   expect(view.container.querySelector("[data-approval-capabilities]")?.textContent).toContain("local-exec");
   expect(view.container.querySelector("[data-approval-capabilities]")?.textContent).toContain("api.example.com");
-  expect(view.container.querySelector("[data-approval-findings]")?.textContent).toContain("local-exec:run.js:3");
+  const findingsBox = view.container.querySelector<HTMLElement>("[data-approval-findings]");
+  expect(findingsBox).toBeTruthy();
+  expect(findingsBox?.textContent).toContain("External network host");
+  expect(findingsBox?.textContent).not.toContain("local-exec:run.js:3");
+  fireEvent.click(within(findingsBox!).getByRole("button", { name: formatMessage(pluginsChinese.ScanViewCodeLocations, { count: 1 }) }));
+  expect(findingsBox?.textContent).toContain("local-exec:run.js:3");
   expect(screen.queryByRole("button", { name: assistantText.approvalAllowSession })).toBeNull();
   expect(screen.getByRole("button", { name: assistantText.approvalAllowOnce })).toBeTruthy();
   view.unmount();

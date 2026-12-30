@@ -715,14 +715,20 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
 
     renderWithRouter("/settings/plugins");
     expect(await screen.findByText("Telegram")).toBeTruthy();
-    expect(screen.getByText(detail.description)).toBeTruthy();
 
     act(() => {
       chooseLocale("zh-Hans");
     });
     expect(await screen.findByText("电报")).toBeTruthy();
-    expect(screen.getByText(detail.descriptions!["zh-Hans"]!)).toBeTruthy();
     expect(screen.getByText(pluginsChinese.NavInstalled)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "电报" }));
+    expect(await screen.findByText(detail.descriptions!["zh-Hans"]!)).toBeTruthy();
+
+    act(() => {
+      chooseLocale("en");
+    });
+    expect(await screen.findByText(detail.description)).toBeTruthy();
   });
 
   it("M5: preserves slash branch ref from collection item spec through review and install", async () => {

@@ -1,17 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  AlertCircle,
+  AlertTriangle,
   ArrowUp,
-  Code2,
-  Download,
-  ExternalLink,
-  GitFork,
-  MoreHorizontal,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
-  Trash2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -20,48 +15,28 @@ import {
   PluginApproveDialog,
   PluginArchiveUpdateDialog,
   PluginDisableDialog,
-  PluginForkDialog,
   PluginSwitchVersionDialog,
-  PluginUninstallDialog,
 } from "@/components/plugins/plugin-dialogs";
-import { PluginSourceDialog } from "@/components/plugins/plugin-source-dialog";
 import {
-  attentionDisplay,
   FilterPill,
-  hostPageLabel,
   PluginIconTile,
-  riskHint,
-  riskLabel,
-  riskWhyText,
   sourceAndTrackLabel,
   sourceDisplayLabel,
 } from "@/components/plugins/plugin-ui-meta";
 import { Button } from "@/components/ui/button";
 import { Badge, LoadError, Skeleton } from "@/components/ui/display";
 import { Input, NativeSelect, Switch } from "@/components/ui/form";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/menu";
 import { client, errorMessage, unwrap, type Schemas } from "@/lib/api";
 import {
   computePluginAttention,
-  effectiveRiskLevel,
+  formatRevisionLabel,
   sourceKindOf,
-  trackInfoOf,
   updateSwitchTargetOf,
   usesDirectSourceUpdate,
-  type PluginAttentionItem,
   type PluginPackage,
   type PluginSourceKind,
 } from "@/lib/plugin-helpers";
 import {
-  exportPluginBundle,
-  isPagePinned,
-  localizePluginText,
   localizePluginTitle,
   pluginJobsQuery,
   pluginKeys,
@@ -76,6 +51,21 @@ import { useLocale } from "@/locales/runtime";
 type StatusFilter = "all" | "need" | "up" | "on" | "off";
 type SourceFilter = "all" | PluginSourceKind;
 
+function blockingInlineHint(
+  pkg: PluginPackage,
+): { tone: "danger" | "warn"; text: string; action: "detail" | "approve" | "settings" } | null {
+  if (pkg.loadError) {
+    return { tone: "danger", text: pt("StatusLoadFailed"), action: "detail" };
+  }
+  if (pkg.approvalRequired) {
+    return { tone: "warn", text: pt("StatusPendingApproval"), action: "approve" };
+  }
+  if (pkg.needsConfig) {
+    return { tone: "warn", text: pt("StatusMissingConfig"), action: "settings" };
+  }
+  return null;
+}
+
 export default function PluginsInstalledPage() {
   const locale = useLocale();
   const navigate = useNavigate();
@@ -88,11 +78,8 @@ export default function PluginsInstalledPage() {
   const [updatingBatch, setUpdatingBatch] = useState(false);
   const [busyPlugin, setBusyPlugin] = useState<string | null>(null);
 
-  const [sourceModal, setSourceModal] = useState<{ name: string; title?: string; file?: string; versionKey?: string } | null>(null);
   const [approveTarget, setApproveTarget] = useState<PluginPackage | null>(null);
   const [disableTarget, setDisableTarget] = useState<PluginPackage | null>(null);
-  const [uninstallTarget, setUninstallTarget] = useState<PluginPackage | null>(null);
-  const [forkTarget, setForkTarget] = useState<string | null>(null);
   const [archiveUpdateTarget, setArchiveUpdateTarget] = useState<PluginPackage | null>(null);
   const [switchTarget, setSwitchTarget] = useState<{
     pluginName: string;
@@ -183,6 +170,30 @@ export default function PluginsInstalledPage() {
     });
   }, [allPackages, queryText, statusFilter, sourceFilter]);
 
+  const openUpdateFlow = (pkg: PluginPackage) => {
+    const cachedVersions = queryClient.getQueryData<Schemas["http.PluginVersionsResp"]>(
+      pluginKeys.versions(pkg.name),
+    );
+    if (usesDirectSourceUpdate(pkg, cachedVersions)) {
+      setArchiveUpdateTarget(pkg);
+      return;
+    }
+    const targetInfo = updateSwitchTargetOf(pkg);
+    setSwitchTarget({
+      pluginName: pkg.name,
+      pluginTitle: localizePluginTitle(pkg.title || pkg.name, pkg.titles, locale),
+      fromVersion: pkg.version,
+      target: targetInfo.target,
+      targetVersion: pkg.update?.revision,
+      targetChannel: targetInfo.targetChannel,
+      preserveSource: targetInfo.preserveSource,
+      sourceSpec: targetInfo.sourceSpec,
+      currentPermissions: pkg.permissions,
+      approvalRequired: Boolean(pkg.update?.approvalRequired),
+      isUpgrade: true,
+    });
+  };
+
   const handleCheckUpdates = async () => {
     if (checkingUpdates) return;
     setCheckingUpdates(true);
@@ -213,9 +224,7 @@ export default function PluginsInstalledPage() {
       try {
         await unwrap(client.POST("/api/v1/plugins/update", { body: { names: quiet.map((p) => p.name) } }));
         await invalidateAll();
-        toast.success(
-          quiet.map((p) => p.name).join("、") + (gated.length > 0 ? "" : ""),
-        );
+        toast.success(quiet.map((p) => p.name).join("、"));
       } catch (err) {
         toast.error(errorMessage(err));
       } finally {
@@ -223,28 +232,7 @@ export default function PluginsInstalledPage() {
       }
     }
     if (gated.length > 0) {
-      const first = gated[0]!;
-      const cachedVersions = queryClient.getQueryData<Schemas["http.PluginVersionsResp"]>(
-        pluginKeys.versions(first.name),
-      );
-      if (usesDirectSourceUpdate(first, cachedVersions)) {
-        setArchiveUpdateTarget(first);
-      } else {
-        const targetInfo = updateSwitchTargetOf(first);
-        setSwitchTarget({
-          pluginName: first.name,
-          pluginTitle: localizePluginTitle(first.title || first.name, first.titles, locale),
-          fromVersion: first.version,
-          target: targetInfo.target,
-          targetVersion: first.update?.revision,
-          targetChannel: targetInfo.targetChannel,
-          preserveSource: targetInfo.preserveSource,
-          sourceSpec: targetInfo.sourceSpec,
-          currentPermissions: first.permissions,
-          approvalRequired: Boolean(first.update?.approvalRequired),
-          isUpgrade: true,
-        });
-      }
+      openUpdateFlow(gated[0]!);
     }
   };
 
@@ -287,108 +275,6 @@ export default function PluginsInstalledPage() {
     } finally {
       setBusyPlugin(null);
     }
-  };
-
-  const handleTogglePin = async (pkg: PluginPackage, pageID: string, pageTitle: string) => {
-    if (!pkg.enabled || busyPlugin === pkg.name) return;
-    const pinned = isPagePinned(pkg, pageID);
-    const current = pkg.pinnedPages ?? [];
-    const next = pinned ? current.filter((id) => id !== pageID) : [...current, pageID];
-    setBusyPlugin(pkg.name);
-    try {
-      await unwrap(
-        client.PUT("/api/v1/plugins/{name}/pin", {
-          params: { path: { name: pkg.name } },
-          body: { pinnedPages: next },
-        }),
-      );
-      await invalidateAll();
-      toast.success(formatMessage(pt(pinned ? "SettingsUnpinnedToast" : "SettingsPinnedToast"), { name: pageTitle }));
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusyPlugin(null);
-    }
-  };
-
-  const handleReload = async (pkg: PluginPackage) => {
-    setBusyPlugin(pkg.name);
-    try {
-      await unwrap(client.GET("/api/v1/plugins/{name}", { params: { path: { name: pkg.name } } }));
-      await invalidateAll();
-      toast.success(formatMessage(pt("ReloadSucceeded"), { name: pkg.name }));
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusyPlugin(null);
-    }
-  };
-
-  const handleUndo = async (pkg: PluginPackage) => {
-    setBusyPlugin(pkg.name);
-    try {
-      await unwrap(client.POST("/api/v1/plugins/{name}/undo", { params: { path: { name: pkg.name } } }));
-      await invalidateAll();
-      toast.success(pt("UndoSucceeded"));
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusyPlugin(null);
-    }
-  };
-
-  const handleExport = async (pkg: PluginPackage) => {
-    try {
-      const res = await exportPluginBundle(pkg.name, "tar.gz");
-      if (res.warnings?.length) {
-        toast.warning(`${pt("ExportWarningsTitle")}: ${res.warnings.join("; ")}`);
-      } else {
-        toast.success(formatMessage(pt("ExportSucceeded"), { filename: res.filename }));
-      }
-    } catch (err) {
-      toast.error(errorMessage(err));
-    }
-  };
-
-  const handleSettleAttention = (pkg: PluginPackage, item: PluginAttentionItem) => {
-    if (item.approve) {
-      setApproveTarget(pkg);
-      return;
-    }
-    if (item.kind === "update") {
-      const cachedVersions = queryClient.getQueryData<Schemas["http.PluginVersionsResp"]>(
-        pluginKeys.versions(pkg.name),
-      );
-      if (usesDirectSourceUpdate(pkg, cachedVersions)) {
-        setArchiveUpdateTarget(pkg);
-        return;
-      }
-      if (item.updateVersion) {
-        const targetInfo = updateSwitchTargetOf(pkg);
-        setSwitchTarget({
-          pluginName: pkg.name,
-          pluginTitle: localizePluginTitle(pkg.title || pkg.name, pkg.titles, locale),
-          fromVersion: pkg.version,
-          target: targetInfo.target,
-          targetVersion: item.updateVersion,
-          targetChannel: targetInfo.targetChannel,
-          preserveSource: targetInfo.preserveSource,
-          sourceSpec: targetInfo.sourceSpec,
-          currentPermissions: pkg.permissions,
-          approvalRequired: Boolean(item.updateRequiresApproval || pkg.update?.approvalRequired),
-          isUpgrade: true,
-        });
-        return;
-      }
-    }
-    void navigate({
-      to: "/settings/plugins/installed/$name",
-      params: { name: pkg.name },
-      search: {
-        tab: item.tab,
-        ...(item.at ? { at: item.at } : {}),
-      },
-    });
   };
 
   return (
@@ -506,64 +392,44 @@ export default function PluginsInstalledPage() {
           </div>
         ) : (
           <div className="relative overflow-x-auto">
-            <table className="w-full min-w-[720px] table-fixed border-separate border-spacing-0 text-sm">
+            <table className="w-full min-w-[560px] table-fixed border-separate border-spacing-0 text-sm">
               <thead>
                 <tr>
-                  <th scope="col" className="h-8 w-[36%] border-b border-border px-2.5 pl-2 text-left text-xs font-medium whitespace-nowrap text-muted-foreground">
-                    {pt("ColPlugin")}
+                  <th scope="col" className="h-8 w-[46%] border-b border-border px-2.5 pl-2 text-left text-xs font-medium whitespace-nowrap text-muted-foreground">
+                    {pt("ColName")}
                   </th>
-                  <th scope="col" className="h-8 w-[14%] border-b border-border px-2.5 text-left text-xs font-medium whitespace-nowrap text-muted-foreground">
+                  <th scope="col" className="h-8 w-[30%] border-b border-border px-2.5 text-left text-xs font-medium whitespace-nowrap text-muted-foreground">
                     {pt("ColVersionSource")}
                   </th>
-                  <th scope="col" className="h-8 w-[13%] border-b border-border px-2.5 text-left text-xs font-medium whitespace-nowrap text-muted-foreground">
-                    {pt("ColRisk")}
-                  </th>
-                  <th scope="col" className="h-8 w-[17%] border-b border-border px-2.5 text-left text-xs font-medium whitespace-nowrap text-muted-foreground">
-                    {pt("ColStatus")}
-                  </th>
                   <th scope="col" className="h-8 w-[10%] border-b border-border px-2.5 text-left text-xs font-medium whitespace-nowrap text-muted-foreground">
-                    {pt("ColPrimaryMenu")}
-                  </th>
-                  <th scope="col" className="h-8 w-[6%] border-b border-border px-2.5 text-left text-xs font-medium whitespace-nowrap text-muted-foreground">
                     {pt("ColEnabled")}
                   </th>
-                  <th scope="col" className="h-8 w-[4%] border-b border-border px-2 text-left text-xs font-medium whitespace-nowrap text-muted-foreground">
-                    <span className="sr-only">{pt("ColMore")}</span>
+                  <th scope="col" className="h-8 w-[14%] border-b border-border px-2.5 pr-2 text-right text-xs font-medium whitespace-nowrap text-muted-foreground">
+                    {pt("ColSettings")}
                   </th>
                 </tr>
               </thead>
               <tbody>
                 {visiblePackages.map((pkg) => {
                   const displayTitle = localizePluginTitle(pkg.title || pkg.name, pkg.titles, locale);
-                  const displayDescription = localizePluginText(pkg.description, pkg.descriptions, locale);
-                  const attention = computePluginAttention(pkg);
-                  const next = attention[0];
-                  const nextText = next ? attentionDisplay(next) : null;
-                  const level = effectiveRiskLevel(pkg);
-                  const why = riskWhyText(pkg);
-                  const track = trackInfoOf(pkg);
-                  const runningJobs = runningJobsByPlugin.get(pkg.name) ?? 0;
-                  const standalonePage = pkg.ui?.pages?.find((p) => !p.replaces);
-                  const replacingPage = pkg.ui?.pages?.find((p) => Boolean(p.replaces));
-                  const dimmed = !pkg.enabled && !pkg.approvalRequired && !pkg.loadError;
-                  const pinned = standalonePage ? isPagePinned(pkg, standalonePage.id) : false;
-                  const firstPage = pkg.ui?.pages?.[0];
-                  const calmStatus = !pkg.enabled
-                    ? pkg.approvedBy
-                      ? pt("StatusDisabled")
-                      : pt("StatusNotEnabled")
-                    : track.mode === "none" && !usesDirectSourceUpdate(pkg)
-                      ? ""
-                      : track.mode === "pinned"
-                        ? ""
-                        : pt("StatusUpToDate");
+                  const hint = blockingInlineHint(pkg);
+                  const hasUpdate = pkg.update?.state === "available";
+                  const updateLabel = hasUpdate
+                    ? formatMessage(pt("StatusUpdateAvailable"), {
+                        version: formatRevisionLabel(pkg.update?.revision),
+                      }).trim()
+                    : "";
+                  const sourceText =
+                    sourceKindOf(pkg) === "dev" && pkg.devDirectory
+                      ? `${sourceDisplayLabel(pkg)} · ${pkg.devDirectory}`
+                      : sourceAndTrackLabel(pkg);
 
                   return (
                     <tr key={pkg.name} className="group hover:bg-hover/80">
-                      <td className="border-b border-border-subtle py-3 pr-2.5 pl-2 align-middle first:rounded-l-control">
-                        <div className={cn("flex min-w-0 items-center gap-3", dimmed && "opacity-50")}>
+                      <td className="border-b border-border-subtle py-2.5 pr-2.5 pl-2 align-middle first:rounded-l-control">
+                        <div className="flex min-w-0 items-center gap-3">
                           <PluginIconTile name={pkg.name} icon={pkg.icon} size="md" />
-                          <div className="grid min-w-0 flex-1">
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5">
                             <button
                               type="button"
                               title={displayTitle}
@@ -574,129 +440,88 @@ export default function PluginsInstalledPage() {
                                   search: {},
                                 })
                               }
-                              className="block max-w-full truncate text-left text-sm font-medium text-foreground hover:underline underline-offset-3 outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                              className="max-w-full truncate text-left text-sm font-medium text-foreground hover:underline underline-offset-3 outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
                             >
                               {displayTitle}
                             </button>
-                            {displayDescription && (
-                              <span title={displayDescription} className="truncate text-xs text-muted-foreground">
-                                {displayDescription}
-                              </span>
+                            {hint && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (hint.action === "approve") {
+                                    setApproveTarget(pkg);
+                                  } else {
+                                    void navigate({
+                                      to: "/settings/plugins/installed/$name",
+                                      params: { name: pkg.name },
+                                      search: hint.action === "settings" ? { tab: "settings" } : {},
+                                    });
+                                  }
+                                }}
+                                className={cn(
+                                  "inline-flex shrink-0 items-center gap-1 text-xs whitespace-nowrap hover:underline underline-offset-3 outline-none focus-visible:ring-2 focus-visible:ring-ring rounded",
+                                  hint.tone === "danger" ? "text-destructive" : "text-warning",
+                                )}
+                              >
+                                {hint.tone === "danger" ? (
+                                  <AlertCircle className="size-3 shrink-0" aria-hidden />
+                                ) : (
+                                  <AlertTriangle className="size-3 shrink-0" aria-hidden />
+                                )}
+                                <span>{hint.text}</span>
+                              </button>
                             )}
                           </div>
                         </div>
                       </td>
 
-                      <td className="border-b border-border-subtle px-2.5 py-3 align-middle">
-                        <div className={cn("min-w-0", dimmed && "opacity-50")}>
+                      <td className="border-b border-border-subtle px-2.5 py-2.5 align-middle">
+                        <div className="grid min-w-0 gap-0.5">
                           {pkg.version ? (
                             <>
-                              <div className="tabular text-sm text-foreground">{pkg.version}</div>
+                              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                <span className="tabular text-sm text-foreground">{pkg.version}</span>
+                                {hasUpdate && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openUpdateFlow(pkg)}
+                                    className="text-xs font-medium whitespace-nowrap text-foreground underline decoration-input underline-offset-3 hover:decoration-current outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                                  >
+                                    {updateLabel || pt("Update")}
+                                  </button>
+                                )}
+                              </div>
                               <div
                                 title={pkg.source?.spec || pkg.devDirectory}
                                 className="truncate text-xs text-muted-foreground"
                               >
-                                {sourceAndTrackLabel(pkg)}
+                                {sourceText}
                               </div>
                             </>
                           ) : (
-                            <Badge
-                              tone="neutral"
-                              title={pkg.devDirectory || pkg.source?.spec}
-                              className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal"
-                            >
-                              {sourceDisplayLabel(pkg)}
-                            </Badge>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Badge
+                                tone="neutral"
+                                title={pkg.devDirectory || pkg.source?.spec}
+                                className="w-fit rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal"
+                              >
+                                {sourceDisplayLabel(pkg)}
+                              </Badge>
+                              {hasUpdate && (
+                                <button
+                                  type="button"
+                                  onClick={() => openUpdateFlow(pkg)}
+                                  className="text-xs font-medium whitespace-nowrap text-foreground underline decoration-input underline-offset-3 hover:decoration-current outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                                >
+                                  {updateLabel || pt("Update")}
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                       </td>
 
-                      <td className="border-b border-border-subtle px-2.5 py-3 align-middle">
-                        {!pkg.loadError && (
-                          <div className={cn("min-w-0", dimmed && "opacity-50")}>
-                            <div title={riskHint(level)} className="truncate text-sm text-foreground">
-                              {riskLabel(level)}
-                            </div>
-                            {why && (
-                              <div
-                                className={cn(
-                                  "truncate text-xs",
-                                  level === "elevated" ? "text-warning" : "text-muted-foreground",
-                                )}
-                              >
-                                {why}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </td>
-
-                      <td className="border-b border-border-subtle px-2.5 py-3 align-middle">
-                        {next && nextText ? (
-                          <div className="grid justify-items-start gap-0.5">
-                            <span
-                              className={cn(
-                                "text-sm",
-                                next.tone === "danger"
-                                  ? "text-destructive"
-                                  : next.tone === "warn"
-                                    ? "text-warning"
-                                    : "text-foreground",
-                              )}
-                            >
-                              {nextText.text}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleSettleAttention(pkg, next)}
-                              className="text-xs text-foreground underline decoration-input underline-offset-3 hover:decoration-current"
-                            >
-                              {nextText.action}
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-sm text-muted-foreground">{calmStatus}</span>
-                        )}
-                        {runningJobs > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void navigate({
-                                to: "/settings/plugins/installed/$name",
-                                params: { name: pkg.name },
-                                search: { tab: "activity", view: "jobs" },
-                              })
-                            }
-                            className="mt-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                          >
-                            <span className="size-1.5 animate-pulse rounded-full bg-success" aria-hidden />
-                            <span>{formatMessage(pt("RunningJobsCount"), { count: runningJobs })}</span>
-                          </button>
-                        )}
-                      </td>
-
-                      <td className="border-b border-border-subtle px-2.5 py-3 align-middle">
-                        {standalonePage ? (
-                          <Switch
-                            checked={pinned}
-                            disabled={!pkg.enabled || busyPlugin === pkg.name}
-                            aria-label={formatMessage(pt("ShowInPrimaryMenuLabel"), { name: pkg.name })}
-                            onCheckedChange={() =>
-                              void handleTogglePin(
-                                pkg,
-                                standalonePage.id,
-                                localizePluginTitle(standalonePage.title, standalonePage.titles, locale),
-                              )
-                            }
-                          />
-                        ) : replacingPage?.replaces ? (
-                          <span className="text-xs text-muted-foreground">
-                            {formatMessage(pt("ReplacesTargetShort"), { target: hostPageLabel(replacingPage.replaces) })}
-                          </span>
-                        ) : null}
-                      </td>
-
-                      <td className="border-b border-border-subtle px-2.5 py-3 align-middle">
+                      <td className="border-b border-border-subtle px-2.5 py-2.5 align-middle">
                         <Switch
                           checked={pkg.enabled}
                           disabled={Boolean(pkg.loadError) || busyPlugin === pkg.name || (pkg.enabled && servicesQuery.isPending)}
@@ -705,88 +530,20 @@ export default function PluginsInstalledPage() {
                         />
                       </td>
 
-                      <td className="border-b border-border-subtle px-1 py-3 align-middle last:rounded-r-control">
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={formatMessage(pt("MoreActionsFor"), { name: pkg.name })}
-                            >
-                              <MoreHorizontal className="size-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-48">
-                            {pkg.loadError ? (
-                              <>
-                                <DropdownMenuItem onSelect={() => void handleReload(pkg)}>
-                                  <RefreshCw /> {pt("Reload")}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => setSourceModal({ name: pkg.name, title: displayTitle, versionKey: `${pkg.digest ?? ""}:${pkg.epoch ?? ""}` })}>
-                                  <Code2 /> {pt("ViewSource")}
-                                </DropdownMenuItem>
-                                {!pkg.builtin && (
-                                  <>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem destructive onSelect={() => setUninstallTarget(pkg)}>
-                                      <Trash2 /> {pt("Uninstall")}
-                                    </DropdownMenuItem>
-                                  </>
-                                )}
-                              </>
-                            ) : (
-                              <>
-                                {pkg.enabled && firstPage && (
-                                  <DropdownMenuItem
-                                    onSelect={() =>
-                                      void navigate({
-                                        to: "/plugins/$pluginName/$pageID",
-                                        params: { pluginName: pkg.name, pageID: firstPage.id },
-                                        search: {},
-                                      })
-                                    }
-                                  >
-                                    <ExternalLink /> {pt("OpenPage")}
-                                  </DropdownMenuItem>
-                                )}
-                                {(track.mode !== "none" || usesDirectSourceUpdate(pkg)) && (
-                                  <DropdownMenuItem onSelect={() => void handleCheckUpdates()}>
-                                    <RefreshCw /> {pt("CheckUpdates")}
-                                  </DropdownMenuItem>
-                                )}
-                                {pkg.viewError && (
-                                  <DropdownMenuItem onSelect={() => void handleReload(pkg)}>
-                                    <RefreshCw /> {pt("Reload")}
-                                  </DropdownMenuItem>
-                                )}
-                                {pkg.canUndo && (
-                                  <DropdownMenuItem onSelect={() => void handleUndo(pkg)}>
-                                    <RotateCcw /> {pt("UndoLastEdit")}
-                                  </DropdownMenuItem>
-                                )}
-                                <DropdownMenuItem onSelect={() => setSourceModal({ name: pkg.name, title: displayTitle, versionKey: `${pkg.digest ?? ""}:${pkg.epoch ?? ""}` })}>
-                                  <Code2 /> {pt("ViewSource")}
-                                </DropdownMenuItem>
-                                {!pkg.builtin && (
-                                  <DropdownMenuItem onSelect={() => setForkTarget(pkg.name)}>
-                                    <GitFork /> {pt("ForkPlugin")}
-                                  </DropdownMenuItem>
-                                )}
-                                <DropdownMenuItem onSelect={() => void handleExport(pkg)}>
-                                  <Download /> {pt("ExportPackage")}
-                                </DropdownMenuItem>
-                                {!pkg.builtin && (
-                                  <>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem destructive onSelect={() => setUninstallTarget(pkg)}>
-                                      <Trash2 /> {pt("Uninstall")}
-                                    </DropdownMenuItem>
-                                  </>
-                                )}
-                              </>
-                            )}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                      <td className="border-b border-border-subtle py-2.5 pr-2 pl-2.5 text-right align-middle last:rounded-r-control">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            void navigate({
+                              to: "/settings/plugins/installed/$name",
+                              params: { name: pkg.name },
+                              search: {},
+                            })
+                          }
+                        >
+                          {pt("ColSettings")}
+                        </Button>
                       </td>
                     </tr>
                   );
@@ -796,15 +553,6 @@ export default function PluginsInstalledPage() {
           </div>
         )}
       </div>
-
-      <PluginSourceDialog
-        open={sourceModal !== null}
-        onOpenChange={(open) => { if (!open) setSourceModal(null); }}
-        pluginName={sourceModal?.name ?? ""}
-        pluginTitle={sourceModal?.title}
-        initialFile={sourceModal?.file}
-        versionKey={sourceModal?.versionKey}
-      />
 
       <PluginApproveDialog
         pkg={approveTarget}
@@ -847,48 +595,6 @@ export default function PluginsInstalledPage() {
           );
           await invalidateAll();
           toast.success(formatMessage(pt("DisableDone"), { name: disableTarget.name }));
-        }}
-      />
-
-      <PluginUninstallDialog
-        pkg={uninstallTarget}
-        runningJobsCount={uninstallTarget ? runningJobsByPlugin.get(uninstallTarget.name) ?? 0 : 0}
-        managedServicesCount={uninstallTarget ? serviceCountsByPlugin.total.get(uninstallTarget.name) ?? 0 : 0}
-        onClose={() => setUninstallTarget(null)}
-        onSwitchToDisable={
-          uninstallTarget
-            ? () => {
-                const target = uninstallTarget;
-                void handleToggleEnable(target);
-              }
-            : undefined
-        }
-        onConfirm={async (deleteData) => {
-          if (!uninstallTarget) return;
-          await unwrap(
-            client.DELETE("/api/v1/plugins/{name}", {
-              params: { path: { name: uninstallTarget.name }, query: deleteData ? { deleteData: true } : undefined },
-            }),
-          );
-          await invalidateAll();
-          toast.success(formatMessage(pt("UninstallDone"), { name: uninstallTarget.name }));
-        }}
-      />
-
-      <PluginForkDialog
-        pluginName={forkTarget}
-        onClose={() => setForkTarget(null)}
-        onFork={async (newName) => {
-          if (!forkTarget) return;
-          await unwrap(
-            client.POST("/api/v1/plugins/{name}/fork", {
-              params: { path: { name: forkTarget } },
-              body: { newName },
-            }),
-          );
-          await invalidateAll();
-          toast.success(formatMessage(pt("ForkSucceeded"), { name: newName }));
-          void navigate({ to: "/settings/plugins/installed/$name", params: { name: newName }, search: {} });
         }}
       />
 

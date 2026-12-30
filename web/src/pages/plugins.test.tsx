@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useState, useSyncExternalStore } from "react";
@@ -186,7 +186,15 @@ it("renders settings container width in PluginsPage and wires ui.setHeader actio
   const pageView = setup(<PluginsPage />, queries);
   expect(pageView.container.querySelector("[data-page-content]")?.className).toContain("max-w-(--container-settings)");
   expect(pageView.container.querySelector("[data-page-content]")?.className).not.toContain("max-w-readable");
-  expect(await screen.findByText(pluginsChinese.RiskElevated)).toBeTruthy();
+  const table = await screen.findByRole("table");
+  const headers = within(table).getAllByRole("columnheader").map((th) => th.textContent?.trim());
+  expect(headers).toEqual([
+    pluginsChinese.ColName,
+    pluginsChinese.ColVersionSource,
+    pluginsChinese.ColEnabled,
+    pluginsChinese.ColSettings,
+  ]);
+  expect(within(table).queryByText(pluginsChinese.RiskElevated)).toBeNull();
   pageView.unmount();
 
   setup(<PluginViewPage />, queries);
@@ -320,4 +328,106 @@ it("omits sidebar pin/unpin buttons from standalone plugin page and board page h
   await screen.findByText("Board View");
   expect(screen.queryByRole("button", { name: pluginsChinese.PinToSidebar })).toBeNull();
   expect(screen.queryByRole("button", { name: /从一级菜单移除|Unpin from sidebar/ })).toBeNull();
+});
+
+it("streamlines installed plugins table to 4 calm columns with inline blocking hints, update hints, switch dialogs, and settings navigation", async () => {
+  const normalEnabled = {
+    ...pkg,
+    name: "telegram",
+    title: "Telegram",
+    description: "Hidden noisy description",
+    version: "0.0.1",
+    origin: "installed" as const,
+    source: { spec: "github:vibeidle/morning-plugin-telegram", revision: "v0.0.1", installedAt: "2026-12-21T10:08:00Z" },
+    enabled: true,
+    riskLevel: "elevated" as const,
+    permissions: ["exec"],
+  };
+  const normalDisabled = {
+    ...pkg,
+    name: "night",
+    title: "night",
+    description: "Disabled quiet plugin",
+    version: "0.0.3",
+    origin: "local" as const,
+    enabled: false,
+    approvedBy: "admin",
+  };
+  const updatable = {
+    ...pkg,
+    name: "notes",
+    title: "Notes Archiver",
+    version: "1.4.2",
+    origin: "installed" as const,
+    source: { spec: "npm:@morning/notes", revision: "1.4.2", installedAt: "2026-12-21T10:08:00Z" },
+    update: { state: "available" as const, current: "1.4.2", revision: "1.5.0", approvalRequired: false },
+    enabled: true,
+  };
+  const broken = {
+    ...pkg,
+    name: "douyin",
+    title: "抖音",
+    version: "0.0.2",
+    enabled: false,
+    loadError: "Invalid plugin.json",
+  };
+  const pendingApproval = {
+    ...pkg,
+    name: "pipeline",
+    title: "Pipeline Helper",
+    version: "0.9.0",
+    enabled: false,
+    approvalRequired: true,
+    digest: DIGEST_1,
+  };
+  const needsCfg = {
+    ...pkg,
+    name: "kb-sync",
+    title: "KB Sync",
+    version: "2.3.1",
+    enabled: true,
+    needsConfig: true,
+  };
+
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/plugins") {
+      return ok({ items: [normalEnabled, normalDisabled, updatable, broken, pendingApproval, needsCfg] });
+    }
+    return ok({ items: [] });
+  });
+
+  setup(<PluginsPage />);
+  const table = await screen.findByRole("table");
+  const headers = within(table).getAllByRole("columnheader").map((th) => th.textContent?.trim());
+  expect(headers).toEqual([
+    pluginsChinese.ColName,
+    pluginsChinese.ColVersionSource,
+    pluginsChinese.ColEnabled,
+    pluginsChinese.ColSettings,
+  ]);
+
+  expect(within(table).queryByText(pluginsChinese.ColRisk)).toBeNull();
+  expect(within(table).queryByText(pluginsChinese.ColStatus)).toBeNull();
+  expect(within(table).queryByText(pluginsChinese.ColPrimaryMenu)).toBeNull();
+  expect(within(table).queryByText(pluginsChinese.RiskElevated)).toBeNull();
+  expect(within(table).queryByText(pluginsChinese.StatusUpToDate)).toBeNull();
+  expect(within(table).queryByText(pluginsChinese.StatusDisabled)).toBeNull();
+  expect(within(table).queryByText("Hidden noisy description")).toBeNull();
+
+  expect(within(table).getByText(pluginsChinese.StatusLoadFailed)).toBeTruthy();
+  expect(within(table).getByText(pluginsChinese.StatusPendingApproval)).toBeTruthy();
+  expect(within(table).getByText(pluginsChinese.StatusMissingConfig)).toBeTruthy();
+
+  expect(within(table).getByText(formatMessage(pluginsChinese.StatusUpdateAvailable, { version: "1.5.0" }))).toBeTruthy();
+
+  const rows = within(table).getAllByRole("row").slice(1);
+  fireEvent.click(within(rows[0]!).getByRole("button", { name: pluginsChinese.ColSettings }));
+  expect(route.navigate).toHaveBeenCalledWith({
+    to: "/settings/plugins/installed/$name",
+    params: { name: "telegram" },
+    search: {},
+  });
+
+  fireEvent.click(within(table).getByRole("switch", { name: formatMessage(pluginsChinese.EnablePluginLabel, { name: "pipeline" }) }));
+  expect(await screen.findByRole("dialog")).toBeTruthy();
 });

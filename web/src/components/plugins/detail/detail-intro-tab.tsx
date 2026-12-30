@@ -16,17 +16,16 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   hookPointLabel,
   hostPageLabel,
-  localizeScanFindingMessage,
   permissionMeta,
   riskHint,
   riskLabel,
   SegmentedControl,
   slotLabel,
 } from "@/components/plugins/plugin-ui-meta";
+import { PluginScanFindingsList } from "@/components/plugins/scan-findings";
 import { Badge, Skeleton } from "@/components/ui/display";
 import {
   effectiveRiskLevel,
-  isWarningScanFinding,
   PERMISSION_ORDER,
   type PluginDetail,
 } from "@/lib/plugin-helpers";
@@ -55,11 +54,13 @@ export function DetailIntroTab({
   initialDoc,
   onNavigateTab,
   onOpenTable,
+  onOpenSource,
 }: {
   detail: PluginDetail;
   initialDoc?: string;
   onNavigateTab: (tab: string, opts?: { view?: string; at?: string }) => void;
   onOpenTable: (nodeID: string) => void;
+  onOpenSource?: (file: string) => void;
 }) {
   const locale = useLocale();
   const docsQuery = useQuery(pluginDocsQuery(detail.name));
@@ -292,10 +293,7 @@ export function DetailIntroTab({
   }
 
   const externalDomains = configQuery.data?.externalDomains ?? [];
-  const scanFindings = detail.scanFindings;
-  const hasScanFindings = Array.isArray(scanFindings) && scanFindings.length > 0;
-  const hasWarnScanFindings = Array.isArray(scanFindings) && scanFindings.some(isWarningScanFinding);
-  const techRows: { k: string; v: string; mono?: boolean; warn?: boolean }[] = [];
+  const techRows: { k: string; v: string; mono?: boolean }[] = [];
   if (detail.source?.spec) {
     techRows.push({ k: pt("ReviewSourceLabel"), v: detail.source.spec, mono: true });
   } else if (detail.devDirectory) {
@@ -307,15 +305,6 @@ export function DetailIntroTab({
   if (externalDomains.length > 0) {
     techRows.push({ k: pt("IntroTechDomains"), v: externalDomains.join("、"), mono: true });
   }
-  techRows.push({
-    k: pt("IntroTechScan"),
-    v: scanFindings === undefined
-      ? pt("IntroTechScanUnavailable")
-      : hasScanFindings
-        ? formatMessage(pt("IntroTechScanFindingsCount"), { count: scanFindings.length })
-        : pt("IntroTechScanClean"),
-    warn: hasWarnScanFindings,
-  });
 
   return (
     <div className="flex flex-wrap items-start gap-8 lg:gap-14">
@@ -347,9 +336,9 @@ export function DetailIntroTab({
 
       <aside
         aria-label={pt("IntroAboutTitle")}
-        className="grid min-w-0 flex-[1_1_264px] gap-6"
+        className="grid min-w-0 flex-[1_1_300px] gap-6"
       >
-        <section className="grid gap-1.5">
+        <section className="grid gap-2">
           <div className="flex items-center gap-2">
             <h2 className="flex-1 text-sm font-semibold text-foreground">{pt("ReviewPermissionsTitle")}</h2>
             <Badge
@@ -401,6 +390,11 @@ export function DetailIntroTab({
               </>
             )}
           </div>
+          <PluginScanFindingsList
+            findings={detail.scanFindings}
+            onOpenSource={onOpenSource}
+            className="mt-1"
+          />
         </section>
 
         {includeItems.length > 0 && (
@@ -455,48 +449,29 @@ export function DetailIntroTab({
           </section>
         )}
 
-        <details open={hasWarnScanFindings} className="group">
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-sm font-semibold text-foreground select-none [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90" />
-            {pt("IntroTechInfo")}
-          </summary>
-          <div className="mt-2.5 grid gap-2 text-sm">
-            {techRows.map((row) => (
-              <div key={row.k} className="grid grid-cols-[64px_minmax(0,1fr)] gap-2">
-                <span className="text-muted-foreground">{row.k}</span>
-                <span
-                  className={cn(
-                    "wrap-anywhere",
-                    row.mono && "font-mono text-xs",
-                    row.warn ? "text-warning" : "text-foreground",
-                  )}
-                >
-                  {row.v}
-                </span>
-              </div>
-            ))}
-            {hasScanFindings && (
-              <ul className="mt-1 grid gap-1.5 rounded-card border border-border-subtle bg-card p-2.5 text-xs">
-                {scanFindings.map((finding, idx) => (
-                  <li key={`${finding.category}:${finding.file}:${finding.line ?? 0}:${idx}`} className="grid gap-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <Badge
-                        tone={isWarningScanFinding(finding) ? "warning" : "neutral"}
-                        className="rounded-[4px] border-0 px-1 py-0 text-[10px] font-normal"
-                      >
-                        {finding.severity}
-                      </Badge>
-                      <span className="font-mono text-[11px] text-muted-foreground wrap-anywhere">
-                        {finding.file}{finding.line ? `:${finding.line}` : ""}
-                      </span>
-                    </div>
-                    <span className="text-foreground wrap-anywhere">{localizeScanFindingMessage(finding.message)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </details>
+        {techRows.length > 0 && (
+          <details className="group">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 text-sm font-semibold text-foreground select-none [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90" />
+              {pt("IntroTechInfo")}
+            </summary>
+            <div className="mt-2.5 grid gap-2 text-sm">
+              {techRows.map((row) => (
+                <div key={row.k} className="grid grid-cols-[64px_minmax(0,1fr)] gap-2">
+                  <span className="text-muted-foreground">{row.k}</span>
+                  <span
+                    className={cn(
+                      "wrap-anywhere text-foreground",
+                      row.mono && "font-mono text-xs",
+                    )}
+                  >
+                    {row.v}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
       </aside>
     </div>
   );

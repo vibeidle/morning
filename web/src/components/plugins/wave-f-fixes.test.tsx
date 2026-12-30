@@ -473,8 +473,10 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     );
 
     expect(screen.getByText("morning >=0.2.0")).toBeTruthy();
-    expect(screen.getByText("hooks/prepare.js:12")).toBeTruthy();
     expect(screen.getByText("Intercepts agent.prepare lifecycle")).toBeTruthy();
+    expect(screen.queryByText("hooks/prepare.js:12")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: formatMessage(pluginsChinese.ScanViewCodeLocations, { count: 1 }) }));
+    expect(screen.getByText("hooks/prepare.js:12")).toBeTruthy();
     expect(screen.queryByText(pluginsChinese.IntroTechScanClean)).toBeNull();
 
     const detailMissingScan = makeBaseDetail({ configurable: false, scanFindings: undefined });
@@ -1330,7 +1332,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
         <RouterProvider router={router} />
       </QueryClientProvider>,
     );
-    const updateBtns = await screen.findAllByRole("button", { name: pluginsChinese.Update });
+    const updateBtns = await screen.findAllByRole("button", { name: "可更新到 bbbbbbbb" });
     fireEvent.click(updateBtns[0]!);
     const listDlg = await screen.findByRole("dialog");
     await waitFor(() =>
@@ -1739,7 +1741,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
         <RouterProvider router={router} />
       </QueryClientProvider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: pluginsChinese.ReviewAndUpdate }));
+    fireEvent.click(await screen.findByRole("button", { name: "可更新到 dddddddd" }));
     const listDlg = await screen.findByRole("dialog");
     const listAgree = await within(listDlg).findByRole("checkbox");
     const listConfirm = within(listDlg).getByRole("button", { name: pluginsChinese.Update }) as HTMLButtonElement;
@@ -1889,8 +1891,11 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     const detailsEl = container.querySelector("details");
     expect(detailsEl).toBeTruthy();
     expect(detailsEl?.hasAttribute("open")).toBe(false);
-    const scanSummary = screen.getByText(formatMessage(pluginsChinese.IntroTechScanFindingsCount, { count: 1 }));
-    expect(scanSummary.className).not.toContain("text-warning");
+    const noteCard = screen.getByRole("group", { name: pluginsChinese.ScanSectionTitle });
+    expect(noteCard.className).toContain("bg-card");
+    expect(noteCard.className).not.toContain("bg-warning-soft");
+    expect(within(noteCard).getByText(pluginsChinese.ScanNoWarningsNote)).toBeTruthy();
+    expect(within(noteCard).queryByText(pluginsChinese.ScanWarnBadge)).toBeNull();
 
     const detailWithWarn = makeBaseDetail({
       configurable: false,
@@ -1904,9 +1909,12 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
         <DetailIntroTab detail={detailWithWarn} onNavigateTab={vi.fn()} onOpenTable={vi.fn()} />
       </QueryClientProvider>,
     );
-    expect(container.querySelector("details")?.hasAttribute("open")).toBe(true);
-    const warnSummary = screen.getByText(formatMessage(pluginsChinese.IntroTechScanFindingsCount, { count: 2 }));
-    expect(warnSummary.className).toContain("text-warning");
+    const warnCard = screen.getByRole("group", { name: pluginsChinese.ScanSectionTitle });
+    expect(warnCard.className).toContain("bg-card");
+    expect(warnCard.className).not.toContain("bg-warning-soft");
+    const warnHeaderBadge = within(warnCard).getByText(formatMessage(pluginsChinese.ScanWarnCountBadge, { count: 1 }));
+    expect(warnHeaderBadge.className).toContain("bg-warning-soft");
+    expect(warnHeaderBadge.className).toContain("text-warning");
 
     cleanup();
     vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
@@ -1931,14 +1939,17 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     }) as never);
 
     renderWithRouter(`/settings/plugins/review?source=${encodeURIComponent("https://example.com/pkg/manifest.json")}`);
-    const noteText = await screen.findByText(pluginsChinese.ScanFindingSkills);
-    const warnText = screen.getByText("Executes binary helper");
+    const reviewScanCard = await screen.findByRole("group", { name: pluginsChinese.ScanSectionTitle });
+    expect(reviewScanCard.className).toContain("bg-card");
+    expect(reviewScanCard.className).not.toContain("bg-warning-soft");
+    const noteText = within(reviewScanCard).getByText(pluginsChinese.ScanFindingSkills);
+    const warnText = within(reviewScanCard).getByText("Executes binary helper");
     const noteLi = noteText.closest("li");
     const warnLi = warnText.closest("li");
-    expect(noteText.className).toContain("text-muted-foreground");
-    expect(noteLi?.querySelector("svg")?.getAttribute("class")).not.toContain("text-warning");
-    expect(warnText.className).toContain("text-foreground");
-    expect(warnLi?.querySelector("svg")?.getAttribute("class")).toContain("text-warning");
+    expect(noteLi).toBeTruthy();
+    expect(warnLi).toBeTruthy();
+    expect(within(noteLi!).queryByText(pluginsChinese.ScanWarnBadge)).toBeNull();
+    expect(within(warnLi!).getByText(pluginsChinese.ScanWarnBadge).className).toContain("bg-warning-soft");
   });
 
   it("Gatekeeper R1/C4/C5: update confirm shows note findings neutrally, loadError renders numbered snippet, and standard risk says 标准插件", async () => {
@@ -2017,7 +2028,10 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     );
     const noteInDialog = await screen.findByText(pluginsChinese.ScanFindingSkills);
     expect(noteInDialog).toBeTruthy();
-    expect(noteInDialog.closest("div.flex")?.querySelector("svg")?.getAttribute("class")).not.toContain("text-warning");
+    const noteRow = noteInDialog.closest("li");
+    expect(noteRow).toBeTruthy();
+    expect(within(noteRow!).queryByText(pluginsChinese.ScanWarnBadge)).toBeNull();
+    expect(noteRow?.querySelector("svg")?.getAttribute("class")).not.toContain("text-warning");
   });
 
   it("skips Go pseudo-versions in isIncompatibleMorningVersion, classifies local installed paths as local, shows empty Discover state, and keeps table overflow relative", async () => {
