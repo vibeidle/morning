@@ -439,13 +439,13 @@ func FetchRange(
 				}
 				return RangeFetchResult{
 					FromBackup:   fromBackup,
-					Coverage:     model.RangeCoverage{Complete: false, Reason: stopReason},
+					Coverage:     model.RangeCoverage{Complete: false, Reason: stopReason, FromBackup: fromBackup},
 					PagesFetched: pagesFetched,
 				}, err
 			}
 			return RangeFetchResult{
 				FromBackup:   fromBackup,
-				Coverage:     model.RangeCoverage{Complete: false, Reason: "fetch_failed"},
+				Coverage:     model.RangeCoverage{Complete: false, Reason: "fetch_failed", FromBackup: fromBackup},
 				PagesFetched: pagesFetched,
 			}, err
 		}
@@ -519,7 +519,7 @@ func FetchRange(
 	}
 	slices.SortStableFunc(allMsgs, CompareMessageTimeOnly)
 
-	cov := model.RangeCoverage{Complete: true}
+	cov := model.RangeCoverage{Complete: true, FromBackup: fromBackup}
 	if incompleteReason != "" {
 		cov.Complete = false
 		cov.Reason = incompleteReason

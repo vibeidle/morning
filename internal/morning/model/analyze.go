@@ -44,6 +44,8 @@ type AnalyzeMapInput struct {
 	Fields         []string        `json:"fields,omitempty"`
 	Set            map[string]any  `json:"set,omitempty"`
 	Match          []string        `json:"match,omitempty"`
+	Ledger         string          `json:"ledger,omitempty"`
+	Force          bool            `json:"force,omitempty"`
 	Model          string          `json:"model,omitempty"`
 	MaxConcurrency int             `json:"maxConcurrency,omitempty"`
 	ContextOverlap *int            `json:"contextOverlap,omitempty"`
@@ -55,6 +57,7 @@ type RangeCoverage struct {
 	Complete    bool   `json:"complete"`
 	ActualStart string `json:"actualStart,omitempty"`
 	Reason      string `json:"reason,omitempty"`
+	FromBackup  bool   `json:"-"`
 }
 
 // AnalyzeMapSessionCoverage reports per-session range coverage for a multi-session analyze.map call.
@@ -129,6 +132,32 @@ type AnalyzeMapFieldStat struct {
 	Options       map[string]int `json:"options,omitempty"`
 }
 
+// AnalyzeMapTimeRange represents one inclusive RFC3339Nano time range in incremental ledger receipts.
+type AnalyzeMapTimeRange struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+// AnalyzeMapLedgerKey identifies the four-dimensional ledger row key written by host auto-bookkeeping.
+type AnalyzeMapLedgerKey struct {
+	RunID     string `json:"runID"`
+	TableID   string `json:"tableID"`
+	ChannelID string `json:"channelID"`
+	SessionID string `json:"sessionID"`
+}
+
+// AnalyzeMapIncremental reports host-managed ledger range diffing, fast-path skip, and auto-bookkeeping status.
+type AnalyzeMapIncremental struct {
+	Ledger            string                `json:"ledger"`
+	Skipped           bool                  `json:"skipped"`
+	IgnoredEmptyTable bool                  `json:"ignoredEmptyTable,omitzero"`
+	LedgerKey         AnalyzeMapLedgerKey   `json:"ledgerKey"`
+	ReusedRanges      []AnalyzeMapTimeRange `json:"reusedRanges,omitempty"`
+	MappedRanges      []AnalyzeMapTimeRange `json:"mappedRanges,omitempty"`
+	LedgerUpdated     bool                  `json:"ledgerUpdated"`
+	LedgerWarning     string                `json:"ledgerWarning,omitempty"`
+}
+
 // AnalyzeMapOutput is returned by analyze.map. When Table is set, full items are written directly to the table
 // and per-chunk summaries, top senders, bounded compact sampleItems (up to 5), fieldStats, and row counts are returned
 // to support rich synthesis without bloating Agent context.
@@ -137,6 +166,7 @@ type AnalyzeMapOutput struct {
 	Stats            AnalyzeMapStats                `json:"stats"`
 	Coverage         *RangeCoverage                 `json:"coverage,omitempty"`
 	SessionCoverages []AnalyzeMapSessionCoverage    `json:"sessionCoverages,omitempty"`
+	Incremental      *AnalyzeMapIncremental         `json:"incremental,omitempty"`
 	RunTotals        *RunCoverageTotals             `json:"runTotals,omitempty"`
 	NetGaps          []RunGap                       `json:"netGaps,omitempty"`
 	InsertedRows     *int                           `json:"insertedRows,omitempty"`
@@ -163,6 +193,7 @@ type AnalyzeSummarizeInput struct {
 	End       string         `json:"end,omitempty"`
 	Focus     string         `json:"focus,omitempty"`
 	Model     string         `json:"model,omitempty"`
+	Language  string         `json:"language,omitempty"`
 }
 
 // AnalyzeReduceInput configures host-orchestrated hierarchical semantic reduction over a Library table.
@@ -189,23 +220,24 @@ type AnalyzeReduceOutput struct {
 
 // AnalyzeReduceCoverage reports host-authoritative read, batching, pruning, consolidation, and Top-N audit coverage.
 type AnalyzeReduceCoverage struct {
-	TotalRows          int  `json:"totalRows"`
-	RowsRead           int  `json:"rowsRead"`
-	RowsCited          int  `json:"rowsCited"`
-	BatchCount         int  `json:"batchCount"`
-	FailedBatches      int  `json:"failedBatches"`
-	FailedRowCount     int  `json:"failedRowCount"`
-	EmptyBatches       int  `json:"emptyBatches"`
-	TruncatedRows      int  `json:"truncatedRows"`
-	CandidatesDropped  int  `json:"candidatesDropped"`
-	TreeLevels         int  `json:"treeLevels"`
-	EffectiveMaxEvents int  `json:"effectiveMaxEvents"`
-	TotalClusters      int  `json:"totalClusters"`
-	TopClustersAudited int  `json:"topClustersAudited"`
-	TopClustersCovered int  `json:"topClustersCovered"`
-	TopClustersOmitted int  `json:"topClustersOmitted"`
-	Consolidated       bool `json:"consolidated"`
-	Complete           bool `json:"complete"`
+	TotalRows           int  `json:"totalRows"`
+	RowsRead            int  `json:"rowsRead"`
+	RowsCited           int  `json:"rowsCited"`
+	BatchCount          int  `json:"batchCount"`
+	FailedBatches       int  `json:"failedBatches"`
+	FailedRowCount      int  `json:"failedRowCount"`
+	EmptyBatches        int  `json:"emptyBatches"`
+	TruncatedRows       int  `json:"truncatedRows"`
+	CandidatesCondensed int  `json:"candidatesCondensed,omitzero"`
+	CandidatesDropped   int  `json:"candidatesDropped"`
+	TreeLevels          int  `json:"treeLevels"`
+	EffectiveMaxEvents  int  `json:"effectiveMaxEvents"`
+	TotalClusters       int  `json:"totalClusters"`
+	TopClustersAudited  int  `json:"topClustersAudited"`
+	TopClustersCovered  int  `json:"topClustersCovered"`
+	TopClustersOmitted  int  `json:"topClustersOmitted"`
+	Consolidated        bool `json:"consolidated"`
+	Complete            bool `json:"complete"`
 }
 
 // AnalyzeReduceEvent represents one consolidated Event Card backed by host-resolved row citations and evidence URIs.
@@ -226,7 +258,7 @@ type AnalyzeReduceEvent struct {
 
 // AnalyzeReduceOmittedCluster records a Top-N ranked cluster not covered by any consolidated Event Card.
 type AnalyzeReduceOmittedCluster struct {
-	ClusterKey       string `json:"clusterKey"`
+	ClusterKey       string `json:"clusterKey,omitempty"`
 	SampleTitle      string `json:"sampleTitle"`
 	PeakWindowWeight int    `json:"peakWindowWeight,omitzero"`
 	RowCount         int    `json:"rowCount"`

@@ -112,7 +112,7 @@ func (s *Service) Summarize(ctx context.Context, subject string, origin model.Ru
 		}
 		permissionMode = normalized
 	}
-	prompt := buildSummarizePrompt(ch.ID, channelName, in.SessionID, sessionName, entityURI, startTime, endTime, strings.TrimSpace(in.Focus))
+	prompt := buildSummarizePrompt(ch.ID, channelName, in.SessionID, sessionName, entityURI, startTime, endTime, strings.TrimSpace(in.Focus), normalizeSummarizeLanguage(in.Language))
 	runID := base.NewRunID()
 	cfg := model.RunConfig{
 		Name:           fmt.Sprintf("Analyze Summary · %s", sessionName),
@@ -149,7 +149,30 @@ func (s *Service) Summarize(ctx context.Context, subject string, origin model.Ru
 	return row.Run(), nil
 }
 
-func buildSummarizePrompt(channelID base.ChannelID, channelName, sessionID, sessionName, entityURI string, start, end time.Time, focus string) string {
+func normalizeSummarizeLanguage(raw string) string {
+	for part := range strings.SplitSeq(raw, ",") {
+		tag, _, _ := strings.Cut(part, ";")
+		tag = strings.TrimSpace(tag)
+		if tag == "" || tag == "*" {
+			continue
+		}
+		norm := strings.ReplaceAll(tag, "_", "-")
+		lower := strings.ToLower(norm)
+		switch {
+		case lower == "zh-hant" || strings.HasPrefix(lower, "zh-hant-") || lower == "zh-tw" || lower == "zh-hk" || lower == "zh-mo":
+			return "Traditional Chinese (\u7e41\u9ad4\u4e2d\u6587)"
+		case lower == "zh" || strings.HasPrefix(lower, "zh-"):
+			return "Simplified Chinese (\u7b80\u4f53\u4e2d\u6587)"
+		case lower == "en" || strings.HasPrefix(lower, "en-"):
+			return "English"
+		default:
+			return norm
+		}
+	}
+	return ""
+}
+
+func buildSummarizePrompt(channelID base.ChannelID, channelName, sessionID, sessionName, entityURI string, start, end time.Time, focus, language string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Run a one-off analysis summary for the following session:\n")
 	fmt.Fprintf(&sb, "- Channel: %s (channelID: %s)\n", channelName, channelID)
@@ -164,10 +187,15 @@ func buildSummarizePrompt(channelID base.ChannelID, channelName, sessionID, sess
 		end.Local().Format("2006-01-02 15:04"),
 	)
 	fmt.Fprintf(&sb, "- Default Library directory (if no ANALYZE document exists yet): /collections/%s/%s\n", sanitizePathSegment(channelName), sanitizePathSegment(sessionName))
+	if language != "" {
+		fmt.Fprintf(&sb, "- Output language: %s (Morning app language; use this for ALL new table names, column names, prompt outputs, and the final Markdown report unless Extra focus explicitly requests another language)\n", language)
+	} else {
+		sb.WriteString("- Output language: match the user request language (ignore this English wrapper prompt); if unspecified, follow existing ANALYZE/table language or fall back to the dominant chat language\n")
+	}
 	if focus != "" {
 		fmt.Fprintf(&sb, "- Extra focus: %s\n", focus)
 	}
-	sb.WriteString("\nFollow the analyze-summary Skill methodology directly via `call` using the tool signatures documented in the Skill (skip exploratory `search` calls): sample messages first to fit the conversation, choose the right grain and deterministic `set` placeholders, design localized domain tables, run `analyze.map` with direct table writes (retrying small `failedChunks` gaps), read all rows via `table.query` when `totalRows <= 40` or call `table.aggregate` followed by `analyze.reduce` directly via `call` when `totalRows > 40`, write a deep Event-Card Markdown report under `{dir}/reports/`, and record the run in the ledger table after `committed: true`.")
+	sb.WriteString("\nFollow the analyze-summary Skill methodology directly via `call` using the tool signatures documented in the Skill (skip exploratory `search` calls): sample messages first to fit the conversation, reuse a dateless perspective table (never date-named tables) with deterministic `set` placeholders (including `$row.participantCount` for flat group chats), run `analyze.map` with `table` and `ledger` for host-managed incremental range diffing (skipping Map if `skipped: true`, or re-running once with `ledger` on recoverable gaps), call `table.aggregate` with the window `filter` (`and(gte, lte)`) first to count windowed rows, read all windowed rows via `table.query` with that `filter` when windowed rows `<= 40` or call `analyze.reduce` directly via `call` with that `filter` when windowed rows `> 40` (omitting `groupByField` and passing `weightField` on flat chats), write a deep Event-Card Markdown report under `{dir}/reports/`, and backfill the ledger row using the returned `ledgerKey` after `committed: true`.")
 	return sb.String()
 }
 

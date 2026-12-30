@@ -56,6 +56,11 @@ type WorkspaceTables interface {
 	Update(ctx context.Context, target, input jsontext.Value, headerID string) (model.WorkspaceWriteResult, error)
 }
 
+// WorkspaceFieldEditor optionally enables host auto-provisioning of missing machine-readable ledger columns.
+type WorkspaceFieldEditor interface {
+	EditField(ctx context.Context, target jsontext.Value, action string, members, conditions map[string]jsontext.Value, header string) (*model.TableImpact, *model.WorkspaceWriteResult, error)
+}
+
 // RunAdmissions submits one-off summarize Runs through the task service so Chat wake deliveries are created atomically.
 type RunAdmissions interface {
 	AdmitOneOff(ctx context.Context, row model.RunAssignment, bind db.BindDestinations) (model.RunAssignment, error)

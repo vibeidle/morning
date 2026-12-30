@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { channelsText } from "@/locales/channels";
+import { chooseLocale } from "@/locales/locale-state";
 import { SummarizeDialog } from "./summarize-dialog";
 
 const navigateMock = vi.fn();
@@ -51,10 +52,12 @@ function renderDialog(props: Partial<Parameters<typeof SummarizeDialog>[0]> = {}
 
 afterEach(() => {
   vi.clearAllMocks();
+  void chooseLocale("");
 });
 
 describe("SummarizeDialog", () => {
-  it("submits POST /api/v1/analyze/summarize with default 7d window and focus, then exposes Run link in toast", async () => {
+  it("submits POST /api/v1/analyze/summarize with default 7d window, current locale language, and focus, then exposes Run link in toast", async () => {
+    void chooseLocale("en");
     postMock.mockResolvedValue({
       response: new Response(null, { status: 200 }),
       data: {
@@ -81,6 +84,7 @@ describe("SummarizeDialog", () => {
     expect(path).toBe("/api/v1/analyze/summarize");
     expect(options.body.channelID).toBe("ch_vip");
     expect(options.body.sessionID).toBe("vip_group@group");
+    expect(options.body.language).toBe("en");
     expect(options.body.focus).toBe("Focus on pricing objections");
     const spanMs = Date.parse(options.body.end) - Date.parse(options.body.start);
     expect(spanMs).toBeGreaterThanOrEqual(6.9 * 24 * 3600_000);
@@ -93,6 +97,30 @@ describe("SummarizeDialog", () => {
     const toastOpts = toastSuccessMock.mock.calls[0][1] as { action: { onClick: () => void } };
     toastOpts.action.onClick();
     expect(navigateMock).toHaveBeenCalledWith({ to: "/runs/$runID", params: { runID: "run_sum_01" } });
+  });
+
+  it("sends zh-Hans language when the app locale is switched to Chinese", async () => {
+    void chooseLocale("zh-Hans");
+    postMock.mockResolvedValue({
+      response: new Response(null, { status: 200 }),
+      data: {
+        code: "ok",
+        data: {
+          id: "run_sum_zh",
+          originKind: "api",
+          status: "queued",
+        },
+      },
+    });
+    renderDialog();
+
+    fireEvent.click(screen.getByRole("button", { name: channelsText.analyzeStartButton }));
+
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+    const [, options] = postMock.mock.calls[0] as [string, { body: Record<string, string> }];
+    expect(options.body.language).toBe("zh-Hans");
   });
 
   it("validates custom range ordering before submitting", () => {
