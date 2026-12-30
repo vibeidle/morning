@@ -45,8 +45,9 @@ type ManifestSummary struct {
 
 // Input holds the non-ignored package files and manifest summary to scan deterministically.
 type Input struct {
-	Files    map[string][]byte
-	Manifest ManifestSummary
+	Files       map[string][]byte
+	Manifest    ManifestSummary
+	ManifestRaw []byte
 }
 
 // FindingLocation represents one specific file/line occurrence of an aggregated finding.
@@ -86,6 +87,14 @@ var (
 		".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".ico": true,
 		".woff": true, ".woff2": true, ".ttf": true, ".otf": true, ".eot": true,
 		".mp3": true, ".mp4": true, ".webm": true, ".ogg": true, ".wav": true,
+	}
+	codeFileExts = map[string]bool{
+		".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".mts": true, ".cts": true,
+		".jsx": true, ".tsx": true, ".sh": true, ".bash": true, ".zsh": true, ".ps1": true,
+		".bat": true, ".cmd": true, ".py": true, ".rb": true, ".go": true, ".rs": true,
+		".c": true, ".h": true, ".cpp": true, ".java": true, ".php": true, ".pl": true,
+		".lua": true, ".html": true, ".htm": true, ".css": true, ".svg": true, ".json": true,
+		".yaml": true, ".yml": true, ".toml": true, ".xml": true, ".sql": true, ".wasm": true,
 	}
 	ignoredNetworkHosts = map[string]bool{
 		"localhost":                  true,
@@ -170,12 +179,20 @@ func Scan(input Input) Result {
 	scanManifestSummary(input.Manifest, addFinding)
 
 	paths := make([]string, 0, len(input.Files))
+	hasManifestFile := false
 	for p := range input.Files {
 		if !IsIgnoredPackagePath(p) {
 			paths = append(paths, p)
+			if isManifestFile(p) {
+				hasManifestFile = true
+			}
 		}
 	}
 	slices.Sort(paths)
+
+	if len(input.ManifestRaw) > 0 && !hasManifestFile {
+		scanTextFile("plugin.json", string(input.ManifestRaw), domainsSet, addFinding)
+	}
 
 	for _, relPath := range paths {
 		data := input.Files[relPath]
@@ -292,11 +309,8 @@ func isDocFile(relPath string) bool {
 	if base == "license" {
 		return true
 	}
-	if strings.HasPrefix(base, "license") {
-		ext := path.Ext(base)
-		if ext == "" || ext == ".md" || ext == ".txt" || ext == ".rst" {
-			return true
-		}
+	if strings.HasPrefix(base, "license.") || strings.HasPrefix(base, "license-") || strings.HasPrefix(base, "license_") {
+		return !codeFileExts[path.Ext(base)]
 	}
 	return false
 }

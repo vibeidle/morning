@@ -87,9 +87,16 @@ func scanBundle(b model.PluginBundle) scan.Result {
 			}
 		}
 	}
+	manifestRaw := b.ManifestRaw
+	if len(manifestRaw) == 0 {
+		if encoded, err := json.Marshal(b.Manifest, jsontext.WithIndent("  ")); err == nil {
+			manifestRaw = encoded
+		}
+	}
 	return scan.Scan(scan.Input{
-		Files:    b.Files,
-		Manifest: summary,
+		Files:       b.Files,
+		Manifest:    summary,
+		ManifestRaw: manifestRaw,
 	})
 }
 

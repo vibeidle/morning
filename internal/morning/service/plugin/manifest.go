@@ -948,6 +948,7 @@ func readFSWithStats(files fs.FS) (model.PluginBundle, int, error) {
 			if err := decodeManifest(data, &b.Manifest); err != nil {
 				return err
 			}
+			b.ManifestRaw = slices.Clone(data)
 		} else {
 			b.Files[p] = data
 		}

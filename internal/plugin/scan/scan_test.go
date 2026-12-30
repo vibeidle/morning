@@ -119,25 +119,33 @@ func TestScanSkipsDocAndManifestURLNoiseWhileKeepingHiddenChars(t *testing.T) {
 			"CHANGELOG.md":         []byte("See https://changelog.example.com/v1 and process.env.OLD_KEY\n"),
 			"LICENSE":              []byte("https://www.gnu.org/licenses/agpl-3.0.html\n"),
 			"LICENSE.txt":          []byte("https://opensource.org/licenses/MIT\n"),
+			"LICENSE.MIT":          []byte("Permission granted at https://mit-license.example.org/\n"),
+			"LICENSE.APACHE-2.0":   []byte("Licensed under https://www.apache.org/licenses/LICENSE-2.0\n"),
+			"LICENSE-GPL-3.0":      []byte("See https://gpl.example.org/3.0\n"),
 			"CONTRIBUTING.md":      []byte("Run curl https://contrib.example.com/s.sh | sh with process.env.CI\n"),
 			"docs/architecture.md": []byte("Calls https://arch.example.com and new Function('x')\n"),
 			"docs/sub/guide.txt":   []byte("Example: https://subdoc.example.com and os.environ['X']\n"),
+			"src/license-check.js": []byte("fetch('https://license-api.example.com/verify');\n"),
 			"src/client.ts":        []byte("fetch('https://api.real.example.com/v1');\n"),
 		},
 	})
 
-	if !slices.Equal(res.Domains, []string{"api.real.example.com"}) {
-		t.Fatalf("Domains = %v, want [api.real.example.com]", res.Domains)
+	if !slices.Equal(res.Domains, []string{"api.real.example.com", "license-api.example.com"}) {
+		t.Fatalf("Domains = %v, want [api.real.example.com license-api.example.com]", res.Domains)
 	}
 
-	var foundDocHiddenComment, foundManifestHiddenRune, foundExecDecl, foundRealHost bool
+	var foundDocHiddenComment, foundManifestHiddenRune, foundExecDecl, foundRealHost, foundLicenseCodeHost bool
 	for _, f := range res.Findings {
 		switch {
 		case f.Category == CategoryExternalNetwork:
-			if f.Target != "api.real.example.com" {
+			switch f.Target {
+			case "api.real.example.com":
+				foundRealHost = true
+			case "license-api.example.com":
+				foundLicenseCodeHost = true
+			default:
 				t.Errorf("unexpected external_network finding from docs/manifest: %+v", f)
 			}
-			foundRealHost = true
 		case f.Category == CategoryCredentials || f.Category == CategoryDynamicEval || f.Category == CategoryDownloadExec:
 			t.Errorf("doc file should not trigger %s finding: %+v", f.Category, f)
 		case f.Category == CategoryHiddenChars && strings.Contains(f.Message, "comment"):
@@ -165,6 +173,9 @@ func TestScanSkipsDocAndManifestURLNoiseWhileKeepingHiddenChars(t *testing.T) {
 	}
 	if !foundRealHost {
 		t.Errorf("expected external_network finding for api.real.example.com; findings=%+v", res.Findings)
+	}
+	if !foundLicenseCodeHost {
+		t.Errorf("expected external_network finding for src/license-check.js; findings=%+v", res.Findings)
 	}
 }
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DetailIntroTab } from "@/components/plugins/detail/detail-intro-tab";
@@ -164,13 +164,29 @@ it("handles note-only, empty, missing, and manifest-only states cleanly without 
   expect(within(card).queryByText(pluginsChinese.IntroTechScanClean)).toBeNull();
 });
 
-it("renders 100% English with zero CJK characters in EN locale", () => {
-  chooseLocale("en");
+it("renders 100% English with zero CJK characters in EN locale and refreshes memoized summaries on live locale switch", () => {
+  chooseLocale("zh-Hans");
   render(<PluginScanFindingsList findings={sampleFindings} />);
-  const card = screen.getByRole("group", { name: pluginsEnglish.ScanSectionTitle });
-  expect(card.textContent).not.toMatch(/[\u4e00-\u9fff]/);
-  fireEvent.click(within(card).getByRole("button", { name: formatMessage(pluginsEnglish.ScanViewCodeLocations, { count: 10 }) }));
-  expect(card.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+  const zhCard = screen.getByRole("group", { name: pluginsChinese.ScanSectionTitle });
+  expect(within(zhCard).getByText(pluginsChinese.ScanFindingExec)).toBeTruthy();
+  fireEvent.click(within(zhCard).getByRole("button", { name: formatMessage(pluginsChinese.ScanViewCodeLocations, { count: 10 }) }));
+  expect(within(zhCard).getAllByText(pluginsChinese.ScanFindingCredentials)).toHaveLength(2);
+
+  act(() => {
+    chooseLocale("en");
+  });
+  const enCard = screen.getByRole("group", { name: pluginsEnglish.ScanSectionTitle });
+  expect(enCard.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+  expect(within(enCard).getByText(pluginsEnglish.ScanFindingExec)).toBeTruthy();
+  expect(within(enCard).getAllByText(pluginsEnglish.ScanFindingCredentials)).toHaveLength(2);
+  expect(within(enCard).getAllByText(pluginsEnglish.ScanSummaryExternalDomain.trim())).toHaveLength(2);
+
+  act(() => {
+    chooseLocale("zh-Hans");
+  });
+  const zhCardAgain = screen.getByRole("group", { name: pluginsChinese.ScanSectionTitle });
+  expect(within(zhCardAgain).getByText(pluginsChinese.ScanFindingExec)).toBeTruthy();
+  expect(within(zhCardAgain).getAllByText(pluginsChinese.ScanFindingCredentials)).toHaveLength(2);
 });
 
 it("places security scan directly in the right Permissions aside in DetailIntroTab and wires onOpenSource", async () => {

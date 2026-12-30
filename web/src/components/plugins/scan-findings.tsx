@@ -88,6 +88,11 @@ interface NormalizedFindingGroup {
   displayCount: number;
 }
 
+function localizeFindingSummary(host: string, message: string, locale: string): string {
+  if (!locale) return "";
+  return host ? pt("ScanSummaryExternalDomain") : localizeScanFindingMessage(message);
+}
+
 export function PluginScanFindingsList({
   findings,
   onOpenSource,
@@ -101,7 +106,7 @@ export function PluginScanFindingsList({
   compact?: boolean;
   className?: string;
 }) {
-  useLocale();
+  const locale = useLocale();
   const [locationsOpen, setLocationsOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
@@ -130,13 +135,13 @@ export function PluginScanFindingsList({
         isWarn: isWarningScanFinding(finding),
         Icon: categoryIconFor(finding.category),
         host,
-        summaryText: host ? pt("ScanSummaryExternalDomain") : localizeScanFindingMessage(finding.message),
+        summaryText: localizeFindingSummary(host, finding.message, locale),
         codeLocations,
         codeCount,
         displayCount,
       };
     });
-  }, [findings]);
+  }, [findings, locale]);
 
   const warnCount = useMemo(() => groups.filter((g) => g.isWarn).length, [groups]);
   const groupsWithCode = useMemo(() => groups.filter((g) => g.codeLocations.length > 0), [groups]);
