@@ -181,10 +181,12 @@ export function useConversationSessionState({
 export function useConversationWindowLifecycle({
   items,
   messagesSuccess,
+  messagesFetching,
   hasPreviousPage,
   atNewest,
   filtered,
   sessionLoaded,
+  sessionFetching,
   sessionPayload,
   unreadComputedRef,
   setUnreadAnchorID,
@@ -212,10 +214,12 @@ export function useConversationWindowLifecycle({
 }: {
   items: readonly Message[];
   messagesSuccess: boolean;
+  messagesFetching: boolean;
   hasPreviousPage: boolean;
   atNewest: boolean;
   filtered: boolean;
   sessionLoaded: boolean;
+  sessionFetching: boolean;
   sessionPayload: SessionPayload;
   unreadComputedRef: React.MutableRefObject<boolean>;
   setUnreadAnchorID: Dispatch<SetStateAction<string | undefined>>;
@@ -242,7 +246,17 @@ export function useConversationWindowLifecycle({
   closeRightPanel: () => void;
 }) {
   useEffect(() => {
-    if (unreadComputedRef.current || !messagesSuccess || items.length === 0 || !sessionLoaded || filtered) return;
+    if (
+      unreadComputedRef.current ||
+      !messagesSuccess ||
+      messagesFetching ||
+      items.length === 0 ||
+      !sessionLoaded ||
+      sessionFetching ||
+      filtered
+    ) {
+      return;
+    }
     const anchorID = computeUnreadAnchorID(items, sessionPayload, { atNewest });
     if (anchorID) {
       unreadComputedRef.current = true;
@@ -250,7 +264,18 @@ export function useConversationWindowLifecycle({
     } else if (atNewest) {
       unreadComputedRef.current = true;
     }
-  }, [messagesSuccess, items, atNewest, filtered, sessionLoaded, sessionPayload, unreadComputedRef, setUnreadAnchorID]);
+  }, [
+    messagesSuccess,
+    messagesFetching,
+    items,
+    atNewest,
+    filtered,
+    sessionLoaded,
+    sessionFetching,
+    sessionPayload,
+    unreadComputedRef,
+    setUnreadAnchorID,
+  ]);
 
   useEffect(() => {
     if (!pendingRestore || !messagesSuccess) return;

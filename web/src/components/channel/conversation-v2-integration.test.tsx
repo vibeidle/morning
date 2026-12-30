@@ -494,4 +494,106 @@ describe("Conversation v2 integration", () => {
       queryClient.clear();
     }
   });
+
+  it("waits for refetch before freezing unread divider when returning A -> B -> A (unreadCount and lastReadMessageID)", async () => {
+    const runCase = async (mode: "unreadCount" | "lastReadMessageID") => {
+      let visitA = 0;
+      const roomB: Session = {
+        id: "room_b",
+        channelID: "ch_int",
+        name: "Other Room",
+        content: "B msg",
+        lastMessageTime: "2026-12-30T10:00:00Z",
+      };
+      const aV1Msgs = [
+        makeMsg("a1", "Alpha one", "2026-12-30T09:50:00Z"),
+        makeMsg("a2", "Alpha two", "2026-12-30T09:51:00Z"),
+        makeMsg("a3", "Alpha three", "2026-12-30T09:52:00Z"),
+      ];
+      const aV2Msgs = [
+        ...aV1Msgs,
+        makeMsg("n1", "Fresh one", "2026-12-30T10:05:00Z"),
+        makeMsg("n2", "Fresh two", "2026-12-30T10:06:00Z"),
+      ];
+      const aSessionV1: Session = {
+        ...session,
+        payload: mode === "unreadCount" ? { unreadCount: 2 } : { lastReadMessageID: "a1", unreadCount: 2 },
+      };
+      const aSessionV2: Session = {
+        ...session,
+        payload: mode === "unreadCount" ? { unreadCount: 2 } : { lastReadMessageID: "a3", unreadCount: 2 },
+      };
+      let releaseRefetch!: () => void;
+      const waitRefetch = new Promise<void>((resolve) => {
+        releaseRefetch = resolve;
+      });
+
+      mockRequest("GET", async (path) => {
+        if (path === "/api/v1/channels") return ok({ items: [channel], pagination: {} });
+        if (path === "/api/v1/channels/ch_int/tools") {
+          return ok({ online: true, items: [{ name: "session.list", readOnly: true }] });
+        }
+        if (path === "/api/v1/channels/ch_int/sessions") {
+          return ok({ items: [visitA >= 2 ? aSessionV2 : aSessionV1, roomB], pagination: {} });
+        }
+        if (path === "/api/v1/channels/ch_int/contacts/u_alice") return ok({ id: "u_alice", name: "Alice" });
+        if (path === "/api/v1/channels/ch_int/sessions/room_1") {
+          if (visitA >= 2) {
+            await waitRefetch;
+            return ok(aSessionV2);
+          }
+          return ok(aSessionV1);
+        }
+        if (path === "/api/v1/channels/ch_int/sessions/room_b") return ok(roomB);
+        if (path === "/api/v1/channels/ch_int/sessions/room_1/messages") {
+          if (visitA >= 2) {
+            await waitRefetch;
+            return ok({ items: aV2Msgs, pagination: {} });
+          }
+          return ok({ items: aV1Msgs, pagination: {} });
+        }
+        if (path === "/api/v1/channels/ch_int/sessions/room_b/messages") {
+          return ok({ items: [makeMsg("b1", "Beta msg", "2026-12-30T10:00:00Z", { sessionID: "room_b" })], pagination: {} });
+        }
+        return unexpectedRequest("GET", path);
+      });
+
+      visitA = 1;
+      const { queryClient } = mountChat("/chat/ch_int/room_1");
+      try {
+        await screen.findByText("Alpha three");
+        const firstDivider = await screen.findByText(conversationText.unreadDivider);
+        const a2First = screen.getByText("Alpha two");
+        expect(Boolean(firstDivider.compareDocumentPosition(a2First) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+        fireEvent.click(screen.getByRole("link", { name: /Other Room/ }));
+        await screen.findByText("Beta msg");
+
+        visitA = 2;
+        await queryClient.invalidateQueries({ queryKey: ["session", "ch_int", "room_1"], refetchType: "none" });
+        await queryClient.invalidateQueries({ queryKey: ["messages", "ch_int", "room_1"], refetchType: "none" });
+
+        fireEvent.click(screen.getByRole("link", { name: /Release Sync/ }));
+        await screen.findByText("Alpha three");
+        expect(screen.queryByText(conversationText.unreadDivider)).toBeNull();
+
+        releaseRefetch();
+        await screen.findByText("Fresh one");
+        const secondDivider = await screen.findByText(conversationText.unreadDivider);
+        const a3El = screen.getByText("Alpha three");
+        const n1El = screen.getByText("Fresh one");
+        expect(Boolean(a3El.compareDocumentPosition(secondDivider) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+        expect(Boolean(secondDivider.compareDocumentPosition(n1El) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+      } finally {
+        queryClient.clear();
+        cleanup();
+        vi.restoreAllMocks();
+        vi.spyOn(events, "subscribe").mockImplementation(() => () => undefined);
+        vi.spyOn(events, "onResync").mockImplementation(() => () => undefined);
+      }
+    };
+
+    await runCase("unreadCount");
+    await runCase("lastReadMessageID");
+  });
 });

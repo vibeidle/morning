@@ -573,10 +573,12 @@ function ConversationWindow({
   useConversationWindowLifecycle({
     items,
     messagesSuccess: messages.isSuccess,
+    messagesFetching: messages.isFetching,
     hasPreviousPage: Boolean(messages.hasPreviousPage),
     atNewest,
     filtered,
     sessionLoaded: Boolean(session.data),
+    sessionFetching: session.isFetching,
     sessionPayload,
     unreadComputedRef,
     setUnreadAnchorID,
