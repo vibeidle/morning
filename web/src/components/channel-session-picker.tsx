@@ -267,6 +267,7 @@ function SessionPickerDialog({
   const hasMoreRecent = !isSearchMode && Boolean(sessions.hasNextPage);
   const hasMoreSearch = isSearchMode && searchSynced && Boolean(search.data?.hasMore) && searchLimit < 100;
   const searchHasMoreBeyondVisible = isSearchMode && searchSynced && Boolean(search.data?.hasMore);
+  const searchHitMaxCap = searchHasMoreBeyondVisible && !hasMoreSearch;
 
   const statusHeading = isSearchingServer
     ? automationsText.searchingDirectoryAndBackup
@@ -278,9 +279,11 @@ function SessionPickerDialog({
 
   const footerHint = hasMoreRecent
     ? automationsText.useAllSessionsHint
-    : searchHasMoreBeyondVisible
+    : hasMoreSearch
       ? formatMessage(automationsText.bulkAppliesToShownHint, { count: visibleItems.length })
-      : "";
+      : searchHitMaxCap
+        ? automationsText.searchLimitReachedHint
+        : "";
 
   const totalRecent = sessions.data?.pages[0]?.total;
   const subtitle = channelName
@@ -640,10 +643,12 @@ function SessionRuleLabelsEditor({
     () => suggestions.filter((item) => !existing.has(item)).slice(0, 8),
     [suggestions, existing],
   );
-  const addLabel = (raw: string) => {
-    const trimmed = raw.trim().replace(/^#/, "");
-    if (!trimmed || existing.has(trimmed)) return;
-    onChange([...labels, trimmed]);
+  const addLabel = (raw: string, preserveRaw = false) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const normalized = preserveRaw || suggestions.includes(trimmed) ? trimmed : trimmed.replace(/^#/, "");
+    if (!normalized || existing.has(normalized)) return;
+    onChange([...labels, normalized]);
     setDraft("");
   };
   return (
@@ -658,7 +663,7 @@ function SessionRuleLabelsEditor({
             key={label}
             className="inline-flex max-w-full items-center gap-1 rounded-chip border bg-muted/60 px-2 py-0.5 text-xs text-foreground whitespace-nowrap"
           >
-            <span aria-hidden className="text-muted-foreground">#</span>
+            {!label.startsWith("#") && <span aria-hidden className="text-muted-foreground">#</span>}
             <span className="truncate">{label}</span>
             <button
               type="button"
@@ -703,7 +708,7 @@ function SessionRuleLabelsEditor({
             <button
               key={item}
               type="button"
-              onClick={() => addLabel(item)}
+              onClick={() => addLabel(item, true)}
               className="inline-flex h-6 items-center gap-1 rounded-pill border border-dashed border-border bg-card px-2 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
             >
               <Plus className="size-2.5" aria-hidden />

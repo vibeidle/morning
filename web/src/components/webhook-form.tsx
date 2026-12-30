@@ -809,6 +809,9 @@ export function WebhookForm({
                         type="search"
                         value={autoQuery}
                         onChange={(e) => setAutoQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") e.preventDefault();
+                        }}
                         placeholder={webhooksText.automationSearchPlaceholder}
                         aria-label={webhooksText.automationSearchPlaceholder}
                         className="h-full min-w-0 flex-1 border-0 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"

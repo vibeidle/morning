@@ -2,6 +2,7 @@ package channel_test
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"net/http"
 	"os"
@@ -25,19 +26,28 @@ import (
 )
 
 type searchSessionsSource struct {
-	sessions      []channelclient.SessionResp
-	hasMore       bool
-	listCalls     atomic.Int64
-	lastListLimit atomic.Int64
-	failListCalls atomic.Bool
+	sessions        []channelclient.SessionResp
+	filteredByGroup map[string][]channelclient.SessionResp
+	hasMore         bool
+	declareFilter   bool
+	listCalls       atomic.Int64
+	lastListLimit   atomic.Int64
+	failListCalls   atomic.Bool
 }
 
 func (*searchSessionsSource) Info(context.Context) (model.Channel, error) {
 	return model.Channel{ChannelType: "mock", AccountID: "search-sessions", SelfID: "self"}, nil
 }
 
-func (*searchSessionsSource) ToolNames() []string {
-	return []string{channelclient.ToolSessionList, channelclient.ToolSessionGet}
+func (s *searchSessionsSource) ToolSpecs() []channelclient.ToolSpec {
+	spec := channelclient.ToolSpec{Name: channelclient.ToolSessionList}
+	if s.declareFilter {
+		spec.InputSchema = jsontext.Value(`{"type":"object","properties":{"filter":{"type":"object","properties":{"groupID":{"type":"string"},"contactID":{"type":"string"}}}}}`)
+	}
+	return []channelclient.ToolSpec{
+		spec,
+		{Name: channelclient.ToolSessionGet},
+	}
 }
 
 func (s *searchSessionsSource) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -54,10 +64,21 @@ func (s *searchSessionsSource) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	items := s.sessions
+	if rawFilter := args.Get("filter"); rawFilter != "" {
+		var parsed struct {
+			GroupID   string `json:"groupID"`
+			ContactID string `json:"contactID"`
+		}
+		if json.Unmarshal([]byte(rawFilter), &parsed) == nil && parsed.GroupID != "" {
+			items = s.filteredByGroup[parsed.GroupID]
+		} else {
+			items = nil
+		}
+	}
 	if limit > 0 && len(items) > limit {
 		items = items[:limit]
 	}
-	if s.hasMore && limit > 0 && len(items) == limit {
+	if s.hasMore && args.Get("filter") == "" && limit > 0 && len(items) == limit {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.MarshalWrite(w, struct {
 			Code string                    `json:"code"`
@@ -91,6 +112,7 @@ func TestSearchSessionsMergesBackupDirectoryAndOnlineBounded(t *testing.T) {
 		home := t.TempDir()
 
 		src := &searchSessionsSource{
+			declareFilter: true,
 			sessions: []channelclient.SessionResp{
 				{
 					ID:              "sess_online_only",
@@ -105,6 +127,17 @@ func TestSearchSessionsMergesBackupDirectoryAndOnlineBounded(t *testing.T) {
 					GroupID:         "grp_dup",
 					LastMessageTime: time.Date(2026, 12, 30, 11, 0, 0, 0, time.UTC),
 					Content:         "在线最新预览",
+				},
+			},
+			filteredByGroup: map[string][]channelclient.SessionResp{
+				"grp_dir_resolved": {
+					{
+						ID:              "sess_real_from_filter",
+						Name:            "恒越华东售后群",
+						GroupID:         "grp_dir_resolved",
+						LastMessageTime: time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC),
+						Content:         "售后工单跟进",
+					},
 				},
 			},
 			hasMore: true,
@@ -124,8 +157,7 @@ func TestSearchSessionsMergesBackupDirectoryAndOnlineBounded(t *testing.T) {
 		if err != nil || len(channels) != 1 {
 			t.Fatalf("ListChannels: %v, len=%d", err, len(channels))
 		}
-		ch := channels[0]
-		chID := ch.ID
+		chID := channels[0].ID
 
 		backupDir := filepath.Join(home, "backup", string(chID), "db")
 		if err := os.MkdirAll(backupDir, 0o755); err != nil {
@@ -176,9 +208,17 @@ func TestSearchSessionsMergesBackupDirectoryAndOnlineBounded(t *testing.T) {
 		}
 		if err := store.SaveGroup(ctx, model.Group{
 			ChannelID:   chID,
-			ID:          "grp_dir_only",
+			ID:          "grp_dir_resolved",
 			Name:        "恒越华东售后群",
 			DisplayName: "恒越华东售后群",
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveGroup(ctx, model.Group{
+			ChannelID:   chID,
+			ID:          "grp_unmapped_only",
+			Name:        "恒越未映射纯目录群",
+			DisplayName: "恒越未映射纯目录群",
 		}, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -186,9 +226,6 @@ func TestSearchSessionsMergesBackupDirectoryAndOnlineBounded(t *testing.T) {
 		res, err := svc.SearchSessions(ctx, chID, "恒越", 50)
 		if err != nil {
 			t.Fatalf("SearchSessions error: %v", err)
-		}
-		if src.listCalls.Load() > 1 {
-			t.Fatalf("expected at most 1 bounded online ListSessions call, got %d", src.listCalls.Load())
 		}
 
 		gotByID := map[string]model.SessionSearchItem{}
@@ -211,8 +248,14 @@ func TestSearchSessionsMergesBackupDirectoryAndOnlineBounded(t *testing.T) {
 		if _, ok := gotByID["ct_chen"]; ok {
 			t.Fatalf("should not emit phantom raw contact ID ct_chen when mapped to sess_bak_contact")
 		}
-		if item, ok := gotByID["grp_dir_only"]; !ok || item.Source != model.SessionSearchSourceDirectory || item.Kind != model.IdentityKindGroup {
-			t.Fatalf("expected directory-only group hit grp_dir_only, got %+v", gotByID["grp_dir_only"])
+		if item, ok := gotByID["sess_real_from_filter"]; !ok || item.Source != model.SessionSearchSourceOnline || item.Kind != model.IdentityKindGroup {
+			t.Fatalf("expected directory group to resolve via session.list groupID filter to real session sess_real_from_filter, got %+v", res.Items)
+		}
+		if _, ok := gotByID["grp_dir_resolved"]; ok {
+			t.Fatalf("must not emit raw group sourceID grp_dir_resolved as sessionID")
+		}
+		if _, ok := gotByID["grp_unmapped_only"]; ok {
+			t.Fatalf("M1 violation: must NEVER fabricate sessionID from unmapped directory SourceID grp_unmapped_only")
 		}
 		if item, ok := gotByID["sess_online_only"]; !ok || item.Source != model.SessionSearchSourceOnline {
 			t.Fatalf("expected online fallback hit sess_online_only, got %+v", gotByID["sess_online_only"])
@@ -224,12 +267,12 @@ func TestSearchSessionsMergesBackupDirectoryAndOnlineBounded(t *testing.T) {
 		}
 		foundPinyin := false
 		for _, item := range pyRes.Items {
-			if item.ID == "grp_dir_only" {
+			if item.ID == "sess_real_from_filter" {
 				foundPinyin = true
 			}
 		}
 		if !foundPinyin {
-			t.Fatalf("expected pinyin initials hyhd to match grp_dir_only, got %+v", pyRes.Items)
+			t.Fatalf("expected pinyin initials hyhd to resolve to real session sess_real_from_filter, got %+v", pyRes.Items)
 		}
 
 		src.failListCalls.Store(true)
@@ -239,6 +282,13 @@ func TestSearchSessionsMergesBackupDirectoryAndOnlineBounded(t *testing.T) {
 		}
 		if len(offlineRes.Items) != 1 || offlineRes.Items[0].ID != "sess_bak_contact" {
 			t.Fatalf("expected backup content hit sess_bak_contact, got %+v", offlineRes.Items)
+		}
+		offlineUnmappedRes, err := svc.SearchSessions(ctx, chID, "恒越未映射纯目录群", 20)
+		if err != nil {
+			t.Fatalf("offline unmapped directory search error: %v", err)
+		}
+		if len(offlineUnmappedRes.Items) != 0 {
+			t.Fatalf("offline unmapped directory entry must not return fabricated sourceID, got %+v", offlineUnmappedRes.Items)
 		}
 
 		if _, err := svc.SearchSessions(ctx, chID, "test", 101); !errors.Is(err, errors.ErrInvalidArgument) {

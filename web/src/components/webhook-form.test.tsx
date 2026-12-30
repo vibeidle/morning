@@ -389,4 +389,42 @@ describe("WebhookForm (full-page)", () => {
       automations: { botIDs: ["bot_big"] },
     });
   });
+
+  it("M3: pressing Enter inside the Bot/rule filter input does not submit the webhook form", async () => {
+    const existing: Webhook = {
+      id: "wh_auto_filter",
+      name: "自动化过滤测试",
+      url: "https://filter.example.com/hook",
+      secret: "whsec_abcdef1234567890",
+      events: ["run.finished"],
+      scope: {
+        automations: { botIDs: ["bot_1"] },
+      },
+      status: "enabled",
+      metadata: {},
+      delivered24h: 0,
+      delivered24hCapped: false,
+      failed24h: 0,
+      failed24hCapped: false,
+      unackedDrops: 0,
+      drops: [],
+      createdAt: "2026-12-20T00:00:00Z",
+      updatedAt: "2026-12-25T00:00:00Z",
+    };
+
+    const submitted: WebhookBody[] = [];
+    renderForm({
+      webhook: existing,
+      onSubmit: async (body) => {
+        submitted.push(body);
+      },
+    });
+
+    const filterInput = await screen.findByPlaceholderText(webhooksText.automationSearchPlaceholder);
+    fireEvent.change(filterInput, { target: { value: "客户" } });
+    const enterEvent = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    filterInput.dispatchEvent(enterEvent);
+    expect(enterEvent.defaultPrevented).toBe(true);
+    expect(submitted).toHaveLength(0);
+  });
 });

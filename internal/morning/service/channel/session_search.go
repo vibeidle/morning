@@ -7,7 +7,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/vibeidle/morning/internal/base/channelclient"
 	base "github.com/vibeidle/morning/internal/base/model"
@@ -18,11 +21,13 @@ import (
 )
 
 const (
-	defaultSessionSearchLimit       = 50
-	maxSessionSearchLimit           = 100
-	maxSessionSearchQueryBytes      = 4096
-	sessionSearchOnlinePageLimit    = 100
-	sessionSearchOnlineFetchTimeout = 3 * time.Second
+	defaultSessionSearchLimit        = 50
+	maxSessionSearchLimit            = 100
+	maxSessionSearchQueryBytes       = 4096
+	sessionSearchOnlinePageLimit     = 100
+	sessionSearchOnlineFetchTimeout  = 3 * time.Second
+	sessionSearchOnlineResolveCap    = 10
+	sessionSearchResolvePerTargetCap = 3
 )
 
 type sessionSearchCandidate struct {
@@ -249,9 +254,11 @@ func (s *Service) SearchSessions(ctx context.Context, id base.ChannelID, q strin
 		}
 	}
 
+	var onlineClient *channelclient.Client
 	var onlineHasMore bool
 	if !remote {
 		if client, cErr := s.GetClient(id); cErr == nil {
+			onlineClient = client
 			needOnline := qTrim == "" || len(byID) < limit
 			if needOnline {
 				onlineLimit := limit
@@ -315,6 +322,12 @@ func (s *Service) SearchSessions(ctx context.Context, id base.ChannelID, q strin
 				}
 			}
 
+			type unresolvedDirEntry struct {
+				entry model.DirectoryEntry
+				rank  int
+			}
+			var unresolved []unresolvedDirEntry
+
 			for _, entry := range dirItems {
 				if entry.SourceID == "" || (entry.Kind != model.IdentityKindGroup && entry.Kind != model.IdentityKindContact) {
 					continue
@@ -343,7 +356,7 @@ func (s *Service) SearchSessions(ctx context.Context, id base.ChannelID, q strin
 					}
 				}
 				if len(resolvedIDs) == 0 && backupHandle != nil {
-					if bSessions, idxPending, bErr := db.BackupSessionsForIdentity(ctx, backupHandle, backupIdx, id, entry.Kind, entry.SourceID, 3); bErr == nil && !idxPending {
+					if bSessions, idxPending, bErr := db.BackupSessionsForIdentity(ctx, backupHandle, backupIdx, id, entry.Kind, entry.SourceID, sessionSearchResolvePerTargetCap); bErr == nil && !idxPending {
 						for _, sess := range bSessions {
 							resolvedIDs = appendUniqueString(resolvedIDs, sess.ID)
 							mergeSessionCandidate(byID, model.SessionSearchItem{
@@ -371,14 +384,86 @@ func (s *Service) SearchSessions(ctx context.Context, id base.ChannelID, q strin
 					}
 					continue
 				}
-				mergeSessionCandidate(byID, model.SessionSearchItem{
-					ID:              entry.SourceID,
-					Name:            entry.Name,
-					Remark:          entry.Remark,
-					Kind:            entry.Kind,
-					LastMessageTime: lastTime,
-					Source:          model.SessionSearchSourceDirectory,
-				}, rank)
+				if onlineClient != nil && qTrim != "" && len(unresolved) < sessionSearchOnlineResolveCap {
+					unresolved = append(unresolved, unresolvedDirEntry{entry: entry, rank: rank})
+				}
+			}
+
+			if len(unresolved) > 0 && onlineClient != nil {
+				resolveCtx, cancel := context.WithTimeout(ctx, sessionSearchOnlineFetchTimeout)
+				if model.ToolCallerFrom(resolveCtx).Kind == "" {
+					resolveCtx = model.WithToolCaller(resolveCtx, "internal", "session.search")
+				}
+				var mu sync.Mutex
+				eg, egCtx := errgroup.WithContext(resolveCtx)
+				eg.SetLimit(onlineSessionFilterConcurrency)
+				for _, target := range unresolved {
+					entry := target.entry
+					rank := target.rank
+					filterRaw := targetFilterString(entry.Kind, entry.SourceID)
+					if filterRaw != "" && s.validateSessionFilter(id, filterRaw) == nil {
+						parsedFilter, pErr := channelclient.ParseSessionFilter(filterRaw)
+						if pErr != nil {
+							continue
+						}
+						eg.Go(func() error {
+							page, lErr := onlineClient.ListSessions(egCtx, "", "", parsedFilter, sessionSearchResolvePerTargetCap)
+							if lErr != nil {
+								return nil
+							}
+							var matched []model.Session
+							for _, raw := range page.Items {
+								sess, vErr := SessionValue(raw, id)
+								if vErr != nil || !sessionMatchesIdentityTarget(sess, entry.Kind, entry.SourceID) {
+									continue
+								}
+								matched = append(matched, sess)
+							}
+							if len(matched) == 0 {
+								return nil
+							}
+							mu.Lock()
+							for _, sess := range matched {
+								mergeSessionCandidate(byID, model.SessionSearchItem{
+									ID:              sess.ID,
+									Name:            cmp.Or(sess.Name, entry.Name),
+									Remark:          entry.Remark,
+									Kind:            entry.Kind,
+									LastMessageTime: sess.LastMessageTime,
+									Content:         sess.Content,
+									Source:          model.SessionSearchSourceOnline,
+								}, rank)
+							}
+							mu.Unlock()
+							return nil
+						})
+					} else if s.declares(id, channelclient.ToolSessionGet) {
+						eg.Go(func() error {
+							raw, gErr := onlineClient.GetSession(egCtx, entry.SourceID)
+							if gErr != nil {
+								return nil
+							}
+							sess, vErr := SessionValue(raw, id)
+							if vErr != nil || !sessionMatchesIdentityTarget(sess, entry.Kind, entry.SourceID) {
+								return nil
+							}
+							mu.Lock()
+							mergeSessionCandidate(byID, model.SessionSearchItem{
+								ID:              sess.ID,
+								Name:            cmp.Or(sess.Name, entry.Name),
+								Remark:          entry.Remark,
+								Kind:            entry.Kind,
+								LastMessageTime: sess.LastMessageTime,
+								Content:         sess.Content,
+								Source:          model.SessionSearchSourceOnline,
+							}, rank)
+							mu.Unlock()
+							return nil
+						})
+					}
+				}
+				_ = eg.Wait()
+				cancel()
 			}
 		}
 	}

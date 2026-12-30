@@ -255,4 +255,78 @@ describe("ChannelSessionPicker v4", () => {
     expect(screen.getByText("会话 7")).toBeTruthy();
     expect(screen.getByText("会话 8")).toBeTruthy();
   });
+
+  it("M2: preserves leading # on existing directory label suggestions instead of stripping it", async () => {
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels") {
+        return ok({ items: [{ id: "ch_wk", type: "wechat", name: "微信 · 工作号", online: true }], pagination: {} });
+      }
+      if (path === "/api/v1/channels/{channelID}/tools") {
+        return ok({ online: true, items: [{ name: "session.list" }] });
+      }
+      if (path === "/api/v1/identities/labels") {
+        return ok({ items: [{ label: "#VIP", count: 5 }, { label: "售前", count: 2 }] });
+      }
+      return ok({ items: [], pagination: {} });
+    }) as never);
+
+    const committed: SessionRule[][] = [];
+    renderPicker([{ channelID: "ch_wk", sessionIDs: [] }], {
+      onChangeSpy: (next) => committed.push(next),
+    });
+
+    const hashSuggestion = await screen.findByRole("button", { name: "#VIP" });
+    fireEvent.click(hashSuggestion);
+
+    await waitFor(() => expect(committed).toHaveLength(1));
+    expect(committed[0][0].labels).toEqual(["#VIP"]);
+  });
+
+  it("M4: shows limit-reached guidance instead of load-more prompt when search hits cap 100 with hasMore=true", async () => {
+    vi.spyOn(client, "GET").mockImplementation((async (
+      path: string,
+      opts?: { params?: { query?: { q?: string; limit?: number } } },
+    ) => {
+      if (path === "/api/v1/channels") {
+        return ok({ items: [{ id: "ch_wk", type: "wechat", name: "微信 · 工作号", online: true }], pagination: {} });
+      }
+      if (path === "/api/v1/channels/{channelID}/tools") {
+        return ok({ online: true, items: [{ name: "session.list" }] });
+      }
+      if (path === "/api/v1/channels/{channelID}/sessions") {
+        return ok({ items: [], pagination: { has_more_after: false } });
+      }
+      if (path === "/api/v1/channels/{channelID}/sessions/search") {
+        const limit = opts?.params?.query?.limit ?? 50;
+        const items = Array.from({ length: limit }, (_, idx) => ({
+          id: `sess_${idx + 1}`,
+          name: `恒越项目群 ${idx + 1}`,
+          kind: "group",
+          source: "backup",
+        }));
+        return ok({ channelID: "ch_wk", items, hasMore: true });
+      }
+      return ok({ items: [], pagination: {} });
+    }) as never);
+
+    renderPicker([{ channelID: "ch_wk", sessionIDs: [] }]);
+    await screen.findByRole("option", { name: "微信 · 工作号" });
+    const trigger = screen.getByRole("button", { name: automationsText.allSessionsScope });
+    await waitFor(() => expect((trigger as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(trigger);
+
+    const dialog = await screen.findByRole("dialog", { name: automationsText.sessionPickerTitle });
+    fireEvent.change(within(dialog).getByPlaceholderText(automationsText.searchSessionsPlaceholder), {
+      target: { value: "恒越" },
+    });
+
+    const loadMoreBtn = await within(dialog).findByRole("button", { name: /加载更多/ });
+    expect(within(dialog).getByText(/可先加载更多/)).toBeTruthy();
+
+    fireEvent.click(loadMoreBtn);
+
+    await waitFor(() => expect(within(dialog).queryByRole("button", { name: /加载更多/ })).toBeNull());
+    expect(within(dialog).queryByText(/可先加载更多/)).toBeNull();
+    expect(within(dialog).getByText(automationsText.searchLimitReachedHint)).toBeTruthy();
+  });
 });
