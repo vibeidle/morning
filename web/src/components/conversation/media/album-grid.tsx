@@ -1,5 +1,5 @@
 import { Play } from "lucide-react";
-import { useState } from "react";
+import { useState, type SyntheticEvent } from "react";
 import { useLocale } from "@/locales/runtime";
 import { conversationText } from "@/locales/conversation";
 import { formatMessage } from "@/locales/format-message";
@@ -40,6 +40,27 @@ function toLightboxItems(
   return out;
 }
 
+const SINGLE_MEDIA_MAX_WIDTH = 380;
+const SINGLE_MEDIA_MAX_HEIGHT = 300;
+const SINGLE_ANIMATION_MAX_WIDTH = 280;
+const SINGLE_ANIMATION_MAX_HEIGHT = 260;
+
+function fittedSingleBoxStyle(width: number, height: number, fittedWidth: number, maxHeight: number) {
+  return {
+    aspectRatio: `${width} / ${height}`,
+    width: `min(${fittedWidth}px, calc(100% - 2px))`,
+    maxHeight: `${maxHeight}px`,
+    minWidth: "1px",
+    minHeight: "1px",
+  };
+}
+
+function fittedNaturalStyle(width: number, height: number, maxWidth: number, maxHeight: number) {
+  const scale = Math.min(1, maxWidth / width, maxHeight / height);
+  const fittedWidth = Math.max(1, Math.round(width * scale));
+  return fittedSingleBoxStyle(width, height, fittedWidth, maxHeight);
+}
+
 function AlbumCell({
   entry,
   compact,
@@ -68,6 +89,19 @@ function AlbumCell({
     : href;
   const previewHref = mediaHref(entry.hint?.preview);
   const retry = useMediaRetry(posterHref);
+  const [loadedDims, setLoadedDims] = useState<{ href: string; width: number; height: number } | null>(null);
+  const naturalDims =
+    !compact && loadedDims && posterHref && loadedDims.href === posterHref ? loadedDims : undefined;
+
+  const handleImageLoad = (e: SyntheticEvent<HTMLImageElement>) => {
+    if (!compact) {
+      const { naturalWidth, naturalHeight } = e.currentTarget;
+      if (posterHref && naturalWidth > 0 && naturalHeight > 0) {
+        setLoadedDims({ href: posterHref, width: naturalWidth, height: naturalHeight });
+      }
+    }
+    retry.onLoad();
+  };
 
   const name = entry.media.name || (isVideo ? messageText.video : messageText.image);
   const duration = durationText(entry.media.durationMs);
@@ -87,79 +121,6 @@ function AlbumCell({
     );
   }
 
-  if (isAnimation) {
-    return (
-      <div
-        ref={retry.ref}
-        className={cn(
-          "relative overflow-hidden rounded-card border bg-muted",
-          single ? "max-w-[280px]" : "size-full",
-          className,
-        )}
-      >
-        {!isVideo && (retry.status === "failed" || retry.status === "offline") ? (
-          <MediaUnavailable
-            label={
-              retry.status === "offline"
-                ? messageText.sourceOffline
-                : formatMessage(messageText.loadMediaFailed, { name })
-            }
-            onRetry={retry.retry}
-            href={retry.status === "failed" ? href : undefined}
-            downloadName={name}
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              if (!revealed) {
-                onReveal();
-                return;
-              }
-              onOpen();
-            }}
-            aria-label={formatMessage(messageText.viewFullImage, { name })}
-            className="relative block size-full cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {isVideo ? (
-              <video
-                src={href}
-                poster={posterHref}
-                autoPlay
-                loop
-                muted
-                playsInline
-                preload="metadata"
-                className={cn(
-                  "block w-full object-cover",
-                  single ? "max-h-[260px] object-contain" : "size-full",
-                  !revealed && "blur-xl",
-                )}
-              />
-            ) : (
-              <img
-                src={retry.src}
-                alt={name}
-                referrerPolicy="no-referrer"
-                onLoad={retry.onLoad}
-                onError={retry.onError}
-                className={cn(
-                  "block w-full object-cover",
-                  single ? "max-h-[260px] object-contain" : "size-full",
-                  !revealed && "blur-xl",
-                )}
-              />
-            )}
-            <span className="absolute top-2 left-2 rounded-chip bg-media-overlay px-1.5 py-0.5 text-[11px] font-semibold text-media-overlay-foreground">
-              {conversationText.gifBadge}
-            </span>
-          </button>
-        )}
-        <SpoilerVeil revealed={revealed} onReveal={onReveal} />
-      </div>
-    );
-  }
-
   if (!isVideo && retry.status === "offline") {
     return <MediaUnavailable label={messageText.sourceOffline} onRetry={retry.retry} className={className} />;
   }
@@ -175,16 +136,116 @@ function AlbumCell({
     );
   }
 
+  if (isAnimation) {
+    const animDims =
+      single && !compact && !isVideo
+        ? ratio && entry.media.width && entry.media.height
+          ? { width: entry.media.width, height: entry.media.height }
+          : naturalDims
+        : undefined;
+    const animStyle = animDims
+      ? fittedNaturalStyle(
+          animDims.width,
+          animDims.height,
+          SINGLE_ANIMATION_MAX_WIDTH,
+          SINGLE_ANIMATION_MAX_HEIGHT,
+        )
+      : undefined;
+
+    return (
+      <div
+        ref={retry.ref}
+        style={animStyle}
+        className={cn(
+          "relative overflow-hidden rounded-card border bg-muted",
+          single
+            ? compact
+              ? "max-w-[280px]"
+              : animStyle
+                ? "box-content"
+                : "w-fit max-w-[min(280px,100%)]"
+            : "size-full",
+          className,
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            if (!revealed) {
+              onReveal();
+              return;
+            }
+            onOpen();
+          }}
+          aria-label={formatMessage(messageText.viewFullImage, { name })}
+          className={cn(
+            "relative block cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            single && !compact && !animStyle ? "max-w-full" : "size-full",
+          )}
+        >
+          {isVideo ? (
+            <video
+              src={href}
+              poster={posterHref}
+              autoPlay
+              loop
+              muted
+              playsInline
+              preload="metadata"
+              className={cn(
+                "block w-full object-cover",
+                single ? "max-h-[260px] object-contain" : "size-full",
+                !revealed && "blur-xl",
+              )}
+            />
+          ) : (
+            <img
+              src={retry.src}
+              alt={name}
+              referrerPolicy="no-referrer"
+              onLoad={handleImageLoad}
+              onError={retry.onError}
+              className={cn(
+                "block",
+                single && !compact
+                  ? animStyle
+                    ? "size-full object-contain"
+                    : "h-auto w-auto max-h-[260px] max-w-full object-contain"
+                  : cn("w-full object-cover", single ? "max-h-[260px] object-contain" : "size-full"),
+                !revealed && "blur-xl",
+              )}
+            />
+          )}
+          <span className="absolute top-2 left-2 rounded-chip bg-media-overlay px-1.5 py-0.5 text-[11px] font-semibold text-media-overlay-foreground">
+            {conversationText.gifBadge}
+          </span>
+        </button>
+        <SpoilerVeil revealed={revealed} onReveal={onReveal} />
+      </div>
+    );
+  }
+
   const showPosterImg = Boolean(posterHref && retry.status !== "failed" && retry.status !== "offline");
   const loading = showPosterImg && retry.status === "loading";
   const singleStyle =
-    single && !compact && ratio
-      ? {
-          aspectRatio: `${entry.media.width} / ${entry.media.height}`,
-          width: ratio >= 1 ? "min(380px, 100%)" : `min(${Math.round(300 * ratio)}px, 100%)`,
-          maxHeight: "300px",
-        }
+    single && !compact
+      ? ratio && entry.media.width && entry.media.height
+        ? fittedSingleBoxStyle(
+            entry.media.width,
+            entry.media.height,
+            Math.max(1, Math.min(SINGLE_MEDIA_MAX_WIDTH, Math.round(SINGLE_MEDIA_MAX_HEIGHT * ratio))),
+            SINGLE_MEDIA_MAX_HEIGHT,
+          )
+        : !isVideo && !loading && naturalDims
+          ? fittedNaturalStyle(
+              naturalDims.width,
+              naturalDims.height,
+              SINGLE_MEDIA_MAX_WIDTH,
+              SINGLE_MEDIA_MAX_HEIGHT,
+            )
+          : undefined
       : undefined;
+  const shrinkSingleFallback = Boolean(single && !compact && !singleStyle && !ratio && !isVideo && !loading);
 
   const ariaLabel = isVideo
     ? formatMessage(messageText.playVideo, {
@@ -207,13 +268,13 @@ function AlbumCell({
         single
           ? compact
             ? "h-16 w-24"
-            : ratio
-              ? "max-w-[380px]"
+            : singleStyle
+              ? "box-content"
               : isVideo
                 ? "aspect-video w-[380px] max-w-full"
                 : loading
                   ? "h-[160px] w-[220px] max-w-full"
-                  : "max-h-[300px] max-w-[380px]"
+                  : "w-fit max-h-[300px] max-w-[min(380px,100%)]"
           : "size-full",
         loading && "animate-pulse",
         className,
@@ -242,7 +303,8 @@ function AlbumCell({
         }}
         aria-label={ariaLabel}
         className={cn(
-          "relative block size-full outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "relative block outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          shrinkSingleFallback ? "max-w-full" : "size-full",
           isVideo ? "cursor-pointer" : "cursor-zoom-in",
         )}
       >
@@ -251,12 +313,16 @@ function AlbumCell({
             src={retry.src}
             alt={isVideo ? "" : name}
             referrerPolicy="no-referrer"
-            onLoad={retry.onLoad}
+            onLoad={handleImageLoad}
             onError={retry.onError}
             className={cn(
               "block",
               single && !ratio && !isVideo
-                ? "max-h-[300px] max-w-[380px] h-auto w-auto object-contain"
+                ? singleStyle
+                  ? "size-full object-contain"
+                  : compact
+                    ? "max-h-[300px] max-w-[380px] h-auto w-auto object-contain"
+                    : "max-h-[300px] max-w-full h-auto w-auto object-contain"
                 : "size-full object-cover",
               loading && "opacity-0",
               !revealed && "blur-xl",
@@ -346,7 +412,7 @@ export function AlbumGrid({
   const count = items.length;
   const visibleItems = count > 5 ? items.slice(0, 5) : items;
   const cellSpanClass = (idx: number): string => {
-    if (count === 1) return "";
+    if (count === 1) return "min-w-0";
     if (count === 2) return "col-span-3 aspect-square";
     if (count === 3) return idx === 0 ? "col-span-4 row-span-2" : "col-span-2";
     if (count === 4) return "col-span-3 aspect-4/3";
@@ -358,7 +424,7 @@ export function AlbumGrid({
       <div
         className={
           count === 1
-            ? "block"
+            ? "block min-w-0"
             : cn(
                 "grid w-[460px] max-w-full grid-cols-6 gap-[3px]",
                 count === 3 && "h-[260px] grid-rows-2",
