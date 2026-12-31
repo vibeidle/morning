@@ -36,6 +36,7 @@ export interface VisiblePluginEntry {
   descriptions?: Record<string, string>;
   version?: string;
   enabled: boolean;
+  approvalRequired?: boolean;
   permissions?: string[];
   riskLevel?: string;
   visibility?: string;

@@ -201,7 +201,7 @@ export function AppLayout() {
   const plugins: PluginNavItem[] = canViewPlugins && !catalog.isError
     ? sortSidebarItems(
         (catalog.data ?? []).flatMap((pkg) =>
-          pkg.enabled && pkg.ui?.pages?.length
+          pkg.enabled && !pkg.approvalRequired && pkg.ui?.pages?.length
             ? pkg.ui.pages
                 .filter((page) => !page.replaces && isPagePinned(pkg, page.id))
                 .map((page) => ({
@@ -470,8 +470,10 @@ export function AppLayout() {
                   <Link
                     key={channel.id}
                     to="/channels"
+                    activeOptions={{ exact: true }}
                     onClick={onNavigate}
                     title={titleText}
+                    aria-current={pathname === "/channels" ? "page" : undefined}
                     data-sidebar-channel={channel.id}
                     data-sidebar-state="pending"
                     className={navItemClass(pathname === "/channels")}
@@ -537,7 +539,7 @@ export function AppLayout() {
             );
           })}
           {!isAdmin && channelList.length === 0 && (
-            <Link to="/channels" onClick={onNavigate} aria-current={pathname === "/channels" ? "page" : undefined} className={navItemClass(pathname === "/channels")}>
+            <Link to="/channels" activeOptions={{ exact: true }} onClick={onNavigate} aria-current={pathname === "/channels" ? "page" : undefined} className={navItemClass(pathname === "/channels")}>
               <span className="min-w-0 flex-1 truncate">{shellText("ShellChannels")}</span>
             </Link>
           )}

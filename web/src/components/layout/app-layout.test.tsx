@@ -548,3 +548,129 @@ it("A2: does not highlight sidebar channel item on /channels/<id>/info while hig
   });
   query.clear();
 });
+
+it("M1: does not mark local-conflict pending channel or non-admin Channels fallback active on /channels/<id>/info", async () => {
+  localStorage.clear();
+  chooseLocale("zh-Hans");
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/me") return ok({ kind: "apikey", admin: true, channelPermissions: [] });
+    if (path === "/api/v1/channels") {
+      return ok({
+        items: [
+          {
+            id: "ch_conflict",
+            morningID: "mo_local",
+            remote: false,
+            type: "discord",
+            name: "冲突通道",
+            online: false,
+            ownershipState: "moved_to_local",
+          },
+        ],
+        pagination: { has_more_after: false },
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  query.setQueryData(["me"], { kind: "apikey", admin: true, channelPermissions: [] });
+  const root = createRootRoute({ component: AppLayout });
+  const channelsRoute = createRoute({ getParentRoute: () => root, path: "/channels", component: () => <h1>Channels</h1> });
+  const channelInfoRoute = createRoute({ getParentRoute: () => root, path: "/channels/$channelID/info", component: () => <h1>Channel Info</h1> });
+  const router = createRouter({
+    routeTree: root.addChildren([channelsRoute, channelInfoRoute]),
+    history: createMemoryHistory({ initialEntries: ["/channels/ch_conflict/info"] }),
+  });
+
+  render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);
+  const nav = await screen.findByRole("navigation", { name: shellText("ShellMainNavigation") });
+  const pendingLink = await waitFor(() => {
+    const el = nav.querySelector('[data-sidebar-channel="ch_conflict"]');
+    expect(el).toBeTruthy();
+    return el as HTMLElement;
+  });
+
+  expect(pendingLink.getAttribute("aria-current")).toBeNull();
+  expect(pendingLink.getAttribute("data-status")).toBeNull();
+  expect(pendingLink.className).not.toContain("sidebar-active");
+
+  await router.navigate({ to: "/channels" });
+  await waitFor(() => {
+    expect(pendingLink.getAttribute("aria-current")).toBe("page");
+    expect(pendingLink.className).toContain("sidebar-active");
+  });
+
+  cleanup();
+  query.clear();
+
+  const nonAdminPrincipal = { kind: "apikey", admin: false, channelPermissions: [] };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/me") return ok(nonAdminPrincipal);
+    return ok({ items: [], pagination: {} });
+  });
+  const nonAdminQuery = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  nonAdminQuery.setQueryData(["me"], nonAdminPrincipal);
+  const nonAdminRouter = createRouter({
+    routeTree: root.addChildren([channelsRoute, channelInfoRoute]),
+    history: createMemoryHistory({ initialEntries: ["/channels/ch_ro/info"] }),
+  });
+
+  render(<QueryClientProvider client={nonAdminQuery}><RouterProvider router={nonAdminRouter} /></QueryClientProvider>);
+  const nonAdminNav = await screen.findByRole("navigation", { name: shellText("ShellMainNavigation") });
+  const fallbackLink = within(nonAdminNav).getByRole("link", { name: shellText("ShellChannels") });
+  expect(fallbackLink.getAttribute("aria-current")).toBeNull();
+  expect(fallbackLink.getAttribute("data-status")).toBeNull();
+  nonAdminQuery.clear();
+});
+
+it("M2: excludes enabled dev plugins with approvalRequired=true from primary sidebar even if pinnedPages is present", async () => {
+  localStorage.clear();
+  chooseLocale("zh-Hans");
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/me") return ok({ kind: "apikey", admin: true, channelPermissions: [] });
+    if (path === "/api/v1/plugins") {
+      return ok({
+        items: [
+          {
+            name: "unapproved-dev",
+            enabled: true,
+            approvalRequired: true,
+            origin: "dev",
+            pinnedPages: ["main"],
+            ui: { pages: [{ id: "main", title: "Unapproved Dev Board" }] },
+          },
+          {
+            name: "approved-dev",
+            enabled: true,
+            approvalRequired: false,
+            origin: "dev",
+            pinnedPages: ["main"],
+            ui: { pages: [{ id: "main", title: "Approved Dev Board" }] },
+          },
+        ],
+      });
+    }
+    if (path === "/api/v1/views/plugins") return ok({ items: [], sidebarOrder: [] });
+    if (path === "/api/v1/plugin-settings") return ok({ checkUpdatesEnabled: true, defaultAutoUpdate: "manual", pinNewPagesDefault: true, sidebarOrder: [], replacementOrder: {} });
+    return ok({ items: [], pagination: {} });
+  });
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  query.setQueryData(["me"], { kind: "apikey", admin: true, channelPermissions: [] });
+  const root = createRootRoute({ component: AppLayout });
+  const assistant = createRoute({ getParentRoute: () => root, path: "/assistant", component: () => <h1>Chat</h1> });
+  const pluginPage = createRoute({ getParentRoute: () => root, path: "/plugins/$pluginName/$pageID", component: () => <h1>Plugin</h1> });
+  const router = createRouter({
+    routeTree: root.addChildren([assistant, pluginPage]),
+    history: createMemoryHistory({ initialEntries: ["/assistant"] }),
+  });
+
+  render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);
+  const nav = await screen.findByRole("navigation", { name: shellText("ShellMainNavigation") });
+  const extGroup = await within(nav).findByRole("group", { name: shellText("ShellExtensions") });
+
+  expect(within(extGroup).getByRole("link", { name: "Approved Dev Board" })).toBeTruthy();
+  expect(within(extGroup).queryByRole("link", { name: "Unapproved Dev Board" })).toBeNull();
+  query.clear();
+});
