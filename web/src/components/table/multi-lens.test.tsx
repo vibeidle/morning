@@ -631,4 +631,8 @@ it("supports in-place layout switch from tab menu, resets transients, and disabl
 
   await waitFor(() => expect(patchCalls.some(p => p.layout === "timeline")).toBe(true));
   await waitFor(() => expect(screen.queryByRole("textbox", { name: wt("SearchTable") })).toBeNull());
+  const nonTableStatusBar = container.querySelector("[data-table-status-bar]");
+  expect(nonTableStatusBar).not.toBeNull();
+  expect(nonTableStatusBar!.className).not.toContain("hidden");
+  await waitFor(() => expect(nonTableStatusBar!.textContent).toContain("3"));
 });

@@ -1170,7 +1170,6 @@ func excerptAroundSpan(text string, matchStart, matchEnd, maxRunes int) string {
 
 	beforeRunes := []rune(before)
 	matchedRunes := []rune(matched)
-	afterRunes := []rune(after)
 
 	center := len(beforeRunes)
 	if len(beforeRunes) > 0 {
@@ -1185,7 +1184,6 @@ func excerptAroundSpan(text string, matchStart, matchEnd, maxRunes int) string {
 		end = len(joinedRunes)
 		start = max(end-maxRunes, 0)
 	}
-	_ = afterRunes
 
 	prefix := ""
 	suffix := ""

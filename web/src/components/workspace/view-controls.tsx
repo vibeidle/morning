@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Check,
   ChevronDown,
   Columns3,
   GripVertical,
@@ -16,10 +17,10 @@ import {
 } from "lucide-react";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { Button } from "@/components/ui/button";
-import { Input, Switch } from "@/components/ui/form";
+import { Input, Switch, Textarea } from "@/components/ui/form";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { type Schemas } from "@/lib/api";
-import { moveBefore, normalizeSchemaName, optionKind, type Kind } from "@/lib/workspace-fields";
+import { colors, moveBefore, normalizeSchemaName, optionKind, type Kind } from "@/lib/workspace-fields";
 import { resolveWorkspaceRefs, useWorkspaceRefs, type WorkspaceRefs } from "@/lib/workspace-refs";
 import { parseInput, sameCell, type FieldInfo, type Table, type View } from "@/lib/workspace-rows";
 import { cellText } from "@/lib/workspace-values";
@@ -29,7 +30,7 @@ import { ToolDialog, type Tools } from "./definition";
 import { TablePickerCombobox } from "./table-picker-combobox";
 import { ProblemView } from "./write";
 import { OptionList } from "@/components/table/option-list";
-import { OptionChip } from "@/components/table/editor-ui";
+import { OptionChip, optionClasses } from "@/components/table/editor-ui";
 import { IdentityPicker, PageLinkPicker, RelationPicker } from "@/components/table/references";
 import { FieldIcon } from "@/components/table/field-icon";
 import { TableSelect, type TableSelectOption } from "@/components/table/table-select";
@@ -730,6 +731,7 @@ export function FilterToolbar({
   request,
   onRequestHandled,
   totalCount,
+  unfilteredTotal,
 }: {
   table: Table;
   view: View;
@@ -737,6 +739,7 @@ export function FilterToolbar({
   request?: { field?: string; anchor?: HTMLElement };
   onRequestHandled?: () => void;
   totalCount?: number;
+  unfilteredTotal?: number;
 }) {
   const refs = useWorkspaceRefs();
   const [open, setOpen] = useState(false);
@@ -902,7 +905,12 @@ export function FilterToolbar({
               <span className="text-xs font-semibold text-foreground">{viewText("Filter")}</span>
               {totalCount !== undefined && activeCount > 0 && (
                 <span data-filter-match-count="" className="rounded-chip bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground tabular">
-                  {formatMessage(wt("FilterCountMatching"), { count: totalCount })}
+                  {unfilteredTotal !== undefined && unfilteredTotal >= totalCount
+                    ? formatMessage(wt("FilterCountOfTotal"), {
+                        count: new Intl.NumberFormat(workspaceLocale()).format(totalCount),
+                        total: new Intl.NumberFormat(workspaceLocale()).format(unfilteredTotal),
+                      })
+                    : formatMessage(wt("FilterCountMatching"), { count: totalCount })}
                 </span>
               )}
             </div>
@@ -930,7 +938,7 @@ export function FilterToolbar({
                   <div className="w-12 shrink-0 pt-0.5">
                     {index === 0 ? (
                       <span className="inline-flex h-6 items-center px-1.5 text-[11px] text-muted-foreground">
-                        {wt("Filter")}
+                        {wt("FilterWhen")}
                       </span>
                     ) : index === 1 ? (
                       <ChoiceMenu
@@ -1057,6 +1065,16 @@ export function FilterChip({ table, view, tools, path, label }: { table: Table; 
   </Popover>;
 }
 
+function sortDirectionLabels(kind?: string): { asc: string; desc: string } {
+  if (kind === "date" || kind === "createdAt" || kind === "updatedAt") {
+    return { asc: wt("SortDirDateAsc"), desc: wt("SortDirDateDesc") };
+  }
+  if (kind === "number") {
+    return { asc: wt("SortDirNumberAsc"), desc: wt("SortDirNumberDesc") };
+  }
+  return { asc: wt("SortDirTextAsc"), desc: wt("SortDirTextDesc") };
+}
+
 export function SortPopover({ table, view, tools }: { table: Table; view: View; tools: Tools }) {
   const [open, setOpen] = useState(false), [dragging, setDragging] = useState<string>();
   const sort = view.view.sort;
@@ -1101,6 +1119,7 @@ export function SortPopover({ table, view, tools }: { table: Table; view: View; 
         {sort.map((item, index) => {
           const fieldObj = table.fields.find(field => field.id === item.field);
           const fieldName = fieldObj?.name ?? item.field;
+          const dirs = sortDirectionLabels(fieldObj?.kind);
           return (
             <div
               key={item.field}
@@ -1127,29 +1146,29 @@ export function SortPopover({ table, view, tools }: { table: Table; view: View; 
               <div role="group" aria-label={fieldName} className="inline-flex shrink-0 rounded-control border bg-muted/40 p-0.5">
                 <button
                   type="button"
-                  aria-label={viewText("AscendingDirection")}
+                  aria-label={dirs.asc}
                   aria-pressed={!item.desc}
                   disabled={tools.busy}
                   onClick={() => {
                     if (item.desc) update(sort.map(entry => entry.field === item.field ? { ...entry, desc: false } : entry));
                   }}
-                  className={`inline-flex h-5 items-center gap-0.5 rounded-[4px] px-1.5 text-[11px] font-medium transition-colors ${!item.desc ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+                  className={`inline-flex h-5 items-center gap-0.5 rounded-[4px] px-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${!item.desc ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
                 >
-                  <ArrowUp className="size-3" aria-hidden />
-                  <span>{viewText("AscendingDirection")}</span>
+                  <ArrowUp className="size-3 shrink-0" aria-hidden />
+                  <span>{dirs.asc}</span>
                 </button>
                 <button
                   type="button"
-                  aria-label={viewText("DescendingDirection")}
+                  aria-label={dirs.desc}
                   aria-pressed={Boolean(item.desc)}
                   disabled={tools.busy}
                   onClick={() => {
                     if (!item.desc) update(sort.map(entry => entry.field === item.field ? { ...entry, desc: true } : entry));
                   }}
-                  className={`inline-flex h-5 items-center gap-0.5 rounded-[4px] px-1.5 text-[11px] font-medium transition-colors ${item.desc ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+                  className={`inline-flex h-5 items-center gap-0.5 rounded-[4px] px-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${item.desc ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
                 >
-                  <ArrowDown className="size-3" aria-hidden />
-                  <span>{viewText("DescendingDirection")}</span>
+                  <ArrowDown className="size-3 shrink-0" aria-hidden />
+                  <span>{dirs.desc}</span>
                 </button>
               </div>
               <Button
@@ -1270,12 +1289,22 @@ function ViewFieldVisibilityList({
                 <Settings2 className="size-3.5" aria-hidden />
               </Button>
             )}
-            <Switch
-              aria-label={visibleLabel(field.name)}
-              checked={!hidden.includes(id)}
-              disabled={disabled}
-              onCheckedChange={checked => toggle(id, checked === true)}
-            />
+            {table.primary === field.id ? (
+              <span
+                data-primary-field-badge=""
+                className="shrink-0 rounded-pill bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
+              >
+                {wt("PrimaryBadge")}
+              </span>
+            ) : (
+              <Switch
+                aria-label={visibleLabel(field.name)}
+                checked={!hidden.includes(id)}
+                disabled={disabled}
+                className={compact ? "scale-[0.85]" : undefined}
+                onCheckedChange={checked => toggle(id, checked === true)}
+              />
+            )}
             {!compact && (textButtons ? (
               <>
                 <Button disabled={disabled || index === 0} onClick={() => reorder(id, order[index - 1])}>
@@ -1315,12 +1344,17 @@ export function NewFieldPopover({
 }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
   const [kind, setKind] = useState<Kind>("text");
   const [typeQuery, setTypeQuery] = useState("");
   const [relationTarget, setRelationTarget] = useState<string>();
+  const [draftOptions, setDraftOptions] = useState<Array<{ key: number; name: string; color: (typeof colors)[number] }>>([]);
+  const optionKeyRef = useRef(1);
 
   const clean = normalizeSchemaName(name);
   const duplicate = Boolean(clean && table.fields.some((f) => f.name === clean));
+  const isOptionField = kind === "select" || kind === "multiSelect";
+  const isSystemField = kind === "createdAt" || kind === "updatedAt" || kind === "createdBy" || kind === "updatedBy";
   const filteredGroups = useMemo(() => {
     const q = typeQuery.trim().toLowerCase();
     return FIELD_TYPE_GROUPS.map((group) => ({
@@ -1331,23 +1365,48 @@ export function NewFieldPopover({
     })).filter((group) => group.kinds.length > 0);
   }, [typeQuery]);
 
+  const addDraftOption = () => {
+    const key = optionKeyRef.current++;
+    const color = colors[(key - 1) % colors.length] ?? "default";
+    setDraftOptions((prev) => [...prev, { key, name: "", color }]);
+  };
+
+  const resetForm = () => {
+    setName("");
+    setDescription("");
+    setKind("text");
+    setTypeQuery("");
+    setRelationTarget(undefined);
+    setDraftOptions([]);
+  };
+
   const submit = () => {
     if (tools.busy || !clean || duplicate || (kind === "relation" && !relationTarget)) return;
+    const preparedOptions = isOptionField
+      ? draftOptions
+          .map((item) => ({ name: normalizeSchemaName(item.name), color: item.color }))
+          .filter((item) => Boolean(item.name))
+      : [];
+    const config: Schemas["http.TableConfigInput"] | undefined =
+      kind === "relation" && relationTarget
+        ? { table: relationTarget }
+        : preparedOptions.length > 0
+          ? { options: preparedOptions }
+          : undefined;
+    const cleanDesc = description.trim();
     tools.add(
       undefined,
       undefined,
       {
         name: clean,
         kind,
-        ...(kind === "relation" && relationTarget ? { config: { table: relationTarget } } : {}),
+        ...(cleanDesc ? { description: cleanDesc } : {}),
+        ...(config ? { config } : {}),
       },
       { keepPanel },
     );
     setOpen(false);
-    setName("");
-    setKind("text");
-    setTypeQuery("");
-    setRelationTarget(undefined);
+    resetForm();
     onCreated?.();
   };
 
@@ -1362,83 +1421,183 @@ export function NewFieldPopover({
       }}
     >
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent align="start" aria-label={wt("NewField")} className="w-80 p-3">
-        <div className="grid gap-2.5">
-          <div className="text-xs font-semibold text-foreground">{wt("AddField")}</div>
-          <Input
-            autoFocus
-            aria-label={wt("PropertyName")}
-            placeholder={wt("PropertyName")}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                submit();
-              }
-            }}
-          />
-          {duplicate && <p role="alert" className="text-xs text-destructive">{wt("DuplicateProperty")}</p>}
-          <div className="relative flex items-center">
-            <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" />
-            <Input
-              aria-label={wt("SearchFieldTypes")}
-              placeholder={wt("SearchFieldTypes")}
-              value={typeQuery}
-              onChange={(event) => setTypeQuery(event.target.value)}
-              className="h-7 pl-7 text-xs"
-            />
-          </div>
-          <div role="listbox" aria-label={wt("FieldType")} className="max-h-52 space-y-2 overflow-y-auto rounded-control border border-border-subtle p-1.5">
-            {filteredGroups.map((group) => (
-              <div key={group.labelKey} className="space-y-0.5">
-                <div className="px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                  {wt(group.labelKey)}
+      <PopoverContent
+        align="start"
+        aria-label={wt("NewField")}
+        data-new-field-popover=""
+        className="@container/new-field w-[min(540px,calc(100vw-2rem))] overflow-hidden p-0"
+      >
+        <div className="grid grid-cols-1 @min-[480px]/new-field:grid-cols-[208px_minmax(0,1fr)]">
+          <div className="flex max-h-[420px] flex-col border-b border-border-subtle @min-[480px]/new-field:border-r @min-[480px]/new-field:border-b-0">
+            <div className="relative flex h-10 shrink-0 items-center border-b border-border-subtle px-2.5">
+              <Search aria-hidden className="pointer-events-none absolute left-4 size-3.5 text-muted-foreground" />
+              <Input
+                aria-label={wt("SearchFieldTypes")}
+                placeholder={wt("SearchFieldTypes")}
+                value={typeQuery}
+                onChange={(event) => setTypeQuery(event.target.value)}
+                className="h-7 border-0 bg-transparent pl-6 text-xs shadow-none inset-ring-0 focus-visible:ring-0"
+              />
+            </div>
+            <div role="listbox" aria-label={wt("FieldType")} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-1.5">
+              {filteredGroups.map((group) => (
+                <div key={group.labelKey} className="space-y-0.5">
+                  <div className="px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    {wt(group.labelKey)}
+                  </div>
+                  {group.kinds.map((k) => {
+                    const selected = kind === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => {
+                          setKind(k);
+                          if (k !== "relation") setRelationTarget(undefined);
+                          if (k !== "select" && k !== "multiSelect") setDraftOptions([]);
+                        }}
+                        className={`flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs transition-colors ${selected ? "bg-selected font-medium text-foreground" : "text-foreground hover:bg-hover"}`}
+                      >
+                        <FieldIcon kind={k} className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 flex-1 truncate">{tableFieldTerm(k)}</span>
+                        {selected && <Check className="size-3.5 shrink-0 text-foreground" aria-hidden />}
+                      </button>
+                    );
+                  })}
                 </div>
-                {group.kinds.map((k) => {
-                  const selected = kind === k;
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      onClick={() => {
-                        setKind(k);
-                        if (k !== "relation") setRelationTarget(undefined);
-                      }}
-                      className={`flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs transition-colors ${selected ? "bg-selected font-medium text-foreground" : "text-foreground hover:bg-hover"}`}
-                    >
-                      <FieldIcon kind={k} className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate">{tableFieldTerm(k)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-            {filteredGroups.length === 0 && (
-              <p className="px-2 py-2 text-center text-xs text-muted-foreground">{wt("NoMatches")}</p>
-            )}
+              ))}
+              {filteredGroups.length === 0 && (
+                <p className="px-2 py-3 text-center text-xs text-muted-foreground">{wt("NoMatches")}</p>
+              )}
+            </div>
           </div>
-          {kind === "relation" && (
-            <TablePickerCombobox
-              value={relationTarget}
-              currentTablePath={table.path}
-              onChange={setRelationTarget}
-            />
-          )}
-          <div className="flex justify-end gap-1.5 pt-1">
-            <Button type="button" size="sm" variant="outline" onClick={() => setOpen(false)}>
-              {wt("Cancel")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={tools.busy || !clean || duplicate || (kind === "relation" && !relationTarget)}
-              onClick={submit}
-            >
-              {wt("AddField")}
-            </Button>
+
+          <div className="flex min-w-0 flex-col">
+            <div className="grid min-w-0 flex-1 gap-3.5 overflow-y-auto p-4">
+              <div className="flex items-center gap-2">
+                <span className="grid size-7 shrink-0 place-items-center rounded-control bg-muted text-muted-foreground">
+                  <FieldIcon kind={kind} className="size-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-foreground">{tableFieldTerm(kind)}</div>
+                  <div className="text-[11px] text-muted-foreground">{wt("AddField")}</div>
+                </div>
+              </div>
+
+              <div className="grid gap-1">
+                <label className="text-xs font-medium text-muted-foreground">{wt("PropertyName")}</label>
+                <Input
+                  autoFocus
+                  aria-label={wt("PropertyName")}
+                  placeholder={wt("PropertyName")}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      submit();
+                    }
+                  }}
+                />
+                {duplicate && <p role="alert" className="text-xs text-destructive">{wt("DuplicateProperty")}</p>}
+              </div>
+
+              {isOptionField && (
+                <div className="grid gap-1.5">
+                  <span className="text-xs font-medium text-muted-foreground">{wt("FieldOptionsHeading")}</span>
+                  <div className="grid gap-1.5">
+                    {draftOptions.map((opt, idx) => {
+                      const colorIdx = Math.max(0, colors.indexOf(opt.color));
+                      return (
+                        <div key={opt.key} className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            aria-label={`${wt("OptionColors")} ${idx + 1}`}
+                            onClick={() => {
+                              const nextColor = colors[(colorIdx + 1) % colors.length] ?? "default";
+                              setDraftOptions((prev) =>
+                                prev.map((entry) => (entry.key === opt.key ? { ...entry, color: nextColor } : entry)),
+                              );
+                            }}
+                            className={`size-5 shrink-0 rounded-[5px] ${optionClasses[colorIdx] ?? optionClasses[0]}`}
+                          />
+                          <Input
+                            aria-label={`${wt("FieldOptionsHeading")} ${idx + 1}`}
+                            placeholder={wt("AddOption")}
+                            value={opt.name}
+                            onChange={(event) => {
+                              const val = event.target.value;
+                              setDraftOptions((prev) =>
+                                prev.map((entry) => (entry.key === opt.key ? { ...entry, name: val } : entry)),
+                              );
+                            }}
+                            className="h-7 flex-1 text-xs"
+                          />
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={wt("Remove")}
+                            onClick={() => setDraftOptions((prev) => prev.filter((entry) => entry.key !== opt.key))}
+                            className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
+                          >
+                            <X className="size-3.5" aria-hidden />
+                          </Button>
+                        </div>
+                      );
+                    })}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={addDraftOption}
+                      className="h-7 justify-start gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <Plus className="size-3.5" aria-hidden />
+                      {wt("AddOption")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {kind === "relation" && (
+                <TablePickerCombobox
+                  value={relationTarget}
+                  currentTablePath={table.path}
+                  onChange={setRelationTarget}
+                />
+              )}
+
+              {!isSystemField && (
+                <div className="grid gap-1">
+                  <label className="text-xs font-medium text-muted-foreground">{wt("Description")}</label>
+                  <Textarea
+                    rows={2}
+                    aria-label={wt("Description")}
+                    placeholder={wt("FieldDescriptionPlaceholder")}
+                    value={description}
+                    onChange={(event) => setDescription(event.target.value)}
+                    className="text-xs"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-1.5 border-t border-border-subtle px-4 py-2.5">
+              <Button type="button" size="sm" variant="outline" onClick={() => setOpen(false)}>
+                {wt("Cancel")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={tools.busy || !clean || duplicate || (kind === "relation" && !relationTarget)}
+                onClick={submit}
+              >
+                {wt("AddField")}
+              </Button>
+            </div>
           </div>
         </div>
       </PopoverContent>
@@ -1493,41 +1652,35 @@ export function FieldConfigPopover({
         className="w-76 max-h-[min(70vh,32rem)] overflow-y-auto p-2.5"
       >
         <div className="grid gap-2">
-          <div className="relative flex items-center">
-            <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" />
-            <Input
-              aria-label={wt("SearchFields")}
-              placeholder={wt("SearchFields")}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              className="h-7 pl-7 text-xs"
-            />
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex min-w-0 flex-1 items-center">
+              <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" />
+              <Input
+                aria-label={wt("SearchFields")}
+                placeholder={wt("SearchFields")}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                className="h-7 pl-7 text-xs"
+              />
+            </div>
+            {hiddenCount > 0 && (
+              <span data-fields-hidden-summary="" className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                {formatMessage(wt("FieldsHiddenCount"), { count: hiddenCount })}
+              </span>
+            )}
           </div>
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>{wt("FieldConfig")}</span>
-            <div className="flex items-center gap-2">
+          {hiddenCount > 0 && (
+            <div className="flex items-center justify-end text-xs text-muted-foreground">
               <button
                 type="button"
-                disabled={tools.busy || hiddenCount === 0}
+                disabled={tools.busy}
                 onClick={() => tools.patchView({ hidden: [] }, view)}
                 className="hover:text-foreground disabled:opacity-40"
               >
                 {wt("ShowAllFields")}
               </button>
-              <button
-                type="button"
-                disabled={tools.busy || shownCount <= 1}
-                onClick={() => {
-                  const keep = table.primary ?? view.view.fieldOrder[0];
-                  const nextHidden = view.view.fieldOrder.filter((id) => id !== keep);
-                  tools.patchView({ hidden: nextHidden }, view);
-                }}
-                className="hover:text-foreground disabled:opacity-40"
-              >
-                {wt("HideAllFields")}
-              </button>
             </div>
-          </div>
+          )}
           <ViewFieldVisibilityList
             table={table}
             order={view.view.fieldOrder}

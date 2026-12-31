@@ -180,6 +180,7 @@ export function DocumentEditor({
     );
   };
   const [findOpen, setFindOpen] = useState(false);
+  const [metaCollapsed, setMetaCollapsed] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findActiveIndex, setFindActiveIndex] = useState(0);
   const [findScrollTrigger, setFindScrollTrigger] = useState(0);
@@ -779,80 +780,119 @@ export function DocumentEditor({
                 )}
                 {node.updatedAt && <span aria-hidden className="text-faint">·</span>}
                 <span>{formatMessage(t("DocWordCount"), { count: wordCount })}</span>
-              </div>
-              {(!locked || metaTags.length > 0 || metaDescription) && (
-                <div data-doc-meta-strip="" className="flex flex-col gap-1.5 pt-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {metaTags.map((tag) => (
-                      <NodeTagPill
-                        key={tag}
-                        tag={tag}
-                        onRemove={
-                          !locked && node.id
-                            ? () => {
-                                const nextTags = metaTags.filter((item) => item !== tag);
-                                setMetaTags(nextTags);
-                                enqueueWorkspaceNodeMetaUpdate(
-                                  { nodeID: node.id },
-                                  { tags: nextTags },
-                                  {
-                                    onSettled: (updated, isLatest) => {
-                                      if (!isLatest) return;
-                                      setMetaTags(updated.tags ?? nextTags);
-                                      if (queryClient) {
-                                        void queryClient.invalidateQueries({ queryKey: workspaceKeys.summary() });
-                                        void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
-                                        void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
-                                        void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
-                                      }
-                                    },
-                                    onError: (err) => toast.error(errorMessage(err)),
-                                  },
-                                );
-                              }
-                            : undefined
-                        }
-                      />
-                    ))}
-                    {!locked && node.id && (
-                      <NodeTagPopover
-                        nodeID={node.id}
-                        tags={metaTags}
-                        onSaved={setMetaTags}
-                        trigger={
-                          <button
-                            type="button"
-                            aria-label={t("LibraryEditTags")}
-                            className="inline-flex h-5 items-center gap-1 rounded-pill border border-dashed border-border px-2 text-[11px] text-muted-foreground transition-colors hover:border-border-subtle hover:bg-hover hover:text-foreground"
-                          >
-                            <Plus className="size-3" aria-hidden />
-                            <span>{t("LibraryNoTags")}</span>
-                          </button>
-                        }
-                      />
+                {metaCollapsed && metaTags.length > 0 && (
+                  <>
+                    <span aria-hidden className="text-faint">·</span>
+                    <span>{formatMessage(t("DocMetaTagsCount"), { count: metaTags.length })}</span>
+                  </>
+                )}
+                {(!locked || metaTags.length > 0 || metaDescription) && (
+                  <button
+                    type="button"
+                    data-doc-meta-toggle=""
+                    aria-expanded={!metaCollapsed}
+                    aria-label={t(metaCollapsed ? "DocMetaToggleExpand" : "DocMetaToggleCollapse")}
+                    onClick={() => setMetaCollapsed((prev) => !prev)}
+                    className="ml-auto inline-flex h-5 items-center gap-1 rounded-control px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                  >
+                    <span>{t(metaCollapsed ? "DocMetaToggleExpand" : "DocMetaToggleCollapse")}</span>
+                    {metaCollapsed ? (
+                      <ChevronDown className="size-3" aria-hidden />
+                    ) : (
+                      <ChevronUp className="size-3" aria-hidden />
                     )}
+                  </button>
+                )}
+              </div>
+              {!metaCollapsed && (!locked || metaTags.length > 0 || metaDescription) && (
+                <div data-doc-meta-strip="" className="flex flex-col gap-1.5 pt-1">
+                  <div className="flex items-start gap-2">
+                    <span className="w-12 shrink-0 pt-0.5 text-[11px] font-medium text-muted-foreground">
+                      {t("TableTagsLabel")}
+                    </span>
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                      {metaTags.map((tag) => (
+                        <NodeTagPill
+                          key={tag}
+                          tag={tag}
+                          onRemove={
+                            !locked && node.id
+                              ? () => {
+                                  const nextTags = metaTags.filter((item) => item !== tag);
+                                  setMetaTags(nextTags);
+                                  enqueueWorkspaceNodeMetaUpdate(
+                                    { nodeID: node.id },
+                                    { tags: nextTags },
+                                    {
+                                      onSettled: (updated, isLatest) => {
+                                        if (!isLatest) return;
+                                        setMetaTags(updated.tags ?? nextTags);
+                                        if (queryClient) {
+                                          void queryClient.invalidateQueries({ queryKey: workspaceKeys.summary() });
+                                          void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+                                          void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
+                                          void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
+                                        }
+                                      },
+                                      onError: (err) => toast.error(errorMessage(err)),
+                                    },
+                                  );
+                                }
+                              : undefined
+                          }
+                        />
+                      ))}
+                      {!locked && node.id && (
+                        <NodeTagPopover
+                          nodeID={node.id}
+                          tags={metaTags}
+                          onSaved={setMetaTags}
+                          trigger={
+                            <button
+                              type="button"
+                              aria-label={t("LibraryEditTags")}
+                              className="inline-flex h-5 items-center gap-1 rounded-pill border border-dashed border-border px-2 text-[11px] text-muted-foreground transition-colors hover:border-border-subtle hover:bg-hover hover:text-foreground"
+                            >
+                              <Plus className="size-3" aria-hidden />
+                              <span>{t("LibraryNoTags")}</span>
+                            </button>
+                          }
+                        />
+                      )}
+                    </div>
                   </div>
-                  {!locked && node.id ? (
-                    <textarea
-                      ref={metaDescTextareaRef}
-                      rows={1}
-                      aria-label={t("LibrarySummaryLabel")}
-                      placeholder={t("LibrarySummaryPlaceholder")}
-                      value={metaDescription}
-                      disabled={savingMetaDesc}
-                      onChange={(e) => setMetaDescription(e.target.value)}
-                      onBlur={() => void commitMetaDescription()}
-                      onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing) return;
-                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                          e.preventDefault();
-                          e.currentTarget.blur();
-                        }
-                      }}
-                      className="min-h-7 w-full resize-none rounded-control bg-transparent px-1.5 py-1 text-xs leading-5 text-muted-foreground transition-colors outline-none placeholder:text-faint hover:bg-hover/60 focus:bg-muted/60 focus:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-                    />
-                  ) : metaDescription ? (
-                    <p className="whitespace-pre-wrap text-xs leading-5 text-muted-foreground">{metaDescription}</p>
+                  {(!locked && node.id) || metaDescription ? (
+                    <div className="flex items-start gap-2">
+                      <span className="w-12 shrink-0 pt-1 text-[11px] font-medium text-muted-foreground">
+                        {t("LibrarySummaryLabel")}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        {!locked && node.id ? (
+                          <textarea
+                            ref={metaDescTextareaRef}
+                            rows={1}
+                            aria-label={t("LibrarySummaryLabel")}
+                            placeholder={t("LibrarySummaryPlaceholder")}
+                            value={metaDescription}
+                            disabled={savingMetaDesc}
+                            onChange={(e) => setMetaDescription(e.target.value)}
+                            onBlur={() => void commitMetaDescription()}
+                            onKeyDown={(e) => {
+                              if (e.nativeEvent.isComposing) return;
+                              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                                e.preventDefault();
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            className="min-h-7 w-full resize-none rounded-control bg-transparent px-1.5 py-1 text-xs leading-5 text-muted-foreground transition-colors outline-none placeholder:text-faint hover:bg-hover/60 focus:bg-muted/60 focus:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                          />
+                        ) : (
+                          <p className="whitespace-pre-wrap py-1 text-xs leading-5 text-muted-foreground">
+                            {metaDescription}
+                          </p>
+                        )}
+                      </div>
+                    </div>
                   ) : null}
                 </div>
               )}

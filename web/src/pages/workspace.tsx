@@ -857,8 +857,8 @@ function WorkspaceContent({
           : undefined;
 
   const pageCrumbs: NonNullable<ComponentProps<typeof PageHeader>["crumbs"]> = [
-    { label: shellText("ShellLibrary"), onClick: () => navigate("/workspace"), icon: <BookOpen aria-hidden className="size-3.5" /> },
-    ...folders.map(f => ({ label: f.name, onClick: () => openFolder(f), icon: <Folder aria-hidden className="size-3.5" /> })),
+    { label: shellText("ShellLibrary"), onClick: () => navigate("/workspace") },
+    ...folders.map(f => ({ label: f.name, onClick: () => openFolder(f) })),
     ...(rowPage ? [{ label: nodeTitle, onClick: () => openTableRow() }] : []),
   ];
 

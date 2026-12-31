@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useElementScrollRestoration, useRouter, type AnyRouter } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Check, ChevronDown, ChevronUp, Plus, Rows3, Search, Settings, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, Rows3, Search, Settings, X } from "lucide-react";
 import { toast } from "sonner";
 import { FilePreviewDrawer } from "@/components/files/file-preview-drawer";
 import {
@@ -164,13 +164,29 @@ export function computeSelectionStats(
   return { cellCount, nonEmptyCount, numericOnly: false };
 }
 
-function DensityGlyph({ lines }: { lines: number }) {
+function RowHeightThumbnail({ density }: { density: RowDensity }) {
+  const dividers =
+    density === "short"
+      ? "M1 10H43M1 20H43M1 30H43"
+      : density === "medium"
+        ? "M1 14H43M1 27H43"
+        : density === "tall"
+          ? "M1 20H43"
+          : "";
+  const lines =
+    density === "short"
+      ? "M6 5H30M6 15H34M6 25H26M6 35H32"
+      : density === "medium"
+        ? "M6 6H30M6 10H22M6 19H34M6 23H24M6 32H28"
+        : density === "tall"
+          ? "M6 6H32M6 11H28M6 15H20M6 26H34M6 31H26M6 35H18"
+          : "M6 8H34M6 14H30M6 20H32M6 26H24M6 32H18";
   return (
-    <span aria-hidden="true" className="inline-flex h-4 w-4 shrink-0 flex-col justify-center gap-[2px] text-muted-foreground">
-      {Array.from({ length: lines }, (_, idx) => (
-        <span key={idx} className="block h-[1.5px] w-full rounded-full bg-current" />
-      ))}
-    </span>
+    <svg aria-hidden="true" width="44" height="40" viewBox="0 0 44 40" className="block shrink-0">
+      <rect x="0.5" y="0.5" width="43" height="39" rx="4" fill="var(--background)" stroke="var(--border)" />
+      {dividers && <path d={dividers} stroke="var(--border)" fill="none" />}
+      <path d={lines} stroke="var(--muted-foreground)" strokeWidth="2" strokeLinecap="round" fill="none" />
+    </svg>
   );
 }
 const IS_JSDOM = typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent);
@@ -3404,6 +3420,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
               request={filterRequest}
               onRequestHandled={() => setFilterRequest(undefined)}
               totalCount={layout === "table" ? count : nonTableTotalCount}
+              unfilteredTotal={unfilteredTableTotal}
             />
           )}
           {!preview && <SortPopover table={table} view={view} tools={tools} />}
@@ -3430,20 +3447,31 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
                   <span className="@max-[1120px]/table-bar:hidden">{wt("RowHeight")}</span>
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
-                <DropdownMenuLabel>{wt("RowHeight")}</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                {DENSITY_OPTIONS.map(option => (
-                  <DropdownMenuItem key={option.value} onSelect={() => viewSession.setDensity(option.value)}>
-                    <span className="flex w-full items-center justify-between gap-2.5">
-                      <span className="flex items-center gap-2">
-                        <DensityGlyph lines={option.lines} />
-                        <span>{wt(option.labelKey)}</span>
-                      </span>
-                      {viewSession.density === option.value && <Check className="size-3.5 text-primary" aria-hidden />}
-                    </span>
-                  </DropdownMenuItem>
-                ))}
+              <DropdownMenuContent align="end" className="w-[288px] p-2">
+                <DropdownMenuLabel className="px-1 pt-0 pb-1.5 text-xs font-medium text-muted-foreground">
+                  {wt("RowHeight")}
+                </DropdownMenuLabel>
+                <div data-row-height-tiles="" className="grid grid-cols-4 gap-1.5">
+                  {DENSITY_OPTIONS.map(option => {
+                    const selected = viewSession.density === option.value;
+                    return (
+                      <DropdownMenuItem
+                        key={option.value}
+                        data-density-tile={option.value}
+                        data-selected={selected ? "true" : undefined}
+                        onSelect={() => viewSession.setDensity(option.value)}
+                        className={`flex flex-col items-center justify-center gap-1.5 rounded-control px-1 py-2 text-center text-xs ${
+                          selected
+                            ? "bg-primary-soft font-medium text-foreground ring-1 ring-primary/35"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <RowHeightThumbnail density={option.value} />
+                        <span className="truncate">{wt(option.labelKey)}</span>
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </div>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -3897,37 +3925,39 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
         )}
         <div
           data-table-status-bar=""
-          className={layout === "table" ? "flex h-7 shrink-0 items-center justify-between gap-3 border-t border-grid-line bg-background px-3 text-xs text-muted-foreground tabular-nums" : "hidden"}
+          className={layout !== "plugin" ? "flex h-7 shrink-0 items-center justify-between gap-3 border-t border-grid-line bg-background px-3 text-xs text-muted-foreground tabular-nums" : "hidden"}
           aria-live="polite"
         >
           <span>
-            {layout === "table"
+            {layout !== "plugin"
               ? (() => {
+                  const activeCount = layout === "table" ? count : (nonTableTotalCount ?? unfilteredTableTotal);
+                  if (activeCount === undefined) return "";
                   const baseCount =
-                    preview && !hasActiveFilter && matchedRows.length < count
+                    layout === "table" && preview && !hasActiveFilter && matchedRows.length < activeCount
                       ? formatMessage(wt("RecordCountLoaded"), {
                           loaded: formatInteger(matchedRows.length, locale),
-                          total: formatInteger(count, locale),
+                          total: formatInteger(activeCount, locale),
                         })
                       : hasActiveFilter
-                        ? unfilteredTableTotal !== undefined && unfilteredTableTotal >= count
+                        ? unfilteredTableTotal !== undefined && unfilteredTableTotal >= activeCount
                           ? formatMessage(wt("RecordCountFiltered"), {
-                              filtered: formatInteger(count, locale),
+                              filtered: formatInteger(activeCount, locale),
                               total: formatInteger(unfilteredTableTotal, locale),
                             })
                           : formatMessage(wt("RecordCountFilteredOnly"), {
-                              count: formatInteger(count, locale),
+                              count: formatInteger(activeCount, locale),
                             })
-                        : count === 1
+                        : activeCount === 1
                           ? wt("RecordCountOne")
-                          : formatMessage(wt("RecordCount"), { count: formatInteger(count, locale) });
-                  return selectedFullRows.length > 0
+                          : formatMessage(wt("RecordCount"), { count: formatInteger(activeCount, locale) });
+                  return layout === "table" && selectedFullRows.length > 0
                     ? `${baseCount} · ${formatMessage(wt("SelectedRows"), { count: selectedFullRows.length })}`
                     : baseCount;
                 })()
               : ""}
           </span>
-          {selectionStats && (
+          {layout === "table" && selectionStats && (
             <span data-selection-stats="" className="flex items-center gap-2 truncate text-xs text-muted-foreground">
               <span>{formatMessage(wt("SelectionCellsCount"), { count: selectionStats.cellCount })}</span>
               <span>·</span>

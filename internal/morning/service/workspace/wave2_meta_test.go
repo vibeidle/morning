@@ -410,7 +410,7 @@ func TestWave2TableSchemaIncludeSampleRespectsMaxPageBudget(t *testing.T) {
 func TestExtractMarkdownHeadings(t *testing.T) {
 	t.Parallel()
 	md := "# Heading One\n\n```md\n# Inside Fence\nNot Setext\n===\n```\n\nSetext H2\n---------\n\n### Deep Heading ###\n"
-	lines, headings := ExtractMarkdownHeadings(md)
+	lines, headings := model.ExtractMarkdownHeadings(md)
 	if lines != 12 {
 		t.Fatalf("totalLines = %d, want 12", lines)
 	}

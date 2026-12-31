@@ -90,9 +90,19 @@ func (s *Store) initWorkspace(ctx context.Context) error {
 	return nil
 }
 
-// backfillWorkspaceTableUpdatedAt idempotently aligns legacy table nodes' updated_at with their latest row update without touching revision.
+const settingWorkspaceTableUpdatedAtV6 = "v6_table_updated_at_backfilled"
+
+// backfillWorkspaceTableUpdatedAt runs once per database (guarded by kv_store) to align legacy table nodes'
+// updated_at with their latest row update without touching revision.
 func (s *Store) backfillWorkspaceTableUpdatedAt(ctx context.Context) error {
-	return s.handle.Write().WithContext(ctx).Exec(
+	done, err := s.migrationDone(ctx, settingWorkspaceTableUpdatedAtV6)
+	if err != nil {
+		return err
+	}
+	if done {
+		return nil
+	}
+	if err := s.handle.Write().WithContext(ctx).Exec(
 		`UPDATE workspace_nodes
 		 SET updated_at = (SELECT MAX(r.updated_at) FROM workspace_rows r WHERE r.table_id = workspace_nodes.id)
 		 WHERE kind = 'table'
@@ -100,7 +110,10 @@ func (s *Store) backfillWorkspaceTableUpdatedAt(ctx context.Context) error {
 		     SELECT 1 FROM workspace_rows r
 		     WHERE r.table_id = workspace_nodes.id AND r.updated_at > workspace_nodes.updated_at
 		   )`,
-	).Error
+	).Error; err != nil {
+		return err
+	}
+	return s.markMigrationDone(ctx, settingWorkspaceTableUpdatedAtV6)
 }
 
 // migrateSQLiteWorkspaceRowsJSONB idempotently converts legacy SQLite TEXT workspace_rows.values to binary JSONB in 5,000-row chunks.
@@ -465,16 +478,6 @@ func (r WorkspaceNodeListRow) Node() model.WorkspaceNode {
 	}
 }
 
-// Children lists a bounded page of direct children in stable name order without loading content blobs.
-func (w *WorkspaceTx) Children(parent base.WorkspaceNodeID, after string, limit int) ([]model.WorkspaceNode, error) {
-	rows := []model.WorkspaceNode{}
-	if limit < 1 || limit > 100 {
-		return nil, model.WorkspaceFailure("limit_exceeded", "List limit must be 1..100")
-	}
-	err := w.tx.Omit("content").Where("parent_id = ? AND name > ?", parent, after).Order("name").Limit(limit).Find(&rows).Error
-	return rows, err
-}
-
 // ChildrenWithSize lists a bounded page of direct children with SQL octet_length(content) without loading content blobs.
 func (w *WorkspaceTx) ChildrenWithSize(parent base.WorkspaceNodeID, after string, limit int) ([]WorkspaceNodeListRow, error) {
 	if limit < 1 || limit > 100 {
@@ -538,25 +541,6 @@ func (w *WorkspaceTx) WorkspaceNodeItemCounts(dirIDs, tableIDs []base.WorkspaceN
 				out[r.ID] = r.Cnt
 			}
 		}
-	}
-	return out, nil
-}
-
-// NodeContents loads only the content column for the given node IDs.
-func (w *WorkspaceTx) NodeContents(ids []base.WorkspaceNodeID) (map[base.WorkspaceNodeID]string, error) {
-	out := make(map[base.WorkspaceNodeID]string, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
-	var rows []struct {
-		ID      base.WorkspaceNodeID `gorm:"column:id"`
-		Content string               `gorm:"column:content"`
-	}
-	if err := w.tx.Model(&model.WorkspaceNode{}).Select("id", "content").Where("id IN ?", ids).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	for _, r := range rows {
-		out[r.ID] = r.Content
 	}
 	return out, nil
 }

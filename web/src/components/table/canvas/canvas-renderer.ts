@@ -11,6 +11,7 @@ import { avatarSrc } from "@/components/source-avatar";
 import { avatarPalette, hueOf, initials } from "@/lib/utils";
 import { resolveOptionColorIndex } from "@/lib/workspace-fields";
 import { referenceKind } from "@/lib/workspace-rows";
+import { formatMessage } from "@/locales/format-message";
 import { tableText as wt } from "@/locales/workspace";
 import { auditKind, auditLabel, displayCellValue, displayedValue, optionKind, optionValue } from "../cell-surface";
 import { referenceCaptions, referenceIDs } from "../references";
@@ -1015,6 +1016,29 @@ function drawCellContent(
             );
             cursorX += drawnW + gap;
           }
+        }
+        return;
+      }
+
+      if (field.kind === "message") {
+        if (captions.length > 0) {
+          const allUnavailable = captions.every((cap) => Boolean(cap.unavailable));
+          const summaryLabel = allUnavailable
+            ? wt("ReferenceUnavailable")
+            : captions.length === 1
+              ? wt("MessageSingleShort")
+              : formatMessage(wt("MessageCountShort"), { count: captions.length });
+          drawReferencePill(
+            ctx,
+            tracker,
+            "message",
+            summaryLabel,
+            cursorX,
+            baselineY,
+            Math.max(0, availW),
+            palette,
+            allUnavailable,
+          );
         }
         return;
       }

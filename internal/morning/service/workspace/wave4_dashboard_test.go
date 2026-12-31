@@ -92,13 +92,13 @@ func TestWave4DashboardLifecycleAndKindEnumGuard(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			children, err := w.Children(dirNode.ID, "", 100)
+			children, err := w.ChildrenWithSize(dirNode.ID, "", 100)
 			if err != nil {
 				return err
 			}
 			for _, child := range children {
-				if child.Content != "" {
-					t.Fatalf("Children() leaked content for %s (%s)", child.Name, child.Kind)
+				if child.Node().Content != "" {
+					t.Fatalf("ChildrenWithSize() leaked content for %s (%s)", child.Name, child.Kind)
 				}
 			}
 			return nil

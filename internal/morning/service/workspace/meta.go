@@ -206,8 +206,3 @@ func (s *Service) Summary(ctx context.Context) (model.WorkspaceSummary, error) {
 	})
 	return out, err
 }
-
-// ExtractMarkdownHeadings scans Markdown lines outside fenced code blocks for ATX and Setext headings.
-func ExtractMarkdownHeadings(content string) (int, []model.MarkdownHeading) {
-	return model.ExtractMarkdownHeadings(content)
-}

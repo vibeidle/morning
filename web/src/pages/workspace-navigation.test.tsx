@@ -129,7 +129,7 @@ it("keeps the sort popover open after a newly selected sort commits", async () =
   await user.click(await screen.findByRole("option", { name: "Amount" }));
   await waitFor(() => expect(table.defaultView.view.sort).toEqual([{ field: "amount" }]));
   await waitFor(() => expect(new URLSearchParams(router.state.location.searchStr).get("viewETag")).toBe("dv2"));
-  expect(within(screen.getByRole("dialog")).getByRole("button", { name: /Descending|降序/ })).toBeTruthy();
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: tableText("SortDirNumberDesc") })).toBeTruthy();
 });
 
 it.each(["default", "follow"])("selects and routes to a surviving view after deleting the current %s view", async removed => {

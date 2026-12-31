@@ -385,7 +385,6 @@ export default function FilesPage() {
       <PageHeader
         title={shellText("ShellFilesAttachments")}
         crumbs={[{ label: shellText("ShellLibrary"), link: { to: "/workspace" } }]}
-        primary={isEmptyUnfiltered ? undefined : { label: filesText.chooseFiles, icon: Upload, disabled: isPending, onClick: choose }}
         more={[
           { label: filesText.importFromUrl, icon: Link2, onClick: () => setImportOpen(true) },
           ...(isAdmin ? [{ label: filesText.storageSettings, icon: HardDrive, link: { to: "/admin/storage" as const } }] : []),
@@ -441,33 +440,48 @@ export default function FilesPage() {
           className="min-w-44 flex-1 sm:max-w-72"
         />
 
-        <div className="ml-auto inline-flex shrink-0 items-center rounded-control bg-seg-track p-0.5">
-          <button
-            type="button"
-            aria-label={filesText.listView}
-            title={filesText.listView}
-            aria-pressed={viewMode === "list"}
-            onClick={() => { setViewMode("list"); writeStoredView("list"); }}
-            className={cn(
-              "inline-flex size-7 items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              viewMode === "list" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <LayoutList className="size-3.5" aria-hidden />
-          </button>
-          <button
-            type="button"
-            aria-label={filesText.gridView}
-            title={filesText.gridView}
-            aria-pressed={viewMode === "grid"}
-            onClick={() => { setViewMode("grid"); writeStoredView("grid"); }}
-            className={cn(
-              "inline-flex size-7 items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              viewMode === "grid" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <LayoutGrid className="size-3.5" aria-hidden />
-          </button>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {!list.isPending && !list.error && (
+            <span data-files-count="" className="text-xs text-muted-foreground tabular whitespace-nowrap">
+              {list.items.length === 1
+                ? filesText.fileCountOne
+                : formatMessage(filesText.fileCount, { count: list.items.length })}
+            </span>
+          )}
+          <div className="inline-flex shrink-0 items-center rounded-control bg-seg-track p-0.5">
+            <button
+              type="button"
+              aria-label={filesText.listView}
+              title={filesText.listView}
+              aria-pressed={viewMode === "list"}
+              onClick={() => { setViewMode("list"); writeStoredView("list"); }}
+              className={cn(
+                "inline-flex size-7 items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                viewMode === "list" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <LayoutList className="size-3.5" aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-label={filesText.gridView}
+              title={filesText.gridView}
+              aria-pressed={viewMode === "grid"}
+              onClick={() => { setViewMode("grid"); writeStoredView("grid"); }}
+              className={cn(
+                "inline-flex size-7 items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                viewMode === "grid" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <LayoutGrid className="size-3.5" aria-hidden />
+            </button>
+          </div>
+          {!isEmptyUnfiltered && (
+            <Button size="sm" disabled={isPending} onClick={choose} className="h-7 shrink-0 gap-1.5 px-2.5 text-xs">
+              <Upload className="size-3.5" aria-hidden />
+              {filesText.chooseFiles}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -564,14 +578,14 @@ export default function FilesPage() {
                           onClick={() => f.id && setSelectedID(f.id)}
                           aria-pressed={active}
                           className={cn(
-                            "group flex flex-col overflow-hidden rounded-card border bg-card text-left transition-colors outline-none hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring",
-                            active && "border-primary ring-2 ring-primary/30",
+                            "group flex flex-col overflow-hidden rounded-card p-1.5 text-left transition-colors outline-none hover:bg-hover/70 focus-visible:ring-2 focus-visible:ring-ring",
+                            active && "bg-primary-soft/60 ring-1 ring-primary/40",
                           )}
                         >
-                          <div className="aspect-[4/3] w-full overflow-hidden border-b">
+                          <div className="aspect-[4/3] w-full overflow-hidden rounded-control bg-muted/35">
                             <ImageThumb file={f} size="card" />
                           </div>
-                          <div className="grid gap-1 px-2.5 py-2">
+                          <div className="grid gap-1 px-1 pt-2 pb-0.5">
                             <span
                               className={cn(
                                 "truncate",

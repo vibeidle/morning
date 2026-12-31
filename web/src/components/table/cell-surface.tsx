@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useRef, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type TextareaHTMLAttributes } from "react";
-import { AlertTriangle, Check, CircleAlert, ExternalLink, PanelRightOpen, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, CircleAlert, ExternalLink, MessageSquare, PanelRightOpen, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input } from "@/components/ui/form";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/menu";
@@ -147,6 +147,26 @@ export function cellFace(
     if (ids.length === 1) return <OptionChip field={field} id={ids[0]} />;
     const shown = inPeek ? ids : ids.slice(0, 2);
     return <span data-cell-value className={`flex min-w-0 items-center gap-1 ${inPeek ? "flex-wrap" : "overflow-hidden"}`}>{shown.map(id => <OptionChip key={id} field={field} id={id} />)}{ids.length > shown.length && <span className="shrink-0 text-xs text-muted-foreground">+{ids.length - shown.length}</span>}</span>;
+  }
+  if (field.kind === "message" && !inPeek) {
+    const captions = referenceCaptions(field, referenceIDs(field, value), refs);
+    if (captions.length === 0) return null;
+    const allUnavailable = captions.every(cap => Boolean(cap.unavailable));
+    const label = allUnavailable
+      ? wt("ReferenceUnavailable")
+      : captions.length === 1
+        ? wt("MessageSingleShort")
+        : formatMessage(wt("MessageCountShort"), { count: captions.length });
+    return (
+      <span
+        data-cell-value
+        data-message-count-cell=""
+        className={`inline-flex max-w-full items-center gap-1 rounded-chip border border-border-subtle bg-muted/60 px-1.5 py-0.5 text-xs leading-4 whitespace-nowrap ${allUnavailable ? "text-faint" : "text-foreground"}`}
+      >
+        <MessageSquare className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="truncate tabular-nums">{label}</span>
+      </span>
+    );
   }
   if (referenceKind(field.kind)) return <ReferenceChips field={field} captions={referenceCaptions(field, referenceIDs(field, value), refs)} refs={refs} duplicates={duplicates} follow={inPeek} />;
   if (field.kind === "attachment") {

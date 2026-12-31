@@ -402,6 +402,14 @@ it("Wave 2: filters by URL source/channel, shows local disk notice, groups grid 
   await screen.findByText("roadmap.pdf");
   expect(fileQueries.some((q) => q.get("source") === "channel" && q.get("originChannelID") === "ch_feishu")).toBe(true);
   expect(document.querySelector("[data-local-storage-notice]")).toBeNull();
+  expect(document.querySelector("[data-files-count]")?.textContent).toBe(
+    formatMessage(filesText.fileCount, { count: 3 }),
+  );
+  const pageHeaderRegion = screen.queryByRole("region", { name: shellText("ShellPageHeader") });
+  if (pageHeaderRegion) {
+    expect(within(pageHeaderRegion).queryByRole("button", { name: filesText.chooseFiles })).toBeNull();
+  }
+  expect(screen.getByRole("button", { name: filesText.chooseFiles })).toBeTruthy();
 
   const headerTexts = [...document.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
   expect(headerTexts).toContain(filesText.fileColumn);
@@ -412,6 +420,9 @@ it("Wave 2: filters by URL source/channel, shows local disk notice, groups grid 
   const groups = [...document.querySelectorAll("[data-file-date-group]")].map((el) => el.getAttribute("data-file-date-group"));
   expect(new Set(groups).size).toBe(groups.length);
   expect(groups).toHaveLength(2);
-  expect(document.querySelector('[data-file-id="file_a"]')?.getAttribute("data-hash-name")).toBe("true");
+  const cardA = document.querySelector('[data-file-id="file_a"]');
+  expect(cardA?.getAttribute("data-hash-name")).toBe("true");
+  expect(cardA?.className).not.toContain("border ");
+  expect(cardA?.querySelector(".bg-muted\\/35")).not.toBeNull();
   expect(document.querySelector('[data-file-id="file_b"]')?.getAttribute("data-hash-name")).toBeNull();
 });

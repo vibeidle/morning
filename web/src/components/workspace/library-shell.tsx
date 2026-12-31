@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Clock, FileText, Folder, FolderOpen, Globe, HardDrive, Layers, Paperclip, Search, Table2, Upload, X } from "lucide-react";
+import { Clock, FileText, Folder, FolderOpen, HardDrive, Layers, Paperclip, Search, Table2, Upload, X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
+import { ChannelIcon } from "@/components/channel-icon";
 import { RegisterSubnavToggleContext } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
@@ -924,7 +925,7 @@ export function LibraryShell() {
                       : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
                   )}
                 >
-                  <Globe aria-hidden className="size-[15px] shrink-0" />
+                  <ChannelIcon type={ch.type} icon={ch.icon} size={15} tone="tinted" className="shrink-0" />
                   <span className="min-w-0 flex-1 truncate">{channelLabel(ch, ch.id)}</span>
                 </button>
               );
