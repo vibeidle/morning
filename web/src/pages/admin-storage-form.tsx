@@ -17,11 +17,11 @@ import {
   type StorageType,
 } from "@/components/settings/security-panel";
 import {
-  EntityIdentityHeader,
-  SettingsFormShell,
+  SettingsDedicatedFormPage,
+  SettingsEntityHeader,
   SettingsListCard,
   SettingsSwitchRow,
-} from "@/components/settings/settings-form-shell";
+} from "@/components/settings/settings-page-layout";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { useDirtyLeaveGuard } from "@/components/ui/dirty-leave-guard";
@@ -193,7 +193,7 @@ function StorageForm({ storage }: { storage?: Storage }) {
 
   return (
     <>
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={pageTitle}
         crumbs={[{ label: copy.title, link: { to: "/admin/storage" } }]}
         onSubmit={handleSubmit}
@@ -246,7 +246,7 @@ function StorageForm({ storage }: { storage?: Storage }) {
         }
       >
         {editing && storage && (
-          <EntityIdentityHeader
+          <SettingsEntityHeader
             icon={<HardDrive className="size-5" />}
             title={storage.name || storage.id}
             meta={
@@ -384,7 +384,7 @@ function StorageForm({ storage }: { storage?: Storage }) {
           </Field>
           {downloadFields.map(renderConfigField)}
         </FormSection>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
 
       {editing && storage && (
         <ConfirmDialog
@@ -414,18 +414,18 @@ export function AdminStorageEditPage() {
 
   if (storages.error) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={storageID}
         crumbs={[{ label: copy.title, link: { to: "/admin/storage" } }]}
       >
         <LoadError resource="storage" error={storages.error} onRetry={() => void storages.refetch()} />
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
   if (storages.isPending) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={storageID}
         crumbs={[{ label: copy.title, link: { to: "/admin/storage" } }]}
       >
@@ -433,13 +433,13 @@ export function AdminStorageEditPage() {
           <Skeleton className="h-12 w-64" />
           <Skeleton className="h-48 w-full" />
         </div>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
   if (!storage) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={copy.notFound}
         crumbs={[{ label: copy.title, link: { to: "/admin/storage" } }]}
       >
@@ -451,7 +451,7 @@ export function AdminStorageEditPage() {
             </Button>
           </div>
         </div>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 

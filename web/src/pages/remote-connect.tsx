@@ -5,10 +5,10 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { useRemotesCopy } from "@/components/remotes/connect-device-dialog";
 import {
-  EntityIdentityHeader,
-  SettingsFormShell,
+  SettingsDedicatedFormPage,
+  SettingsEntityHeader,
   SettingsListCard,
-} from "@/components/settings/settings-form-shell";
+} from "@/components/settings/settings-page-layout";
 import { Button } from "@/components/ui/button";
 import { useDirtyLeaveGuard } from "@/components/ui/dirty-leave-guard";
 import { Badge, ErrorState, LoadError, Skeleton, Spinner, type Tone } from "@/components/ui/display";
@@ -504,7 +504,7 @@ function RemoteConnectForm({
     : [{ label: copy.title, link: { to: "/admin/remotes" as const } }];
 
   const identityHeader = remote ? (
-    <EntityIdentityHeader
+    <SettingsEntityHeader
       icon={<Server className="size-5" />}
       title={remoteName!}
       meta={
@@ -518,7 +518,7 @@ function RemoteConnectForm({
 
   if (pairedDevice) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={copy.connectTitle}
         crumbs={[{ label: copy.title, link: { to: "/admin/remotes" } }]}
         footerRight={
@@ -547,13 +547,13 @@ function RemoteConnectForm({
         >
           {policyError ? <ErrorState error={policyError} /> : null}
         </FormSection>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
   if (cleanupResult) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={copy.cleanupPartialTitle}
         crumbs={crumbs}
         footerRight={
@@ -604,7 +604,7 @@ function RemoteConnectForm({
             </ul>
           </div>
         </FormSection>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
@@ -614,7 +614,7 @@ function RemoteConnectForm({
 
     if (candidate.identityUnchanged) {
       return (
-        <SettingsFormShell
+        <SettingsDedicatedFormPage
           title={copy.identityUnchangedTitle}
           crumbs={crumbs}
           leaveGuard={leaveGuard}
@@ -687,7 +687,7 @@ function RemoteConnectForm({
             {reconnectUnchanged.error && <ErrorState error={reconnectUnchanged.error} />}
             {updateUnchangedKey.error && <ErrorState error={updateUnchangedKey.error} />}
           </FormSection>
-        </SettingsFormShell>
+        </SettingsDedicatedFormPage>
       );
     }
 
@@ -725,7 +725,7 @@ function RemoteConnectForm({
     const replaceDisabledByLiveInbound = Boolean(candidate.previousStillConnected);
 
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={copy.identityChangedTitle}
         crumbs={crumbs}
         leaveGuard={leaveGuard}
@@ -1095,7 +1095,7 @@ function RemoteConnectForm({
         ) : (
           resolveIdentity.error && <ErrorState error={resolveIdentity.error} />
         )}
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
@@ -1112,7 +1112,7 @@ function RemoteConnectForm({
   };
 
   return (
-    <SettingsFormShell
+    <SettingsDedicatedFormPage
       title={remote ? formatMessage(copy.updateKeyTitle, { name: remoteName! }) : copy.connectTitle}
       crumbs={crumbs}
       onSubmit={handleSubmit}
@@ -1254,7 +1254,7 @@ function RemoteConnectForm({
       )}
 
       {(errKind === "invalid_input" || errKind === "unknown") && <ErrorState error={connect.error} />}
-    </SettingsFormShell>
+    </SettingsDedicatedFormPage>
   );
 }
 
@@ -1283,18 +1283,18 @@ export function RemoteConnectPage() {
 
   if (detailQuery.error) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={remoteID}
         crumbs={[{ label: copy.title, link: { to: "/admin/remotes" } }]}
       >
         <LoadError resource="remotes" error={detailQuery.error} onRetry={() => void detailQuery.refetch()} />
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
   if (detailQuery.isPending || (isReplaceMode && (replacePreviewQuery.isPending || replacePreviewQuery.isFetching))) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={detailQuery.data ? remoteDisplayName(detailQuery.data) : remoteID}
         crumbs={[{ label: copy.title, link: { to: "/admin/remotes" } }]}
       >
@@ -1302,13 +1302,13 @@ export function RemoteConnectPage() {
           <Skeleton className="h-12 w-64" />
           <Skeleton className="h-48 w-full" />
         </div>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
   if (!detailQuery.data) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={copy.deviceNotFound}
         crumbs={[{ label: copy.title, link: { to: "/admin/remotes" } }]}
       >
@@ -1320,13 +1320,13 @@ export function RemoteConnectPage() {
             </Button>
           </div>
         </div>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
   if (isReplaceMode && replacePreviewQuery.error) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={remoteDisplayName(detailQuery.data)}
         crumbs={[
           { label: copy.title, link: { to: "/admin/remotes" } },
@@ -1337,7 +1337,7 @@ export function RemoteConnectPage() {
         ]}
       >
         <LoadError resource="remotes" error={replacePreviewQuery.error} onRetry={() => void replacePreviewQuery.refetch()} />
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 

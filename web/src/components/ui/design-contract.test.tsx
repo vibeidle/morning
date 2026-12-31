@@ -2,16 +2,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, render, screen } from "@testing-library/react";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "tailwindcss";
 import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Th } from "@/components/common";
+import { SettingsPageContent } from "@/components/settings/settings-page-layout";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge, badgeVariants, StatusDot } from "@/components/ui/display";
-import { Checkbox, Field, FormRow, Input, Switch } from "@/components/ui/form";
+import { Checkbox, Field, FormAdvancedSection, FormRow, FormSection, Input, Switch } from "@/components/ui/form";
 import { TooltipProvider } from "@/components/ui/menu";
 import { readCanvasPalette } from "@/components/table/canvas/canvas-renderer";
 import { sectionToneClass } from "@/components/table/record-page-designer";
@@ -278,7 +279,7 @@ function addDecl(declarations: [string, string][], raw: string) {
 }
 
 function selectorMatches(element: Element, selector: string): boolean {
-  for (const part of selector.split(",").map((s) => s.trim())) {
+  for (const part of selector.split(/(?<!\\),/).map((s) => s.trim())) {
     if (!part) continue;
     try {
       if (element.matches(part)) return true;
@@ -340,6 +341,12 @@ function assertSingleBorderComposer(rules: CompiledRule[], outer: HTMLElement, t
 }
 
 const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) });
+
+/**
+ * TODO(ux-v4-integration): Remove this temporary single-file allowlist once Polish Pack 1
+ * adds autoCapitalize="none" autoCorrect="off" spellCheck={false} to webhook-form.tsx:815.
+ */
+const SEARCH_AUTOTEXT_TEMP_ALLOWLIST = new Set(["src/components/webhook-form.tsx"]);
 
 describe("design anti-drift contracts", () => {
   beforeEach(() => chooseLocale("en"));
@@ -1064,5 +1071,308 @@ async function findUndeclaredColorUtilities(files: Array<{ rel: string; content:
     expect(mutated.some((m) => m.startsWith("bg-info-soft"))).toBe(true);
     expect(mutated.some((m) => m.startsWith("text-info"))).toBe(true);
     expect(mutated.some((m) => m.startsWith("bg-surface"))).toBe(true);
+  });
+
+  function collectAllTsFiles(dir: string): string[] {
+    const out: string[] = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        out.push(...collectAllTsFiles(full));
+      } else if (/\.(ts|tsx)$/.test(entry.name)) {
+        out.push(full);
+      }
+    }
+    return out;
+  }
+
+  function findSettingsFormShellImports(relPath: string, sourceText: string): string[] {
+    const sf = ts.createSourceFile(
+      relPath,
+      sourceText,
+      ts.ScriptTarget.Latest,
+      true,
+      relPath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    );
+    const offenders: string[] = [];
+    const checkSpecifier = (spec: string, pos: number) => {
+      if (/(?:^|\/)settings-form-shell(?:\.[cm]?[jt]sx?)?$/.test(spec)) {
+        const { line } = sf.getLineAndCharacterOfPosition(pos);
+        offenders.push(`${relPath}:${line + 1} (${spec})`);
+      }
+    };
+    const visit = (node: ts.Node) => {
+      if (
+        (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+        node.moduleSpecifier &&
+        ts.isStringLiteral(node.moduleSpecifier)
+      ) {
+        checkSpecifier(node.moduleSpecifier.text, node.moduleSpecifier.getStart(sf));
+      } else if (
+        ts.isCallExpression(node) &&
+        (node.expression.kind === ts.SyntaxKind.ImportKeyword || node.expression.getText(sf) === "require")
+      ) {
+        const arg = node.arguments[0];
+        if (arg && ts.isStringLiteral(arg)) checkSpecifier(arg.text, arg.getStart(sf));
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    return offenders;
+  }
+
+  function findTableRowAfterInsetOffenders(relPath: string, sourceText: string): string[] {
+    const sf = ts.createSourceFile(relPath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const offenders: string[] = [];
+    const visit = (node: ts.Node, inTableRow: boolean) => {
+      const nextInTableRow =
+        inTableRow || (ts.isJsxElement(node) && jsxTagName(node.openingElement.tagName) === "tr");
+      if (nextInTableRow && (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))) {
+        const tokens = extractJsxClassTokens(node);
+        if (tokens.some((token) => token.includes("after:inset-0"))) {
+          const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+          offenders.push(`${relPath}:${line + 1} (<${jsxTagName(node.tagName)}>)`);
+        }
+      }
+      ts.forEachChild(node, (child) => visit(child, nextInTableRow));
+    };
+    visit(sf, false);
+    return offenders;
+  }
+
+  const DOC_WIDTH_TOKEN_RE = /^(?:[a-z0-9@[\]_./-]+:)*max-w-\(--doc-width\)$/;
+  const HORIZONTAL_PADDING_RE = /^(?:[a-z0-9@[\]_./-]+:)*(?:px|pl|pr|ps|pe|p)-(?!0(?:\b|$))\S+$/;
+
+  function findDocWidthHorizontalPaddingOffenders(relPath: string, sourceText: string): string[] {
+    const sf = ts.createSourceFile(relPath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const offenders: string[] = [];
+    const visit = (node: ts.Node) => {
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const tokens = extractJsxClassTokens(node);
+        const hasDocWidth = tokens.some((token) => DOC_WIDTH_TOKEN_RE.test(token));
+        const hasBoxContent = tokens.includes("box-content");
+        if (hasDocWidth && !hasBoxContent) {
+          const badPadding = tokens.filter((token) => HORIZONTAL_PADDING_RE.test(token));
+          if (badPadding.length > 0) {
+            const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+            offenders.push(`${relPath}:${line + 1} (${badPadding.join(", ")})`);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    return offenders;
+  }
+
+  function readJsxAttrStringValue(attr: ts.JsxAttribute): string | undefined {
+    if (!attr.initializer) return undefined;
+    if (ts.isStringLiteral(attr.initializer)) return attr.initializer.text;
+    if (ts.isJsxExpression(attr.initializer) && attr.initializer.expression) {
+      const expr = attr.initializer.expression;
+      if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text;
+    }
+    return undefined;
+  }
+
+  function readJsxAttrBoolValue(attr: ts.JsxAttribute): boolean | undefined {
+    if (!attr.initializer) return true;
+    if (ts.isJsxExpression(attr.initializer) && attr.initializer.expression) {
+      if (attr.initializer.expression.kind === ts.SyntaxKind.FalseKeyword) return false;
+      if (attr.initializer.expression.kind === ts.SyntaxKind.TrueKeyword) return true;
+    }
+    return undefined;
+  }
+
+  function findSearchInputAutoTextOffenders(relPath: string, sourceText: string): string[] {
+    const sf = ts.createSourceFile(relPath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const offenders: string[] = [];
+    const visit = (node: ts.Node) => {
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const tag = jsxTagName(node.tagName);
+        if (tag === "input" || tag === "Input") {
+          const attrs = new Map<string, ts.JsxAttribute>();
+          for (const prop of node.attributes.properties) {
+            if (ts.isJsxAttribute(prop)) attrs.set(prop.name.getText(sf), prop);
+          }
+          const typeAttr = attrs.get("type");
+          if (typeAttr && readJsxAttrStringValue(typeAttr) === "search") {
+            const missing: string[] = [];
+            const capAttr = attrs.get("autoCapitalize");
+            if (!capAttr || readJsxAttrStringValue(capAttr) !== "none") missing.push('autoCapitalize="none"');
+            const corAttr = attrs.get("autoCorrect");
+            if (!corAttr || readJsxAttrStringValue(corAttr) !== "off") missing.push('autoCorrect="off"');
+            const spellAttr = attrs.get("spellCheck");
+            if (!spellAttr || readJsxAttrBoolValue(spellAttr) !== false) missing.push("spellCheck={false}");
+            if (missing.length > 0) {
+              const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+              offenders.push(`${relPath}:${line + 1} (<${tag}> missing ${missing.join(", ")})`);
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    return offenders;
+  }
+
+  it("enforces a single canonical Settings skeleton module (no parallel settings-form-shell)", () => {
+    const legacyShellPath = join(srcRoot, "components/settings/settings-form-shell.tsx");
+    expect(existsSync(legacyShellPath), "settings-form-shell.tsx must be deleted").toBe(false);
+
+    const parallelShellFiles = readdirSync(join(srcRoot, "components/settings")).filter((name) =>
+      /form-shell/i.test(name),
+    );
+    expect(parallelShellFiles).toEqual([]);
+
+    const offenders: string[] = [];
+    for (const file of collectAllTsFiles(srcRoot)) {
+      const rel = relative(webRoot, file);
+      const content = readFileSync(file, "utf8");
+      offenders.push(...findSettingsFormShellImports(rel, content));
+    }
+    expect(offenders).toEqual([]);
+
+    expect(
+      findSettingsFormShellImports(
+        "src/pages/example.tsx",
+        `import { SettingsFormShell } from "@/components/settings/settings-form-shell";`,
+      ).length,
+    ).toBe(1);
+    expect(
+      findSettingsFormShellImports(
+        "src/pages/valid.tsx",
+        `import { SettingsDedicatedFormPage } from "@/components/settings/settings-page-layout";`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("forbids after:inset-0 inside table rows (<tr>) across production TSX sources", () => {
+    const offenders: string[] = [];
+    for (const file of collectSourceFiles(srcRoot)) {
+      if (!file.endsWith(".tsx")) continue;
+      const rel = relative(webRoot, file);
+      const content = readFileSync(file, "utf8");
+      offenders.push(...findTableRowAfterInsetOffenders(rel, content));
+    }
+    expect(offenders).toEqual([]);
+
+    expect(
+      findTableRowAfterInsetOffenders(
+        "src/pages/bad-table.tsx",
+        `export function T() { return <table><tbody><tr className="relative"><td><a className="after:absolute after:inset-0">Row</a></td></tr></tbody></table>; }`,
+      ).length,
+    ).toBe(1);
+    expect(
+      findTableRowAfterInsetOffenders(
+        "src/components/ok-list.tsx",
+        `export function L() { return <ul><li className="relative"><a className="after:absolute after:inset-0">Item</a></li></ul>; }`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("forbids border-box horizontal padding on max-w-(--doc-width) containers in settings and pages", () => {
+    const offenders: string[] = [];
+    for (const dir of [join(srcRoot, "components/settings"), join(srcRoot, "pages")]) {
+      for (const file of collectSourceFiles(dir)) {
+        if (!file.endsWith(".tsx")) continue;
+        const rel = relative(webRoot, file);
+        const content = readFileSync(file, "utf8");
+        offenders.push(...findDocWidthHorizontalPaddingOffenders(rel, content));
+      }
+    }
+    expect(offenders).toEqual([]);
+
+    expect(
+      findDocWidthHorizontalPaddingOffenders(
+        "src/pages/bad.tsx",
+        `export function X() { return <div className="mx-auto w-full max-w-(--doc-width) px-4 docked:px-8" />; }`,
+      ).length,
+    ).toBe(1);
+    expect(
+      findDocWidthHorizontalPaddingOffenders(
+        "src/pages/bad-p.tsx",
+        `export function X() { return <div className="mx-auto w-full max-w-(--doc-width) p-4" />; }`,
+      ).length,
+    ).toBe(1);
+    expect(
+      findDocWidthHorizontalPaddingOffenders(
+        "src/pages/good-calc.tsx",
+        `export function X() { return <div className="mx-auto w-[calc(100%-2rem)] max-w-(--doc-width) py-6 docked:w-[calc(100%-3rem)]" />; }`,
+      ),
+    ).toEqual([]);
+    expect(
+      findDocWidthHorizontalPaddingOffenders(
+        "src/pages/good-box-content.tsx",
+        `export function X() { return <div className="mx-auto box-content max-w-(--doc-width) px-6 py-7 sm:px-10" />; }`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("guards FormSection, FormAdvancedSection, and SettingsPageContent against CSS Grid track overflow with grid-cols-[minmax(0,1fr)]", async () => {
+    const view = render(
+      <SettingsPageContent>
+        <FormSection title="Preview">
+          <pre>wide-content</pre>
+        </FormSection>
+        <FormAdvancedSection title="Advanced" defaultOpen>
+          <pre>wide-advanced</pre>
+        </FormAdvancedSection>
+      </SettingsPageContent>,
+    );
+
+    const pageBody = view.container.querySelector<HTMLElement>("[data-settings-page-body]");
+    expect(pageBody).not.toBeNull();
+    expect([...pageBody!.classList]).toContain("min-w-0");
+    expect([...pageBody!.classList]).toContain("grid-cols-[minmax(0,1fr)]");
+
+    const section = view.container.querySelector<HTMLElement>("section");
+    expect(section).not.toBeNull();
+    expect([...section!.classList]).toContain("min-w-0");
+    expect([...section!.classList]).toContain("grid-cols-[minmax(0,1fr)]");
+
+    const advancedBody = view.container.querySelector<HTMLElement>("details > div");
+    expect(advancedBody).not.toBeNull();
+    expect([...advancedBody!.classList]).toContain("min-w-0");
+    expect([...advancedBody!.classList]).toContain("grid-cols-[minmax(0,1fr)]");
+
+    const rules = await compileUtilities(["grid-cols-[minmax(0,1fr)]"]);
+    const gridTemplate = cascadedValue(rules, pageBody!, "grid-template-columns");
+    expect(gridTemplate?.replace(/\s+/g, "")).toBe("minmax(0,1fr)");
+    view.unmount();
+  });
+
+  it('requires macOS auto-text guards (autoCapitalize="none", autoCorrect="off", spellCheck={false}) on all type="search" inputs', () => {
+    const offenders: string[] = [];
+    for (const file of collectSourceFiles(srcRoot)) {
+      if (!file.endsWith(".tsx")) continue;
+      const rel = relative(webRoot, file);
+      if (SEARCH_AUTOTEXT_TEMP_ALLOWLIST.has(rel)) continue;
+      const content = readFileSync(file, "utf8");
+      offenders.push(...findSearchInputAutoTextOffenders(rel, content));
+    }
+    expect(offenders).toEqual([]);
+
+    expect(
+      findSearchInputAutoTextOffenders(
+        "src/components/bad-search.tsx",
+        `export function S() { return <Input type="search" placeholder="Find" />; }`,
+      ),
+    ).toEqual([
+      'src/components/bad-search.tsx:1 (<Input> missing autoCapitalize="none", autoCorrect="off", spellCheck={false})',
+    ]);
+    expect(
+      findSearchInputAutoTextOffenders(
+        "src/components/bad-raw.tsx",
+        `export function S() { return <input type="search" autoCapitalize="none" spellCheck={false} />; }`,
+      ),
+    ).toEqual(['src/components/bad-raw.tsx:1 (<input> missing autoCorrect="off")']);
+    expect(
+      findSearchInputAutoTextOffenders(
+        "src/components/good-search.tsx",
+        `export function S() { return <Input type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} />; }`,
+      ),
+    ).toEqual([]);
   });
 });

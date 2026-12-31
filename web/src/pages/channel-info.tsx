@@ -923,7 +923,7 @@ function DisabledRemoteChannelView({
         title={snapshot.name}
         crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]}
       />
-      <div className="mx-auto grid w-full min-w-0 max-w-(--doc-width) content-start gap-5 px-4 py-5 docked:px-8 docked:py-7">
+      <div className="mx-auto grid w-[calc(100%-2rem)] min-w-0 max-w-(--doc-width) grid-cols-[minmax(0,1fr)] content-start gap-5 py-5 docked:w-[calc(100%-3rem)] docked:py-7">
         <div className="flex flex-wrap items-center gap-2.5">
           <ChannelIcon type={snapshot.type} icon={snapshot.icon} size={20} tone="tinted" />
           <h2 className="text-base font-semibold text-foreground">{snapshot.name}</h2>
@@ -1215,7 +1215,7 @@ export default function ChannelInfoPage() {
         <>
           <div className="flex min-h-0 flex-1 flex-col">
             <PageHeader title={channelsText.channelInfo} crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]} />
-            <div className="mx-auto w-full max-w-(--doc-width) p-4 docked:p-8">
+            <div className="mx-auto w-[calc(100%-2rem)] max-w-(--doc-width) py-5 docked:w-[calc(100%-3rem)] docked:py-7">
               <Skeleton className="h-48" />
             </div>
           </div>
@@ -1227,7 +1227,7 @@ export default function ChannelInfoPage() {
       <>
         <div className="flex min-h-0 flex-1 flex-col">
           <PageHeader title={channelsText.channelInfo} crumbs={[{ label: channelsText.channels, link: { to: "/channels" } }]} />
-          <div className="mx-auto w-full max-w-(--doc-width) p-4 docked:p-8">
+          <div className="mx-auto w-[calc(100%-2rem)] max-w-(--doc-width) py-5 docked:w-[calc(100%-3rem)] docked:py-7">
             <LoadError resource="channel" error={channelQuery.error} onRetry={() => void channelQuery.refetch()} />
           </div>
         </div>
@@ -1310,7 +1310,7 @@ export default function ChannelInfoPage() {
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto grid w-[calc(100%-2rem)] min-w-0 max-w-(--doc-width) content-start gap-6 py-5 docked:w-[calc(100%-3rem)] docked:py-7">
+        <div className="mx-auto grid w-[calc(100%-2rem)] min-w-0 max-w-(--doc-width) grid-cols-[minmax(0,1fr)] content-start gap-6 py-5 docked:w-[calc(100%-3rem)] docked:py-7">
           <div className="grid gap-3">
             <div className="flex items-start gap-3.5">
               <span

@@ -11,7 +11,7 @@ import {
   useModelsText,
   type SelectorModelRow,
 } from "@/components/settings/models-panel";
-import { EntityIdentityHeader, SettingsFormShell } from "@/components/settings/settings-form-shell";
+import { SettingsDedicatedFormPage, SettingsEntityHeader } from "@/components/settings/settings-page-layout";
 import { Button } from "@/components/ui/button";
 import { useDirtyLeaveGuard } from "@/components/ui/dirty-leave-guard";
 import { LoadError, Skeleton, Spinner } from "@/components/ui/display";
@@ -293,7 +293,7 @@ export default function ModelProviderNewPage() {
     : rawPreset;
 
   return (
-    <SettingsFormShell
+    <SettingsDedicatedFormPage
       title={headingTitle}
       crumbs={crumbs}
       onSubmit={handleSubmit}
@@ -343,7 +343,7 @@ export default function ModelProviderNewPage() {
       ) : (
         <>
           <div className="grid gap-2">
-            <EntityIdentityHeader
+            <SettingsEntityHeader
               icon={
                 <ProviderVendorIcon
                   presetID={iconPresetID}
@@ -613,6 +613,6 @@ export default function ModelProviderNewPage() {
           </FormSection>
         </>
       )}
-    </SettingsFormShell>
+    </SettingsDedicatedFormPage>
   );
 }

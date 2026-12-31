@@ -15,11 +15,11 @@ import {
   type SelectorModelRow,
 } from "@/components/settings/models-panel";
 import {
-  EntityIdentityHeader,
-  SettingsFormShell,
+  SettingsDedicatedFormPage,
+  SettingsEntityHeader,
   SettingsListCard,
   SettingsSwitchRow,
-} from "@/components/settings/settings-form-shell";
+} from "@/components/settings/settings-page-layout";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { useDirtyLeaveGuard } from "@/components/ui/dirty-leave-guard";
@@ -190,7 +190,7 @@ function ProviderEditForm({
 
   return (
     <>
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={displayName}
         crumbs={[{ label: shellText("ShellModels"), link: { to: "/ai/models" } }]}
         onSubmit={handleSubmit}
@@ -251,7 +251,7 @@ function ProviderEditForm({
           </>
         }
       >
-        <EntityIdentityHeader
+        <SettingsEntityHeader
           icon={
             <ProviderVendorIcon
               presetID={provider.preset && !provider.preset.startsWith("custom-") ? provider.preset : provider.id}
@@ -549,7 +549,7 @@ function ProviderEditForm({
             }
           />
         </FormSection>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
 
       <ConfirmDialog
         open={deleteOpen}
@@ -585,18 +585,18 @@ export default function ModelProviderEditPage() {
 
   if (providersQuery.error) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={providerID}
         crumbs={[{ label: shellText("ShellModels"), link: { to: "/ai/models" } }]}
       >
         <LoadError resource="providers" error={providersQuery.error} onRetry={() => void providersQuery.refetch()} />
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
   if (providersQuery.isPending) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={providerID}
         crumbs={[{ label: shellText("ShellModels"), link: { to: "/ai/models" } }]}
       >
@@ -605,13 +605,13 @@ export default function ModelProviderEditPage() {
           <Skeleton className="h-44 w-full" />
           <Skeleton className="h-64 w-full" />
         </div>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
   if (!provider) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={t.providerNotFound}
         crumbs={[{ label: shellText("ShellModels"), link: { to: "/ai/models" } }]}
       >
@@ -623,7 +623,7 @@ export default function ModelProviderEditPage() {
             </Button>
           </div>
         </div>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
