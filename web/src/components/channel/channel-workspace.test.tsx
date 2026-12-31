@@ -198,6 +198,14 @@ it("AC2: renders estimate activity dots, jumps to date D, relays seamlessly to e
     newer: { start: "2026-11-20", end: undefined, after: "next" },
   });
 
+  const prevMonth = new Date();
+  prevMonth.setDate(1);
+  prevMonth.setMonth(prevMonth.getMonth() - 1);
+  const ym = `${prevMonth.getFullYear()}-${String(prevMonth.getMonth() + 1).padStart(2, "0")}`;
+  const targetDay = `${ym}-15`;
+  const nextDay = `${ym}-16`;
+  const latestDay = `${ym}-28`;
+
   const ch: Channel = { id: "ch_im", type: "discord", name: "Team IM", online: true, morningID: "mo_1" };
   let estimateDeclared = true;
   const messageQueries: Array<Record<string, unknown>> = [];
@@ -212,19 +220,19 @@ it("AC2: renders estimate activity dots, jumps to date D, relays seamlessly to e
       return ok({
         declared: true,
         g: "day",
-        items: [{ start: "2026-11-15T00:00:00Z", end: "2026-11-16T00:00:00Z", messages: 4, textBytes: 40, types: { text: 4 } }],
+        items: [{ start: `${targetDay}T00:00:00Z`, end: `${nextDay}T00:00:00Z`, messages: 4, textBytes: 40, types: { text: 4 } }],
       });
     }
     if (path === "/api/v1/channels/ch_im/sessions/s1/messages") {
       messageQueries.push(query);
-      if (query.start === "2026-11-15") {
+      if (query.start === targetDay) {
         return ok({
-          items: [{ id: "m-nov15", channelID: ch.id, sessionID: "s1", type: "text", content: "Nov 15 message", time: "2026-11-15T08:00:00Z", isSelf: false }],
+          items: [{ id: "m-target", channelID: ch.id, sessionID: "s1", type: "text", content: "Target day message", time: `${targetDay}T08:00:00Z`, isSelf: false }],
           pagination: { has_more_before: false, has_more_after: false },
         });
       }
       return ok({
-        items: [{ id: "m-latest", channelID: ch.id, sessionID: "s1", type: "text", content: "Latest message", time: "2026-11-28T10:00:00Z", isSelf: false }],
+        items: [{ id: "m-latest", channelID: ch.id, sessionID: "s1", type: "text", content: "Latest message", time: `${latestDay}T10:00:00Z`, isSelf: false }],
         pagination: {},
       });
     }
@@ -238,14 +246,14 @@ it("AC2: renders estimate activity dots, jumps to date D, relays seamlessly to e
   fireEvent.click(screen.getByRole("button", { name: chatText.date }));
   fireEvent.click(screen.getByRole("button", { name: chatText.previousMonth }));
   const dayButton = await waitFor(() => {
-    const el = document.querySelector<HTMLButtonElement>('button[data-date="2026-11-15"]');
+    const el = document.querySelector<HTMLButtonElement>(`button[data-date="${targetDay}"]`);
     expect(el?.dataset.hasMessages).toBe("true");
     return el!;
   });
   fireEvent.click(dayButton);
 
-  await screen.findByText("Nov 15 message");
-  expect(messageQueries.some((q) => q.start === "2026-11-15")).toBe(true);
+  await screen.findByText("Target day message");
+  expect(messageQueries.some((q) => q.start === targetDay)).toBe(true);
 
   fireEvent.click(screen.getByRole("button", { name: chatText.backToLatestMessage }));
   await screen.findByText("Latest message");
