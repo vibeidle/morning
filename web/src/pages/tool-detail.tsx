@@ -271,8 +271,13 @@ function PlaygroundSchemaForm({
     );
   }
 
-  const properties = Object.entries(schema.properties ?? {});
   const requiredSet = new Set(schema.required ?? []);
+  const properties = Object.entries(schema.properties ?? {}).sort(([a], [b]) => {
+    const aReq = requiredSet.has(a) ? 0 : 1;
+    const bReq = requiredSet.has(b) ? 0 : 1;
+    if (aReq !== bReq) return aReq - bReq;
+    return a.localeCompare(b);
+  });
 
   const updateKey = (key: string, nextValue: unknown) => {
     const next = { ...parsedRecord };
@@ -491,6 +496,7 @@ function PlaygroundSchemaForm({
         const isMultiline =
           prop.writeOnly !== true &&
           prop.format !== "date-time" &&
+          !/(?:id|ids)$/i.test(key) &&
           (MULTILINE_NAME_RE.test(key) || (prop.maxLength ?? 0) > 200);
         const placeholder =
           prop.format === "date-time"
