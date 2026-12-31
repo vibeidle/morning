@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
 import { readAllWorkspaceDirectories } from "@/lib/workspace-listing";
@@ -313,5 +314,126 @@ describe("Wave 1B polish: selection aggregation, horizontal filter toolbar, boar
     expect(seenAfter).toEqual([undefined, "dir_200"]);
     expect(all).toHaveLength(201);
     expect(all.some((item) => item.path === "/TopFolder")).toBe(true);
+  });
+
+  it("R3-M3: queues final valid filter edit made while previous filter PATCH is in flight and commits it after close (both Close button and outside click)", async () => {
+    for (const dismissMode of ["close-button", "outside-click"] as const) {
+      cleanup();
+      const user = userEvent.setup();
+      const amountField = {
+        ...rowField("fld_amount", "Amount", "number"),
+        operators: ["gte", "eq"],
+      };
+      const initialTable: Table = {
+        ...tableFixture,
+        id: "tbl_m3_filter",
+        fields: [amountField],
+        defaultView: {
+          ...tableFixture.defaultView,
+          viewETag: "v1",
+          view: {
+            ...tableFixture.defaultView.view,
+            fieldOrder: ["fld_amount"],
+            filter: { field: "fld_amount", op: "gte", value: 6 },
+          },
+        },
+      };
+
+      let viewETagSeq = 1;
+      let releaseFirstPatch!: () => void;
+      const firstPatchGate = new Promise<void>((resolve) => {
+        releaseFirstPatch = resolve;
+      });
+      const patchHistory: Array<{ ifViewETag: string; filter: unknown }> = [];
+      let currentView = structuredClone(initialTable.defaultView);
+
+      vi.spyOn(client, "PATCH").mockImplementation(async (_path, options) => {
+        const body = (options as { body: { ifViewETag?: string; filter?: unknown; requestID?: string } }).body;
+        const callIndex = patchHistory.length;
+        patchHistory.push({ ifViewETag: String(body.ifViewETag ?? ""), filter: structuredClone(body.filter) });
+        if (callIndex === 0) {
+          await firstPatchGate;
+        }
+        viewETagSeq++;
+        const nextETag = `v${viewETagSeq}`;
+        currentView = {
+          ...currentView,
+          viewETag: nextETag,
+          view: {
+            ...currentView.view,
+            filter: body.filter as Table["defaultView"]["view"]["filter"],
+          },
+        };
+        return ok({
+          requestID: String(body.requestID ?? "req_m3"),
+          status: "committed",
+          committed: true,
+          items: [{ nodeID: initialTable.id, viewID: currentView.view.id, action: "updateView", status: "applied", viewETag: nextETag }],
+        });
+      });
+
+      function BusyFilterHarness() {
+        const [table, setTable] = useState(initialTable);
+        const tools = useTableTools(
+          table,
+          table.defaultView,
+          false,
+          async () => {
+            const nextTable: Table = { ...table, defaultView: structuredClone(currentView) };
+            setTable(nextTable);
+            return nextTable;
+          },
+          () => {},
+        );
+        return (
+          <div>
+            <button type="button" data-testid="outside-target">
+              Outside
+            </button>
+            <FilterToolbar table={table} view={table.defaultView} tools={tools} totalCount={2} />
+          </div>
+        );
+      }
+
+      render(<BusyFilterHarness />);
+      await user.click(screen.getByRole("button", { name: wt("Filter") }));
+      const popover = await screen.findByRole("dialog", { name: wt("Filter") });
+      const numInput = within(popover).getByDisplayValue("6");
+
+      await user.clear(numInput);
+      await user.type(numInput, "5");
+      await waitFor(() => expect(patchHistory).toHaveLength(1));
+
+      await user.clear(numInput);
+      await user.type(numInput, "7");
+      if (dismissMode === "close-button") {
+        await user.click(within(popover).getByRole("button", { name: wt("Close") }));
+      } else {
+        await user.pointer({ keys: "[MouseLeft]", target: screen.getByTestId("outside-target") });
+      }
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: wt("Filter") })).toBeNull());
+
+      releaseFirstPatch();
+
+      await waitFor(() => expect(patchHistory).toHaveLength(2));
+      expect(patchHistory[0]).toEqual({
+        ifViewETag: "v1",
+        filter: { field: "fld_amount", op: "gte", value: 5 },
+      });
+      expect(patchHistory[1]).toEqual({
+        ifViewETag: "v2",
+        filter: { field: "fld_amount", op: "gte", value: 7 },
+      });
+      expect(currentView.view.filter).toEqual({ field: "fld_amount", op: "gte", value: 7 });
+
+      await waitFor(() =>
+        expect((screen.getByRole("button", { name: wt("Filter") }) as HTMLButtonElement).disabled).toBe(false),
+      );
+      await user.click(screen.getByRole("button", { name: wt("Filter") }));
+      const reopened = await screen.findByRole("dialog", { name: wt("Filter") });
+      expect(within(reopened).getByDisplayValue("7")).toBeTruthy();
+
+      vi.restoreAllMocks();
+    }
   });
 });

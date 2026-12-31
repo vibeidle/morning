@@ -193,7 +193,7 @@ export function TableSettings({
         readLatestTable: () => readTable(tableRef.current.id),
         onAfterCommit: async (receipt) => {
           const applied = receipt.items?.find((item) => item.status === "applied");
-          await toolsRef.current.refresh(applied);
+          return await toolsRef.current.refresh(applied);
         },
         onStateChange: (count) => setPendingQueueCount(count),
       }),
@@ -201,8 +201,8 @@ export function TableSettings({
   );
 
   useEffect(() => {
-    saveQueue.syncETag(table.definitionETag);
-  }, [saveQueue, table.definitionETag]);
+    saveQueue.syncETag(table.definitionETag, table);
+  }, [saveQueue, table]);
 
   const syncedDefinitionETagRef = useRef(table.definitionETag);
   useEffect(() => {

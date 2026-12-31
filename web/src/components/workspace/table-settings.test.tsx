@@ -981,4 +981,288 @@ describe("TableSettingsSaveQueue", () => {
     expect(container.textContent).not.toContain("“1”");
     expect(container.textContent).not.toContain("“2”");
   });
+
+  it("R3-M1 (sequential): queued currency PATCH uses latest committed decimals instead of stale React table snapshot", async () => {
+    const user = userEvent.setup();
+    const base = makeSettingsTable();
+    const initialTable: Table = {
+      ...base,
+      definitionETag: "d13",
+      fields: base.fields.map((f) =>
+        f.id === "fld_amount"
+          ? { ...f, config: { format: "currency", currency: "EUR", decimals: 2 } }
+          : f,
+      ),
+    };
+    let serverTable: Table = structuredClone(initialTable);
+    let etagNum = 13;
+    let releaseFirstPatch!: () => void;
+    const firstPatchGate = new Promise<void>((resolve) => {
+      releaseFirstPatch = resolve;
+    });
+    const sentPatches: Array<{ etag: string; config: Record<string, unknown> }> = [];
+
+    vi.spyOn(client, "GET").mockImplementation(async () => ok(structuredClone(serverTable)));
+    vi.spyOn(client, "PATCH").mockImplementation(async (_path, options) => {
+      const body = (options as { body: { ifDefinitionETag?: string; config?: Record<string, unknown>; requestID?: string } }).body;
+      const patchIndex = sentPatches.length;
+      sentPatches.push({ etag: String(body.ifDefinitionETag ?? ""), config: structuredClone(body.config ?? {}) });
+      if (patchIndex === 0) {
+        await firstPatchGate;
+      }
+      etagNum++;
+      const nextETag = `d${etagNum}`;
+      serverTable = {
+        ...serverTable,
+        definitionETag: nextETag,
+        fields: serverTable.fields.map((f) =>
+          f.id === "fld_amount" ? { ...f, config: { ...f.config, ...(body.config ?? {}) } } : f,
+        ),
+      };
+      return ok({
+        requestID: String(body.requestID ?? "req_m1"),
+        status: "committed",
+        committed: true,
+        items: [{ nodeID: base.id, fieldID: "fld_amount", action: "configure", status: "applied", definitionETag: nextETag }],
+      });
+    });
+
+    function SequentialHarness() {
+      const [table, setTable] = useState(initialTable);
+      const tools = useTableTools(
+        table,
+        table.defaultView,
+        false,
+        async () => {
+          const copy = structuredClone(serverTable);
+          setTable(copy);
+          return copy;
+        },
+        () => {},
+      );
+      return <TableSettings table={table} view={table.defaultView} tools={tools} initialTab="fields:fld_amount" />;
+    }
+
+    render(<SequentialHarness />);
+    const dialog = within(await screen.findByRole("dialog"));
+    const decimalsInput = dialog.getByLabelText(wt("Decimals")) as HTMLInputElement;
+    const currencyInput = dialog.getByLabelText(wt("Currency")) as HTMLInputElement;
+
+    await user.clear(decimalsInput);
+    await user.type(decimalsInput, "3");
+    await user.click(currencyInput);
+    await waitFor(() => expect(sentPatches).toHaveLength(1));
+
+    await user.clear(currencyInput);
+    await user.type(currencyInput, "JPY");
+    await user.tab();
+
+    releaseFirstPatch();
+
+    await waitFor(() => expect(sentPatches).toHaveLength(2));
+    expect(sentPatches[0]).toEqual({ etag: "d13", config: { format: "currency", currency: "EUR", decimals: 3 } });
+    expect(sentPatches[1]).toEqual({ etag: "d14", config: { format: "currency", currency: "JPY", decimals: 3 } });
+    expect(serverTable.fields.find((f) => f.id === "fld_amount")?.config).toEqual({
+      format: "currency",
+      currency: "JPY",
+      decimals: 3,
+    });
+  });
+
+  it("R3-M1 (concurrent remote description): safe retry of decimals followed by queued currency persists JPY/3 and retains remote description", async () => {
+    const user = userEvent.setup();
+    const base = makeSettingsTable();
+    const initialTable: Table = {
+      ...base,
+      definitionETag: "d13",
+      fields: base.fields.map((f) =>
+        f.id === "fld_amount"
+          ? { ...f, description: "", config: { format: "currency", currency: "EUR", decimals: 2 } }
+          : f,
+      ),
+    };
+    let serverTable: Table = structuredClone(initialTable);
+    let etagNum = 13;
+    let releaseFirstPatch!: () => void;
+    const firstPatchGate = new Promise<void>((resolve) => {
+      releaseFirstPatch = resolve;
+    });
+    const committedPatches: Array<{ etag: string; config: Record<string, unknown> }> = [];
+    let firstAttemptSeen = false;
+
+    vi.spyOn(client, "GET").mockImplementation(async () => ok(structuredClone(serverTable)));
+    vi.spyOn(client, "PATCH").mockImplementation(async (_path, options) => {
+      const body = (options as { body: { ifDefinitionETag?: string; config?: Record<string, unknown>; requestID?: string } }).body;
+      if (!firstAttemptSeen) {
+        firstAttemptSeen = true;
+        await firstPatchGate;
+      }
+      if (body.ifDefinitionETag !== serverTable.definitionETag) {
+        return ok({
+          requestID: String(body.requestID ?? "req_conflict"),
+          status: "failed",
+          error: { code: "etag_conflict", message: "etag_conflict" },
+        });
+      }
+      committedPatches.push({ etag: String(body.ifDefinitionETag ?? ""), config: structuredClone(body.config ?? {}) });
+      etagNum++;
+      const nextETag = `d${etagNum}`;
+      serverTable = {
+        ...serverTable,
+        definitionETag: nextETag,
+        fields: serverTable.fields.map((f) =>
+          f.id === "fld_amount" ? { ...f, config: { ...f.config, ...(body.config ?? {}) } } : f,
+        ),
+      };
+      return ok({
+        requestID: String(body.requestID ?? "req_ok"),
+        status: "committed",
+        committed: true,
+        items: [{ nodeID: base.id, fieldID: "fld_amount", action: "configure", status: "applied", definitionETag: nextETag }],
+      });
+    });
+
+    function ConcurrentRetryHarness() {
+      const [table, setTable] = useState(initialTable);
+      const tools = useTableTools(
+        table,
+        table.defaultView,
+        false,
+        async () => {
+          const copy = structuredClone(serverTable);
+          setTable(copy);
+          return copy;
+        },
+        () => {},
+      );
+      return <TableSettings table={table} view={table.defaultView} tools={tools} initialTab="fields:fld_amount" />;
+    }
+
+    render(<ConcurrentRetryHarness />);
+    const dialog = within(await screen.findByRole("dialog"));
+    const decimalsInput = dialog.getByLabelText(wt("Decimals")) as HTMLInputElement;
+    const currencyInput = dialog.getByLabelText(wt("Currency")) as HTMLInputElement;
+
+    await user.clear(decimalsInput);
+    await user.type(decimalsInput, "3");
+    await user.click(currencyInput);
+    await waitFor(() => expect(firstAttemptSeen).toBe(true));
+
+    etagNum = 14;
+    serverTable = {
+      ...serverTable,
+      definitionETag: "d14",
+      fields: serverTable.fields.map((f) =>
+        f.id === "fld_amount" ? { ...f, description: "Remote note" } : f,
+      ),
+    };
+
+    await user.clear(currencyInput);
+    await user.type(currencyInput, "JPY");
+    await user.tab();
+
+    releaseFirstPatch();
+
+    await waitFor(() => expect(committedPatches).toHaveLength(2));
+    expect(committedPatches[0]).toEqual({ etag: "d14", config: { format: "currency", currency: "EUR", decimals: 3 } });
+    expect(committedPatches[1]).toEqual({ etag: "d15", config: { format: "currency", currency: "JPY", decimals: 3 } });
+    const finalField = serverTable.fields.find((f) => f.id === "fld_amount")!;
+    expect(finalField.config).toEqual({ format: "currency", currency: "JPY", decimals: 3 });
+    expect(finalField.description).toBe("Remote note");
+  });
+
+  it("R3-M2: decimals receipt arrival preserves focused in-progress currency draft (EUR) and persists EUR/3 on blur", async () => {
+    const user = userEvent.setup();
+    const base = makeSettingsTable();
+    const initialTable: Table = {
+      ...base,
+      definitionETag: "d1",
+      fields: base.fields.map((f) =>
+        f.id === "fld_amount"
+          ? { ...f, config: { format: "currency", currency: "JPY", decimals: 2 } }
+          : f,
+      ),
+    };
+    let serverTable: Table = structuredClone(initialTable);
+    let etagNum = 1;
+    let releaseDecimalsPatch!: () => void;
+    const decimalsGate = new Promise<void>((resolve) => {
+      releaseDecimalsPatch = resolve;
+    });
+    const sentConfigs: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(client, "GET").mockImplementation(async () => ok(structuredClone(serverTable)));
+    vi.spyOn(client, "PATCH").mockImplementation(async (_path, options) => {
+      const body = (options as { body: { config?: Record<string, unknown>; requestID?: string } }).body;
+      const idx = sentConfigs.length;
+      sentConfigs.push(structuredClone(body.config ?? {}));
+      if (idx === 0) {
+        await decimalsGate;
+      }
+      etagNum++;
+      const nextETag = `d${etagNum}`;
+      serverTable = {
+        ...serverTable,
+        definitionETag: nextETag,
+        fields: serverTable.fields.map((f) =>
+          f.id === "fld_amount" ? { ...f, config: { ...f.config, ...(body.config ?? {}) } } : f,
+        ),
+      };
+      return ok({
+        requestID: String(body.requestID ?? "req_m2"),
+        status: "committed",
+        committed: true,
+        items: [{ nodeID: base.id, fieldID: "fld_amount", action: "configure", status: "applied", definitionETag: nextETag }],
+      });
+    });
+
+    function DraftIsolationHarness() {
+      const [table, setTable] = useState(initialTable);
+      const tools = useTableTools(
+        table,
+        table.defaultView,
+        false,
+        async () => {
+          const copy = structuredClone(serverTable);
+          setTable(copy);
+          return copy;
+        },
+        () => {},
+      );
+      return <TableSettings table={table} view={table.defaultView} tools={tools} initialTab="fields:fld_amount" />;
+    }
+
+    render(<DraftIsolationHarness />);
+    const dialog = within(await screen.findByRole("dialog"));
+    const decimalsInput = dialog.getByLabelText(wt("Decimals")) as HTMLInputElement;
+    const currencyInput = dialog.getByLabelText(wt("Currency")) as HTMLInputElement;
+
+    await user.clear(decimalsInput);
+    await user.type(decimalsInput, "3");
+    await user.click(currencyInput);
+    await waitFor(() => expect(sentConfigs).toHaveLength(1));
+
+    await user.clear(currencyInput);
+    await user.type(currencyInput, "EUR");
+    expect(document.activeElement).toBe(currencyInput);
+
+    releaseDecimalsPatch();
+
+    await waitFor(() => expect(serverTable.definitionETag).toBe("d2"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(currencyInput);
+    expect(currencyInput.value).toBe("EUR");
+    expect(sentConfigs).toHaveLength(1);
+
+    await user.tab();
+    await waitFor(() => expect(sentConfigs).toHaveLength(2));
+    expect(sentConfigs[1]).toEqual({ format: "currency", currency: "EUR", decimals: 3 });
+    expect(serverTable.fields.find((f) => f.id === "fld_amount")?.config).toEqual({
+      format: "currency",
+      currency: "EUR",
+      decimals: 3,
+    });
+  });
 });

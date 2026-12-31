@@ -20,7 +20,7 @@ type QueueDeps = {
   getDefinitionETag: () => string;
   setDefinitionETag?: (nextETag: string) => void;
   readLatestTable: () => Promise<Table>;
-  onAfterCommit?: (receipt: Receipt, nextETag: string) => Promise<void> | void;
+  onAfterCommit?: (receipt: Receipt, nextETag: string) => Promise<Table | undefined | void> | Table | undefined | void;
   onStateChange?: (pendingCount: number) => void;
 };
 
@@ -58,6 +58,7 @@ export class TableSettingsSaveQueue {
   private queue: InternalQueuedOp[] = [];
   private inFlight = false;
   private latestETag: string;
+  private latestTable?: Table;
   private externalConflictEpoch = 0;
   private lastExternalTable?: Table;
   private deps: QueueDeps;
@@ -67,8 +68,13 @@ export class TableSettingsSaveQueue {
     this.latestETag = deps.getDefinitionETag();
   }
 
-  syncETag(nextETag: string) {
+  syncETag(nextETag: string, nextTable?: Table) {
     if (!this.inFlight && nextETag) {
+      if (nextTable) {
+        this.latestTable = nextTable;
+      } else if (nextETag !== this.latestETag) {
+        this.latestTable = undefined;
+      }
       this.latestETag = nextETag;
     }
   }
@@ -133,15 +139,30 @@ export class TableSettingsSaveQueue {
     }
   }
 
+  private async refreshAfterCommit(receipt: Receipt, previousETag: string, nextETag: string): Promise<void> {
+    const refreshed = await this.deps.onAfterCommit?.(receipt, nextETag);
+    const refreshedIsStale =
+      !refreshed || (nextETag !== previousETag && refreshed.definitionETag === previousETag);
+    let latest: Table | undefined = refreshedIsStale ? undefined : refreshed;
+    if (!latest && this.queue.length > 0) {
+      try {
+        latest = await this.deps.readLatestTable();
+      } catch {
+        latest = undefined;
+      }
+    }
+    if (latest) {
+      this.latestTable = latest;
+    }
+  }
+
   private async runSingle(op: InternalQueuedOp): Promise<void> {
-    let preCheckedTable: Table | undefined;
     if (op.enqueuedEpoch < this.externalConflictEpoch && this.lastExternalTable) {
       const serverValue = op.readServerValue(this.lastExternalTable);
       if (!sameCell(serverValue, op.baseline)) {
-        op.onConflict?.(this.lastExternalTable, "");
+        op.onConflict?.(this.latestTable ?? this.lastExternalTable, "");
         return;
       }
-      preCheckedTable = this.lastExternalTable;
     }
 
     const currentETag = this.latestETag || this.deps.getDefinitionETag();
@@ -154,12 +175,12 @@ export class TableSettingsSaveQueue {
       }
     };
 
-    const first = await attempt(currentETag, preCheckedTable);
+    const first = await attempt(currentETag, this.latestTable);
     if (first.receipt?.status === "committed") {
       const nextETag = receiptDefinitionETag(first.receipt) ?? currentETag;
       this.latestETag = nextETag;
       this.deps.setDefinitionETag?.(nextETag);
-      await this.deps.onAfterCommit?.(first.receipt, nextETag);
+      await this.refreshAfterCommit(first.receipt, currentETag, nextETag);
       op.onCommitted?.(first.receipt, nextETag);
       return;
     }
@@ -168,6 +189,7 @@ export class TableSettingsSaveQueue {
       try {
         const latest = await this.deps.readLatestTable();
         this.latestETag = latest.definitionETag;
+        this.latestTable = latest;
         this.lastExternalTable = latest;
         this.externalConflictEpoch++;
         this.deps.setDefinitionETag?.(latest.definitionETag);
@@ -178,7 +200,7 @@ export class TableSettingsSaveQueue {
             const nextETag = receiptDefinitionETag(retry.receipt) ?? latest.definitionETag;
             this.latestETag = nextETag;
             this.deps.setDefinitionETag?.(nextETag);
-            await this.deps.onAfterCommit?.(retry.receipt, nextETag);
+            await this.refreshAfterCommit(retry.receipt, latest.definitionETag, nextETag);
             op.onCommitted?.(retry.receipt, nextETag);
             return;
           }

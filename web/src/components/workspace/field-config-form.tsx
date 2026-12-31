@@ -120,16 +120,30 @@ export type FieldConfigFormProps = {
   escapeSignal?: number;
 };
 
+type ConfigDirtyKey = keyof Config;
+
+const CONFIG_DIRTY_KEYS: readonly ConfigDirtyKey[] = [
+  "format",
+  "decimals",
+  "currency",
+  "withTime",
+  "timezone",
+  "multiple",
+  "table",
+];
+
 type DirtyProps = {
   name: boolean;
   description: boolean;
-  config: boolean;
+  kind: boolean;
+  configKeys: ReadonlySet<ConfigDirtyKey>;
 };
 
 const CLEAN_DIRTY: DirtyProps = {
   name: false,
   description: false,
-  config: false,
+  kind: false,
+  configKeys: new Set<ConfigDirtyKey>(),
 };
 
 export function FieldConfigForm({
@@ -214,9 +228,23 @@ export function FieldConfigForm({
     }
     if (!dirtyRef.current.name) setName(field.name);
     if (!dirtyRef.current.description) setDescription(field.description);
-    if (!dirtyRef.current.config) {
+    if (!dirtyRef.current.kind) {
       setKind(field.kind as Kind);
-      setConfig(stripConfigOptions(field.config));
+      const serverConfig = stripConfigOptions(field.config);
+      setConfig((prev) => {
+        if (dirtyRef.current.configKeys.size === 0) {
+          return sameCell(prev, serverConfig) ? prev : serverConfig;
+        }
+        const merged: Config = { ...serverConfig };
+        for (const key of dirtyRef.current.configKeys) {
+          if (prev[key] === undefined) {
+            delete merged[key];
+          } else {
+            (merged as Record<string, unknown>)[key] = prev[key];
+          }
+        }
+        return sameCell(prev, merged) ? prev : merged;
+      });
     }
     setReview(undefined);
     setError(undefined);
@@ -468,14 +496,13 @@ export function FieldConfigForm({
       },
       onSuccess: () => {
         const current = configRef.current;
-        if (
-          sameCell(
-            { format: current.format, decimals: current.decimals, currency: current.currency },
-            nextSnapshot,
-          )
-        ) {
-          setDirty((prev) => ({ ...prev, config: false }));
-        }
+        setDirty((prev) => {
+          const nextKeys = new Set(prev.configKeys);
+          if (sameCell(current.format, nextSnapshot.format)) nextKeys.delete("format");
+          if (sameCell(current.decimals, nextSnapshot.decimals)) nextKeys.delete("decimals");
+          if (sameCell(current.currency, nextSnapshot.currency)) nextKeys.delete("currency");
+          return nextKeys.size === prev.configKeys.size ? prev : { ...prev, configKeys: nextKeys };
+        });
       },
     });
   }
@@ -498,7 +525,12 @@ export function FieldConfigForm({
       readServerValue: (latest) => latest.fields.find((f) => f.id === field.id)?.config[prop],
       onSuccess: () => {
         if (sameCell(configRef.current[prop], submittedVal)) {
-          setDirty((prev) => ({ ...prev, config: false }));
+          setDirty((prev) => {
+            if (!prev.configKeys.has(prop)) return prev;
+            const nextKeys = new Set(prev.configKeys);
+            nextKeys.delete(prop);
+            return { ...prev, configKeys: nextKeys };
+          });
         }
       },
     });
@@ -506,9 +538,22 @@ export function FieldConfigForm({
 
   function handleConfigChange(next: Config) {
     discardPreview();
-    setConfig(next);
+    const prevConfig = configRef.current;
     const serverRest = stripConfigOptions(field.config);
-    setDirty((prev) => ({ ...prev, config: !sameCell(next, serverRest) }));
+    setConfig(next);
+    setDirty((prev) => {
+      const nextKeys = new Set(prev.configKeys);
+      for (const key of CONFIG_DIRTY_KEYS) {
+        if (!sameCell(next[key], prevConfig[key])) {
+          if (sameCell(next[key], serverRest[key])) {
+            nextKeys.delete(key);
+          } else {
+            nextKeys.add(key);
+          }
+        }
+      }
+      return { ...prev, configKeys: nextKeys };
+    });
   }
 
   function handleKindChange(nextKind: Kind) {
@@ -516,13 +561,13 @@ export function FieldConfigForm({
     setKind(nextKind);
     if (nextKind === field.kind) {
       setConfig(stripConfigOptions(field.config));
-      setDirty((prev) => ({ ...prev, config: false }));
+      setDirty((prev) => ({ ...prev, kind: false, configKeys: new Set<ConfigDirtyKey>() }));
     } else if (nextKind === "number") {
       setConfig({ format: "plain" });
-      setDirty((prev) => ({ ...prev, config: true }));
+      setDirty((prev) => ({ ...prev, kind: true, configKeys: new Set<ConfigDirtyKey>(["format"]) }));
     } else {
       setConfig({});
-      setDirty((prev) => ({ ...prev, config: true }));
+      setDirty((prev) => ({ ...prev, kind: true, configKeys: new Set<ConfigDirtyKey>() }));
     }
   }
 

@@ -750,6 +750,7 @@ export function FilterToolbar({
   const rowsRef = useRef(rows);
   const joinOpRef = useRef(joinOp);
   const busyRef = useRef(tools.busy);
+  const queuedFilterRef = useRef<{ filter: Filter | null } | undefined>(undefined);
   currentFilter.current = view.view.filter;
   apply.current = tools.patchView;
   rowsRef.current = rows;
@@ -806,24 +807,43 @@ export function FilterToolbar({
   }, [open, refs, resolvedLabels, rows, table]);
 
   const flushPendingDraft = () => {
-    if (busyRef.current || rowsRef.current.length === 0) return;
     const currentRows = rowsRef.current;
+    if (currentRows.length === 0) return;
     const combined: Draft = currentRows.length === 1 ? currentRows[0] : { op: joinOpRef.current, args: currentRows };
     const nextFilter = compactValidFilter(combined, table);
-    if (!nextFilter && !currentFilter.current) return;
-    if (sameCell(nextFilter ?? undefined, currentFilter.current)) return;
     const hasAnyIncomplete = currentRows.some((r) => !validFilter(r, table));
     if (hasAnyIncomplete && !nextFilter) return;
+    if (busyRef.current) {
+      queuedFilterRef.current = { filter: nextFilter };
+      return;
+    }
+    queuedFilterRef.current = undefined;
+    if (!nextFilter && !currentFilter.current) return;
+    if (sameCell(nextFilter ?? undefined, currentFilter.current)) return;
     apply.current({ filter: nextFilter });
   };
 
   const commitRows = (nextRows: Draft[], nextJoinOp: "and" | "or") => {
-    if (tools.busy) return;
     const combined: Draft = nextRows.length === 1 ? nextRows[0] : { op: nextJoinOp, args: nextRows };
     const nextFilter = compactValidFilter(combined, table);
+    if (busyRef.current) {
+      queuedFilterRef.current = { filter: nextFilter };
+      return;
+    }
+    queuedFilterRef.current = undefined;
     if (sameCell(nextFilter ?? undefined, currentFilter.current)) return;
     apply.current({ filter: nextFilter });
   };
+
+  useEffect(() => {
+    if (tools.busy) return;
+    const queued = queuedFilterRef.current;
+    if (!queued) return;
+    queuedFilterRef.current = undefined;
+    if (!queued.filter && !currentFilter.current) return;
+    if (sameCell(queued.filter ?? undefined, currentFilter.current)) return;
+    apply.current({ filter: queued.filter });
+  }, [tools.busy, view.viewETag]);
 
   useEffect(() => {
     if (!open || rows.length === 0 || tools.busy) return;
@@ -833,7 +853,10 @@ export function FilterToolbar({
     if (sameCell(nextFilter ?? undefined, currentFilter.current)) return;
     const hasAnyIncomplete = rows.some((r) => !validFilter(r, table));
     if (hasAnyIncomplete && !nextFilter) return;
-    const timer = window.setTimeout(() => apply.current({ filter: nextFilter }), 200);
+    const timer = window.setTimeout(() => {
+      queuedFilterRef.current = undefined;
+      apply.current({ filter: nextFilter });
+    }, 200);
     return () => window.clearTimeout(timer);
   }, [rows, joinOp, open, table, tools.busy]);
 
@@ -889,6 +912,7 @@ export function FilterToolbar({
                 type="button"
                 disabled={tools.busy}
                 onClick={() => {
+                  queuedFilterRef.current = undefined;
                   tools.patchView({ filter: null });
                   setRows([{}]);
                   setJoinOp("and");
@@ -1000,7 +1024,10 @@ export function FilterToolbar({
         title={wt("ClearFilter")}
         disabled={tools.busy}
         className="size-6 text-primary/70 hover:text-destructive"
-        onClick={() => tools.patchView({ filter: null })}
+        onClick={() => {
+          queuedFilterRef.current = undefined;
+          tools.patchView({ filter: null });
+        }}
       >
         <X className="size-3" aria-hidden />
       </Button>
