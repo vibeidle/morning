@@ -10,7 +10,7 @@ import (
 
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
-	"github.com/vibeidle/morning/internal/morning/service/workspace/table"
+	"github.com/vibeidle/morning/internal/morning/service/library/table"
 	"github.com/vibeidle/morning/pkg/database"
 )
 
@@ -50,7 +50,7 @@ func TestWave1bRowsWindowEndpoint(t *testing.T) {
 		}
 		committed(t, f.resource(t, "POST", mainPath+"/rows", tableWire{"rows": rows}))
 
-		raw := f.envelope(t, http.MethodPost, "/workspace"+mainPath+"/rows/window", tableWire{
+		raw := f.envelope(t, http.MethodPost, "/library"+mainPath+"/rows/window", tableWire{
 			"view":             created.DefaultViewID,
 			"offset":           0,
 			"limit":            100,
@@ -72,7 +72,7 @@ func TestWave1bRowsWindowEndpoint(t *testing.T) {
 				DefinitionETag string              `json:"definitionETag"`
 				OptionsRev     int64               `json:"optionsRev"`
 				Items          []TableRowValueResp `json:"items"`
-				Refs           *WorkspaceRefsResp  `json:"refs"`
+				Refs           *LibraryRefsResp    `json:"refs"`
 				Total          *int64              `json:"total"`
 				Offset         int                 `json:"offset"`
 				NextOffset     *int                `json:"nextOffset"`
@@ -110,7 +110,7 @@ func TestWave1bRowsWindowEndpoint(t *testing.T) {
 			}
 		}
 
-		untruncated := f.envelope(t, http.MethodPost, "/workspace"+mainPath+"/rows/window", tableWire{
+		untruncated := f.envelope(t, http.MethodPost, "/library"+mainPath+"/rows/window", tableWire{
 			"offset":           0,
 			"limit":            100,
 			"cellPreviewBytes": 0,
@@ -134,7 +134,7 @@ func TestWave1bRowsWindowEndpoint(t *testing.T) {
 			t.Fatalf("budget-trimmed window expected partial page with nextOffset=%d, got len=%d hasMore=%v nextOffset=%v", len(env2.Data.Items), len(env2.Data.Items), env2.Data.HasMore, env2.Data.NextOffset)
 		}
 
-		legacy := f.envelope(t, http.MethodPost, "/workspace"+mainPath+"/rows/query", tableWire{
+		legacy := f.envelope(t, http.MethodPost, "/library"+mainPath+"/rows/query", tableWire{
 			"limit": 10,
 		}, "", "synthetic", http.StatusOK)
 		if len(legacy) == 0 {
@@ -180,7 +180,7 @@ func TestWave1bRowsWindowSingleRowLargeRefsBudget(t *testing.T) {
 			},
 		}))
 
-		raw1 := f.envelope(t, http.MethodPost, "/workspace"+mainPath+"/rows/window", tableWire{
+		raw1 := f.envelope(t, http.MethodPost, "/library"+mainPath+"/rows/window", tableWire{
 			"offset":       0,
 			"limit":        10,
 			"includeRefs":  true,
@@ -192,7 +192,7 @@ func TestWave1bRowsWindowSingleRowLargeRefsBudget(t *testing.T) {
 		var env1 struct {
 			Data struct {
 				Items       []TableRowValueResp `json:"items"`
-				Refs        *WorkspaceRefsResp  `json:"refs"`
+				Refs        *LibraryRefsResp    `json:"refs"`
 				RefsOmitted bool                `json:"refsOmitted"`
 				Total       *int64              `json:"total"`
 				HasMore     bool                `json:"hasMore"`
@@ -206,7 +206,7 @@ func TestWave1bRowsWindowSingleRowLargeRefsBudget(t *testing.T) {
 			t.Fatalf("single-row large-refs page 1 = len:%d refsNil:%v refsOmitted:%v hasMore:%v nextOffset:%v", len(env1.Data.Items), env1.Data.Refs == nil, env1.Data.RefsOmitted, env1.Data.HasMore, env1.Data.NextOffset)
 		}
 
-		raw2 := f.envelope(t, http.MethodPost, "/workspace"+mainPath+"/rows/window", tableWire{
+		raw2 := f.envelope(t, http.MethodPost, "/library"+mainPath+"/rows/window", tableWire{
 			"offset":      *env1.Data.NextOffset,
 			"limit":       10,
 			"includeRefs": true,
@@ -217,7 +217,7 @@ func TestWave1bRowsWindowSingleRowLargeRefsBudget(t *testing.T) {
 		var env2 struct {
 			Data struct {
 				Items       []TableRowValueResp `json:"items"`
-				Refs        *WorkspaceRefsResp  `json:"refs"`
+				Refs        *LibraryRefsResp    `json:"refs"`
 				RefsOmitted bool                `json:"refsOmitted"`
 				HasMore     bool                `json:"hasMore"`
 			} `json:"data"`

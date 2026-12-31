@@ -361,7 +361,7 @@ func (s *Service) configTarget(ctx context.Context, name string) (model.PluginPa
 }
 
 // ViewConfig returns role-filtered configuration for a plugin view without ever exposing writeOnly keys.
-// Non-administrators receive only keys explicitly marked x-morning-public: true on workspace-visible packages.
+// Non-administrators receive only keys explicitly marked x-morning-public: true on all-visible packages.
 func (s *Service) ViewConfig(ctx context.Context, name string) (model.PluginViewConfig, error) {
 	ctx, principal, err := s.viewCallerContext(ctx)
 	if err != nil {
@@ -377,7 +377,7 @@ func (s *Service) ViewConfig(ctx context.Context, name string) (model.PluginView
 	if !row.Enabled {
 		return model.PluginViewConfig{}, errors.ErrPermissionDenied.New("Plugin is disabled")
 	}
-	if !principal.IsAdmin() && row.EffectiveVisibility(manifest) != model.PluginVisibilityWorkspace {
+	if !principal.IsAdmin() && row.EffectiveVisibility(manifest) != model.PluginVisibilityAll {
 		return model.PluginViewConfig{}, errors.ErrPermissionDenied.New("Administrator access is required for this plugin")
 	}
 	if row.IsLiveDirectory() {
@@ -412,7 +412,7 @@ func (s *Service) ViewConfig(ctx context.Context, name string) (model.PluginView
 	}
 	var templates map[string]string
 	if s.store != nil && len(manifest.Templates) > 0 {
-		_ = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+		_ = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 			bindings, bErr := tx.PluginTemplates(row.Name, "")
 			if bErr != nil || len(bindings) == 0 {
 				return bErr
@@ -583,7 +583,7 @@ func (s *Service) setConfig(ctx context.Context, name string, rawConfig jsontext
 			return model.PluginConfig{}, err
 		}
 	}
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		if embedded != nil {
 			current, err := tx.PluginPackage(name)
 			if errors.Is(err, errors.ErrNotFound) {

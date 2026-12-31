@@ -20,7 +20,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/errors"
 )
@@ -32,7 +32,7 @@ func TestAnalyzeMapV08WaveAThreadSignalsSingleAndMultiSession(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-thread-single")
 			if err != nil {
 				t.Fatal(err)
@@ -156,7 +156,7 @@ func TestAnalyzeMapV08WaveAThreadSignalsSingleAndMultiSession(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-thread-multi")
 			if err != nil {
 				t.Fatal(err)
@@ -264,7 +264,7 @@ func TestAnalyzeMapV08WaveAThreadValidationAndAnchorSelection(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-validation")
 		if err != nil {
 			t.Fatal(err)
@@ -453,7 +453,7 @@ func TestAnalyzeMapV08WaveAMultiAnchorEvidenceAndClearOnRerun(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-evidence")
 		if err != nil {
 			t.Fatal(err)
@@ -676,7 +676,7 @@ func TestAnalyzeMapV08WaveABucketedUnitReduceMessageVerification(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-reduce-verify")
 		if err != nil {
 			t.Fatal(err)
@@ -798,7 +798,7 @@ func TestAnalyzeMapV08WaveAEdgeCases(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-primary-multi")
 			if err != nil {
 				t.Fatal(err)
@@ -888,7 +888,7 @@ func TestAnalyzeMapV08WaveAEdgeCases(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-session-hint")
 			if err != nil {
 				t.Fatal(err)
@@ -963,7 +963,7 @@ func TestAnalyzeMapV08WaveAReviewFixupsM1ToM4(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-m1-dedupe")
 			if err != nil {
 				t.Fatal(err)
@@ -1080,7 +1080,7 @@ func TestAnalyzeMapV08WaveAReviewFixupsM1ToM4(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-m2-custom-schema")
 			if err != nil {
 				t.Fatal(err)
@@ -1187,7 +1187,7 @@ func TestAnalyzeMapV08WaveAReviewFixupsM1ToM4(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-m3-alias")
 			if err != nil {
 				t.Fatal(err)
@@ -1335,7 +1335,7 @@ func TestAnalyzeMapV08WaveAReviewFixupsM1ToM4(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-m4-number")
 			if err != nil {
 				t.Fatal(err)
@@ -1450,7 +1450,7 @@ func TestAnalyzeMapV08WaveAReviewFixupsM1ToM4(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-m3-bucket-legacy-alias")
 			if err != nil {
 				t.Fatal(err)

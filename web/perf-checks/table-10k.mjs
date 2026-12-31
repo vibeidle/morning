@@ -20,7 +20,7 @@ assert.equal(await realpath(socket), join(await realpath("/tmp"), home.slice("/t
 const address = JSON.parse(execFileSync("curl", ["-q", "--noproxy", "*", "-fsS", "--max-time", "5", "--unix-socket", socket, "-H", "X-Morning-CLI-Protocol: 1", "http://localhost/v1/browser-address"], { encoding: "utf8" }));
 assert.equal(new URL(address.data.url).origin, baseURL, "MORNING_BASE_URL belongs to MORNING_HOME");
 const openAPI = await fetch(`${baseURL}/docs/openapi.json`).then(response => response.json());
-assert.ok(openAPI.paths["/api/v1/workspace/tables/{id}/rows/query"]?.post);
+assert.ok(openAPI.paths["/api/v1/library/tables/{id}/rows/query"]?.post);
 let cookieHeader = "";
 const requestID = () => {
   const bytes = randomBytes(16);
@@ -57,7 +57,7 @@ function random(seedValue) {
 }
 
 async function createTable(name, fields = []) {
-  const receipt = await api("/api/v1/workspace/tables", {
+  const receipt = await api("/api/v1/library/tables", {
     requestID: requestID(), path: `/${name}.data`,
     fields: [{ name: "Name", kind: "text", primary: true }, ...fields],
   });
@@ -69,7 +69,7 @@ async function createFixture() {
   await loginAPI();
   const rand = random(seed);
   const ownersID = await createTable("Owners");
-  const owners = await api(`/api/v1/workspace/tables/${ownersID}/rows`, {
+  const owners = await api(`/api/v1/library/tables/${ownersID}/rows`, {
     rows: Array.from({ length: 20 }, (_, index) => ({ Name: `Synthetic owner ${index + 1}` })),
   });
   assert.equal(owners.status, "committed");
@@ -86,7 +86,7 @@ async function createFixture() {
     { name: "Owner", kind: "relation", config: { table: ownersID } },
     ...Array.from({ length: 6 }, (_, index) => ({ name: `Detail ${index + 1}`, kind: "text" })),
   ]);
-  const metadata = await api(`/api/v1/workspace/tables/${bigID}`, undefined, "GET");
+  const metadata = await api(`/api/v1/library/tables/${bigID}`, undefined, "GET");
   assert.equal(metadata.fields.length, 15);
   const optionID = (fieldName, optionName) => metadata.fields.find(field => field.name === fieldName).config.options.find(option => option.name === optionName).id;
   const openID = optionID("Status", "Open"), closedID = optionID("Status", "Closed");
@@ -107,15 +107,15 @@ async function createFixture() {
         ...Object.fromEntries(Array.from({ length: 6 }, (_, detail) => [`Detail ${detail + 1}`, `Detail ${detail + 1} row ${number}`])),
       };
     });
-    const receipt = await api(`/api/v1/workspace/tables/${bigID}/rows`, { rows });
+    const receipt = await api(`/api/v1/library/tables/${bigID}/rows`, { rows });
     if (receipt.status !== "committed" || receipt.items.length !== rows.length) throw new Error(`Insert failed at row ${offset + 1}: ${JSON.stringify(receipt)}`);
   }
   for (const [name, sample] of [["People", "Ada Example"], ["Tasks", "Prepare sample"], ["Customers", "Example Studio"]]) {
     const id = await createTable(name);
-    const receipt = await api(`/api/v1/workspace/tables/${id}/rows`, { rows: [{ Name: sample }] });
+    const receipt = await api(`/api/v1/library/tables/${id}/rows`, { rows: [{ Name: sample }] });
     assert.equal(receipt.status, "committed");
   }
-  const handbook = await api("/api/v1/workspace/files", { requestID: requestID(), path: "/Design handbook.md", content: "# Design handbook\n\nSynthetic sample.", ifNoneMatch: "*" }, "PUT");
+  const handbook = await api("/api/v1/library/files", { requestID: requestID(), path: "/Design handbook.md", content: "# Design handbook\n\nSynthetic sample.", ifNoneMatch: "*" }, "PUT");
   assert.equal(handbook.status, "committed");
   console.log(JSON.stringify({ fixture: "Big", tableID: bigID, ownersID, rows: 10000, fields: 15, seed }));
 }
@@ -164,8 +164,8 @@ async function browserCheck(check) {
   }
 }
 
-const tablePath = `/api/v1/workspace/tables/${tableID}`;
-const routeURL = `${baseURL}/workspace?nodeID=${tableID}`;
+const tablePath = `/api/v1/library/tables/${tableID}`;
+const routeURL = `${baseURL}/library?nodeID=${tableID}`;
 const gridFor = page => page.getByRole("grid", { name: "Big" });
 const viewportFor = page => gridFor(page).locator("..");
 const rowTitle = (page, number) => page.getByText(`Synthetic row ${String(number).padStart(5, "0")}`, { exact: true });

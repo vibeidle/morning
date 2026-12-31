@@ -61,7 +61,7 @@ type RunResp struct {
 	// Summary is a concise single-line text or error summary persisted when the Run settles; omitted when unset.
 	Summary string `json:"summary,omitempty"`
 
-	// InsertedRows is the number of unique workspace rows inserted by committed writes in this Run; omitted when zero.
+	// InsertedRows is the number of unique library rows inserted by committed writes in this Run; omitted when zero.
 	InsertedRows int64 `json:"insertedRows,omitzero"`
 
 	// Usage is the authoritative cumulative token usage across model calls in this Run; omitted when zero.
@@ -126,7 +126,7 @@ type RunProducedAttentionResp struct {
 
 // RunDetailResp includes this execution's frozen, read-only configuration.
 type RunDetailResp struct {
-	// ScriptReceiptID identifies the actual installed invocation, not a workspace write.
+	// ScriptReceiptID identifies the actual installed invocation, not a library write.
 	ScriptReceiptID string `json:"scriptReceiptID,omitempty"`
 	// Targets are stable selected resources, not evidence of a saved row or document.
 	Targets []ExecutionTargetResp `json:"targets,omitempty"`
@@ -184,7 +184,7 @@ type RunDetailResp struct {
 	// Summary is a concise single-line text or error summary persisted when the Run settles; omitted when unset.
 	Summary string `json:"summary,omitempty"`
 
-	// InsertedRows is the number of unique workspace rows inserted by committed writes in this Run; omitted when zero.
+	// InsertedRows is the number of unique library rows inserted by committed writes in this Run; omitted when zero.
 	InsertedRows int64 `json:"insertedRows,omitzero"`
 
 	// Usage is the authoritative cumulative token usage across model calls in this Run; omitted when zero.
@@ -228,8 +228,8 @@ type ContinueRunReq struct {
 }
 
 type ExecutionTargetResp struct {
-	Ref   WorkspaceBindingDTO `json:"ref" binding:"required"`
-	RowID string              `json:"rowID,omitempty"`
+	Ref   LibraryBindingDTO `json:"ref" binding:"required"`
+	RowID string            `json:"rowID,omitempty"`
 }
 
 // RunURI identifies a local execution.
@@ -407,18 +407,18 @@ type TraceNodeResp struct {
 
 // TraceArtifactResp represents a Library document, table, or dashboard created or updated during a Run.
 type TraceArtifactResp struct {
-	Kind         string              `json:"kind" binding:"required" enums:"document,table,dashboard"`
-	NodeID       string              `json:"nodeID,omitempty"`
-	Path         string              `json:"path" binding:"required"`
-	Name         string              `json:"name" binding:"required"`
-	RowCount     int                 `json:"rowCount,omitzero"`
-	InsertedRows int                 `json:"insertedRows,omitzero"`
-	UpdatedRows  int                 `json:"updatedRows,omitzero"`
-	IsPrimary    bool                `json:"isPrimary,omitempty"`
-	Deleted      bool                `json:"deleted,omitempty"`
-	Content      string              `json:"content,omitempty"`
-	Links        []WorkspaceLinkResp `json:"links,omitempty"`
-	Refs         *WorkspaceRefsResp  `json:"refs,omitempty"`
+	Kind         string            `json:"kind" binding:"required" enums:"document,table,dashboard"`
+	NodeID       string            `json:"nodeID,omitempty"`
+	Path         string            `json:"path" binding:"required"`
+	Name         string            `json:"name" binding:"required"`
+	RowCount     int               `json:"rowCount,omitzero"`
+	InsertedRows int               `json:"insertedRows,omitzero"`
+	UpdatedRows  int               `json:"updatedRows,omitzero"`
+	IsPrimary    bool              `json:"isPrimary,omitempty"`
+	Deleted      bool              `json:"deleted,omitempty"`
+	Content      string            `json:"content,omitempty"`
+	Links        []LibraryLinkResp `json:"links,omitempty"`
+	Refs         *LibraryRefsResp  `json:"refs,omitempty"`
 }
 
 // RunTraceResp is the unified full-chain trace response for GET /api/v1/runs/{runID}/trace.

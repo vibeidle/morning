@@ -55,8 +55,8 @@ func (s *Service) SetPluginViews(v PluginViewService) { s.pluginViews = v }
 func (s *Service) initViewRouter(api *gin.RouterGroup) {
 	views := api.Group("/views")
 	requirePluginViews := func(c *gin.Context) {
-		if p := auth.FromContext(c.Request.Context()); p == nil || (!p.IsAdmin() && !p.CanViewWorkspacePlugins()) {
-			basehttp.Fail(c, errors.ErrPermissionDenied.New("Workspace view access is required"))
+		if p := auth.FromContext(c.Request.Context()); p == nil || (!p.IsAdmin() && !p.CanViewAllPlugins()) {
+			basehttp.Fail(c, errors.ErrPermissionDenied.New("Plugin view access is required"))
 			return
 		}
 		if s.pluginViews == nil {
@@ -220,7 +220,7 @@ type PluginViewNameURI struct {
 // handlePluginViewCall executes a named handler exported by the plugin's ui.server module.
 //
 //	@Summary		Call a plugin ui.server handler
-//	@Description	Checks credential and plugin visibility on every request; there is no view session, so revoking the credential denies the next call. The package must be installed, enabled, and declare ui.server. Only a named export of ui.server runs (never "default" or package tools/catalog operations); non-admin workspace viewers may call only handlers declaring explicit viewerCallable: true on workspace-visible plugins, while X-Morning-View-Scope: write=0 independently enforces readOnly: true in read-only slots and screenshot mode. A reference is revalidated against the page's reference schema and the current pool and supplied as morning.context.view. A package update cancels in-flight calls. Execution has a 185-second budget; uncertain writes are never replayed.
+//	@Description	Checks credential and plugin visibility on every request; there is no view session, so revoking the credential denies the next call. The package must be installed, enabled, and declare ui.server. Only a named export of ui.server runs (never "default" or package tools/catalog operations); non-admin viewers may call only handlers declaring explicit viewerCallable: true on all-visible plugins, while X-Morning-View-Scope: write=0 independently enforces readOnly: true in read-only slots and screenshot mode. A reference is revalidated against the page's reference schema and the current pool and supplied as morning.context.view. A package update cancels in-flight calls. Execution has a 185-second budget; uncertain writes are never replayed.
 //	@ID				callPluginView
 //	@Tags			Tool
 //	@Param			name	path	string				true	"Installed package name"
@@ -248,7 +248,7 @@ func (s *Service) handlePluginViewCall(c *gin.Context) {
 			basehttp.Fail(c, err)
 			return
 		}
-		if pkg.Row.EffectiveVisibility(pkg.Manifest) != model.PluginVisibilityWorkspace {
+		if pkg.Row.EffectiveVisibility(pkg.Manifest) != model.PluginVisibilityAll {
 			basehttp.Fail(c, errors.ErrPermissionDenied.New("Administrator access is required for this plugin"))
 			return
 		}
@@ -266,7 +266,7 @@ func (s *Service) handlePluginViewCall(c *gin.Context) {
 	out, err := s.pluginViews.CallView(ctx, uri.Name, in.Name, in.Reference, in.Args)
 	_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	if err != nil {
-		workspaceError(c, s.publicWorkspaceError(err))
+		libraryError(c, s.publicLibraryError(err))
 		return
 	}
 	basehttp.Success(c, CallFunctionResp{Output: out})
@@ -283,7 +283,7 @@ type PluginViewConfigResp struct {
 // handlePluginViewConfig returns role-filtered configuration for a plugin view without exposing writeOnly keys.
 //
 //	@Summary		Get plugin view configuration
-//	@Description	Return role-filtered configuration for an enabled plugin package. writeOnly keys are never returned. Non-administrators receive only keys marked x-morning-public: true on workspace-visible packages.
+//	@Description	Return role-filtered configuration for an enabled plugin package. writeOnly keys are never returned. Non-administrators receive only keys marked x-morning-public: true on all-visible packages.
 //	@ID				getPluginViewConfig
 //	@Tags			Tool
 //	@Param			name	path	string	true	"Installed package name"
@@ -339,7 +339,7 @@ type PluginViewCatalogResp struct {
 // handleListPluginViews lists minimal UI metadata for enabled plugin views visible to the caller.
 //
 //	@Summary		List visible plugin views
-//	@Description	Return minimal UI metadata (pages, panels, actions, permissions, and UI digest) plus host sidebarOrder for enabled plugin packages visible to the current caller. Non-administrators with workspaceRead or Channel read access receive only workspace-visible packages without admin configuration or writeOnly metadata.
+//	@Description	Return minimal UI metadata (pages, panels, actions, permissions, and UI digest) plus host sidebarOrder for enabled plugin packages visible to the current caller. Non-administrators with libraryRead or Channel read access receive only all-visible packages without admin configuration or writeOnly metadata.
 //	@ID				listPluginViews
 //	@Tags			Tool
 //	@Produce		json

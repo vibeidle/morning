@@ -2,7 +2,7 @@ import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { client, unwrap, type Schemas } from "@/lib/api";
 import { localizePluginTitle, pluginKeys, pluginSettingsQuery } from "@/lib/plugins";
 
-export const HOST_ROUTE_REPLACE_PATTERN = /^(?:channel:[a-z0-9][a-z0-9_-]{0,63}|entities|workspace)$/;
+export const HOST_ROUTE_REPLACE_PATTERN = /^(?:channel:[a-z0-9][a-z0-9_-]{0,63}|entities|library)$/;
 export const NATIVE_REPLACEMENT_SENTINEL = "$native";
 
 export type ReplacementOrderMap = Record<string, string[]>;

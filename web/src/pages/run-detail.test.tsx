@@ -8,8 +8,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { client } from "@/lib/api";
-import { rawResponse } from "@/lib/workspace-values";
-import { wt } from "@/locales/workspace";
+import { rawResponse } from "@/lib/library-values";
+import { wt } from "@/locales/library";
 import { mockRequest, replyTo } from "@/test/api-fixture";
 import { RunTraceSection } from "@/components/runs/run-activity-stream";
 import RunDetailPage from "./run-detail";
@@ -119,13 +119,13 @@ function setup(runID = "run_1", query = new QueryClient({ defaultOptions: { quer
   const botDetail = createRoute({ getParentRoute: () => app, path: "/bots/$botID", component: () => <div /> });
   const outboxDetail = createRoute({ getParentRoute: () => app, path: "/outbox/$outboxID", component: () => <div /> });
   const attentionDetail = createRoute({ getParentRoute: () => app, path: "/attention/$itemID", component: () => <div /> });
-  const workspace = createRoute({
+  const library = createRoute({
     getParentRoute: () => app,
-    path: "/workspace",
-    component: () => <div data-testid="workspace-stub">Library</div>,
+    path: "/library",
+    component: () => <div data-testid="library-stub">Library</div>,
   });
   const router = createRouter({
-    routeTree: root.addChildren([app.addChildren([run, assistant, attention, attentionDetail, outbox, outboxDetail, botDetail, workspace])]),
+    routeTree: root.addChildren([app.addChildren([run, assistant, attention, attentionDetail, outbox, outboxDetail, botDetail, library])]),
     history: createMemoryHistory({ initialEntries: [`/runs/${runID}`] }),
   });
   render(
@@ -631,7 +631,7 @@ it("unifies the report body with the primary Library document, shows artifacts s
   const clickableSummaryPath = within(summaryHeading.parentElement!).getByRole("link", {
     name: "/collections/Discord/产品出海交流群/2026-12-08_分析报告",
   });
-  expect(clickableSummaryPath.getAttribute("href")).toContain("/workspace?path=");
+  expect(clickableSummaryPath.getAttribute("href")).toContain("/library?path=");
 
   const processToggle = document.querySelector("[data-activity-toggle]") as HTMLButtonElement;
   expect(processToggle).not.toBeNull();
@@ -692,14 +692,14 @@ it("keeps empty primary Library report as empty report with Open in Library link
   setup("run_empty_report");
 
   const openLink = await screen.findByRole("link", { name: runsText.openInLibrary });
-  expect(openLink.getAttribute("href")).toContain("/workspace");
+  expect(openLink.getAttribute("href")).toContain("/library");
   expect(openLink.getAttribute("href")).toContain("nodeID=node_empty_1");
   expect(screen.getByText(runsText.noReportText)).toBeTruthy();
   const summaryHeading = screen.getByRole("heading", { name: runsText.executionSummary });
   expect(within(summaryHeading.parentElement!).getByText(/收尾执行说明/)).toBeTruthy();
 });
 
-it("rewrites Library relative paths and bound links inside the primary report to in-app /workspace routes preserving row IDs (M10)", async () => {
+it("rewrites Library relative paths and bound links inside the primary report to in-app /library routes preserving row IDs (M10)", async () => {
   replyRun(
     "run_links",
     runDetail({
@@ -731,13 +731,13 @@ it("rewrites Library relative paths and bound links inside the primary report to
   setup("run_links");
 
   const tableLink = await screen.findByRole("link", { name: "打开业务表" });
-  expect(tableLink.getAttribute("href")).toBe("/workspace?nodeID=node_tbl_topics");
+  expect(tableLink.getAttribute("href")).toBe("/library?nodeID=node_tbl_topics");
 
   const rowLink = screen.getByRole("link", { name: "定位某行" });
-  expect(rowLink.getAttribute("href")).toBe("/workspace?nodeID=node_tbl_topics&row=row_42");
+  expect(rowLink.getAttribute("href")).toBe("/library?nodeID=node_tbl_topics&row=row_42");
 
   const pathLink = screen.getByRole("link", { name: "相对路径" });
-  expect(pathLink.getAttribute("href")).toBe("/workspace?path=%2Fcollections%2Fnotes");
+  expect(pathLink.getAttribute("href")).toBe("/library?path=%2Fcollections%2Fnotes");
 });
 
 it("auto-expands failed search groups and failed analyze.map chunks on failed runs including live polling transition (M11)", async () => {

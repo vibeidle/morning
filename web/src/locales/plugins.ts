@@ -130,7 +130,7 @@ export const pluginsEnglish = {
   PermReplacesHost: "Replace {target} page",
 
   // Host pages, slots, hooks
-  HostPageWorkspace: "Library",
+  HostPageLibrary: "Library",
   HostPageEntities: "People",
   HostPageChannel: "{channel} channel",
   SlotChannelAside: "Channel sidebar",
@@ -284,7 +284,7 @@ export const pluginsEnglish = {
   SettingsAccessUpdatesCard: "Access & updates",
   SettingsVisibility: "Visibility",
   SettingsVisibilityAdmin: "Admins only",
-  SettingsVisibilityWorkspace: "Workspace members",
+  SettingsVisibilityAll: "All members",
   SettingsVisibilityLockedHint: "Restricted by plugin manifest",
   SettingsAutoUpdate: "Auto-update",
   SettingsAutoUpdateGlobal: "Follow global ({mode})",
@@ -763,7 +763,7 @@ export const pluginsChinese: Record<keyof typeof pluginsEnglish, string> = {
   PermReplacesHost: "替换{target}页面",
 
   // Host pages, slots, hooks
-  HostPageWorkspace: "资料库",
+  HostPageLibrary: "资料库",
   HostPageEntities: "人物",
   HostPageChannel: "{channel} 通道",
   SlotChannelAside: "会话侧栏",
@@ -917,7 +917,7 @@ export const pluginsChinese: Record<keyof typeof pluginsEnglish, string> = {
   SettingsAccessUpdatesCard: "访问与更新",
   SettingsVisibility: "可见范围",
   SettingsVisibilityAdmin: "仅管理员",
-  SettingsVisibilityWorkspace: "工作区成员",
+  SettingsVisibilityAll: "所有成员",
   SettingsVisibilityLockedHint: "由插件限定",
   SettingsAutoUpdate: "自动更新",
   SettingsAutoUpdateGlobal: "跟随全局（{mode}）",

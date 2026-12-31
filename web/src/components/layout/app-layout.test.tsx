@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
 import { chooseLocale } from "@/locales/locale-state";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { AppLayout } from "./app-layout";
 import { PageHeader } from "./page";
 
@@ -52,9 +52,9 @@ it("handles global Cmd+P inside document editor, yields Cmd+K to document editor
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   query.setQueryData(["me"], { kind: "apikey", admin: true, channelPermissions: [] });
   const root = createRootRoute({ component: AppLayout });
-  const workspace = createRoute({
+  const library = createRoute({
     getParentRoute: () => root,
-    path: "/workspace",
+    path: "/library",
     component: () => (
       <div>
         <button type="button">Outside button</button>
@@ -65,8 +65,8 @@ it("handles global Cmd+P inside document editor, yields Cmd+K to document editor
     ),
   });
   const router = createRouter({
-    routeTree: root.addChildren([workspace]),
-    history: createMemoryHistory({ initialEntries: ["/workspace"] }),
+    routeTree: root.addChildren([library]),
+    history: createMemoryHistory({ initialEntries: ["/library"] }),
   });
 
   render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);
@@ -155,7 +155,7 @@ it("toggles docked sidebar on non-macOS Ctrl+\\ and filters shortcut help by non
     dispatchEvent: () => false,
   }));
 
-  const principal = { kind: "apikey", admin: false, workspaceRead: true, channelPermissions: [] };
+  const principal = { kind: "apikey", admin: false, libraryRead: true, channelPermissions: [] };
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
     if (path === "/api/v1/me") return ok(principal);
     return ok({ items: [], pagination: {} });

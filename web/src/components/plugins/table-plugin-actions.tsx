@@ -26,7 +26,7 @@ import {
 } from "@/lib/plugin-session";
 import { canAccessPluginViews, isActionMountAccepted, localizePluginTitle, useCachedMePrincipal, useVisiblePluginCatalog } from "@/lib/plugins";
 import { useLocale } from "@/locales/runtime";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 
 export type DatabaseActionPlacement = "table.toolbar" | "row.menu" | "record.header";
 

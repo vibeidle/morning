@@ -42,8 +42,8 @@ import {
 } from "@/lib/entities";
 import { compact } from "@/lib/query";
 import { cn, mediaHref } from "@/lib/utils";
-import { parseRouterTarget, workspaceLink } from "@/lib/workspace";
-import { resolveOptionColorIndex } from "@/lib/workspace-fields";
+import { parseRouterTarget, libraryLink } from "@/lib/library";
+import { resolveOptionColorIndex } from "@/lib/library-fields";
 import { entitiesText } from "@/locales/entities";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
@@ -109,7 +109,7 @@ function renderContentOpenAction(item: IdentityContentItem): ReactNode {
     "flex size-6 items-center justify-center rounded-control text-muted-foreground transition-colors hover:bg-hover hover:text-foreground";
 
   if ((item.kind === "document" || item.kind === "table_row") && (item.reference || item.path)) {
-    const href = workspaceLink(item.reference || item.path || "");
+    const href = libraryLink(item.reference || item.path || "");
     if (!href) return null;
     const target = parseRouterTarget(href);
     return (

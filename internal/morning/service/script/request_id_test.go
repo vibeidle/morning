@@ -9,7 +9,7 @@ import (
 	base "github.com/vibeidle/morning/internal/base/model"
 	morningdb "github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/model"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	runtime "github.com/vibeidle/morning/internal/script"
 	"github.com/vibeidle/morning/pkg/database"
@@ -21,7 +21,7 @@ func TestExecuteWritesDeriveDistinctReplayableRequestIDs(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		s, catalog, _, _, ctx := fixture(t, h, func(registry *agenttool.Registry, catalog *morningtool.Catalog, a *accounts) {
-			if err := registry.Register(morningtool.WorkspaceEntries(a, workspace.New(morningdb.New(h), catalog))...); err != nil {
+			if err := registry.Register(morningtool.LibraryEntries(a, library.New(morningdb.New(h), catalog))...); err != nil {
 				t.Fatal(err)
 			}
 		})

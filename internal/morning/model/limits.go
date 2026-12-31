@@ -14,8 +14,8 @@ const MaxPageBytes = MaxRecordBytes
 // MaxTableDefinitionBytes bounds both submitted and canonical table definitions.
 const MaxTableDefinitionBytes = 1 << 20
 
-// WorkspaceEnvelopeLimit allows worst-case JSON escaping for a catalog tool's arguments, or the REST route that shares its body; decoded budgets remain in the service.
-func WorkspaceEnvelopeLimit(tool string) int64 {
+// LibraryEnvelopeLimit allows worst-case JSON escaping for a catalog tool's arguments, or the REST route that shares its body; decoded budgets remain in the service.
+func LibraryEnvelopeLimit(tool string) int64 {
 	switch tool {
 	case "doc.edit", "table.upsert", "table.delete", "table.create", "table.column", "table.view":
 		return 6*(1<<20) + 64<<10

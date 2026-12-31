@@ -716,7 +716,7 @@ func (s *Service) checkGitHubSource(ctx, reqCtx context.Context, row model.Plugi
 			if (res.explicitSubdir != "" || res.discoveredSubdir != "") && res.bundle.Manifest.Name == row.Name && bundleDigest(res.bundle) == row.Digest {
 				updated := true
 				if s.store != nil {
-					if uErr := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+					if uErr := s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 						var txErr error
 						updated, txErr = tx.UpdatePluginSourceRevisionIfMatch(row.Name, row.Epoch, row.Source.Spec, row.Source.Revision, row.Digest, tag)
 						return txErr
@@ -778,7 +778,7 @@ func (s *Service) checkGitHubSource(ctx, reqCtx context.Context, row model.Plugi
 	if (res.explicitSubdir != "" || res.discoveredSubdir != "") && res.bundle.Manifest.Name == row.Name && bundleDigest(res.bundle) == row.Digest {
 		updated := true
 		if s.store != nil {
-			if uErr := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+			if uErr := s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 				var txErr error
 				updated, txErr = tx.UpdatePluginSourceRevisionIfMatch(row.Name, row.Epoch, row.Source.Spec, row.Source.Revision, row.Digest, sha)
 				return txErr

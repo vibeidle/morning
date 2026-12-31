@@ -10,7 +10,7 @@ import (
 	base "github.com/vibeidle/morning/internal/base/model"
 )
 
-func TestWorkspacePublicErrorPreservesDiagnosticLayerAndUnit(t *testing.T) {
+func TestLibraryPublicErrorPreservesDiagnosticLayerAndUnit(t *testing.T) {
 	t.Parallel()
 
 	t.Run("preserves explicit query clauses limit=8 without magic-number misclassification", func(t *testing.T) {
@@ -23,9 +23,9 @@ func TestWorkspacePublicErrorPreservesDiagnosticLayerAndUnit(t *testing.T) {
 			Actual:    new(9),
 			Limit:     new(8),
 		}
-		got, ok := WorkspacePublicError(diag).(*WorkspaceError)
+		got, ok := LibraryPublicError(diag).(*LibraryError)
 		if !ok {
-			t.Fatalf("expected *WorkspaceError, got %T", WorkspacePublicError(diag))
+			t.Fatalf("expected *LibraryError, got %T", LibraryPublicError(diag))
 		}
 		raw, err := json.Marshal(got)
 		if err != nil {
@@ -44,7 +44,7 @@ func TestWorkspacePublicErrorPreservesDiagnosticLayerAndUnit(t *testing.T) {
 		for _, tc := range []struct {
 			name, layer, unit string
 			actual, limit     int
-			fieldID           base.WorkspaceFieldID
+			fieldID           base.LibraryFieldID
 		}{
 			{"index fields", "index", "fields", 9, 8, ""},
 			{"definition bytes", "definition", "bytes", MaxTableDefinitionBytes + 1, MaxTableDefinitionBytes, ""},
@@ -63,9 +63,9 @@ func TestWorkspacePublicErrorPreservesDiagnosticLayerAndUnit(t *testing.T) {
 					Actual:  new(tc.actual),
 					Limit:   new(tc.limit),
 				}
-				got, ok := WorkspacePublicError(diag).(*WorkspaceError)
+				got, ok := LibraryPublicError(diag).(*LibraryError)
 				if !ok {
-					t.Fatalf("expected *WorkspaceError, got %T", WorkspacePublicError(diag))
+					t.Fatalf("expected *LibraryError, got %T", LibraryPublicError(diag))
 				}
 				if got.Layer != tc.layer || got.Unit != tc.unit || got.Limit == nil || *got.Limit != tc.limit || got.Actual == nil || *got.Actual != tc.actual {
 					t.Fatalf("got layer=%q unit=%q actual=%v limit=%v, want %q/%q/%d/%d", got.Layer, got.Unit, got.Actual, got.Limit, tc.layer, tc.unit, tc.actual, tc.limit)
@@ -84,22 +84,22 @@ func TestWorkspacePublicErrorPreservesDiagnosticLayerAndUnit(t *testing.T) {
 			DefinitionETag: "etag-1",
 			OptionsPage:    &TableOptionsPage{Offset: 0, Total: 50, Complete: false, NextOffset: &next},
 		}
-		got, ok := WorkspacePublicError(diag).(*WorkspaceError)
+		got, ok := LibraryPublicError(diag).(*LibraryError)
 		if !ok || got.OptionsPage == nil {
-			t.Fatalf("expected *WorkspaceError with OptionsPage, got %#v", got)
+			t.Fatalf("expected *LibraryError with OptionsPage, got %#v", got)
 		}
 		wantCursor := OptionPosition("node_tbl", "field_status", "etag-1", 32).Cursor()
 		if got.OptionsPage.NextCursor != wantCursor || !strings.Contains(got.Hint, "options 1…32 of 50") {
 			t.Fatalf("unexpected continuation: page=%+v hint=%q", got.OptionsPage, got.Hint)
 		}
 		if diag.OptionsPage.NextCursor != "" {
-			t.Fatalf("WorkspacePublicError mutated source OptionsPage: %+v", diag.OptionsPage)
+			t.Fatalf("LibraryPublicError mutated source OptionsPage: %+v", diag.OptionsPage)
 		}
 	})
 
-	t.Run("passes through non-workspace errors unchanged", func(t *testing.T) {
+	t.Run("passes through non-library errors unchanged", func(t *testing.T) {
 		sentinel := stderrors.New("storage failure")
-		if got := WorkspacePublicError(sentinel); got != sentinel {
+		if got := LibraryPublicError(sentinel); got != sentinel {
 			t.Fatalf("got %v, want %v", got, sentinel)
 		}
 	})

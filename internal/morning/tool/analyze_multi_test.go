@@ -151,7 +151,7 @@ func TestAnalyzeMapRelativeTableReturnsCorrectableError(t *testing.T) {
 		"start":     "2026-12-10",
 		"end":       "2026-12-10",
 		"prompt":    "test",
-		"table":     string(base.NewWorkspaceNodeID()),
+		"table":     string(base.NewLibraryNodeID()),
 	})
 	if _, err := op.Execute(ctx, agenttool.ResolvedTool{}, jsontext.Value(inNodeID)); err != nil {
 		t.Fatalf("valid nodeID table analyze.map failed: %v", err)

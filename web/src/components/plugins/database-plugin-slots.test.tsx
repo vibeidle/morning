@@ -33,10 +33,10 @@ import {
 } from "@/components/ui/menu";
 import { client, type Schemas } from "@/lib/api";
 import { meKey } from "@/lib/auth";
-import type { Row, Table, View } from "@/lib/workspace-rows";
-import type { WorkspaceNode } from "@/lib/workspace";
+import type { Row, Table, View } from "@/lib/library-rows";
+import type { LibraryNode } from "@/lib/library";
 import { chooseLocale } from "@/locales/locale-state";
-import { shellText, tableText as wt } from "@/locales/workspace";
+import { shellText, tableText as wt } from "@/locales/library";
 import { rowField, tableFixture } from "@/test/row-fixtures";
 
 const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response() });
@@ -251,7 +251,7 @@ describe("Wave 4 Database Plugin Slots & Non-Admin 0-403 Fallback", () => {
       }
       if (url === "/api/v1/plugins") return ok({ items: samplePluginList });
       if (url === "/api/v1/channels") return ok({ items: [] });
-      if (url === "/api/v1/workspace/tables/{id}") return ok(makePluginDefaultTable());
+      if (url === "/api/v1/library/tables/{id}") return ok(makePluginDefaultTable());
       return ok({});
     }) as never);
 
@@ -262,7 +262,7 @@ describe("Wave 4 Database Plugin Slots & Non-Admin 0-403 Fallback", () => {
       if (url === "/api/v1/views/plugin/{name}/call") {
         return ok({ output: { ok: true, echoed: opts?.body } });
       }
-      if (url === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (url === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: "tbl_deals",
           viewID: "v_plug",
@@ -285,7 +285,7 @@ describe("Wave 4 Database Plugin Slots & Non-Admin 0-403 Fallback", () => {
           refs: {},
         });
       }
-      if (url === "/api/v1/workspace/tables/{id}/rows/query") {
+      if (url === "/api/v1/library/tables/{id}/rows/query") {
         return ok({
           kind: "aggregate",
           tableID: "tbl_deals",
@@ -359,7 +359,7 @@ describe("Wave 4 Database Plugin Slots & Non-Admin 0-403 Fallback", () => {
   });
 
   it("Slot 2 (dashboard.widget): admin mounts inline iframe, while non-admin sees gentle placeholder with 0 plugin requests", async () => {
-    const dashNode: WorkspaceNode = {
+    const dashNode: LibraryNode = {
       id: "node_dash",
       path: "/analytics/Exec",
       kind: "dashboard",
@@ -565,7 +565,7 @@ describe("Wave 4 Database Plugin Slots & Non-Admin 0-403 Fallback", () => {
   it("AC-5: non-admin opening a table whose default view has layout='plugin' auto-falls back to built-in table grid with 0 plugin requests and 0 error banners", async () => {
     pluginCalls = [];
     const readerQC = makeQueryClient(false);
-    const node: WorkspaceNode = {
+    const node: LibraryNode = {
       id: "tbl_deals",
       path: "/analytics/Deals",
       kind: "table",
@@ -675,7 +675,7 @@ describe("Wave 4 Database Plugin Slots & Non-Admin 0-403 Fallback", () => {
     });
   });
 
-  it("R2 non-admin workspaceRead=true sidebar shows Library link without People/admin items and issues 0 plugin requests", async () => {
+  it("R2 non-admin libraryRead=true sidebar shows Library link without People/admin items and issues 0 plugin requests", async () => {
     pluginCalls = [];
     const readerQC = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
@@ -684,18 +684,18 @@ describe("Wave 4 Database Plugin Slots & Non-Admin 0-403 Fallback", () => {
       kind: "apikey",
       apiKeyID: "key_reader",
       admin: false,
-      workspaceRead: true,
+      libraryRead: true,
       allChannels: false,
       allChannelsReadOnly: true,
       channelPermissions: [],
     });
 
     const root = createRootRoute({ component: AppLayout });
-    const ws = createRoute({ getParentRoute: () => root, path: "/workspace", component: () => <div>Workspace</div> });
+    const ws = createRoute({ getParentRoute: () => root, path: "/library", component: () => <div>Library</div> });
     const ch = createRoute({ getParentRoute: () => root, path: "/channels", component: () => <div>Channels body</div> });
     const router = createRouter({
       routeTree: root.addChildren([ws, ch]),
-      history: createMemoryHistory({ initialEntries: ["/workspace"] }),
+      history: createMemoryHistory({ initialEntries: ["/library"] }),
     });
 
     const { unmount } = render(
@@ -720,7 +720,7 @@ describe("Wave 4 Database Plugin Slots & Non-Admin 0-403 Fallback", () => {
       kind: "apikey",
       apiKeyID: "key_ch_only",
       admin: false,
-      workspaceRead: false,
+      libraryRead: false,
       allChannels: false,
       allChannelsReadOnly: true,
       channelPermissions: [],

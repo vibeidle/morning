@@ -25,9 +25,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
 	viewservice "github.com/vibeidle/morning/internal/morning/service/view"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	"github.com/vibeidle/morning/pkg/database"
@@ -37,15 +37,15 @@ import (
 func setupAtDir(t *testing.T, h *database.Handle, pluginsDir string) fixture {
 	t.Helper()
 	store := db.New(h)
-	dbtest.SeedWorkspaceDirectories(t, store)
+	dbtest.SeedLibraryDirectories(t, store)
 	accounts := &testAccounts{}
 	registry, err := agenttool.NewRegistry(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := morningtool.NewCatalog(accounts, testResources{registry}, registry, testChannels{})
-	w := workspace.New(store, c)
-	if err := registry.Register(morningtool.WorkspaceEntries(accounts, w)...); err != nil {
+	w := library.New(store, c)
+	if err := registry.Register(morningtool.LibraryEntries(accounts, w)...); err != nil {
 		t.Fatal(err)
 	}
 	r := scriptservice.New(c, nil, nil, nil, scriptdb.New(h))

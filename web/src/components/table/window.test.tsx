@@ -3,8 +3,8 @@ import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-
 import type { PropsWithChildren } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
-import { cellText } from "@/lib/workspace-values";
-import * as workspaceRows from "@/lib/workspace-rows";
+import { cellText } from "@/lib/library-values";
+import * as libraryRows from "@/lib/library-rows";
 import { fieldHeaders, tableFixture } from "@/test/row-fixtures";
 import { matchTablePeekQuery, matchTableSkeletonQuery, matchTableValuesQuery, tableKeys, useRowWindow } from "./window";
 import { useCellWrites } from "./writes";
@@ -13,7 +13,7 @@ afterEach(() => vi.restoreAllMocks());
 
 it("keeps the row query unchanged while paging through the skeleton", async () => {
   const requests: { includeCount?: boolean; after?: string }[] = [];
-  vi.spyOn(workspaceRows, "readRows").mockImplementation(async (_table, _view, query) => {
+  vi.spyOn(libraryRows, "readRows").mockImplementation(async (_table, _view, query) => {
     requests.push({ includeCount: query.includeCount, after: query.after });
     const secondPage = !!query.after;
     return {
@@ -24,7 +24,7 @@ it("keeps the row query unchanged while paging through the skeleton", async () =
       ...(secondPage ? {} : { total: 1000 }),
     };
   });
-  vi.spyOn(workspaceRows, "readExactPage").mockResolvedValue({ items: [] });
+  vi.spyOn(libraryRows, "readExactPage").mockResolvedValue({ items: [] });
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
   const { result, unmount } = renderHook(() => useRowWindow(tableFixture, tableFixture.defaultView, ["name"], 0, 30), { wrapper });
@@ -131,10 +131,10 @@ it("updates values, skeleton, and peek caches via typed table matchers on commit
   const valuesKey = tableKeys.values(tableFixture.id, tableFixture.defaultView.queryRev, ["r1"], ["name"], tableFixture.definitionETag);
   const skeletonKey = tableKeys.skeleton(tableFixture.id, tableFixture.defaultView.queryRev, "null", tableFixture.definitionETag, 100, ["name"]);
   const peekKey = tableKeys.peek(tableFixture.id, "r1", tableFixture.definitionETag);
-  const initialRow: workspaceRows.Row = { rowID: "r1", etag: "e1", values: { name: "Before" } };
+  const initialRow: libraryRows.Row = { rowID: "r1", etag: "e1", values: { name: "Before" } };
 
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  cache.setQueryData<workspaceRows.ExactChunk>(valuesKey, { items: [initialRow] });
+  cache.setQueryData<libraryRows.ExactChunk>(valuesKey, { items: [initialRow] });
   cache.setQueryData(skeletonKey, {
     pageParams: [undefined],
     pages: [{
@@ -149,7 +149,7 @@ it("updates values, skeleton, and peek caches via typed table matchers on commit
       pagination: { has_more_before: false, has_more_after: false },
     }],
   });
-  cache.setQueryData<workspaceRows.ExactDetail>(peekKey, { row: initialRow });
+  cache.setQueryData<libraryRows.ExactDetail>(peekKey, { row: initialRow });
 
   let mode: "commit" | "conflict" = "commit";
   vi.spyOn(client, "PATCH").mockImplementation(async () => {
@@ -193,9 +193,9 @@ it("updates values, skeleton, and peek caches via typed table matchers on commit
     }])?.completion;
   });
 
-  expect(cache.getQueryData<workspaceRows.ExactChunk>(valuesKey)?.items[0].values.name).toBe("After");
-  expect(cache.getQueryData<workspaceRows.ExactDetail>(peekKey)?.row.values.name).toBe("After");
-  expect((cache.getQueryData<{ pages: { items: workspaceRows.Row[] }[] }>(skeletonKey))?.pages[0].items[0].values.name).toBe("After");
+  expect(cache.getQueryData<libraryRows.ExactChunk>(valuesKey)?.items[0].values.name).toBe("After");
+  expect(cache.getQueryData<libraryRows.ExactDetail>(peekKey)?.row.values.name).toBe("After");
+  expect((cache.getQueryData<{ pages: { items: libraryRows.Row[] }[] }>(skeletonKey))?.pages[0].items[0].values.name).toBe("After");
 
   mode = "conflict";
   await act(async () => {
@@ -211,9 +211,9 @@ it("updates values, skeleton, and peek caches via typed table matchers on commit
 
   act(() => result.current.useCurrent("r1", "name"));
   expect(result.current.get("r1", "name")).toBeUndefined();
-  expect(cache.getQueryData<workspaceRows.ExactChunk>(valuesKey)?.items[0].values.name).toBe("Server");
-  expect(cache.getQueryData<workspaceRows.ExactDetail>(peekKey)?.row.values.name).toBe("Server");
-  expect((cache.getQueryData<{ pages: { items: workspaceRows.Row[] }[] }>(skeletonKey))?.pages[0].items[0].values.name).toBe("Server");
+  expect(cache.getQueryData<libraryRows.ExactChunk>(valuesKey)?.items[0].values.name).toBe("Server");
+  expect(cache.getQueryData<libraryRows.ExactDetail>(peekKey)?.row.values.name).toBe("Server");
+  expect((cache.getQueryData<{ pages: { items: libraryRows.Row[] }[] }>(skeletonKey))?.pages[0].items[0].values.name).toBe("Server");
 
   unmount();
   cache.clear();

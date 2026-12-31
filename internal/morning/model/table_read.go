@@ -14,25 +14,25 @@ type TableSort struct {
 }
 
 type TableView struct {
-	ID             base.WorkspaceViewID          `json:"id"`
-	Name           string                        `json:"name"`
-	Layout         string                        `json:"layout"`
-	GroupByFieldID base.WorkspaceFieldID         `json:"groupByFieldID,omitzero"`
-	DateFieldID    base.WorkspaceFieldID         `json:"dateFieldID,omitzero"`
-	EndDateFieldID base.WorkspaceFieldID         `json:"endDateFieldID,omitzero"`
-	CoverFieldID   base.WorkspaceFieldID         `json:"coverFieldID,omitzero"`
-	CalendarMode   string                        `json:"calendarMode,omitzero"`
-	GanttScale     string                        `json:"ganttScale,omitzero"`
-	GanttRowMode   string                        `json:"ganttRowMode,omitzero"`
-	PluginPackage  string                        `json:"pluginPackage,omitempty"`
-	PluginPanelID  string                        `json:"pluginPanelID,omitempty"`
-	FieldOrder     []base.WorkspaceFieldID       `json:"fieldOrder"`
-	Hidden         []base.WorkspaceFieldID       `json:"hidden"`
-	Widths         map[base.WorkspaceFieldID]int `json:"widths"`
-	RowHeight      string                        `json:"rowHeight,omitzero"`
-	FrozenFieldID  base.WorkspaceFieldID         `json:"frozenFieldID,omitzero"`
-	Filter         jsontext.Value                `json:"filter,omitzero"`
-	Sort           []TableSort                   `json:"sort"`
+	ID             base.LibraryViewID          `json:"id"`
+	Name           string                      `json:"name"`
+	Layout         string                      `json:"layout"`
+	GroupByFieldID base.LibraryFieldID         `json:"groupByFieldID,omitzero"`
+	DateFieldID    base.LibraryFieldID         `json:"dateFieldID,omitzero"`
+	EndDateFieldID base.LibraryFieldID         `json:"endDateFieldID,omitzero"`
+	CoverFieldID   base.LibraryFieldID         `json:"coverFieldID,omitzero"`
+	CalendarMode   string                      `json:"calendarMode,omitzero"`
+	GanttScale     string                      `json:"ganttScale,omitzero"`
+	GanttRowMode   string                      `json:"ganttRowMode,omitzero"`
+	PluginPackage  string                      `json:"pluginPackage,omitempty"`
+	PluginPanelID  string                      `json:"pluginPanelID,omitempty"`
+	FieldOrder     []base.LibraryFieldID       `json:"fieldOrder"`
+	Hidden         []base.LibraryFieldID       `json:"hidden"`
+	Widths         map[base.LibraryFieldID]int `json:"widths"`
+	RowHeight      string                      `json:"rowHeight,omitzero"`
+	FrozenFieldID  base.LibraryFieldID         `json:"frozenFieldID,omitzero"`
+	Filter         jsontext.Value              `json:"filter,omitzero"`
+	Sort           []TableSort                 `json:"sort"`
 }
 
 // LayoutState returns the persisted layout fields of this table view.
@@ -80,32 +80,32 @@ func (v *TableView) SetLayout(layout TableViewLayout) {
 }
 
 type TableViewLayout struct {
-	Layout         string                        `json:"layout"`
-	GroupByFieldID base.WorkspaceFieldID         `json:"groupByFieldID,omitzero"`
-	DateFieldID    base.WorkspaceFieldID         `json:"dateFieldID,omitzero"`
-	EndDateFieldID base.WorkspaceFieldID         `json:"endDateFieldID,omitzero"`
-	CoverFieldID   base.WorkspaceFieldID         `json:"coverFieldID,omitzero"`
-	CalendarMode   string                        `json:"calendarMode,omitzero"`
-	GanttScale     string                        `json:"ganttScale,omitzero"`
-	GanttRowMode   string                        `json:"ganttRowMode,omitzero"`
-	PluginPackage  string                        `json:"pluginPackage,omitempty"`
-	PluginPanelID  string                        `json:"pluginPanelID,omitempty"`
-	FieldOrder     []base.WorkspaceFieldID       `json:"fieldOrder"`
-	Hidden         []base.WorkspaceFieldID       `json:"hidden"`
-	Widths         map[base.WorkspaceFieldID]int `json:"widths"`
-	RowHeight      string                        `json:"rowHeight,omitzero"`
-	FrozenFieldID  base.WorkspaceFieldID         `json:"frozenFieldID,omitzero"`
-	Filter         jsontext.Value                `json:"filter,omitzero"`
-	Sort           []TableSort                   `json:"sort"`
+	Layout         string                      `json:"layout"`
+	GroupByFieldID base.LibraryFieldID         `json:"groupByFieldID,omitzero"`
+	DateFieldID    base.LibraryFieldID         `json:"dateFieldID,omitzero"`
+	EndDateFieldID base.LibraryFieldID         `json:"endDateFieldID,omitzero"`
+	CoverFieldID   base.LibraryFieldID         `json:"coverFieldID,omitzero"`
+	CalendarMode   string                      `json:"calendarMode,omitzero"`
+	GanttScale     string                      `json:"ganttScale,omitzero"`
+	GanttRowMode   string                      `json:"ganttRowMode,omitzero"`
+	PluginPackage  string                      `json:"pluginPackage,omitempty"`
+	PluginPanelID  string                      `json:"pluginPanelID,omitempty"`
+	FieldOrder     []base.LibraryFieldID       `json:"fieldOrder"`
+	Hidden         []base.LibraryFieldID       `json:"hidden"`
+	Widths         map[base.LibraryFieldID]int `json:"widths"`
+	RowHeight      string                      `json:"rowHeight,omitzero"`
+	FrozenFieldID  base.LibraryFieldID         `json:"frozenFieldID,omitzero"`
+	Filter         jsontext.Value              `json:"filter,omitzero"`
+	Sort           []TableSort                 `json:"sort"`
 }
 
 type ViewIssue struct {
-	Code      string                `json:"code"`
-	Message   string                `json:"message"`
-	FieldPath jsontext.Pointer      `json:"fieldPath"`
-	FieldID   base.WorkspaceFieldID `json:"fieldID"`
-	LastName  string                `json:"lastName"`
-	Reason    string                `json:"reason"`
+	Code      string              `json:"code"`
+	Message   string              `json:"message"`
+	FieldPath jsontext.Pointer    `json:"fieldPath"`
+	FieldID   base.LibraryFieldID `json:"fieldID"`
+	LastName  string              `json:"lastName"`
+	Reason    string              `json:"reason"`
 }
 
 type ViewRead struct {
@@ -118,58 +118,58 @@ type ViewRead struct {
 }
 
 type QView struct {
-	ID        base.WorkspaceViewID `json:"id"`
-	Name      string               `json:"name"`
-	IsDefault bool                 `json:"isDefault"`
-	ViewETag  string               `json:"viewETag"`
-	QueryRev  string               `json:"queryRev"`
-	Status    string               `json:"status"`
+	ID        base.LibraryViewID `json:"id"`
+	Name      string             `json:"name"`
+	IsDefault bool               `json:"isDefault"`
+	ViewETag  string             `json:"viewETag"`
+	QueryRev  string             `json:"queryRev"`
+	Status    string             `json:"status"`
 }
 
 type RowsPage struct {
-	Kind           string               `json:"kind"`
-	TableID        base.WorkspaceNodeID `json:"tableID"`
-	DefinitionETag string               `json:"definitionETag"`
-	OptionsRev     int64                `json:"optionsRev"`
-	ViewID         base.WorkspaceViewID `json:"viewID,omitempty"`
-	ViewETag       string               `json:"viewETag,omitempty"`
-	QueryRev       string               `json:"queryRev,omitempty"`
-	Fields         []TableFieldHeader   `json:"fields"`
-	Items          []TableRowValue      `json:"items"`
-	Refs           *WorkspaceRefs       `json:"refs,omitempty"`
-	Pagination     base.Pagination      `json:"pagination"`
-	Total          *int64               `json:"total,omitzero"`
+	Kind           string             `json:"kind"`
+	TableID        base.LibraryNodeID `json:"tableID"`
+	DefinitionETag string             `json:"definitionETag"`
+	OptionsRev     int64              `json:"optionsRev"`
+	ViewID         base.LibraryViewID `json:"viewID,omitempty"`
+	ViewETag       string             `json:"viewETag,omitempty"`
+	QueryRev       string             `json:"queryRev,omitempty"`
+	Fields         []TableFieldHeader `json:"fields"`
+	Items          []TableRowValue    `json:"items"`
+	Refs           *LibraryRefs       `json:"refs,omitempty"`
+	Pagination     base.Pagination    `json:"pagination"`
+	Total          *int64             `json:"total,omitzero"`
 }
 
 type RowsWindow struct {
-	TableID        base.WorkspaceNodeID `json:"tableID"`
-	ViewID         base.WorkspaceViewID `json:"viewID,omitempty"`
-	ViewETag       string               `json:"viewETag,omitempty"`
-	QueryRev       string               `json:"queryRev,omitempty"`
-	DefinitionETag string               `json:"definitionETag"`
-	OptionsRev     int64                `json:"optionsRev"`
-	Fields         []TableFieldHeader   `json:"fields"`
-	Items          []TableRowValue      `json:"items"`
-	Refs           *WorkspaceRefs       `json:"refs,omitempty"`
-	RefsOmitted    bool                 `json:"refsOmitted,omitempty"`
-	Total          *int64               `json:"total,omitzero"`
-	Offset         int                  `json:"offset"`
-	NextOffset     *int                 `json:"nextOffset,omitzero"`
-	HasMore        bool                 `json:"hasMore"`
+	TableID        base.LibraryNodeID `json:"tableID"`
+	ViewID         base.LibraryViewID `json:"viewID,omitempty"`
+	ViewETag       string             `json:"viewETag,omitempty"`
+	QueryRev       string             `json:"queryRev,omitempty"`
+	DefinitionETag string             `json:"definitionETag"`
+	OptionsRev     int64              `json:"optionsRev"`
+	Fields         []TableFieldHeader `json:"fields"`
+	Items          []TableRowValue    `json:"items"`
+	Refs           *LibraryRefs       `json:"refs,omitempty"`
+	RefsOmitted    bool               `json:"refsOmitted,omitempty"`
+	Total          *int64             `json:"total,omitzero"`
+	Offset         int                `json:"offset"`
+	NextOffset     *int               `json:"nextOffset,omitzero"`
+	HasMore        bool               `json:"hasMore"`
 }
 
 type ExactItem struct {
-	Row   *TableRowValue  `json:"row,omitzero"`
-	Error *WorkspaceError `json:"error,omitzero"`
+	Row   *TableRowValue `json:"row,omitzero"`
+	Error *LibraryError  `json:"error,omitzero"`
 }
 
 type ExactResult struct {
-	Kind           string               `json:"kind"`
-	TableID        base.WorkspaceNodeID `json:"tableID"`
-	DefinitionETag string               `json:"definitionETag"`
-	Fields         []TableFieldHeader   `json:"fields"`
-	Items          []ExactItem          `json:"items"`
-	Refs           *WorkspaceRefs       `json:"refs,omitempty"`
+	Kind           string             `json:"kind"`
+	TableID        base.LibraryNodeID `json:"tableID"`
+	DefinitionETag string             `json:"definitionETag"`
+	Fields         []TableFieldHeader `json:"fields"`
+	Items          []ExactItem        `json:"items"`
+	Refs           *LibraryRefs       `json:"refs,omitempty"`
 }
 
 type StatsPage struct {
@@ -179,14 +179,14 @@ type StatsPage struct {
 }
 
 type SchemaTable struct {
-	ID             base.WorkspaceNodeID   `json:"id"`
-	Path           string                 `json:"path"`
-	Name           string                 `json:"name"`
-	Description    string                 `json:"description,omitempty"`
-	RowCount       int64                  `json:"rowCount"`
-	Primary        *base.WorkspaceFieldID `json:"primary"`
-	DefinitionETag string                 `json:"definitionETag"`
-	TableETag      string                 `json:"tableETag"`
+	ID             base.LibraryNodeID   `json:"id"`
+	Path           string               `json:"path"`
+	Name           string               `json:"name"`
+	Description    string               `json:"description,omitempty"`
+	RowCount       int64                `json:"rowCount"`
+	Primary        *base.LibraryFieldID `json:"primary"`
+	DefinitionETag string               `json:"definitionETag"`
+	TableETag      string               `json:"tableETag"`
 }
 
 type SchemaPage struct {
@@ -205,7 +205,7 @@ type SchemaPosition struct {
 	Field, Option, View int
 }
 
-func OptionPosition(table base.WorkspaceNodeID, field base.WorkspaceFieldID, tag string, offset int) SchemaPosition {
+func OptionPosition(table base.LibraryNodeID, field base.LibraryFieldID, tag string, offset int) SchemaPosition {
 	return SchemaPosition{Meaning: string(table) + "/" + string(field) + "/" + tag, Option: offset}
 }
 

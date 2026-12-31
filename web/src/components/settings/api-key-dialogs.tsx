@@ -47,10 +47,10 @@ export function summarizeKeyGrants(
   }
   if (key.morningAccess) parts.push(copy.canShareBackSummary);
   if (key.channelAccess) {
-    if (parts.length === 0 && !key.workspaceRead) return copy.channelRegisterSummary;
+    if (parts.length === 0 && !key.libraryRead) return copy.channelRegisterSummary;
     parts.push(copy.channelGrant);
   }
-  if (key.workspaceRead) parts.push(copy.workspaceReadGrant);
+  if (key.libraryRead) parts.push(copy.libraryReadGrant);
   return parts.join("；") || copy.noAccess;
 }
 

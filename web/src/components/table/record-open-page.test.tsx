@@ -7,9 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
 import { modKeyLabel } from "@/lib/platform";
 import { resizeTextareaToContent } from "@/lib/use-autogrow-textarea";
-import type { Row, Table } from "@/lib/workspace-rows";
+import type { Row, Table } from "@/lib/library-rows";
 import { formatMessage } from "@/locales/format-message";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { rowField, tableFixture } from "@/test/row-fixtures";
 import type { CellSurfaceHandle } from "./cell-surface";
 import {
@@ -965,7 +965,7 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: wt("CustomizeRecordPage") }));
   });
 
-  it("supports narrow-workspace responsive inspector drawer toggles and saves via always-visible Complete button", async () => {
+  it("supports narrow-library responsive inspector drawer toggles and saves via always-visible Complete button", async () => {
     const user = userEvent.setup();
     const savedPayloads: Array<RecordPageConfigInput | null> = [];
     const table = makeRichTable();
@@ -1208,7 +1208,7 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
     const table = makeRichTable();
     const navigatedRows: string[] = [];
     const getSpy = vi.spyOn(client, "GET").mockImplementation(async (endpoint, options) => {
-      if (endpoint === "/api/v1/workspace/backlinks") {
+      if (endpoint === "/api/v1/library/backlinks") {
         const q = ((options as { params?: { query?: Record<string, unknown> } } | undefined)?.params?.query ?? {}) as Record<string, unknown>;
         expect(q).toMatchObject({ targetKind: "row", targetID: table.id, targetRowID: sampleRow.rowID });
         return {

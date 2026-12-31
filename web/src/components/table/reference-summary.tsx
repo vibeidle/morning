@@ -8,11 +8,11 @@ import { Avatar } from "@/components/ui/display";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { client, unwrap, type Message } from "@/lib/api";
 import { cn, formatRelative } from "@/lib/utils";
-import { parseChannelReference, parseRouterTarget, workspaceLink } from "@/lib/workspace";
-import { isRedactedURI, sessionURIFromReference, type WorkspaceRefs } from "@/lib/workspace-refs";
-import type { FieldInfo } from "@/lib/workspace-rows";
+import { parseChannelReference, parseRouterTarget, libraryLink } from "@/lib/library";
+import { isRedactedURI, sessionURIFromReference, type LibraryRefs } from "@/lib/library-refs";
+import type { FieldInfo } from "@/lib/library-rows";
 import { formatMessage } from "@/locales/format-message";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import type { ReferenceCaption } from "./machine";
 
 const MAX_MESSAGE_PREVIEW_CONCURRENCY = 4;
@@ -73,7 +73,7 @@ function IdentityProfileRow({
   onNavigate,
 }: {
   caption: ReferenceCaption;
-  refs?: WorkspaceRefs;
+  refs?: LibraryRefs;
   onNavigate: () => void;
 }) {
   const router = useRouter({ warn: false });
@@ -81,7 +81,7 @@ function IdentityProfileRow({
   const ref = refs?.identities?.[caption.id];
   const displayName = unavailable ? wt("ReferenceUnavailable") : ref?.name?.trim() || caption.name || caption.id;
   const subtitle = unavailable ? "" : ref?.channelName?.trim() || "";
-  const href = unavailable ? undefined : workspaceLink(caption.id);
+  const href = unavailable ? undefined : libraryLink(caption.id);
 
   if (unavailable || !href) {
     return (
@@ -136,7 +136,7 @@ function IdentityProfileRow({
 export type IdentityStackProps = {
   field: FieldInfo;
   captions: ReferenceCaption[];
-  refs?: WorkspaceRefs;
+  refs?: LibraryRefs;
   maxAvatars?: number;
   variant?: "peek" | "board";
   compact?: boolean;
@@ -360,7 +360,7 @@ async function fetchMessagePreview(uri: string, signal: AbortSignal): Promise<Me
 export type MessageCountProps = {
   uris: readonly string[];
   field?: FieldInfo;
-  refs?: WorkspaceRefs;
+  refs?: LibraryRefs;
   variant?: "peek" | "board";
   compact?: boolean;
   singleField?: boolean;
@@ -471,7 +471,7 @@ export function MessageCount({
       evidencePeek.openEvidence(uri);
       return;
     }
-    const href = workspaceLink(uri);
+    const href = libraryLink(uri);
     if (!href) return;
     if (router) {
       const target = parseRouterTarget(href);

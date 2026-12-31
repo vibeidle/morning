@@ -97,7 +97,7 @@ func TestProjectDeferredStateRecomputesCallCardsAfterApproval(t *testing.T) {
 				"name":        "approved-app",
 				"title":       "Approved App",
 				"permissions": []string{model.PluginPermLibraryRead},
-				"visibility":  model.PluginVisibilityWorkspace,
+				"visibility":  model.PluginVisibilityAll,
 				"ui": map[string]any{
 					"pages": []map[string]any{
 						{"id": "main", "title": "Approved Main", "entry": "index.html"},

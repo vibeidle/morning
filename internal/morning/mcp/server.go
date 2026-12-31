@@ -32,7 +32,7 @@ type Backend interface {
 	ListMessages(ctx context.Context, req MessageListRequest) (MessageListOutput, error)
 	GetMessage(ctx context.Context, channelID, sessionID, messageID string) (MessageGetOutput, error)
 	SearchMessages(ctx context.Context, req MessageSearchRequest) (MessageSearchOutput, error)
-	SearchWorkspace(ctx context.Context, req WorkspaceSearchRequest) (SearchOutput, error)
+	SearchLibrary(ctx context.Context, req LibrarySearchRequest) (SearchOutput, error)
 	ReadDocument(ctx context.Context, req DocReadRequest) (DocReadOutput, error)
 	ListTables(ctx context.Context, req TableListRequest) (TableListOutput, error)
 	QueryTable(ctx context.Context, req TableQueryRequest) (TableQueryOutput, error)
@@ -108,8 +108,8 @@ type MessageListRequest struct {
 	Before       string
 }
 
-// WorkspaceSearchRequest holds validated parameters passed to Backend.SearchWorkspace.
-type WorkspaceSearchRequest struct {
+// LibrarySearchRequest holds validated parameters passed to Backend.SearchLibrary.
+type LibrarySearchRequest struct {
 	Query  string
 	Kinds  []string
 	Path   string
@@ -366,7 +366,7 @@ func NewServer(backend Backend) *mcp.Server {
 		if err != nil {
 			return toolErrorResult(err), SearchOutput{}, nil
 		}
-		out, err := backend.SearchWorkspace(ctx, WorkspaceSearchRequest{
+		out, err := backend.SearchLibrary(ctx, LibrarySearchRequest{
 			Query:  in.Query,
 			Kinds:  in.Kinds,
 			Path:   in.Path,

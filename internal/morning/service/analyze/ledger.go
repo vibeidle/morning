@@ -241,10 +241,10 @@ func (s *Service) ensureLedgerSchema(ctx context.Context, ledgerTbl *resolvedTab
 	if len(missingRequired) == 0 && len(missingOptional) == 0 {
 		return ledgerTbl, true, ""
 	}
-	editor, ok := s.workspace.(WorkspaceFieldEditor)
+	editor, ok := s.library.(LibraryFieldEditor)
 	if !ok {
 		if len(missingRequired) > 0 {
-			return ledgerTbl, false, fmt.Sprintf("ledger missing required columns (%s) and workspace field editor is unavailable", strings.Join(missingRequired, ", "))
+			return ledgerTbl, false, fmt.Sprintf("ledger missing required columns (%s) and library field editor is unavailable", strings.Join(missingRequired, ", "))
 		}
 		return ledgerTbl, true, ""
 	}
@@ -317,7 +317,7 @@ type ledgerReadResult struct {
 	historicalCovered []timeInterval
 	sameKeyCovered    []timeInterval
 	sameKeyMsgCount   int64
-	tableStaleRowIDs  []base.WorkspaceRowID
+	tableStaleRowIDs  []base.LibraryRowID
 }
 
 func decodeLedgerTextCell(raw jsontext.Value) string {
@@ -345,7 +345,7 @@ func decodeLedgerNumberCell(raw jsontext.Value) (int64, bool) {
 func (s *Service) readLedgerCoverage(
 	ctx context.Context,
 	ledgerTbl *resolvedTableInfo,
-	targetNodeID base.WorkspaceNodeID,
+	targetNodeID base.LibraryNodeID,
 	channelID base.ChannelID,
 	sessionID string,
 	runID string,
@@ -374,7 +374,7 @@ func (s *Service) readLedgerCoverage(
 			req["after"] = after
 		}
 		rawReq, _ := json.Marshal(req)
-		page, err := s.workspace.Rows(ctx, ledgerTbl.target, rawReq)
+		page, err := s.library.Rows(ctx, ledgerTbl.target, rawReq)
 		if err != nil {
 			return ledgerReadResult{}, err
 		}
@@ -446,7 +446,7 @@ func formatLedgerBoundaryValue(f model.TableFieldInfo, t time.Time, loc *time.Lo
 func (s *Service) clearLedgerTableCoverage(
 	ctx context.Context,
 	ledgerTbl *resolvedTableInfo,
-	rowIDs []base.WorkspaceRowID,
+	rowIDs []base.LibraryRowID,
 ) error {
 	if ledgerTbl == nil || len(rowIDs) == 0 {
 		return nil
@@ -456,8 +456,8 @@ func (s *Service) clearLedgerTableCoverage(
 		return nil
 	}
 	type ledgerCoverageClear struct {
-		Row base.WorkspaceRowID `json:"row"`
-		Set map[string]any      `json:"set"`
+		Row base.LibraryRowID `json:"row"`
+		Set map[string]any    `json:"set"`
 	}
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitWriteTimeout)
 	defer cancel()
@@ -476,7 +476,7 @@ func (s *Service) clearLedgerTableCoverage(
 		if err != nil {
 			return err
 		}
-		receipt, err := s.workspace.Update(commitCtx, ledgerTbl.target, raw, "")
+		receipt, err := s.library.Update(commitCtx, ledgerTbl.target, raw, "")
 		if err != nil {
 			return err
 		}
@@ -551,7 +551,7 @@ func (s *Service) upsertLedgerCoverage(
 
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitWriteTimeout)
 	defer cancel()
-	receipt, err := s.workspace.Insert(commitCtx, ledgerTbl.target, rawPayload, "")
+	receipt, err := s.library.Insert(commitCtx, ledgerTbl.target, rawPayload, "")
 	if err != nil {
 		return err
 	}
@@ -692,7 +692,7 @@ func (s *Service) runIncrementalLedgerFreeMap(
 	ignoredEmptyTable := false
 	historicalCovered := readRes.historicalCovered
 	if ledgerReady {
-		targetRowsPage, rErr := s.workspace.Rows(ctx, cfg.tbl.target, jsontext.Value(`{"limit":1,"refs":false}`))
+		targetRowsPage, rErr := s.library.Rows(ctx, cfg.tbl.target, jsontext.Value(`{"limit":1,"refs":false}`))
 		if rErr != nil {
 			historicalCovered = nil
 			ledgerWarning = appendLedgerWarning(ledgerWarning, fmt.Sprintf("target table probe failed: %v", rErr))

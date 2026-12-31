@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { entitiesChinese as entitiesLabels } from "../src/locales/entities";
-import { workspaceChinese as workspaceLabels } from "../src/locales/workspace";
+import { libraryChinese as libraryLabels } from "../src/locales/library";
 import { ADMIN_KEY, apiJSON, loginAsAdmin } from "./helpers";
 import { connectOnlineChannel, type OnlineChannel } from "./online-channel";
 import { requestID } from "./request-id";
@@ -86,7 +86,7 @@ test.afterAll(async () => {
 test("browses synced directory, filters contacts vs groups, and searches by keyword", async ({ page }) => {
   await loginAsAdmin(page);
   await page.goto("/assistant");
-  await page.getByRole("link", { name: workspaceLabels.ShellPeople, exact: true }).click();
+  await page.getByRole("link", { name: libraryLabels.ShellPeople, exact: true }).click();
   await expect(page).toHaveURL(/\/entities$/);
 
   const rows = page.locator("tr[data-directory-row]");

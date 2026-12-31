@@ -25,7 +25,7 @@ const specWeeklyFollowupManifestJSON = `{
   "version": "0.1.0-local",
   "engines": { "morning": ">=0.9.0" },
   "permissions": ["library.read", "library.write", "channels.read"],
-  "visibility": "workspace",
+  "visibility": "all",
   "title": "每周跟进统计台",
   "description": "汇总项目表与工作群每周跟进完成率",
   "ui": {
@@ -607,11 +607,11 @@ func TestPluginAutomationMaxStepsBoundsAndManifestV1Locked(t *testing.T) {
 		t.Fatal("internal validateAutomationRuleAction maxSteps=257 unexpectedly succeeded")
 	}
 
-	manifest64 := []byte(`{"name":"agent-steps-v1","version":"0.1.0","engines":{"morning":">=0.9.0"},"permissions":["llm"],"visibility":"workspace","title":"Agent Steps","description":"Verify v1 maxSteps contract","automation":{"rules":[{"key":"r1","name":"R1","trigger":"manual","action":{"kind":"agent","prompt":"hi","maxSteps":64}}]}}`)
+	manifest64 := []byte(`{"name":"agent-steps-v1","version":"0.1.0","engines":{"morning":">=0.9.0"},"permissions":["llm"],"visibility":"all","title":"Agent Steps","description":"Verify v1 maxSteps contract","automation":{"rules":[{"key":"r1","name":"R1","trigger":"manual","action":{"kind":"agent","prompt":"hi","maxSteps":64}}]}}`)
 	if err := validateManifestShape(manifest64); err != nil {
 		t.Fatalf("manifest v1 maxSteps=64 should pass: %v", err)
 	}
-	manifest65 := []byte(`{"name":"agent-steps-v1","version":"0.1.0","engines":{"morning":">=0.9.0"},"permissions":["llm"],"visibility":"workspace","title":"Agent Steps","description":"Verify v1 maxSteps contract","automation":{"rules":[{"key":"r1","name":"R1","trigger":"manual","action":{"kind":"agent","prompt":"hi","maxSteps":65}}]}}`)
+	manifest65 := []byte(`{"name":"agent-steps-v1","version":"0.1.0","engines":{"morning":">=0.9.0"},"permissions":["llm"],"visibility":"all","title":"Agent Steps","description":"Verify v1 maxSteps contract","automation":{"rules":[{"key":"r1","name":"R1","trigger":"manual","action":{"kind":"agent","prompt":"hi","maxSteps":65}}]}}`)
 	if err := validateManifestShape(manifest65); err == nil {
 		t.Fatal("manifest v1 maxSteps=65 must remain rejected to preserve v1 contract")
 	}

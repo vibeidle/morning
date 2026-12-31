@@ -18,8 +18,8 @@ func TestInitializeRemovesLegacyBuiltinToday(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
 		f := setup(t, handle)
-		poolID := base.NewWorkspaceNodeID()
-		tableID := base.NewWorkspaceNodeID()
+		poolID := base.NewLibraryNodeID()
+		tableID := base.NewLibraryNodeID()
 		manifestJSON, err := sqltype.EncodeJSON(model.PluginManifest{
 			Name: "today", Description: "Test fixture",
 			Version: "0.4.0",
@@ -28,7 +28,7 @@ func TestInitializeRemovesLegacyBuiltinToday(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = f.store.WorkspaceWrite(f.ctx, func(w *db.WorkspaceTx) error {
+		err = f.store.LibraryWrite(f.ctx, func(w *db.LibraryTx) error {
 			emptyObj, _ := sqltype.ParseJSON([]byte("{}"))
 			row := model.PluginPackage{
 				Name:       "today",
@@ -72,7 +72,7 @@ func TestInitializeRemovesLegacyBuiltinToday(t *testing.T) {
 		if _, err := f.store.PluginPackage(f.ctx, "today"); !errors.Is(err, errors.ErrNotFound) {
 			t.Fatalf("expected legacy builtin today package removed, got err=%v", err)
 		}
-		err = f.store.WorkspaceRead(f.ctx, func(w *db.WorkspaceTx) error {
+		err = f.store.LibraryRead(f.ctx, func(w *db.LibraryTx) error {
 			pool, err := w.PluginPool("today")
 			if err != nil {
 				return err

@@ -208,22 +208,22 @@ func TestAPIKeyCreate(t *testing.T) {
 		}
 		var scoped morninghttp.APIKeyResp
 		for _, tc := range []struct {
-			name                                                              string
-			args                                                              []string
-			grants                                                            []base.ChannelPermission
-			admin, all, readOnly, channelAccess, morningAccess, workspaceRead bool
+			name                                                            string
+			args                                                            []string
+			grants                                                          []base.ChannelPermission
+			admin, all, readOnly, channelAccess, morningAccess, libraryRead bool
 		}{
 			{name: "scoped", args: []string{"--name", "link", "--channel", "X", "--read-only-channel", "Y"}, grants: []base.ChannelPermission{{ChannelID: ids[0]}, {ChannelID: ids[1], ReadOnly: true}}},
 			{name: "references and repetition", args: []string{"--channel", "alias,x", "--channel", ids[2], "--read-only-channel", "workstation/Y"}, grants: []base.ChannelPermission{{ChannelID: ids[0]}, {ChannelID: ids[2]}, {ChannelID: ids[1], ReadOnly: true}}},
 			{name: "read-only repetition", args: []string{"--read-only-channel", "X", "--read-only-channel", "Y"}, grants: []base.ChannelPermission{{ChannelID: ids[0], ReadOnly: true}, {ChannelID: ids[1], ReadOnly: true}}},
-			{name: "all and access", args: []string{"--all-channels", "--all-channels-read-only", "--morning-access", "--channel-access", "--workspace-read"}, all: true, readOnly: true, channelAccess: true, morningAccess: true, workspaceRead: true},
-			{name: "workspace read only", args: []string{"--name", "reader", "--workspace-read"}, workspaceRead: true},
+			{name: "all and access", args: []string{"--all-channels", "--all-channels-read-only", "--morning-access", "--channel-access", "--library-read"}, all: true, readOnly: true, channelAccess: true, morningAccess: true, libraryRead: true},
+			{name: "library read only", args: []string{"--name", "reader", "--library-read"}, libraryRead: true},
 			{name: "default", args: []string{"--name", "n"}},
 			{name: "admin", args: []string{"--admin"}, admin: true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				key := create(t, tc.args...)
-				if len(key.ChannelPermissions) != len(tc.grants) || (len(tc.grants) > 0 && !reflect.DeepEqual(key.ChannelPermissions, tc.grants)) || key.Admin != tc.admin || key.AllChannels != tc.all || key.AllChannelsReadOnly != tc.readOnly || key.ChannelAccess != tc.channelAccess || key.MorningAccess != tc.morningAccess || key.WorkspaceRead != tc.workspaceRead {
+				if len(key.ChannelPermissions) != len(tc.grants) || (len(tc.grants) > 0 && !reflect.DeepEqual(key.ChannelPermissions, tc.grants)) || key.Admin != tc.admin || key.AllChannels != tc.all || key.AllChannelsReadOnly != tc.readOnly || key.ChannelAccess != tc.channelAccess || key.MorningAccess != tc.morningAccess || key.LibraryRead != tc.libraryRead {
 					t.Fatalf("unexpected grants: %+v", key)
 				}
 				if tc.name == "scoped" {
@@ -254,7 +254,7 @@ func TestAPIKeyCreate(t *testing.T) {
 			request string
 		}{
 			{"admin grants", []string{"--admin", "--channel", "X"}, fmt.Sprintf(`{"admin":true,"channelPermissions":[{"channelID":%q}]}`, ids[0])},
-			{"admin workspace read", []string{"--admin", "--workspace-read"}, `{"admin":true,"workspaceRead":true}`},
+			{"admin library read", []string{"--admin", "--library-read"}, `{"admin":true,"libraryRead":true}`},
 			{"duplicate", []string{"--channel", "X", "--read-only-channel", "alias,x"}, fmt.Sprintf(`{"channelPermissions":[{"channelID":%q},{"channelID":%q,"readOnly":true}]}`, ids[0], ids[0])},
 			{"all and entries", []string{"--all-channels", "--channel", "X"}, fmt.Sprintf(`{"allChannels":true,"channelPermissions":[{"channelID":%q}]}`, ids[0])},
 			{"read only without all", []string{"--all-channels-read-only"}, `{"allChannelsReadOnly":true}`},

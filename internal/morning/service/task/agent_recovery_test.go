@@ -19,8 +19,8 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
 	"github.com/vibeidle/morning/internal/morning/service/events"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/setting"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/errors"
@@ -56,7 +56,7 @@ func TestAutomationAgentRecoversFromReadOnlyUnavailable(t *testing.T) {
 		}
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}

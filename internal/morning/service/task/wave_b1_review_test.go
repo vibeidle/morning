@@ -217,7 +217,7 @@ func TestWaveB1ReviewM11DetachBotCancelsInFlightRun(t *testing.T) {
 
 		f := newPhase3CFixture(t, h, store, nil, pauseTool)
 		bots := botservice.New(store, f.tasks.engine, f.tasks, ReconcileBotSchedule)
-		bots.SetWorkspace(f.ws)
+		bots.SetLibrary(f.ws)
 		f.tasks.SetBotStopCascade(bots.FinishDisableCascade)
 		f.plugins.SetBotStopCascade(bots.FinishDisableCascades)
 

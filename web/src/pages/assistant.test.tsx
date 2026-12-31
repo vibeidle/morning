@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { chatText } from "@/locales/chat";
 import { operationsControlsText } from "@/locales/operations-controls";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { assistantText } from "@/locales/assistant";
 import { chooseLocale } from "@/locales/locale-state";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -781,7 +781,7 @@ it("selects an @ contact with avatar into an inline mention pill, submits canoni
         coverage: { excludedChannels: [] },
       });
     }
-    if (path === "/api/v1/workspace/nodes") return ok([]);
+    if (path === "/api/v1/library/nodes") return ok([]);
     if (path.endsWith("/questions") || path.endsWith("/approvals") || path.endsWith("/messages")) return ok({ items: [], pagination: {} });
     throw Error(`Unexpected GET ${path}`);
   }) as never);
@@ -934,7 +934,7 @@ it("keeps visible editor text and next POST identical when IME commit collides w
   }
 });
 
-it("submits exact canonical group and encoded-paren workspace mentions when steering a running turn (M6)", async () => {
+it("submits exact canonical group and encoded-paren library mentions when steering a running turn (M6)", async () => {
   autoRespond = true;
   const queryClient = setup("/assistant/room");
   try {
@@ -943,7 +943,7 @@ it("submits exact canonical group and encoded-paren workspace mentions when stee
 
     const draft = await screen.findByRole("textbox", { name: assistantText.addInstruction });
     const canonical =
-      "Ask @[Morning Design](morning://channels/work/groups/design) about @[Q4 Plan v2](workspace://Projects/Q4%20Plan%20%28v2%29.md)";
+      "Ask @[Morning Design](morning://channels/work/groups/design) about @[Q4 Plan v2](library://Projects/Q4%20Plan%20%28v2%29.md)";
     const paste = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(paste, "clipboardData", {
       value: { files: [], getData: (type: string) => (type === "text/plain" ? canonical : "") },
@@ -952,7 +952,7 @@ it("submits exact canonical group and encoded-paren workspace mentions when stee
 
     expect(draft.querySelectorAll("[data-mention-pill]")).toHaveLength(2);
     expect(draft.textContent).not.toContain("morning://");
-    expect(draft.textContent).not.toContain("workspace://");
+    expect(draft.textContent).not.toContain("library://");
 
     fireEvent.keyDown(draft, { key: "Enter", metaKey: true });
     await waitFor(() =>
@@ -977,7 +977,7 @@ it("cleans canonical and truncated mention Markdown in sessionDisplayTitle witho
     sessionDisplayTitle({
       name: "",
       content:
-        "Prepare a review brief for @[Alice Chen](morning://channels/work/contacts/alice) and @[Q4 Plan v2](workspace://Projects/Q4%20Plan%20%28v2%29.md)",
+        "Prepare a review brief for @[Alice Chen](morning://channels/work/contacts/alice) and @[Q4 Plan v2](library://Projects/Q4%20Plan%20%28v2%29.md)",
     }),
   ).toBe("Prepare a review brief for @Alice Chen and @Q4 Plan v2");
 

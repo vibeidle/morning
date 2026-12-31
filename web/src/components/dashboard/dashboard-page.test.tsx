@@ -4,18 +4,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, client } from "@/lib/api";
 import { chooseLocale } from "@/locales/locale-state";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { BarChartSVG, LineChartSVG } from "./charts";
 import { DashboardPage } from "./dashboard-page";
-import { LibraryTree } from "@/components/workspace/library-tree";
-import { useRememberLibraryNode } from "@/components/workspace/quick-open";
-import type { WorkspaceNode } from "@/lib/workspace";
+import { LibraryTree } from "@/components/library/library-tree";
+import { useRememberLibraryNode } from "@/components/library/quick-open";
+import type { LibraryNode } from "@/lib/library";
 
 const authMock = vi.hoisted(() => ({ isAdmin: true }));
 vi.mock("@/lib/auth", () => ({
   useSession: () => ({
     isAdmin: authMock.isAdmin,
-    principal: { subject: authMock.isAdmin ? "admin" : "reader", admin: authMock.isAdmin, workspaceRead: true },
+    principal: { subject: authMock.isAdmin ? "admin" : "reader", admin: authMock.isAdmin, libraryRead: true },
   }),
 }));
 
@@ -26,7 +26,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response() });
 
-const salesTableNode: WorkspaceNode = {
+const salesTableNode: LibraryNode = {
   id: "node_sales",
   path: "/analytics/Sales",
   kind: "table",
@@ -115,7 +115,7 @@ afterEach(() => {
 
 describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
   it("renders KPI, Bar, Line, and Embedded Table widgets from real query/window endpoints", async () => {
-    const dashboardNode: WorkspaceNode = {
+    const dashboardNode: LibraryNode = {
       id: "node_dash_1",
       path: "/analytics/Q4Pulse",
       kind: "dashboard",
@@ -134,7 +134,7 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
 
     vi.spyOn(client, "GET").mockImplementation(async (path: string, options?: unknown) => {
       const q = (options as { params?: { query?: { nodeID?: string } } })?.params?.query;
-      if (path === "/api/v1/workspace/files" && q?.nodeID === "node_sales") {
+      if (path === "/api/v1/library/files" && q?.nodeID === "node_sales") {
         return ok(salesTableNode) as never;
       }
       return ok({}) as never;
@@ -142,7 +142,7 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
 
     vi.spyOn(client, "POST").mockImplementation(async (path: string, options?: unknown) => {
       const body = (options as { body?: { groupBy?: unknown[] } })?.body;
-      if (path === "/api/v1/workspace/tables/{id}/rows/query") {
+      if (path === "/api/v1/library/tables/{id}/rows/query") {
         if (!body?.groupBy) {
           return ok({ kind: "aggregate", items: [{ value: 125000 }], pagination: { has_more_before: false, has_more_after: false } }) as never;
         }
@@ -166,7 +166,7 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
           pagination: { has_more_before: false, has_more_after: false },
         }) as never;
       }
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: "node_sales",
           definitionETag: "node_sales-d1",
@@ -197,7 +197,7 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
   });
 
   it("degrades only broken soft-referenced widgets (deleted table/field/view) while healthy sibling widgets render", async () => {
-    const dashboardNode: WorkspaceNode = {
+    const dashboardNode: LibraryNode = {
       id: "node_dash_2",
       path: "/analytics/Resilient",
       kind: "dashboard",
@@ -215,10 +215,10 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
 
     vi.spyOn(client, "GET").mockImplementation(async (path: string, options?: unknown) => {
       const q = (options as { params?: { query?: { nodeID?: string } } })?.params?.query;
-      if (path === "/api/v1/workspace/files" && q?.nodeID === "node_sales") {
+      if (path === "/api/v1/library/files" && q?.nodeID === "node_sales") {
         return ok(salesTableNode) as never;
       }
-      if (path === "/api/v1/workspace/files" && q?.nodeID === "node_deleted") {
+      if (path === "/api/v1/library/files" && q?.nodeID === "node_deleted") {
         throw new ApiError(404, "Not found", "req_404", { code: "not_found" });
       }
       return ok({}) as never;
@@ -245,7 +245,7 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
 
   it("supports admin edit mode with TablePickerCombobox sibling pinning and handles 409 etag_conflict cleanly", async () => {
     const user = userEvent.setup();
-    const dashboardNode: WorkspaceNode = {
+    const dashboardNode: LibraryNode = {
       id: "node_dash_3",
       path: "/analytics/Board",
       kind: "dashboard",
@@ -255,16 +255,16 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
 
     vi.spyOn(client, "GET").mockImplementation(async (path: string, options?: unknown) => {
       const q = (options as { params?: { query?: { path?: string; nodeID?: string; kind?: string } } })?.params?.query;
-      if (path === "/api/v1/workspace/files" && q?.path === "/analytics") {
+      if (path === "/api/v1/library/files" && q?.path === "/analytics") {
         return ok({ id: "dir_analytics", path: "/analytics", kind: "directory", etag: "dir-1" }) as never;
       }
-      if (path === "/api/v1/workspace/nodes" && q?.kind === "table") {
+      if (path === "/api/v1/library/nodes" && q?.kind === "table") {
         return ok([
           { nodeID: "node_other", parentID: "dir_ops", path: "/ops/Tickets", kind: "table", name: "Tickets" },
           { nodeID: "node_sales", parentID: "dir_analytics", path: "/analytics/Sales", kind: "table", name: "Sales" },
         ]) as never;
       }
-      if (path === "/api/v1/workspace/files" && q?.nodeID === "node_sales") {
+      if (path === "/api/v1/library/files" && q?.nodeID === "node_sales") {
         return ok(salesTableNode) as never;
       }
       return ok(dashboardNode) as never;
@@ -289,7 +289,7 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
     await user.click(screen.getByRole("button", { name: shellText("Save") }));
 
     await waitFor(() => expect(putSpy).toHaveBeenCalledWith(
-      "/api/v1/workspace/files",
+      "/api/v1/library/files",
       expect.objectContaining({
         body: expect.objectContaining({
           kind: "dashboard",
@@ -303,7 +303,7 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
 
   it("renders read-only for non-admin with 0 plugin requests and gentle placeholder for plugin widgets", async () => {
     authMock.isAdmin = false;
-    const dashboardNode: WorkspaceNode = {
+    const dashboardNode: LibraryNode = {
       id: "node_dash_ro",
       path: "/analytics/Public",
       kind: "dashboard",
@@ -339,7 +339,7 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
 
   it("P-K1 frontend kind-enum guard: LibraryTree lists all 4 kinds, creates kind='dashboard', and QuickOpen remembers dashboard", async () => {
     const user = userEvent.setup();
-    const nodes: WorkspaceNode[] = [
+    const nodes: LibraryNode[] = [
       { id: "node_dir", path: "/FolderA", kind: "directory", etag: "d1" },
       { id: "node_doc", path: "/NoteA", kind: "document", etag: "doc1" },
       { id: "node_tbl", path: "/TableA", kind: "table", etag: "t1" },
@@ -389,7 +389,7 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
   });
 
   it("S1 & M1 regression: embedded table sends view (not viewID) to /rows/window, differentiates non-404 errors, and quarter charts send native dateTrunc='quarter'", async () => {
-    const dashboardNode: WorkspaceNode = {
+    const dashboardNode: LibraryNode = {
       id: "node_dash_s1m1",
       path: "/analytics/QuarterAndTable",
       kind: "dashboard",
@@ -548,7 +548,7 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
   });
 
   it("queries latest 24 daily buckets descending for line charts and renders them in ascending chronological order", async () => {
-    const dashboardNode: WorkspaceNode = {
+    const dashboardNode: LibraryNode = {
       id: "node_dash_line_latest",
       path: "/analytics/DailyTrend",
       kind: "dashboard",
@@ -578,7 +578,7 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
 
     vi.spyOn(client, "GET").mockImplementation(async (path: string, options?: unknown) => {
       const q = (options as { params?: { query?: { nodeID?: string } } })?.params?.query;
-      if (path === "/api/v1/workspace/files" && q?.nodeID === "node_sales") {
+      if (path === "/api/v1/library/files" && q?.nodeID === "node_sales") {
         return ok(salesTableNode) as never;
       }
       return ok({}) as never;
@@ -591,7 +591,7 @@ describe("Wave 4 DashboardPage & P-K1 frontend guards", () => {
     let returnedItems: typeof all30Days = [];
 
     vi.spyOn(client, "POST").mockImplementation(async (path: string, options?: unknown) => {
-      if (path === "/api/v1/workspace/tables/{id}/rows/query") {
+      if (path === "/api/v1/library/tables/{id}/rows/query") {
         capturedBody = (options as { body?: typeof capturedBody })?.body;
         const desc = Boolean(capturedBody?.orderBy?.[0]?.desc);
         const limit = capturedBody?.limit ?? 24;

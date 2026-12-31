@@ -11,7 +11,7 @@ import (
 // handleSessionContext returns a context bundle for external agents to pull.
 //
 //	@Summary		Get a session context bundle
-//	@Description	Read-only recent source messages and Automation session accounting under Channel read permission. No model calls, Run creation or workspace writes. Messages are chronological, default 20 and maximum 200; after returns messages after the specified anchor. Offline sources fail without partial results.
+//	@Description	Read-only recent source messages and Automation session accounting under Channel read permission. No model calls, Run creation or library writes. Messages are chronological, default 20 and maximum 200; after returns messages after the specified anchor. Offline sources fail without partial results.
 //	@ID				getSessionContext
 //	@Tags			Channel
 //	@Param			channelID	path	string	true	"morning Channel resource ID"

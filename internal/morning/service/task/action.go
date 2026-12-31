@@ -73,8 +73,8 @@ func (s *Service) resolveScriptSource(ctx context.Context, action model.Automati
 	}
 	scriptPath := strings.TrimSpace(action.ScriptPath)
 	var docContent, currentPath string
-	err := s.store.WorkspaceRead(ctx, func(w *db.WorkspaceTx) error {
-		node, err := w.Node(model.WorkspaceTarget{Path: scriptPath})
+	err := s.store.LibraryRead(ctx, func(w *db.LibraryTx) error {
+		node, err := w.Node(model.LibraryTarget{Path: scriptPath})
 		if err != nil {
 			return err
 		}
@@ -205,15 +205,15 @@ func (s *Service) actionTargets(ctx context.Context, args *model.AutomationArgum
 	if args.File == nil && args.OutputDir == nil && args.Table == nil {
 		return paths, nil
 	}
-	err := s.store.WorkspaceRead(ctx, func(w *db.WorkspaceTx) error {
+	err := s.store.LibraryRead(ctx, func(w *db.LibraryTx) error {
 		var missing error
 		var saved model.AutomationArguments
 		if prior != nil {
 			saved = prior.Arguments
 		}
 		for _, field := range []struct {
-			target   **model.WorkspaceTarget
-			previous *model.WorkspaceTarget
+			target   **model.LibraryTarget
+			previous *model.LibraryTarget
 			kind     string
 			name     string
 		}{{&args.File, saved.File, "document", "file"}, {&args.OutputDir, saved.OutputDir, "directory", "outputDir"}, {&args.Table, saved.Table, "table", "table"}} {
@@ -229,10 +229,10 @@ func (s *Service) actionTargets(ctx context.Context, args *model.AutomationArgum
 			}
 			node, err := w.Node(target)
 			if err != nil {
-				if failure, ok := err.(*model.WorkspaceError); accepting && ok && failure.Code == "invalid_field" {
-					return model.WorkspaceParameterError(field.name, field.kind, err)
+				if failure, ok := err.(*model.LibraryError); accepting && ok && failure.Code == "invalid_field" {
+					return model.LibraryParameterError(field.name, field.kind, err)
 				}
-				if failure, ok := stderrors.AsType[*model.WorkspaceError](err); ok && failure.Code == "not_found" {
+				if failure, ok := stderrors.AsType[*model.LibraryError](err); ok && failure.Code == "not_found" {
 					if target.Ref != nil && reflect.DeepEqual(*field.target, field.previous) {
 						continue
 					}
@@ -249,7 +249,7 @@ func (s *Service) actionTargets(ctx context.Context, args *model.AutomationArgum
 				return err
 			}
 			if field.name != "file" {
-				if err := db.CheckWorkspaceWritable(current); err != nil {
+				if err := db.CheckLibraryWritable(current); err != nil {
 					return err
 				}
 			}
@@ -262,7 +262,7 @@ func (s *Service) actionTargets(ctx context.Context, args *model.AutomationArgum
 				paths.Table = current
 			}
 			if target.Ref == nil {
-				target = model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: node.ID, AdmissionPath: current}}
+				target = model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: node.ID, AdmissionPath: current}}
 			}
 			*field.target = &target
 		}

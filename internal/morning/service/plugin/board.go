@@ -15,6 +15,8 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/rs/zerolog"
+
 	"github.com/vibeidle/morning/internal/base/auth"
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/morning/db"
@@ -22,6 +24,7 @@ import (
 	"github.com/vibeidle/morning/pkg/database/sqltype"
 	"github.com/vibeidle/morning/pkg/errors"
 	"github.com/vibeidle/morning/pkg/id"
+	"github.com/vibeidle/morning/pkg/xlog"
 )
 
 type boardDocument struct {
@@ -171,23 +174,23 @@ func parseBoardDocumentStrict(raw []byte) (boardDocument, error) {
 		if rawTable, ok := w["tableID"]; ok {
 			trimTable := bytes.TrimSpace(rawTable)
 			if len(trimTable) == 0 {
-				return boardDocument{}, errors.ErrInvalidArgument.Newf("board.json widgets[%d].tableID must be a workspace node ID or $config/$template reference", i)
+				return boardDocument{}, errors.ErrInvalidArgument.Newf("board.json widgets[%d].tableID must be a library node ID or $config/$template reference", i)
 			}
 			switch trimTable[0] {
 			case '"':
 				var idStr string
 				if err := json.Unmarshal(trimTable, &idStr); err != nil {
-					return boardDocument{}, errors.ErrInvalidArgument.Newf("board.json widgets[%d].tableID must be a valid workspace node ID", i)
+					return boardDocument{}, errors.ErrInvalidArgument.Newf("board.json widgets[%d].tableID must be a valid library node ID", i)
 				}
-				if idStr == "" || base.WorkspaceNodeID(idStr).Validate() != nil {
-					return boardDocument{}, errors.ErrInvalidArgument.Newf("board.json widgets[%d].tableID %q is not a valid workspace node ID (use a node ID or {\"$config\": \"...\"} / {\"$template\": \"...\"})", i, idStr)
+				if idStr == "" || base.LibraryNodeID(idStr).Validate() != nil {
+					return boardDocument{}, errors.ErrInvalidArgument.Newf("board.json widgets[%d].tableID %q is not a valid library node ID (use a node ID or {\"$config\": \"...\"} / {\"$template\": \"...\"})", i, idStr)
 				}
 			case '{':
 				if _, ok := parseBoardSymbolicRef(trimTable); !ok {
 					return boardDocument{}, errors.ErrInvalidArgument.Newf("board.json widgets[%d].tableID object must be a valid {\"$config\": \"...\"} or {\"$template\": \"...\"} reference", i)
 				}
 			default:
-				return boardDocument{}, errors.ErrInvalidArgument.Newf("board.json widgets[%d].tableID must be a workspace node ID string or $config/$template reference object", i)
+				return boardDocument{}, errors.ErrInvalidArgument.Newf("board.json widgets[%d].tableID must be a library node ID string or $config/$template reference object", i)
 			}
 		}
 	}
@@ -251,7 +254,7 @@ func encodeJSONString(s string) jsontext.Value {
 	return jsontext.Value(b)
 }
 
-func (s *Service) resolveBoardTableField(tx *db.WorkspaceTx, tableID base.WorkspaceNodeID, fieldRef string) (string, bool) {
+func (s *Service) resolveBoardTableField(tx *db.LibraryTx, tableID base.LibraryNodeID, fieldRef string) (string, bool) {
 	if tableID == "" || fieldRef == "" || tx == nil {
 		return "", false
 	}
@@ -345,7 +348,7 @@ func (s *Service) resolveBoardDocument(
 		effectiveConfigBindings[key] = evalRes.bindings[0]
 	}
 
-	templateTables := map[string]base.WorkspaceNodeID{}
+	templateTables := map[string]base.LibraryNodeID{}
 	var missing []string
 	missingSeen := map[string]bool{}
 	addMissing := func(token string) {
@@ -356,7 +359,7 @@ func (s *Service) resolveBoardDocument(
 	}
 
 	resolvedWidgets := make([]map[string]jsontext.Value, 0, len(doc.Widgets))
-	err = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 		bindings, bErr := tx.PluginTemplates(row.Name, "")
 		if bErr == nil {
 			for _, tb := range bindings {
@@ -366,14 +369,14 @@ func (s *Service) resolveBoardDocument(
 			}
 		}
 
-		resolveTableRef := func(ref boardSymbolicRef) (base.WorkspaceNodeID, map[string]string, bool) {
+		resolveTableRef := func(ref boardSymbolicRef) (base.LibraryNodeID, map[string]string, bool) {
 			if ref.Template != "" {
 				nodeID, ok := templateTables[ref.Template]
 				if !ok || nodeID == "" {
 					addMissing("$template:" + ref.Template)
 					return "", nil, false
 				}
-				if _, nErr := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: nodeID}}); nErr != nil {
+				if _, nErr := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: nodeID}}); nErr != nil {
 					addMissing("$template:" + ref.Template)
 					return "", nil, false
 				}
@@ -384,15 +387,15 @@ func (s *Service) resolveBoardDocument(
 				addMissing("$config:" + ref.Config)
 				return "", nil, false
 			}
-			nodeID := base.WorkspaceNodeID(grant.ResourceID)
-			if _, nErr := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: nodeID}}); nErr != nil {
+			nodeID := base.LibraryNodeID(grant.ResourceID)
+			if _, nErr := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: nodeID}}); nErr != nil {
 				addMissing("$config:" + ref.Config)
 				return "", nil, false
 			}
 			return nodeID, grant.Fields, true
 		}
 
-		resolveFieldRef := func(ref boardSymbolicRef, fallbackTable base.WorkspaceNodeID) (string, bool) {
+		resolveFieldRef := func(ref boardSymbolicRef, fallbackTable base.LibraryNodeID) (string, bool) {
 			if ref.Config != "" && ref.Field == "" {
 				spec, hasSpec := specs[ref.Config]
 				grant, hasGrant := effectiveConfigBindings[ref.Config]
@@ -435,7 +438,7 @@ func (s *Service) resolveBoardDocument(
 			for k, v := range widget {
 				cloned[k] = slices.Clone(v)
 			}
-			var resolvedTableID base.WorkspaceNodeID
+			var resolvedTableID base.LibraryNodeID
 			if rawTable, ok := cloned["tableID"]; ok {
 				if ref, isSym := parseBoardSymbolicRef(rawTable); isSym {
 					tableID, _, ok := resolveTableRef(ref)
@@ -445,8 +448,8 @@ func (s *Service) resolveBoardDocument(
 					} else {
 						delete(cloned, "tableID")
 					}
-				} else if idStr, isStr := decodeJSONString(rawTable); isStr && base.WorkspaceNodeID(idStr).Validate() == nil {
-					resolvedTableID = base.WorkspaceNodeID(idStr)
+				} else if idStr, isStr := decodeJSONString(rawTable); isStr && base.LibraryNodeID(idStr).Validate() == nil {
+					resolvedTableID = base.LibraryNodeID(idStr)
 				}
 			}
 			for _, fieldKey := range []string{"fieldID", "groupByFieldID"} {
@@ -550,7 +553,7 @@ func (s *Service) GetBoard(ctx context.Context, name, pageID string) (model.Plug
 		return model.PluginBoardResult{}, err
 	}
 	bundle := cached.bundle
-	if !principal.IsAdmin() && row.EffectiveVisibility(bundle.Manifest) != model.PluginVisibilityWorkspace {
+	if !principal.IsAdmin() && row.EffectiveVisibility(bundle.Manifest) != model.PluginVisibilityAll {
 		return model.PluginBoardResult{}, errors.ErrPermissionDenied.New("Administrator access is required for this plugin")
 	}
 	if row.IsLiveDirectory() {
@@ -682,7 +685,7 @@ func (s *Service) PutBoard(ctx context.Context, name, pageID string, in model.Pl
 	}
 	var savedRow model.PluginPackage
 	var botStops []db.BotDisableTxResult
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		persisted, pErr := tx.PluginPackage(row.Name)
 		if pErr != nil {
 			return pErr
@@ -1188,7 +1191,7 @@ func (s *Service) ConvertBoardToCode(ctx context.Context, name, pageID string) (
 	}
 	var savedRow model.PluginPackage
 	var botStops []db.BotDisableTxResult
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		persisted, pErr := tx.PluginPackage(row.Name)
 		if pErr != nil {
 			return pErr
@@ -1253,9 +1256,9 @@ func (s *Service) ConvertBoardToCode(ctx context.Context, name, pageID string) (
 	}, nil
 }
 
-// MigrateLegacyDashboard creates a new origin=local declarative board plugin from a legacy workspace_nodes(kind="dashboard")
-// without modifying or deleting the original workspace node (preserving morning://files/<id> compatibility).
-func (s *Service) MigrateLegacyDashboard(ctx context.Context, nodeID base.WorkspaceNodeID, targetName string) (model.PluginMigrateDashboardResult, error) {
+// MigrateLegacyDashboard creates a new origin=local declarative board plugin from a legacy library_nodes(kind="dashboard")
+// without modifying or deleting the original library node (preserving morning://files/<id> compatibility).
+func (s *Service) MigrateLegacyDashboard(ctx context.Context, nodeID base.LibraryNodeID, targetName string) (model.PluginMigrateDashboardResult, error) {
 	ctx, err := s.manager(ctx)
 	if err != nil {
 		return model.PluginMigrateDashboardResult{}, err
@@ -1264,16 +1267,16 @@ func (s *Service) MigrateLegacyDashboard(ctx context.Context, nodeID base.Worksp
 		return model.PluginMigrateDashboardResult{}, errors.ErrInvalidArgument.New("Valid dashboard nodeID is required")
 	}
 
-	var node model.WorkspaceNode
-	tableTitles := map[base.WorkspaceNodeID]string{}
-	tableFieldNames := map[base.WorkspaceNodeID]map[string]string{}
-	err = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
-		n, nErr := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: nodeID}})
+	var node model.LibraryNode
+	tableTitles := map[base.LibraryNodeID]string{}
+	tableFieldNames := map[base.LibraryNodeID]map[string]string{}
+	err = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
+		n, nErr := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: nodeID}})
 		if nErr != nil {
 			return missingTarget(nErr)
 		}
 		if n.Kind != "dashboard" {
-			return errors.ErrInvalidArgument.New("Workspace node is not a dashboard")
+			return errors.ErrInvalidArgument.New("Library node is not a dashboard")
 		}
 		node = n
 		return nil
@@ -1287,12 +1290,12 @@ func (s *Service) MigrateLegacyDashboard(ctx context.Context, nodeID base.Worksp
 		return model.PluginMigrateDashboardResult{}, err
 	}
 
-	seenTables := map[base.WorkspaceNodeID]string{}
-	orderedTableIDs := []base.WorkspaceNodeID{}
+	seenTables := map[base.LibraryNodeID]string{}
+	orderedTableIDs := []base.LibraryNodeID{}
 	for _, w := range doc.Widgets {
 		if rawTable, ok := w["tableID"]; ok {
-			if idStr, isStr := decodeJSONString(rawTable); isStr && base.WorkspaceNodeID(idStr).Validate() == nil {
-				tid := base.WorkspaceNodeID(idStr)
+			if idStr, isStr := decodeJSONString(rawTable); isStr && base.LibraryNodeID(idStr).Validate() == nil {
+				tid := base.LibraryNodeID(idStr)
 				if _, seen := seenTables[tid]; !seen {
 					key := fmt.Sprintf("table%d", len(orderedTableIDs)+1)
 					seenTables[tid] = key
@@ -1302,9 +1305,9 @@ func (s *Service) MigrateLegacyDashboard(ctx context.Context, nodeID base.Worksp
 		}
 	}
 	if len(orderedTableIDs) > 0 {
-		_ = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+		_ = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 			for _, tid := range orderedTableIDs {
-				if tn, tErr := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: tid}}); tErr == nil && tn.Kind == "table" {
+				if tn, tErr := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: tid}}); tErr == nil && tn.Kind == "table" {
 					tableTitles[tid] = strings.TrimSuffix(tn.Name, ".data")
 					if defRow, dErr := tx.Definition(tid); dErr == nil {
 						if def, decErr := defRow.Definition.Decode[model.TableDefinition](); decErr == nil {
@@ -1346,10 +1349,10 @@ func (s *Service) MigrateLegacyDashboard(ctx context.Context, nodeID base.Worksp
 			cloned[k] = slices.Clone(v)
 		}
 		var mappedKey string
-		var mappedTID base.WorkspaceNodeID
+		var mappedTID base.LibraryNodeID
 		if rawTable, ok := cloned["tableID"]; ok {
 			if idStr, isStr := decodeJSONString(rawTable); isStr {
-				tid := base.WorkspaceNodeID(idStr)
+				tid := base.LibraryNodeID(idStr)
 				if key, mapped := seenTables[tid]; mapped {
 					mappedKey = key
 					mappedTID = tid
@@ -1424,7 +1427,7 @@ func (s *Service) MigrateLegacyDashboard(ctx context.Context, nodeID base.Worksp
 		Name:         pkgName,
 		Version:      "0.1.0-local",
 		Engines:      &model.PluginEngines{Morning: currentExportEngineConstraint()},
-		Visibility:   model.PluginVisibilityWorkspace,
+		Visibility:   model.PluginVisibilityAll,
 		Title:        title,
 		Description:  cmp.Or(doc.Description, "Migrated from dashboard "+title),
 		ConfigSchema: configSchemaRaw,
@@ -1541,7 +1544,7 @@ func (s *Service) MigrateLegacyDashboard(ctx context.Context, nodeID base.Worksp
 		CreatedAt:                now,
 		UpdatedAt:                now,
 	}
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		if err := tx.SavePlugin(row, bundle, reserved); err != nil {
 			return err
 		}
@@ -1585,4 +1588,218 @@ func (s *Service) MigrateLegacyDashboard(ctx context.Context, nodeID base.Worksp
 		UIDigest:     uiSnap.digest,
 		NeedsConfig:  needsConfig,
 	}, nil
+}
+
+func isDeclarativeBoardOnlyManifest(m model.PluginManifest) bool {
+	if len(m.Permissions) > 0 || m.HasBackendCapabilities() || len(m.Skills) > 0 || len(m.Templates) > 0 {
+		return false
+	}
+	if m.UI == nil || len(m.UI.Panels) > 0 || len(m.UI.Actions) > 0 || len(m.UI.Pages) == 0 {
+		return false
+	}
+	for _, p := range m.UI.Pages {
+		if strings.TrimSpace(p.Board) == "" || strings.TrimSpace(p.Entry) != "" || strings.TrimSpace(p.Replaces) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func rewriteLegacyBoardManifestVisibility(raw []byte) ([]byte, bool, error) {
+	var doc map[string]jsontext.Value
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return nil, false, err
+	}
+	rawVis, ok := doc["visibility"]
+	if !ok || len(rawVis) == 0 {
+		return nil, false, nil
+	}
+	var vis string
+	if err := json.Unmarshal(rawVis, &vis); err != nil || vis != "workspace" {
+		return nil, false, nil
+	}
+	encodedVis, err := json.Marshal(model.PluginVisibilityAll)
+	if err != nil {
+		return nil, false, err
+	}
+	doc["visibility"] = encodedVis
+	encoded, err := json.Marshal(doc, jsontext.WithIndent("  "), json.Deterministic(true))
+	if err != nil {
+		return nil, false, err
+	}
+	return append(encoded, '\n'), true, nil
+}
+
+func overwriteFileAtomic(targetPath string, data []byte) error {
+	dir := filepath.Dir(targetPath)
+	tmp, err := os.CreateTemp(dir, ".plugin-upgrade-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
+}
+
+// upgradeLegacyBoardPlugins migrates host-generated declarative board plugins created under
+// schema v6 (origin=local, declarative board-only pages, visibility="workspace") to "all"
+// across disk plugin.json and persisted DB manifest/digest/approval records during startup.
+func (s *Service) upgradeLegacyBoardPlugins(ctx context.Context) error {
+	if s.store == nil {
+		return nil
+	}
+	s.transitions.Lock()
+	defer s.transitions.Unlock()
+
+	rows, err := s.packages(ctx)
+	if err != nil {
+		return err
+	}
+	_, reserved, _, err := s.builtins()
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.Builtin || row.EffectiveOrigin() != model.PluginOriginLocal || row.DevDirectory != "" || row.Digest == "" {
+			continue
+		}
+		var dbManifest model.PluginManifest
+		if len(row.Manifest.Bytes()) == 0 {
+			continue
+		}
+		if decErr := json.Unmarshal(row.Manifest.Bytes(), &dbManifest); decErr != nil ||
+			dbManifest.Visibility != "workspace" ||
+			!isDeclarativeBoardOnlyManifest(dbManifest) {
+			continue
+		}
+
+		pkgDir := ""
+		manifestPath := ""
+		var diskRaw []byte
+		diskExists := false
+		diskNeedsUpgrade := false
+		if s.directory != "" {
+			pkgDir = filepath.Join(s.directory, row.Name)
+			manifestPath = filepath.Join(pkgDir, "plugin.json")
+			if raw, readErr := os.ReadFile(manifestPath); readErr == nil {
+				diskExists = true
+				diskRaw = raw
+				var diskManifest model.PluginManifest
+				if decErr := json.Unmarshal(raw, &diskManifest); decErr == nil &&
+					diskManifest.Visibility == "workspace" &&
+					isDeclarativeBoardOnlyManifest(diskManifest) {
+					diskNeedsUpgrade = true
+				}
+			}
+		}
+
+		if diskNeedsUpgrade {
+			rewritten, changed, rwErr := rewriteLegacyBoardManifestVisibility(diskRaw)
+			if rwErr != nil {
+				xlog.WithError(zerolog.Ctx(ctx).Warn(), rwErr).Str("plugin", row.Name).Msg("Upgrade legacy board plugin.json failed")
+				continue
+			}
+			if changed {
+				if err := overwriteFileAtomic(manifestPath, rewritten); err != nil {
+					xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Str("plugin", row.Name).Msg("Write upgraded legacy board plugin.json failed")
+					continue
+				}
+			}
+		}
+
+		if diskExists {
+			b, readErr := ReadDirectory(pkgDir)
+			if readErr != nil || b.Manifest.Name != row.Name {
+				continue
+			}
+			if valErr := s.validatePackage(ctx, b, ""); valErr != nil {
+				xlog.WithError(zerolog.Ctx(ctx).Warn(), valErr).Str("plugin", row.Name).Msg("Validate upgraded legacy board plugin failed")
+				continue
+			}
+			digest := bundleDigest(b)
+			manifestJSON, encErr := sqltype.EncodeJSON(b.Manifest)
+			if encErr != nil {
+				continue
+			}
+			if err := s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
+				persisted, pErr := tx.PluginPackage(row.Name)
+				if pErr != nil {
+					return pErr
+				}
+				if persisted.Enabled {
+					if err := tx.ReloadPlugin(persisted, b, digest, reserved); err != nil {
+						return err
+					}
+				} else {
+					if err := tx.RefreshDisabledPluginMetadata(persisted.Name, manifestJSON, digest); err != nil {
+						return err
+					}
+				}
+				if persisted.ApprovedBy != "" && len(persisted.ApprovedCapabilitiesJSON.Bytes()) > 0 {
+					if approved, decErr := persisted.ApprovedCapabilitiesJSON.Decode[model.PluginApprovedCapabilities](); decErr == nil && approved.Visibility == "workspace" {
+						approved.Visibility = model.PluginVisibilityAll
+						approvedJSON, encErr := sqltype.EncodeJSON(approved)
+						if encErr != nil {
+							return encErr
+						}
+						if err := tx.SavePluginApproval(persisted.Name, persisted.ApprovedBy, approvedJSON, manifestJSON, digest, "", persisted.Enabled); err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			}); err != nil {
+				xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Str("plugin", row.Name).Msg("Persist upgraded legacy board plugin failed")
+				continue
+			}
+			s.evictBundle(row.Name)
+			continue
+		}
+
+		rewritten, changed, rwErr := rewriteLegacyBoardManifestVisibility(row.Manifest.Bytes())
+		if rwErr != nil || !changed {
+			continue
+		}
+		parsed, parseErr := sqltype.ParseJSON(rewritten)
+		if parseErr != nil {
+			continue
+		}
+		_ = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
+			persisted, pErr := tx.PluginPackage(row.Name)
+			if pErr != nil {
+				return pErr
+			}
+			if !persisted.Enabled {
+				return tx.RefreshDisabledPluginMetadata(persisted.Name, parsed, persisted.Digest)
+			}
+			persisted.Manifest = parsed
+			persisted.UpdatedAt = sqltype.NormalizeTime(time.Now())
+			return tx.SavePlugin(persisted, model.PluginBundle{}, reserved)
+		})
+		s.evictBundle(row.Name)
+	}
+	return nil
 }

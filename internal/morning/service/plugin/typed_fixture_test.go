@@ -8,7 +8,7 @@ import (
 
 	"github.com/vibeidle/morning/internal/base/auth"
 	"github.com/vibeidle/morning/internal/morning/model"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 )
 
 func fixtureAdmin(t *testing.T) context.Context {
@@ -18,7 +18,7 @@ func fixtureAdmin(t *testing.T) context.Context {
 
 func fixtureTable(t *testing.T, fixture fixture, path string) model.TableRead {
 	t.Helper()
-	definition, err := fixture.workspace.ReadTable(fixtureAdmin(t), raw(t, path))
+	definition, err := fixture.library.ReadTable(fixtureAdmin(t), raw(t, path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func namedCells(t *testing.T, definition model.TableRead, row model.TableRowValu
 	return out
 }
 
-func editFixtureFields(ctx context.Context, writer *workspace.Service, definition model.TableRead, ops jsontext.Value) (*model.WorkspaceWriteResult, error) {
+func editFixtureFields(ctx context.Context, writer *library.Service, definition model.TableRead, ops jsontext.Value) (*model.LibraryWriteResult, error) {
 	req := map[string]any{"ifDefinitionETag": definition.DefinitionETag, "ops": ops}
 	var actions []struct {
 		Op string `json:"op"`

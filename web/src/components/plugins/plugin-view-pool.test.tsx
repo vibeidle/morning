@@ -37,7 +37,7 @@ const sessionState: { user?: Principal; isAdmin: boolean } = {
     allChannelsReadOnly: false,
     channelAccess: true,
     morningAccess: true,
-    workspaceRead: false,
+    libraryRead: false,
     channelPermissions: [],
   },
   isAdmin: true,
@@ -101,7 +101,7 @@ afterEach(() => {
     allChannelsReadOnly: false,
     channelAccess: true,
     morningAccess: true,
-    workspaceRead: false,
+    libraryRead: false,
     channelPermissions: [],
   };
   sessionState.isAdmin = true;
@@ -687,7 +687,7 @@ describe("PluginViewPoolProvider multi-zone pooling, hard residency cap, and cle
       allChannelsReadOnly: false,
       channelAccess: false,
       morningAccess: false,
-      workspaceRead: false,
+      libraryRead: false,
       channelPermissions: [{ channelID: "ch_1", readOnly: true }],
     };
     sessionState.isAdmin = false;

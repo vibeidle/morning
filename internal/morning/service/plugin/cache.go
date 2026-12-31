@@ -375,7 +375,7 @@ func (s *Service) reloadDevPackage(ctx context.Context, row model.PluginPackage)
 			var appliedSecretsChanged bool
 			var botStops []db.BotDisableTxResult
 			autoRefresh := s.autoApproveEnabled() && b.Manifest.HasPermission(model.PluginPermExec)
-			reloadAndReconcile := func(tx *db.WorkspaceTx) error {
+			reloadAndReconcile := func(tx *db.LibraryTx) error {
 				persisted, err := tx.PluginPackage(latestRow.Name)
 				if err != nil {
 					return err
@@ -408,14 +408,16 @@ func (s *Service) reloadDevPackage(ctx context.Context, row model.PluginPackage)
 				return err
 			}
 			if len(b.Manifest.Templates) == 0 {
-				err = s.store.WorkspaceWrite(reloadCtx, func(tx *db.WorkspaceTx) error {
-					if _, err := installedPool(tx, latestRow, false); err != nil {
-						return err
+				err = s.store.LibraryWrite(reloadCtx, func(tx *db.LibraryTx) error {
+					if packageRequiresPool(latestRow, b.Manifest) {
+						if _, err := installedPool(tx, latestRow, false); err != nil {
+							return err
+						}
 					}
 					return reloadAndReconcile(tx)
 				})
 			} else {
-				err = s.publishTemplates(reloadCtx, b, latestRow.PoolNodeID, false, func(tx *db.WorkspaceTx, pool base.WorkspaceNodeID) error {
+				err = s.publishTemplates(reloadCtx, b, latestRow.PoolNodeID, false, func(tx *db.LibraryTx, pool base.LibraryNodeID) error {
 					latestRow.PoolNodeID = pool
 					return reloadAndReconcile(tx)
 				})

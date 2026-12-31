@@ -21,7 +21,7 @@ import {
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
-import { wt } from "@/locales/workspace";
+import { wt } from "@/locales/library";
 
 export interface ChatPluginPeekTarget {
   pluginName: string;

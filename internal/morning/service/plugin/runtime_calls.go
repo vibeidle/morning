@@ -41,7 +41,7 @@ func (s *Service) cancelPackageWork(pkg string, cause error) []<-chan struct{} {
 	return append(done, svcDone...)
 }
 
-// Accept validates arguments and binds declared workspace parameters before an execution is queued.
+// Accept validates arguments and binds declared library parameters before an execution is queued.
 func (s *Service) Accept(ctx context.Context, name string, args jsontext.Value) (model.PluginSnapshot, error) {
 	return s.accept(ctx, name, args, catalogSurface)
 }
@@ -107,7 +107,7 @@ const (
 func (s *Service) runtimeAccessContext(ctx context.Context, surface string) (context.Context, morningtool.Access, bool, error) {
 	if surface == viewSurface {
 		if p := auth.FromContext(ctx); p != nil && !p.IsAdmin() {
-			if !p.CanViewWorkspacePlugins() {
+			if !p.CanViewAllPlugins() {
 				return ctx, morningtool.Access{}, false, errors.ErrPermissionDenied
 			}
 			return ctx, morningtool.Access{Subject: p.Subject}, true, nil
@@ -143,12 +143,12 @@ func (s *Service) prepareBinding(ctx context.Context, snapshot model.PluginSnaps
 		}
 	}
 	needPool := requiresPool || hostDirectories || snapshot.Pool.NodeID != ""
-	err = s.store.WorkspaceSnapshot(ctx, func(w *db.WorkspaceTx) error {
+	err = s.store.LibrarySnapshot(ctx, func(w *db.LibraryTx) error {
 		if needPool {
 			if snapshot.Pool.NodeID == "" {
 				return ErrTargetMissing
 			}
-			node, err := w.Node(model.WorkspaceTarget{Ref: &snapshot.Pool})
+			node, err := w.Node(model.LibraryTarget{Ref: &snapshot.Pool})
 			if err != nil {
 				return missingTarget(err)
 			}
@@ -159,13 +159,13 @@ func (s *Service) prepareBinding(ctx context.Context, snapshot model.PluginSnaps
 			if err != nil {
 				return err
 			}
-			snapshot.Pool = model.WorkspaceBinding{NodeID: node.ID, AdmissionPath: path}
+			snapshot.Pool = model.LibraryBinding{NodeID: node.ID, AdmissionPath: path}
 			snapshot.Templates, err = installedTemplates(w, snapshot.Package, node.ID)
 			if err != nil {
 				return err
 			}
 			if hostDirectories {
-				ref, err := json.Marshal(model.WorkspaceTarget{Ref: &snapshot.Pool})
+				ref, err := json.Marshal(model.LibraryTarget{Ref: &snapshot.Pool})
 				if err != nil {
 					return err
 				}
@@ -174,7 +174,7 @@ func (s *Service) prepareBinding(ctx context.Context, snapshot model.PluginSnaps
 				}
 			}
 		} else {
-			snapshot.Pool = model.WorkspaceBinding{}
+			snapshot.Pool = model.LibraryBinding{}
 			snapshot.Templates = nil
 		}
 		caller := maps.Clone(values)
@@ -196,9 +196,9 @@ func (s *Service) prepareBinding(ctx context.Context, snapshot model.PluginSnaps
 	return s.finishSnapshot(ctx, snapshot, args)
 }
 
-func bindTargets(w *db.WorkspaceTx, snapshot *model.PluginSnapshot, values map[string]jsontext.Value, savedAction bool, edit actionInputEdit) error {
+func bindTargets(w *db.LibraryTx, snapshot *model.PluginSnapshot, values map[string]jsontext.Value, savedAction bool, edit actionInputEdit) error {
 	previousBindings := snapshot.Bindings
-	snapshot.Bindings = map[string]model.WorkspaceBinding{}
+	snapshot.Bindings = map[string]model.LibraryBinding{}
 	for name, kind := range snapshot.Tool.Parameters {
 		if retained, ok := edit.targets[name]; ok {
 			snapshot.Bindings[name] = retained
@@ -210,17 +210,17 @@ func bindTargets(w *db.WorkspaceTx, snapshot *model.PluginSnapshot, values map[s
 		}
 		want := map[string]string{"file": "document", "table": "table", "outputDir": "directory"}[kind]
 		invalid := func(err error) error {
-			if _, ok := err.(*model.WorkspaceError); ok {
-				return agenttool.Correctable(model.WorkspaceParameterError(name, want, err))
+			if _, ok := err.(*model.LibraryError); ok {
+				return agenttool.Correctable(model.LibraryParameterError(name, want, err))
 			}
 			return err
 		}
-		var target model.WorkspaceTarget
+		var target model.LibraryTarget
 		if err := json.Unmarshal(raw, &target, json.RejectUnknownMembers(true)); err != nil {
-			return invalid(model.WorkspaceFailure("invalid_field", "Specify exactly one path or ref"))
+			return invalid(model.LibraryFailure("invalid_field", "Specify exactly one path or ref"))
 		}
 		if target.Ref != nil && target.Ref.RowID != "" {
-			return invalid(model.WorkspaceFailure("invalid_field", "Bind a node, not a row"))
+			return invalid(model.LibraryFailure("invalid_field", "Bind a node, not a row"))
 		}
 		node, err := w.Node(target)
 		if err != nil {
@@ -230,21 +230,21 @@ func bindTargets(w *db.WorkspaceTx, snapshot *model.PluginSnapshot, values map[s
 			return invalid(err)
 		}
 		if node.Kind != want {
-			return invalid(model.WorkspaceFailure("invalid_field", "Target has the wrong node kind"))
+			return invalid(model.LibraryFailure("invalid_field", "Target has the wrong node kind"))
 		}
 		path, err := w.Path(node)
 		if err != nil {
 			return err
 		}
-		if err := db.CheckWorkspaceWritable(path); err != nil && kind != "file" {
+		if err := db.CheckLibraryWritable(path); err != nil && kind != "file" {
 			return invalid(err)
 		}
-		snapshot.Bindings[name] = model.WorkspaceBinding{NodeID: node.ID, AdmissionPath: path}
+		snapshot.Bindings[name] = model.LibraryBinding{NodeID: node.ID, AdmissionPath: path}
 		if previous, ok := previousBindings[name]; ok && previous.NodeID == node.ID {
 			snapshot.Bindings[name] = previous
 		}
 		binding := snapshot.Bindings[name]
-		values[name], err = json.Marshal(model.WorkspaceTarget{Ref: &binding})
+		values[name], err = json.Marshal(model.LibraryTarget{Ref: &binding})
 		if err != nil {
 			return err
 		}
@@ -274,7 +274,7 @@ func digestSnapshot(snapshot model.PluginSnapshot) (model.PluginSnapshot, error)
 		Code          string
 		Config        jsontext.Value
 		Arguments     jsontext.Value
-		Bindings      map[string]model.WorkspaceBinding
+		Bindings      map[string]model.LibraryBinding
 	}{snapshot.Tool, snapshot.ServerHandler, snapshot.RuleKey, snapshot.Code, snapshot.Config, snapshot.Arguments, snapshot.Bindings}, json.Deterministic(true))
 	if err != nil {
 		return snapshot, err
@@ -421,7 +421,7 @@ func (s *Service) RunAccepted(ctx context.Context, accepted *model.PluginSnapsho
 		return runtime.Result{}, errors.ErrNotFound.New("Installed tool is no longer callable")
 	}
 	if viewerNonAdmin {
-		if row.EffectiveVisibility(b.Manifest) != model.PluginVisibilityWorkspace {
+		if row.EffectiveVisibility(b.Manifest) != model.PluginVisibilityAll {
 			return runtime.Result{}, errors.ErrPermissionDenied
 		}
 		if snapshot.ServerHandler == "" {
@@ -444,7 +444,7 @@ func (s *Service) RunAccepted(ctx context.Context, accepted *model.PluginSnapsho
 			return runtime.Result{}, admittedCause(ctx, err)
 		}
 	}
-	err = s.store.WorkspaceSnapshot(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibrarySnapshot(ctx, func(tx *db.LibraryTx) error {
 		return checkBindings(tx, &snapshot, t, packageRequiresPool(row, b.Manifest))
 	})
 	if err == nil {
@@ -482,16 +482,16 @@ func (s *Service) RunAccepted(ctx context.Context, accepted *model.PluginSnapsho
 	if runID.Validate() != nil {
 		runID = ""
 	}
-	ctx = model.WithWorkspaceExecution(ctx, model.WorkspaceExecution{RunID: runID})
+	ctx = model.WithLibraryExecution(ctx, model.LibraryExecution{RunID: runID})
 
 	var values map[string]jsontext.Value
 	if err := json.Unmarshal(snapshot.Arguments, &values); err != nil {
 		return runtime.Result{}, err
 	}
 	paths := map[string]string{}
-	err = s.store.WorkspaceRead(ctx, func(w *db.WorkspaceTx) error {
+	err = s.store.LibraryRead(ctx, func(w *db.LibraryTx) error {
 		for name, binding := range snapshot.Bindings {
-			node, err := w.Node(model.WorkspaceTarget{Ref: &binding})
+			node, err := w.Node(model.LibraryTarget{Ref: &binding})
 			if err != nil {
 				return missingTarget(err)
 			}
@@ -500,7 +500,7 @@ func (s *Service) RunAccepted(ctx context.Context, accepted *model.PluginSnapsho
 				return err
 			}
 			paths[name] = path
-			raw, err := json.Marshal(model.WorkspaceTarget{Ref: &binding})
+			raw, err := json.Marshal(model.LibraryTarget{Ref: &binding})
 			if err != nil {
 				return err
 			}
@@ -532,7 +532,7 @@ func (s *Service) RunAccepted(ctx context.Context, accepted *model.PluginSnapsho
 		Config     jsontext.Value                         `json:"config"`
 		Invocation *model.InvocationInput                 `json:"invocation,omitempty"`
 		Paths      map[string]string                      `json:"paths"`
-		Pool       model.WorkspaceBinding                 `json:"pool"`
+		Pool       model.LibraryBinding                   `json:"pool"`
 		Templates  map[string]model.PluginTemplateBinding `json:"templates"`
 		View       *model.PluginViewReference             `json:"view,omitzero"`
 		OS         string                                 `json:"os,omitempty"`
@@ -606,7 +606,7 @@ func (s *Service) RunAccepted(ctx context.Context, accepted *model.PluginSnapsho
 	}
 	if err != nil && t.RecoverWriteReceipt && (len(result.Output) == 0 || result.Output.Kind() == 'n') {
 		if current, _, authErr := s.adminContext(ctx); authErr == nil {
-			if receipt, readErr := s.workspace.Receipt(current, snapshot.RequestID); readErr == nil {
+			if receipt, readErr := s.library.Receipt(current, snapshot.RequestID); readErr == nil {
 				var encodeErr error
 				result.Output, encodeErr = json.Marshal(receipt)
 				if encodeErr != nil {

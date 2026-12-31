@@ -24,9 +24,9 @@ type AnalyzeChannels interface {
 	GetChannel(context.Context, string) (model.Channel, error)
 }
 
-const analyzeMapSchema = `{"type":"object","properties":{"channelID":{"type":"string"},"sessionID":{"type":"string"},"sessions":{"type":"array","items":{"type":"object","properties":{"channelID":{"type":"string"},"sessionID":{"type":"string"}},"required":["channelID","sessionID"],"additionalProperties":false}},"start":{"type":"string"},"end":{"type":"string"},"startMsgID":{"type":"string"},"afterMsgID":{"type":"string"},"endMsgID":{"type":"string"},"grain":{"type":"string","enum":["session","day","week","month"]},"timezone":{"type":"string"},"prompt":{"type":"string"},"schema":{"type":"object"},"table":{"type":"string"},"fields":{"type":"array","items":{"type":"string"}},"set":{"type":"object"},"match":{"type":"array","items":{"type":"string"}},"ledger":{"type":"string","description":"Optional existing ledger table virtual path or WorkspaceNodeID (create via table.create first; host auto-adds missing columns) for host-managed half-open incremental range diffing and auto-bookkeeping (single-session free mode with table only; incompatible with grain, sessions, fields, or msgID bounds)"},"force":{"type":"boolean","description":"Ignore historical ledger coverage and re-extract full [start, end] (may produce duplicate rows; host does not auto-delete old rows)"},"model":{"type":"string"},"maxConcurrency":{"type":"integer"},"contextOverlap":{"type":"integer"}},"required":["start","end","prompt"],"additionalProperties":false}`
+const analyzeMapSchema = `{"type":"object","properties":{"channelID":{"type":"string"},"sessionID":{"type":"string"},"sessions":{"type":"array","items":{"type":"object","properties":{"channelID":{"type":"string"},"sessionID":{"type":"string"}},"required":["channelID","sessionID"],"additionalProperties":false}},"start":{"type":"string"},"end":{"type":"string"},"startMsgID":{"type":"string"},"afterMsgID":{"type":"string"},"endMsgID":{"type":"string"},"grain":{"type":"string","enum":["session","day","week","month"]},"timezone":{"type":"string"},"prompt":{"type":"string"},"schema":{"type":"object"},"table":{"type":"string"},"fields":{"type":"array","items":{"type":"string"}},"set":{"type":"object"},"match":{"type":"array","items":{"type":"string"}},"ledger":{"type":"string","description":"Optional existing ledger table virtual path or LibraryNodeID (create via table.create first; host auto-adds missing columns) for host-managed half-open incremental range diffing and auto-bookkeeping (single-session free mode with table only; incompatible with grain, sessions, fields, or msgID bounds)"},"force":{"type":"boolean","description":"Ignore historical ledger coverage and re-extract full [start, end] (may produce duplicate rows; host does not auto-delete old rows)"},"model":{"type":"string"},"maxConcurrency":{"type":"integer"},"contextOverlap":{"type":"integer"}},"required":["start","end","prompt"],"additionalProperties":false}`
 
-const analyzeReduceSchema = `{"type":"object","properties":{"table":{"type":"string","description":"Target Library table virtual path (/collections/...) or WorkspaceNodeID"},"prompt":{"type":"string","description":"Synthesis focus, domain criteria, and output language"},"filter":{"type":"object","description":"Optional standard table.query typed filter to slice rows (use and(gte, lte) for inclusive date windows)"},"groupByField":{"type":"string","description":"Optional column name to cluster related rows (e.g. $thread.root column); omit on flat chats to rank rows directly by weightField"},"weightField":{"type":"string","description":"Optional numeric column name used to rank clusters or flat rows (e.g. $thread.messageCount or $row.participantCount)"},"maxEvents":{"type":"integer","description":"Target maximum consolidated Event Cards (default 20, range 5..40)"},"topClusterAudit":{"type":"integer","description":"Number of top-ranked clusters to explicitly audit (default 30, range 0..50)"},"model":{"type":"string","description":"Optional model override"}},"required":["table","prompt"],"additionalProperties":false}`
+const analyzeReduceSchema = `{"type":"object","properties":{"table":{"type":"string","description":"Target Library table virtual path (/collections/...) or LibraryNodeID"},"prompt":{"type":"string","description":"Synthesis focus, domain criteria, and output language"},"filter":{"type":"object","description":"Optional standard table.query typed filter to slice rows (use and(gte, lte) for inclusive date windows)"},"groupByField":{"type":"string","description":"Optional column name to cluster related rows (e.g. $thread.root column); omit on flat chats to rank rows directly by weightField"},"weightField":{"type":"string","description":"Optional numeric column name used to rank clusters or flat rows (e.g. $thread.messageCount or $row.participantCount)"},"maxEvents":{"type":"integer","description":"Target maximum consolidated Event Cards (default 20, range 5..40)"},"topClusterAudit":{"type":"integer","description":"Number of top-ranked clusters to explicitly audit (default 30, range 0..50)"},"model":{"type":"string","description":"Optional model override"}},"required":["table","prompt"],"additionalProperties":false}`
 
 const analyzeSummarizeSchema = `{"type":"object","properties":{"channelID":{"type":"string"},"sessionID":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},"focus":{"type":"string"},"model":{"type":"string"},"language":{"type":"string","description":"Optional BCP-47 locale or output language (e.g. zh-Hans, en); defaults to app/request language"}},"required":["channelID","sessionID"],"additionalProperties":false}`
 
@@ -82,11 +82,11 @@ func AnalyzeEntries(accounts Accounts, analyzer Analyzer, channels AnalyzeChanne
 					return errors.ErrPermissionDenied
 				}
 				if strings.HasPrefix(table, "/") {
-					if err := validateWorkspacePath(table); err != nil {
-						return workspaceToolError(err, false)
+					if err := validateLibraryPath(table); err != nil {
+						return libraryToolError(err, false)
 					}
-				} else if base.WorkspaceNodeID(table).Validate() != nil {
-					return workspaceToolError(model.WorkspaceFailure("invalid_field", "Expected an absolute virtual path"), false)
+				} else if base.LibraryNodeID(table).Validate() != nil {
+					return libraryToolError(model.LibraryFailure("invalid_field", "Expected an absolute virtual path"), false)
 				}
 			}
 			if ledger := strings.TrimSpace(in.Ledger); ledger != "" {
@@ -94,11 +94,11 @@ func AnalyzeEntries(accounts Accounts, analyzer Analyzer, channels AnalyzeChanne
 					return errors.ErrPermissionDenied
 				}
 				if strings.HasPrefix(ledger, "/") {
-					if err := validateWorkspacePath(ledger); err != nil {
-						return workspaceToolError(err, false)
+					if err := validateLibraryPath(ledger); err != nil {
+						return libraryToolError(err, false)
 					}
-				} else if base.WorkspaceNodeID(ledger).Validate() != nil {
-					return workspaceToolError(model.WorkspaceFailure("invalid_field", "Expected an absolute virtual path"), false)
+				} else if base.LibraryNodeID(ledger).Validate() != nil {
+					return libraryToolError(model.LibraryFailure("invalid_field", "Expected an absolute virtual path"), false)
 				}
 				if table == "" {
 					return errors.ErrInvalidArgument.New("table is required when ledger is specified")
@@ -121,11 +121,11 @@ func AnalyzeEntries(accounts Accounts, analyzer Analyzer, channels AnalyzeChanne
 			}
 			return nil
 		}, func(ctx context.Context, a Access, in model.AnalyzeMapInput) (any, error) {
-			ctx = workspaceContext(ctx, a)
+			ctx = libraryContext(ctx, a)
 			out, err := analyzer.Map(ctx, in)
 			if err != nil {
 				if !agenttool.IsCorrectable(err) {
-					err = workspaceToolError(err, true)
+					err = libraryToolError(err, true)
 				}
 				return nil, err
 			}
@@ -149,19 +149,19 @@ func AnalyzeEntries(accounts Accounts, analyzer Analyzer, channels AnalyzeChanne
 			}
 			table := strings.TrimSpace(in.Table)
 			if table == "" {
-				return nil, workspaceToolError(model.WorkspaceFailure("invalid_field", "table is required"), false)
+				return nil, libraryToolError(model.LibraryFailure("invalid_field", "table is required"), false)
 			}
 			if strings.HasPrefix(table, "/") {
-				if err := validateWorkspacePath(table); err != nil {
-					return nil, workspaceToolError(err, false)
+				if err := validateLibraryPath(table); err != nil {
+					return nil, libraryToolError(err, false)
 				}
-			} else if base.WorkspaceNodeID(table).Validate() != nil {
-				return nil, workspaceToolError(model.WorkspaceFailure("invalid_field", "Expected an absolute virtual path"), false)
+			} else if base.LibraryNodeID(table).Validate() != nil {
+				return nil, libraryToolError(model.LibraryFailure("invalid_field", "Expected an absolute virtual path"), false)
 			}
-			ctx = workspaceContext(ctx, a)
+			ctx = libraryContext(ctx, a)
 			out, err := analyzer.Reduce(ctx, in)
 			if err != nil {
-				return nil, workspaceToolError(err, false)
+				return nil, libraryToolError(err, false)
 			}
 			return out, nil
 		}),

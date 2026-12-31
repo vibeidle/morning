@@ -9,9 +9,9 @@ import { ApiError, client, errorMessage, unwrap, type Message, type Page, type S
 import { chatLink } from "@/lib/chat-link";
 import { EvidencePeekContext, type EvidencePeekContextValue } from "@/lib/evidence-peek-context";
 import { cn, compareTime } from "@/lib/utils";
-import { parseChannelReference } from "@/lib/workspace";
+import { parseChannelReference } from "@/lib/library";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 export { useEvidencePeek, type EvidencePeekContextValue } from "@/lib/evidence-peek-context";
 

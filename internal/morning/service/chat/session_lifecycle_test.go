@@ -139,7 +139,7 @@ func TestTurnProjectionVersion2CallCardsAndNotices(t *testing.T) {
 			})},
 			{ID: "e1.2", Step: "e1", Type: model.SubmessageTypeTool, Status: model.MessageStatusSucceeded, Data: builtinJSON(t, model.SubmessageData{
 				CallID: "c2", Name: "call", Arguments: []byte(`{"name":"table.upsert","args":{"table":"node_1"}}`), Output: `{"requestID":"req_1","status":"committed","items":[]}`,
-				Targets: []model.ExecutionTarget{{Ref: model.WorkspaceBinding{NodeID: base.WorkspaceNodeID("node_1"), AdmissionPath: "/Tasks.data"}}},
+				Targets: []model.ExecutionTarget{{Ref: model.LibraryBinding{NodeID: base.LibraryNodeID("node_1"), AdmissionPath: "/Tasks.data"}}},
 			})},
 			{ID: "e1.3", Step: "e1", Type: model.SubmessageTypeTool, Status: model.MessageStatusSucceeded, Data: builtinJSON(t, model.SubmessageData{
 				CallID: "c3", Name: "doc.read", Output: `{"kind":"document","id":"node_doc","path":"/Note.md","content":"` + strings.Repeat("x", 4096) + `"}`,

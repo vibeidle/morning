@@ -503,11 +503,18 @@ func TestValidatePhase2UIAndReplaces(t *testing.T) {
 			valid: true,
 		},
 		{
-			name: "valid replaces workspace",
+			name: "valid replaces library",
+			ui: &model.PluginUI{
+				Pages: []model.PluginUIPage{{ID: "main", Entry: "index.html", Title: "Main", Replaces: "library"}},
+			},
+			valid: true,
+		},
+		{
+			name: "reject replaces workspace",
 			ui: &model.PluginUI{
 				Pages: []model.PluginUIPage{{ID: "main", Entry: "index.html", Title: "Main", Replaces: "workspace"}},
 			},
-			valid: true,
+			valid: false,
 		},
 		{
 			name: "reject replaces /assistant",
@@ -725,5 +732,43 @@ func TestManifestChannelHeaderBackwardCompat(t *testing.T) {
 	}
 	if len(manifest.UI.Actions) != 1 || manifest.UI.Actions[0].Placement != "channel.header" {
 		t.Fatalf("parsed actions = %+v, want single channel.header action", manifest.UI.Actions)
+	}
+}
+
+func TestManifestVisibilityValues(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		visibility string
+		wantValid  bool
+	}{
+		{name: "omitted", visibility: "", wantValid: true},
+		{name: "admin", visibility: "admin", wantValid: true},
+		{name: "all", visibility: "all", wantValid: true},
+		{name: "reject legacy workspace", visibility: "workspace", wantValid: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			bundle := model.PluginBundle{
+				Manifest: model.PluginManifest{
+					Name:        "vis-check",
+					Version:     "1.0.0",
+					Description: "Visibility check",
+					Visibility:  tc.visibility,
+					UI: &model.PluginUI{
+						Pages: []model.PluginUIPage{{ID: "main", Entry: "index.html", Title: "Main"}},
+					},
+				},
+				Files: map[string][]byte{"index.html": []byte("<h1>ok</h1>")},
+			}
+			err := Validate(bundle)
+			if tc.wantValid && err != nil {
+				t.Fatalf("Validate(%q) unexpected error: %v", tc.visibility, err)
+			}
+			if !tc.wantValid && err == nil {
+				t.Fatalf("Validate(%q) succeeded, want rejection", tc.visibility)
+			}
+		})
 	}
 }

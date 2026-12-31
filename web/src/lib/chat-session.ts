@@ -87,7 +87,7 @@ export const chatKeys = {
   searchSessions: (keyword: string) => ["chat-sessions", "search", keyword] as const,
   sessions: (keyword = "") => (keyword ? (["chat-sessions", "search", keyword] as const) : (["chat-sessions", "general"] as const)),
   messages: (sessionID: string) => ["chat-messages", sessionID] as const,
-  workspace: (sessionID: string | undefined) => ["chat-workspace", sessionID] as const,
+  library: (sessionID: string | undefined) => ["chat-library", sessionID] as const,
   config: () => ["chat-config"] as const,
 };
 
@@ -103,7 +103,7 @@ export function chatConfigQuery() {
 
 export function useChatSession(sessionID?: string) {
   return useQuery({
-    queryKey: chatKeys.workspace(sessionID),
+    queryKey: chatKeys.library(sessionID),
     enabled: !!sessionID,
     queryFn: () => unwrap<Schemas["http.ChatSessionResp"]>(client.GET("/api/v1/chat/sessions/{sessionID}", { params: { path: { sessionID: sessionID! } } })),
   });

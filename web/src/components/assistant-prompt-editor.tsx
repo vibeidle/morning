@@ -20,7 +20,7 @@ import {
 import { avatarSrc } from "@/components/source-avatar";
 import { botAvatarTone, botInitials } from "@/lib/bots";
 import {
-  decodeWorkspaceMentionPath,
+  decodeLibraryMentionPath,
   formatPromptPlainText,
   parsePromptSegments,
   type PromptMentionAttrs,
@@ -33,7 +33,7 @@ import {
 import { avatarPalette, cn, hueOf, initials } from "@/lib/utils";
 
 export {
-  decodeWorkspaceMentionPath,
+  decodeLibraryMentionPath,
   formatPromptPlainText,
   parsePromptSegments,
   type PromptMentionAttrs,
@@ -340,7 +340,7 @@ function friendlyMentionTitle(attrs: PromptMentionAttrs): string {
   if (attrs.kind === "contact" || attrs.kind === "group") {
     return attrs.channelID ? `${attrs.label} · ${attrs.channelID}` : attrs.label;
   }
-  return decodeWorkspaceMentionPath(attrs.uri) ?? attrs.label;
+  return decodeLibraryMentionPath(attrs.uri) ?? attrs.label;
 }
 
 class MentionNodeView implements NodeView {

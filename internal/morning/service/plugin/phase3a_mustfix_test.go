@@ -151,7 +151,7 @@ func TestPhase3AM2BuiltinUpgradeAndRecoverySecretCleanup(t *testing.T) {
 				}`)},
 				"m2-builtin/index.html": &fstest.MapFile{Data: []byte("<h1>v2</h1>")},
 			}
-			upgraded := New(f.store, f.catalog, f.service.runtime, f.workspace, f.service.directory)
+			upgraded := New(f.store, f.catalog, f.service.runtime, f.library, f.service.directory)
 			upgraded.SetAutoApprove(true)
 			upgraded.SetBuiltinFS(v2FS)
 			if err := upgraded.Initialize(f.ctx); err != nil {
@@ -223,7 +223,7 @@ func TestPhase3AM2BuiltinUpgradeAndRecoverySecretCleanup(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			restarted := New(f.store, f.catalog, f.service.runtime, f.workspace, f.service.directory)
+			restarted := New(f.store, f.catalog, f.service.runtime, f.library, f.service.directory)
 			restarted.SetAutoApprove(true)
 			if err := restarted.Initialize(f.ctx); err != nil {
 				t.Fatal(err)
@@ -313,7 +313,7 @@ func TestPhase3AM4NeedsConfigAndLayer2BindingParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		adminCtx := fixtureAdmin(t)
-		tblRes, err := f.workspace.CreateTable(adminCtx, jsontext.Value(`{
+		tblRes, err := f.library.CreateTable(adminCtx, jsontext.Value(`{
 			"path": "/m4-projects.data",
 			"fields": [
 				{"name": "Title", "kind": "text", "primary": true},
@@ -324,7 +324,7 @@ func TestPhase3AM4NeedsConfigAndLayer2BindingParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		tblID := tblRes.Items[0].NodeID
-		tblDef, err := f.workspace.ReadTable(adminCtx, jsontext.Value(`"/m4-projects.data"`))
+		tblDef, err := f.library.ReadTable(adminCtx, jsontext.Value(`"/m4-projects.data"`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -418,7 +418,7 @@ func TestPhase3AM5DeleteDataCleansOutgoingRelationsAndBlocksIncoming(t *testing.
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		f := setup(t, h)
 		adminCtx := fixtureAdmin(t)
-		docRes, err := f.workspace.WriteFile(adminCtx, model.WorkspaceFileWrite{
+		docRes, err := f.library.WriteFile(adminCtx, model.LibraryFileWrite{
 			Path:        "/m5-external.md",
 			Content:     "external note",
 			IfNoneMatch: "*",
@@ -442,7 +442,7 @@ func TestPhase3AM5DeleteDataCleansOutgoingRelationsAndBlocksIncoming(t *testing.
 		if _, err := f.service.Install(f.ctx, b, ""); err != nil {
 			t.Fatal(err)
 		}
-		insOut, err := f.workspace.Insert(adminCtx, jsontext.Value(`"/Plugins/local-m5-out/items.data"`), raw(t, map[string]any{
+		insOut, err := f.library.Insert(adminCtx, jsontext.Value(`"/Plugins/local-m5-out/items.data"`), raw(t, map[string]any{
 			"rows": []map[string]any{{"Title": "Row1", "Doc": "/m5-external.md"}},
 		}), "")
 		if err != nil || insOut.Status != "committed" {
@@ -451,7 +451,7 @@ func TestPhase3AM5DeleteDataCleansOutgoingRelationsAndBlocksIncoming(t *testing.
 
 		extDocETag := docRes.Items[0].ETag
 		delPatch1 := "*** Begin Patch\n*** Request ID: " + uuid.NewV7().String() + "\n*** Delete File: /m5-external.md\n*** If Match: " + extDocETag + "\n*** End Patch\n"
-		delBlocked, err := f.workspace.ApplyPatch(adminCtx, delPatch1)
+		delBlocked, err := f.library.ApplyPatch(adminCtx, delPatch1)
 		if err != nil || delBlocked.Status != "failed" || delBlocked.Error == nil || delBlocked.Error.Code != "reference_in_use" {
 			t.Fatalf("expected external doc deletion blocked before uninstall, got %+v %v", delBlocked, err)
 		}
@@ -461,7 +461,7 @@ func TestPhase3AM5DeleteDataCleansOutgoingRelationsAndBlocksIncoming(t *testing.
 		}
 
 		delPatch2 := "*** Begin Patch\n*** Request ID: " + uuid.NewV7().String() + "\n*** Delete File: /m5-external.md\n*** If Match: " + extDocETag + "\n*** End Patch\n"
-		delOK, err := f.workspace.ApplyPatch(adminCtx, delPatch2)
+		delOK, err := f.library.ApplyPatch(adminCtx, delPatch2)
 		if err != nil || delOK.Status != "committed" {
 			t.Fatalf("external doc deletion must succeed after deleteData=true cleaned outgoing row refs: %+v %v", delOK, err)
 		}
@@ -475,17 +475,17 @@ func TestPhase3AM5DeleteDataCleansOutgoingRelationsAndBlocksIncoming(t *testing.
 		if _, err := f.service.Install(f.ctx, bIn, ""); err != nil {
 			t.Fatal(err)
 		}
-		poolTblView, err := f.workspace.Read(adminCtx, model.WorkspaceTarget{Path: "/Plugins/local-m5-in/items.data"})
+		poolTblView, err := f.library.Read(adminCtx, model.LibraryTarget{Path: "/Plugins/local-m5-in/items.data"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		rowRes, err := f.workspace.Insert(adminCtx, jsontext.Value(`"/Plugins/local-m5-in/items.data"`), raw(t, map[string]any{
+		rowRes, err := f.library.Insert(adminCtx, jsontext.Value(`"/Plugins/local-m5-in/items.data"`), raw(t, map[string]any{
 			"rows": []map[string]any{{"Title": "Target"}},
 		}), "")
 		if err != nil || rowRes.Status != "committed" {
 			t.Fatalf("insert pool target row failed: %+v %v", rowRes, err)
 		}
-		if _, err := f.workspace.CreateTable(adminCtx, raw(t, map[string]any{
+		if _, err := f.library.CreateTable(adminCtx, raw(t, map[string]any{
 			"path": "/m5-referrer.data",
 			"fields": []map[string]any{
 				{"name": "Name", "kind": "text", "primary": true},
@@ -494,7 +494,7 @@ func TestPhase3AM5DeleteDataCleansOutgoingRelationsAndBlocksIncoming(t *testing.
 		}), ""); err != nil {
 			t.Fatal(err)
 		}
-		insExt, err := f.workspace.Insert(adminCtx, jsontext.Value(`"/m5-referrer.data"`), raw(t, map[string]any{
+		insExt, err := f.library.Insert(adminCtx, jsontext.Value(`"/m5-referrer.data"`), raw(t, map[string]any{
 			"rows": []map[string]any{{"Name": "Ext", "Link": string(rowRes.Items[0].RowID)}},
 		}), "")
 		if err != nil || insExt.Status != "committed" {
@@ -728,10 +728,10 @@ func TestPhase3AM10SandboxedUIVisibilityEscalationPausesReloadAndRemount(t *test
 			t.Fatal(err)
 		}
 
-		b.Manifest.Visibility = model.PluginVisibilityWorkspace
+		b.Manifest.Visibility = model.PluginVisibilityAll
 		sourceFixtureDirectory(t, dir, b)
 		if _, err := f.service.ResolveViewPackage(f.ctx, "local-m10"); !errors.Is(err, ErrApprovalRequired) {
-			t.Fatalf("live reload admin->workspace = %v, want ErrApprovalRequired", err)
+			t.Fatalf("live reload admin->library = %v, want ErrApprovalRequired", err)
 		}
 		rowAfterHot, err := f.store.PluginPackage(f.ctx, "local-m10")
 		if err != nil || rowAfterHot.Digest != rowBefore.Digest {
@@ -739,7 +739,7 @@ func TestPhase3AM10SandboxedUIVisibilityEscalationPausesReloadAndRemount(t *test
 		}
 
 		if _, err := f.service.Install(f.ctx, model.PluginBundle{}, dir); !errors.Is(err, ErrApprovalRequired) {
-			t.Fatalf("remount admin->workspace = %v, want ErrApprovalRequired", err)
+			t.Fatalf("remount admin->library = %v, want ErrApprovalRequired", err)
 		}
 		rowAfterRemount, err := f.store.PluginPackage(f.ctx, "local-m10")
 		if err != nil || rowAfterRemount.Digest != rowBefore.Digest {
@@ -749,14 +749,14 @@ func TestPhase3AM10SandboxedUIVisibilityEscalationPausesReloadAndRemount(t *test
 		b.Manifest.Visibility = ""
 		sourceFixtureDirectory(t, dir, b)
 		if _, err := f.service.ResolveViewPackage(f.ctx, "local-m10"); !errors.Is(err, ErrApprovalRequired) {
-			t.Fatalf("live reload admin->default(workspace) = %v, want ErrApprovalRequired", err)
+			t.Fatalf("live reload admin->default(library) = %v, want ErrApprovalRequired", err)
 		}
 
 		approved, err := f.service.Approve(f.ctx, "local-m10", "", true)
-		if err != nil || approved.Capabilities.Visibility != model.PluginVisibilityWorkspace {
+		if err != nil || approved.Capabilities.Visibility != model.PluginVisibilityAll {
 			t.Fatalf("Approve after visibility escalation = %+v %v", approved, err)
 		}
-		if pkg, err := f.service.ResolveViewPackage(f.ctx, "local-m10"); err != nil || pkg.Row.EffectiveVisibility(pkg.Manifest) != model.PluginVisibilityWorkspace {
+		if pkg, err := f.service.ResolveViewPackage(f.ctx, "local-m10"); err != nil || pkg.Row.EffectiveVisibility(pkg.Manifest) != model.PluginVisibilityAll {
 			t.Fatalf("ResolveViewPackage after approval = %+v %v", pkg, err)
 		}
 	})

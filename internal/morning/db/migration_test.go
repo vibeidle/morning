@@ -19,7 +19,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/entity"
-	workspaceservice "github.com/vibeidle/morning/internal/morning/service/workspace"
+	libraryservice "github.com/vibeidle/morning/internal/morning/service/library"
 	workflowdb "github.com/vibeidle/morning/internal/workflow/db"
 	workflowmodel "github.com/vibeidle/morning/internal/workflow/model"
 	"github.com/vibeidle/morning/pkg/database"
@@ -76,7 +76,7 @@ func TestEmptyMigrationBuildsCurrentSchema(t *testing.T) {
 				"files":                     {"role", "instance_id", "channel_id", "url_digest", "cache_path", "cache_size", "cache_used_at"},
 				"identities":                {"identity_uri", "channel_id", "kind", "source_id", "last_name", "inv_activity_score", "ref_count", "note", "created_at", "updated_at"},
 				"identity_labels":           {"identity_uri", "label", "source", "created_at"},
-				"workspace_identity_refs":   {"identity_uri", "node_id", "field_id", "row_id"},
+				"library_identity_refs":     {"identity_uri", "node_id", "field_id", "row_id"},
 				"mornings":                  {"id", "local", "name", "created_at", "updated_at"},
 				"channels":                  {"morning_id", "name", "alias", "display_name"},
 				"chat_sessions":             {"provider_id", "frozen_context"},
@@ -121,7 +121,7 @@ func TestEmptyMigrationBuildsCurrentSchema(t *testing.T) {
 				t.Fatal("real Migrate did not create file_storages")
 			}
 			migrator := handle.Read().Migrator()
-			columns, err := migrator.ColumnTypes("workspace_rows")
+			columns, err := migrator.ColumnTypes("library_rows")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,11 +131,11 @@ func TestEmptyMigrationBuildsCurrentSchema(t *testing.T) {
 			}
 			var indexNames []string
 			if handle.Backend() == database.PostgreSQL {
-				if err := handle.Read().Raw(`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'workspace_rows'`).Scan(&indexNames).Error; err != nil {
+				if err := handle.Read().Raw(`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'library_rows'`).Scan(&indexNames).Error; err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				indexes, err := migrator.GetIndexes("workspace_rows")
+				indexes, err := migrator.GetIndexes("library_rows")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -144,8 +144,8 @@ func TestEmptyMigrationBuildsCurrentSchema(t *testing.T) {
 				}
 			}
 			slices.Sort(indexNames)
-			t.Logf("initialization %d: workspace_rows columns=%v indexes=%v", pass+1, columnNames, indexNames)
-			if !slices.Contains(columnNames, "id") || slices.Contains(columnNames, "key") || slices.Contains(columnNames, "knowledge_key") || slices.Contains(columnNames, "provenance") || !slices.Contains(indexNames, "idx_workspace_position") || slices.Contains(indexNames, "ux_workspace_row_key") || slices.Contains(indexNames, "idx_workspace_rows_knowledge_key") {
+			t.Logf("initialization %d: library_rows columns=%v indexes=%v", pass+1, columnNames, indexNames)
+			if !slices.Contains(columnNames, "id") || slices.Contains(columnNames, "key") || slices.Contains(columnNames, "knowledge_key") || slices.Contains(columnNames, "provenance") || !slices.Contains(indexNames, "idx_library_position") || slices.Contains(indexNames, "ux_library_row_key") || slices.Contains(indexNames, "idx_library_rows_knowledge_key") {
 				t.Fatalf("unexpected row schema: columns=%v indexes=%v", columnNames, indexNames)
 			}
 			if pass == 1 && (!slices.Equal(priorColumns, columnNames) || !slices.Equal(priorIndexes, indexNames)) {
@@ -220,11 +220,11 @@ func TestMigrateCurrentSchemaAndData(t *testing.T) {
 		}
 		bundle := model.PluginBundle{Manifest: model.PluginManifest{Name: "fixture", Version: "1.0.0", Tools: map[string]model.PluginTool{"run": {Script: "run.js"}}}, Files: map[string][]byte{"run.js": []byte(`export default () => ({ok:true})`)}}
 		installed := model.PluginPackage{Name: "fixture", Epoch: "current", Enabled: true, Manifest: encode(bundle.Manifest), Digest: "fixture-digest", CreatedAt: time.Now(), UpdatedAt: time.Now()}
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error { return w.SavePlugin(installed, bundle) }); err != nil {
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error { return w.SavePlugin(installed, bundle) }); err != nil {
 			t.Fatal(err)
 		}
-		workspace := workspaceservice.New(store, nil)
-		defined, err := workspace.CreateTable(ctx, jsontext.Value(`{"path":"/user","fields":[{"name":"note","kind":"text"}]}`), uuid.NewV7().String())
+		library := libraryservice.New(store, nil)
+		defined, err := library.CreateTable(ctx, jsontext.Value(`{"path":"/user","fields":[{"name":"note","kind":"text"}]}`), uuid.NewV7().String())
 		if err != nil || defined.Status != "committed" || len(defined.Items) != 1 {
 			t.Fatalf("define: %+v %v", defined, err)
 		}
@@ -232,11 +232,11 @@ func TestMigrateCurrentSchemaAndData(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		written, err := workspace.Insert(ctx, target, jsontext.Value(`{"rows":[{"note":"kept user material"}]}`), uuid.NewV7().String())
+		written, err := library.Insert(ctx, target, jsontext.Value(`{"rows":[{"note":"kept user material"}]}`), uuid.NewV7().String())
 		if err != nil || written.Status != "committed" || len(written.Items) != 1 {
 			t.Fatalf("write: %+v %v", written, err)
 		}
-		before, err := workspace.ReadTable(ctx, target)
+		before, err := library.ReadTable(ctx, target)
 		if err != nil || len(before.Fields) != 1 || before.Fields[0].Name != "note" {
 			t.Fatalf("definition: %+v %v", before, err)
 		}
@@ -255,7 +255,7 @@ func TestMigrateCurrentSchemaAndData(t *testing.T) {
 			t.Fatal("reopened database should not retain dropped idx_channels_identity")
 		}
 		store, runs = db.New(handle), workflowdb.New(handle)
-		workspace = workspaceservice.New(store, nil)
+		library = libraryservice.New(store, nil)
 		for range 2 {
 			migrate()
 			same, err := entity.New(store).Get(ctx, personURI)
@@ -270,11 +270,11 @@ func TestMigrateCurrentSchemaAndData(t *testing.T) {
 			if err != nil || !pkg.Enabled || pkg.Epoch != installed.Epoch || !bytes.Equal(pkg.Manifest.Bytes(), installed.Manifest.Bytes()) {
 				t.Fatalf("installation changed: %+v %v", pkg, err)
 			}
-			after, err := workspace.ReadTable(ctx, target)
+			after, err := library.ReadTable(ctx, target)
 			if err != nil || !reflect.DeepEqual(after, before) {
 				t.Fatalf("definition changed: %+v %v", after, err)
 			}
-			rows, err := workspace.Rows(ctx, target, jsontext.Value(`{"fields":["note"]}`))
+			rows, err := library.Rows(ctx, target, jsontext.Value(`{"fields":["note"]}`))
 			if err != nil || len(rows.Items) != 1 || rows.Items[0].RowID != written.Items[0].RowID || string(rows.Items[0].Values[string(before.Fields[0].ID)]) != `"kept user material"` {
 				t.Fatalf("user rows changed: %+v %v", rows, err)
 			}
@@ -373,7 +373,7 @@ func TestMigrateDropsLegacyTombstonesAndKnowledgeKey(t *testing.T) {
 		if err := store.Migrate(ctx); err != nil {
 			t.Fatal(err)
 		}
-		ws := workspaceservice.New(store, nil)
+		ws := libraryservice.New(store, nil)
 		created, err := ws.CreateTable(ctx, jsontext.Value(`{"path":"/legacy","fields":[{"name":"title","kind":"text"}],"indexes":[{"name":"by_title","fields":["title"]}]}`), uuid.NewV7().String())
 		if err != nil || created.Status != "committed" {
 			t.Fatalf("create table: %+v %v", created, err)
@@ -390,10 +390,10 @@ func TestMigrateDropsLegacyTombstonesAndKnowledgeKey(t *testing.T) {
 		if err := handle.Write().WithContext(ctx).Exec(`CREATE TABLE workspace_row_tombstones (table_id TEXT NOT NULL, knowledge_key TEXT NOT NULL, evidence_uris_json TEXT NOT NULL, deleted_by TEXT NOT NULL, deleted_at TEXT NOT NULL, PRIMARY KEY (table_id, knowledge_key))`).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := handle.Write().WithContext(ctx).Exec(`ALTER TABLE workspace_rows ADD COLUMN knowledge_key TEXT NOT NULL DEFAULT ''`).Error; err != nil {
+		if err := handle.Write().WithContext(ctx).Exec(`ALTER TABLE library_rows ADD COLUMN knowledge_key TEXT NOT NULL DEFAULT ''`).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := handle.Write().WithContext(ctx).Exec(`CREATE UNIQUE INDEX idx_workspace_rows_knowledge_key ON workspace_rows(table_id, knowledge_key) WHERE knowledge_key <> ''`).Error; err != nil {
+		if err := handle.Write().WithContext(ctx).Exec(`CREATE UNIQUE INDEX idx_workspace_rows_knowledge_key ON library_rows(table_id, knowledge_key) WHERE knowledge_key <> ''`).Error; err != nil {
 			t.Fatal(err)
 		}
 
@@ -405,10 +405,10 @@ func TestMigrateDropsLegacyTombstonesAndKnowledgeKey(t *testing.T) {
 			if migrator.HasTable("workspace_row_tombstones") {
 				t.Fatalf("pass %d: workspace_row_tombstones should be dropped", pass+1)
 			}
-			if migrator.HasColumn("workspace_rows", "knowledge_key") {
-				t.Fatalf("pass %d: workspace_rows.knowledge_key should be dropped", pass+1)
+			if migrator.HasColumn("library_rows", "knowledge_key") {
+				t.Fatalf("pass %d: library_rows.knowledge_key should be dropped", pass+1)
 			}
-			if migrator.HasIndex("workspace_rows", "idx_workspace_rows_knowledge_key") {
+			if migrator.HasIndex("library_rows", "idx_workspace_rows_knowledge_key") {
 				t.Fatalf("pass %d: idx_workspace_rows_knowledge_key should be dropped", pass+1)
 			}
 		}
@@ -454,7 +454,7 @@ func TestMigrateDropsProvenanceAndRowChannelsPreservesAuth(t *testing.T) {
 		aliceURI := uri.FormatIdentityURI(string(chA.ID), model.IdentityKindContact, "alice")
 		secretMsgURI := uri.FormatMessageURI(string(chB.ID), "secret-room", "msg-1")
 
-		ws := workspaceservice.New(store, nil)
+		ws := libraryservice.New(store, nil)
 		created, err := ws.CreateTable(adminCtx, jsontext.Value(`{"path":"/prov_legacy","fields":[{"name":"Title","kind":"text","primary":true},{"name":"Person","kind":"identity"},{"name":"Evidence","kind":"message"}]}`), uuid.NewV7().String())
 		if err != nil || created.Status != "committed" {
 			t.Fatalf("create table: %+v %v", created, err)
@@ -485,8 +485,8 @@ func TestMigrateDropsProvenanceAndRowChannelsPreservesAuth(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if !migrator.HasColumn("workspace_rows", "provenance") {
-			if err := handle.Write().WithContext(adminCtx).Exec(`ALTER TABLE workspace_rows ADD COLUMN provenance TEXT NOT NULL DEFAULT '{}'`).Error; err != nil {
+		if !migrator.HasColumn("library_rows", "provenance") {
+			if err := handle.Write().WithContext(adminCtx).Exec(`ALTER TABLE library_rows ADD COLUMN provenance TEXT NOT NULL DEFAULT '{}'`).Error; err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -499,8 +499,8 @@ func TestMigrateDropsProvenanceAndRowChannelsPreservesAuth(t *testing.T) {
 			if readMig.HasTable("workspace_row_channels") {
 				t.Fatalf("pass %d: workspace_row_channels should be dropped", pass+1)
 			}
-			if readMig.HasColumn("workspace_rows", "provenance") {
-				t.Fatalf("pass %d: workspace_rows.provenance should be dropped", pass+1)
+			if readMig.HasColumn("library_rows", "provenance") {
+				t.Fatalf("pass %d: library_rows.provenance should be dropped", pass+1)
 			}
 		}
 
@@ -518,7 +518,7 @@ func TestMigrateDropsProvenanceAndRowChannelsPreservesAuth(t *testing.T) {
 			Subject:            "key_a_only",
 			Kind:               auth.APIKey,
 			APIKeyID:           "key_a_only",
-			WorkspaceRead:      true,
+			LibraryRead:        true,
 			ChannelPermissions: []base.ChannelPermission{{ChannelID: string(chA.ID), ReadOnly: true}},
 		})
 		scopedRefs, err := ws.IdentityReferencesMany(scopedCtx, []string{aliceURI}, model.Page{Limit: 10})

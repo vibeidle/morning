@@ -551,7 +551,7 @@ func WithSummary(summary string) FinishOption {
 	return func(cfg *finishConfig) { cfg.summary = summary }
 }
 
-// WithInsertedRows records the count of unique workspace rows inserted by committed writes in this Run.
+// WithInsertedRows records the count of unique library rows inserted by committed writes in this Run.
 func WithInsertedRows(count int64) FinishOption {
 	return func(cfg *finishConfig) {
 		if count > 0 {

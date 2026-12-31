@@ -3,10 +3,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
-import type { Row, Table } from "@/lib/workspace-rows";
+import type { Row, Table } from "@/lib/library-rows";
 import { errorsChinese, errorsEnglish } from "@/locales/errors";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { fieldHeaders } from "@/test/row-fixtures";
 import {
   buildGanttPatchValues,
@@ -156,7 +156,7 @@ it("GanttView renders 5 scales, collapsible groups, today line, all_rows quick-s
 
   vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
     const body = (options as { body: Record<string, unknown> }).body;
-    if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+    if (path === "/api/v1/library/tables/{id}/rows/window") {
       windowCalls.push(body);
       const items = body.dateRange ? rows.slice(0, 1) : rows;
       return ok({
@@ -286,7 +286,7 @@ it("GanttView consumes >500 rows across subsequent window pages with rowID dedup
   const requestedOffsets: number[] = [];
 
   vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
-    if (path !== "/api/v1/workspace/tables/{id}/rows/window") {
+    if (path !== "/api/v1/library/tables/{id}/rows/window") {
       throw new Error(`Unexpected POST ${path}`);
     }
     const body = (options as { body: { fields?: string[]; offset?: number } }).body;
@@ -639,9 +639,9 @@ it("GanttView invalidates cached rows after drag write conflict so stale schedul
   fireEvent.pointerMove(window, { clientX: 280 });
   fireEvent.pointerUp(window);
 
-  expect(await screen.findByText(errorsChinese["workspace.cell_conflict"])).toBeTruthy();
+  expect(await screen.findByText(errorsChinese["library.cell_conflict"])).toBeTruthy();
   act(() => { chooseLocale("en"); });
-  expect(await screen.findByText(errorsEnglish["workspace.cell_conflict"])).toBeTruthy();
+  expect(await screen.findByText(errorsEnglish["library.cell_conflict"])).toBeTruthy();
   expect((await screen.findAllByText("Synced task")).length).toBeGreaterThanOrEqual(2);
   expect(windowCalls).toBeGreaterThanOrEqual(2);
 });

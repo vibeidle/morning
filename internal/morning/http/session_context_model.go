@@ -16,7 +16,7 @@ type SessionContextQuery struct {
 }
 
 // SessionContextResp contains read-only source material and Automation progress.
-// It is read-only: no model calls, Run creation, or workspace table creation; repeated reads do not change server state.
+// It is read-only: no model calls, Run creation, or library table creation; repeated reads do not change server state.
 type SessionContextResp struct {
 	// ChannelID is the source Channel.
 	ChannelID string `json:"channelID" binding:"required"`

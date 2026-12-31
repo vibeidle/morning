@@ -18,9 +18,9 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-// WorkspaceWriter writes a Bot's initial SOUL document into the shared Library.
-type WorkspaceWriter interface {
-	WriteFile(ctx context.Context, in model.WorkspaceFileWrite) (model.WorkspaceWriteResult, error)
+// LibraryWriter writes a Bot's initial SOUL document into the shared Library.
+type LibraryWriter interface {
+	WriteFile(ctx context.Context, in model.LibraryFileWrite) (model.LibraryWriteResult, error)
 }
 
 // RunCanceler cancels in-flight workflow Runs after the Bot disable transaction commits.
@@ -52,7 +52,7 @@ type ScheduleReconciler func(*model.Automation, time.Time) (expiredOnce bool, er
 // Service owns Bot configuration CRUD and lifecycle operations.
 type Service struct {
 	store         *db.Store
-	workspace     WorkspaceWriter
+	library       LibraryWriter
 	runs          RunCanceler
 	slots         SlotCanceler
 	chatApprovals ChatApprovalCanceler
@@ -71,9 +71,9 @@ func New(store *db.Store, runs RunCanceler, slots SlotCanceler, reconcile Schedu
 	return &Service{store: store, runs: runs, slots: slots, reconcile: reconcile}
 }
 
-// SetWorkspace injects the shared Library writer used to persist SOUL during Bot creation.
-func (s *Service) SetWorkspace(w WorkspaceWriter) {
-	s.workspace = w
+// SetLibrary injects the shared Library writer used to persist SOUL during Bot creation.
+func (s *Service) SetLibrary(w LibraryWriter) {
+	s.library = w
 }
 
 // SetChatApprovalCanceler injects the post-commit Chat 4A approval canceler for Bot disablement.
@@ -159,7 +159,7 @@ func (s *Service) Create(ctx context.Context, changes model.BotChanges) (model.B
 			s.releaseSlug(cand)
 			return true, nil
 		}
-		existsInWS, err := s.store.WorkspacePathExists(ctx, "/bots/"+cand)
+		existsInWS, err := s.store.LibraryPathExists(ctx, "/bots/"+cand)
 		if err != nil {
 			s.releaseSlug(cand)
 			return false, err
@@ -172,8 +172,8 @@ func (s *Service) Create(ctx context.Context, changes model.BotChanges) (model.B
 	}
 
 	hasSoul := strings.TrimSpace(soul) != ""
-	if hasSoul && s.workspace == nil {
-		return model.Bot{}, errors.ErrUnavailable.New("Workspace service is unavailable.")
+	if hasSoul && s.library == nil {
+		return model.Bot{}, errors.ErrUnavailable.New("Library service is unavailable.")
 	}
 
 	for range maxSlugCreateAttempts {
@@ -246,7 +246,7 @@ func (s *Service) createWithReservedSlug(
 	}
 
 	if hasSoul {
-		res, wErr := s.workspace.WriteFile(ctx, model.WorkspaceFileWrite{
+		res, wErr := s.library.WriteFile(ctx, model.LibraryFileWrite{
 			Path:        soulPath,
 			Kind:        "document",
 			Content:     soul,
@@ -262,7 +262,7 @@ func (s *Service) createWithReservedSlug(
 			if res.Error != nil {
 				return model.Bot{}, false, res.Error
 			}
-			return model.Bot{}, false, errors.ErrInternal.New("Workspace write did not commit Bot SOUL.")
+			return model.Bot{}, false, errors.ErrInternal.New("Library write did not commit Bot SOUL.")
 		}
 	}
 
@@ -315,7 +315,7 @@ func (s *Service) Update(ctx context.Context, id base.BotID, changes model.BotCh
 		return model.Bot{}, err
 	}
 	if changes.Soul != nil {
-		return model.Bot{}, errors.ErrInvalidArgument.New("Bot soul can only be set on create; edit the SOUL document directly via workspace.")
+		return model.Bot{}, errors.ErrInvalidArgument.New("Bot soul can only be set on create; edit the SOUL document directly via library.")
 	}
 	if err := model.ValidateBotChanges(changes); err != nil {
 		return model.Bot{}, err

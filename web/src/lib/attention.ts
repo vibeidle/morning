@@ -4,7 +4,7 @@ import { client, unwrap, type Schemas } from "@/lib/api";
 import { useEvents, type CloudEvent } from "@/lib/events";
 import { acquireSharedLiveRefresher, refreshLive, type CoalescedLiveRefresher } from "@/lib/live-cache";
 import { outboxKeys } from "@/lib/outbox";
-import { object } from "@/lib/workspace";
+import { object } from "@/lib/library";
 
 export type AttentionBucket = "all" | "outbox" | "action" | "question" | "attention" | "resolved";
 export type AttentionResp = Schemas["http.AttentionResp"];

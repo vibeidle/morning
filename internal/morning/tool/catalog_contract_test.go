@@ -47,7 +47,7 @@ func TestBuiltinToolCatalogContract(t *testing.T) {
 		WebhookEntries(nil, nil),
 		ChatEntries(nil, nil),
 		MCPEntries(nil, nil),
-		WorkspaceEntries(nil, nil),
+		LibraryEntries(nil, nil),
 		SystemEntries(nil, SystemServices{}),
 		catalog.Entries(),
 	} {

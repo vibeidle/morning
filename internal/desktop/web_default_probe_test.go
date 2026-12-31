@@ -294,8 +294,8 @@ func TestWebDefaultWindowProbe(t *testing.T) {
 			}
 		}
 	}
-	probe.eval(`location.assign('/workspace'); return true`)
-	probe.wait("Library before closing", `location.pathname === '/workspace' && document.querySelector('main') && Boolean(window.morningBridge)`)
+	probe.eval(`location.assign('/library'); return true`)
+	probe.wait("Library before closing", `location.pathname === '/library' && document.querySelector('main') && Boolean(window.morningBridge)`)
 	verifyReopen := func(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
@@ -310,7 +310,7 @@ func TestWebDefaultWindowProbe(t *testing.T) {
 				}
 				return slices.Contains(windows, window) && len(windows) == 1 && visible == 1 && window.IsVisible() && mygo.App.ActivationPolicy() == mygo.ActivationPolicyRegular
 			}) {
-				if route := probe.eval(`return location.pathname`); route != "/workspace" {
+				if route := probe.eval(`return location.pathname`); route != "/library" {
 					t.Fatalf("reopened window lost its route: %v", route)
 				}
 				return
@@ -467,8 +467,8 @@ return "clicked";
 	verifyDefaultProbeMenusAndTray(t, probe.window, currentLocale, tray)
 
 	draftETag := seedProbeDraftDocument(t, os.Getenv("MORNING_HOME"), "", "---\nprobe: v1\n---\n\nbody")
-	probe.eval(`location.assign('/workspace?path=%2Fprobe-draft.md'); return true`)
-	probe.wait("probe draft textarea did not load", `location.pathname === '/workspace' && Boolean(document.querySelector('textarea')) && document.querySelector('textarea').value.includes('probe: v1')`)
+	probe.eval(`location.assign('/library?path=%2Fprobe-draft.md'); return true`)
+	probe.wait("probe draft textarea did not load", `location.pathname === '/library' && Boolean(document.querySelector('textarea')) && document.querySelector('textarea').value.includes('probe: v1')`)
 	_ = seedProbeDraftDocument(t, os.Getenv("MORNING_HOME"), draftETag, "---\nprobe: v2-server\n---\n\nbody")
 	const unsavedText = "---\nprobe: unsaved-local-draft\n---\n\nbody"
 	probe.eval(`(() => {
@@ -629,7 +629,7 @@ func seedProbeDraftDocument(t *testing.T, home, ifMatch, content string) string 
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, "http://socket/api/v1/workspace/files", strings.NewReader(string(payload)))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, "http://socket/api/v1/library/files", strings.NewReader(string(payload)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -78,11 +78,11 @@ func TestReviewer828DeletedDevPoolGainsTemplate(t *testing.T) {
 			t.Fatal(err)
 		}
 		const poolPath = "/Plugins/local-todo"
-		pool, err := fixture.workspace.Read(admin, model.WorkspaceTarget{Path: poolPath})
+		pool, err := fixture.library.Read(admin, model.LibraryTarget{Path: poolPath})
 		if err != nil {
 			t.Fatal(err)
 		}
-		removed, err := fixture.workspace.ApplyPatch(admin, "*** Begin Patch\n*** Request ID: "+uuid.NewV7().String()+"\n*** Delete Directory: "+poolPath+"\n*** If Match: "+pool.ETag+"\n*** End Patch")
+		removed, err := fixture.library.ApplyPatch(admin, "*** Begin Patch\n*** Request ID: "+uuid.NewV7().String()+"\n*** Delete Directory: "+poolPath+"\n*** If Match: "+pool.ETag+"\n*** End Patch")
 		if err != nil || removed.Status != "committed" {
 			t.Fatal(removed, err)
 		}
@@ -91,19 +91,19 @@ func TestReviewer828DeletedDevPoolGainsTemplate(t *testing.T) {
 		bundle.Files["new.data"] = []byte(`{"name":"New","fields":[{"name":"note","kind":"text"}]}`)
 		sourceFixtureDirectory(t, directory, bundle)
 		_, resolveErr := fixture.service.Resolve(fixture.ctx, "local-todo.add")
-		replacement, readErr := fixture.workspace.Read(admin, model.WorkspaceTarget{Path: poolPath})
-		artifact, tableErr := fixture.workspace.Read(admin, model.WorkspaceTarget{Path: poolPath + "/new.data"})
+		replacement, readErr := fixture.library.Read(admin, model.LibraryTarget{Path: poolPath})
+		artifact, tableErr := fixture.library.Read(admin, model.LibraryTarget{Path: poolPath + "/new.data"})
 		if !errors.Is(resolveErr, ErrTargetMissing) || readErr == nil || tableErr == nil {
 			t.Fatalf("read-side dev reload: oldPool=%s resolve=%v newPool=%s newTable=%s", pool.Node.ID, resolveErr, replacement.Node.ID, artifact.Node.ID)
 		}
-		created, err := fixture.workspace.ApplyPatch(admin, "*** Begin Patch\n*** Request ID: "+uuid.NewV7().String()+"\n*** Add Directory: "+poolPath+"\n*** End Patch")
+		created, err := fixture.library.ApplyPatch(admin, "*** Begin Patch\n*** Request ID: "+uuid.NewV7().String()+"\n*** Add Directory: "+poolPath+"\n*** End Patch")
 		if err != nil || created.Status != "committed" {
 			t.Fatal(created, err)
 		}
 		if _, err := fixture.service.Resolve(fixture.ctx, "local-todo.add"); !errors.Is(err, ErrTargetMissing) {
 			t.Fatalf("dev reload accepted the namesake pool: %v", err)
 		}
-		if _, err := fixture.workspace.Read(admin, model.WorkspaceTarget{Path: poolPath + "/new.data"}); err == nil {
+		if _, err := fixture.library.Read(admin, model.LibraryTarget{Path: poolPath + "/new.data"}); err == nil {
 			t.Fatal("dev reload wrote a template into the namesake pool")
 		}
 		var runs int64
@@ -118,12 +118,12 @@ func TestReviewer828DeletedDevPoolGainsTemplate(t *testing.T) {
 			t.Fatal(err)
 		}
 		from := model.PluginPoolPath(bundle.Manifest.Name)
-		retained, err := fixture.workspace.Read(admin, model.WorkspaceTarget{Path: from})
+		retained, err := fixture.library.Read(admin, model.LibraryTarget{Path: from})
 		if err != nil {
 			t.Fatal(err)
 		}
 		const moved = "/data/relocated"
-		move, err := fixture.workspace.Move(admin, model.WorkspaceMove{Path: from, Destination: moved, IfMatch: retained.ETag, RequestID: uuid.NewV7().String()})
+		move, err := fixture.library.Move(admin, model.LibraryMove{Path: from, Destination: moved, IfMatch: retained.ETag, RequestID: uuid.NewV7().String()})
 		if err != nil || move.Status != "committed" {
 			t.Fatal(move, err)
 		}
@@ -132,11 +132,11 @@ func TestReviewer828DeletedDevPoolGainsTemplate(t *testing.T) {
 		if _, err := fixture.service.Resolve(fixture.ctx, "local-moved.add"); err != nil {
 			t.Fatal(err)
 		}
-		current, err := fixture.workspace.Read(admin, model.WorkspaceTarget{Path: moved + "/new.data"})
+		current, err := fixture.library.Read(admin, model.LibraryTarget{Path: moved + "/new.data"})
 		if err != nil || current.Node.ParentID != retained.Node.ID {
 			t.Fatalf("template did not follow its bound pool: %v, %v", current.Node, err)
 		}
-		if _, err := fixture.workspace.Read(admin, model.WorkspaceTarget{Path: from}); err == nil {
+		if _, err := fixture.library.Read(admin, model.LibraryTarget{Path: from}); err == nil {
 			t.Fatal("reload recreated the moved pool at its old path")
 		}
 	})

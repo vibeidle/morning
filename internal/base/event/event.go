@@ -138,7 +138,7 @@ type Event struct {
 	// Visited is private link ancestry retained by live observers, never public event output.
 	Visited []base.MorningID `json:"-"`
 
-	// Visibility controls non-admin delivery for plugin/view events ("admin" or "workspace"); internal only, never serialized.
+	// Visibility controls non-admin delivery for plugin/view events ("admin" or "all"); internal only, never serialized.
 	Visibility string `json:"-"`
 
 	// ViewerKey restricts private view KV events to connections matching this viewerKey; internal only, never serialized.

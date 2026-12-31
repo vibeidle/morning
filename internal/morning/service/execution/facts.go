@@ -21,9 +21,9 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-// WorkspaceReader reads a single Workspace node view for terminal Run primary-artifact previews.
-type WorkspaceReader interface {
-	Read(context.Context, model.WorkspaceTarget) (model.WorkspaceNodeView, error)
+// LibraryReader reads a single Library node view for terminal Run primary-artifact previews.
+type LibraryReader interface {
+	Read(context.Context, model.LibraryTarget) (model.LibraryNodeView, error)
 }
 
 // SetActiveRunOutputs injects the read-only live committed-output lookup for active Runs.
@@ -31,8 +31,8 @@ func (s *Service) SetActiveRunOutputs(fn func(base.RunID) []model.RunOutput) {
 	s.activeRunOutputs = fn
 }
 
-// SetWorkspaceReader injects the narrow read-only Workspace reader for terminal primary-artifact previews.
-func (s *Service) SetWorkspaceReader(ws WorkspaceReader) { s.workspace = ws }
+// SetLibraryReader injects the narrow read-only Library reader for terminal primary-artifact previews.
+func (s *Service) SetLibraryReader(ws LibraryReader) { s.library = ws }
 
 type pageBounds struct {
 	hasMoreBefore bool
@@ -769,14 +769,14 @@ func legacyDocWriteOutput(entries []agentmodel.Entry, contents map[base.TraceCon
 		if docPath == "" && req.Arguments != nil {
 			docPath = strings.TrimSpace(req.Arguments.Path)
 		}
-		var nodeID base.WorkspaceNodeID
+		var nodeID base.LibraryNodeID
 		if rawOut := unwrapToolJSON(contentJSON(contents, entry.ContentID)); len(rawOut) > 0 && rawOut.Kind() == '{' {
 			var res struct {
 				Status string `json:"status"`
 				Items  []struct {
-					NodeID base.WorkspaceNodeID `json:"nodeID"`
-					Path   string               `json:"path"`
-					Kind   string               `json:"kind"`
+					NodeID base.LibraryNodeID `json:"nodeID"`
+					Path   string             `json:"path"`
+					Kind   string             `json:"kind"`
 				} `json:"items"`
 			}
 			if json.Unmarshal(rawOut, &res) == nil {
@@ -814,7 +814,7 @@ func legacyDocWriteOutput(entries []agentmodel.Entry, contents map[base.TraceCon
 }
 
 // buildTraceArtifacts projects authoritative Run outputs into trace artifacts.
-// Active Runs read live metadata from ActiveRunOutputs (falling back to persisted facts) with 0 workspace reads.
+// Active Runs read live metadata from ActiveRunOutputs (falling back to persisted facts) with 0 library reads.
 func (s *Service) buildTraceArtifacts(ctx context.Context, runID base.RunID, status string, persistedOutputs []model.RunOutput) []model.RunArtifact {
 	outputs := persistedOutputs
 	if !model.IsTerminalRunStatus(status) && s.activeRunOutputs != nil {
@@ -864,31 +864,31 @@ func (s *Service) buildTraceArtifacts(ctx context.Context, runID base.RunID, sta
 		out[primaryIdx].IsPrimary = true
 	}
 
-	if !model.IsTerminalRunStatus(status) || primaryIdx < 0 || s.workspace == nil {
+	if !model.IsTerminalRunStatus(status) || primaryIdx < 0 || s.library == nil {
 		return out
 	}
 
 	primary := &out[primaryIdx]
 	var (
-		view    model.WorkspaceNodeView
+		view    model.LibraryNodeView
 		readErr error
 		tried   bool
 	)
 	if primary.NodeID != "" {
-		if base.WorkspaceNodeID(primary.NodeID).Validate() == nil {
+		if base.LibraryNodeID(primary.NodeID).Validate() == nil {
 			tried = true
-			view, readErr = s.workspace.Read(ctx, model.WorkspaceTarget{
-				Ref: &model.WorkspaceBinding{NodeID: base.WorkspaceNodeID(primary.NodeID)},
+			view, readErr = s.library.Read(ctx, model.LibraryTarget{
+				Ref: &model.LibraryBinding{NodeID: base.LibraryNodeID(primary.NodeID)},
 			})
 			if readErr != nil {
-				if failure, ok := stderrors.AsType[*model.WorkspaceError](readErr); ok && failure.Code == "not_found" {
+				if failure, ok := stderrors.AsType[*model.LibraryError](readErr); ok && failure.Code == "not_found" {
 					primary.Deleted = true
 				}
 			}
 		}
 	} else if primary.Path != "" {
 		tried = true
-		view, readErr = s.workspace.Read(ctx, model.WorkspaceTarget{Path: primary.Path})
+		view, readErr = s.library.Read(ctx, model.LibraryTarget{Path: primary.Path})
 	}
 	if tried && readErr == nil {
 		if view.Node.ID != "" {

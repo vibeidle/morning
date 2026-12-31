@@ -17,8 +17,8 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	aiservice "github.com/vibeidle/morning/internal/morning/service/ai"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	pluginservice "github.com/vibeidle/morning/internal/morning/service/plugin"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	management "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 )
@@ -33,11 +33,11 @@ func TestPluginConfigHTTPAndCatalogTools(t *testing.T) {
 			t.Fatal(err)
 		}
 		catalog := management.NewCatalog(accounts, aiservice.New(store, nil, registry, nil), registry, nil)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		plugins := pluginservice.New(store, catalog, nil, ws, t.TempDir())
 		plugins.SetAutoApprove(true)
 		catalog.SetInstalledFunctions(plugins)
-		if err := registry.Register(append(plugins.Entries(), management.WorkspaceEntries(accounts, ws)...)...); err != nil {
+		if err := registry.Register(append(plugins.Entries(), management.LibraryEntries(accounts, ws)...)...); err != nil {
 			t.Fatal(err)
 		}
 		manager := management.WithAccess(t.Context(), management.Access{Subject: "fixture-key", Management: true})

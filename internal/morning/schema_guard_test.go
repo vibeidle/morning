@@ -349,7 +349,7 @@ func collectSQLiteFingerprintLines(ctx context.Context, prefix string, h *databa
 		  AND tbl_name NOT LIKE 'sqlite_%'
 		  AND name NOT LIKE 'search_fts_%'
 		  AND tbl_name NOT LIKE 'search_fts_%'
-		  AND name NOT LIKE 'wsai_%'
+		  AND name NOT LIKE 'libai_%'
 		  AND sql IS NOT NULL
 	`)
 	if err != nil {
@@ -495,7 +495,7 @@ func postgresFingerprint(ctx context.Context, h *database.Handle) (string, error
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = current_schema()
 		  AND c.relkind IN ('r', 'p')
-		  AND ic.relname NOT LIKE 'wsai_%'
+		  AND ic.relname NOT LIKE 'libai_%'
 	`)
 	if err != nil {
 		return "", err
@@ -816,27 +816,36 @@ func TestUpgradeFromV1MatchesFreshSchema(t *testing.T) {
 		t.Fatalf("upgraded workflow.db state = %+v err=%v", wState, err)
 	}
 	upgradedKVEntries := querySQLiteKVStore(t, morningPath)
+	oldRefsKey := [2]string{"internal:migration", "people_groups_workspace_refs_v1"}
+	wantRenamedRefsKey := [2]string{"internal:migration", "people_groups_library_refs_v1"}
 	wantBackfillKey := [2]string{"internal:migration", "v6_table_updated_at_backfilled"}
-	for k, wantVal := range origKVEntries {
+	wantV7Key := [2]string{"internal:migration", "v7_workspace_to_library_migrated"}
+
+	expectedKV := make(map[[2]string]string, len(origKVEntries)+2)
+	for k, v := range origKVEntries {
+		if k == oldRefsKey {
+			expectedKV[wantRenamedRefsKey] = v
+			continue
+		}
+		expectedKV[k] = v
+	}
+	expectedKV[wantBackfillKey] = "1"
+	expectedKV[wantV7Key] = "1"
+
+	if _, stillOld := upgradedKVEntries[oldRefsKey]; stillOld {
+		t.Fatalf("upgraded kv_store still contains legacy key %v", oldRefsKey)
+	}
+	for k, wantVal := range expectedKV {
 		gotVal, ok := upgradedKVEntries[k]
 		if !ok {
-			t.Fatalf("upgraded kv_store missing pre-existing entry %v", k)
+			t.Fatalf("upgraded kv_store missing expected entry %v", k)
 		}
 		if gotVal != wantVal {
 			t.Fatalf("upgraded kv_store[%v] = %q, want %q", k, gotVal, wantVal)
 		}
 	}
-	var extraKeys [][2]string
-	for k := range upgradedKVEntries {
-		if _, existed := origKVEntries[k]; !existed {
-			extraKeys = append(extraKeys, k)
-		}
-	}
-	if len(extraKeys) != 1 || extraKeys[0] != wantBackfillKey {
-		t.Fatalf("upgraded kv_store extra keys = %v, want exactly [%v]", extraKeys, wantBackfillKey)
-	}
-	if got := upgradedKVEntries[wantBackfillKey]; got != "1" {
-		t.Fatalf("upgraded kv_store[%v] = %q, want %q", wantBackfillKey, got, "1")
+	if len(upgradedKVEntries) != len(expectedKV) {
+		t.Fatalf("upgraded kv_store keys = %v, want %v", upgradedKVEntries, expectedKV)
 	}
 	if got := querySQLiteRowCount(t, morningPath, "channels"); got != origChannels {
 		t.Fatalf("upgraded channels count = %d, want %d", got, origChannels)

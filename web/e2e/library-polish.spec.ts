@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { workspaceEnglish as labels } from "../src/locales/workspace";
+import { libraryEnglish as labels } from "../src/locales/library";
 import { ADMIN_KEY, BASE_URL } from "./env";
 import { uniq } from "./helpers";
 
@@ -51,7 +51,7 @@ function requestID() {
 }
 
 async function seed(request: APIRequestContext, method: "POST" | "PUT" | "PATCH", route: string, data: unknown, contentType = "application/json") {
-  const reply = await request.fetch(`/api/v1/workspace/${route}`, {
+  const reply = await request.fetch(`/api/v1/library/${route}`, {
     method, data, headers: { Authorization: `Bearer ${ADMIN_KEY}`, "Content-Type": contentType },
   });
   const result = await reply.json();
@@ -62,7 +62,7 @@ async function seed(request: APIRequestContext, method: "POST" | "PUT" | "PATCH"
 async function openLibrary(page: Page, query = "") {
   const login = await page.request.post("/api/v1/login", { data: { key: ADMIN_KEY }, headers: { Origin: BASE_URL } });
   expect(login.ok(), await login.text()).toBe(true);
-  await page.goto(`/workspace${query}`);
+  await page.goto(`/library${query}`);
 }
 
 async function openDocument(page: Page, request: APIRequestContext) {
@@ -74,7 +74,7 @@ async function openDocument(page: Page, request: APIRequestContext) {
 }
 
 async function readTable(request: APIRequestContext, nodeID: string) {
-  const response = await request.get("/api/v1/workspace/files", {
+  const response = await request.get("/api/v1/library/files", {
     params: { nodeID }, headers: { Authorization: `Bearer ${ADMIN_KEY}` },
   });
   const result = await response.json();
@@ -83,7 +83,7 @@ async function readTable(request: APIRequestContext, nodeID: string) {
 }
 
 async function readPath(request: APIRequestContext, path: string) {
-  const response = await request.get("/api/v1/workspace/files", {
+  const response = await request.get("/api/v1/library/files", {
     params: { path }, headers: { Authorization: `Bearer ${ADMIN_KEY}` },
   });
   const result = await response.json();
@@ -95,16 +95,16 @@ function watchTableWrites(page: Page) {
   const writes: { kind: "move" | "name" | "row"; value?: string }[] = [];
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
-    if (request.method() === "POST" && path === "/api/v1/workspace/files/move") writes.push({ kind: "move", value: request.postDataJSON().destination });
-    if (request.method() === "PATCH" && /^\/api\/v1\/workspace\/tables\/[^/]+$/.test(path)) writes.push({ kind: "name", value: request.postDataJSON().name });
-    if (request.method() === "POST" && /^\/api\/v1\/workspace\/tables\/[^/]+\/rows$/.test(path)) writes.push({ kind: "row" });
+    if (request.method() === "POST" && path === "/api/v1/library/files/move") writes.push({ kind: "move", value: request.postDataJSON().destination });
+    if (request.method() === "PATCH" && /^\/api\/v1\/library\/tables\/[^/]+$/.test(path)) writes.push({ kind: "name", value: request.postDataJSON().name });
+    if (request.method() === "POST" && /^\/api\/v1\/library\/tables\/[^/]+\/rows$/.test(path)) writes.push({ kind: "row" });
   });
   return writes;
 }
 
 async function createTableFromToolbar(page: Page) {
   const created = page.waitForResponse(
-    response => new URL(response.url()).pathname === "/api/v1/workspace/tables" && response.request().method() === "POST",
+    response => new URL(response.url()).pathname === "/api/v1/library/tables" && response.request().method() === "POST",
   );
   const newMenuButton = page.getByRole("button", { name: labels.New, exact: true });
   const emptyNewTableButton = page.getByRole("button", { name: labels.NewTable, exact: true });
@@ -209,7 +209,7 @@ test("inline rename stays guarded across a sidebar toggle while its preflight is
   const rename = await startHeaderTitleRename(page, oldName);
   const name = uniq("Committing table name");
   const path = `/${name}`;
-  const preflight = (url: URL) => url.pathname === "/api/v1/workspace/files" && url.searchParams.get("nodeID") === nodeID;
+  const preflight = (url: URL) => url.pathname === "/api/v1/library/files" && url.searchParams.get("nodeID") === nodeID;
   await rename.fill(name);
   const hold = Promise.withResolvers<void>();
   const intercepted = Promise.withResolvers<void>();
@@ -259,7 +259,7 @@ test("inline rename keeps the draft and the concurrent table name until an expli
   const path = `/${name}`;
   const concurrentName = uniq("Concurrent display name");
   const concurrentPath = `/${concurrentName}`;
-  const moveRoute = "**/api/v1/workspace/files/move";
+  const moveRoute = "**/api/v1/library/files/move";
   const guards: string[] = [];
   let concurrentETag = "";
   await page.route(moveRoute, async route => {

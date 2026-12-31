@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, client, errorMessage } from "@/lib/api";
-import { requestID } from "@/lib/workspace";
-import { cellText, rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
-import { exactNumber, sameCell, type FieldInfo, type Row, type Table } from "@/lib/workspace-rows";
-import { tableText as wt } from "@/locales/workspace";
+import { requestID } from "@/lib/library";
+import { cellText, rawResponse, unwrapLibrary } from "@/lib/library-values";
+import { exactNumber, sameCell, type FieldInfo, type Row, type Table } from "@/lib/library-rows";
+import { tableText as wt } from "@/locales/library";
 import { dateValue } from "./date";
 import type { Cell, GridState } from "./machine";
 import { matchTableSkeletonQuery, tableKeys } from "./window";
@@ -188,7 +188,7 @@ export function useOptimisticInserts(tableID: string, writes: ReturnType<typeof 
             updateRows(targetTableID, current => current.map(entry => entry.temporaryID === temporaryID ? { ...entry, anchor: resolvedAnchor, body } : entry));
           }
         }
-        const receipt = await unwrapWorkspace<{ status: string; items?: { rowID?: string; etag?: string }[]; error?: { code?: string; message?: string } }>(client.POST("/api/v1/workspace/tables/{id}/rows", {
+        const receipt = await unwrapLibrary<{ status: string; items?: { rowID?: string; etag?: string }[]; error?: { code?: string; message?: string } }>(client.POST("/api/v1/library/tables/{id}/rows", {
           ...rawResponse,
           params: { path: { id: targetTableID } },
           headers: { "Idempotency-Key": id },
@@ -233,7 +233,7 @@ export function useOptimisticInserts(tableID: string, writes: ReturnType<typeof 
         }
         return newID;
       } catch (error) {
-        const failedCode = serverCode ?? (error instanceof ApiError && error.code.startsWith("workspace.") ? error.code.slice("workspace.".length) : undefined);
+        const failedCode = serverCode ?? (error instanceof ApiError && error.code.startsWith("library.") ? error.code.slice("library.".length) : undefined);
         const message = serverMessage || (error instanceof ApiError ? errorMessage(error) : wt("WriteFailed"));
         if (tableIDRef.current !== targetTableID) throw new Error(message);
         const bridge = bridgeRef.current;

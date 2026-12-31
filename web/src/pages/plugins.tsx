@@ -27,7 +27,7 @@ import {
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
-import { shellText, wt } from "@/locales/workspace";
+import { shellText, wt } from "@/locales/library";
 
 const PLUGIN_ROUTE_HOST: ViewRouteHost = { kind: "plugin" };
 

@@ -163,7 +163,7 @@ func TestAdmissionSkipsIdentityForDirectorylessChannel(t *testing.T) {
 		ctx := t.Context()
 		t0 := time.Date(2026, 12, 7, 11, 0, 0, 0, time.UTC)
 		msg := channelclient.MessageResp{
-			ID: "agent-1", SessionID: "workspace-1", SenderID: "assistant", SenderName: "Assistant", Type: "text", Content: "done", Time: t0,
+			ID: "agent-1", SessionID: "library-1", SenderID: "assistant", SenderName: "Assistant", Type: "text", Content: "done", Time: t0,
 		}
 		agentDel := newDelivery(t, store, directorylessSource{admissionSource{messages: []channelclient.MessageResp{msg}}})
 		service := windowFixture(t, handle, store, agentDel.channels, nil, nil)
@@ -171,7 +171,7 @@ func TestAdmissionSkipsIdentityForDirectorylessChannel(t *testing.T) {
 			Action:       testFunctionAction(),
 			Name:         new("Directoryless Agent Channel"),
 			Trigger:      new("message"),
-			SessionRules: new([]model.SessionRules{{ChannelID: agentDel.id, SessionIDs: []string{"workspace-1"}}}),
+			SessionRules: new([]model.SessionRules{{ChannelID: agentDel.id, SessionIDs: []string{"library-1"}}}),
 		})
 		if err != nil {
 			t.Fatal(err)

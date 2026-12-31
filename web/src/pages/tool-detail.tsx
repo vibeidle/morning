@@ -25,7 +25,7 @@ import { effectiveMCPToolMode, isMCPMode, mcpServerDetailQuery } from "@/lib/mcp
 import { pluginListQuery } from "@/lib/plugins";
 import { toolsListQuery } from "@/lib/tools-query";
 import { cn, prettyJSON } from "@/lib/utils";
-import { pointer } from "@/lib/workspace";
+import { pointer } from "@/lib/library";
 import { automationsText } from "@/locales/automations";
 import { channelsText } from "@/locales/channels";
 import { formatMessage } from "@/locales/format-message";

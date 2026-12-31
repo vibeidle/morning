@@ -634,10 +634,10 @@ func checkShotReadOnlyPolicy(method, apiPath string, body []byte, pluginName str
 		}
 		return ""
 	case http.MethodPost:
-		if cleanPath == "/api/v1/workspace/search" || cleanPath == "/api/v1/messages/search" {
+		if cleanPath == "/api/v1/library/search" || cleanPath == "/api/v1/messages/search" {
 			return ""
 		}
-		if rest, ok := strings.CutPrefix(cleanPath, "/api/v1/workspace/tables/"); ok {
+		if rest, ok := strings.CutPrefix(cleanPath, "/api/v1/library/tables/"); ok {
 			parts := strings.Split(rest, "/")
 			if len(parts) == 3 && parts[0] != "" && parts[1] == "rows" && (parts[2] == "query" || parts[2] == "window") {
 				return ""
@@ -815,16 +815,16 @@ func renderShotHostHTML(token, pluginName, theme string, pluginConfig jsontext.V
             const res = await doFetch(method, rawPath + qs, msg.body);
             data = res.data;
           } else if (msg.kind === "table.getSchema") {
-            const res = await doFetch("GET", "/api/v1/workspace/tables/" + encodeURIComponent(msg.tableID || ""));
+            const res = await doFetch("GET", "/api/v1/library/tables/" + encodeURIComponent(msg.tableID || ""));
             data = res.data;
           } else if (msg.kind === "table.queryWindow") {
-            const res = await doFetch("POST", "/api/v1/workspace/tables/" + encodeURIComponent(msg.tableID || "") + "/rows/window", msg.query || {});
+            const res = await doFetch("POST", "/api/v1/library/tables/" + encodeURIComponent(msg.tableID || "") + "/rows/window", msg.query || {});
             data = res.data;
           } else if (msg.kind === "table.queryStats") {
-            const res = await doFetch("POST", "/api/v1/workspace/tables/" + encodeURIComponent(msg.tableID || "") + "/rows/query", msg.query || {});
+            const res = await doFetch("POST", "/api/v1/library/tables/" + encodeURIComponent(msg.tableID || "") + "/rows/query", msg.query || {});
             data = res.data;
           } else if (msg.kind === "table.mutateRows") {
-            const res = await doFetch("POST", "/api/v1/workspace/tables/" + encodeURIComponent(msg.tableID || "") + "/rows", msg.payload || {});
+            const res = await doFetch("POST", "/api/v1/library/tables/" + encodeURIComponent(msg.tableID || "") + "/rows", msg.payload || {});
             data = res.data;
           } else if (msg.kind === "kv.get") {
             const q = new URLSearchParams({ scope: msg.scope === "shared" ? "plugin:" + PLUGIN + ":shared" : "plugin:" + PLUGIN + ":u:admin" });

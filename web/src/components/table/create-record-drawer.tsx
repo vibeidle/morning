@@ -7,15 +7,15 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { client, errorMessage } from "@/lib/api";
 import { chooseFiles } from "@/lib/file-upload";
 import { modKeyLabel } from "@/lib/platform";
-import { requestID } from "@/lib/workspace";
-import { captionToWorkspaceRefs, emptyWorkspaceRefs, mergeWorkspaceRefs, type WorkspaceRefs } from "@/lib/workspace-refs";
-import { exactNumber, parseInput, referenceKind, type FieldInfo, type Row, type Table, type View } from "@/lib/workspace-rows";
-import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
-import { translateWorkspaceError } from "@/locales/errors";
+import { requestID } from "@/lib/library";
+import { captionToLibraryRefs, emptyLibraryRefs, mergeLibraryRefs, type LibraryRefs } from "@/lib/library-refs";
+import { exactNumber, parseInput, referenceKind, type FieldInfo, type Row, type Table, type View } from "@/lib/library-rows";
+import { rawResponse, unwrapLibrary } from "@/lib/library-values";
+import { translateLibraryError } from "@/locales/errors";
 import { formatMessage } from "@/locales/format-message";
 import { LocalizedError } from "@/locales/localized-error";
 import { useLocale } from "@/locales/runtime";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import {
   attachmentIDs,
   removeAttachmentID,
@@ -35,13 +35,13 @@ export type CreateRecordDrawerProps = {
   open: boolean;
   table: Table;
   view: View;
-  refs: WorkspaceRefs;
+  refs: LibraryRefs;
   locale: string;
   initialValues?: Record<string, unknown>;
   returnFocusRef?: RefObject<HTMLElement | null>;
   onCreateOption?: (field: FieldInfo, name: string) => Promise<string | undefined> | void;
   onClose: () => void;
-  onCreated: (rowID: string, values: Row["values"], addedRefs: WorkspaceRefs) => void | Promise<void>;
+  onCreated: (rowID: string, values: Row["values"], addedRefs: LibraryRefs) => void | Promise<void>;
 };
 
 const DRAWER_FOCUSABLE_SELECTOR =
@@ -95,7 +95,7 @@ export function CreateRecordDrawer({
 
   const [textDrafts, setTextDrafts] = useState<Record<string, string>>({});
   const [values, setValues] = useState<Record<string, unknown>>({});
-  const [draftRefs, setDraftRefs] = useState<WorkspaceRefs>(emptyWorkspaceRefs);
+  const [draftRefs, setDraftRefs] = useState<LibraryRefs>(emptyLibraryRefs);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string | { kind: "attachmentLimit" }>>({});
   const [submitError, setSubmitError] = useState<unknown>();
   const [submitting, setSubmitting] = useState(false);
@@ -154,14 +154,14 @@ export function CreateRecordDrawer({
     [sections, titleField],
   );
 
-  const mergedRefs = useMemo(() => mergeWorkspaceRefs(refs, draftRefs), [draftRefs, refs]);
+  const mergedRefs = useMemo(() => mergeLibraryRefs(refs, draftRefs), [draftRefs, refs]);
 
   const resetForm = useCallback((bumpFocus = false) => {
     uploadAbortRef.current?.abort();
     uploadAbortRef.current = null;
     setTextDrafts({});
     setValues(initialValues ? { ...initialValues } : {});
-    setDraftRefs(emptyWorkspaceRefs);
+    setDraftRefs(emptyLibraryRefs);
     setFieldErrors({});
     setSubmitError(undefined);
     setUploadingFieldID(undefined);
@@ -349,7 +349,7 @@ export function CreateRecordDrawer({
         return;
       }
       if (Object.keys(result.addedRefs).length > 0) {
-        setDraftRefs(current => mergeWorkspaceRefs(current, result.addedRefs));
+        setDraftRefs(current => mergeLibraryRefs(current, result.addedRefs));
       }
       setFieldValue(field.id, result.nextIDs);
     } catch (error) {
@@ -411,8 +411,8 @@ export function CreateRecordDrawer({
     setSubmitting(true);
     setSubmitError(undefined);
     try {
-      const receipt = await unwrapWorkspace<{ status: string; items?: { rowID?: string; etag?: string }[]; error?: { code?: string; message?: string } }>(
-        client.POST("/api/v1/workspace/tables/{id}/rows", {
+      const receipt = await unwrapLibrary<{ status: string; items?: { rowID?: string; etag?: string }[]; error?: { code?: string; message?: string } }>(
+        client.POST("/api/v1/library/tables/{id}/rows", {
           ...rawResponse,
           params: { path: { id: table.id } },
           headers: { "Idempotency-Key": requestID() },
@@ -426,7 +426,7 @@ export function CreateRecordDrawer({
       if (receipt.status !== "committed" || !newID) {
         const problem = receipt.error;
         throw new LocalizedError(
-          () => (problem?.code ? translateWorkspaceError(problem.code, problem.message || wt("WriteFailed")) : (problem?.message || wt("WriteFailed"))),
+          () => (problem?.code ? translateLibraryError(problem.code, problem.message || wt("WriteFailed")) : (problem?.message || wt("WriteFailed"))),
           problem?.code || "write-failed",
         );
       }
@@ -459,9 +459,9 @@ export function CreateRecordDrawer({
   };
 
   const chooseReference = (field: FieldInfo, caption: ReferenceCaption) => {
-    const addedRef = captionToWorkspaceRefs(field.kind, caption, field.config.table);
+    const addedRef = captionToLibraryRefs(field.kind, caption, field.config.table);
     if (Object.keys(addedRef).length > 0) {
-      setDraftRefs(current => mergeWorkspaceRefs(current, addedRef));
+      setDraftRefs(current => mergeLibraryRefs(current, addedRef));
     }
     if (field.config.multiple) {
       const current = referenceIDs(field, values[field.id]);

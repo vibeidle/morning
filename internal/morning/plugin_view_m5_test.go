@@ -63,8 +63,8 @@ func TestAssembledAppViewerCallablePrivilegedPlugin(t *testing.T) {
 		}
 
 		keyRec := doRequest(http.MethodPost, "/api/v1/apikeys", map[string]any{
-			"name":          "viewer-m5",
-			"workspaceRead": true,
+			"name":        "viewer-m5",
+			"libraryRead": true,
 		}, "", "")
 		if keyRec.Code != http.StatusCreated {
 			t.Fatalf("create viewer api key: %d %s", keyRec.Code, keyRec.Body.String())
@@ -98,7 +98,7 @@ func TestAssembledAppViewerCallablePrivilegedPlugin(t *testing.T) {
 				Name:        "m5-viewer",
 				Version:     "1.0.0",
 				Description: "M5 viewer security test",
-				Visibility:  model.PluginVisibilityWorkspace,
+				Visibility:  model.PluginVisibilityAll,
 				Templates:   []string{"items.data"},
 				UI: &model.PluginUI{
 					Pages: []model.PluginUIPage{

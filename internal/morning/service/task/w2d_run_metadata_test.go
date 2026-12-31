@@ -23,7 +23,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
 	"github.com/vibeidle/morning/internal/morning/service/execution"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/database/sqltype"
@@ -64,11 +64,11 @@ func TestW2DAPIContinueRunRetainsSessionAttribution(t *testing.T) {
 		}
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +93,7 @@ func TestW2DAPIContinueRunRetainsSessionAttribution(t *testing.T) {
 		}
 		service.SetAgentRuntime(catalog, fixedResources{model: fixedModel}, modelFn, agents, nil)
 		execSvc := execution.New(store, service.records, service.engine, agents)
-		execSvc.SetWorkspaceReader(ws)
+		execSvc.SetLibraryReader(ws)
 		handler := newContinueTestHandler(t, accounts, keys, execSvc, service)
 
 		chID := retryChannel(t, store, "w2d-api-ch")
@@ -194,14 +194,14 @@ func TestW2DChatContinueRunPreservesChatWakeOrigin(t *testing.T) {
 		}
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		execSvc := execution.New(store, service.records, service.engine, agents)
 		service.SetContinueTargetReader(execSvc.ResolveContinueTarget)
 
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -328,11 +328,11 @@ func TestW2DFailedAnalyzeOnlyRunAndContinuedReportHasPrimaryReport(t *testing.T)
 		}
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -388,7 +388,7 @@ func TestW2DFailedAnalyzeOnlyRunAndContinuedReportHasPrimaryReport(t *testing.T)
 				}, nil
 			case 4:
 				adminCtx := auth.WithPrincipal(ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-				analyzeView, readErr := ws.Read(adminCtx, model.WorkspaceTarget{Path: analyzePath})
+				analyzeView, readErr := ws.Read(adminCtx, model.LibraryTarget{Path: analyzePath})
 				if readErr != nil {
 					return llm.Response{}, readErr
 				}
@@ -430,7 +430,7 @@ func TestW2DFailedAnalyzeOnlyRunAndContinuedReportHasPrimaryReport(t *testing.T)
 		}
 		service.SetAgentRuntime(catalog, fixedResources{model: fixedModel}, modelFn, agents, nil)
 		execSvc := execution.New(store, service.records, service.engine, agents)
-		execSvc.SetWorkspaceReader(ws)
+		execSvc.SetLibraryReader(ws)
 		handler := newContinueTestHandler(t, accounts, keys, execSvc, service)
 
 		chID := retryChannel(t, store, "w2d-report-ch")
@@ -561,11 +561,11 @@ func TestW2DAnalyzeMixedCaseExtensionDoesNotShadowFormalReport(t *testing.T) {
 		}
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -665,7 +665,7 @@ func TestW2DAnalyzeMixedCaseExtensionDoesNotShadowFormalReport(t *testing.T) {
 		}
 		service.SetAgentRuntime(catalog, fixedResources{model: fixedModel}, modelFn, agents, nil)
 		execSvc := execution.New(store, service.records, service.engine, agents)
-		execSvc.SetWorkspaceReader(ws)
+		execSvc.SetLibraryReader(ws)
 		handler := newContinueTestHandler(t, accounts, keys, execSvc, service)
 
 		chID := retryChannel(t, store, "w2d-case-ch")

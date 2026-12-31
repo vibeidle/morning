@@ -140,7 +140,7 @@ type apiKeyInput struct {
 	AllChannelsReadOnly *bool                     `json:"allChannelsReadOnly"`
 	ChannelAccess       *bool                     `json:"channelAccess"`
 	MorningAccess       *bool                     `json:"morningAccess"`
-	WorkspaceRead       *bool                     `json:"workspaceRead"`
+	LibraryRead         *bool                     `json:"libraryRead"`
 	Cursor              string                    `json:"cursor"`
 	Limit               int                       `json:"limit"`
 }
@@ -158,7 +158,7 @@ type apiKeyView struct {
 	AllChannelsReadOnly bool                     `json:"allChannelsReadOnly"`
 	ChannelAccess       bool                     `json:"channelAccess"`
 	MorningAccess       bool                     `json:"morningAccess"`
-	WorkspaceRead       bool                     `json:"workspaceRead"`
+	LibraryRead         bool                     `json:"libraryRead"`
 	LastUsedAt          *time.Time               `json:"lastUsedAt,omitempty"`
 	Note                string                   `json:"note,omitempty"`
 }
@@ -172,7 +172,7 @@ func apiKeyValue(k *model.APIKey) (apiKeyView, error) {
 	if len(prefix) > 7 {
 		prefix = prefix[:7]
 	}
-	return apiKeyView{ID: k.ID, Prefix: prefix, Name: k.Name, Status: k.Status, Admin: k.Admin, ReadOnly: k.ReadOnly, ChannelPermissions: grants, AllChannels: k.AllChannels, AllChannelsReadOnly: k.AllChannelsReadOnly, ChannelAccess: k.ChannelAccess, MorningAccess: k.MorningAccess, WorkspaceRead: k.WorkspaceRead, LastUsedAt: k.LastUsedAt}, nil
+	return apiKeyView{ID: k.ID, Prefix: prefix, Name: k.Name, Status: k.Status, Admin: k.Admin, ReadOnly: k.ReadOnly, ChannelPermissions: grants, AllChannels: k.AllChannels, AllChannelsReadOnly: k.AllChannelsReadOnly, ChannelAccess: k.ChannelAccess, MorningAccess: k.MorningAccess, LibraryRead: k.LibraryRead, LastUsedAt: k.LastUsedAt}, nil
 }
 
 // APIKeyEntries manages credentials; the raw key is shown only on the API keys page.
@@ -213,8 +213,8 @@ func APIKeyEntries(accounts Accounts, keys APIKeys) []agenttool.Entry {
 			}
 			return discoveryPage[apiKeyView]{Items: items, Pagination: pagination, Total: new(total)}, nil
 		}),
-		withMorningDBAtomic(entry(accounts, builtin("apikey.manage", "Manage API keys", "op create issues a key with name, admin or Channel grants (channelPermissions [{channelID, readOnly}] or allChannels with allChannelsReadOnly), channelAccess for Channel registration, morningAccess for instance links, workspaceRead for read-only Library access, and status (1=active, 2=disabled); op update changes only supplied fields; op rotate replaces the raw key with a generated one; op delete revokes it. The raw key is never returned: the user copies it from the API keys page.", false, true, 15, object(`"op":`+enum("create", "update", "rotate", "delete")+`,"keyID":{"type":"string"},"name":{"type":"string"},"status":{"type":"integer","enum":[1,2]},"admin":{"type":"boolean"},"channelPermissions":{"type":"array"},"allChannels":{"type":"boolean"},"allChannelsReadOnly":{"type":"boolean"},"channelAccess":{"type":"boolean"},"morningAccess":{"type":"boolean"},"workspaceRead":{"type":"boolean"}`, "op"), "credentials", "token", "revoke", "rotate", "grant"), func(ctx context.Context, _ Access, in apiKeyInput) (any, error) {
-			fields := in.Name != nil || in.Status != nil || in.Admin != nil || in.ChannelPermissions != nil || in.AllChannels != nil || in.AllChannelsReadOnly != nil || in.ChannelAccess != nil || in.MorningAccess != nil || in.WorkspaceRead != nil
+		withMorningDBAtomic(entry(accounts, builtin("apikey.manage", "Manage API keys", "op create issues a key with name, admin or Channel grants (channelPermissions [{channelID, readOnly}] or allChannels with allChannelsReadOnly), channelAccess for Channel registration, morningAccess for instance links, libraryRead for read-only Library access, and status (1=active, 2=disabled); op update changes only supplied fields; op rotate replaces the raw key with a generated one; op delete revokes it. The raw key is never returned: the user copies it from the API keys page.", false, true, 15, object(`"op":`+enum("create", "update", "rotate", "delete")+`,"keyID":{"type":"string"},"name":{"type":"string"},"status":{"type":"integer","enum":[1,2]},"admin":{"type":"boolean"},"channelPermissions":{"type":"array"},"allChannels":{"type":"boolean"},"allChannelsReadOnly":{"type":"boolean"},"channelAccess":{"type":"boolean"},"morningAccess":{"type":"boolean"},"libraryRead":{"type":"boolean"}`, "op"), "credentials", "token", "revoke", "rotate", "grant"), func(ctx context.Context, _ Access, in apiKeyInput) (any, error) {
+			fields := in.Name != nil || in.Status != nil || in.Admin != nil || in.ChannelPermissions != nil || in.AllChannels != nil || in.AllChannelsReadOnly != nil || in.ChannelAccess != nil || in.MorningAccess != nil || in.LibraryRead != nil
 			if in.Status != nil && !model.IsValidAPIKeyStatus(*in.Status) {
 				return nil, agenttool.ArgumentFailure("status must be 1 (active) or 2 (disabled)")
 			}
@@ -293,8 +293,8 @@ func (in apiKeyInput) apply(k *model.APIKey) error {
 	if in.MorningAccess != nil {
 		k.MorningAccess = *in.MorningAccess
 	}
-	if in.WorkspaceRead != nil {
-		k.WorkspaceRead = *in.WorkspaceRead
+	if in.LibraryRead != nil {
+		k.LibraryRead = *in.LibraryRead
 	}
 	return nil
 }

@@ -21,7 +21,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	aiservice "github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/workflow"
 	workflowdb "github.com/vibeidle/morning/internal/workflow/db"
 	execution "github.com/vibeidle/morning/internal/workflow/model"
@@ -290,7 +290,7 @@ func TestAnalyzeMapInRunFlowConcurrencyAndStepPersistence(t *testing.T) {
 func TestAnalyzeMapTableDirectWriteLargeBatchAnchorsDedupAndFailureIsolation(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -429,7 +429,7 @@ func TestAnalyzeMapTableDirectWriteLargeBatchAnchorsDedupAndFailureIsolation(t *
 		if err != nil {
 			t.Fatal(err)
 		}
-		var titleFieldID, msgFieldID base.WorkspaceFieldID
+		var titleFieldID, msgFieldID base.LibraryFieldID
 		for _, f := range schemaPage.Fields {
 			if f.Name == "title" {
 				titleFieldID = f.ID
@@ -707,13 +707,13 @@ func TestAnalyzeMapFetchRangePageLimitBoundary(t *testing.T) {
 	})
 }
 
-type pagedWorkspaceTables struct {
-	analyze.WorkspaceTables
+type pagedLibraryTables struct {
+	analyze.LibraryTables
 	pageLimit int
 	rowsCalls atomic.Int32
 }
 
-func (w *pagedWorkspaceTables) Rows(ctx context.Context, target, raw jsontext.Value) (model.RowsPage, error) {
+func (w *pagedLibraryTables) Rows(ctx context.Context, target, raw jsontext.Value) (model.RowsPage, error) {
 	w.rowsCalls.Add(1)
 	var req map[string]any
 	if err := json.Unmarshal(raw, &req); err != nil {
@@ -724,13 +724,13 @@ func (w *pagedWorkspaceTables) Rows(ctx context.Context, target, raw jsontext.Va
 	if err != nil {
 		return model.RowsPage{}, err
 	}
-	return w.WorkspaceTables.Rows(ctx, target, rewritten)
+	return w.LibraryTables.Rows(ctx, target, rewritten)
 }
 
 func TestAnalyzeMapAnchorScanExceeds200PagesUpdatesInPlace(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -796,7 +796,7 @@ func TestAnalyzeMapAnchorScanExceeds200PagesUpdatesInPlace(t *testing.T) {
 			return llm.Response{Status: "completed", Text: string(raw)}, nil
 		})
 
-		pagedWS := &pagedWorkspaceTables{WorkspaceTables: ws, pageLimit: 1}
+		pagedWS := &pagedLibraryTables{LibraryTables: ws, pageLimit: 1}
 		svc := analyze.New(
 			&stubChannels{
 				ch:       ch,
@@ -848,7 +848,7 @@ func TestAnalyzeMapAnchorScanExceeds200PagesUpdatesInPlace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var titleFieldID, msgFieldID base.WorkspaceFieldID
+		var titleFieldID, msgFieldID base.LibraryFieldID
 		for _, f := range schemaPage.Fields {
 			switch f.Name {
 			case "title":
@@ -883,7 +883,7 @@ func TestAnalyzeMapAnchorScanExceeds200PagesUpdatesInPlace(t *testing.T) {
 	})
 }
 
-type stalledWorkspaceTables struct {
+type stalledLibraryTables struct {
 	schema      model.SchemaPage
 	onRows      func(call int32) (model.RowsPage, error)
 	rowsCalls   atomic.Int32
@@ -891,11 +891,11 @@ type stalledWorkspaceTables struct {
 	updateCalls atomic.Int32
 }
 
-func (s *stalledWorkspaceTables) TableSchema(_ context.Context, _, _ jsontext.Value) (model.SchemaPage, error) {
+func (s *stalledLibraryTables) TableSchema(_ context.Context, _, _ jsontext.Value) (model.SchemaPage, error) {
 	return s.schema, nil
 }
 
-func (s *stalledWorkspaceTables) Rows(_ context.Context, _, _ jsontext.Value) (model.RowsPage, error) {
+func (s *stalledLibraryTables) Rows(_ context.Context, _, _ jsontext.Value) (model.RowsPage, error) {
 	n := s.rowsCalls.Add(1)
 	if s.onRows != nil {
 		return s.onRows(n)
@@ -911,17 +911,17 @@ func (s *stalledWorkspaceTables) Rows(_ context.Context, _, _ jsontext.Value) (m
 	}, nil
 }
 
-func (s *stalledWorkspaceTables) Insert(_ context.Context, _, _ jsontext.Value, _ string) (model.WorkspaceWriteResult, error) {
+func (s *stalledLibraryTables) Insert(_ context.Context, _, _ jsontext.Value, _ string) (model.LibraryWriteResult, error) {
 	s.insertCalls.Add(1)
-	return model.WorkspaceWriteResult{
+	return model.LibraryWriteResult{
 		Status: "committed",
-		Items:  []model.WorkspaceWriteItem{{Status: "applied", RowID: "row_inserted"}},
+		Items:  []model.LibraryWriteItem{{Status: "applied", RowID: "row_inserted"}},
 	}, nil
 }
 
-func (s *stalledWorkspaceTables) Update(_ context.Context, _, _ jsontext.Value, _ string) (model.WorkspaceWriteResult, error) {
+func (s *stalledLibraryTables) Update(_ context.Context, _, _ jsontext.Value, _ string) (model.LibraryWriteResult, error) {
 	s.updateCalls.Add(1)
-	return model.WorkspaceWriteResult{}, nil
+	return model.LibraryWriteResult{}, nil
 }
 
 func TestAnalyzeMapAnchorScanRejectsStalledPaginationAndRespectsCancel(t *testing.T) {
@@ -952,7 +952,7 @@ func TestAnalyzeMapAnchorScanRejectsStalledPaginationAndRespectsCancel(t *testin
 
 	t.Run("stalled_duplicate_cursor", func(t *testing.T) {
 		t.Parallel()
-		stalledWS := &stalledWorkspaceTables{schema: schema}
+		stalledWS := &stalledLibraryTables{schema: schema}
 		svc := analyze.New(
 			&stubChannels{ch: model.Channel{ID: chID, Name: "Test"}, sess: model.Session{ID: "s1", ChannelID: chID}, messages: msgs},
 			stubModels{},
@@ -974,7 +974,7 @@ func TestAnalyzeMapAnchorScanRejectsStalledPaginationAndRespectsCancel(t *testin
 		t.Parallel()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		cancelWS := &stalledWorkspaceTables{
+		cancelWS := &stalledLibraryTables{
 			schema: schema,
 			onRows: func(call int32) (model.RowsPage, error) {
 				if call == 1 {
@@ -1021,7 +1021,7 @@ func TestAnalyzeMapIdentityColumnResolutionBackfillAndXRef(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-identity-xref")
 		if err != nil {
 			t.Fatal(err)
@@ -1147,13 +1147,13 @@ func TestAnalyzeMapIdentityColumnResolutionBackfillAndXRef(t *testing.T) {
 }
 
 type rejectingInsertTables struct {
-	analyze.WorkspaceTables
+	analyze.LibraryTables
 }
 
-func (r *rejectingInsertTables) Insert(_ context.Context, _, _ jsontext.Value, _ string) (model.WorkspaceWriteResult, error) {
-	return model.WorkspaceWriteResult{
+func (r *rejectingInsertTables) Insert(_ context.Context, _, _ jsontext.Value, _ string) (model.LibraryWriteResult, error) {
+	return model.LibraryWriteResult{
 		Status: "failed",
-		Error:  &model.WorkspaceError{Code: "not_found", Message: "simulated rejected batch"},
+		Error:  &model.LibraryError{Code: "not_found", Message: "simulated rejected batch"},
 	}, nil
 }
 
@@ -1164,7 +1164,7 @@ func TestAnalyzeMapFixupsM1M2M3M6M7(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-m1")
 			if err != nil {
 				t.Fatal(err)
@@ -1228,7 +1228,7 @@ func TestAnalyzeMapFixupsM1M2M3M6M7(t *testing.T) {
 
 			rejectSvc := analyze.New(
 				&stubChannels{ch: ch, sess: model.Session{ID: "grp_m1", ChannelID: ch.ID, Name: "M1群"}, messages: msgs},
-				stubModels{}, llmStub, &rejectingInsertTables{WorkspaceTables: ws}, nil, nil,
+				stubModels{}, llmStub, &rejectingInsertTables{LibraryTables: ws}, nil, nil,
 			)
 			_, rejectErr := rejectSvc.Map(adminCtx, analyze.MapInput{
 				ChannelID: ch.ID, SessionID: "grp_m1",
@@ -1245,7 +1245,7 @@ func TestAnalyzeMapFixupsM1M2M3M6M7(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-m2")
 			if err != nil {
 				t.Fatal(err)
@@ -1311,7 +1311,7 @@ func TestAnalyzeMapFixupsM1M2M3M6M7(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-m3")
 			if err != nil {
 				t.Fatal(err)

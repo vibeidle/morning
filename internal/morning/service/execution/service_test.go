@@ -45,15 +45,15 @@ func TestMain(m *testing.M) {
 	}))
 }
 
-type spyWorkspaceReader struct {
+type spyLibraryReader struct {
 	reads atomic.Int32
-	fn    func(context.Context, model.WorkspaceTarget) (model.WorkspaceNodeView, error)
+	fn    func(context.Context, model.LibraryTarget) (model.LibraryNodeView, error)
 }
 
-func (r *spyWorkspaceReader) Read(ctx context.Context, target model.WorkspaceTarget) (model.WorkspaceNodeView, error) {
+func (r *spyLibraryReader) Read(ctx context.Context, target model.LibraryTarget) (model.LibraryNodeView, error) {
 	r.reads.Add(1)
 	if r.fn == nil {
-		return model.WorkspaceNodeView{}, errors.ErrNotFound
+		return model.LibraryNodeView{}, errors.ErrNotFound
 	}
 	return r.fn(ctx, target)
 }
@@ -146,7 +146,7 @@ func TestRunFactsAntiSpoofingAndLegacyFallback(t *testing.T) {
 
 		t.Run("script_with_persisted_run_facts_ignores_spoofed_result", func(t *testing.T) {
 			runID := base.NewRunID()
-			realNodeID := base.NewWorkspaceNodeID()
+			realNodeID := base.NewLibraryNodeID()
 			cfgJSON, _ := sqltype.EncodeJSON(model.RunConfig{
 				Name:   "Authoritative Script",
 				Action: &model.AutomationAction{Kind: "script", Code: "export default () => ({})"},
@@ -183,7 +183,7 @@ func TestRunFactsAntiSpoofingAndLegacyFallback(t *testing.T) {
 
 		t.Run("legacy_agent_falls_back_to_result_and_doc_write", func(t *testing.T) {
 			runA := base.NewRunID()
-			docNodeA := base.NewWorkspaceNodeID()
+			docNodeA := base.NewLibraryNodeID()
 			cfgJSON, _ := sqltype.EncodeJSON(model.RunConfig{
 				Name:   "Legacy Agent Result",
 				Action: &model.AutomationAction{Kind: "agent", Prompt: "Summarize"},
@@ -212,7 +212,7 @@ func TestRunFactsAntiSpoofingAndLegacyFallback(t *testing.T) {
 			}
 
 			runB := base.NewRunID()
-			docNodeB := base.NewWorkspaceNodeID()
+			docNodeB := base.NewLibraryNodeID()
 			if err := wfStore.CreateRun(ctx, workflowmodel.Run{
 				ID: runB, OriginKind: model.RunOriginAPI, Status: "running", Config: cfgJSON, StartedAt: now,
 			}); err != nil {
@@ -263,28 +263,28 @@ func TestRunTraceArtifactsLiveZeroReadAndTerminalSingleRead(t *testing.T) {
 		svc, wfStore, _, _ := setupExecutionFixture(t, store, h)
 		now := sqltype.NormalizeTime(time.Now().Add(-5 * time.Second))
 
-		analyzeID := base.NewWorkspaceNodeID()
-		reportID := base.NewWorkspaceNodeID()
-		deletedID := base.NewWorkspaceNodeID()
+		analyzeID := base.NewLibraryNodeID()
+		reportID := base.NewLibraryNodeID()
+		deletedID := base.NewLibraryNodeID()
 
-		spyWS := &spyWorkspaceReader{
-			fn: func(_ context.Context, target model.WorkspaceTarget) (model.WorkspaceNodeView, error) {
+		spyWS := &spyLibraryReader{
+			fn: func(_ context.Context, target model.LibraryTarget) (model.LibraryNodeView, error) {
 				if target.Ref != nil && target.Ref.NodeID == deletedID {
-					return model.WorkspaceNodeView{}, &model.WorkspaceError{Code: "not_found", Message: "deleted"}
+					return model.LibraryNodeView{}, &model.LibraryError{Code: "not_found", Message: "deleted"}
 				}
-				return model.WorkspaceNodeView{
-					Node: model.WorkspaceNode{ID: reportID, Kind: "document", Content: "# Final Report"},
+				return model.LibraryNodeView{
+					Node: model.LibraryNode{ID: reportID, Kind: "document", Content: "# Final Report"},
 					Path: "/reports/final.md",
-					Links: []model.WorkspaceLink{
+					Links: []model.LibraryLink{
 						{Input: "/tables/topics", Reference: "morning://files/node_1", Path: "/tables/topics", State: "resolved"},
 					},
-					Refs: &model.WorkspaceRefs{
-						Files: map[base.WorkspaceNodeID]model.FileRefSummary{"node_1": {Path: "/tables/topics", Kind: "table"}},
+					Refs: &model.LibraryRefs{
+						Files: map[base.LibraryNodeID]model.FileRefSummary{"node_1": {Path: "/tables/topics", Kind: "table"}},
 					},
 				}, nil
 			},
 		}
-		svc.SetWorkspaceReader(spyWS)
+		svc.SetLibraryReader(spyWS)
 
 		activeRunID := base.NewRunID()
 		liveOutputs := []model.RunOutput{
@@ -313,7 +313,7 @@ func TestRunTraceArtifactsLiveZeroReadAndTerminalSingleRead(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := spyWS.reads.Load(); got != 0 {
-			t.Fatalf("active run performed %d workspace reads, want 0", got)
+			t.Fatalf("active run performed %d library reads, want 0", got)
 		}
 		if len(liveTrace.Artifacts) != 2 {
 			t.Fatalf("expected 2 live artifacts, got %+v", liveTrace.Artifacts)
@@ -336,7 +336,7 @@ func TestRunTraceArtifactsLiveZeroReadAndTerminalSingleRead(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := spyWS.reads.Load(); got != 1 {
-			t.Fatalf("terminal run performed %d workspace reads, want 1", got)
+			t.Fatalf("terminal run performed %d library reads, want 1", got)
 		}
 		if doneTrace.Artifacts[0].Content != "" || doneTrace.Artifacts[1].Content != "# Final Report" || len(doneTrace.Artifacts[1].Links) != 1 || doneTrace.Artifacts[1].Refs == nil {
 			t.Fatalf("unexpected terminal artifact preview: %+v", doneTrace.Artifacts)
@@ -362,7 +362,7 @@ func TestRunTraceArtifactsLiveZeroReadAndTerminalSingleRead(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := spyWS.reads.Load(); got != 1 {
-			t.Fatalf("deleted primary artifact performed %d workspace reads, want 1", got)
+			t.Fatalf("deleted primary artifact performed %d library reads, want 1", got)
 		}
 		if len(delTrace.Artifacts) != 1 || !delTrace.Artifacts[0].Deleted || delTrace.Artifacts[0].Content != "" {
 			t.Fatalf("expected deleted=true with empty content, got %+v", delTrace.Artifacts)

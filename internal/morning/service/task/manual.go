@@ -52,7 +52,7 @@ func (s *Service) admitManual(ctx context.Context, rule model.Automation) (execu
 	return row.Run(), nil
 }
 
-func (s *Service) bindDestinations(ctx context.Context, tx *db.WorkspaceTx, cfg *model.RunConfig) error {
+func (s *Service) bindDestinations(ctx context.Context, tx *db.LibraryTx, cfg *model.RunConfig) error {
 	if cfg.Plugin == nil || s.installed == nil {
 		return nil
 	}

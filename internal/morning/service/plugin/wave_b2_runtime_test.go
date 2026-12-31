@@ -352,7 +352,7 @@ func TestWaveB2Probe6KVOverwriteCrossPluginUninstallAndViewerScope(t *testing.T)
 				Name:        "foo",
 				Version:     "1.0.0",
 				Description: "Plugin foo",
-				Visibility:  model.PluginVisibilityWorkspace,
+				Visibility:  model.PluginVisibilityAll,
 				Tools: map[string]model.PluginTool{
 					"kv_ops": {
 						Description: "Test KV ops",
@@ -479,10 +479,10 @@ func TestWaveB2Probe6KVOverwriteCrossPluginUninstallAndViewerScope(t *testing.T)
 		}
 
 		viewerPrincipal := &auth.Principal{
-			Subject:       "fixture-workspace-viewer-key",
-			Kind:          auth.APIKey,
-			APIKeyID:      "fixture-workspace-viewer-key",
-			WorkspaceRead: true,
+			Subject:     "fixture-library-viewer-key",
+			Kind:        auth.APIKey,
+			APIKeyID:    "fixture-library-viewer-key",
+			LibraryRead: true,
 		}
 		viewerCtx := auth.WithPrincipal(context.Background(), viewerPrincipal)
 		viewOut, err := f.service.CallView(viewerCtx, "foo", "viewerKV", "", jsontext.Value(`{}`))
@@ -934,7 +934,7 @@ func TestWaveB2EventsListChannelFilterHasMore(t *testing.T) {
 				Name:        "ev-page",
 				Version:     "1.0.0",
 				Description: "Events pagination channel filter plugin",
-				Visibility:  model.PluginVisibilityWorkspace,
+				Visibility:  model.PluginVisibilityAll,
 				Permissions: []string{model.PluginPermEventsRead, model.PluginPermChannelsRead},
 				UI: &model.PluginUI{
 					Pages: []model.PluginUIPage{{ID: "main", Title: "Events", Entry: "index.html"}},
@@ -974,10 +974,10 @@ func TestWaveB2EventsListChannelFilterHasMore(t *testing.T) {
 		}
 
 		viewerPrincipal := &auth.Principal{
-			Subject:       "fixture-workspace-viewer-key",
-			Kind:          auth.APIKey,
-			APIKeyID:      "fixture-workspace-viewer-key",
-			WorkspaceRead: true,
+			Subject:     "fixture-library-viewer-key",
+			Kind:        auth.APIKey,
+			APIKeyID:    "fixture-library-viewer-key",
+			LibraryRead: true,
 		}
 		viewerCtx := auth.WithPrincipal(context.Background(), viewerPrincipal)
 

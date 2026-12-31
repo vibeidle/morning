@@ -56,8 +56,8 @@ func TestBeforeHookPackageScope(t *testing.T) {
 		if _, err := f.service.Install(f.ctx, other, ""); err != nil {
 			t.Fatalf("install other: %v", err)
 		}
-		target := model.WorkspaceTarget{Path: model.PluginPoolPath(other.Manifest.Name)}
-		if node, err := f.workspace.Read(fixtureAdmin(t), target); err != nil || node.Node.Kind != "directory" {
+		target := model.LibraryTarget{Path: model.PluginPoolPath(other.Manifest.Name)}
+		if node, err := f.library.Read(fixtureAdmin(t), target); err != nil || node.Node.Kind != "directory" {
 			t.Fatalf("installed package directory: %+v %v", node, err)
 		}
 		if installed, err := f.store.PluginPackage(ctx, other.Manifest.Name); err != nil || !installed.Enabled {

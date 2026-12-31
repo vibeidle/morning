@@ -19,13 +19,13 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-type spyWorkspaceTables struct {
-	inner            analyze.WorkspaceTables
+type spyLibraryTables struct {
+	inner            analyze.LibraryTables
 	mu               sync.Mutex
 	insertCalls      int
 	rowsCalls        int
@@ -35,11 +35,11 @@ type spyWorkspaceTables struct {
 	outerCtx         context.Context
 }
 
-func (w *spyWorkspaceTables) TableSchema(ctx context.Context, target, raw jsontext.Value) (model.SchemaPage, error) {
+func (w *spyLibraryTables) TableSchema(ctx context.Context, target, raw jsontext.Value) (model.SchemaPage, error) {
 	return w.inner.TableSchema(ctx, target, raw)
 }
 
-func (w *spyWorkspaceTables) Rows(ctx context.Context, target, raw jsontext.Value) (model.RowsPage, error) {
+func (w *spyLibraryTables) Rows(ctx context.Context, target, raw jsontext.Value) (model.RowsPage, error) {
 	w.mu.Lock()
 	w.rowsCalls++
 	if w.outerCtx != nil && w.outerCtx.Err() != nil {
@@ -49,7 +49,7 @@ func (w *spyWorkspaceTables) Rows(ctx context.Context, target, raw jsontext.Valu
 	return w.inner.Rows(ctx, target, raw)
 }
 
-func (w *spyWorkspaceTables) Insert(ctx context.Context, target, input jsontext.Value, headerID string) (model.WorkspaceWriteResult, error) {
+func (w *spyLibraryTables) Insert(ctx context.Context, target, input jsontext.Value, headerID string) (model.LibraryWriteResult, error) {
 	w.mu.Lock()
 	w.insertCalls++
 	callNo := w.insertCalls
@@ -57,12 +57,12 @@ func (w *spyWorkspaceTables) Insert(ctx context.Context, target, input jsontext.
 	failErr := w.failErr
 	w.mu.Unlock()
 	if failOn > 0 && callNo == failOn {
-		return model.WorkspaceWriteResult{}, failErr
+		return model.LibraryWriteResult{}, failErr
 	}
 	return w.inner.Insert(ctx, target, input, headerID)
 }
 
-func (w *spyWorkspaceTables) Update(ctx context.Context, target, input jsontext.Value, headerID string) (model.WorkspaceWriteResult, error) {
+func (w *spyLibraryTables) Update(ctx context.Context, target, input jsontext.Value, headerID string) (model.LibraryWriteResult, error) {
 	return w.inner.Update(ctx, target, input, headerID)
 }
 
@@ -70,7 +70,7 @@ func TestP0CommitCtxTailFlushAfterCancel(t *testing.T) {
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "p0-tail-cancel")
 		if err != nil {
 			t.Fatal(err)
@@ -108,7 +108,7 @@ func TestP0CommitCtxTailFlushAfterCancel(t *testing.T) {
 		collector := model.NewRunCollector()
 		runCtx = model.WithRunCollector(runCtx, collector)
 
-		spy := &spyWorkspaceTables{
+		spy := &spyLibraryTables{
 			inner:    ws,
 			outerCtx: runCtx,
 		}
@@ -196,7 +196,7 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 		t.Parallel()
 		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "p0-free-write-fail")
 			if err != nil {
 				t.Fatal(err)
@@ -227,7 +227,7 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 			collector := model.NewRunCollector()
 			runCtx := model.WithRunCollector(adminCtx, collector)
 			injectedErr := errors.ErrInternal.New("injected free batch 2 write failure")
-			spy := &spyWorkspaceTables{inner: ws, failInsertOnCall: 2, failErr: injectedErr}
+			spy := &spyLibraryTables{inner: ws, failInsertOnCall: 2, failErr: injectedErr}
 
 			var llmCalls atomic.Int32
 			svc := analyze.New(
@@ -297,7 +297,7 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 		t.Parallel()
 		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "p0-bucket-write-fail")
 			if err != nil {
 				t.Fatal(err)
@@ -328,7 +328,7 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 			collector := model.NewRunCollector()
 			runCtx := model.WithRunCollector(adminCtx, collector)
 			injectedErr := errors.ErrInternal.New("injected bucket batch 2 write failure")
-			spy := &spyWorkspaceTables{inner: ws, failInsertOnCall: 2, failErr: injectedErr}
+			spy := &spyLibraryTables{inner: ws, failInsertOnCall: 2, failErr: injectedErr}
 
 			var llmCalls atomic.Int32
 			svc := analyze.New(
@@ -388,7 +388,7 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 		t.Parallel()
 		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "p0-multi-free-fail")
 			if err != nil {
 				t.Fatal(err)
@@ -427,7 +427,7 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 			collector := model.NewRunCollector()
 			runCtx := model.WithRunCollector(adminCtx, collector)
 			injectedErr := errors.ErrInternal.New("injected multi-free batch 2 write failure")
-			spy := &spyWorkspaceTables{inner: ws, failInsertOnCall: 2, failErr: injectedErr}
+			spy := &spyLibraryTables{inner: ws, failInsertOnCall: 2, failErr: injectedErr}
 
 			var llmCalls atomic.Int32
 			svc := analyze.New(
@@ -481,7 +481,7 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 		t.Parallel()
 		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "p0-multi-bucket-fail")
 			if err != nil {
 				t.Fatal(err)
@@ -518,7 +518,7 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 			collector := model.NewRunCollector()
 			runCtx := model.WithRunCollector(adminCtx, collector)
 			injectedErr := errors.ErrInternal.New("injected multi-bucket batch 2 write failure")
-			spy := &spyWorkspaceTables{inner: ws, failInsertOnCall: 2, failErr: injectedErr}
+			spy := &spyLibraryTables{inner: ws, failInsertOnCall: 2, failErr: injectedErr}
 
 			svc := analyze.New(
 				stubCh,
@@ -580,7 +580,7 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 				t.Parallel()
 				dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 					adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-					ws := workspace.New(store, nil)
+					ws := library.New(store, nil)
 					ch, err := store.EnsureChannel(t.Context(), "discord", "p0-poison-"+name)
 					if err != nil {
 						t.Fatal(err)
@@ -609,7 +609,7 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 					collector := model.NewRunCollector()
 					runCtx := model.WithRunCollector(adminCtx, collector)
 					injectedErr := errors.ErrInternal.New("injected poison recovery write failure")
-					spy := &spyWorkspaceTables{inner: ws, failInsertOnCall: 1, failErr: injectedErr}
+					spy := &spyLibraryTables{inner: ws, failInsertOnCall: 1, failErr: injectedErr}
 
 					var llmCalls atomic.Int32
 					svc := analyze.New(
@@ -679,7 +679,7 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 				t.Parallel()
 				dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 					adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-					ws := workspace.New(store, nil)
+					ws := library.New(store, nil)
 					ch, err := store.EnsureChannel(t.Context(), "discord", "p0-m4-"+name)
 					if err != nil {
 						t.Fatal(err)
@@ -712,7 +712,7 @@ func TestP0TableWriteFailureAccounting(t *testing.T) {
 					collector := model.NewRunCollector()
 					runCtx := model.WithRunCollector(adminCtx, collector)
 					injectedErr := errors.ErrInternal.New("injected partial bisect write failure")
-					spy := &spyWorkspaceTables{inner: ws, failInsertOnCall: 1, failErr: injectedErr}
+					spy := &spyLibraryTables{inner: ws, failInsertOnCall: 1, failErr: injectedErr}
 
 					svc := analyze.New(
 						&stubChannels{ch: ch, sess: model.Session{ID: "grp_m4", ChannelID: ch.ID}, messages: msgs},

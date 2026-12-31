@@ -65,7 +65,7 @@ type fixtureFunctions struct {
 func testFunctionAction() *model.AutomationAction {
 	return &model.AutomationAction{Kind: "tool", Tool: "fixture.run", Input: jsontext.Value(`{}`)}
 }
-func (*fixtureFunctions) BindDestinations(context.Context, *db.WorkspaceTx, *model.RunConfig) error {
+func (*fixtureFunctions) BindDestinations(context.Context, *db.LibraryTx, *model.RunConfig) error {
 	return nil
 }
 func (*fixtureFunctions) AcceptAction(_ context.Context, name string, input jsontext.Value, _ ...model.PluginActionBindings) (model.PluginSnapshot, error) {

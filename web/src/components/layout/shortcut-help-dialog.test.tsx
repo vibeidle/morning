@@ -2,7 +2,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chooseLocale } from "@/locales/locale-state";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { ShortcutHelpDialog } from "./shortcut-help-dialog";
 
 afterEach(() => {
@@ -23,7 +23,7 @@ function mockNavigatorPlatform(platform: string) {
 }
 
 describe("ShortcutHelpDialog role and platform filtering", () => {
-  it("shows only non-admin global shortcuts when user has neither admin nor workspace access", () => {
+  it("shows only non-admin global shortcuts when user has neither admin nor library access", () => {
     chooseLocale("en");
     mockNavigatorPlatform("MacIntel");
 
@@ -32,7 +32,7 @@ describe("ShortcutHelpDialog role and platform filtering", () => {
         open
         onOpenChange={() => undefined}
         isAdmin={false}
-        canAccessWorkspace={false}
+        canAccessLibrary={false}
       />,
     );
 
@@ -55,7 +55,7 @@ describe("ShortcutHelpDialog role and platform filtering", () => {
     expect(dialog.queryByRole("region", { name: shellText("ShortcutGroupDocument") })).toBeNull();
   });
 
-  it("shows only read-only workspace shortcuts and read-only labels in English and Chinese for non-admin workspace readers", () => {
+  it("shows only read-only library shortcuts and read-only labels in English and Chinese for non-admin library readers", () => {
     for (const locale of ["en", "zh-Hans"] as const) {
       chooseLocale(locale);
       mockNavigatorPlatform("MacIntel");
@@ -65,7 +65,7 @@ describe("ShortcutHelpDialog role and platform filtering", () => {
           open
           onOpenChange={() => undefined}
           isAdmin={false}
-          canAccessWorkspace
+          canAccessLibrary
         />,
       );
 
@@ -124,7 +124,7 @@ describe("ShortcutHelpDialog role and platform filtering", () => {
         open
         onOpenChange={() => undefined}
         isAdmin
-        canAccessWorkspace
+        canAccessLibrary
       />,
     );
 
@@ -159,7 +159,7 @@ describe("ShortcutHelpDialog role and platform filtering", () => {
         open
         onOpenChange={() => undefined}
         isAdmin={false}
-        canAccessWorkspace={false}
+        canAccessLibrary={false}
       />,
     );
 

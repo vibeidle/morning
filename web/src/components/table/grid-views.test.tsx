@@ -5,9 +5,9 @@ import { expect, it, vi } from "vitest";
 import { ApiError, client } from "@/lib/api";
 import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt, wt as workspaceText } from "@/locales/workspace";
+import { tableText as wt, wt as libraryText } from "@/locales/library";
 import { fieldHeaders, tableFixture, gridNode } from "@/test/row-fixtures";
-import type { Row, Table } from "@/lib/workspace-rows";
+import type { Row, Table } from "@/lib/library-rows";
 import { TableCoreGrid } from "./grid";
 import {
   countLabel,
@@ -201,27 +201,27 @@ it("writes table settings by property ID and uses the refreshed full-text select
   await screen.findByText("Dune");
   await user.click(screen.getByRole("button", { name: wt("TableSettings") }));
   const dialog = within(await screen.findByRole("dialog"));
-  const nameInput = dialog.getByRole("textbox", { name: workspaceText("Name") });
+  const nameInput = dialog.getByRole("textbox", { name: libraryText("Name") });
   await user.clear(nameInput);
   await user.type(nameInput, "Shipments{Enter}");
   await waitFor(() => expect(settings).toHaveBeenCalledTimes(1));
-  await user.click(dialog.getByRole("combobox", { name: workspaceText("Primary") }));
-  await user.click(await screen.findByRole("option", { name: workspaceText("NoPrimary") }));
-  await user.click(dialog.getByRole("tab", { name: new RegExp(workspaceText("SettingsTabSearchIndex")) }));
-  await user.click(dialog.getByRole("switch", { name: `${workspaceText("FullText")} Name` }));
-  const indexes = within(dialog.getByRole("group", { name: workspaceText("Indexes") }));
-  await user.click(indexes.getByRole("button", { name: workspaceText("Add") }));
-  await user.type(indexes.getByRole("textbox", { name: workspaceText("Name") }), "by amount");
-  await user.click(indexes.getByRole("combobox", { name: workspaceText("Fields") }));
+  await user.click(dialog.getByRole("combobox", { name: libraryText("Primary") }));
+  await user.click(await screen.findByRole("option", { name: libraryText("NoPrimary") }));
+  await user.click(dialog.getByRole("tab", { name: new RegExp(libraryText("SettingsTabSearchIndex")) }));
+  await user.click(dialog.getByRole("switch", { name: `${libraryText("FullText")} Name` }));
+  const indexes = within(dialog.getByRole("group", { name: libraryText("Indexes") }));
+  await user.click(indexes.getByRole("button", { name: libraryText("Add") }));
+  await user.type(indexes.getByRole("textbox", { name: libraryText("Name") }), "by amount");
+  await user.click(indexes.getByRole("combobox", { name: libraryText("Fields") }));
   await user.click(await screen.findByRole("option", { name: "Amount" }));
-  await user.click(dialog.getByRole("button", { name: workspaceText("SettingsApplyChanges") }));
+  await user.click(dialog.getByRole("button", { name: libraryText("SettingsApplyChanges") }));
   await waitFor(() => expect(settings).toHaveBeenCalledTimes(2));
   await user.keyboard("{Escape}");
   await screen.findByRole("grid", { name: "Shipments" });
-  expect(settings.mock.calls[0]).toEqual(["/api/v1/workspace/tables/{id}", expect.objectContaining({ body: {
+  expect(settings.mock.calls[0]).toEqual(["/api/v1/library/tables/{id}", expect.objectContaining({ body: {
     name: "Shipments", ifDefinitionETag: "d1", requestID: expect.any(String),
   } })]);
-  expect(settings.mock.calls[1]).toEqual(["/api/v1/workspace/tables/{id}", expect.objectContaining({ body: {
+  expect(settings.mock.calls[1]).toEqual(["/api/v1/library/tables/{id}", expect.objectContaining({ body: {
     primary: null, fullText: ["name"], indexes: [{ name: "by amount", fields: ["amount"] }], ifDefinitionETag: "d2", requestID: expect.any(String),
   } })]);
   await user.click(screen.getByRole("button", { name: wt("SearchTable") }));

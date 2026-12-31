@@ -305,7 +305,7 @@ it.each(["dedicated", "shared", "admin", "readonly"] as const)(
           channelPermissions: [],
           channelAccess: false,
           morningAccess: true,
-          workspaceRead: false,
+          libraryRead: false,
           status: 1,
         });
       }
@@ -552,7 +552,7 @@ it("M3: switching dedicated key from all to selected sends zero PUTs, keeps list
     channelPermissions: [],
     channelAccess: false,
     morningAccess: true,
-    workspaceRead: false,
+    libraryRead: false,
     status: 1,
   };
   vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
@@ -982,7 +982,7 @@ it("M7/M11/M13: preserves overlapping inbound ACK when peerAcceptsShares=false, 
         allChannelsReadOnly: false,
         channelAccess: false,
         morningAccess: true,
-        workspaceRead: false,
+        libraryRead: false,
         channelPermissions: [{ channelID: "ch_overlap", readOnly: true }],
       });
     }

@@ -22,9 +22,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
 	"github.com/vibeidle/morning/internal/morning/service/execution"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/outbox"
 	scriptsvc "github.com/vibeidle/morning/internal/morning/service/script"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	"github.com/vibeidle/morning/pkg/database"
@@ -154,11 +154,11 @@ func TestGovernanceContinueRunInheritsPolicyAndRecentMessagesControl(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
-		reg, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		reg, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,7 +250,7 @@ func TestGovernanceContinueRunInheritsPolicyAndRecentMessagesControl(t *testing.
 			t.Fatal(err)
 		}
 		var docCount int64
-		if err := h.Read().Model(&model.WorkspaceNode{}).Where("name = ?", "blocked.md").Count(&docCount).Error; err != nil || docCount != 0 {
+		if err := h.Read().Model(&model.LibraryNode{}).Where("name = ?", "blocked.md").Count(&docCount).Error; err != nil || docCount != 0 {
 			t.Fatalf("ContinueRun escaped inherited permission_mode=read_only: docCount=%d err=%v", docCount, err)
 		}
 

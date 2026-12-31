@@ -136,7 +136,7 @@ export function usePromptAutocomplete({
           string,
           { kind?: string; name?: string; channelID?: string; sourceID?: string; avatarURL?: string }
         >;
-      }>(["workspace-ref-uri", uri]);
+      }>(["library-ref-uri", uri]);
       const identity = cached?.identities?.[uri];
       if (!identity) return undefined;
       return {
@@ -185,7 +185,7 @@ export function usePromptAutocomplete({
           sourceID: attrs.sourceID || undefined,
         });
         if (item.kind === "directory") {
-          queryClient.setQueryData(["workspace-ref-uri", item.item.identityURI], {
+          queryClient.setQueryData(["library-ref-uri", item.item.identityURI], {
             identities: {
               [item.item.identityURI]: {
                 kind: item.mentionKind,

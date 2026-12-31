@@ -93,7 +93,7 @@ func TestFailedExecuteKeepsOriginalReceipt(t *testing.T) {
 		if err != nil || json.Unmarshal([]byte(out), &records) != nil || len(records) != 2 || records[1].ParentID != receiptID || records[1].Name != "doc.write" || records[1].Status != "succeeded" {
 			t.Fatal("cannot trace the original write", out, err)
 		}
-		var write model.WorkspaceWriteResult
+		var write model.LibraryWriteResult
 		if err := json.Unmarshal([]byte(records[1].Output), &write); err != nil || write.RequestID == "" || write.Status != "committed" {
 			t.Fatal("missing child write receipt", records[1].Output, err)
 		}
@@ -156,7 +156,7 @@ func TestChatReopensOriginalInstalledExecution(t *testing.T) {
 				nested = data
 			}
 		}
-		var receipt model.WorkspaceWriteResult
+		var receipt model.LibraryWriteResult
 		if direct.ScriptReceiptID == "" || json.Unmarshal([]byte(direct.Output), &receipt) != nil || receipt.Status != "committed" || len(receipt.Items) != 3 || receipt.Items[0].Action != "checkRow" || receipt.Items[0].Status != "unchanged" || receipt.Items[0].RowID == "" || receipt.Items[1].RowID == "" || receipt.Items[1].RowID != receipt.Items[2].RowID || receipt.Items[2].Action != "delete" {
 			t.Fatalf("reopened original result: %s, ID %s", direct.Output, direct.ScriptReceiptID)
 		}
@@ -192,7 +192,7 @@ func TestChatReopensOriginalInstalledExecution(t *testing.T) {
 				if record.Name == "table.batch" {
 					proof = record.ParentID
 					if id == direct.ScriptReceiptID {
-						var original model.WorkspaceWriteResult
+						var original model.LibraryWriteResult
 						if json.Unmarshal([]byte(record.Output), &original) != nil || original.RequestID != receipt.RequestID {
 							t.Fatal("unrelated write receipt", record.Output)
 						}

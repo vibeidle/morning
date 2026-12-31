@@ -72,9 +72,9 @@ type IdentityContentItem struct {
 	Summary           string
 	UpdatedAt         time.Time
 	ViaAccountURIs    []string
-	NodeID            base.WorkspaceNodeID
+	NodeID            base.LibraryNodeID
 	Path              string
-	RowID             base.WorkspaceRowID
+	RowID             base.LibraryRowID
 	FieldNames        []string
 	PreviewFields     []IdentityReferencePreviewField
 	SourceMessageURI  string
@@ -112,7 +112,7 @@ type IdentityContentCursor struct {
 	KeywordHash    string `json:"kw"`
 	MemberSetHash  string `json:"m"`
 	IsAdmin        bool   `json:"a"`
-	CanWorkspace   bool   `json:"w"`
+	CanLibrary     bool   `json:"w"`
 	UpdatedUnixMic *int64 `json:"t"`
 	ItemKind       string `json:"ik"`
 	ResourceKey    string `json:"rk"`
@@ -124,11 +124,11 @@ func contentKeywordHash(keyword string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-func contentCursorMAC(secret []byte, targetURI, scope, kind, kwHash, memberHash string, isAdmin, canWorkspace bool, updatedUs int64, itemKind, resourceKey string) string {
+func contentCursorMAC(secret []byte, targetURI, scope, kind, kwHash, memberHash string, isAdmin, canLibrary bool, updatedUs int64, itemKind, resourceKey string) string {
 	mac := hmac.New(sha256.New, secret)
 	for _, part := range []string{
 		"1", targetURI, scope, kind, kwHash, memberHash,
-		strconv.FormatBool(isAdmin), strconv.FormatBool(canWorkspace),
+		strconv.FormatBool(isAdmin), strconv.FormatBool(canLibrary),
 		strconv.FormatInt(updatedUs, 10), itemKind, resourceKey,
 	} {
 		_, _ = mac.Write([]byte(part))
@@ -138,10 +138,10 @@ func contentCursorMAC(secret []byte, targetURI, scope, kind, kwHash, memberHash 
 }
 
 // EncodeIdentityContentCursor serializes a signed, scope-bound descending content cursor.
-func EncodeIdentityContentCursor(secret []byte, targetURI, scope, kind, keyword, memberHash string, isAdmin, canWorkspace bool, updatedAt time.Time, itemKind, resourceKey string) string {
+func EncodeIdentityContentCursor(secret []byte, targetURI, scope, kind, keyword, memberHash string, isAdmin, canLibrary bool, updatedAt time.Time, itemKind, resourceKey string) string {
 	us := updatedAt.UTC().UnixMicro()
 	kwHash := contentKeywordHash(keyword)
-	sig := contentCursorMAC(secret, targetURI, scope, kind, kwHash, memberHash, isAdmin, canWorkspace, us, itemKind, resourceKey)
+	sig := contentCursorMAC(secret, targetURI, scope, kind, kwHash, memberHash, isAdmin, canLibrary, us, itemKind, resourceKey)
 	raw, _ := json.Marshal(IdentityContentCursor{
 		Version:        1,
 		TargetURI:      targetURI,
@@ -150,7 +150,7 @@ func EncodeIdentityContentCursor(secret []byte, targetURI, scope, kind, keyword,
 		KeywordHash:    kwHash,
 		MemberSetHash:  memberHash,
 		IsAdmin:        isAdmin,
-		CanWorkspace:   canWorkspace,
+		CanLibrary:     canLibrary,
 		UpdatedUnixMic: &us,
 		ItemKind:       itemKind,
 		ResourceKey:    resourceKey,
@@ -160,7 +160,7 @@ func EncodeIdentityContentCursor(secret []byte, targetURI, scope, kind, keyword,
 }
 
 // DecodeIdentityContentCursor validates and decodes a content cursor against the current query scope and permissions.
-func DecodeIdentityContentCursor(secret []byte, token, targetURI, scope, kind, keyword, memberHash string, isAdmin, canWorkspace bool) (IdentityContentCursor, error) {
+func DecodeIdentityContentCursor(secret []byte, token, targetURI, scope, kind, keyword, memberHash string, isAdmin, canLibrary bool) (IdentityContentCursor, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(token)
 	if err != nil {
 		return IdentityContentCursor{}, errors.ErrInvalidArgument.New("Invalid content cursor")
@@ -172,11 +172,11 @@ func DecodeIdentityContentCursor(secret []byte, token, targetURI, scope, kind, k
 	kwHash := contentKeywordHash(keyword)
 	if c.Version != 1 || c.TargetURI != targetURI || c.Scope != scope || c.Kind != kind ||
 		c.KeywordHash != kwHash || c.MemberSetHash != memberHash ||
-		c.IsAdmin != isAdmin || c.CanWorkspace != canWorkspace ||
+		c.IsAdmin != isAdmin || c.CanLibrary != canLibrary ||
 		c.UpdatedUnixMic == nil || c.ItemKind == "" || c.ResourceKey == "" {
 		return IdentityContentCursor{}, errors.ErrInvalidArgument.New("Invalid content cursor")
 	}
-	expected := contentCursorMAC(secret, targetURI, scope, kind, kwHash, memberHash, isAdmin, canWorkspace, *c.UpdatedUnixMic, c.ItemKind, c.ResourceKey)
+	expected := contentCursorMAC(secret, targetURI, scope, kind, kwHash, memberHash, isAdmin, canLibrary, *c.UpdatedUnixMic, c.ItemKind, c.ResourceKey)
 	if !hmac.Equal([]byte(c.Sig), []byte(expected)) {
 		return IdentityContentCursor{}, errors.ErrInvalidArgument.New("Invalid content cursor")
 	}

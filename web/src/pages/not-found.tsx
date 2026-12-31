@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Page, PageHeader } from "@/components/layout/app-layout";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/display";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 export default function NotFoundPage() {
   return (

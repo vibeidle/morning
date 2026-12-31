@@ -1,5 +1,5 @@
 import type { Schemas } from "@/lib/api";
-import type { FieldInfo, Table } from "@/lib/workspace-rows";
+import type { FieldInfo, Table } from "@/lib/library-rows";
 
 export const AUTO_LONG_TEXT_SAMPLE_LIMIT = 50;
 

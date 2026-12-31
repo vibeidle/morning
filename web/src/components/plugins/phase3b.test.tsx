@@ -7,7 +7,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatPluginPeek, ChatPluginPeekContext, formatFixWithChatPrompt } from "@/components/chat-plugin-peek";
-import { ProductCard } from "@/components/chat-workspace-result";
+import { ProductCard } from "@/components/chat-library-result";
 import { PluginWidgetCard } from "@/components/dashboard/plugin-widget-card";
 import { WidgetConfigDialog } from "@/components/dashboard/widget-config-dialog";
 import { EntityDetailPanels } from "@/components/plugins/entity-detail-panels";
@@ -17,9 +17,9 @@ import { TableToolbarPluginActions } from "@/components/plugins/table-plugin-act
 import { PluginTableView } from "@/components/table/plugin-table-view";
 import { ViewTabs } from "@/components/table/view-tabs";
 import { client, type Principal, type Schemas } from "@/lib/api";
-import { isProductCardCall, originalCall } from "@/lib/chat-workspace-history";
+import { isProductCardCall, originalCall } from "@/lib/chat-library-history";
 import { isActionMountAccepted, isPagePinned, isPanelMountAccepted } from "@/lib/plugins";
-import type { Table, View } from "@/lib/workspace-rows";
+import type { Table, View } from "@/lib/library-rows";
 import { pt } from "@/locales/plugins";
 
 vi.mock("@tanstack/react-router", () => ({
@@ -36,7 +36,7 @@ const sessionState: { user?: Principal; isAdmin: boolean } = {
     allChannelsReadOnly: false,
     channelAccess: true,
     morningAccess: true,
-    workspaceRead: true,
+    libraryRead: true,
     channelPermissions: [],
   },
   isAdmin: true,

@@ -465,13 +465,13 @@ export const httpOp: BridgeOpHandler = async (data, ctx) => {
   }
 
   if (kind === "table.getSchema") {
-    return callHttp("GET", "/api/v1/workspace/tables/{id}", ctx, { params: { path: { id: assertTableScope(data, ctx, false) } } });
+    return callHttp("GET", "/api/v1/library/tables/{id}", ctx, { params: { path: { id: assertTableScope(data, ctx, false) } } });
   }
 
   if (kind === "table.queryWindow" || kind === "table.queryStats") {
     const id = assertTableScope(data, ctx, false);
     if (data.query !== undefined && !isPlainObject(data.query)) throw new Error("Query must be a plain object.");
-    const url = kind === "table.queryWindow" ? "/api/v1/workspace/tables/{id}/rows/window" : "/api/v1/workspace/tables/{id}/rows/query";
+    const url = kind === "table.queryWindow" ? "/api/v1/library/tables/{id}/rows/window" : "/api/v1/library/tables/{id}/rows/query";
     return callHttp("POST", url, ctx, { params: { path: { id } }, body: (data.query ?? {}) as Schemas["http.TableWindowReq"] });
   }
 
@@ -481,14 +481,14 @@ export const httpOp: BridgeOpHandler = async (data, ctx) => {
     const body = { ...data.payload };
     const op = typeof body.op === "string" ? body.op : undefined;
     delete body.op;
-    if (op === "insert" || (!op && Array.isArray(body.rows))) return callHttp("POST", "/api/v1/workspace/tables/{id}/rows", ctx, { params: { path: { id } }, body });
+    if (op === "insert" || (!op && Array.isArray(body.rows))) return callHttp("POST", "/api/v1/library/tables/{id}/rows", ctx, { params: { path: { id } }, body });
     if (op === "delete" || (!op && (Array.isArray(body.rowIDs) || body.filter !== undefined))) {
       if (target.kind === "plugin") {
         await confirmPluginBulkDelete(target.name, id, body, ctx.signal);
       }
-      return callHttp("POST", "/api/v1/workspace/tables/{id}/rows/delete", ctx, { params: { path: { id } }, body });
+      return callHttp("POST", "/api/v1/library/tables/{id}/rows/delete", ctx, { params: { path: { id } }, body });
     }
-    return callHttp("PATCH", "/api/v1/workspace/tables/{id}/rows", ctx, { params: { path: { id } }, body });
+    return callHttp("PATCH", "/api/v1/library/tables/{id}/rows", ctx, { params: { path: { id } }, body });
   }
 
   if (kind === "request") {
@@ -502,7 +502,7 @@ export const httpOp: BridgeOpHandler = async (data, ctx) => {
       if (sendMatch) {
         await confirmPluginSendMessage(target.name, decodeURIComponent(sendMatch[1]), data.body, ctx.signal);
       }
-      const bulkDelMatch = /^\/api\/v1\/workspace\/tables\/([^/]+)\/rows\/delete\/?$/.exec(normalizedPath);
+      const bulkDelMatch = /^\/api\/v1\/library\/tables\/([^/]+)\/rows\/delete\/?$/.exec(normalizedPath);
       if (bulkDelMatch) {
         await confirmPluginBulkDelete(target.name, decodeURIComponent(bulkDelMatch[1]), data.body, ctx.signal);
       }

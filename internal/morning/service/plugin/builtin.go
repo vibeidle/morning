@@ -187,14 +187,14 @@ func invalidBuiltinTemplate(err error) bool {
 	if errors.Is(err, errors.ErrInvalidArgument) {
 		return true
 	}
-	if failure, ok := stderrors.AsType[*model.WorkspaceError](err); ok {
+	if failure, ok := stderrors.AsType[*model.LibraryError](err); ok {
 		toolErr := failure.ToolError()
 		return errors.Is(toolErr, errors.ErrInvalidArgument) || errors.Is(toolErr, errors.ErrContentTooLarge)
 	}
 	return false
 }
 
-func mergeBuiltinRow(embedded model.PluginPackage, persisted *model.PluginPackage, pool base.WorkspaceNodeID) model.PluginPackage {
+func mergeBuiltinRow(embedded model.PluginPackage, persisted *model.PluginPackage, pool base.LibraryNodeID) model.PluginPackage {
 	row := embedded
 	row.Builtin = true
 	row.Origin = model.PluginOriginBuiltin
@@ -226,7 +226,7 @@ func mergeBuiltinRow(embedded model.PluginPackage, persisted *model.PluginPackag
 	return row
 }
 
-func mergeBuiltinTx(tx *db.WorkspaceTx, embedded model.PluginPackage) (model.PluginPackage, error) {
+func mergeBuiltinTx(tx *db.LibraryTx, embedded model.PluginPackage) (model.PluginPackage, error) {
 	var persisted *model.PluginPackage
 	if existing, err := tx.PluginPackage(embedded.Name); err == nil {
 		persisted = &existing
@@ -247,7 +247,7 @@ func (s *Service) packageRow(ctx context.Context, name string) (model.PluginPack
 	}
 	if embedded, ok := active[name]; ok {
 		var row model.PluginPackage
-		err := s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+		err := s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 			var err error
 			row, err = mergeBuiltinTx(tx, embedded.row)
 			return err
@@ -289,8 +289,8 @@ func (s *Service) packages(ctx context.Context) ([]model.PluginPackage, error) {
 		after = rows[len(rows)-1].Name
 	}
 	if len(active) > 0 {
-		pools := make(map[string]base.WorkspaceNodeID, len(active))
-		err := s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+		pools := make(map[string]base.LibraryNodeID, len(active))
+		err := s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 			for name := range active {
 				pool, err := tx.PluginPool(name)
 				if err != nil {
@@ -330,6 +330,9 @@ func (s *Service) Initialize(ctx context.Context) error {
 	if err := s.cleanupRemovedBuiltins(ctx); err != nil {
 		return err
 	}
+	if err := s.upgradeLegacyBoardPlugins(ctx); err != nil {
+		return err
+	}
 	if err := s.reconcileDiskPackages(ctx, false); err != nil {
 		return err
 	}
@@ -339,7 +342,7 @@ func (s *Service) Initialize(ctx context.Context) error {
 	}
 	for _, failure := range failures {
 		xlog.WithError(zerolog.Ctx(ctx).Warn(), failure.err).Str("package", failure.name).Msg("Skip invalid built-in plugin package")
-		if err := s.store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := s.store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if err := w.DeletePluginAutomations(failure.name); err != nil {
 				return err
 			}
@@ -354,7 +357,7 @@ func (s *Service) Initialize(ctx context.Context) error {
 			return err
 		}
 		b := active[name].bundle
-		syncAndIndex := func(w *db.WorkspaceTx) error {
+		syncAndIndex := func(w *db.LibraryTx) error {
 			persisted, lookupErr := w.PluginPackage(name)
 			if lookupErr != nil && !errors.Is(lookupErr, errors.ErrNotFound) {
 				return lookupErr
@@ -391,23 +394,23 @@ func (s *Service) Initialize(ctx context.Context) error {
 			return w.IndexPlugin(row, b)
 		}
 		if !row.Enabled || len(b.Manifest.Templates) == 0 {
-			if err := s.store.WorkspaceWrite(ctx, syncAndIndex); err != nil {
+			if err := s.store.LibraryWrite(ctx, syncAndIndex); err != nil {
 				return err
 			}
 			continue
 		}
-		err = s.publishTemplates(ctx, b, row.PoolNodeID, false, func(tx *db.WorkspaceTx, pool base.WorkspaceNodeID) error {
+		err = s.publishTemplates(ctx, b, row.PoolNodeID, false, func(tx *db.LibraryTx, pool base.LibraryNodeID) error {
 			row.PoolNodeID = pool
 			return syncAndIndex(tx)
 		})
 		if errors.Is(err, ErrTargetMissing) {
-			err = s.store.WorkspaceWrite(ctx, syncAndIndex)
+			err = s.store.LibraryWrite(ctx, syncAndIndex)
 		}
 		if err != nil {
 			if invalidBuiltinTemplate(err) && ctx.Err() == nil {
 				xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Str("package", name).Msg("Skip built-in plugin with invalid template")
 				s.quarantineBuiltin(name)
-				if cleanErr := s.store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+				if cleanErr := s.store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 					if err := w.DeletePluginAutomations(name); err != nil {
 						return err
 					}
@@ -426,7 +429,7 @@ func (s *Service) Initialize(ctx context.Context) error {
 // cleanupRemovedBuiltins removes retired built-in packages (such as "today") from legacy databases
 // without affecting user-installed third-party packages of the same name.
 func (s *Service) cleanupRemovedBuiltins(ctx context.Context) error {
-	return s.store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+	return s.store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 		existing, err := w.PluginPackage("today")
 		if err != nil {
 			if !errors.Is(err, errors.ErrNotFound) {

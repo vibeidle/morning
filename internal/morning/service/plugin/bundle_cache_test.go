@@ -990,13 +990,13 @@ func TestCachedManifestReturnedCopiesAreIsolated(t *testing.T) {
 				Tools: map[string]model.PluginTool{
 					"plain": {
 						Script:       "plain.js",
-						Description:  "No workspace params",
+						Description:  "No library params",
 						InputSchema:  jsontext.Value(`{"type":"object","properties":{"q":{"type":"string"}}}`),
 						OutputSchema: jsontext.Value(`{"type":"object","properties":{"ok":{"type":"boolean"}}}`),
 					},
 					"bound": {
 						Script:       "bound.js",
-						Description:  "With workspace param",
+						Description:  "With library param",
 						Parameters:   map[string]string{"doc": "file"},
 						InputSchema:  jsontext.Value(`{"type":"object","properties":{}}`),
 						OutputSchema: jsontext.Value(`{"type":"object","properties":{"ok":{"type":"boolean"}}}`),

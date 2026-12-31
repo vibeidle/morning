@@ -81,7 +81,7 @@ function renderBotApp(initialUrl = "/bots/new") {
   const attentionRoute = createRoute({ getParentRoute: () => app, path: "/attention", component: () => <div>Attention</div> });
   const outboxRoute = createRoute({ getParentRoute: () => app, path: "/outbox", component: () => <div>Outbox</div> });
   const runsRoute = createRoute({ getParentRoute: () => app, path: "/runs", component: () => <div>Runs</div> });
-  const workspaceRoute = createRoute({ getParentRoute: () => app, path: "/workspace", component: () => <div>Workspace</div> });
+  const libraryRoute = createRoute({ getParentRoute: () => app, path: "/library", component: () => <div>Library</div> });
   const assistantRoute = createRoute({ getParentRoute: () => app, path: "/assistant", component: () => <div>Assistant</div> });
 
   const router = createRouter({
@@ -95,7 +95,7 @@ function renderBotApp(initialUrl = "/bots/new") {
         attentionRoute,
         outboxRoute,
         runsRoute,
-        workspaceRoute,
+        libraryRoute,
         assistantRoute,
       ]),
     ]),
@@ -306,8 +306,8 @@ describe("W3 BotNewPage minimal 2-step guided flow & D-29 edit compatibility", (
       if (path === "/api/v1/models") return ok({ items: [{ info: { id: "fast", name: "Fast" } }] });
       if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
       if (path === "/api/v1/runs") return ok({ items: [], runs: [], queued: [], unrecordedTerminals: [], pagination: {} });
-      if (path === "/api/v1/workspace/files/read") throw new ApiError(404, "not_found", "not found");
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files/read") throw new ApiError(404, "not_found", "not found");
+      if (path === "/api/v1/library/files/list") return ok([]);
       return ok({ items: [] });
     }) as never);
     vi.spyOn(client, "PATCH").mockImplementation((async (_path: string, init?: { body?: Record<string, unknown> }) => {
@@ -348,7 +348,7 @@ describe("W3 BotNewPage minimal 2-step guided flow & D-29 edit compatibility", (
         });
       }
       if (path === "/api/v1/directory") return ok({ items: [] });
-      if (path === "/api/v1/workspace/nodes") {
+      if (path === "/api/v1/library/nodes") {
         return ok([{ id: "doc_1", name: "客服手册", path: "/规程/客服手册", kind: "document" }]);
       }
       return ok({ items: [] });
@@ -387,6 +387,6 @@ describe("W3 BotNewPage minimal 2-step guided flow & D-29 edit compatibility", (
     await waitFor(() => expect(postCalls).toHaveLength(1));
     const soul = String(postCalls[0].body?.soul ?? "");
     expect(soul).toContain("/review-skill");
-    expect(soul).toContain("@[客服手册](workspace://");
+    expect(soul).toContain("@[客服手册](library://");
   });
 });

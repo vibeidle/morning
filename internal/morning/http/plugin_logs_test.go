@@ -109,10 +109,10 @@ func TestPluginLogsEndpointAdminOnlyAndViewDenied(t *testing.T) {
 		}
 
 		accounts.principal.Store(&auth.Principal{
-			Subject:       "viewer-key",
-			Kind:          auth.APIKey,
-			APIKeyID:      "viewer-key",
-			WorkspaceRead: true,
+			Subject:     "viewer-key",
+			Kind:        auth.APIKey,
+			APIKeyID:    "viewer-key",
+			LibraryRead: true,
 		})
 		nonAdminReq := httptest.NewRequest(http.MethodGet, "/api/v1/plugins/demo-logs/logs", nil)
 		nonAdminReq.Header.Set("Authorization", "Bearer viewer")

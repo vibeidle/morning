@@ -2310,7 +2310,7 @@ func TestChatMCPR2WarningBudgetAndConcurrentReapplyRejection(t *testing.T) {
 			t.Fatalf("R3 M3 350-tool update err = %v, want Correctable(PreDispatchError(ErrInvalidArgument))", err350)
 		}
 
-		longURL := ts.URL + "/mcp?workspace=" + strings.Repeat("a", 2100)
+		longURL := ts.URL + "/mcp?library=" + strings.Repeat("a", 2100)
 		var urlChangeErr error
 		wrapped.firedGet.Store(false)
 		wrapped.onAfterGet = func(rctx context.Context, id base.MCPServerID) {

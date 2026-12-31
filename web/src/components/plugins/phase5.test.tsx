@@ -19,7 +19,7 @@ import { client, type Principal, type Schemas } from "@/lib/api";
 import { formatPromptPlainText, parsePluginMentionURI, parsePromptSegments } from "@/lib/prompt-mentions";
 import { httpOp } from "@/lib/view-bridge/ops/http";
 import type { BridgeOpContext } from "@/lib/view-bridge/types";
-import { workspaceLink } from "@/lib/workspace";
+import { libraryLink } from "@/lib/library";
 import { pt } from "@/locales/plugins";
 
 const routerMocks = {
@@ -44,7 +44,7 @@ const sessionState: { user?: Principal; isAdmin: boolean } = {
     allChannelsReadOnly: false,
     channelAccess: true,
     morningAccess: true,
-    workspaceRead: true,
+    libraryRead: true,
     channelPermissions: [],
   },
   isAdmin: true,
@@ -79,7 +79,7 @@ afterEach(() => {
     allChannelsReadOnly: false,
     channelAccess: true,
     morningAccess: true,
-    workspaceRead: true,
+    libraryRead: true,
     channelPermissions: [],
   };
 });
@@ -359,7 +359,7 @@ describe("Phase 5: Plugin Board, Export, InUse, Community Catalog, and @Plugin M
       }
       if (url === "/api/v1/bots") return ok({ items: [] });
       if (url === "/api/v1/directory") return ok({ items: [] });
-      if (url === "/api/v1/workspace/nodes") return ok([]);
+      if (url === "/api/v1/library/nodes") return ok([]);
       return ok({});
     }) as typeof client.GET);
 
@@ -407,7 +407,7 @@ describe("Phase 5: Plugin Board, Export, InUse, Community Catalog, and @Plugin M
   });
 
   it("M3 & M9: allows read-only table bridge ops on page slot for bound/template tables, blocks unbound/writes, and resolves /plugins/<name>/<pageID> links", async () => {
-    expect(workspaceLink("/plugins/ops-board/main")).toBe("/plugins/ops-board/main");
+    expect(libraryLink("/plugins/ops-board/main")).toBe("/plugins/ops-board/main");
 
     const postSpy = vi.spyOn(client, "POST").mockResolvedValue(ok({ items: [{ values: { value: 42 } }] }) as never);
     const makeCtx = (): BridgeOpContext => ({
@@ -458,7 +458,7 @@ describe("Phase 5: Plugin Board, Export, InUse, Community Catalog, and @Plugin M
     );
     expect(res).toEqual({ items: [{ values: { value: 42 } }] });
     expect(postSpy).toHaveBeenCalledWith(
-      "/api/v1/workspace/tables/{id}/rows/query",
+      "/api/v1/library/tables/{id}/rows/query",
       expect.objectContaining({ params: { path: { id: "node_bound_1" } } }),
     );
 

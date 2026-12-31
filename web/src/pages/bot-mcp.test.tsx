@@ -225,7 +225,7 @@ function renderApp(initialUrl: string) {
   const outboxRoute = createRoute({ getParentRoute: () => app, path: "/outbox", component: () => <div>Outbox</div> });
   const runsRoute = createRoute({ getParentRoute: () => app, path: "/runs", component: () => <div>Runs</div> });
   const eventsRoute = createRoute({ getParentRoute: () => app, path: "/events", component: () => <div>Events</div> });
-  const workspaceRoute = createRoute({ getParentRoute: () => app, path: "/workspace", component: () => <div>Workspace</div> });
+  const libraryRoute = createRoute({ getParentRoute: () => app, path: "/library", component: () => <div>Library</div> });
   const assistantRoute = createRoute({ getParentRoute: () => app, path: "/assistant", component: () => <div>Assistant</div> });
 
   const router = createRouter({
@@ -244,7 +244,7 @@ function renderApp(initialUrl: string) {
         outboxRoute,
         runsRoute,
         eventsRoute,
-        workspaceRoute,
+        libraryRoute,
         assistantRoute,
       ]),
     ]),
@@ -291,8 +291,8 @@ describe("Bot MCP detail, full-page binding (/bots/$botID/mcp), and BotNew colla
         });
       }
       if (path === "/api/v1/runs") return ok({ runs: [], queued: [], items: [], pagination: {} });
-      if (path === "/api/v1/workspace/files") return ok({ id: "ws_1", path: "/bots/customer-support/SOUL", kind: "document", etag: "e1", content: "# 客户支持" });
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files") return ok({ id: "ws_1", path: "/bots/customer-support/SOUL", kind: "document", etag: "e1", content: "# 客户支持" });
+      if (path === "/api/v1/library/files/list") return ok([]);
       if (path === "/api/v1/mcp-servers") return ok({ items: [kbServer, ticketServer] });
       if (path === "/api/v1/mcp-servers/{id}") {
         const id = init?.params?.path?.id;
@@ -377,8 +377,8 @@ describe("Bot MCP detail, full-page binding (/bots/$botID/mcp), and BotNew colla
       if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
       if (path === "/api/v1/runs") return ok({ runs: [], queued: [], items: [], pagination: {} });
       if (path === "/api/v1/models") return ok({ items: [{ info: { id: "fast-model", name: "Fast Model" } }] });
-      if (path === "/api/v1/workspace/files") return ok({ id: "ws_1", path: "/bots/customer-support/SOUL", kind: "document", etag: "e1", content: "# 客户支持" });
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files") return ok({ id: "ws_1", path: "/bots/customer-support/SOUL", kind: "document", etag: "e1", content: "# 客户支持" });
+      if (path === "/api/v1/library/files/list") return ok([]);
       if (path === "/api/v1/mcp-servers") return ok({ items: [ticketServer] });
       if (path === "/api/v1/mcp-servers/{id}") {
         return ok(init?.params?.path?.id === "mcp_tickets" ? ticketDetail : kbDetail);
@@ -701,8 +701,8 @@ describe("Bot MCP detail, full-page binding (/bots/$botID/mcp), and BotNew colla
       if (path === "/api/v1/bots/{botID}") return ok(currentBot);
       if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
       if (path === "/api/v1/runs") return ok({ runs: [], queued: [], items: [], pagination: {} });
-      if (path === "/api/v1/workspace/files") return ok({ id: "ws_1", path: "/bots/customer-support/SOUL", kind: "document", etag: "e1", content: "# 客户支持" });
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files") return ok({ id: "ws_1", path: "/bots/customer-support/SOUL", kind: "document", etag: "e1", content: "# 客户支持" });
+      if (path === "/api/v1/library/files/list") return ok([]);
       if (path === "/api/v1/mcp-servers") return ok({ items: [ticketServer] });
       if (path === "/api/v1/mcp-servers/{id}") return ok(ticketDetail);
       return ok({ items: [] });
@@ -766,8 +766,8 @@ describe("Bot MCP detail, full-page binding (/bots/$botID/mcp), and BotNew colla
       if (path === "/api/v1/bots/{botID}") return ok(bot);
       if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
       if (path === "/api/v1/runs") return ok({ runs: [], queued: [], items: [], pagination: {} });
-      if (path === "/api/v1/workspace/files") return ok({ id: "ws_1", path: "/bots/customer-support/SOUL", kind: "document", etag: "e1", content: "# 客户支持" });
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files") return ok({ id: "ws_1", path: "/bots/customer-support/SOUL", kind: "document", etag: "e1", content: "# 客户支持" });
+      if (path === "/api/v1/library/files/list") return ok([]);
       if (path === "/api/v1/mcp-servers") return ok({ items: [largeServer] });
       if (path === "/api/v1/mcp-servers/{id}") return ok(largeDetail);
       return ok({ items: [] });

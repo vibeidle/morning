@@ -1,11 +1,11 @@
 import { expect, test, type APIRequestContext, type Locator } from "@playwright/test";
-import { workspaceEnglish as labels } from "../src/locales/workspace";
+import { libraryEnglish as labels } from "../src/locales/library";
 import { ADMIN_KEY } from "./env";
 
 type Created = { items: { nodeID: string }[] };
 
-async function workspace<Data>(request: APIRequestContext, path: string, data?: unknown) {
-  const response = await request.fetch(`/api/v1/workspace${path}`, {
+async function library<Data>(request: APIRequestContext, path: string, data?: unknown) {
+  const response = await request.fetch(`/api/v1/library${path}`, {
     method: data === undefined ? "GET" : "POST",
     headers: { Authorization: `Bearer ${ADMIN_KEY}` },
     data,
@@ -38,13 +38,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768
 
       test("selects full rows via gutter click and keeps row menu distinct from boolean checkboxes", async ({ page, request }) => {
         const name = `Checkbox review ${crypto.randomUUID().slice(0, 8)}`;
-        const { items: [{ nodeID }] } = await workspace<Created>(request, "/tables", { path: `/${name}.data`, fields: [
+        const { items: [{ nodeID }] } = await library<Created>(request, "/tables", { path: `/${name}.data`, fields: [
           { name: "Name", kind: "text", primary: true },
           { name: "Confirmed", kind: "checkbox" },
         ] });
-        await workspace(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Quarterly review", Confirmed: true }] });
-        await page.goto(`/workspace?k=${encodeURIComponent(ADMIN_KEY)}`);
-        await page.goto(`/workspace?nodeID=${nodeID}`);
+        await library(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Quarterly review", Confirmed: true }] });
+        await page.goto(`/library?k=${encodeURIComponent(ADMIN_KEY)}`);
+        await page.goto(`/library?nodeID=${nodeID}`);
 
         const row = page.getByRole("row").filter({ hasText: "Quarterly review" });
         const gutter = row.locator("[data-row-gutter]");
@@ -72,14 +72,14 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768
 
 test("fits table controls and limits hover actions to the hovered row", async ({ page, request }) => {
   const name = `Customer review ${crypto.randomUUID().slice(0, 8)}`;
-  const { items: [{ nodeID }] } = await workspace<Created>(request, "/tables", { path: `/${name}`, initialView: { name: "All customers" }, fields: [
+  const { items: [{ nodeID }] } = await library<Created>(request, "/tables", { path: `/${name}`, initialView: { name: "All customers" }, fields: [
     { name: "Name", kind: "text", primary: true },
     ...Array.from({ length: 6 }, (_, index) => ({ name: `Property ${index + 1}`, kind: "text" })),
   ] });
-  await workspace(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Quarterly review 季度回访" }, { Name: "Renewal 续约" }, { Name: "Exploration 探索" }] });
-  for (const view of ["Customers who may renew", "Customers who need follow-up", "Recent customer changes", "Archived customers"]) await workspace(request, `/tables/${nodeID}/views`, { name: view });
-  await page.goto(`/workspace?k=${encodeURIComponent(ADMIN_KEY)}`);
-  await page.goto(`/workspace?nodeID=${nodeID}`);
+  await library(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Quarterly review 季度回访" }, { Name: "Renewal 续约" }, { Name: "Exploration 探索" }] });
+  for (const view of ["Customers who may renew", "Customers who need follow-up", "Recent customer changes", "Archived customers"]) await library(request, `/tables/${nodeID}/views`, { name: view });
+  await page.goto(`/library?k=${encodeURIComponent(ADMIN_KEY)}`);
+  await page.goto(`/library?nodeID=${nodeID}`);
   const title = page.getByRole("heading", { name });
   const primary = page.getByRole("columnheader", { name: /Name/ });
   const tab = page.getByRole("tab", { name: "All customers", selected: true });
@@ -138,13 +138,13 @@ test("fits table controls and limits hover actions to the hovered row", async ({
 
 test("keeps the row actions hit-testable beside the pinned Name at both scroll positions", async ({ page, request }) => {
   const name = `Gutter review ${crypto.randomUUID().slice(0, 8)}`;
-  const { items: [{ nodeID }] } = await workspace<Created>(request, "/tables", { path: `/${name}.data`, fields: [
+  const { items: [{ nodeID }] } = await library<Created>(request, "/tables", { path: `/${name}.data`, fields: [
     { name: "Name", kind: "text", primary: true },
     ...Array.from({ length: 10 }, (_, index) => ({ name: `Property ${index + 1}`, kind: "text" })),
   ] });
-  await workspace(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Quarterly review 季度回访" }] });
-  await page.goto(`/workspace?k=${encodeURIComponent(ADMIN_KEY)}`);
-  await page.goto(`/workspace?nodeID=${nodeID}`);
+  await library(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Quarterly review 季度回访" }] });
+  await page.goto(`/library?k=${encodeURIComponent(ADMIN_KEY)}`);
+  await page.goto(`/library?nodeID=${nodeID}`);
   const grid = page.getByRole("grid", { name });
   const scroller = grid.locator("..");
   const primary = grid.getByRole("columnheader", { name: /^Name/ });
@@ -180,11 +180,11 @@ test("keeps the row actions hit-testable beside the pinned Name at both scroll p
 
 test("shows the full names of overflowed views", async ({ page, request }) => {
   const name = `View review ${crypto.randomUUID().slice(0, 8)}`;
-  const { items: [{ nodeID }] } = await workspace<Created>(request, "/tables", { path: `/${name}.data` });
+  const { items: [{ nodeID }] } = await library<Created>(request, "/tables", { path: `/${name}.data` });
   const names = Array.from({ length: 6 }, (_, index) => `Long cohort view for families · 家庭回访 · ${index + 1}`);
-  for (const view of names) await workspace(request, `/tables/${nodeID}/views`, { name: view });
-  await page.goto(`/workspace?k=${encodeURIComponent(ADMIN_KEY)}`);
-  await page.goto(`/workspace?nodeID=${nodeID}`);
+  for (const view of names) await library(request, `/tables/${nodeID}/views`, { name: view });
+  await page.goto(`/library?k=${encodeURIComponent(ADMIN_KEY)}`);
+  await page.goto(`/library?nodeID=${nodeID}`);
   await page.getByRole("button", { name: moreViews }).click();
   const item = page.getByRole("menuitem", { name: names.at(-1), exact: true });
   await expect(item).toBeVisible();
@@ -198,12 +198,12 @@ test("shows the full names of overflowed views", async ({ page, request }) => {
 
 test("focuses only Cancel with the full-token outline in the lossy type confirmation", async ({ page, request }) => {
   const name = `Type review ${crypto.randomUUID().slice(0, 8)}`;
-  const { items: [{ nodeID }] } = await workspace<Created>(request, "/tables", { path: `/${name}.data`, fields: [
+  const { items: [{ nodeID }] } = await library<Created>(request, "/tables", { path: `/${name}.data`, fields: [
     { name: "Name", kind: "text", primary: true }, { name: "Notes", kind: "text" },
   ] });
-  await workspace(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Quarterly review", Notes: "Keep this note" }] });
-  await page.goto(`/workspace?k=${encodeURIComponent(ADMIN_KEY)}`);
-  await page.goto(`/workspace?nodeID=${nodeID}`);
+  await library(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Quarterly review", Notes: "Keep this note" }] });
+  await page.goto(`/library?k=${encodeURIComponent(ADMIN_KEY)}`);
+  await page.goto(`/library?nodeID=${nodeID}`);
   await page.getByRole("button", { name: /^Notes ·/ }).click();
   await page.getByRole("menuitem", { name: typeText }).click();
   await page.getByRole("menuitemradio", { name: labels.number, exact: true }).click();
@@ -233,12 +233,12 @@ for (const [theme, shadow] of [
   test(`uses the dialog shadow and sample spacing for a lossy change in ${theme} mode`, async ({ page, request }) => {
     await page.emulateMedia({ colorScheme: theme });
     const name = `Conversion review ${crypto.randomUUID().slice(0, 8)}`;
-    const { items: [{ nodeID }] } = await workspace<Created>(request, "/tables", { path: `/${name}.data`, fields: [
+    const { items: [{ nodeID }] } = await library<Created>(request, "/tables", { path: `/${name}.data`, fields: [
       { name: "Name", kind: "text", primary: true }, { name: "Notes", kind: "text" },
     ] });
-    await workspace(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Quarterly review", Notes: "Keep this note" }] });
-    await page.goto(`/workspace?k=${encodeURIComponent(ADMIN_KEY)}`);
-    await page.goto(`/workspace?nodeID=${nodeID}`);
+    await library(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Quarterly review", Notes: "Keep this note" }] });
+    await page.goto(`/library?k=${encodeURIComponent(ADMIN_KEY)}`);
+    await page.goto(`/library?nodeID=${nodeID}`);
     await page.getByRole("button", { name: /^Notes ·/ }).click();
     await page.getByRole("menuitem", { name: typeText }).click();
     await page.getByRole("menuitemradio", { name: labels.number, exact: true }).click();
@@ -258,13 +258,13 @@ for (const width of [1440, 1024]) for (const entry of ["pointer", "keyboard"] as
   test(`lays out multi-line peek values opened by ${entry} at ${width}px`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 768 });
     const name = `Peek review ${crypto.randomUUID().slice(0, 8)}`;
-    const { items: [{ nodeID }] } = await workspace<Created>(request, "/tables", { path: `/${name}.data`, fields: [
+    const { items: [{ nodeID }] } = await library<Created>(request, "/tables", { path: `/${name}.data`, fields: [
       { name: "Name", kind: "text", primary: true }, { name: "Notes", kind: "text" }, { name: "Next contact", kind: "text" },
     ] });
     const notes = "Follow up 季度回访\n\nSend a summary.\nReview the schedule.";
-    await workspace(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Quarterly review", Notes: notes, "Next contact": "Northwind Studio" }] });
-    await page.goto(`/workspace?k=${encodeURIComponent(ADMIN_KEY)}`);
-    await page.goto(`/workspace?nodeID=${nodeID}`);
+    await library(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Quarterly review", Notes: notes, "Next contact": "Northwind Studio" }] });
+    await page.goto(`/library?k=${encodeURIComponent(ADMIN_KEY)}`);
+    await page.goto(`/library?nodeID=${nodeID}`);
     const title = page.getByRole("gridcell", { name: /^Name ·/ });
     if (entry === "pointer") {
       await title.hover();
@@ -300,18 +300,18 @@ for (const width of [1440, 1024]) for (const entry of ["pointer", "keyboard"] as
 
 test("keeps compact option labels readable and the empty count beside New row", async ({ page, request }) => {
   const name = `Property choices ${crypto.randomUUID().slice(0, 8)}`;
-  const { items: [{ nodeID }] } = await workspace<Created>(request, "/tables", { path: `/${name}.data`, fields: [
+  const { items: [{ nodeID }] } = await library<Created>(request, "/tables", { path: `/${name}.data`, fields: [
     { name: "Name", kind: "text", primary: true },
     { name: "Industry", kind: "select", config: { options: [{ name: "Technology" }, { name: "Quarterly care 季度支持" }] } },
   ] });
-  await page.goto(`/workspace?k=${encodeURIComponent(ADMIN_KEY)}`);
-  await page.goto(`/workspace?nodeID=${nodeID}`);
+  await page.goto(`/library?k=${encodeURIComponent(ADMIN_KEY)}`);
+  await page.goto(`/library?nodeID=${nodeID}`);
   await expect(page.getByText(emptyCount, { exact: true })).toBeVisible();
   const newRow = await location(page.getByRole("button", { name: labels.NewRow }));
   const count = await location(page.getByText(emptyCount, { exact: true }));
   expect(count.y).toBeGreaterThanOrEqual(newRow.y + newRow.height - 2);
 
-  await workspace(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Northwind Studio 北风", Industry: "Quarterly care 季度支持" }] });
+  await library(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Northwind Studio 北风", Industry: "Quarterly care 季度支持" }] });
   await page.reload();
   const industry = page.getByRole("gridcell", { name: /^Industry ·/ });
   await industry.click();
@@ -334,16 +334,16 @@ test("keeps compact option labels readable and the empty count beside New row", 
 
 test("option editor fits short content without leaving a blank area", async ({ page, request }) => {
   const name = `Option editor ${crypto.randomUUID().slice(0, 8)}`;
-  const { items: [{ nodeID }] } = await workspace<Created>(request, "/tables", { path: `/${name}.data`, fields: [
+  const { items: [{ nodeID }] } = await library<Created>(request, "/tables", { path: `/${name}.data`, fields: [
     { name: "Name", kind: "text", primary: true },
     { name: "Industry", kind: "select", config: { options: [{ name: "Technology" }, { name: "Retail" }] } },
   ] });
-  await workspace(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Northwind Studio", Industry: "Retail" }] });
-  await page.goto(`/workspace?k=${encodeURIComponent(ADMIN_KEY)}`);
+  await library(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Northwind Studio", Industry: "Retail" }] });
+  await page.goto(`/library?k=${encodeURIComponent(ADMIN_KEY)}`);
 
   for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }]) await test.step(`${viewport.width}×${viewport.height}`, async () => {
     await page.setViewportSize(viewport);
-    await page.goto(`/workspace?nodeID=${nodeID}`);
+    await page.goto(`/library?nodeID=${nodeID}`);
     await page.getByRole("gridcell", { name: /^Industry ·/ }).click();
     await page.keyboard.press("Enter");
     const picker = page.getByRole("dialog").filter({ has: page.getByRole("listbox", { name: "Industry" }) });
@@ -364,13 +364,13 @@ test("option editor fits short content without leaving a blank area", async ({ p
 
 test("option editor separator uses the border color edge to edge", async ({ page, request }) => {
   const name = `Separator review ${crypto.randomUUID().slice(0, 8)}`;
-  const { items: [{ nodeID }] } = await workspace<Created>(request, "/tables", { path: `/${name}.data`, fields: [
+  const { items: [{ nodeID }] } = await library<Created>(request, "/tables", { path: `/${name}.data`, fields: [
     { name: "Name", kind: "text", primary: true },
     { name: "Industry", kind: "select", config: { options: [{ name: "Technology" }, { name: "Retail" }] } },
   ] });
-  await workspace(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Northwind Studio", Industry: "Retail" }] });
-  await page.goto(`/workspace?k=${encodeURIComponent(ADMIN_KEY)}`);
-  await page.goto(`/workspace?nodeID=${nodeID}`);
+  await library(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Northwind Studio", Industry: "Retail" }] });
+  await page.goto(`/library?k=${encodeURIComponent(ADMIN_KEY)}`);
+  await page.goto(`/library?nodeID=${nodeID}`);
   await page.getByRole("gridcell", { name: /^Industry ·/ }).click();
   await page.keyboard.press("Enter");
   const picker = page.getByRole("dialog").filter({ has: page.getByRole("listbox", { name: "Industry" }) });
@@ -403,15 +403,15 @@ test("option editor separator uses the border color edge to edge", async ({ page
 
 test("text-like editing cells show the inset primary frame on double-click and Enter", async ({ page, request }) => {
   const name = `Editing frame ${crypto.randomUUID().slice(0, 8)}`;
-  const { items: [{ nodeID }] } = await workspace<Created>(request, "/tables", { path: `/${name}.data`, fields: [
+  const { items: [{ nodeID }] } = await library<Created>(request, "/tables", { path: `/${name}.data`, fields: [
     { name: "Name", kind: "text", primary: true },
     { name: "Notes", kind: "text" },
     { name: "Revenue", kind: "number" },
     { name: "Website", kind: "url" },
   ] });
-  await workspace(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Northwind Studio", Notes: "Follow up", Revenue: 42, Website: "https://example.test" }] });
-  await page.goto(`/workspace?k=${encodeURIComponent(ADMIN_KEY)}`);
-  await page.goto(`/workspace?nodeID=${nodeID}`);
+  await library(request, `/tables/${nodeID}/rows`, { rows: [{ Name: "Northwind Studio", Notes: "Follow up", Revenue: 42, Website: "https://example.test" }] });
+  await page.goto(`/library?k=${encodeURIComponent(ADMIN_KEY)}`);
+  await page.goto(`/library?nodeID=${nodeID}`);
   const cells = page.getByRole("gridcell");
   for (const [index, action] of [[0, "dblclick"], [1, "enter"], [2, "enter"], [3, "enter"]] as const) {
     const cell = cells.nth(index);

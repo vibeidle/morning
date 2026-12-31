@@ -72,7 +72,7 @@ func testMessageFunction(t *testing.T, handle *database.Handle, scenario string)
 			{"Task": "User's existing task", "Status": "done", "Source message": source},
 			{"Task": "Unrelated user task", "Status": "open", "Source message": sourcePrefix + "other"},
 		}
-		seed, err := f.workspace.Insert(fixtureAdmin(t), raw(t, table), raw(t, map[string]any{"rows": userRows}), "")
+		seed, err := f.library.Insert(fixtureAdmin(t), raw(t, table), raw(t, map[string]any{"rows": userRows}), "")
 		if err != nil || seed.Status != "committed" {
 			t.Fatalf("insert user rows: %+v, %v", seed, err)
 		}
@@ -91,13 +91,13 @@ func testMessageFunction(t *testing.T, handle *database.Handle, scenario string)
 	}
 	snapshot := accept()
 	first := run(snapshot, invocation)
-	var receipt model.WorkspaceWriteResult
+	var receipt model.LibraryWriteResult
 	if err := json.Unmarshal(first, &receipt); err != nil || receipt.Status != "committed" {
 		t.Fatalf("first execution: %s, %v", first, err)
 	}
 	if scenario == "retry" {
 		output := run(snapshot, invocation)
-		var replay model.WorkspaceWriteResult
+		var replay model.LibraryWriteResult
 		if err := json.Unmarshal(output, &replay); err != nil || !reflect.DeepEqual(replay, receipt) || replay.RequestID != snapshot.RequestID {
 			t.Fatalf("retried execution: got %s (%v); want original receipt %s for %s", output, err, first, snapshot.RequestID)
 		}
@@ -112,7 +112,7 @@ func testMessageFunction(t *testing.T, handle *database.Handle, scenario string)
 		t.Fatalf("duplicate delivery: got %d rows and output %s; want one row and already added", len(page.Items), second)
 	}
 	row := page.Items[0]
-	var inserted base.WorkspaceRowID
+	var inserted base.LibraryRowID
 	for _, item := range receipt.Items {
 		if item.RowID != "" {
 			inserted = item.RowID
@@ -136,15 +136,15 @@ func TestTableTemplateSiblings(t *testing.T) {
 		ctx := auth.WithPrincipal(f.ctx, &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin})
 		const poolPath = "/Plugins/local-todo"
 		const userTable = "/tasks.data"
-		created, err := f.workspace.CreateTable(ctx, jsontext.Value(`{"path":"/tasks.data","fields":[{"name":"Notes","kind":"text"}]}`), uuid.NewV7().String())
+		created, err := f.library.CreateTable(ctx, jsontext.Value(`{"path":"/tasks.data","fields":[{"name":"Notes","kind":"text"}]}`), uuid.NewV7().String())
 		if err != nil || created.Status != "committed" {
 			t.Fatalf("create neighboring user table: %+v %v", created, err)
 		}
-		user, err := f.workspace.Read(ctx, model.WorkspaceTarget{Path: userTable})
+		user, err := f.library.Read(ctx, model.LibraryTarget{Path: userTable})
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := f.workspace.Insert(ctx, raw(t, userTable), jsontext.Value(`{"rows":[{"Notes":"User-owned value"}]}`), "")
+		result, err := f.library.Insert(ctx, raw(t, userTable), jsontext.Value(`{"rows":[{"Notes":"User-owned value"}]}`), "")
 		if err != nil || result.Status != "committed" {
 			t.Fatalf("insert neighboring user row: %+v %v", result, err)
 		}
@@ -154,15 +154,15 @@ func TestTableTemplateSiblings(t *testing.T) {
 		if _, err := f.service.InstallSource(f.ctx, source); err != nil {
 			t.Fatal(err)
 		}
-		if duplicate, err := f.workspace.Read(ctx, model.WorkspaceTarget{Path: "/data/local-todo"}); err == nil {
+		if duplicate, err := f.library.Read(ctx, model.LibraryTarget{Path: "/data/local-todo"}); err == nil {
 			t.Fatalf("install created an old-style pool %s (%s)", duplicate.Path, duplicate.Node.ID)
 		}
-		pool, err := f.workspace.Read(ctx, model.WorkspaceTarget{Path: poolPath})
+		pool, err := f.library.Read(ctx, model.LibraryTarget{Path: poolPath})
 		if err != nil {
 			t.Fatalf("missing package folder at %s: %v", poolPath, err)
 		}
 		read := func(name string) model.TableRead {
-			v, err := f.workspace.ReadTable(ctx, raw(t, poolPath+"/"+name+".data"))
+			v, err := f.library.ReadTable(ctx, raw(t, poolPath+"/"+name+".data"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,7 +172,7 @@ func TestTableTemplateSiblings(t *testing.T) {
 		if tasks.Fields[2].Config.Table != people.ID || people.Fields[2].Config.Table != tasks.ID || tasks.Fields[2].ID.Validate() != nil || people.Fields[1].Config.Options[0].ID.Validate() != nil || tasks.DefaultView.View.Name != "List" || tasks.DefaultView.View.FieldOrder[0] != tasks.Fields[1].ID {
 			t.Fatalf("unbound template: %+v %+v", tasks, people)
 		}
-		result, err = f.workspace.Insert(ctx, raw(t, tasks.ID), jsontext.Value(`{"rows":[{"Title":"Edited","Done":true}]}`), "")
+		result, err = f.library.Insert(ctx, raw(t, tasks.ID), jsontext.Value(`{"rows":[{"Title":"Edited","Done":true}]}`), "")
 		if err != nil || result.Status != "committed" {
 			t.Fatal(result, err)
 		}
@@ -180,17 +180,17 @@ func TestTableTemplateSiblings(t *testing.T) {
 		tasks = read("tasks")
 		assertUnchanged := func(stage string) {
 			t.Helper()
-			current, err := f.workspace.Read(ctx, model.WorkspaceTarget{Path: poolPath})
+			current, err := f.library.Read(ctx, model.LibraryTarget{Path: poolPath})
 			if err != nil || current.Node.ID != pool.Node.ID {
 				t.Fatalf("%s changed the pool: got %s, want %s (%v)", stage, current.Node.ID, pool.Node.ID, err)
 			}
-			if duplicate, err := f.workspace.Read(ctx, model.WorkspaceTarget{Path: "/data/local-todo"}); err == nil {
+			if duplicate, err := f.library.Read(ctx, model.LibraryTarget{Path: "/data/local-todo"}); err == nil {
 				t.Fatalf("%s created an old-style pool %s (%s)", stage, duplicate.Path, duplicate.Node.ID)
 			}
 			if !reflect.DeepEqual(tasks, read("tasks")) || !reflect.DeepEqual(people, read("people")) || !reflect.DeepEqual(before, rows(t, f, "/Plugins/local-todo/tasks.data")) {
 				t.Fatalf("%s replaced template data, identities or default view", stage)
 			}
-			neighbor, err := f.workspace.Read(ctx, model.WorkspaceTarget{Path: userTable})
+			neighbor, err := f.library.Read(ctx, model.LibraryTarget{Path: userTable})
 			if err != nil || neighbor.Node.ID != user.Node.ID || !reflect.DeepEqual(userRows, rows(t, f, userTable)) {
 				t.Fatalf("%s changed the neighboring table: got %s, want %s (%v)", stage, neighbor.Node.ID, user.Node.ID, err)
 			}
@@ -210,7 +210,7 @@ func TestTableTemplateSiblings(t *testing.T) {
 		}
 		install(t, f, bundle)
 		assertUnchanged("reinstall")
-		restarted := New(f.store, f.catalog, f.runtime, f.workspace, f.service.directory)
+		restarted := New(f.store, f.catalog, f.runtime, f.library, f.service.directory)
 		restarted.SetAutoApprove(true)
 		t.Cleanup(restarted.Close)
 		for range 2 {
@@ -231,8 +231,8 @@ func TestPluginInstallDoesNotReplacePackageNamesake(t *testing.T) {
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		f := setup(t, h)
 		ctx := fixtureAdmin(t)
-		var directory model.WorkspaceNode
-		if err := f.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+		var directory model.LibraryNode
+		if err := f.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 			var err error
 			if err := ensurePoolParent(tx); err != nil {
 				return err
@@ -248,11 +248,11 @@ func TestPluginInstallDoesNotReplacePackageNamesake(t *testing.T) {
 		if _, err := f.service.Install(f.ctx, bundle, ""); err == nil {
 			t.Fatal("installation replaced a user-owned package folder")
 		}
-		current, err := f.workspace.Read(ctx, model.WorkspaceTarget{Path: "/Plugins/local-todo"})
+		current, err := f.library.Read(ctx, model.LibraryTarget{Path: "/Plugins/local-todo"})
 		if err != nil || current.Node.ID != directory.ID {
 			t.Fatalf("namesake changed after rejected install: %+v %v", current, err)
 		}
-		if children, err := f.workspace.List(ctx, model.WorkspaceTarget{Path: current.Path}, "", 100); err != nil || len(children) != 0 {
+		if children, err := f.library.List(ctx, model.LibraryTarget{Path: current.Path}, "", 100); err != nil || len(children) != 0 {
 			t.Fatalf("rejected install modified namesake children: %+v %v", children, err)
 		}
 	})
@@ -267,15 +267,15 @@ func TestPluginInstallRejectsUnboundTemplateNamesake(t *testing.T) {
 		install(t, f, bundle)
 		ctx := fixtureAdmin(t)
 		const target = "/Plugins/local-todo/items.data"
-		created, err := f.workspace.CreateTable(ctx, jsontext.Value(`{"path":"/Plugins/local-todo/items.data","fields":[{"name":"User","kind":"text"}]}`), uuid.NewV7().String())
+		created, err := f.library.CreateTable(ctx, jsontext.Value(`{"path":"/Plugins/local-todo/items.data","fields":[{"name":"User","kind":"text"}]}`), uuid.NewV7().String())
 		if err != nil || created.Status != "committed" {
 			t.Fatalf("create user-owned table: %+v %v", created, err)
 		}
-		inserted, err := f.workspace.Insert(ctx, raw(t, target), jsontext.Value(`{"rows":[{"User":"keep me"}]}`), "")
+		inserted, err := f.library.Insert(ctx, raw(t, target), jsontext.Value(`{"rows":[{"User":"keep me"}]}`), "")
 		if err != nil || inserted.Status != "committed" {
 			t.Fatalf("insert user row: %+v %v", inserted, err)
 		}
-		user, err := f.workspace.ReadTable(ctx, raw(t, target))
+		user, err := f.library.ReadTable(ctx, raw(t, target))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -285,7 +285,7 @@ func TestPluginInstallRejectsUnboundTemplateNamesake(t *testing.T) {
 		if _, err := f.service.Install(f.ctx, bundle, ""); !errors.Is(err, errors.ErrConflict) || !strings.Contains(err.Error(), target) {
 			t.Fatalf("install accepted unbound template namesake: %v", err)
 		}
-		after, err := f.workspace.ReadTable(ctx, raw(t, target))
+		after, err := f.library.ReadTable(ctx, raw(t, target))
 		if err != nil || !reflect.DeepEqual(after, user) || !reflect.DeepEqual(rows(t, f, target), beforeRows) {
 			t.Fatalf("rejected install changed user table: before=%+v after=%+v rows=%+v err=%v", user, after, rows(t, f, target), err)
 		}
@@ -306,15 +306,15 @@ func TestPluginUpdateRejectsUnboundTemplateNamesake(t *testing.T) {
 		}
 		ctx := fixtureAdmin(t)
 		const target = "/Plugins/local-todo/ledger.data"
-		created, err := f.workspace.CreateTable(ctx, jsontext.Value(`{"path":"/Plugins/local-todo/ledger.data","fields":[{"name":"User","kind":"text"}]}`), uuid.NewV7().String())
+		created, err := f.library.CreateTable(ctx, jsontext.Value(`{"path":"/Plugins/local-todo/ledger.data","fields":[{"name":"User","kind":"text"}]}`), uuid.NewV7().String())
 		if err != nil || created.Status != "committed" {
 			t.Fatalf("create user-owned table: %+v %v", created, err)
 		}
-		inserted, err := f.workspace.Insert(ctx, raw(t, target), jsontext.Value(`{"rows":[{"User":"keep me"}]}`), "")
+		inserted, err := f.library.Insert(ctx, raw(t, target), jsontext.Value(`{"rows":[{"User":"keep me"}]}`), "")
 		if err != nil || inserted.Status != "committed" {
 			t.Fatalf("insert user row: %+v %v", inserted, err)
 		}
-		user, err := f.workspace.ReadTable(ctx, raw(t, target))
+		user, err := f.library.ReadTable(ctx, raw(t, target))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -327,7 +327,7 @@ func TestPluginUpdateRejectsUnboundTemplateNamesake(t *testing.T) {
 		if err != nil || updates[bundle.Manifest.Name].State != "error" || !strings.Contains(updates[bundle.Manifest.Name].Message, target) {
 			t.Fatalf("update did not report namesake conflict at %s: %+v %v", target, updates, err)
 		}
-		after, err := f.workspace.ReadTable(ctx, raw(t, target))
+		after, err := f.library.ReadTable(ctx, raw(t, target))
 		if err != nil || !reflect.DeepEqual(after, user) || !reflect.DeepEqual(rows(t, f, target), beforeRows) {
 			t.Fatalf("rejected update changed user table: before=%+v after=%+v rows=%+v err=%v", user, after, rows(t, f, target), err)
 		}

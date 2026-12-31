@@ -2,7 +2,7 @@ import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { cn } from "@/lib/utils";
-import { wt } from "@/locales/workspace";
+import { wt } from "@/locales/library";
 
 export type TableSelectOption = {
   value: string;

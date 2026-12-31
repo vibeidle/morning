@@ -236,7 +236,7 @@ func TestPlainRunAndOriginalWriteHistory(t *testing.T) {
 				Status      string
 				Inserted    int
 				Limitations []string
-				Receipt     model.WorkspaceWriteResult
+				Receipt     model.LibraryWriteResult
 			}
 		}
 		if err := json.Unmarshal([]byte(out), &history, json.MatchCaseInsensitiveNames(true)); err != nil || history.ScriptReceiptID == "" || history.Status != "partial" || history.Result.Inserted != 2 || history.Result.Status != "partial" || !slices.Equal(history.Result.Limitations, []string{"room B unavailable"}) {
@@ -250,7 +250,7 @@ func TestPlainRunAndOriginalWriteHistory(t *testing.T) {
 		if err := json.Unmarshal([]byte(tree), &records); err != nil {
 			t.Fatal(err)
 		}
-		var original model.WorkspaceWriteResult
+		var original model.LibraryWriteResult
 		for _, record := range records {
 			if record.Name == "table.batch" && record.ParentID == history.ScriptReceiptID {
 				if err := json.Unmarshal([]byte(record.Output), &original); err != nil {
@@ -263,7 +263,7 @@ func TestPlainRunAndOriginalWriteHistory(t *testing.T) {
 			t.Fatalf("lost original check, checked row, insert or deletion: %+v", original)
 		}
 		var count int64
-		if err := handle.Read().Model(&model.WorkspaceRow{}).Where("table_id = ?", history.Targets[0].Ref.NodeID).Count(&count).Error; err != nil || count != 2 {
+		if err := handle.Read().Model(&model.LibraryRow{}).Where("table_id = ?", history.Targets[0].Ref.NodeID).Count(&count).Error; err != nil || count != 2 {
 			t.Fatalf("expected one surviving row per independent admission, got %d (%v)", count, err)
 		}
 	})

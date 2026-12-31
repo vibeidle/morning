@@ -3,9 +3,9 @@ import { Check, GripVertical, MoreHorizontal } from "lucide-react";
 import { Input } from "@/components/ui/form";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { formatMessage } from "@/locales/format-message";
-import { tableText as wt } from "@/locales/workspace";
-import type { FieldInfo } from "@/lib/workspace-rows";
-import { completeOptions, optionRange } from "@/lib/workspace-fields";
+import { tableText as wt } from "@/locales/library";
+import type { FieldInfo } from "@/lib/library-rows";
+import { completeOptions, optionRange } from "@/lib/library-fields";
 import { OptionChip } from "./editor-ui";
 
 type Option = NonNullable<FieldInfo["config"]["options"]>[number];

@@ -8,7 +8,7 @@ import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
 import { pluginsChinese } from "@/locales/plugins";
 import PluginsPage, { PluginViewPage } from "./plugins";
-import { WorkspaceSearch } from "./workspace";
+import { LibrarySearch } from "./library";
 
 vi.hoisted(() => {
   window.matchMedia = ((query: string) => ({ matches: query.includes("reduce"), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
@@ -228,7 +228,7 @@ it("renders settings container width in PluginsPage and wires ui.setHeader actio
 
 it("resolves a plugin content-search match to the standalone plugin detail route", async () => {
   vi.spyOn(client, "POST").mockImplementation(async (path) =>
-    path === "/api/v1/workspace/search"
+    path === "/api/v1/library/search"
       ? ok({
           items: [
             {
@@ -246,7 +246,7 @@ it("resolves a plugin content-search match to the standalone plugin detail route
   function View() {
     const [location, setLocation] = useState("");
     targetLocation = location;
-    if (!location) return <WorkspaceSearch navigate={setLocation} />;
+    if (!location) return <LibrarySearch navigate={setLocation} />;
     return <div data-navigated={location} />;
   }
   setup(<View />);

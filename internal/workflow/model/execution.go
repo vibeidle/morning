@@ -74,7 +74,7 @@ type Run struct {
 	// Summary is a concise single-line text or error summary persisted at terminal state.
 	Summary string `json:"summary" gorm:"column:summary;type:text;not null;default:''"`
 
-	// InsertedRows is the count of unique workspace rows inserted by committed writes in this Run.
+	// InsertedRows is the count of unique library rows inserted by committed writes in this Run.
 	InsertedRows int64 `json:"insertedRows" gorm:"column:inserted_rows;type:bigint;not null;default:0"`
 
 	// DeadlineAt is the main execution deadline; zero means no total limit. It includes automatic reply/report delivery, while terminal notifications are timed separately.

@@ -17,8 +17,8 @@ import (
 )
 
 type ExecutionTarget struct {
-	Ref   WorkspaceBinding    `json:"ref"`
-	RowID base.WorkspaceRowID `json:"rowID,omitempty"`
+	Ref   LibraryBinding    `json:"ref"`
+	RowID base.LibraryRowID `json:"rowID,omitempty"`
 }
 
 type ExecutionFacts struct {
@@ -31,7 +31,7 @@ type ExecutionFacts struct {
 func (snapshot PluginSnapshot) ExecutionTargets(invocation *InvocationInput) []ExecutionTarget {
 	var targets []ExecutionTarget
 	seen := map[[2]string]bool{}
-	add := func(ref WorkspaceBinding) {
+	add := func(ref LibraryBinding) {
 		key := [2]string{string(ref.NodeID), string(ref.RowID)}
 		if ref.NodeID == "" || seen[key] {
 			return
@@ -47,7 +47,7 @@ func (snapshot PluginSnapshot) ExecutionTargets(invocation *InvocationInput) []E
 	add(snapshot.Pool)
 	if invocation != nil {
 		args := invocation.Arguments
-		for _, target := range []*WorkspaceTarget{args.Table, args.File, args.OutputDir} {
+		for _, target := range []*LibraryTarget{args.Table, args.File, args.OutputDir} {
 			if target != nil && target.Ref != nil {
 				add(*target.Ref)
 			}
@@ -207,8 +207,8 @@ type RunArtifact struct {
 	IsPrimary    bool
 	Deleted      bool
 	Content      string
-	Links        []WorkspaceLink
-	Refs         *WorkspaceRefs
+	Links        []LibraryLink
+	Refs         *LibraryRefs
 }
 
 // TraceStep carries a workflow StepRun and its already-loaded JSON input and output payloads.

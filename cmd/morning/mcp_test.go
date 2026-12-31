@@ -39,7 +39,7 @@ func newTestMCPAPIHandler(channelID, expectedKey string) http.Handler {
 			_, _ = w.Write([]byte(`{"code":"ok","data":{"items":[{"id":"` + channelID + `","morningID":"mo_01","type":"mock","name":"demo","displayName":"Demo","online":true,"messageBackupEnabled":false}],"pagination":{"has_more_before":false,"has_more_after":false}}}`))
 		case "GET /api/v1/channels/" + url.PathEscape(channelID) + "/sessions/room%2F1/messages/m1":
 			_, _ = w.Write([]byte(`{"code":"ok","data":{"id":"m1","channelID":"` + channelID + `","sessionID":"room/1","senderName":"Bob","type":"text","content":"cli mcp ok","media":[],"mentions":[]}}`))
-		case "POST /api/v1/workspace/search":
+		case "POST /api/v1/library/search":
 			_, _ = w.Write([]byte(`{"code":"ok","data":{"items":[{"kind":"document","title":"Spec","path":"/spec.md","reference":"morning://files/node_01","hits":[{"field":"body","terms":["spec"],"snippet":"spec hit"}]}],"pagination":{"has_more_before":false,"has_more_after":false}}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -256,18 +256,18 @@ func TestMCPCommandAgainstRealMorningService(t *testing.T) {
 	httpClient := &http.Client{Transport: sockTransport}
 	t.Cleanup(sockTransport.CloseIdleConnections)
 
-	writeReq, err := http.NewRequestWithContext(t.Context(), http.MethodPut, "http://socket/api/v1/workspace/files", strings.NewReader(`{"path":"/mcp-notes.md","content":"# MCP Verification\n\nMorning stdio MCP server integration needle.","ifNoneMatch":"*"}`))
+	writeReq, err := http.NewRequestWithContext(t.Context(), http.MethodPut, "http://socket/api/v1/library/files", strings.NewReader(`{"path":"/mcp-notes.md","content":"# MCP Verification\n\nMorning stdio MCP server integration needle.","ifNoneMatch":"*"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	writeReq.Header.Set("Content-Type", "application/json")
 	writeResp, err := httpClient.Do(writeReq)
 	if err != nil {
-		t.Fatalf("seed workspace file: %v", err)
+		t.Fatalf("seed library file: %v", err)
 	}
 	_ = writeResp.Body.Close()
 	if writeResp.StatusCode != http.StatusOK {
-		t.Fatalf("seed workspace file status = %d", writeResp.StatusCode)
+		t.Fatalf("seed library file status = %d", writeResp.StatusCode)
 	}
 
 	c2sR, c2sW := io.Pipe()

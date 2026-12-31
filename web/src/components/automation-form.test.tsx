@@ -127,7 +127,7 @@ it("accepts external chat as a message trigger source", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("creates an explicit installed action with typed workspace paths only when function declares parameters", async () => {
+it("creates an explicit installed action with typed library paths only when function declares parameters", async () => {
   const boundFn = {
     name: "local.fixture.bound",
     description: "Bound fixture",
@@ -144,7 +144,7 @@ it("creates an explicit installed action with typed workspace paths only when fu
   expect(screen.queryByLabelText(automationsText.outputFolderArgument)).toBeNull();
   expect(screen.queryByLabelText(automationsText.tableArgument)).toBeNull();
 
-  fireEvent.change(screen.getByLabelText(new RegExp(automationsText.name)), { target: { value: "Workspace action" } });
+  fireEvent.change(screen.getByLabelText(new RegExp(automationsText.name)), { target: { value: "Library action" } });
   fireEvent.change(screen.getByLabelText(new RegExp(automationsText.installedFunctions)), { target: { value: "local.fixture.bound" } });
   fireEvent.change(screen.getByLabelText(automationsText.fileArgument), { target: { value: "/data/report.md" } });
   fireEvent.change(screen.getByLabelText(automationsText.outputFolderArgument), { target: { value: "/data/reports" } });
@@ -158,7 +158,7 @@ it("creates an explicit installed action with typed workspace paths only when fu
     input: {},
     arguments: { file: { path: "/data/report.md" }, outputDir: { path: "/data/reports" }, table: { path: "/data/items.data" } },
   });
-  expect(body.name).toBe("Workspace action");
+  expect(body.name).toBe("Library action");
 });
 
 it("changes self policy on one binding without changing other sources or Entity selection", async () => {
@@ -291,7 +291,7 @@ it("focuses an edit input's own error when its required object has no rendered c
   await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ action: expect.objectContaining({ input: { message: "Edited", metadata: {} } }) })));
 });
 
-it("keeps a function's table input separate from its workspace table argument", async () => {
+it("keeps a function's table input separate from its library table argument", async () => {
   const table = {
     type: "object",
     additionalProperties: false,
@@ -895,7 +895,7 @@ it("M6: clears hidden function arguments when switching functions on create and 
   };
   const plainFn = {
     name: "local.fixture.plainFn",
-    description: "No workspace args",
+    description: "No library args",
     inputSchema: { type: "object" },
   };
   mockApi(() => ok({ items: [{ ...fixturePackage, tools: [fileFn, tableFn, plainFn] }] }));

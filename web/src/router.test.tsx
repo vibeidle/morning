@@ -19,8 +19,8 @@ vi.mock("@/components/layout/app-layout", () => ({
 }));
 vi.mock("@/pages/channels", () => ({ default: () => <h1>Scoped channels</h1> }));
 vi.mock("@/pages/assistant", () => ({ default: () => <h1>Console</h1> }));
-vi.mock("@/pages/workspace", () => ({ default: () => <h1>Library workspace</h1> }));
-vi.mock("@/components/workspace/library-shell", () => ({ LibraryShell: () => <Outlet /> }));
+vi.mock("@/pages/library", () => ({ default: () => <h1>Library library</h1> }));
+vi.mock("@/components/library/library-shell", () => ({ LibraryShell: () => <Outlet /> }));
 vi.mock("@/pages/chat", () => ({
   default: () => {
     chatPageMounts();
@@ -71,7 +71,7 @@ it.each([true,false])("consumes the admin link through login and removes the key
  if(!accepted)expect(window.location.pathname).toBe("/login");
 });
 
-it.each(["/assistant", "/assistant/session_1", "/workspace?nodeID=template&row=X", "/", "/admin/apikeys", "/ai/models", "/channels/ch_denied", "/chat/ch_denied/session"])("redirects API-key access from %s to scoped Channels", async path => {
+it.each(["/assistant", "/assistant/session_1", "/library?nodeID=template&row=X", "/", "/admin/apikeys", "/ai/models", "/channels/ch_denied", "/chat/ch_denied/session"])("redirects API-key access from %s to scoped Channels", async path => {
  window.history.replaceState(null,"",path);
  vi.spyOn(client,"GET").mockResolvedValue({data:{code:"ok",data:{kind:"apikey",apiKeyID:"key",channelAccess:false,allChannels:false,channelPermissions: [{channelID: "ch_allowed", readOnly: true}]}},response:new Response(null)});
  const queryClient=new QueryClient({defaultOptions:{queries:{retry:false}}});
@@ -196,7 +196,7 @@ it("AC-5: redirects custom Channel deep links in beforeLoad without mounting Cha
   expect(chatPageMounts).toHaveBeenCalledTimes(1);
 });
 
-it("allows non-admin API keys with workspaceRead=true to open /workspace?nodeID=... while still blocking /uploads and /entities", async () => {
+it("allows non-admin API keys with libraryRead=true to open /library?nodeID=... while still blocking /uploads and /entities", async () => {
   vi.spyOn(client, "GET").mockResolvedValue({
     data: {
       code: "ok",
@@ -204,7 +204,7 @@ it("allows non-admin API keys with workspaceRead=true to open /workspace?nodeID=
         kind: "apikey",
         apiKeyID: "key_reader",
         admin: false,
-        workspaceRead: true,
+        libraryRead: true,
         channelAccess: false,
         allChannels: false,
         channelPermissions: [],
@@ -213,12 +213,12 @@ it("allows non-admin API keys with workspaceRead=true to open /workspace?nodeID=
     response: new Response(null),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const history = createMemoryHistory({ initialEntries: ["/workspace?nodeID=dash_1"] });
+  const history = createMemoryHistory({ initialEntries: ["/library?nodeID=dash_1"] });
   const router = createAppRouter(queryClient, history);
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
 
-  expect(await screen.findByRole("heading", { name: "Library workspace" })).toBeTruthy();
-  expect(history.location.href).toBe("/workspace?nodeID=dash_1");
+  expect(await screen.findByRole("heading", { name: "Library library" })).toBeTruthy();
+  expect(history.location.href).toBe("/library?nodeID=dash_1");
 
   await act(async () => {
     await router.navigate({ to: "/uploads" });
@@ -242,7 +242,7 @@ it("allows non-admin API keys with channel read permission to browse authorized 
             kind: "apikey",
             apiKeyID: "key_ch_reader",
             admin: false,
-            workspaceRead: false,
+            libraryRead: false,
             channelAccess: true,
             allChannels: false,
             allChannelsReadOnly: true,

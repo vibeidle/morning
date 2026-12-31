@@ -21,7 +21,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 )
 
@@ -179,7 +179,7 @@ func TestAnalyzeMapW2APoisonBisectionMatrix(t *testing.T) {
 				collector := model.NewRunCollector()
 				ctx := model.WithRunCollector(adminCtx, collector)
 
-				ws := workspace.New(store, nil)
+				ws := library.New(store, nil)
 				ch, err := store.EnsureChannel(ctx, "telegram", "w2a-"+tc.name)
 				if err != nil {
 					t.Fatal(err)
@@ -488,7 +488,7 @@ func TestAnalyzeMapW2ABucketedModePreservesAtomicSemantics(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(adminCtx, "telegram", "w2a-bucketed")
 		if err != nil {
 			t.Fatal(err)
@@ -630,7 +630,7 @@ func TestAnalyzeMapW2AMultiSessionFreeModePoisonSplit(t *testing.T) {
 		collector := model.NewRunCollector()
 		ctx := model.WithRunCollector(adminCtx, collector)
 
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(ctx, "telegram", "w2a-multi")
 		if err != nil {
 			t.Fatal(err)
@@ -862,7 +862,7 @@ func TestAnalyzeMapW2AZeroProjectionAfterBisectionAccountsAllMessages(t *testing
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(adminCtx, "telegram", "w2a-zero-proj")
 		if err != nil {
 			t.Fatal(err)

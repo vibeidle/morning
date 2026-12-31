@@ -162,7 +162,7 @@ func TestServiceStartUpdateChecksAndCloseConcurrentRace(t *testing.T) {
 	})
 }
 
-func TestLifecycleWorkspaceWriteDoesNotHoldMemoryLock(t *testing.T) {
+func TestLifecycleLibraryWriteDoesNotHoldMemoryLock(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, _ *db.Store, h *database.Handle) {
 		f := setup(t, h)
@@ -216,9 +216,9 @@ func TestLifecycleWorkspaceWriteDoesNotHoldMemoryLock(t *testing.T) {
 		select {
 		case <-inWrite:
 		case err := <-disableDone:
-			t.Fatalf("SetEnabled finished before reaching WorkspaceWrite callback: %v", err)
+			t.Fatalf("SetEnabled finished before reaching LibraryWrite callback: %v", err)
 		case <-time.After(5 * time.Second):
-			t.Fatal("SetEnabled did not reach WorkspaceWrite")
+			t.Fatal("SetEnabled did not reach LibraryWrite")
 		}
 
 		listDone := make(chan error, 1)
@@ -232,12 +232,12 @@ func TestLifecycleWorkspaceWriteDoesNotHoldMemoryLock(t *testing.T) {
 			if err != nil {
 				close(releaseWrite)
 				<-disableDone
-				t.Fatalf("ListJobs failed during lifecycle WorkspaceWrite: %v", err)
+				t.Fatalf("ListJobs failed during lifecycle LibraryWrite: %v", err)
 			}
 		case <-time.After(500 * time.Millisecond):
 			close(releaseWrite)
 			<-disableDone
-			t.Fatal("ListJobs blocked on s.mu while lifecycle held WorkspaceWrite")
+			t.Fatal("ListJobs blocked on s.mu while lifecycle held LibraryWrite")
 		}
 
 		close(releaseWrite)

@@ -217,7 +217,7 @@ function renderApp({
     allChannelsReadOnly: false,
     channelAccess: true,
     morningAccess: admin,
-    workspaceRead: false,
+    libraryRead: false,
     channelPermissions: admin ? [] : [{ channelID: channel.id, readOnly: false }],
   };
   const get = vi.spyOn(client, "GET").mockImplementation((async (endpoint: string) => {

@@ -172,7 +172,7 @@ func TestWebUploadWindowProbe(t *testing.T) {
 			t.Fatal(err)
 		}
 		patch := fmt.Sprintf("*** Begin Patch\n*** Request ID: %s\n*** Add File: /%s.md\n+Synthetic W4 document\n*** End Patch\n", requestID, name)
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://socket/api/v1/workspace/files/apply-patch", strings.NewReader(patch))
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://socket/api/v1/library/files/apply-patch", strings.NewReader(patch))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +186,7 @@ func TestWebUploadWindowProbe(t *testing.T) {
 		if err != nil || response.StatusCode != 200 || !bytes.Contains(body, []byte(`"committed":true`)) {
 			t.Fatalf("create document: %s, %v", body, err)
 		}
-		return "/workspace?path=%2F" + name + ".md"
+		return "/library?path=%2F" + name + ".md"
 	}
 	const uploadPath = "/api/v1/fileaction/upload"
 	observations := make(chan webUploadProbeRecord, 64)

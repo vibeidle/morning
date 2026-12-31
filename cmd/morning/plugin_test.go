@@ -25,9 +25,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/plugin"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/internal/morningcli/platform"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
@@ -1312,7 +1312,7 @@ func TestPluginCreateHookTemplateRoundTripThroughBeforeSend(t *testing.T) {
 
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		catalog := morningtool.NewCatalog(localAdminAccounts{}, nil, nil, nil)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		r := scriptservice.New(catalog, nil, nil, nil, scriptdb.New(h))
 		r.SetTables(ws)
 		t.Cleanup(r.Close)
@@ -1381,7 +1381,7 @@ func TestPluginInspectLocalRemoteInstalledAndMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Permissions = append(m.Permissions, model.PluginPermExec)
-	m.UI.Pages[0].Replaces = "workspace"
+	m.UI.Pages[0].Replaces = "library"
 	updatedManifest, err := json.Marshal(m, jsontext.WithIndent("  "))
 	if err != nil {
 		t.Fatal(err)
@@ -1416,8 +1416,8 @@ func TestPluginInspectLocalRemoteInstalledAndMissing(t *testing.T) {
 		if len(preview.Hooks) == 0 || preview.Hooks[0].OnError == "" {
 			t.Fatalf("expected hooks with onError, got %+v", preview.Hooks)
 		}
-		if len(preview.Pages) == 0 || preview.Pages[0].Replaces != "workspace" {
-			t.Fatalf("expected page with replaces=workspace, got %+v", preview.Pages)
+		if len(preview.Pages) == 0 || preview.Pages[0].Replaces != "library" {
+			t.Fatalf("expected page with replaces=library, got %+v", preview.Pages)
 		}
 		if len(preview.Panels) == 0 || len(preview.Actions) == 0 {
 			t.Fatalf("expected panels and actions, got panels=%+v actions=%+v", preview.Panels, preview.Actions)

@@ -21,7 +21,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/workflow"
 	workflowdb "github.com/vibeidle/morning/internal/workflow/db"
 	execution "github.com/vibeidle/morning/internal/workflow/model"
@@ -56,7 +56,7 @@ func extractHandles(text string, re *regexp.Regexp) []string {
 	return out
 }
 
-func mustInsertRows(t *testing.T, ctx context.Context, ws *workspace.Service, tablePath string, rows []map[string]any) {
+func mustInsertRows(t *testing.T, ctx context.Context, ws *library.Service, tablePath string, rows []map[string]any) {
 	t.Helper()
 	targetJSON, _ := json.Marshal(tablePath)
 	for chunk := range slices.Chunk(rows, 50) {
@@ -78,7 +78,7 @@ func TestAnalyzeReduceV08_ACB1_FullReadDeterminismUnionFindAndEmptyBatch(t *test
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			chID := base.NewChannelID()
 			const sessID = "grp_b1"
 
@@ -275,7 +275,7 @@ func TestAnalyzeReduceV08_ACB1_FullReadDeterminismUnionFindAndEmptyBatch(t *test
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			chID := base.NewChannelID()
 			const sessID = "grp_uf"
 			tablePath := "/collections/Test/ReduceUF"
@@ -352,7 +352,7 @@ func TestAnalyzeReduceV08_ACB1_FullReadDeterminismUnionFindAndEmptyBatch(t *test
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			chID := base.NewChannelID()
 			tablePath := "/collections/Test/ReduceEmptyBatch"
 			body := fmt.Sprintf(`{
@@ -437,7 +437,7 @@ func TestAnalyzeReduceV08_ACB2_ShortHandlesAntiHallucinationAndCoverageAudit(t *
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		chID := base.NewChannelID()
 		const sessID = "grp_b2"
 		tablePath := "/collections/Test/ReduceB2"
@@ -566,7 +566,7 @@ func TestAnalyzeReduceV08_ACB3_AdmissionFastPathMergePruneBisectTruncateLimitAnd
 		t.Parallel()
 		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			var calls atomic.Int32
 			svc := analyze.New(nil, fixedModels{resolved: llm.ResolvedModel{
 				ModelID: "small-16k", Protocol: llm.ProtocolCompletions,
@@ -593,7 +593,7 @@ func TestAnalyzeReduceV08_ACB3_AdmissionFastPathMergePruneBisectTruncateLimitAnd
 		t.Parallel()
 		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			tablePath := "/collections/Test/ReduceFastPath"
 			body := fmt.Sprintf(`{"path":%q,"fields":[{"name":"Topic","kind":"text","primary":true}]}`, tablePath)
 			if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
@@ -646,7 +646,7 @@ func TestAnalyzeReduceV08_ACB3_AdmissionFastPathMergePruneBisectTruncateLimitAnd
 		t.Parallel()
 		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			tablePath := "/collections/Test/ReduceMergePrune"
 			body := fmt.Sprintf(`{"path":%q,"fields":[{"name":"Topic","kind":"text","primary":true},{"name":"Body","kind":"text"}]}`, tablePath)
 			if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
@@ -736,7 +736,7 @@ func TestAnalyzeReduceV08_ACB3_AdmissionFastPathMergePruneBisectTruncateLimitAnd
 		t.Parallel()
 		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			tablePath := "/collections/Test/ReduceBisectTrunc"
 			body := fmt.Sprintf(`{"path":%q,"fields":[{"name":"Topic","kind":"text","primary":true},{"name":"Body","kind":"text"}]}`, tablePath)
 			if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
@@ -814,7 +814,7 @@ func TestAnalyzeReduceV08_ACB3_AdmissionFastPathMergePruneBisectTruncateLimitAnd
 		t.Parallel()
 		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			tablePath := "/collections/Test/ReduceFallback"
 			body := fmt.Sprintf(`{"path":%q,"fields":[{"name":"Topic","kind":"text","primary":true},{"name":"Body","kind":"text"}]}`, tablePath)
 			if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
@@ -885,7 +885,7 @@ func TestAnalyzeReduceV08_ACB3_AdmissionFastPathMergePruneBisectTruncateLimitAnd
 
 	t.Run("over_10000_rows_rejected_and_zero_rows_fast_complete", func(t *testing.T) {
 		t.Parallel()
-		wsStub := &syntheticRowsWorkspace{totalRows: 10001}
+		wsStub := &syntheticRowsLibrary{totalRows: 10001}
 		var calls atomic.Int32
 		svc := analyze.New(nil, fixedModels{resolved: llm.ResolvedModel{
 			ModelID: "big", Protocol: llm.ProtocolCompletions,
@@ -906,7 +906,7 @@ func TestAnalyzeReduceV08_ACB3_AdmissionFastPathMergePruneBisectTruncateLimitAnd
 			t.Fatalf("expected 0 LLM calls for >10000 rows, got %d", calls.Load())
 		}
 
-		wsZero := &syntheticRowsWorkspace{totalRows: 0}
+		wsZero := &syntheticRowsLibrary{totalRows: 0}
 		svcZero := analyze.New(nil, fixedModels{resolved: llm.ResolvedModel{
 			ModelID: "big", Protocol: llm.ProtocolCompletions,
 			Info: llm.ModelInfo{Kind: llm.KindLLM, ContextWindow: 128000},
@@ -933,7 +933,7 @@ func TestAnalyzeReduceV08_ACB3_AdmissionFastPathMergePruneBisectTruncateLimitAnd
 func TestAnalyzeReduceV08_ACB4_GenericRenderMultiPageOptionsIdentityAndFlowSteps(t *testing.T) {
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, _ *db.Store, h *database.Handle) {
-		wsStub := &multiPageSchemaWorkspace{
+		wsStub := &multiPageSchemaLibrary{
 			chID: base.NewChannelID(),
 		}
 
@@ -1037,13 +1037,13 @@ func TestAnalyzeReduceV08_ACB4_GenericRenderMultiPageOptionsIdentityAndFlowSteps
 	})
 }
 
-type syntheticRowsWorkspace struct {
+type syntheticRowsLibrary struct {
 	totalRows int
 }
 
-func (w *syntheticRowsWorkspace) TableSchema(_ context.Context, _ jsontext.Value, _ jsontext.Value) (model.SchemaPage, error) {
+func (w *syntheticRowsLibrary) TableSchema(_ context.Context, _ jsontext.Value, _ jsontext.Value) (model.SchemaPage, error) {
 	return model.SchemaPage{
-		Table: model.SchemaTable{ID: base.NewWorkspaceNodeID(), Path: "/collections/Test/Synthetic", Name: "Synthetic"},
+		Table: model.SchemaTable{ID: base.NewLibraryNodeID(), Path: "/collections/Test/Synthetic", Name: "Synthetic"},
 		Fields: []model.TableFieldInfo{
 			{ID: "fld_title", Name: "Topic", Kind: "text", Primary: true, Writable: true},
 		},
@@ -1051,7 +1051,7 @@ func (w *syntheticRowsWorkspace) TableSchema(_ context.Context, _ jsontext.Value
 	}, nil
 }
 
-func (w *syntheticRowsWorkspace) Rows(_ context.Context, _ jsontext.Value, raw jsontext.Value) (model.RowsPage, error) {
+func (w *syntheticRowsLibrary) Rows(_ context.Context, _ jsontext.Value, raw jsontext.Value) (model.RowsPage, error) {
 	var req struct {
 		After string `json:"after"`
 		Limit int    `json:"limit"`
@@ -1069,7 +1069,7 @@ func (w *syntheticRowsWorkspace) Rows(_ context.Context, _ jsontext.Value, raw j
 	items := make([]model.TableRowValue, 0, max(0, end-offset))
 	for i := offset; i < end; i++ {
 		items = append(items, model.TableRowValue{
-			RowID:  base.WorkspaceRowID(fmt.Sprintf("row_%05d", i+1)),
+			RowID:  base.LibraryRowID(fmt.Sprintf("row_%05d", i+1)),
 			Values: map[string]jsontext.Value{"fld_title": jsontext.Value(fmt.Sprintf(`"Row %d"`, i+1))},
 		})
 	}
@@ -1081,27 +1081,27 @@ func (w *syntheticRowsWorkspace) Rows(_ context.Context, _ jsontext.Value, raw j
 	return page, nil
 }
 
-func (w *syntheticRowsWorkspace) Insert(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error) {
-	return model.WorkspaceWriteResult{}, errors.ErrPermissionDenied
+func (w *syntheticRowsLibrary) Insert(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error) {
+	return model.LibraryWriteResult{}, errors.ErrPermissionDenied
 }
 
-func (w *syntheticRowsWorkspace) Update(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error) {
-	return model.WorkspaceWriteResult{}, errors.ErrPermissionDenied
+func (w *syntheticRowsLibrary) Update(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error) {
+	return model.LibraryWriteResult{}, errors.ErrPermissionDenied
 }
 
-// multiPageSchemaWorkspace splits a select field's options across 2 TableSchema pages to verify option accumulation.
-type multiPageSchemaWorkspace struct {
+// multiPageSchemaLibrary splits a select field's options across 2 TableSchema pages to verify option accumulation.
+type multiPageSchemaLibrary struct {
 	chID       base.ChannelID
 	staleOnce  bool
 	rowsCalled int
 }
 
-func (w *multiPageSchemaWorkspace) TableSchema(_ context.Context, _ jsontext.Value, raw jsontext.Value) (model.SchemaPage, error) {
+func (w *multiPageSchemaLibrary) TableSchema(_ context.Context, _ jsontext.Value, raw jsontext.Value) (model.SchemaPage, error) {
 	var req struct {
 		Cursor string `json:"cursor"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	tableID := base.WorkspaceNodeID("wn_01j90000000000000000000099")
+	tableID := base.LibraryNodeID("wn_01j90000000000000000000099")
 	if req.Cursor == "" {
 		return model.SchemaPage{
 			Table: model.SchemaTable{ID: tableID, Path: "/collections/CRM/Deals", Name: "Deals"},
@@ -1144,11 +1144,11 @@ func (w *multiPageSchemaWorkspace) TableSchema(_ context.Context, _ jsontext.Val
 	}, nil
 }
 
-func (w *multiPageSchemaWorkspace) Rows(_ context.Context, _ jsontext.Value, _ jsontext.Value) (model.RowsPage, error) {
+func (w *multiPageSchemaLibrary) Rows(_ context.Context, _ jsontext.Value, _ jsontext.Value) (model.RowsPage, error) {
 	w.rowsCalled++
 	if !w.staleOnce {
 		w.staleOnce = true
-		return model.RowsPage{}, model.WorkspaceFailure("cursor_stale", "Table changed during read")
+		return model.RowsPage{}, model.LibraryFailure("cursor_stale", "Table changed during read")
 	}
 	idURI := uri.FormatIdentityURI(string(w.chID), model.IdentityKindContact, "alice_src")
 	return model.RowsPage{
@@ -1175,10 +1175,10 @@ func (w *multiPageSchemaWorkspace) Rows(_ context.Context, _ jsontext.Value, _ j
 	}, nil
 }
 
-func (w *multiPageSchemaWorkspace) Insert(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error) {
-	return model.WorkspaceWriteResult{}, errors.ErrPermissionDenied
+func (w *multiPageSchemaLibrary) Insert(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error) {
+	return model.LibraryWriteResult{}, errors.ErrPermissionDenied
 }
 
-func (w *multiPageSchemaWorkspace) Update(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error) {
-	return model.WorkspaceWriteResult{}, errors.ErrPermissionDenied
+func (w *multiPageSchemaLibrary) Update(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error) {
+	return model.LibraryWriteResult{}, errors.ErrPermissionDenied
 }

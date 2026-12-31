@@ -132,7 +132,7 @@ func ValidBotSlug(slug string) bool {
 	if len(slug) == 0 || len(slug) > 64 {
 		return false
 	}
-	if _, wErr := WorkspacePath("/" + slug); wErr != nil {
+	if _, wErr := LibraryPath("/" + slug); wErr != nil {
 		return false
 	}
 	for _, r := range slug {

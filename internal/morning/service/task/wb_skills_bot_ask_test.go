@@ -25,7 +25,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
 	"github.com/vibeidle/morning/internal/morning/service/bot"
 	"github.com/vibeidle/morning/internal/morning/service/execution"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/errors"
@@ -93,7 +93,7 @@ func TestWBInlineSkillsAndBotSoulExpansion(t *testing.T) {
 		}
 		aiSvc := ai.New(store, nil, registry, nil)
 		catalog := morningtool.NewCatalog(accounts, aiSvc, registry, nil)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +163,7 @@ func TestWBInlineSkillsAndBotSoulExpansion(t *testing.T) {
 		if strings.Contains(inst1, "DISABLED_BODY") || strings.Contains(inst1, "(empty-sk)") || strings.Contains(inst1, "(unknown)") {
 			t.Fatalf("disabled/empty/unknown skills must be skipped:\n%s", inst1)
 		}
-		for _, kw := range []string{"workspace://", "morning://bots/"} {
+		for _, kw := range []string{"library://", "morning://bots/"} {
 			if !strings.Contains(inst1, kw) {
 				t.Fatalf("background instructions missing mention syntax keyword %q:\n%s", kw, inst1)
 			}
@@ -179,7 +179,7 @@ func TestWBInlineSkillsAndBotSoulExpansion(t *testing.T) {
 		if err := store.CreateBot(ctx, &botRow); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if err := w.EnsureParentDirectories(botRow.SoulPath); err != nil {
 				return err
 			}
@@ -217,8 +217,8 @@ func TestWBInlineSkillsAndBotSoulExpansion(t *testing.T) {
 			t.Fatalf("expected s, a, b each once:\n%s", inst2)
 		}
 
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
-			node, err := w.Node(model.WorkspaceTarget{Path: botRow.SoulPath})
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
+			node, err := w.Node(model.LibraryTarget{Path: botRow.SoulPath})
 			if err != nil {
 				return err
 			}
@@ -271,7 +271,7 @@ func TestWBContinueSkillPrefixRunKindStabilityAndHTTPDetail(t *testing.T) {
 		}
 		aiSvc := ai.New(store, nil, registry, nil)
 		catalog := morningtool.NewCatalog(accounts, aiSvc, registry, nil)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -386,7 +386,7 @@ func TestWBContinueSkillPrefixRunKindStabilityAndHTTPDetail(t *testing.T) {
 		if err := store.CreateBot(ctx, &botRow); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if err := w.EnsureParentDirectories(botRow.SoulPath); err != nil {
 				return err
 			}
@@ -541,11 +541,11 @@ func TestWBBotAskViaCatalogUsageSessionContinuityAndPermissions(t *testing.T) {
 		aiSvc := ai.New(store, nil, registry, nil)
 		catalog := morningtool.NewCatalog(accounts, aiSvc, registry, nil)
 		catalog.SetBotChecker(store)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
-		botSvc.SetWorkspace(ws)
+		botSvc.SetLibrary(ws)
 		for _, entries := range [][]agenttool.Entry{
 			morningtool.BotEntries(accounts, botSvc),
 			catalog.Entries(),
@@ -578,7 +578,7 @@ func TestWBBotAskViaCatalogUsageSessionContinuityAndPermissions(t *testing.T) {
 		if err := store.CreateBot(ctx, &reviewer); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if err := w.EnsureParentDirectories(reviewer.SoulPath); err != nil {
 				return err
 			}

@@ -14,13 +14,13 @@ import { formatDirectoryChannelContext } from "@/lib/entities";
 import { canAccessPluginViews, useCachedMePrincipal, useVisiblePluginCatalog, type VisiblePluginEntry } from "@/lib/plugins";
 import { skillsListQuery } from "@/lib/tools-query";
 import { cn } from "@/lib/utils";
-import { parentPath } from "@/lib/workspace";
-import { workspaceKeys } from "@/lib/workspace-listing";
+import { parentPath } from "@/lib/library";
+import { libraryKeys } from "@/lib/library-listing";
 import { assistantText } from "@/locales/assistant";
 import { entitiesText } from "@/locales/entities";
 import { formatMessage } from "@/locales/format-message";
 
-type WorkspaceMatch = Schemas["http.WorkspaceNodeMatchResp"] & { id?: string };
+type LibraryMatch = Schemas["http.LibraryNodeMatchResp"] & { id?: string };
 type DirectoryResp = Schemas["http.DirectoryResp"];
 
 export type AutocompleteTrigger = {
@@ -111,11 +111,11 @@ function readRecentLibraryItems(): RecentLibraryItem[] {
   }
 }
 
-export function formatWorkspaceReference(item: { name: string; path: string }): string {
+export function formatLibraryReference(item: { name: string; path: string }): string {
   const title = item.name.replace(/[[\]()]/g, "").trim() || item.path.split("/").filter(Boolean).at(-1) || "Library";
   const target = item.path.replace(/^\/+/, "");
   const encoded = encodeURI(target).replace(/\(/g, "%28").replace(/\)/g, "%29");
-  return `@[${title}](workspace://${encoded})`;
+  return `@[${title}](library://${encoded})`;
 }
 
 export function formatDirectoryReference(item: Pick<DirectoryItem, "name" | "sourceID" | "identityURI">): string {
@@ -166,13 +166,13 @@ export function autocompleteMentionAttrs(item: AutocompleteItem): PromptMentionA
     };
   }
   if (item.kind === "library") {
-    const token = formatWorkspaceReference(item);
+    const token = formatLibraryReference(item);
     const label =
       item.name.replace(/[[\]()]/g, "").trim() ||
       item.path.split("/").filter(Boolean).at(-1) ||
       "Library";
     const uriStart = token.indexOf("](");
-    const uri = uriStart >= 0 ? token.slice(uriStart + 2, -1) : `workspace://${item.path.replace(/^\/+/, "")}`;
+    const uri = uriStart >= 0 ? token.slice(uriStart + 2, -1) : `library://${item.path.replace(/^\/+/, "")}`;
     return {
       token,
       label,
@@ -264,11 +264,11 @@ export function useComposerAutocomplete({
     gcTime: 30_000,
   });
 
-  const workspaceQuery = useQuery({
-    queryKey: workspaceKeys.quickOpen(effectiveAtQuery),
+  const libraryQuery = useQuery({
+    queryKey: libraryKeys.quickOpen(effectiveAtQuery),
     queryFn: ({ signal }) =>
-      unwrap<WorkspaceMatch[]>(
-        client.GET("/api/v1/workspace/nodes", {
+      unwrap<LibraryMatch[]>(
+        client.GET("/api/v1/library/nodes", {
           params: { query: { nameContains: effectiveAtQuery, limit: 8 } },
           signal,
         }),
@@ -372,7 +372,7 @@ export function useComposerAutocomplete({
     if (isAtStale) {
       if (effectiveAtQuery) {
         return dedupePluginPoolDir(
-          (workspaceQuery.data ?? [])
+          (libraryQuery.data ?? [])
             .filter((item) => matchesLibraryQuery(item, trimmedAtQuery))
             .map((item) => ({
               kind: "library",
@@ -398,7 +398,7 @@ export function useComposerAutocomplete({
       );
     }
     return dedupePluginPoolDir(
-      (workspaceQuery.data ?? []).map((item) => ({
+      (libraryQuery.data ?? []).map((item) => ({
         kind: "library",
         key: `lib:${item.id ?? item.path}`,
         name: item.name,
@@ -407,7 +407,7 @@ export function useComposerAutocomplete({
         mentionKind: normalizeLibraryKind(item.kind, item.path),
       })),
     );
-  }, [isAtActive, isAtStale, trimmedAtQuery, effectiveAtQuery, recentLibrary, workspaceQuery.data, pluginCandidateNames]);
+  }, [isAtActive, isAtStale, trimmedAtQuery, effectiveAtQuery, recentLibrary, libraryQuery.data, pluginCandidateNames]);
 
   const skillItems = useMemo<AutocompleteItem[]>(() => {
     if (!isSlashActive) return [];
@@ -454,13 +454,13 @@ export function useComposerAutocomplete({
     (isAtActive &&
       ((isAdmin && botsQuery.isPending) ||
         (trimmedAtQuery === "" && directoryQuery.isPending) ||
-        (Boolean(trimmedAtQuery) && (directoryQuery.isFetching || workspaceQuery.isFetching)))) ||
+        (Boolean(trimmedAtQuery) && (directoryQuery.isFetching || libraryQuery.isFetching)))) ||
     (isSlashActive && skillsQuery.isPending);
   const hasError =
     (isAtActive &&
       ((isAdmin && botsQuery.isError) ||
         directoryQuery.isError ||
-        (Boolean(trimmedAtQuery) && workspaceQuery.isError))) ||
+        (Boolean(trimmedAtQuery) && libraryQuery.isError))) ||
     (isSlashActive && skillsQuery.isError);
 
   let status: AutocompleteMenuStatus = "hidden";

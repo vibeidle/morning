@@ -852,7 +852,7 @@ export default function PluginDetailPage() {
                   onNavigateTab={handleTabChange}
                   onOpenSource={(file) => setSourceModalFile(file)}
                   onOpenTable={(nodeID) =>
-                    void navigate({ href: `/workspace?${new URLSearchParams({ nodeID }).toString()}` })
+                    void navigate({ href: `/library?${new URLSearchParams({ nodeID }).toString()}` })
                   }
                 />
               )}

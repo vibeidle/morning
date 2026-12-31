@@ -8,18 +8,18 @@ import { Input } from "@/components/ui/form";
 import { ApiError, client, errorMessage, unwrap, type Schemas } from "@/lib/api";
 import { useSession } from "@/lib/auth";
 import { pluginKeys } from "@/lib/plugins";
-import { libraryName, parentPath, readNode, requestID, type Receipt, type WorkspaceNode } from "@/lib/workspace";
-import { workspaceKeys } from "@/lib/workspace-listing";
+import { libraryName, parentPath, readNode, requestID, type Receipt, type LibraryNode } from "@/lib/library";
+import { libraryKeys } from "@/lib/library-listing";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { parseDashboardSpec, serializeDashboardSpec, type DashboardSpec, type DashboardWidget } from "./types";
 import { PluginWidgetCard } from "./plugin-widget-card";
 import { DashboardWidgetCard } from "./widget-card";
 import { WidgetConfigDialog } from "./widget-config-dialog";
 
 export interface DashboardPageProps {
-  node: WorkspaceNode;
+  node: LibraryNode;
   crumbs: NonNullable<ComponentProps<typeof PageHeader>["crumbs"]>;
   pageActions: NonNullable<ComponentProps<typeof PageHeader>["more"]>;
   onTitleRename?: (name: string) => Promise<string | undefined>;
@@ -70,7 +70,7 @@ export function DashboardPage({
     try {
       const content = serializeDashboardSpec(next);
       const receipt = await unwrap<Receipt>(
-        client.PUT("/api/v1/workspace/files", {
+        client.PUT("/api/v1/library/files", {
           body: {
             requestID: requestID(),
             ref: { nodeID: node.id, admissionPath: node.path ?? "/" },
@@ -92,7 +92,7 @@ export function DashboardPage({
       const nextETag = receipt.items?.[0]?.etag;
       if (nextETag) setEtag(nextETag);
       setSpec(next);
-      void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
+      void queryClient.invalidateQueries({ queryKey: libraryKeys.nodePrefix() });
     } catch (err) {
       if (err instanceof ApiError) {
         const data = err.data as { code?: string; message?: string } | undefined;
@@ -115,7 +115,7 @@ export function DashboardPage({
       const fresh = await readNode({ nodeID: node.id });
       setSpec(parseDashboardSpec(fresh.content).spec);
       setEtag(fresh.etag ?? "");
-      void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
+      void queryClient.invalidateQueries({ queryKey: libraryKeys.nodePrefix() });
     } catch (err) {
       setSaveError({ message: errorMessage(err) });
     }

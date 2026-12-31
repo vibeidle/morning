@@ -895,7 +895,7 @@ export function useChatQuestions(sessionID?: string) {
     if (!sessionID) return;
     void query.refetch();
     void queryClient.invalidateQueries({ queryKey: chatKeys.messages(sessionID) });
-    void queryClient.invalidateQueries({ queryKey: chatKeys.workspace(sessionID) });
+    void queryClient.invalidateQueries({ queryKey: chatKeys.library(sessionID) });
     void queryClient.invalidateQueries({ queryKey: attentionKeys.all() });
   }, [query.refetch, queryClient, sessionID]);
 

@@ -200,7 +200,7 @@ func TestAPIKeyCookieScopesAndRevocation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		key, err := keys.Create(t.Context(), &model.APIKey{Name: "cookie", ChannelPermissions: permissionJSON(t, true, string(channel.ID)), WorkspaceRead: true})
+		key, err := keys.Create(t.Context(), &model.APIKey{Name: "cookie", ChannelPermissions: permissionJSON(t, true, string(channel.ID)), LibraryRead: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -209,16 +209,16 @@ func TestAPIKeyCookieScopesAndRevocation(t *testing.T) {
 			t.Fatal(err)
 		}
 		p, err := service.VerifyCookie(t.Context(), cookie)
-		if err != nil || p.Kind != auth.APIKey || p.IsAdmin() || !p.WorkspaceRead || !p.CanReadWorkspace() || !p.CanReadChannel(string(channel.ID)) || p.CanWriteChannel(string(channel.ID)) {
+		if err != nil || p.Kind != auth.APIKey || p.IsAdmin() || !p.LibraryRead || !p.CanReadLibrary() || !p.CanReadChannel(string(channel.ID)) || p.CanWriteChannel(string(channel.ID)) {
 			t.Fatalf("cookie principal: %+v %v", p, err)
 		}
 		key.ChannelPermissions = permissionJSON(t, false, string(channel.ID))
-		key.WorkspaceRead = false
+		key.LibraryRead = false
 		if _, err := keys.Update(t.Context(), key); err != nil {
 			t.Fatal(err)
 		}
 		p, err = service.VerifyCookie(t.Context(), cookie)
-		if err != nil || p.WorkspaceRead || p.CanReadWorkspace() || !p.CanReadChannel(string(channel.ID)) || !p.CanWriteChannel(string(channel.ID)) {
+		if err != nil || p.LibraryRead || p.CanReadLibrary() || !p.CanReadChannel(string(channel.ID)) || !p.CanWriteChannel(string(channel.ID)) {
 			t.Fatalf("stale cookie grant: %+v %v", p, err)
 		}
 		key.Status = model.APIKeyStatusDisabled

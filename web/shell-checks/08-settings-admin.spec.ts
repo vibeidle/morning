@@ -4,7 +4,7 @@ import { adminSystemChinese as systemLabels } from "../src/locales/admin-system"
 import { formatMessage } from "../src/locales/format-message";
 import { modelsChinese as modelsLabels } from "../src/locales/models";
 import { operationsControlsChinese as controlsLabels } from "../src/locales/operations-controls";
-import { workspaceChinese as workspaceLabels } from "../src/locales/workspace";
+import { libraryChinese as libraryLabels } from "../src/locales/library";
 import { apiJSON, loginAsAdmin, startFakeModelServer, type FakeModelServer } from "./helpers";
 
 let fakeModel: FakeModelServer | undefined;
@@ -25,12 +25,12 @@ test("persists General appearance theme and device name across reload, and navig
   await loginAsAdmin(page);
   await page.goto("/admin/system");
 
-  const appearanceGroup = page.getByRole("radiogroup", { name: workspaceLabels.ShellAppearance });
-  await appearanceGroup.getByRole("radio", { name: workspaceLabels.ShellDark, exact: true }).click();
+  const appearanceGroup = page.getByRole("radiogroup", { name: libraryLabels.ShellAppearance });
+  await appearanceGroup.getByRole("radio", { name: libraryLabels.ShellDark, exact: true }).click();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   expect(await page.evaluate(() => localStorage.getItem("morning-theme"))).toBe("dark");
 
-  await appearanceGroup.getByRole("radio", { name: workspaceLabels.ShellLight, exact: true }).click();
+  await appearanceGroup.getByRole("radio", { name: libraryLabels.ShellLight, exact: true }).click();
   await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
   expect(await page.evaluate(() => localStorage.getItem("morning-theme"))).toBe("light");
 
@@ -39,8 +39,8 @@ test("persists General appearance theme and device name across reload, and navig
   expect(await page.evaluate(() => localStorage.getItem("morning-theme"))).toBe("light");
   await expect(
     page
-      .getByRole("radiogroup", { name: workspaceLabels.ShellAppearance })
-      .getByRole("radio", { name: workspaceLabels.ShellLight, exact: true }),
+      .getByRole("radiogroup", { name: libraryLabels.ShellAppearance })
+      .getByRole("radio", { name: libraryLabels.ShellLight, exact: true }),
   ).toHaveAttribute("aria-checked", "true");
 
   const updatedDeviceName = "Morning Admin QA";
@@ -55,9 +55,9 @@ test("persists General appearance theme and device name across reload, and navig
   await page.reload();
   await expect(page.getByLabel(systemLabels.instanceName, { exact: true })).toHaveValue(updatedDeviceName);
 
-  const settingsNav = page.getByRole("navigation", { name: workspaceLabels.ShellSettings });
-  await settingsNav.getByRole("button", { name: workspaceLabels.ShellNetwork, exact: true }).click();
-  await settingsNav.getByRole("link", { name: workspaceLabels.ShellGateway, exact: true }).click();
+  const settingsNav = page.getByRole("navigation", { name: libraryLabels.ShellSettings });
+  await settingsNav.getByRole("button", { name: libraryLabels.ShellNetwork, exact: true }).click();
+  await settingsNav.getByRole("link", { name: libraryLabels.ShellGateway, exact: true }).click();
   await expect(page).toHaveURL(/\/admin\/network$/);
   await expect(page.getByRole("heading", { level: 1, name: systemLabels.httpGateway, exact: true })).toBeVisible();
   await expect(page.getByLabel(systemLabels.httpPort, { exact: true })).toBeVisible();
@@ -67,7 +67,7 @@ test("persists General appearance theme and device name across reload, and navig
   expect(systemSettings.version.trim().length).toBeGreaterThan(0);
   expect(morningInfo.id.trim().length).toBeGreaterThan(0);
 
-  await settingsNav.getByRole("link", { name: workspaceLabels.ShellAbout, exact: true }).click();
+  await settingsNav.getByRole("link", { name: libraryLabels.ShellAbout, exact: true }).click();
   await expect(page).toHaveURL(/\/admin\/about$/);
   await expect(page.getByRole("heading", { name: systemLabels.version, exact: true })).toBeVisible();
   await expect(page.getByText(systemSettings.version, { exact: true })).toBeVisible();
@@ -165,7 +165,7 @@ test("creates API key, verifies live auth, masks in list across reload, and revo
     .getByRole("radio", { name: new RegExp(`^${apiKeysLabels.presetCustom}`) })
     .click();
   await createForm.getByLabel(apiKeysLabels.name, { exact: true }).fill(keyName);
-  await createForm.getByLabel(apiKeysLabels.allowWorkspaceRead).click();
+  await createForm.getByLabel(apiKeysLabels.allowLibraryRead).click();
 
   const createKeyResponse = page.waitForResponse(
     res => new URL(res.url()).pathname === "/api/v1/apikeys" && res.request().method() === "POST",

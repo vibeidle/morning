@@ -567,7 +567,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 				req.Hooks = s.hooks(req.ReadOnly)
 			}
 			refs := []agent.Reference{{Ref: "scriptCall", ID: parent}}
-			call := agent.Call{Request: req, Model: bridge, Tools: bridge, RunID: model.WorkspaceExecutionFrom(ctx).RunID, References: refs}
+			call := agent.Call{Request: req, Model: bridge, Tools: bridge, RunID: model.LibraryExecutionFrom(ctx).RunID, References: refs}
 			rework := name == "llm.generate" && !in.Decision && runtime.InWorker(ctx) && conversations != nil
 			if rework {
 				if conversationKey == "" {

@@ -110,15 +110,15 @@ func (s *Service) InspectRuntime(ctx context.Context) (model.PluginInspectResult
 		Slots: model.PluginInspectSlots{
 			PanelSlots:       slices.Clone(allowedPanelSlots),
 			ActionPlacements: slices.Clone(allowedActionPlacements),
-			ReplacesTargets:  []string{"channel:<type>", "entities", "workspace"},
+			ReplacesTargets:  []string{"channel:<type>", "entities", "library"},
 		},
 		ThemeCSSVariables: slices.Clone(hostThemeCSSVariables),
 		ReadableTables:    []model.PluginInspectTable{},
 		VisiblePlugins:    []model.PluginInspectPlugin{},
 	}
 
-	if s.store != nil && (principal.IsAdmin() || principal.CanReadWorkspace()) {
-		err = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+	if s.store != nil && (principal.IsAdmin() || principal.CanReadLibrary()) {
+		err = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 			matches, fErr := tx.FindNodesByKind("table", "", maxInspectTables)
 			if fErr != nil {
 				return fErr
@@ -173,7 +173,7 @@ func (s *Service) InspectRuntime(ctx context.Context) (model.PluginInspectResult
 			}
 		}
 		vis := row.EffectiveVisibility(manifest)
-		if !principal.IsAdmin() && vis != model.PluginVisibilityWorkspace {
+		if !principal.IsAdmin() && vis != model.PluginVisibilityAll {
 			continue
 		}
 		item := model.PluginInspectPlugin{
@@ -238,7 +238,7 @@ func (s *Service) MentionContext(ctx context.Context, name string) (model.Plugin
 			digest = live.digest
 		}
 	}
-	if !principal.IsAdmin() && row.EffectiveVisibility(manifest) != model.PluginVisibilityWorkspace {
+	if !principal.IsAdmin() && row.EffectiveVisibility(manifest) != model.PluginVisibilityAll {
 		return model.PluginMentionContext{}, false, nil
 	}
 	var pages []string

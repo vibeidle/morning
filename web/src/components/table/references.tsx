@@ -5,17 +5,17 @@ import { MatchBadge } from "@/components/entities/entity-ui";
 import { EntityMentionChip, type EntityMentionKind } from "@/components/entity-mention-chip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
-import { LibraryTree } from "@/components/workspace/library-tree";
+import { LibraryTree } from "@/components/library/library-tree";
 import { client, unwrap, type Channel, type Schemas } from "@/lib/api";
 import { channelKeys } from "@/lib/channels";
 import { archiveReasonLabel, formatDirectoryChannelContext } from "@/lib/entities";
 import { entitiesText } from "@/locales/entities";
 import { formatMessage } from "@/locales/format-message";
-import { afterCursor, useWorkspacePages } from "@/lib/workspace-listing";
-import { basename, parseChannelReference } from "@/lib/workspace";
-import { isRedactedURI, mergeWorkspaceRefs, sessionURIFromReference, type WorkspaceRefs } from "@/lib/workspace-refs";
-import { face, readRows, readTable, rowSummary, rowTitle, type FieldInfo } from "@/lib/workspace-rows";
-import { tableText as wt } from "@/locales/workspace";
+import { afterCursor, useLibraryPages } from "@/lib/library-listing";
+import { basename, parseChannelReference } from "@/lib/library";
+import { isRedactedURI, mergeLibraryRefs, sessionURIFromReference, type LibraryRefs } from "@/lib/library-refs";
+import { face, readRows, readTable, rowSummary, rowTitle, type FieldInfo } from "@/lib/library-rows";
+import { tableText as wt } from "@/locales/library";
 import type { ReferenceCaption } from "./machine";
 import { tableKeys } from "./window";
 
@@ -34,7 +34,7 @@ function nodeName(path: string, kind: string) {
 export function referenceCaptions(
   field: FieldInfo,
   ids: string[],
-  refs?: WorkspaceRefs,
+  refs?: LibraryRefs,
   overrides?: ReferenceCaption[],
 ): ReferenceCaption[] {
   return ids.map(id => {
@@ -98,7 +98,7 @@ const shortID = (id: string) => id.slice(-6);
 export function ReferenceChips({ field, captions, refs, duplicates, remove, follow }: {
   field: FieldInfo;
   captions: ReferenceCaption[];
-  refs?: WorkspaceRefs;
+  refs?: LibraryRefs;
   duplicates?: Set<string>;
   remove?: (index: number) => void;
   follow?: boolean;
@@ -145,13 +145,13 @@ export function RelationPicker({ field, query, selected, inputRef, search, choos
   const secondary = table?.fields.find(item => item.id !== table.primary && ["text", "url", "number", "select", "multiSelect"].includes(item.kind));
   const searchable = primary?.kind === "text" || primary?.kind === "url";
   const needle = query.trim();
-  const matches = useWorkspacePages(["table-core-relation", target, table?.definitionETag, needle], (after, signal) => readRows(table!, undefined, {
+  const matches = useLibraryPages(["table-core-relation", target, table?.definitionETag, needle], (after, signal) => readRows(table!, undefined, {
     fields: [primary?.id, secondary?.id].filter((id): id is string => !!id),
     filter: searchable && needle ? { field: primary.id, op: "contains", value: needle } : undefined,
     after, limit: 50,
   }, signal), afterCursor, { enabled: !!table });
   const matchRefs = useMemo(
-    () => mergeWorkspaceRefs(...(matches.data?.pages.map(page => page.refs) ?? [])),
+    () => mergeLibraryRefs(...(matches.data?.pages.map(page => page.refs) ?? [])),
     [matches.data],
   );
   const choices = table ? (matches.data?.pages.flatMap(page => page.items) ?? []).map(row => ({

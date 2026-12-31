@@ -26,7 +26,7 @@ import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
 import { workbenchText } from "@/locales/workbench";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 export type AutomationWorkbenchView = "attention" | "outbox" | "bots" | "automations" | "runs" | "events";
 
@@ -198,7 +198,7 @@ const PRIMARY_VIEWS: {
  * - Full-width 44px PageHeader WITHOUT tabs (subnav toggle on the left, breadcrumb/title, stepper/actions on the right)
  * - Below the 44px header, a collapsible 216px pure-filter DirectoryRail (overlay drawer on <960px anchored at inset-y-0)
  *   with two segments: primary workbench views and current-view vertical filter sections.
- * - Flexible right main workspace rendering either a full-width list table, full-page detail, or dedicated create form.
+ * - Flexible right main library rendering either a full-width list table, full-page detail, or dedicated create form.
  */
 export function AutomationWorkbenchLayout({
   activeView,
@@ -466,7 +466,7 @@ export function AutomationWorkbenchLayout({
         )}
 
         <div
-          data-automation-workspace=""
+          data-automation-library=""
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
         >
           {children}

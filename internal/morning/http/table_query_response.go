@@ -6,7 +6,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 )
 
-type WorkspaceRowMetaResp struct {
+type LibraryRowMetaResp struct {
 	// CreatedAt is host-recorded creation time.
 	CreatedAt time.Time `json:"createdAt" binding:"required"`
 	// UpdatedAt is the latest value-write time.
@@ -17,8 +17,8 @@ type WorkspaceRowMetaResp struct {
 	UpdatedBy string `json:"updatedBy" binding:"required"`
 }
 
-func workspaceRowMetaResponse(value model.WorkspaceRowMeta) WorkspaceRowMetaResp {
-	return WorkspaceRowMetaResp{
+func libraryRowMetaResponse(value model.LibraryRowMeta) LibraryRowMetaResp {
+	return LibraryRowMetaResp{
 		CreatedAt: value.CreatedAt,
 		UpdatedAt: value.UpdatedAt,
 		CreatedBy: value.CreatedBy,
@@ -27,12 +27,12 @@ func workspaceRowMetaResponse(value model.WorkspaceRowMeta) WorkspaceRowMetaResp
 }
 
 type TableRowValueResp struct {
-	RowID           string                `json:"rowID" binding:"required"`
-	ETag            string                `json:"etag" binding:"required"`
-	Values          map[string]any        `json:"values" binding:"required"`
-	Meta            *WorkspaceRowMetaResp `json:"meta,omitempty"`
-	Expanded        map[string]any        `json:"expanded,omitempty"`
-	TruncatedFields []string              `json:"truncatedFields,omitzero"`
+	RowID           string              `json:"rowID" binding:"required"`
+	ETag            string              `json:"etag" binding:"required"`
+	Values          map[string]any      `json:"values" binding:"required"`
+	Meta            *LibraryRowMetaResp `json:"meta,omitempty"`
+	Expanded        map[string]any      `json:"expanded,omitempty"`
+	TruncatedFields []string            `json:"truncatedFields,omitzero"`
 }
 
 func tableRowValueResponse(value model.TableRowValue) TableRowValueResp {
@@ -40,21 +40,21 @@ func tableRowValueResponse(value model.TableRowValue) TableRowValueResp {
 		RowID:           string(value.RowID),
 		ETag:            value.ETag,
 		Values:          tableCells(value.Values),
-		Meta:            tablePointer(value.Meta, workspaceRowMetaResponse),
+		Meta:            tablePointer(value.Meta, libraryRowMetaResponse),
 		Expanded:        tableCells(value.Expanded),
 		TruncatedFields: value.TruncatedFields,
 	}
 }
 
 type ExactItemResp struct {
-	Row   *TableRowValueResp  `json:"row,omitzero" extensions:"x-exclusive,x-closed-parent"`
-	Error *WorkspaceErrorResp `json:"error,omitzero" extensions:"x-exclusive"`
+	Row   *TableRowValueResp `json:"row,omitzero" extensions:"x-exclusive,x-closed-parent"`
+	Error *LibraryErrorResp  `json:"error,omitzero" extensions:"x-exclusive"`
 }
 
 func exactItemResponse(value model.ExactItem) ExactItemResp {
 	return ExactItemResp{
 		Row:   tablePointer(value.Row, tableRowValueResponse),
-		Error: tablePointer(value.Error, workspaceoutWorkspaceError),
+		Error: tablePointer(value.Error, libraryoutLibraryError),
 	}
 }
 
@@ -64,7 +64,7 @@ type ExactResultResp struct {
 	DefinitionETag string                 `json:"definitionETag" binding:"required"`
 	Fields         []TableFieldHeaderResp `json:"fields" binding:"required"`
 	Items          []ExactItemResp        `json:"items" binding:"required"`
-	Refs           *WorkspaceRefsResp     `json:"refs,omitempty"`
+	Refs           *LibraryRefsResp       `json:"refs,omitempty"`
 }
 
 func exactResultResponse(value model.ExactResult) ExactResultResp {
@@ -74,7 +74,7 @@ func exactResultResponse(value model.ExactResult) ExactResultResp {
 		DefinitionETag: value.DefinitionETag,
 		Fields:         tableList(value.Fields, tableFieldHeaderResponse),
 		Items:          tableList(value.Items, exactItemResponse),
-		Refs:           workspaceRefsResponse(value.Refs),
+		Refs:           libraryRefsResponse(value.Refs),
 	}
 }
 
@@ -88,7 +88,7 @@ type RowsPageResp struct {
 	QueryRev       string                 `json:"queryRev,omitempty"`
 	Fields         []TableFieldHeaderResp `json:"fields" binding:"required"`
 	Items          []TableRowValueResp    `json:"items" binding:"required"`
-	Refs           *WorkspaceRefsResp     `json:"refs,omitempty"`
+	Refs           *LibraryRefsResp       `json:"refs,omitempty"`
 	Pagination     PaginationResp         `json:"pagination" binding:"required"`
 	Total          *int64                 `json:"total,omitzero"`
 }
@@ -104,7 +104,7 @@ func rowsPageResponse(value model.RowsPage) RowsPageResp {
 		QueryRev:       value.QueryRev,
 		Fields:         tableList(value.Fields, tableFieldHeaderResponse),
 		Items:          tableList(value.Items, tableRowValueResponse),
-		Refs:           workspaceRefsResponse(value.Refs),
+		Refs:           libraryRefsResponse(value.Refs),
 		Pagination:     paginationResp(value.Pagination),
 		Total:          value.Total,
 	}
@@ -119,7 +119,7 @@ type RowsWindowResp struct {
 	OptionsRev     int64                  `json:"optionsRev"`
 	Fields         []TableFieldHeaderResp `json:"fields" binding:"required"`
 	Items          []TableRowValueResp    `json:"items" binding:"required"`
-	Refs           *WorkspaceRefsResp     `json:"refs,omitempty"`
+	Refs           *LibraryRefsResp       `json:"refs,omitempty"`
 	RefsOmitted    bool                   `json:"refsOmitted,omitempty"`
 	Total          *int64                 `json:"total,omitzero"`
 	Offset         int                    `json:"offset"`
@@ -137,7 +137,7 @@ func rowsWindowResponse(value model.RowsWindow) RowsWindowResp {
 		OptionsRev:     value.OptionsRev,
 		Fields:         tableList(value.Fields, tableFieldHeaderResponse),
 		Items:          tableList(value.Items, tableRowValueResponse),
-		Refs:           workspaceRefsResponse(value.Refs),
+		Refs:           libraryRefsResponse(value.Refs),
 		RefsOmitted:    value.RefsOmitted,
 		Total:          value.Total,
 		Offset:         value.Offset,

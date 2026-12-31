@@ -1,5 +1,5 @@
 import { ArrowUpRight, Calendar, CircleChevronDown, Clock, File, Hash, Link, List, MessageSquare, MessagesSquare, Paperclip, SquareCheck, TextAlignStart, Type, UserRound, Users, type LucideIcon } from "lucide-react";
-import type { Kind } from "@/lib/workspace-fields";
+import type { Kind } from "@/lib/library-fields";
 
 const icons: Record<Kind, LucideIcon> = {
   text: TextAlignStart,

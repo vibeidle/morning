@@ -263,7 +263,7 @@ describe("L4 Host-Bound allowedTableIDs Security Lock (W4-2)", () => {
       const schemaRes = await exchange({ op: "table.getSchema", tableID: "node_table_a" });
       expect(schemaRes.error).toBeUndefined();
       expect(getSpy).toHaveBeenCalledWith(
-        "/api/v1/workspace/tables/{id}",
+        "/api/v1/library/tables/{id}",
         expect.objectContaining({
           params: { path: { id: "node_table_a" } },
           headers: {

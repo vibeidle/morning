@@ -410,7 +410,7 @@ func TestPhase3BKeepLastGoodRenderAndMountInvalidation(t *testing.T) {
 			t.Fatalf("expected ViewDocument to serve last good render on broken edit, got %v", err)
 		}
 
-		restarted := New(fixture.store, fixture.catalog, fixture.runtime, fixture.workspace, fixture.service.directory)
+		restarted := New(fixture.store, fixture.catalog, fixture.runtime, fixture.library, fixture.service.directory)
 		if _, err := restarted.ViewDocument(fixture.ctx, "klgr-demo", "main", created.UIDigest, ""); err == nil {
 			t.Fatalf("expected error after service restart clears in-memory last good render")
 		}
@@ -487,11 +487,11 @@ func TestPhase3BInitialReadTablesRequireConfirmation(t *testing.T) {
 	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
 		fixture := setup(t, handle)
 		admin := fixtureAdmin(t)
-		createdTable, err := fixture.workspace.CreateTable(admin, jsontext.Value(`{"path":"/Projects","fields":[{"name":"Title","kind":"text","primary":true}]}`), "")
+		createdTable, err := fixture.library.CreateTable(admin, jsontext.Value(`{"path":"/Projects","fields":[{"name":"Title","kind":"text","primary":true}]}`), "")
 		if err != nil {
 			t.Fatalf("create table: %v", err)
 		}
-		node, err := fixture.workspace.Read(admin, model.WorkspaceTarget{Path: "/Projects"})
+		node, err := fixture.library.Read(admin, model.LibraryTarget{Path: "/Projects"})
 		if err != nil || createdTable.Status != "committed" {
 			t.Fatalf("read table: %v %+v", err, createdTable)
 		}

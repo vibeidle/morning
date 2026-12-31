@@ -44,7 +44,7 @@ func TestCheckChatPermissionBuiltinRegistryMatrix(t *testing.T) {
 		RemoteEntries(nil, nil),
 		WebhookEntries(nil, nil),
 		ChatEntries(nil, nil),
-		WorkspaceEntries(nil, nil),
+		LibraryEntries(nil, nil),
 		SystemEntries(nil, SystemServices{}),
 		catalog.Entries(),
 	} {

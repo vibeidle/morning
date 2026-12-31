@@ -38,7 +38,7 @@ func TestWave4DashboardHTTPContractAndPK1(t *testing.T) {
 		}
 
 		spec := `{"version":1,"description":"HTTP pulse","widgets":[{"id":"w1","type":"kpi","title":"Active Leads","span":6,"op":"count"}]}`
-		putRec := doJSON("PUT", "/api/v1/workspace/files", WorkspaceFileWriteReq{
+		putRec := doJSON("PUT", "/api/v1/library/files", LibraryFileWriteReq{
 			RequestID:   uuid.NewV7().String(),
 			Path:        "/reports/Q4Pulse",
 			Kind:        "dashboard",
@@ -48,7 +48,7 @@ func TestWave4DashboardHTTPContractAndPK1(t *testing.T) {
 		if putRec.Code != 200 {
 			t.Fatalf("PUT dashboard status=%d body=%s", putRec.Code, putRec.Body.String())
 		}
-		var writeResp SuccessResp[WorkspaceWriteResp]
+		var writeResp SuccessResp[LibraryWriteResp]
 		if err := json.Unmarshal(putRec.Body.Bytes(), &writeResp); err != nil {
 			t.Fatal(err)
 		}
@@ -58,11 +58,11 @@ func TestWave4DashboardHTTPContractAndPK1(t *testing.T) {
 		dashETag := writeResp.Data.Items[0].ETag
 		dashID := writeResp.Data.Items[0].NodeID
 
-		getRec := doJSON("GET", "/api/v1/workspace/files?path=/reports/Q4Pulse", nil)
+		getRec := doJSON("GET", "/api/v1/library/files?path=/reports/Q4Pulse", nil)
 		if getRec.Code != 200 {
 			t.Fatalf("GET dashboard status=%d body=%s", getRec.Code, getRec.Body.String())
 		}
-		var nodeResp SuccessResp[WorkspaceNodeResp]
+		var nodeResp SuccessResp[LibraryNodeResp]
 		if err := json.Unmarshal(getRec.Body.Bytes(), &nodeResp); err != nil {
 			t.Fatal(err)
 		}
@@ -70,11 +70,11 @@ func TestWave4DashboardHTTPContractAndPK1(t *testing.T) {
 			t.Fatalf("unexpected GET dashboard response: %+v", nodeResp.Data)
 		}
 
-		listRec := doJSON("GET", "/api/v1/workspace/files/list?path=/reports", nil)
+		listRec := doJSON("GET", "/api/v1/library/files/list?path=/reports", nil)
 		if listRec.Code != 200 {
 			t.Fatalf("GET list status=%d body=%s", listRec.Code, listRec.Body.String())
 		}
-		var listResp SuccessResp[[]WorkspaceNodeResp]
+		var listResp SuccessResp[[]LibraryNodeResp]
 		if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil {
 			t.Fatal(err)
 		}
@@ -82,11 +82,11 @@ func TestWave4DashboardHTTPContractAndPK1(t *testing.T) {
 			t.Fatalf("list must omit dashboard content: %+v", listResp.Data)
 		}
 
-		nodesRec := doJSON("GET", "/api/v1/workspace/nodes?kind=dashboard&limit=100", nil)
+		nodesRec := doJSON("GET", "/api/v1/library/nodes?kind=dashboard&limit=100", nil)
 		if nodesRec.Code != 200 {
 			t.Fatalf("GET /nodes?kind=dashboard status=%d body=%s", nodesRec.Code, nodesRec.Body.String())
 		}
-		var nodesResp SuccessResp[[]WorkspaceNodeMatchResp]
+		var nodesResp SuccessResp[[]LibraryNodeMatchResp]
 		if err := json.Unmarshal(nodesRec.Body.Bytes(), &nodesResp); err != nil {
 			t.Fatal(err)
 		}
@@ -94,14 +94,14 @@ func TestWave4DashboardHTTPContractAndPK1(t *testing.T) {
 			t.Fatalf("unexpected /nodes?kind=dashboard response: %+v", nodesResp.Data)
 		}
 
-		searchRec := doJSON("POST", "/api/v1/workspace/search", WorkspaceSearchReq{
+		searchRec := doJSON("POST", "/api/v1/library/search", LibrarySearchReq{
 			Query: "Active Leads",
 			Kinds: []string{"dashboard"},
 		})
 		if searchRec.Code != 200 {
 			t.Fatalf("POST search status=%d body=%s", searchRec.Code, searchRec.Body.String())
 		}
-		var searchResp SuccessResp[WorkspaceSearchResp]
+		var searchResp SuccessResp[LibrarySearchResp]
 		if err := json.Unmarshal(searchRec.Body.Bytes(), &searchResp); err != nil {
 			t.Fatal(err)
 		}
@@ -109,20 +109,20 @@ func TestWave4DashboardHTTPContractAndPK1(t *testing.T) {
 			t.Fatalf("expected dashboard search hit, got: %+v", searchResp.Data)
 		}
 
-		patchReq := httptest.NewRequest("POST", "/api/v1/workspace/files/apply-patch", strings.NewReader(
+		patchReq := httptest.NewRequest("POST", "/api/v1/library/files/apply-patch", strings.NewReader(
 			"*** Begin Patch\n*** Request ID: "+uuid.NewV7().String()+"\n*** Update File: /reports/Q4Pulse\n*** If Match: "+dashETag+"\n@@\n-Active\n+Broken\n*** End Patch\n",
 		))
 		patchReq.Header.Set("Authorization", "Bearer synthetic")
 		patchReq.Header.Set("Content-Type", "text/plain")
 		patchRec := httptest.NewRecorder()
 		f.router.ServeHTTP(patchRec, patchReq)
-		var patchUpdResp SuccessResp[WorkspaceWriteResp]
+		var patchUpdResp SuccessResp[LibraryWriteResp]
 		_ = json.Unmarshal(patchRec.Body.Bytes(), &patchUpdResp)
 		if patchRec.Code == 200 && patchUpdResp.Data.Status == "committed" {
 			t.Fatalf("expected patch update on dashboard to fail, got committed: %s", patchRec.Body.String())
 		}
 
-		delReq := httptest.NewRequest("POST", "/api/v1/workspace/files/apply-patch", strings.NewReader(
+		delReq := httptest.NewRequest("POST", "/api/v1/library/files/apply-patch", strings.NewReader(
 			"*** Begin Patch\n*** Request ID: "+uuid.NewV7().String()+"\n*** Delete File: /reports/Q4Pulse\n*** If Match: "+dashETag+"\n*** End Patch\n",
 		))
 		delReq.Header.Set("Authorization", "Bearer synthetic")
@@ -132,7 +132,7 @@ func TestWave4DashboardHTTPContractAndPK1(t *testing.T) {
 		if delRec.Code != 200 {
 			t.Fatalf("patch delete dashboard status=%d body=%s", delRec.Code, delRec.Body.String())
 		}
-		var delResp SuccessResp[WorkspaceWriteResp]
+		var delResp SuccessResp[LibraryWriteResp]
 		if err := json.Unmarshal(delRec.Body.Bytes(), &delResp); err != nil {
 			t.Fatal(err)
 		}
@@ -140,14 +140,14 @@ func TestWave4DashboardHTTPContractAndPK1(t *testing.T) {
 			t.Fatalf("expected patch delete dashboard committed, got %+v", delResp.Data)
 		}
 
-		badFilterRec := doJSON("PUT", "/api/v1/workspace/files", WorkspaceFileWriteReq{
+		badFilterRec := doJSON("PUT", "/api/v1/library/files", LibraryFileWriteReq{
 			RequestID:   uuid.NewV7().String(),
 			Path:        "/reports/BadFilter",
 			Kind:        "dashboard",
 			Content:     `{"version":1,"widgets":[{"id":"w1","type":"kpi","title":"Bad","filter":{}}]}`,
 			IfNoneMatch: "*",
 		})
-		var badFilterResp SuccessResp[WorkspaceWriteResp]
+		var badFilterResp SuccessResp[LibraryWriteResp]
 		_ = json.Unmarshal(badFilterRec.Body.Bytes(), &badFilterResp)
 		if badFilterResp.Data.Status == "committed" || badFilterResp.Data.Error == nil || badFilterResp.Data.Error.Code != "invalid_field" {
 			t.Fatalf("expected failed invalid_field receipt for malformed widget filter, got status=%d body=%s", badFilterRec.Code, badFilterRec.Body.String())

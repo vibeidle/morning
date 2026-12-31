@@ -4,11 +4,11 @@ import { afterEach, beforeEach, expect, vi } from "vitest";
 import { client } from "@/lib/api";
 import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { fieldHeaders, gridNode, tableFixture } from "@/test/row-fixtures";
-import type { WorkspaceRefs } from "@/lib/workspace-refs";
-import type { FieldInfo, Row, Table } from "@/lib/workspace-rows";
-import type { Impact } from "@/lib/workspace-fields";
+import type { LibraryRefs } from "@/lib/library-refs";
+import type { FieldInfo, Row, Table } from "@/lib/library-rows";
+import type { Impact } from "@/lib/library-fields";
 import { TableCoreGrid } from "../grid";
 
 export const ok = (data: unknown) => ({ data: JSON.stringify({ code: "ok", data }), response: new Response(null) }) as never;
@@ -36,7 +36,7 @@ export function windowReply(
     offset?: number;
     hasMore?: boolean;
     nextOffset?: number;
-    refs?: WorkspaceRefs;
+    refs?: LibraryRefs;
   } = {},
 ) {
   const offset = options.offset ?? 0;
@@ -91,7 +91,7 @@ export function setup(
   preview = false,
   initialRow?: string,
   pageSize = preview ? 10 : undefined,
-  refs?: WorkspaceRefs,
+  refs?: LibraryRefs,
   legacyRows = false,
 ) {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 800, height: 600, top: 0, left: 0, right: 800, bottom: 600, x: 0, y: 0, toJSON: () => ({}) });
@@ -109,13 +109,13 @@ export function setup(
   const fieldAdds: { name: string; kind: string }[] = [];
   vi.spyOn(client, "GET").mockImplementation(async (path, options) => {
     const params = (options as { params?: { path?: { id: string }; query?: { path?: string; nodeID?: string } } })?.params;
-    if (path === "/api/v1/workspace/writes/{requestID}") {
+    if (path === "/api/v1/library/writes/{requestID}") {
       const id = (options as { params?: { path?: { requestID?: string } } }).params?.path?.requestID ?? "";
       receiptLookups.push(id);
       return ok({ requestID: id, status: "committed", atomicity: "table", items: [] });
     }
-    if (path === "/api/v1/workspace/files/list") return okNode(params?.query?.path === "/" ? [projects] : [handbook]);
-    if (path === "/api/v1/workspace/files") return okNode(params?.query?.nodeID === handbook.id ? handbook : projects);
+    if (path === "/api/v1/library/files/list") return okNode(params?.query?.path === "/" ? [projects] : [handbook]);
+    if (path === "/api/v1/library/files") return okNode(params?.query?.nodeID === handbook.id ? handbook : projects);
     return ok(params?.path?.id === "people" ? peopleTable : table);
   });
   const relationSearches: unknown[] = [];
@@ -276,7 +276,7 @@ export function holdNextPeekRead() {
   vi.mocked(client.POST).mockImplementation(async (path, options) => {
     const response = (post as (path: string, options: unknown) => Promise<unknown>)(path, options);
     const { body } = options as { body: { rows?: string[]; includeMeta?: boolean } };
-    if (!started && path === "/api/v1/workspace/tables/{id}/rows/query" && body.includeMeta && body.rows?.[0] === "r1") {
+    if (!started && path === "/api/v1/library/tables/{id}/rows/query" && body.includeMeta && body.rows?.[0] === "r1") {
       started = true;
       await barrier;
     }

@@ -21,10 +21,10 @@ import (
 	aiservice "github.com/vibeidle/morning/internal/morning/service/ai"
 	channelservice "github.com/vibeidle/morning/internal/morning/service/channel"
 	entityservice "github.com/vibeidle/morning/internal/morning/service/entity"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	outboxservice "github.com/vibeidle/morning/internal/morning/service/outbox"
 	pluginservice "github.com/vibeidle/morning/internal/morning/service/plugin"
 	viewservice "github.com/vibeidle/morning/internal/morning/service/view"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	management "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/xlog"
@@ -38,7 +38,7 @@ func newViewPolicyTestEnv(t *testing.T, store *db.Store, h *database.Handle) (
 	svc *Service,
 	accounts *catalogAccounts,
 	plugins *pluginservice.Service,
-	ws *workspace.Service,
+	ws *library.Service,
 	channels *channelservice.Service,
 	managerCtx context.Context,
 ) {
@@ -65,11 +65,11 @@ func newViewPolicyTestEnv(t *testing.T, store *db.Store, h *database.Handle) (
 		t.Fatal(err)
 	}
 	catalog := management.NewCatalog(accounts, aiservice.New(store, nil, registry, nil), registry, channels)
-	ws = workspace.New(store, catalog)
+	ws = library.New(store, catalog)
 	plugins = pluginservice.New(store, catalog, declaredRuntime{}, ws, t.TempDir())
 	plugins.SetAutoApprove(true)
 	catalog.SetInstalledFunctions(plugins)
-	if err := registry.Register(append(plugins.Entries(), management.WorkspaceEntries(accounts, ws)...)...); err != nil {
+	if err := registry.Register(append(plugins.Entries(), management.LibraryEntries(accounts, ws)...)...); err != nil {
 		t.Fatal(err)
 	}
 	entities := entityservice.New(store)
@@ -103,7 +103,7 @@ func newViewPolicyTestEnv(t *testing.T, store *db.Store, h *database.Handle) (
 		CallTimeout: 5 * time.Second,
 		Channels:    channels,
 		Files:       stubViewFiles{},
-		Workspace:   ws,
+		Library:     ws,
 		Catalog:     catalog,
 		Plugins:     plugins,
 		PluginViews: plugins,
@@ -245,14 +245,14 @@ func TestViewPolicyBidirectionalContract(t *testing.T) {
 			{http.MethodPut, "/api/v1/views/kv"},
 			{http.MethodDelete, "/api/v1/views/kv"},
 			{http.MethodPost, "/api/v1/fileaction/upload"},
-			{http.MethodGet, "/api/v1/workspace/tables/:id"},
-			{http.MethodPost, "/api/v1/workspace/tables/:id/rows/query"},
-			{http.MethodPost, "/api/v1/workspace/tables/:id/rows/window"},
-			{http.MethodPost, "/api/v1/workspace/tables/:id/rows"},
-			{http.MethodPatch, "/api/v1/workspace/tables/:id/rows"},
-			{http.MethodPost, "/api/v1/workspace/tables/:id/rows/delete"},
-			{http.MethodGet, "/api/v1/workspace/files"},
-			{http.MethodPost, "/api/v1/workspace/search"},
+			{http.MethodGet, "/api/v1/library/tables/:id"},
+			{http.MethodPost, "/api/v1/library/tables/:id/rows/query"},
+			{http.MethodPost, "/api/v1/library/tables/:id/rows/window"},
+			{http.MethodPost, "/api/v1/library/tables/:id/rows"},
+			{http.MethodPatch, "/api/v1/library/tables/:id/rows"},
+			{http.MethodPost, "/api/v1/library/tables/:id/rows/delete"},
+			{http.MethodGet, "/api/v1/library/files"},
+			{http.MethodPost, "/api/v1/library/search"},
 			{http.MethodGet, "/api/v1/directory"},
 			{http.MethodGet, "/api/v1/directory/summary"},
 			{http.MethodGet, "/api/v1/identities/detail"},
@@ -276,8 +276,8 @@ func TestViewPolicyBidirectionalContract(t *testing.T) {
 			{http.MethodGet, "/api/v1/system-settings"},
 			{http.MethodGet, "/api/v1/lan-sharing"},
 			{http.MethodGet, "/api/v1/remotes"},
-			{http.MethodPut, "/api/v1/workspace/files"},
-			{http.MethodDelete, "/api/v1/workspace/files/subtree"},
+			{http.MethodPut, "/api/v1/library/files"},
+			{http.MethodDelete, "/api/v1/library/files/subtree"},
 			{http.MethodDelete, "/api/v1/channels/:channelID/messagebackup"},
 			{http.MethodPost, "/api/v1/channels/:channelID/call"},
 			{http.MethodPut, "/api/v1/channels/:channelID"},
@@ -315,7 +315,7 @@ func TestViewPolicyBidirectionalContract(t *testing.T) {
 	})
 }
 
-func TestViewPolicyLayer2WorkspaceJoinsExpandSearchAndSlotWrite(t *testing.T) {
+func TestViewPolicyLayer2LibraryJoinsExpandSearchAndSlotWrite(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		svc, _, plugins, ws, _, managerCtx := newViewPolicyTestEnv(t, store, h)
@@ -326,7 +326,7 @@ func TestViewPolicyLayer2WorkspaceJoinsExpandSearchAndSlotWrite(t *testing.T) {
 			Admin:    true,
 		})
 
-		createTable := func(path string, def string) base.WorkspaceNodeID {
+		createTable := func(path string, def string) base.LibraryNodeID {
 			t.Helper()
 			res, err := ws.CreateTable(adminCtx, jsontext.Value(`{"path":`+jsonQuote(path)+`,"fields":`+def+`}`), "")
 			if err != nil || len(res.Items) == 0 || res.Items[0].NodeID == "" {
@@ -336,7 +336,7 @@ func TestViewPolicyLayer2WorkspaceJoinsExpandSearchAndSlotWrite(t *testing.T) {
 		}
 		secretTableID := createTable("/Secret", `[{"name":"Title","kind":"text","primary":true}]`)
 		slotTableID := createTable("/SlotData", `[{"name":"Title","kind":"text","primary":true}]`)
-		if _, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{Path: "/Notes.md", Content: "private note", IfNoneMatch: "*"}); err != nil {
+		if _, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{Path: "/Notes.md", Content: "private note", IfNoneMatch: "*"}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -361,7 +361,7 @@ func TestViewPolicyLayer2WorkspaceJoinsExpandSearchAndSlotWrite(t *testing.T) {
 		if err != nil || len(pkgInfo.TemplateTableIDs) != 1 {
 			t.Fatalf("ResolveViewPackage: %+v %v", pkgInfo, err)
 		}
-		var ownTableID base.WorkspaceNodeID
+		var ownTableID base.LibraryNodeID
 		for id := range pkgInfo.TemplateTableIDs {
 			ownTableID = id
 		}
@@ -380,7 +380,7 @@ func TestViewPolicyLayer2WorkspaceJoinsExpandSearchAndSlotWrite(t *testing.T) {
 			return w
 		}
 
-		assertBindingRequired := func(t *testing.T, label string, w *httptest.ResponseRecorder, wantTable base.WorkspaceNodeID) {
+		assertBindingRequired := func(t *testing.T, label string, w *httptest.ResponseRecorder, wantTable base.LibraryNodeID) {
 			t.Helper()
 			if w.Code != http.StatusForbidden {
 				t.Fatalf("%s: status = %d, want 403 (body=%s)", label, w.Code, w.Body.String())
@@ -395,53 +395,53 @@ func TestViewPolicyLayer2WorkspaceJoinsExpandSearchAndSlotWrite(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
 				t.Fatalf("%s: decode body: %v (%s)", label, err, w.Body.String())
 			}
-			if env.Code != "workspace.binding_required" || env.Data.Code != "binding_required" || env.Data.TableID != string(wantTable) {
+			if env.Code != "library.binding_required" || env.Data.Code != "binding_required" || env.Data.TableID != string(wantTable) {
 				t.Fatalf("%s: got code=%q data=%+v, want binding_required tableID=%s", label, env.Code, env.Data, wantTable)
 			}
 		}
 
-		if w := doReq(http.MethodGet, "/api/v1/workspace/tables/"+string(ownTableID), "", ""); w.Code != http.StatusOK {
+		if w := doReq(http.MethodGet, "/api/v1/library/tables/"+string(ownTableID), "", ""); w.Code != http.StatusOK {
 			t.Fatalf("own table schema = %d %s", w.Code, w.Body.String())
 		}
-		assertBindingRequired(t, "unbound table schema", doReq(http.MethodGet, "/api/v1/workspace/tables/"+string(secretTableID), "", ""), secretTableID)
-		if w := doReq(http.MethodGet, "/api/v1/workspace/tables/"+string(slotTableID), "", "table="+string(slotTableID)+";write=0"); w.Code != http.StatusOK {
+		assertBindingRequired(t, "unbound table schema", doReq(http.MethodGet, "/api/v1/library/tables/"+string(secretTableID), "", ""), secretTableID)
+		if w := doReq(http.MethodGet, "/api/v1/library/tables/"+string(slotTableID), "", "table="+string(slotTableID)+";write=0"); w.Code != http.StatusOK {
 			t.Fatalf("slot table schema = %d %s", w.Code, w.Body.String())
 		}
 
 		joinBody := `{"joins":[{"alias":"sec","viaField":"SecretRef"}]}`
-		assertBindingRequired(t, "rows/query join unbound", doReq(http.MethodPost, "/api/v1/workspace/tables/"+string(ownTableID)+"/rows/query", joinBody, ""), secretTableID)
-		assertBindingRequired(t, "rows/window join unbound", doReq(http.MethodPost, "/api/v1/workspace/tables/"+string(ownTableID)+"/rows/window", joinBody, ""), secretTableID)
+		assertBindingRequired(t, "rows/query join unbound", doReq(http.MethodPost, "/api/v1/library/tables/"+string(ownTableID)+"/rows/query", joinBody, ""), secretTableID)
+		assertBindingRequired(t, "rows/window join unbound", doReq(http.MethodPost, "/api/v1/library/tables/"+string(ownTableID)+"/rows/window", joinBody, ""), secretTableID)
 		expandBody := `{"fields":["Title","SecretRef"],"expand":["SecretRef"]}`
-		assertBindingRequired(t, "rows/query expand unbound", doReq(http.MethodPost, "/api/v1/workspace/tables/"+string(ownTableID)+"/rows/query", expandBody, ""), secretTableID)
+		assertBindingRequired(t, "rows/query expand unbound", doReq(http.MethodPost, "/api/v1/library/tables/"+string(ownTableID)+"/rows/query", expandBody, ""), secretTableID)
 
-		if w := doReq(http.MethodPost, "/api/v1/workspace/search", `{"query":"hello"}`, ""); w.Code != http.StatusForbidden {
-			t.Fatalf("unscoped workspace search = %d, want 403 (body=%s)", w.Code, w.Body.String())
+		if w := doReq(http.MethodPost, "/api/v1/library/search", `{"query":"hello"}`, ""); w.Code != http.StatusForbidden {
+			t.Fatalf("unscoped library search = %d, want 403 (body=%s)", w.Code, w.Body.String())
 		}
-		assertBindingRequired(t, "search unbound table", doReq(http.MethodPost, "/api/v1/workspace/search", `{"query":"hello","table":{"ref":{"nodeID":`+jsonQuote(string(secretTableID))+`}}}`, ""), secretTableID)
-		if w := doReq(http.MethodPost, "/api/v1/workspace/search", `{"query":"hello","table":{"ref":{"nodeID":`+jsonQuote(string(ownTableID))+`}}}`, ""); w.Code != http.StatusOK {
+		assertBindingRequired(t, "search unbound table", doReq(http.MethodPost, "/api/v1/library/search", `{"query":"hello","table":{"ref":{"nodeID":`+jsonQuote(string(secretTableID))+`}}}`, ""), secretTableID)
+		if w := doReq(http.MethodPost, "/api/v1/library/search", `{"query":"hello","table":{"ref":{"nodeID":`+jsonQuote(string(ownTableID))+`}}}`, ""); w.Code != http.StatusOK {
 			t.Fatalf("search own table = %d, want 200 (body=%s)", w.Code, w.Body.String())
 		}
 
-		if w := doReq(http.MethodGet, "/api/v1/workspace/files?path=/Notes.md", "", ""); w.Code != http.StatusForbidden {
-			t.Fatalf("read arbitrary doc via workspace/files = %d, want 403 (body=%s)", w.Code, w.Body.String())
+		if w := doReq(http.MethodGet, "/api/v1/library/files?path=/Notes.md", "", ""); w.Code != http.StatusForbidden {
+			t.Fatalf("read arbitrary doc via library/files = %d, want 403 (body=%s)", w.Code, w.Body.String())
 		}
-		assertBindingRequired(t, "read unbound table via workspace/files", doReq(http.MethodGet, "/api/v1/workspace/files?nodeID="+string(secretTableID), "", ""), secretTableID)
-		if w := doReq(http.MethodGet, "/api/v1/workspace/files?nodeID="+string(ownTableID), "", ""); w.Code != http.StatusOK {
-			t.Fatalf("read own table via workspace/files = %d, want 200 (body=%s)", w.Code, w.Body.String())
+		assertBindingRequired(t, "read unbound table via library/files", doReq(http.MethodGet, "/api/v1/library/files?nodeID="+string(secretTableID), "", ""), secretTableID)
+		if w := doReq(http.MethodGet, "/api/v1/library/files?nodeID="+string(ownTableID), "", ""); w.Code != http.StatusOK {
+			t.Fatalf("read own table via library/files = %d, want 200 (body=%s)", w.Code, w.Body.String())
 		}
 
 		roScope := "table=" + string(slotTableID) + ";write=0"
 		insertBody := `{"rows":[{"values":{"Title":"Row 1"}}]}`
-		if w := doReq(http.MethodPost, "/api/v1/workspace/tables/"+string(ownTableID)+"/rows", insertBody, roScope); w.Code != http.StatusForbidden {
+		if w := doReq(http.MethodPost, "/api/v1/library/tables/"+string(ownTableID)+"/rows", insertBody, roScope); w.Code != http.StatusForbidden {
 			t.Fatalf("insert own table with write=0 = %d, want 403 (body=%s)", w.Code, w.Body.String())
 		}
-		if w := doReq(http.MethodPatch, "/api/v1/workspace/tables/"+string(ownTableID)+"/rows", `{"updates":[]}`, roScope); w.Code != http.StatusForbidden {
+		if w := doReq(http.MethodPatch, "/api/v1/library/tables/"+string(ownTableID)+"/rows", `{"updates":[]}`, roScope); w.Code != http.StatusForbidden {
 			t.Fatalf("patch own table with write=0 = %d, want 403 (body=%s)", w.Code, w.Body.String())
 		}
-		if w := doReq(http.MethodPost, "/api/v1/workspace/tables/"+string(ownTableID)+"/rows/delete", `{"rowIDs":[]}`, roScope); w.Code != http.StatusForbidden {
+		if w := doReq(http.MethodPost, "/api/v1/library/tables/"+string(ownTableID)+"/rows/delete", `{"rowIDs":[]}`, roScope); w.Code != http.StatusForbidden {
 			t.Fatalf("delete own table with write=0 = %d, want 403 (body=%s)", w.Code, w.Body.String())
 		}
-		if w := doReq(http.MethodPost, "/api/v1/workspace/tables/"+string(ownTableID)+"/rows", insertBody, ""); w.Code != http.StatusOK {
+		if w := doReq(http.MethodPost, "/api/v1/library/tables/"+string(ownTableID)+"/rows", insertBody, ""); w.Code != http.StatusOK {
 			t.Fatalf("insert own table without write=0 = %d, want 200 (body=%s)", w.Code, w.Body.String())
 		}
 		if w := doReq(http.MethodPost, "/api/v1/fileaction/upload", "", roScope); w.Code != http.StatusForbidden {
@@ -494,7 +494,7 @@ func TestViewPolicyVisibilityConfigCatalogAndKV(t *testing.T) {
 				Name:        "team-board",
 				Version:     "1.0.0",
 				Description: "Team board plugin",
-				Visibility:  model.PluginVisibilityWorkspace,
+				Visibility:  model.PluginVisibilityAll,
 				UI:          &model.PluginUI{Pages: []model.PluginUIPage{{ID: "main", Entry: "index.html", Title: "Team Board"}}},
 				ConfigSchema: jsontext.Value(`{
 					"type": "object",
@@ -514,11 +514,11 @@ func TestViewPolicyVisibilityConfigCatalogAndKV(t *testing.T) {
 
 		adminPrincipal := &auth.Principal{Subject: "policy-admin", Kind: auth.APIKey, APIKeyID: "policy-admin", Admin: true}
 		reader1Principal := &auth.Principal{
-			Subject:       "key_reader1",
-			Kind:          auth.APIKey,
-			APIKeyID:      "key_reader1",
-			Admin:         false,
-			WorkspaceRead: true,
+			Subject:     "key_reader1",
+			Kind:        auth.APIKey,
+			APIKeyID:    "key_reader1",
+			Admin:       false,
+			LibraryRead: true,
 		}
 		ch1ReaderPrincipal := &auth.Principal{
 			Subject:            "key_ch1",
@@ -648,14 +648,14 @@ func TestViewPolicyVisibilityConfigCatalogAndKV(t *testing.T) {
 				Name:        "needs-setup-board",
 				Version:     "1.0.0",
 				Description: "Needs setup plugin",
-				Visibility:  model.PluginVisibilityWorkspace,
+				Visibility:  model.PluginVisibilityAll,
 				UI:          &model.PluginUI{Pages: []model.PluginUIPage{{ID: "main", Entry: "index.html", Title: "Needs Setup"}}},
 				ConfigSchema: jsontext.Value(`{
 					"type": "object",
-					"required": ["apiKey", "workspaceURL"],
+					"required": ["apiKey", "libraryURL"],
 					"properties": {
 						"apiKey": {"type": "string", "writeOnly": true},
-						"workspaceURL": {"type": "string", "x-morning-public": true}
+						"libraryURL": {"type": "string", "x-morning-public": true}
 					}
 				}`),
 			},
@@ -677,7 +677,7 @@ func TestViewPolicyVisibilityConfigCatalogAndKV(t *testing.T) {
 		if !missingCfg.Data.NeedsConfig {
 			t.Fatalf("expected needsConfig=true before admin configures required keys, got %+v", missingCfg.Data)
 		}
-		if wSave := doAs(adminPrincipal, http.MethodPut, "/api/v1/plugins/needs-setup-board/config", `{"config":{"apiKey":"sk-required-secret","workspaceURL":"https://ws.example"}}`, ""); wSave.Code != http.StatusOK {
+		if wSave := doAs(adminPrincipal, http.MethodPut, "/api/v1/plugins/needs-setup-board/config", `{"config":{"apiKey":"sk-required-secret","libraryURL":"https://ws.example"}}`, ""); wSave.Code != http.StatusOK {
 			t.Fatalf("admin PUT plugin config = %d %s", wSave.Code, wSave.Body.String())
 		}
 		wConfigured := doAs(reader1Principal, http.MethodGet, "/api/v1/views/plugin/needs-setup-board/config", "", "")
@@ -736,7 +736,7 @@ func TestViewPolicyOutboxDraftCreation(t *testing.T) {
 			t.Fatal(err)
 		}
 		catalog := management.NewCatalog(accounts, aiservice.New(store, nil, registry, nil), registry, channels)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		plugins := pluginservice.New(store, catalog, declaredRuntime{}, ws, t.TempDir())
 		plugins.SetAutoApprove(true)
 		catalog.SetInstalledFunctions(plugins)
@@ -770,7 +770,7 @@ func TestViewPolicyOutboxDraftCreation(t *testing.T) {
 			CallTimeout: 5 * time.Second,
 			Channels:    channels,
 			Files:       stubViewFiles{},
-			Workspace:   ws,
+			Library:     ws,
 			Catalog:     catalog,
 			Plugins:     plugins,
 			PluginViews: plugins,

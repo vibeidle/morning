@@ -3,11 +3,11 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, X } from "lucide-r
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CopyButton } from "@/components/common";
-import { TurnReceiptsPanel } from "@/components/chat-workspace-result";
+import { TurnReceiptsPanel } from "@/components/chat-library-result";
 import { Button } from "@/components/ui/button";
 import { LoadError } from "@/components/ui/display";
 import { client, unwrap, type Message, type Submessage, type SubmessagePage } from "@/lib/api";
-import { originalCall, type CallBlock, type OriginalCall } from "@/lib/chat-workspace-history";
+import { originalCall, type CallBlock, type OriginalCall } from "@/lib/chat-library-history";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { CursorTracker } from "@/lib/query";
 import { blockDuration, conciseToolError, turnPayloadOf, turnRefsOf, type Row } from "@/lib/turn";

@@ -8,8 +8,8 @@ import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useS
 import { CopyButton, StatusBadge } from "@/components/common";
 import { BotAvatar } from "@/components/bots/bot-avatar";
 import { EntityMentionChip } from "@/components/entity-mention-chip";
-import { decodeWorkspaceMentionPath, parsePromptSegments } from "@/lib/prompt-mentions";
-import { parseRouterTarget, workspaceLink } from "@/lib/workspace";
+import { decodeLibraryMentionPath, parsePromptSegments } from "@/lib/prompt-mentions";
+import { parseRouterTarget, libraryLink } from "@/lib/library";
 import { MediaView } from "@/components/conversation/media/media-view";
 import { Button } from "@/components/ui/button";
 import { Badge, LoadError } from "@/components/ui/display";
@@ -34,11 +34,11 @@ import {
   type Row,
 } from "@/lib/turn";
 import { cn, formatDateTime, parseTime } from "@/lib/utils";
-import { MorningRefsBoundary } from "@/lib/workspace-refs";
+import { MorningRefsBoundary } from "@/lib/library-refs";
 import { ApprovalReceipt, isApprovalActive, type ChatApprovalCardData } from "@/components/chat-approvals";
 import { isQuestionActive, QuestionReceipt, type ChatQuestionCard } from "@/components/chat-questions";
-import { ProductCard } from "@/components/chat-workspace-result";
-import { isProductCardCall, originalCall, type CallBlock } from "@/lib/chat-workspace-history";
+import { ProductCard } from "@/components/chat-library-result";
+import { isProductCardCall, originalCall, type CallBlock } from "@/lib/chat-library-history";
 import { shared } from "@/locales/shared";
 
 const loadMarkdown = () => import("./markdown");
@@ -53,7 +53,7 @@ function Answer({ text }: { text: string }) {
     <div data-locale-data className="prose max-w-(--doc-width) text-sm">
       <MorningRefsBoundary texts={texts}>
         <Suspense fallback={<div className="leading-[1.65] whitespace-pre-wrap">{text}</div>}>
-          <Markdown text={text} className="prose-morning" resolveWorkspacePaths />
+          <Markdown text={text} className="prose-morning" resolveLibraryPaths />
         </Suspense>
       </MorningRefsBoundary>
     </div>
@@ -80,7 +80,7 @@ function renderUserContent(content: string): ReactNode {
       );
     }
     if (seg.attrs.kind === "bot") {
-      const href = workspaceLink(seg.attrs.uri);
+      const href = libraryLink(seg.attrs.uri);
       const target = href ? parseRouterTarget(href) : null;
       const pillClass =
         "mx-0.5 inline-flex items-center gap-1 rounded-full border border-border/80 bg-background/80 px-1.5 py-0.5 align-middle text-xs font-medium leading-4 text-foreground transition-colors hover:bg-accent";
@@ -106,13 +106,13 @@ function renderUserContent(content: string): ReactNode {
         </span>
       );
     }
-    const workspacePath = decodeWorkspaceMentionPath(seg.attrs.uri) ?? seg.attrs.uri;
+    const libraryPath = decodeLibraryMentionPath(seg.attrs.uri) ?? seg.attrs.uri;
     return (
       <EntityMentionChip
         key={`${seg.attrs.uri}:${index}`}
         kind="file"
-        id={workspacePath}
-        path={workspacePath}
+        id={libraryPath}
+        path={libraryPath}
         name={seg.attrs.label}
         itemKind={seg.attrs.kind}
         follow

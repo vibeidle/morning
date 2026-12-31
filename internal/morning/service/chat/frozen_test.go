@@ -273,7 +273,7 @@ func TestChatPromptToolReferencesExistInBuiltins(t *testing.T) {
 		morningtool.RemoteEntries(nil, nil),
 		morningtool.WebhookEntries(nil, nil),
 		morningtool.ChatEntries(nil, nil),
-		morningtool.WorkspaceEntries(nil, nil),
+		morningtool.LibraryEntries(nil, nil),
 		morningtool.SystemEntries(nil, morningtool.SystemServices{}),
 		catalog.Entries(),
 	} {

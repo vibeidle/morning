@@ -11,7 +11,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	botservice "github.com/vibeidle/morning/internal/morning/service/bot"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/database/sqltype"
 	"github.com/vibeidle/morning/pkg/errors"
@@ -36,12 +36,12 @@ func TestBotMCPBindingsCreateUpdateAndPluginBoundary(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		ctx := auth.WithPrincipal(t.Context(), &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		svc := botservice.New(store, nil, nil, nil)
-		svc.SetWorkspace(ws)
+		svc.SetLibrary(ws)
 
 		srvA := createTestMCPServer(t, store, "kb-a")
 		srvB := createTestMCPServer(t, store, "kb-b")
@@ -65,7 +65,7 @@ func TestBotMCPBindingsCreateUpdateAndPluginBoundary(t *testing.T) {
 		}); !errors.Is(err, errors.ErrNotFound) {
 			t.Fatalf("Create with missing server err = %v, want ErrNotFound", err)
 		}
-		if exists, err := store.WorkspacePathExists(ctx, "/bots/Orphan-Soul-Bot/SOUL"); err != nil || exists {
+		if exists, err := store.LibraryPathExists(ctx, "/bots/Orphan-Soul-Bot/SOUL"); err != nil || exists {
 			t.Fatalf("orphan SOUL written on missing MCP server: exists=%v err=%v", exists, err)
 		}
 

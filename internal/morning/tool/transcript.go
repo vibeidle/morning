@@ -88,7 +88,7 @@ func (s transcriptSource) EstimateMessages(ctx context.Context, channel base.Cha
 	return source.EstimateMessages(ctx, channel, q)
 }
 
-// probeTranscript reports freshness without turning an unavailable source into a failure to read stored workspace data.
+// probeTranscript reports freshness without turning an unavailable source into a failure to read stored library data.
 func probeTranscript(ctx context.Context, source transcriptSource, channel base.ChannelID, session string) (any, error) {
 	type latest struct {
 		ID   string    `json:"id"`

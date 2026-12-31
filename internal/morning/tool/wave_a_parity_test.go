@@ -24,10 +24,10 @@ import (
 	botservice "github.com/vibeidle/morning/internal/morning/service/bot"
 	chatservice "github.com/vibeidle/morning/internal/morning/service/chat"
 	executionservice "github.com/vibeidle/morning/internal/morning/service/execution"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/outbox"
 	"github.com/vibeidle/morning/internal/morning/service/pendingaction"
 	taskservice "github.com/vibeidle/morning/internal/morning/service/task"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/internal/workflow"
 	workflowdb "github.com/vibeidle/morning/internal/workflow/db"
@@ -88,7 +88,7 @@ func TestWaveAMorningChatFullParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +112,7 @@ func TestWaveAMorningChatFullParity(t *testing.T) {
 		paSvc := pendingaction.New(store, accounts, nil, nil)
 
 		for _, entries := range [][]agenttool.Entry{
-			morningtool.WorkspaceEntries(accounts, ws),
+			morningtool.LibraryEntries(accounts, ws),
 			morningtool.BotEntries(accounts, botSvc),
 			morningtool.AutomationEntries(accounts, taskSvc, execSvc),
 			morningtool.AttentionEntries(accounts, attSvc),
@@ -491,7 +491,7 @@ func TestWaveAFixM1M5M6M7M11ParityRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -514,7 +514,7 @@ func TestWaveAFixM1M5M6M7M11ParityRegressions(t *testing.T) {
 		paSvc := pendingaction.New(store, accounts, nil, nil)
 
 		for _, entries := range [][]agenttool.Entry{
-			morningtool.WorkspaceEntries(accounts, ws),
+			morningtool.LibraryEntries(accounts, ws),
 			morningtool.BotEntries(accounts, botSvc),
 			morningtool.AutomationEntries(accounts, taskSvc, execSvc),
 			morningtool.AttentionEntries(accounts, attSvc),

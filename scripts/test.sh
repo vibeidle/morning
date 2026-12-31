@@ -708,7 +708,7 @@ UNIT_TARGETS="$TARGETS"
 if [ "$ROLE" = pr ]; then
   UNIT_TARGETS="./..."
 fi
-LOAD_TARGETS="./internal/morning/db ./internal/morning/http ./internal/workflow/db ./internal/morning/service/workspace"
+LOAD_TARGETS="./internal/morning/db ./internal/morning/http ./internal/workflow/db ./internal/morning/service/library"
 LOAD_SQLITE_RUN='^(TestEventLog100kTypeDiscoveryAndRareTypePerfGate|TestWave4M8HTTPFirstPageNoRedundantScanAndP11|TestProbeP11ChineseLikeSearch50kRows|TestW1A3ChunkedSetBasedConvertAndMerge10kRows)$/(sqlite|p11_50k_http_first_page_p95_sqlite)$'
 LOAD_POSTGRES_RUN='^(TestEventLog100kTypeDiscoveryAndRareTypePerfGate|TestWave4M8HTTPFirstPageNoRedundantScanAndP11|TestProbeP11ChineseLikeSearch50kRows|TestWave4M10RestrictedSchemaOwnerMigrationAndSearch|TestW1A3ChunkedSetBasedConvertAndMerge10kRows)$/(postgres|p11_50k_http_first_page_p95)$'
 INTEGRATION=""

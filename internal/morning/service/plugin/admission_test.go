@@ -69,15 +69,15 @@ func TestSavedActionPathOnlyInput(t *testing.T) {
 		install(t, f, b)
 		const path = "/Plugins/local-todo/items.data"
 		const full = "local-todo.add"
-		saved, err := f.service.BindAction(f.ctx, full, raw(t, map[string]any{"table": model.WorkspaceTarget{Path: path}}))
+		saved, err := f.service.BindAction(f.ctx, full, raw(t, map[string]any{"table": model.LibraryTarget{Path: path}}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		node, err := f.workspace.Read(fixtureAdmin(t), model.WorkspaceTarget{Path: path})
+		node, err := f.library.Read(fixtureAdmin(t), model.LibraryTarget{Path: path})
 		if err != nil {
 			t.Fatal(err)
 		}
-		moved, err := f.workspace.Move(fixtureAdmin(t), model.WorkspaceMove{Path: path, Destination: "/Plugins/local-todo/renamed.data", IfMatch: node.ETag, RequestID: uuid.NewV7().String()})
+		moved, err := f.library.Move(fixtureAdmin(t), model.LibraryMove{Path: path, Destination: "/Plugins/local-todo/renamed.data", IfMatch: node.ETag, RequestID: uuid.NewV7().String()})
 		if err != nil || moved.Status != "committed" {
 			t.Fatal(moved, err)
 		}
@@ -99,7 +99,7 @@ func TestSavedActionPathOnlyInput(t *testing.T) {
 		}
 		result, err := f.service.Run(f.ctx, *cfg.Plugin, nil)
 		var output struct {
-			Table model.WorkspaceTarget `json:"table"`
+			Table model.LibraryTarget `json:"table"`
 		}
 		if err != nil || json.Unmarshal(result.Output, &output) != nil || output.Table.Ref == nil || output.Table.Ref.NodeID != node.Node.ID || output.Table.Path != "" {
 			t.Fatalf("bound argument: %s %v", result.Output, err)
@@ -139,7 +139,7 @@ func TestReadOnlyReceiptDeclaration(t *testing.T) {
 			if err := write(f.ctx); !errors.Is(err, errors.ErrPermissionDenied) {
 				t.Fatalf("read-only actual write: %v", err)
 			}
-			if _, err := f.workspace.Read(fixtureAdmin(t), model.WorkspaceTarget{Path: "/data/unauthorized.md"}); !errors.Is(missingTarget(err), ErrTargetMissing) {
+			if _, err := f.library.Read(fixtureAdmin(t), model.LibraryTarget{Path: "/data/unauthorized.md"}); !errors.Is(missingTarget(err), ErrTargetMissing) {
 				t.Fatalf("read-only function created a document: %v", err)
 			}
 		}
@@ -312,8 +312,8 @@ func TestManagementCallableContract(t *testing.T) {
 		}
 		output, err := fixture.catalog.Call(fixture.ctx, "custom-sales.log.sale", "", jsontext.Value(`{"records":{"path":"/Plugins/custom-sales/items.data"},"region":"sales.v2","columns":{"text":"selected"}}`))
 		var result struct {
-			Records model.WorkspaceTarget `json:"records"`
-			Columns map[string]string     `json:"columns"`
+			Records model.LibraryTarget `json:"records"`
+			Columns map[string]string   `json:"columns"`
 		}
 		definition := fixtureTable(t, fixture, "/Plugins/custom-sales/items.data")
 		if err != nil || json.Unmarshal([]byte(output), &result) != nil || result.Records.Ref == nil || result.Records.Ref.NodeID != definition.ID || result.Columns["text"] != "selected" {
@@ -343,8 +343,8 @@ func TestSourceUpdateDoesNotRepairPool(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.store.WorkspaceWrite(f.ctx, func(tx *db.WorkspaceTx) error {
-			node, err := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: old.PoolNodeID}})
+		if err := f.store.LibraryWrite(f.ctx, func(tx *db.LibraryTx) error {
+			node, err := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: old.PoolNodeID}})
 			if err != nil {
 				return err
 			}
@@ -376,7 +376,7 @@ func TestSourceUpdateDoesNotRepairPool(t *testing.T) {
 		if err != nil || retained.Digest != old.Digest || retained.PoolNodeID != old.PoolNodeID {
 			t.Fatal(retained, err)
 		}
-		if _, err := f.workspace.Read(fixtureAdmin(t), model.WorkspaceTarget{Path: model.PluginPoolPath(old.Name)}); !errors.Is(missingTarget(err), ErrTargetMissing) {
+		if _, err := f.library.Read(fixtureAdmin(t), model.LibraryTarget{Path: model.PluginPoolPath(old.Name)}); !errors.Is(missingTarget(err), ErrTargetMissing) {
 			t.Fatalf("recovery created a pool for an update: %v", err)
 		}
 	})

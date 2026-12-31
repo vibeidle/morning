@@ -202,9 +202,9 @@ func (b *PlatformBackend) GetMessage(ctx context.Context, channelID, sessionID, 
 	}, nil
 }
 
-// SearchWorkspace queries Morning's full-text lexical index at POST /api/v1/workspace/search.
-func (b *PlatformBackend) SearchWorkspace(ctx context.Context, req WorkspaceSearchRequest) (SearchOutput, error) {
-	page, err := b.client.WorkspaceSearch(ctx, platform.WorkspaceSearchOptions{
+// SearchLibrary queries Morning's full-text lexical index at POST /api/v1/library/search.
+func (b *PlatformBackend) SearchLibrary(ctx context.Context, req LibrarySearchRequest) (SearchOutput, error) {
+	page, err := b.client.LibrarySearch(ctx, platform.LibrarySearchOptions{
 		Limit:  req.Limit,
 		After:  req.After,
 		Before: req.Before,
@@ -317,15 +317,15 @@ func (b *PlatformBackend) SearchMessages(ctx context.Context, req MessageSearchR
 	}, nil
 }
 
-// ReadDocument reads a single Library node from GET /api/v1/workspace/files.
+// ReadDocument reads a single Library node from GET /api/v1/library/files.
 func (b *PlatformBackend) ReadDocument(ctx context.Context, req DocReadRequest) (DocReadOutput, error) {
-	node, err := b.client.WorkspaceRead(ctx, req.Path, req.NodeID)
+	node, err := b.client.LibraryRead(ctx, req.Path, req.NodeID)
 	if err != nil {
 		return DocReadOutput{}, err
 	}
-	links := make([]WorkspaceLink, 0, len(node.Links))
+	links := make([]LibraryLink, 0, len(node.Links))
 	for _, l := range node.Links {
-		links = append(links, WorkspaceLink{
+		links = append(links, LibraryLink{
 			Input:     l.Input,
 			Path:      l.Path,
 			Reference: l.Reference,
@@ -343,7 +343,7 @@ func (b *PlatformBackend) ReadDocument(ctx context.Context, req DocReadRequest) 
 	}, nil
 }
 
-// ListTables discovers Library data tables under req.Path via GET /api/v1/workspace/files/list.
+// ListTables discovers Library data tables under req.Path via GET /api/v1/library/files/list.
 func (b *PlatformBackend) ListTables(ctx context.Context, req TableListRequest) (TableListOutput, error) {
 	const maxDirsVisited = 100
 	queue := []string{req.Path}
@@ -356,7 +356,7 @@ func (b *PlatformBackend) ListTables(ctx context.Context, req TableListRequest) 
 		dirsVisited++
 		after := ""
 		for {
-			children, err := b.client.WorkspaceList(ctx, dir, after, 100)
+			children, err := b.client.LibraryList(ctx, dir, after, 100)
 			if err != nil {
 				return TableListOutput{}, err
 			}
@@ -392,12 +392,12 @@ func (b *PlatformBackend) ListTables(ctx context.Context, req TableListRequest) 
 	return TableListOutput{Items: items, Truncated: len(queue) > 0}, nil
 }
 
-// QueryTable queries rows from a Library data table via POST /api/v1/workspace/tables/{id}/rows/query.
+// QueryTable queries rows from a Library data table via POST /api/v1/library/tables/{id}/rows/query.
 func (b *PlatformBackend) QueryTable(ctx context.Context, req TableQueryRequest) (TableQueryOutput, error) {
 	tableID := req.Table
 	resolvedPath := ""
 	if strings.HasPrefix(req.Table, "/") {
-		node, err := b.client.WorkspaceRead(ctx, req.Table, "")
+		node, err := b.client.LibraryRead(ctx, req.Table, "")
 		if err != nil {
 			return TableQueryOutput{}, err
 		}
@@ -411,7 +411,7 @@ func (b *PlatformBackend) QueryTable(ctx context.Context, req TableQueryRequest)
 	if keys == "" {
 		keys = "name"
 	}
-	page, err := b.client.WorkspaceQueryRows(ctx, tableID, platform.WorkspaceTableQueryOptions{
+	page, err := b.client.LibraryQueryRows(ctx, tableID, platform.LibraryTableQueryOptions{
 		Limit:  req.Limit,
 		After:  req.After,
 		Before: req.Before,

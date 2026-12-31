@@ -19,9 +19,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/admin"
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/outbox"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	"github.com/vibeidle/morning/pkg/database"
@@ -79,12 +79,12 @@ func TestAgentAutomationInheritsBotModelAndSoul(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		obSvc := outbox.New(store, nil, time.Second, nil)
-		reg, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		reg, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +112,7 @@ func TestAgentAutomationInheritsBotModelAndSoul(t *testing.T) {
 			t.Fatal(err)
 		}
 		const soulMarker = "UNIQUE-WAVE3-SOUL-DIRECTIVE-991"
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if err := w.EnsureParentDirectories(bot.SoulPath); err != nil {
 				return err
 			}
@@ -229,7 +229,7 @@ func TestAgentAutomationInheritsBotModelAndSoul(t *testing.T) {
 			t.Fatal(err)
 		}
 		const legacySoulMarker = "LEGACY-DOTMD-FALLBACK-SOUL-772"
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if err := w.EnsureParentDirectories("/bots/legacy-duty/SOUL"); err != nil {
 				return err
 			}

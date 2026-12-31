@@ -38,9 +38,9 @@ function setup(runID: string) {
   const attentionDetail = createRoute({ getParentRoute: () => app, path: "/attention/$itemID", component: () => <div /> });
   const bots = createRoute({ getParentRoute: () => app, path: "/bots", component: () => <div /> });
   const botDetail = createRoute({ getParentRoute: () => app, path: "/bots/$botID", component: () => <div /> });
-  const workspace = createRoute({ getParentRoute: () => app, path: "/workspace", component: () => <div /> });
+  const library = createRoute({ getParentRoute: () => app, path: "/library", component: () => <div /> });
   const router = createRouter({
-    routeTree: root.addChildren([app.addChildren([route, attention, attentionDetail, outbox, outboxDetail, bots, botDetail, workspace])]),
+    routeTree: root.addChildren([app.addChildren([route, attention, attentionDetail, outbox, outboxDetail, bots, botDetail, library])]),
     history: createMemoryHistory({ initialEntries: [`/runs/${runID}`] }),
   });
   render(

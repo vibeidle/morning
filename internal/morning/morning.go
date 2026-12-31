@@ -40,6 +40,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/events"
 	"github.com/vibeidle/morning/internal/morning/service/execution"
 	fileservice "github.com/vibeidle/morning/internal/morning/service/file"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	linkservice "github.com/vibeidle/morning/internal/morning/service/link"
 	mcpservice "github.com/vibeidle/morning/internal/morning/service/mcp"
 	"github.com/vibeidle/morning/internal/morning/service/network"
@@ -52,7 +53,6 @@ import (
 	storageservice "github.com/vibeidle/morning/internal/morning/service/storage"
 	taskservice "github.com/vibeidle/morning/internal/morning/service/task"
 	"github.com/vibeidle/morning/internal/morning/service/view"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	collectorconfig "github.com/vibeidle/morning/internal/morningcli/config"
 	"github.com/vibeidle/morning/internal/morningcli/identity"
@@ -114,7 +114,7 @@ type assembly struct {
 	sessionTargets *model.SessionTargets
 	analyze        *analyzeservice.Service
 	catalog        *morningtool.Catalog
-	workspace      *workspace.Service
+	library        *library.Service
 	redactionKey   []byte
 	callTimeout    time.Duration
 	// Late holders bind services created after tool registration.
@@ -336,7 +336,7 @@ func (s *Service) initCoreServices(ctx context.Context, cfg *conf.Config, logs *
 	if err != nil {
 		return err
 	}
-	redactionSum := sha256.Sum256([]byte(settings.JWTPrivateKey + "\x00workspace-redaction"))
+	redactionSum := sha256.Sum256([]byte(settings.JWTPrivateKey + "\x00library-redaction"))
 	a.redactionKey = redactionSum[:]
 	a.jwt, err = auth.NewJWT(cfg.SigningConfig(settings.JWTPrivateKey))
 	if err != nil {
@@ -440,7 +440,7 @@ func (s *Service) initCoreServices(ctx context.Context, cfg *conf.Config, logs *
 	return nil
 }
 
-// initToolingAndExtensions registers built-in tools and wires pipeline, chat, catalog, workspace, scripts, and plugins.
+// initToolingAndExtensions registers built-in tools and wires pipeline, chat, catalog, library, scripts, and plugins.
 func (s *Service) initToolingAndExtensions(ctx context.Context, cfg conf.Config, logs *xlog.Loggers, a *assembly) error {
 	toolAccounts := morningtool.WithChannelResolver(a.accounts, s.channels)
 	a.localAgents, a.remotes, a.receipts = &morningtool.Late[morningtool.LocalAgents]{}, &morningtool.Late[morningtool.Remotes]{}, &morningtool.Late[morningtool.ScriptReceipts]{}
@@ -486,20 +486,20 @@ func (s *Service) initToolingAndExtensions(ctx context.Context, cfg conf.Config,
 	s.pendingActions.SetCatalog(a.catalog)
 	s.bots.SetChatApprovalCanceler(s.chat)
 	s.bots.SetEventPublisher(s.events)
-	a.workspace = workspace.New(a.store, a.catalog)
-	a.workspace.SetRedactionKey(a.redactionKey)
-	a.workspace.SetSessionExpander(a.entities.ExpandAuthorizedSessionURIs)
-	a.entities.SetWorkspaceContentReader(a.workspace)
-	a.executions.SetWorkspaceReader(a.workspace)
-	if err := a.workspace.Initialize(ctx); err != nil {
+	a.library = library.New(a.store, a.catalog)
+	a.library.SetRedactionKey(a.redactionKey)
+	a.library.SetSessionExpander(a.entities.ExpandAuthorizedSessionURIs)
+	a.entities.SetLibraryContentReader(a.library)
+	a.executions.SetLibraryReader(a.library)
+	if err := a.library.Initialize(ctx); err != nil {
 		return err
 	}
-	s.bots.SetWorkspace(a.workspace)
-	a.analyze = analyzeservice.New(s.channels, a.ai, a.modelClient, a.workspace, s.tasks, a.ai)
+	s.bots.SetLibrary(a.library)
+	a.analyze = analyzeservice.New(s.channels, a.ai, a.modelClient, a.library, s.tasks, a.ai)
 	if err := a.analyze.Initialize(ctx); err != nil {
 		return err
 	}
-	if err := a.registry.Register(morningtool.WorkspaceEntries(toolAccounts, a.workspace)...); err != nil {
+	if err := a.registry.Register(morningtool.LibraryEntries(toolAccounts, a.library)...); err != nil {
 		return err
 	}
 	if err := a.registry.Register(morningtool.AnalyzeEntries(toolAccounts, a.analyze, s.channels)...); err != nil {
@@ -509,19 +509,19 @@ func (s *Service) initToolingAndExtensions(ctx context.Context, cfg conf.Config,
 	if s.network != nil {
 		lan = s.network
 	}
-	if err := a.registry.Register(morningtool.SystemEntries(toolAccounts, morningtool.SystemServices{Settings: s.settings, Defaults: a.ai, LAN: lan, Instance: s.channels, Audits: systemAudits{a.executions, s.channels, a.store}, Workspace: a.workspace, Scripts: a.receipts})...); err != nil {
+	if err := a.registry.Register(morningtool.SystemEntries(toolAccounts, morningtool.SystemServices{Settings: s.settings, Defaults: a.ai, LAN: lan, Instance: s.channels, Audits: systemAudits{a.executions, s.channels, a.store}, Library: a.library, Scripts: a.receipts})...); err != nil {
 		return err
 	}
 	if err := a.registry.Register(a.catalog.Entries()...); err != nil {
 		return err
 	}
 	s.scripts = scriptservice.New(a.catalog, a.ai, a.modelClient, s.agents, a.scriptStore)
-	s.scripts.SetTables(a.workspace)
+	s.scripts.SetTables(a.library)
 	a.receipts.Set(s.scripts)
 	if err := a.registry.Register(s.scripts.Entries()...); err != nil {
 		return err
 	}
-	s.plugins = pluginservice.New(a.store, a.catalog, s.scripts, a.workspace, filepath.Join(cfg.Home, "plugins"))
+	s.plugins = pluginservice.New(a.store, a.catalog, s.scripts, a.library, filepath.Join(cfg.Home, "plugins"))
 	s.plugins.SetChannelSocketAddress(s.channels.SocketAddress)
 	s.plugins.SetAutoApprove(cfg.PluginAutoApprove)
 	s.plugins.SetCatalogSource(cfg.PluginCatalog)
@@ -588,7 +588,7 @@ func (s *Service) initTransportAndStart(ctx context.Context, cfg conf.Config, lo
 		Settings:       s.settings,
 		Storages:       a.storages,
 		Catalog:        a.catalog,
-		Workspace:      a.workspace,
+		Library:        a.library,
 		Plugins:        s.plugins,
 		PluginViews:    s.plugins,
 		Views:          views,

@@ -33,7 +33,7 @@ import { PageHeader, type Action } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { LoadError, Skeleton, Spinner } from "@/components/ui/display";
-import { useWorkspacePending, WorkspacePending } from "@/components/workspace/write";
+import { useLibraryPending, LibraryPending } from "@/components/library/write";
 import { client, errorMessage, unwrap, type Message, type Page, type Schemas } from "@/lib/api";
 import { useAssistantViewport } from "@/lib/assistant-viewport";
 import { useSession } from "@/lib/auth";
@@ -60,7 +60,7 @@ import { assistantText } from "@/locales/assistant";
 import { formatMessage } from "@/locales/format-message";
 import { liveCopy } from "@/locales/operations-copy";
 import { useLocale } from "@/locales/runtime";
-import { shellText as t } from "@/locales/workspace";
+import { shellText as t } from "@/locales/library";
 
 type MessagePages = InfiniteData<Page<Message>, string | undefined>;
 type SessionUpdatedEventData = {
@@ -447,7 +447,7 @@ function Conversation({
         attachmentsHasError: composerFiles.hasError,
       }),
       getSessionBotID: (targetSessionID) =>
-        queryClient.getQueryData<ChatSessionItem>(chatKeys.workspace(targetSessionID))?.botID,
+        queryClient.getQueryData<ChatSessionItem>(chatKeys.library(targetSessionID))?.botID,
       isBotDisabled: (botID) => queryClient.getQueryData<Bot>(botKeys.detail(botID))?.enabled === false,
     },
     effects: {
@@ -466,13 +466,13 @@ function Conversation({
       saveMessage: (targetSessionID, message, acceptance = false) => {
         patchNow<MessagePages>(queryClient, messagesKey(targetSessionID), (d) => upsert(d, message, acceptance));
       },
-      patchWorkspaceRunning: (targetSessionID, running) => {
-        patchLive<ChatSessionItem>(queryClient, { queryKey: chatKeys.workspace(targetSessionID), exact: true }, (cur) =>
+      patchLibraryRunning: (targetSessionID, running) => {
+        patchLive<ChatSessionItem>(queryClient, { queryKey: chatKeys.library(targetSessionID), exact: true }, (cur) =>
           cur ? { ...cur, running } : cur,
         );
       },
-      refreshWorkspace: (targetSessionID) => {
-        refreshLive(queryClient, { queryKey: chatKeys.workspace(targetSessionID), exact: true });
+      refreshLibrary: (targetSessionID) => {
+        refreshLive(queryClient, { queryKey: chatKeys.library(targetSessionID), exact: true });
       },
       onBotSessionCreated: (botID, created, content, stillActiveScope) => {
         patchNow<ChatSessionPages>(queryClient, chatKeys.botSessions(botID), (data) =>
@@ -483,7 +483,7 @@ function Conversation({
           }),
         );
         refreshLive(queryClient, { queryKey: chatKeys.botSessions(botID) });
-        queryClient.setQueryData(chatKeys.workspace(created.id), { ...created, running: stillActiveScope });
+        queryClient.setQueryData(chatKeys.library(created.id), { ...created, running: stillActiveScope });
       },
       onGeneralSessionCreated: (created) => {
         patchNow<ChatSessionPages>(queryClient, chatKeys.generalSessions(), (data) => upsertSession(data, created));
@@ -492,7 +492,7 @@ function Conversation({
       onStreamSettled: (targetSessionID, outcomeFinished) => {
         const refresh = () => {
           refreshLive(queryClient, { queryKey: messagesKey(targetSessionID), exact: true });
-          refreshLive(queryClient, { queryKey: chatKeys.workspace(targetSessionID), exact: true });
+          refreshLive(queryClient, { queryKey: chatKeys.library(targetSessionID), exact: true });
           refreshLive(queryClient, { queryKey: chatKeys.sessionsPrefix() });
           refreshLive(queryClient, { queryKey: ["chat-questions", targetSessionID], exact: true });
           refreshLive(queryClient, { queryKey: ["chat-approvals", targetSessionID], exact: true });
@@ -507,7 +507,7 @@ function Conversation({
         void queryClient.invalidateQueries({ queryKey: botKeys.detail(botID) });
       },
       invalidateAfterCancel: (targetSessionID) => {
-        void queryClient.invalidateQueries({ queryKey: chatKeys.workspace(targetSessionID) });
+        void queryClient.invalidateQueries({ queryKey: chatKeys.library(targetSessionID) });
         void queryClient.invalidateQueries({ queryKey: chatKeys.sessionsPrefix() });
       },
       notifyError: (message) => {
@@ -808,7 +808,7 @@ export default function AssistantPage() {
   const [deleting, setDeleting] = useState(false);
   const [findForSession, setFindForSession] = useState<string | undefined>();
   const [peekForSession, setPeekForSession] = useState<string | undefined>();
-  const pending = useWorkspacePending();
+  const pending = useLibraryPending();
   const session = useChatSession(isAdmin ? sessionID : undefined);
   const messages = useChatMessages(isAdmin ? sessionID : undefined);
   const items = useMemo(() => (messages.data ? [...messages.data.pages].reverse().flatMap((p) => p.items ?? []) : []), [messages.data]);
@@ -832,7 +832,7 @@ export default function AssistantPage() {
           const data = event.data as SessionUpdatedEventData | undefined;
           const targetSessionID = data?.sessionID || sourceSessionID;
           if (!targetSessionID) return;
-          patchLive<ChatSessionItem>(queryClient, { queryKey: chatKeys.workspace(targetSessionID), exact: true }, (current) => {
+          patchLive<ChatSessionItem>(queryClient, { queryKey: chatKeys.library(targetSessionID), exact: true }, (current) => {
             if (!current) return current;
             return {
               ...current,
@@ -842,7 +842,7 @@ export default function AssistantPage() {
             };
           });
           if (targetSessionID !== sessionID) {
-            void queryClient.invalidateQueries({ queryKey: chatKeys.workspace(targetSessionID), exact: true });
+            void queryClient.invalidateQueries({ queryKey: chatKeys.library(targetSessionID), exact: true });
           }
           let matched = false;
           patchLive<ChatSessionPages>(queryClient, { queryKey: chatKeys.sessionsPrefix() }, (current) => {
@@ -873,7 +873,7 @@ export default function AssistantPage() {
           if (sourceSessionID && sourceSessionID !== sessionID) {
             void queryClient.invalidateQueries({ queryKey: ["chat-approvals", sourceSessionID], exact: true });
             void queryClient.invalidateQueries({ queryKey: messagesKey(sourceSessionID), exact: true });
-            void queryClient.invalidateQueries({ queryKey: chatKeys.workspace(sourceSessionID), exact: true });
+            void queryClient.invalidateQueries({ queryKey: chatKeys.library(sourceSessionID), exact: true });
           }
           return;
         }
@@ -889,13 +889,13 @@ export default function AssistantPage() {
         if (!targetSessionID) return;
         const isAssistantTurn = data?.isSelf === false && Boolean(data.status) && data.senderID !== "system";
         if (isAssistantTurn) {
-          patchLive<ChatSessionItem>(queryClient, { queryKey: chatKeys.workspace(targetSessionID), exact: true }, (current) =>
+          patchLive<ChatSessionItem>(queryClient, { queryKey: chatKeys.library(targetSessionID), exact: true }, (current) =>
             current ? { ...current, running: data.status === "running" } : current,
           );
         }
         if (targetSessionID !== sessionID) {
           void queryClient.invalidateQueries({ queryKey: messagesKey(targetSessionID), exact: true });
-          void queryClient.invalidateQueries({ queryKey: chatKeys.workspace(targetSessionID), exact: true });
+          void queryClient.invalidateQueries({ queryKey: chatKeys.library(targetSessionID), exact: true });
           void queryClient.invalidateQueries({ queryKey: ["chat-questions", targetSessionID], exact: true });
           void queryClient.invalidateQueries({ queryKey: ["chat-approvals", targetSessionID], exact: true });
         }
@@ -926,7 +926,7 @@ export default function AssistantPage() {
       void queryClient.invalidateQueries({ queryKey: ["chat-messages"] });
       void queryClient.invalidateQueries({ queryKey: ["chat-questions"] });
       void queryClient.invalidateQueries({ queryKey: ["chat-approvals"] });
-      if (sessionID) refreshLive(queryClient, { queryKey: chatKeys.workspace(sessionID), exact: true });
+      if (sessionID) refreshLive(queryClient, { queryKey: chatKeys.library(sessionID), exact: true });
     },
   );
 
@@ -942,7 +942,7 @@ export default function AssistantPage() {
           body: { name },
         }),
       );
-      queryClient.setQueryData(chatKeys.workspace(targetID), updated);
+      queryClient.setQueryData(chatKeys.library(targetID), updated);
       patchLive<ChatSessionPages>(queryClient, { queryKey: chatKeys.sessionsPrefix() }, (current) => {
         if (!current) return current;
         return {
@@ -967,7 +967,7 @@ export default function AssistantPage() {
     try {
       await unwrap(client.DELETE("/api/v1/chat/sessions/{sessionID}", { params: { path: { sessionID: targetID } } }));
       setDeleteTarget(undefined);
-      queryClient.removeQueries({ queryKey: chatKeys.workspace(targetID), exact: true });
+      queryClient.removeQueries({ queryKey: chatKeys.library(targetID), exact: true });
       queryClient.removeQueries({ queryKey: messagesKey(targetID), exact: true });
       void queryClient.invalidateQueries({ queryKey: chatKeys.sessionsPrefix() });
       toast.success(liveCopy(() => assistantText.conversationDeleted));
@@ -1061,7 +1061,7 @@ export default function AssistantPage() {
   ) : undefined;
 
   return (
-    <WorkspacePending.Provider value={pending}>
+    <LibraryPending.Provider value={pending}>
       <div className="flex h-full min-h-0 flex-col">
         <PageHeader
           title={activeBotID ? `${botDisplayName} / ${sessionID ? currentTitle : assistantText.newConversation}` : currentTitle}
@@ -1164,6 +1164,6 @@ export default function AssistantPage() {
           </Dialog>
         </div>
       </div>
-    </WorkspacePending.Provider>
+    </LibraryPending.Provider>
   );
 }

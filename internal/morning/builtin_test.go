@@ -32,7 +32,7 @@ func TestFreshInstanceHasNoBundledAnalysis(t *testing.T) {
 		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &plugins) != nil || len(plugins.Data.Items) != 0 {
 			t.Fatalf("fresh plugin list should be empty: %d %s", response.Code, response.Body)
 		}
-		if rootPool := request(http.MethodGet, "/api/v1/workspace/files?path=/morning-core-pipeline"); rootPool.Code != http.StatusNotFound {
+		if rootPool := request(http.MethodGet, "/api/v1/library/files?path=/morning-core-pipeline"); rootPool.Code != http.StatusNotFound {
 			t.Fatalf("fresh instance created root pool /morning-core-pipeline: %d %s", rootPool.Code, rootPool.Body)
 		}
 		for _, path := range []string{"/api/v1/analysis/progress/read", "/api/v1/analysis/progress/failures", "/api/v1/analysis/commits"} {
@@ -41,7 +41,7 @@ func TestFreshInstanceHasNoBundledAnalysis(t *testing.T) {
 				t.Fatalf("analysis endpoint remains: %s %d %s", path, response.Code, response.Body)
 			}
 		}
-		for _, table := range []string{"analysis_progress_partitions", "analysis_progress_ranges", "entities", "entity_sources", "workspace_entity_refs"} {
+		for _, table := range []string{"analysis_progress_partitions", "analysis_progress_ranges", "entities", "entity_sources", "library_entity_refs"} {
 			if app.database.Read().Migrator().HasTable(table) {
 				t.Errorf("fresh database created %s", table)
 			}

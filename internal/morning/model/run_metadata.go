@@ -46,7 +46,7 @@ type RunHydration struct {
 	ProducedAttention []RunProducedAttention
 }
 
-// ArtifactDisplayName derives a clean display name from a workspace artifact path and kind.
+// ArtifactDisplayName derives a clean display name from a library artifact path and kind.
 func ArtifactDisplayName(p, kind string) string {
 	baseName := path.Base(strings.TrimSuffix(strings.TrimSpace(p), "/"))
 	if baseName == "" || baseName == "." || baseName == "/" {

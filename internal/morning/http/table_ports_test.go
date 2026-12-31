@@ -92,7 +92,7 @@ func (f tablePortFixture) http(t *testing.T, method, path string, body any, key,
 
 func (f tablePortFixture) resource(t *testing.T, verb, path string, input any) jsontext.Value {
 	t.Helper()
-	return f.http(t, verb, "/workspace"+path, input, "", "Bearer synthetic", 200)
+	return f.http(t, verb, "/library"+path, input, "", "Bearer synthetic", 200)
 }
 func (f tablePortFixture) tool(t *testing.T, name string, input any) jsontext.Value {
 	t.Helper()
@@ -115,15 +115,15 @@ func (f tablePortFixture) tool(t *testing.T, name string, input any) jsontext.Va
 	}
 	return jsontext.Value(out.Output)
 }
-func committed(t *testing.T, raw jsontext.Value) model.WorkspaceWriteResult {
+func committed(t *testing.T, raw jsontext.Value) model.LibraryWriteResult {
 	t.Helper()
-	r := portDecode[model.WorkspaceWriteResult](t, raw)
+	r := portDecode[model.LibraryWriteResult](t, raw)
 	if r.Status != "committed" || r.Committed == nil || !*r.Committed || len(r.Items) == 0 {
 		t.Fatalf("expected committed receipt: %.1000s", raw)
 	}
 	return r
 }
-func (f tablePortFixture) create(t *testing.T, input tableWire) (string, model.WorkspaceWriteItem) {
+func (f tablePortFixture) create(t *testing.T, input tableWire) (string, model.LibraryWriteItem) {
 	t.Helper()
 	item := committed(t, f.resource(t, "POST", "/tables", input)).Items[0]
 	if item.NodeID.Validate() != nil || item.DefaultViewID.Validate() != nil || item.DefinitionETag == "" || item.DefaultViewETag == "" {
@@ -153,9 +153,9 @@ func TestCreateTableFullText(t *testing.T) {
 				}
 				path := "/tables/" + string(committed(t, raw).Items[0].NodeID)
 				definition := portDecode[model.TableRead](t, fixture.resource(t, "GET", path, nil))
-				want := []base.WorkspaceFieldID{definition.Fields[0].ID, definition.Fields[2].ID}
+				want := []base.LibraryFieldID{definition.Fields[0].ID, definition.Fields[2].ID}
 				if mode == "opt-out" {
-					want = []base.WorkspaceFieldID{}
+					want = []base.LibraryFieldID{}
 				}
 				if definition.FullText == nil || !slices.Equal(definition.FullText, want) {
 					t.Errorf("fullText = %v, want %v", definition.FullText, want)
@@ -164,7 +164,7 @@ func TestCreateTableFullText(t *testing.T) {
 				inserted := committed(t, fixture.resource(t, "POST", path+"/rows", tableWire{"rows": []tableWire{row}})).Items[0]
 				for _, word := range []string{"compass", "lantern"} {
 					search := tableWire{"query": word, "table": tableWire{"path": location}}
-					items := portDecode[WorkspaceSearchResp](t, fixture.resource(t, "POST", "/search", search)).Items
+					items := portDecode[LibrarySearchResp](t, fixture.resource(t, "POST", "/search", search)).Items
 					if mode == "opt-out" {
 						if len(items) != 0 {
 							t.Errorf("search %q: got %v, want no rows", word, items)
@@ -225,9 +225,9 @@ func TestTablePortsRejectRetiredBusinessConstraints(t *testing.T) {
 					maps.Copy(args, tc.body)
 				}
 				call := tableWire{"name": tc.tool, "args": args}
-				checkReceipt := func(t *testing.T, raw jsontext.Value, fieldPath string) *model.WorkspaceError {
+				checkReceipt := func(t *testing.T, raw jsontext.Value, fieldPath string) *model.LibraryError {
 					t.Helper()
-					receipt := portDecode[model.WorkspaceWriteResult](t, raw)
+					receipt := portDecode[model.LibraryWriteResult](t, raw)
 					if receipt.Status != "failed" || receipt.Error == nil || receipt.Committed == nil || *receipt.Committed {
 						t.Fatalf("expected failed uncommitted receipt: %s", raw)
 					}
@@ -251,8 +251,8 @@ func TestTablePortsRejectRetiredBusinessConstraints(t *testing.T) {
 					}
 				}
 				t.Run("resource", func(t *testing.T) {
-					data := fixture.http(t, tc.method, "/workspace"+tc.resource, tc.body, "", "synthetic", tc.resourceStatus)
-					var problem *model.WorkspaceError
+					data := fixture.http(t, tc.method, "/library"+tc.resource, tc.body, "", "synthetic", tc.resourceStatus)
+					var problem *model.LibraryError
 					if tc.resourceStatus == http.StatusOK {
 						fieldPath := ""
 						if tc.name == "relation" {
@@ -260,7 +260,7 @@ func TestTablePortsRejectRetiredBusinessConstraints(t *testing.T) {
 						}
 						problem = checkReceipt(t, data, fieldPath)
 					} else {
-						problem = new(portDecode[model.WorkspaceError](t, data))
+						problem = new(portDecode[model.LibraryError](t, data))
 					}
 					if problem.Code != tc.code {
 						t.Fatalf("want %s, got %s", tc.code, data)
@@ -314,14 +314,14 @@ func TestTableReceiptRecovery(t *testing.T) {
 	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
 		fixture := newTablePortFixture(t, store, handle)
 		path, table := fixture.create(t, tableWire{"path": "/data/replay.data"})
-		path = "/workspace" + path + "/rows"
+		path = "/library" + path + "/rows"
 		insert := func(name string) tableWire {
 			return tableWire{"rows": []tableWire{{"Name": name}}, "requestID": uuid.NewV7().String()}
 		}
 		good, bad := insert("Once"), insert("Invalid")
 		bad["rows"] = []tableWire{{"Absent": "invalid"}}
 		original := committed(t, fixture.http(t, "POST", path, good, "", "synthetic", 200))
-		failed := portDecode[model.WorkspaceWriteResult](t, fixture.http(t, "POST", path, bad, "", "synthetic", 200))
+		failed := portDecode[model.LibraryWriteResult](t, fixture.http(t, "POST", path, bad, "", "synthetic", 200))
 		if failed.Error == nil || failed.Error.Code != "unknown_field" {
 			t.Fatal(failed)
 		}
@@ -329,7 +329,7 @@ func TestTableReceiptRecovery(t *testing.T) {
 		queries := handle.Write().Callback().Query()
 		const fault = "test:fail_first_receipt_read"
 		if err := queries.Before("gorm:query").Register(fault, func(tx *gorm.DB) {
-			if tx.Statement.Table == "workspace_receipts" && failNext.Swap(false) {
+			if tx.Statement.Table == "library_receipts" && failNext.Swap(false) {
 				_ = tx.AddError(stderrors.New("injected receipt read failure"))
 			}
 		}); err != nil {
@@ -356,7 +356,7 @@ func TestTableReceiptRecovery(t *testing.T) {
 			}
 		})
 		t.Run("failed", func(t *testing.T) {
-			result := portDecode[model.WorkspaceWriteResult](t, replay(t, bad, 200))
+			result := portDecode[model.LibraryWriteResult](t, replay(t, bad, 200))
 			if result.RequestID != failed.RequestID || result.Status != "failed" || result.Committed == nil || *result.Committed || result.Error == nil || result.Error.Code != failed.Error.Code {
 				t.Fatal(result)
 			}
@@ -364,13 +364,13 @@ func TestTableReceiptRecovery(t *testing.T) {
 		t.Run("different intent", func(t *testing.T) {
 			other := insert("Different")
 			other["requestID"] = original.RequestID
-			if problem := portDecode[model.WorkspaceError](t, replay(t, other, 409)); problem.Code != "idempotency_conflict" {
+			if problem := portDecode[model.LibraryError](t, replay(t, other, 409)); problem.Code != "idempotency_conflict" {
 				t.Fatal(problem)
 			}
 		})
 		t.Run("unknown", func(t *testing.T) {
 			body := insert("Uncertain")
-			result := portDecode[model.WorkspaceWriteResult](t, replay(t, body, 500))
+			result := portDecode[model.LibraryWriteResult](t, replay(t, body, 500))
 			if result.RequestID != body["requestID"] || result.Status != "outcome_unknown" || result.Committed != nil || len(result.Items) != 0 {
 				t.Fatal(result)
 			}
@@ -407,13 +407,13 @@ func TestTableFieldInputPointers(t *testing.T) {
 		bad := tableWire{"name": "Amount", "kind": "number", "config": tableWire{"format": "not-a-format"}}
 		check := func(t *testing.T, raw jsontext.Value, pointer string) {
 			t.Helper()
-			result := portDecode[model.WorkspaceWriteResult](t, raw)
+			result := portDecode[model.LibraryWriteResult](t, raw)
 			lookup := fixture.resource(t, "GET", "/writes/"+result.RequestID, nil)
-			for _, receipt := range []model.WorkspaceWriteResult{result, portDecode[model.WorkspaceWriteResult](t, lookup)} {
+			for _, receipt := range []model.LibraryWriteResult{result, portDecode[model.LibraryWriteResult](t, lookup)} {
 				if receipt.Status != "failed" || len(receipt.Items) != 1 {
 					t.Fatal(receipt)
 				}
-				for _, problem := range []*model.WorkspaceError{receipt.Error, receipt.Items[0].Error} {
+				for _, problem := range []*model.LibraryError{receipt.Error, receipt.Items[0].Error} {
 					if problem == nil {
 						t.Fatal("missing field diagnostic")
 					}
@@ -431,14 +431,14 @@ func TestTableFieldInputPointers(t *testing.T) {
 		})
 		t.Run("option admission", func(t *testing.T) {
 			patch := tableWire{"ifDefinitionETag": created.DefinitionETag, "optionOps": []tableWire{{"op": "add", "name": "New", "before": nil}}}
-			problem := portDecode[model.WorkspaceError](t, fixture.http(t, "PATCH", "/workspace"+path+"/fields/Stage", patch, "", "synthetic", 400))
+			problem := portDecode[model.LibraryError](t, fixture.http(t, "PATCH", "/library"+path+"/fields/Stage", patch, "", "synthetic", 400))
 			if problem.Code != "invalid_field" || problem.FieldPath != "/optionOps/0/before" {
 				t.Fatal(problem)
 			}
 		})
 		t.Run("direct conversion", func(t *testing.T) {
 			input := tableWire{"ifDefinitionETag": created.DefinitionETag, "to": tableWire{"kind": "number", "config": tableWire{"format": "bad"}}}
-			result := portDecode[model.WorkspaceWriteResult](t, fixture.http(t, "POST", "/workspace"+path+"/fields/Stage/convert", input, "", "synthetic", 200))
+			result := portDecode[model.LibraryWriteResult](t, fixture.http(t, "POST", "/library"+path+"/fields/Stage/convert", input, "", "synthetic", 200))
 			if result.Status != "failed" || result.Error.Code != "invalid_config" || result.Error.FieldPath != "/to/config/format" {
 				t.Fatal(result)
 			}
@@ -456,7 +456,7 @@ func TestRemovedTableFieldKindsRejectedAcrossEntrypoints(t *testing.T) {
 				field := tableWire{"name": "Rejected", "kind": kind}
 				check := func(t *testing.T, raw jsontext.Value) {
 					t.Helper()
-					result := portDecode[model.WorkspaceWriteResult](t, raw)
+					result := portDecode[model.LibraryWriteResult](t, raw)
 					if result.Status != "failed" || len(result.Items) != 1 || result.Items[0].Error == nil || result.Items[0].Error.Code != "invalid_config" || result.Items[0].Error.Message != "Unknown field kind" {
 						t.Fatalf("removed %s kind was not rejected: %+v", kind, result)
 					}
@@ -515,7 +515,7 @@ func TestLosslessTableConversionCommitsWithoutPreview(t *testing.T) {
 	})
 }
 
-func TestWorkspaceFieldTableGuardPorts(t *testing.T) {
+func TestLibraryFieldTableGuardPorts(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
 		fixture := newTablePortFixture(t, store, handle)
@@ -550,7 +550,7 @@ func TestWorkspaceFieldTableGuardPorts(t *testing.T) {
 			}},
 		} {
 			t.Run(test.name, func(t *testing.T) {
-				result := portDecode[model.WorkspaceWriteResult](t, test.call(t))
+				result := portDecode[model.LibraryWriteResult](t, test.call(t))
 				if result.Status != "failed" || result.Error == nil || result.Error.Code != "etag_conflict" || result.Error.CurrentETag != observed.TableETag {
 					t.Fatalf("guard did not reach the field service: %+v", result)
 				}
@@ -559,7 +559,7 @@ func TestWorkspaceFieldTableGuardPorts(t *testing.T) {
 	})
 }
 
-func TestWorkspaceFieldTableGuardPresencePorts(t *testing.T) {
+func TestLibraryFieldTableGuardPresencePorts(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
 		fixture := newTablePortFixture(t, store, handle)
@@ -583,7 +583,7 @@ func TestWorkspaceFieldTableGuardPresencePorts(t *testing.T) {
 		}
 		assertConflict := func(t *testing.T, raw jsontext.Value, current string) {
 			t.Helper()
-			result := portDecode[model.WorkspaceWriteResult](t, raw)
+			result := portDecode[model.LibraryWriteResult](t, raw)
 			if result.Status != "failed" || result.Error == nil || result.Error.Code != "etag_conflict" || result.Error.CurrentETag != current {
 				t.Fatalf("expected etag_conflict with current ETag %q, got %+v", current, result)
 			}
@@ -607,14 +607,14 @@ func TestWorkspaceFieldTableGuardPresencePorts(t *testing.T) {
 		t.Run("forced_omitted_guard_rejected", func(t *testing.T) {
 			path, definition, rowID := newTable("guard-omitted-forced")
 			convertBody := tableWire{"ifDefinitionETag": definition.DefinitionETag, "force": true, "to": tableWire{"kind": "number"}}
-			convertErr := portDecode[model.WorkspaceError](t, fixture.http(t, "POST", "/workspace"+path+"/fields/Notes/convert", convertBody, "", "Bearer synthetic", http.StatusBadRequest))
+			convertErr := portDecode[model.LibraryError](t, fixture.http(t, "POST", "/library"+path+"/fields/Notes/convert", convertBody, "", "Bearer synthetic", http.StatusBadRequest))
 			if convertErr.Code != "invalid_field" || convertErr.FieldPath != "/ifTableMatch" {
 				t.Fatalf("expected invalid_field at /ifTableMatch for convert without guard, got %+v", convertErr)
 			}
 			assertOriginal(t, path, definition, rowID)
 
 			deleteQuery := url.Values{"ifDefinitionETag": {definition.DefinitionETag}, "force": {"true"}}
-			deleteErr := portDecode[model.WorkspaceError](t, fixture.http(t, "DELETE", "/workspace"+path+"/fields/Notes?"+deleteQuery.Encode(), nil, "", "Bearer synthetic", http.StatusBadRequest))
+			deleteErr := portDecode[model.LibraryError](t, fixture.http(t, "DELETE", "/library"+path+"/fields/Notes?"+deleteQuery.Encode(), nil, "", "Bearer synthetic", http.StatusBadRequest))
 			if deleteErr.Code != "invalid_field" || deleteErr.FieldPath != "/ifTableMatch" {
 				t.Fatalf("expected invalid_field at /ifTableMatch for delete without guard, got %+v", deleteErr)
 			}
@@ -659,7 +659,7 @@ func TestWorkspaceFieldTableGuardPresencePorts(t *testing.T) {
 	})
 }
 
-func TestWorkspaceFieldReceiptIdentity(t *testing.T) {
+func TestLibraryFieldReceiptIdentity(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		f := newTablePortFixture(t, store, h)
@@ -669,7 +669,7 @@ func TestWorkspaceFieldReceiptIdentity(t *testing.T) {
 		if d.ID != creation.NodeID || d.Name != "leads" || len(d.Fields) != 1 || d.Primary == nil || *d.Primary != d.Fields[0].ID || d.DefaultView.View.ID != creation.DefaultViewID || d.DefaultView.ViewETag != creation.DefaultViewETag {
 			t.Fatalf("bare table or view: %+v", d)
 		}
-		add := func(name, tag string) model.WorkspaceWriteItem {
+		add := func(name, tag string) model.LibraryWriteItem {
 			return committed(t, f.resource(t, "POST", path+"/fields", tableWire{"field": tableWire{"name": name, "kind": "text"}, "ifDefinitionETag": tag})).Items[0]
 		}
 		original := add("A/B", d.DefinitionETag)
@@ -678,7 +678,7 @@ func TestWorkspaceFieldReceiptIdentity(t *testing.T) {
 		second := committed(t, f.tool(t, "call", tableWire{"name": "table.column", "args": tableWire{"op": "add", "table": creation.NodeID, "ifDefinitionETag": rename.DefinitionETag, "field": tableWire{"name": "A/B", "kind": "text"}}})).Items[0]
 		patched := committed(t, f.resource(t, "PATCH", path+"/fields/A%252FB", tableWire{"ifDefinitionETag": second.DefinitionETag, "description": "literal percent"})).Items[0]
 		d = read()
-		if want := []base.WorkspaceFieldID{d.Fields[0].ID}; !slices.Equal(d.FullText, want) {
+		if want := []base.LibraryFieldID{d.Fields[0].ID}; !slices.Equal(d.FullText, want) {
 			t.Errorf("adding fields changed fullText to %v, want %v", d.FullText, want)
 		}
 		if len(d.Fields) != 4 || original.FieldID.Validate() != nil || original.FieldID != d.Fields[1].ID || rename.FieldID != original.FieldID || literal.FieldID != d.Fields[2].ID || patched.FieldID != literal.FieldID || second.FieldID != d.Fields[3].ID || second.FieldID == original.FieldID || d.Fields[1].Name != "Old" || d.Fields[2].Name != "A%2FB" || d.Fields[2].Description != "literal percent" || d.Fields[3].Name != "A/B" {
@@ -704,7 +704,7 @@ func TestWorkspaceFieldReceiptIdentity(t *testing.T) {
 	})
 }
 
-func TestWorkspaceCatalogCellFacts(t *testing.T) {
+func TestLibraryCatalogCellFacts(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		f := newTablePortFixture(t, store, h)
@@ -724,7 +724,7 @@ func TestWorkspaceCatalogCellFacts(t *testing.T) {
 			t.Fatalf("exact row edit: %+v", got)
 		}
 		unknown := f.tool(t, "table.upsert", tableWire{"table": location, "updates": []any{tableWire{"row": got.RowID, "set": tableWire{"Status": "Wno"}}}})
-		issue := portDecode[model.WorkspaceWriteResult](t, unknown).Items[0].Error
+		issue := portDecode[model.LibraryWriteResult](t, unknown).Items[0].Error
 		if issue == nil || issue.Code != "unknown_option" || !slices.Equal(issue.ValidOptions, []string{"New", "Won"}) || issue.OptionsPage == nil || !issue.OptionsPage.Complete {
 			t.Fatalf("unknown option: %s", unknown)
 		}
@@ -748,8 +748,8 @@ func TestWorkspaceCatalogCellFacts(t *testing.T) {
 		edit["force"] = true
 		edit["ifTableMatch"] = preview.TableETag
 		committed(t, f.resource(t, "PATCH", fieldPath, edit))
-		conflict := portDecode[model.WorkspaceWriteResult](t, f.tool(t, "table.upsert", tableWire{"table": location, "updates": []any{tableWire{"row": got.RowID, "expect": tableWire{"Status": wonID}, "set": tableWire{"Status": "New"}}}}))
-		if conflict.Status != "failed" || conflict.Error == nil || conflict.Error.Code != "cell_conflict" || !slices.Equal(conflict.Error.CurrentMissing, []base.WorkspaceFieldID{status.ID}) {
+		conflict := portDecode[model.LibraryWriteResult](t, f.tool(t, "table.upsert", tableWire{"table": location, "updates": []any{tableWire{"row": got.RowID, "expect": tableWire{"Status": wonID}, "set": tableWire{"Status": "New"}}}}))
+		if conflict.Status != "failed" || conflict.Error == nil || conflict.Error.Code != "cell_conflict" || !slices.Equal(conflict.Error.CurrentMissing, []base.LibraryFieldID{status.ID}) {
 			t.Fatalf("removed option CAS: %+v", conflict)
 		}
 		next := committed(t, f.resource(t, "POST", path+"/rows", tableWire{"rows": []any{tableWire{"Customer": "Customer X"}}})).Items[0]
@@ -772,17 +772,17 @@ func TestTablePreviewRequestIdentity(t *testing.T) {
 			{"00000000-0000-7000-8000-000000000000", "", "expired_request"},
 		} {
 			input := tableWire{"ifDefinitionETag": created.DefinitionETag, "to": tableWire{"kind": "number"}, "requestID": pair.body}
-			failure := fixture.http(t, "POST", "/workspace"+path+"/fields/Name/convert", input, pair.header, "synthetic", 400)
-			if portDecode[model.WorkspaceError](t, failure).Code != pair.code {
+			failure := fixture.http(t, "POST", "/library"+path+"/fields/Name/convert", input, pair.header, "synthetic", 400)
+			if portDecode[model.LibraryError](t, failure).Code != pair.code {
 				t.Fatalf("preview request identity: %s", failure)
 			}
 		}
-		failure := fixture.http(t, "POST", "/workspace/tables", tableWire{"path": "/data/empty-key.data", "requestID": ""}, "", "synthetic", 400)
-		if portDecode[model.WorkspaceError](t, failure).Code != "invalid_field" {
+		failure := fixture.http(t, "POST", "/library/tables", tableWire{"path": "/data/empty-key.data", "requestID": ""}, "", "synthetic", 400)
+		if portDecode[model.LibraryError](t, failure).Code != "invalid_field" {
 			t.Fatalf("empty creation request ID: %s", failure)
 		}
 		var count int64
-		if err := handle.Read().Model(&model.WorkspaceReceipt{}).Count(&count).Error; err != nil || count != 1 {
+		if err := handle.Read().Model(&model.LibraryReceipt{}).Count(&count).Error; err != nil || count != 1 {
 			t.Fatalf("invalid inputs must leave only the creation receipt: %d %v", count, err)
 		}
 	})
@@ -802,7 +802,7 @@ func TestTableDropAfterMove(t *testing.T) {
 			t.Fatal(preview)
 		}
 		committed(t, fixture.resource(t, "POST", "/files/move", tableWire{"path": observed, "destination": moved, "ifMatch": original.TableETag, "requestID": uuid.NewV7().String()}))
-		receipt := portDecode[model.WorkspaceWriteResult](t, fixture.resource(t, "DELETE", path+"?"+query.Encode(), nil))
+		receipt := portDecode[model.LibraryWriteResult](t, fixture.resource(t, "DELETE", path+"?"+query.Encode(), nil))
 		if receipt.Status != "failed" || receipt.Committed == nil || *receipt.Committed || receipt.Error == nil || receipt.Error.Code != "path_conflict" {
 			t.Fatalf("drop after move must fail with path_conflict: %v", receipt.Error)
 		}
@@ -812,7 +812,7 @@ func TestTableDropAfterMove(t *testing.T) {
 	})
 }
 
-func TestWorkspaceSchemaContinuation(t *testing.T) {
+func TestLibrarySchemaContinuation(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		f := newTablePortFixture(t, store, h)
@@ -862,7 +862,7 @@ func TestWorkspaceSchemaContinuation(t *testing.T) {
 				t.Fatalf("wrong option %d: %+v", i, opt)
 			}
 		}
-		miss := portDecode[model.WorkspaceWriteResult](t, f.tool(t, "table.upsert", tableWire{"table": creation.NodeID, "rows": []tableWire{{"A/B": "absent"}}}))
+		miss := portDecode[model.LibraryWriteResult](t, f.tool(t, "table.upsert", tableWire{"table": creation.NodeID, "rows": []tableWire{{"A/B": "absent"}}}))
 		issue := miss.Error
 		if issue == nil || issue.Code != "unknown_option" || issue.OptionsPage == nil || issue.TableID != creation.NodeID || issue.FieldID.Validate() != nil || issue.DefinitionETag != creation.DefinitionETag {
 			t.Fatal(miss)
@@ -876,7 +876,7 @@ func TestWorkspaceSchemaContinuation(t *testing.T) {
 				t.Fatalf("wrong prefix at %d: %s", index, name)
 			}
 		}
-		resume := tableWire{"table": issue.TableID, "fields": []base.WorkspaceFieldID{issue.FieldID}, "cursor": position.NextCursor}
+		resume := tableWire{"table": issue.TableID, "fields": []base.LibraryFieldID{issue.FieldID}, "cursor": position.NextCursor}
 		for offset := prefix; offset < len(all); {
 			page := portDecode[struct {
 				Fields []model.TableFieldInfo `json:"fields"`
@@ -911,13 +911,13 @@ func TestTablePortOrderedReads(t *testing.T) {
 		path, target := f.create(t, tableWire{"path": "/data/people.data"})
 		people := committed(t, f.resource(t, "POST", path+"/rows", tableWire{"rows": []any{tableWire{"Name": "One"}, tableWire{"Name": "Two"}}})).Items
 		row1, row2 := people[0].RowID, people[1].RowID
-		queries := func(t *testing.T, path string, id base.WorkspaceNodeID, args tableWire) []jsontext.Value {
+		queries := func(t *testing.T, path string, id base.LibraryNodeID, args tableWire) []jsontext.Value {
 			t.Helper()
 			httpResult := f.resource(t, "POST", path+"/rows/query", args)
 			args["table"] = id
 			return []jsontext.Value{httpResult, f.tool(t, "table.query", args)}
 		}
-		for _, raw := range queries(t, path, target.NodeID, tableWire{"rows": []base.WorkspaceRowID{row2, row1, row2, base.NewWorkspaceRowID()}, "fields": []string{"Name"}}) {
+		for _, raw := range queries(t, path, target.NodeID, tableWire{"rows": []base.LibraryRowID{row2, row1, row2, base.NewLibraryRowID()}, "fields": []string{"Name"}}) {
 			r := portDecode[model.ExactResult](t, raw)
 			if r.Kind != "exact" || len(r.Fields) != 1 || len(r.Items) != 4 || r.Items[0].Row.RowID != row2 || r.Items[1].Row.RowID != row1 || r.Items[2].Row.RowID != row2 || r.Items[3].Row != nil || r.Items[3].Error.Code != "not_found" {
 				t.Fatalf("ordered exact: %s", raw)
@@ -926,8 +926,8 @@ func TestTablePortOrderedReads(t *testing.T) {
 		path, root := f.create(t, tableWire{"path": "/data/relations.data", "fields": []any{tableWire{"name": "Links", "kind": "relation", "config": tableWire{"table": target.NodeID, "multiple": true}}, tableWire{"name": "Name", "kind": "text", "primary": true}}})
 		d := portDecode[model.TableRead](t, f.resource(t, "GET", path, nil))
 		links, name := d.Fields[0].ID, d.Fields[1].ID
-		inserted := committed(t, f.resource(t, "POST", path+"/rows", tableWire{"rows": []any{tableWire{"Links": []base.WorkspaceRowID{row1, row2, row1}, "Name": "Root"}}})).Items[0]
-		if result := handle.Write().Where("id = ? AND table_id = ?", row2, target.NodeID).Delete(&model.WorkspaceRow{}); result.Error != nil || result.RowsAffected != 1 {
+		inserted := committed(t, f.resource(t, "POST", path+"/rows", tableWire{"rows": []any{tableWire{"Links": []base.LibraryRowID{row1, row2, row1}, "Name": "Root"}}})).Items[0]
+		if result := handle.Write().Where("id = ? AND table_id = ?", row2, target.NodeID).Delete(&model.LibraryRow{}); result.Error != nil || result.RowsAffected != 1 {
 			t.Fatal("remove one synthetic expansion target:", result.Error, result.RowsAffected)
 		}
 		check := func(row model.TableRowValue, expandKey string) {
@@ -950,11 +950,11 @@ func TestTablePortOrderedReads(t *testing.T) {
 		}
 		for i, raw := range queries(t, path, root.NodeID, tableWire{"rows": []any{inserted.RowID}, "fields": []any{name, links}, "expand": []any{links}}) {
 			r := portDecode[model.ExactResult](t, raw)
-			gotFieldIDs := make([]base.WorkspaceFieldID, len(r.Fields))
+			gotFieldIDs := make([]base.LibraryFieldID, len(r.Fields))
 			for j, fh := range r.Fields {
 				gotFieldIDs[j] = fh.ID
 			}
-			if r.Kind != "exact" || !slices.Equal(gotFieldIDs, []base.WorkspaceFieldID{name, links}) || len(r.Items) != 1 || r.Items[0].Error != nil || r.Items[0].Row == nil {
+			if r.Kind != "exact" || !slices.Equal(gotFieldIDs, []base.LibraryFieldID{name, links}) || len(r.Items) != 1 || r.Items[0].Error != nil || r.Items[0].Row == nil {
 				t.Fatal(string(raw))
 			}
 			expandKey := string(links)
@@ -981,7 +981,7 @@ func TestTableSchemaOversizedOption(t *testing.T) {
 			t.Fatalf("one oversized option must not masquerade as a complete dictionary, encoded %d bytes", len(normal))
 		}
 		field := page.Fields[0]
-		fallback := "/api/v1/workspace" + path
+		fallback := "/api/v1/library" + path
 		if field.OptionsPage == nil || field.OptionsPage.Total != 1 || field.OptionsPage.Complete || field.OptionsPage.DetailsRef != fallback {
 			t.Fatal(field.OptionsPage)
 		}
@@ -992,7 +992,7 @@ func TestTableSchemaOversizedOption(t *testing.T) {
 		if len(full.Fields) != 1 || len(full.Fields[0].Config.Options) != 1 || full.Fields[0].Config.Options[0].Name != label || !slices.Equal(full.Fields[0].Config.Options, definition.Fields[0].Config.Options) {
 			t.Fatal("full-field and HTTP fallback must recover the same unabridged name and option ID")
 		}
-		receipt := portDecode[model.WorkspaceWriteResult](t, fixture.tool(t, "table.upsert", tableWire{"table": created.NodeID, "rows": []tableWire{{"Stage": "typo"}}}))
+		receipt := portDecode[model.LibraryWriteResult](t, fixture.tool(t, "table.upsert", tableWire{"table": created.NodeID, "rows": []tableWire{{"Stage": "typo"}}}))
 		issue := receipt.Error
 		if issue == nil || issue.Code != "unknown_option" || issue.TableID != created.NodeID || issue.FieldID != field.ID || issue.DefinitionETag != created.DefinitionETag || issue.OptionsPage == nil || issue.OptionsPage.Complete || issue.OptionsPage.DetailsRef != fallback {
 			t.Fatalf("incomplete option error omitted its recovery identity: %+v", issue)
@@ -1008,18 +1008,18 @@ func TestTablePortBatchOutcomes(t *testing.T) {
 		missing := tableWire{"kind": "check", "table": "/data/missing.data"}
 		batch := func(items ...tableWire) tableWire { return tableWire{"items": items} }
 		for _, raw := range []jsontext.Value{f.resource(t, "POST", "/batches", batch(missing)), f.tool(t, "table.batch", batch(missing))} {
-			r := portDecode[model.WorkspaceWriteResult](t, raw)
+			r := portDecode[model.LibraryWriteResult](t, raw)
 			if r.Status != "failed" || r.Committed == nil || *r.Committed || len(r.Items) != 1 || r.Items[0].Error.Code != "not_found" || r.Items[0].Status != "failed" || r.Error.Code != "not_found" {
 				t.Fatal(string(raw))
 			}
 		}
 		input := tableWire{"kind": "table_insert", "table": table.NodeID, "rows": []any{tableWire{"Name": "First"}}, "returning": tableWire{"fields": []string{"Name"}}}
-		rolled := portDecode[model.WorkspaceWriteResult](t, f.resource(t, "POST", "/batches", batch(input, missing)))
+		rolled := portDecode[model.LibraryWriteResult](t, f.resource(t, "POST", "/batches", batch(input, missing)))
 		if rolled.Status != "failed" || rolled.Items[0].Status != "rolled_back" || rolled.Items[0].RowID != "" {
 			t.Fatal(rolled)
 		}
 		key := uuid.NewV7().String()
-		written := committed(t, f.http(t, "POST", "/workspace/batches", batch(input), key, "synthetic", 200))
+		written := committed(t, f.http(t, "POST", "/library/batches", batch(input), key, "synthetic", 200))
 		item := written.Items[0]
 		if written.RequestID != key || !bytes.Contains(item.Values, []byte(`"First"`)) {
 			t.Fatal(written)
@@ -1029,10 +1029,10 @@ func TestTablePortBatchOutcomes(t *testing.T) {
 			t.Fatal(checked)
 		}
 		deleteBody := tableWire{"rows": []any{tableWire{"row": item.RowID, "etag": item.ETag}}, "returning": tableWire{"fields": []string{"Name"}}}
-		f.http(t, "POST", "/workspace"+path+"/rows/delete", deleteBody, "", "synthetic", 400)
+		f.http(t, "POST", "/library"+path+"/rows/delete", deleteBody, "", "synthetic", 400)
 		delete(deleteBody, "returning")
 		committed(t, f.resource(t, "POST", path+"/rows/delete", deleteBody))
-		replay := committed(t, f.http(t, "POST", "/workspace/batches", batch(input), key, "synthetic", 200))
+		replay := committed(t, f.http(t, "POST", "/library/batches", batch(input), key, "synthetic", 200))
 		if replay.Items[0].RowID != item.RowID || replay.Items[0].ETag != item.ETag || !bytes.Equal(replay.Items[0].Values, item.Values) {
 			t.Fatal(replay)
 		}
@@ -1041,7 +1041,7 @@ func TestTablePortBatchOutcomes(t *testing.T) {
 		}
 		for _, extra := range []tableWire{{"progress": nil}, {"ifUncovered": false}} {
 			extra["items"] = []tableWire{input}
-			f.http(t, "POST", "/workspace/batches", extra, "", "synthetic", 400)
+			f.http(t, "POST", "/library/batches", extra, "", "synthetic", 400)
 		}
 	})
 }
@@ -1063,7 +1063,7 @@ func TestTablePortTransportBudgets(t *testing.T) {
 		insert := tableWire{"kind": "table_insert", "table": table.NodeID, "rows": []any{tableWire{"Name": "Appended"}}}
 		paste := tableWire{"items": []tableWire{{"kind": "table_update", "table": table.NodeID, "updates": updates}, insert}}
 		key := uuid.NewV7().String()
-		r := committed(t, f.http(t, "POST", "/workspace/batches", paste, key, "synthetic", 200))
+		r := committed(t, f.http(t, "POST", "/library/batches", paste, key, "synthetic", 200))
 		if len(r.Items) != 100 || r.RequestID != key || r.Items[99].RowID == "" || r.Items[99].Action != "insert" || !bytes.Contains(r.Items[98].Old, []byte(`"Row 98"`)) {
 			t.Fatal("paste receipt lost statuses, old value or appended identity", r.Status, len(r.Items))
 		}
@@ -1072,11 +1072,11 @@ func TestTablePortTransportBudgets(t *testing.T) {
 		}
 		key = uuid.NewV7().String()
 		mixed := tableWire{"items": []tableWire{{"kind": "patch", "patch": patch("first", "")}, {"kind": "patch", "patch": patch("second", "")}, insert}}
-		r = committed(t, f.http(t, "POST", "/workspace/batches", mixed, key, "synthetic", 200))
+		r = committed(t, f.http(t, "POST", "/library/batches", mixed, key, "synthetic", 200))
 		if r.RequestID != key || len(r.Items) != 3 || r.Items[0].NodeID == "" || r.Items[1].NodeID == r.Items[0].NodeID || r.Items[2].RowID == "" {
 			t.Fatalf("mixed batch: %+v", r)
 		}
-		f.http(t, "POST", "/workspace/batches", tableWire{"items": []tableWire{{"kind": "patch", "patch": patch("wrong", "*** Request ID: "+uuid.NewV7().String()+"\n")}}}, uuid.NewV7().String(), "synthetic", 400)
+		f.http(t, "POST", "/library/batches", tableWire{"items": []tableWire{{"kind": "patch", "patch": patch("wrong", "*** Request ID: "+uuid.NewV7().String()+"\n")}}}, uuid.NewV7().String(), "synthetic", 400)
 	})
 }
 
@@ -1095,15 +1095,15 @@ func TestTablePortCellRecovery(t *testing.T) {
 		d := portDecode[model.TableRead](t, f.resource(t, "GET", path, nil))
 		large := strings.Repeat("x", (256<<10)-len(d.Fields[0].ID)-9)
 		r := committed(t, f.resource(t, "POST", path+"/rows", tableWire{"rows": []tableWire{{"Payload": large}}, "returning": tableWire{"fields": []string{"Payload"}}}))
-		persisted := f.http(t, "GET", "/workspace/writes/"+r.RequestID, nil, "", "synthetic", 200)
-		if len(persisted) >= model.MaxWorkspaceReceiptSummaryBytes {
+		persisted := f.http(t, "GET", "/library/writes/"+r.RequestID, nil, "", "synthetic", 200)
+		if len(persisted) >= model.MaxLibraryReceiptSummaryBytes {
 			t.Fatalf("persisted receipt exceeds 4 KiB summary budget: %d", len(persisted))
 		}
-		f.envelope(t, "GET", "/workspace/writes/"+r.RequestID+"/details", nil, "", "synthetic", 404)
-		if err := store.WorkspaceWrite(t.Context(), func(tx *db.WorkspaceTx) error { return tx.ReceiptCapacity(time.Now().Add(8*24*time.Hour), 0) }); err != nil {
+		f.envelope(t, "GET", "/library/writes/"+r.RequestID+"/details", nil, "", "synthetic", 404)
+		if err := store.LibraryWrite(t.Context(), func(tx *db.LibraryTx) error { return tx.ReceiptCapacity(time.Now().Add(8*24*time.Hour), 0) }); err != nil {
 			t.Fatal(err)
 		}
-		f.http(t, "GET", "/workspace/writes/"+r.RequestID, nil, "", "synthetic", 404)
+		f.http(t, "GET", "/library/writes/"+r.RequestID, nil, "", "synthetic", 404)
 		exact := tableWire{"rows": []any{r.Items[0].RowID}, "fields": []any{d.Fields[0].ID}, "cellOnly": true}
 		raw := f.resource(t, "POST", path+"/rows/query", exact)
 		exact["table"] = table.NodeID
@@ -1113,7 +1113,7 @@ func TestTablePortCellRecovery(t *testing.T) {
 				t.Fatalf("cellOnly changed complete value (encoded=%d)", len(value))
 			}
 		}
-		f.http(t, "POST", "/workspace"+path+"/rows/query", tableWire{"rows": []any{r.Items[0].RowID}}, "", "synthetic", 413)
+		f.http(t, "POST", "/library"+path+"/rows/query", tableWire{"rows": []any{r.Items[0].RowID}}, "", "synthetic", 413)
 		const instant = "2026-11-21T01:00:00.123456789Z"
 		const local = "2026-11-21T09:00:00.123456789+08:00"
 		timed := committed(t, f.resource(t, "POST", path+"/rows", tableWire{"rows": []tableWire{{"Time": instant, "Free": instant, "Payload": "9007199254740993"}}, "returning": tableWire{"fields": []string{"Time", "Free", "Payload"}}})).Items[0]
@@ -1147,12 +1147,12 @@ func TestTableResourceAuthority(t *testing.T) {
 		f := newTablePortFixture(t, store, h)
 		path, table := f.create(t, tableWire{"path": "/data/private.data"})
 		for _, authz := range []string{"synthetic", "Bearer synthetic"} {
-			f.http(t, "GET", "/workspace"+path, nil, "", authz, 200)
+			f.http(t, "GET", "/library"+path, nil, "", authz, 200)
 		}
 		f.accounts.principal.Store(&auth.Principal{Subject: "fixture-key", Kind: auth.APIKey, APIKeyID: "fixture-key", MorningAccess: true, AllChannels: true})
 		count := 0
 		for _, r := range f.router.Routes() {
-			if !strings.Contains(r.Path, "/workspace/tables") && !strings.HasSuffix(r.Path, "/workspace/batches") {
+			if !strings.Contains(r.Path, "/library/tables") && !strings.HasSuffix(r.Path, "/library/batches") {
 				continue
 			}
 			count++
@@ -1184,14 +1184,14 @@ func TestTableScriptPorts(t *testing.T) {
 				t.Fatalf("%s not discoverable: %+v", name, found.Items)
 			}
 		}
-		for _, name := range []string{"table_describe", "table_get", "table_query", "table_write", "table_define", "workspace_progress", "workspace_record_failure", "workspace_method_batch", "table.outputSchema", "table_fields", "table_rows", "workspace_apply"} {
+		for _, name := range []string{"table_describe", "table_get", "table_query", "table_write", "table_define", "library_progress", "library_record_failure", "library_method_batch", "table.outputSchema", "table_fields", "table_rows", "library_apply"} {
 			if _, err := f.registry.Resolve(name, name, "", "", nil); err == nil {
 				t.Errorf("old or script-only tool registered: %s", name)
 			}
 		}
 		for _, p := range []string{"/tables/describe", "/tables/get", "/tables/query", "/tables/write", "/progress/read", "/progress/failures"} {
 			for _, r := range f.router.Routes() {
-				if r.Path == "/api/v1/workspace"+p {
+				if r.Path == "/api/v1/library"+p {
 					t.Errorf("retired route registered: %s %s", r.Method, r.Path)
 				}
 			}
@@ -1212,12 +1212,12 @@ func TestTableScriptPorts(t *testing.T) {
 			Error string `json:"error"`
 		}
 		var out struct {
-			Proposal   model.TableOutputSchema      `json:"proposal"`
-			Checks     []check                      `json:"checks"`
-			Refs       []check                      `json:"refs"`
-			Incomplete model.WorkspaceWriteResult   `json:"incomplete"`
-			Saved      []model.WorkspaceWriteResult `json:"saved"`
-			Stats      model.StatsPage              `json:"stats"`
+			Proposal   model.TableOutputSchema    `json:"proposal"`
+			Checks     []check                    `json:"checks"`
+			Refs       []check                    `json:"refs"`
+			Incomplete model.LibraryWriteResult   `json:"incomplete"`
+			Saved      []model.LibraryWriteResult `json:"saved"`
+			Stats      model.StatsPage            `json:"stats"`
 		}
 		if err := json.Unmarshal(res.Output, &out); err != nil {
 			t.Fatal(err)
@@ -1236,7 +1236,7 @@ func TestTableScriptPorts(t *testing.T) {
 		ids := map[string]bool{}
 		for _, entry := range entries {
 			if entry.Name == "table.upsert" {
-				var receipt model.WorkspaceWriteResult
+				var receipt model.LibraryWriteResult
 				if err := json.Unmarshal([]byte(entry.Output), &receipt); err != nil {
 					t.Fatal(err)
 				}
@@ -1297,7 +1297,7 @@ func TestWave0TableQueryToolNeverSilentlyTruncates(t *testing.T) {
 			t.Fatalf("table.query must reject unknown previewText argument")
 		}
 
-		f.envelope(t, "POST", "/workspace"+path+"/rows/query", tableWire{
+		f.envelope(t, "POST", "/library"+path+"/rows/query", tableWire{
 			"rows":   rowIDs,
 			"fields": []string{"Title", "Body"},
 		}, "", "Bearer synthetic", http.StatusRequestEntityTooLarge)
@@ -1345,7 +1345,7 @@ func TestTableSettingsRenameHTTPReceipt(t *testing.T) {
 			t.Fatalf("unexpected table after HTTP rename: %+v", after)
 		}
 
-		dup := portDecode[model.WorkspaceWriteResult](t, f.resource(t, "PATCH", path, tableWire{
+		dup := portDecode[model.LibraryWriteResult](t, f.resource(t, "PATCH", path, tableWire{
 			"ifDefinitionETag": etag,
 			"name":             "Archive",
 			"primary":          string(before.Fields[0].ID),
@@ -1358,7 +1358,7 @@ func TestTableSettingsRenameHTTPReceipt(t *testing.T) {
 			t.Fatalf("duplicate rename did not roll back: %+v", afterDup)
 		}
 
-		bad := portDecode[model.WorkspaceWriteResult](t, f.resource(t, "PATCH", path, tableWire{
+		bad := portDecode[model.LibraryWriteResult](t, f.resource(t, "PATCH", path, tableWire{
 			"ifDefinitionETag": etag,
 			"name":             "bad/name",
 		}))

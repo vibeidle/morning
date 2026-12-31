@@ -8,7 +8,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 )
 
-func templateMap(tx *db.WorkspaceTx, pkg string, pool base.WorkspaceNodeID) (map[string]model.PluginTemplateBinding, error) {
+func templateMap(tx *db.LibraryTx, pkg string, pool base.LibraryNodeID) (map[string]model.PluginTemplateBinding, error) {
 	bindings, err := tx.PluginTemplates(pkg, pool)
 	if err != nil {
 		return nil, err
@@ -20,7 +20,7 @@ func templateMap(tx *db.WorkspaceTx, pkg string, pool base.WorkspaceNodeID) (map
 	return result, nil
 }
 
-func installedTemplates(tx *db.WorkspaceTx, pkg string, pool base.WorkspaceNodeID) (map[string]model.PluginTemplateBinding, error) {
+func installedTemplates(tx *db.LibraryTx, pkg string, pool base.LibraryNodeID) (map[string]model.PluginTemplateBinding, error) {
 	existing, err := templateMap(tx, pkg, pool)
 	if err != nil || len(existing) > 0 {
 		return existing, err
@@ -32,10 +32,10 @@ func installedTemplates(tx *db.WorkspaceTx, pkg string, pool base.WorkspaceNodeI
 	return existing, err
 }
 
-func (s *Service) publishTemplates(ctx context.Context, b model.PluginBundle, boundPool base.WorkspaceNodeID, validateBound bool, publish func(*db.WorkspaceTx, base.WorkspaceNodeID) error) error {
+func (s *Service) publishTemplates(ctx context.Context, b model.PluginBundle, boundPool base.LibraryNodeID, validateBound bool, publish func(*db.LibraryTx, base.LibraryNodeID) error) error {
 	var existing map[string]model.PluginTemplateBinding
 	if boundPool == "" {
-		if err := s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+		if err := s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 			var err error
 			boundPool, err = tx.PluginPool(b.Manifest.Name)
 			return err
@@ -43,22 +43,22 @@ func (s *Service) publishTemplates(ctx context.Context, b model.PluginBundle, bo
 			return err
 		}
 	}
-	target := model.WorkspaceTarget{Path: model.PluginPoolPath(b.Manifest.Name)}
+	target := model.LibraryTarget{Path: model.PluginPoolPath(b.Manifest.Name)}
 	if boundPool != "" {
-		target = model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: boundPool}}
+		target = model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: boundPool}}
 	}
-	err := s.workspace.InstallTemplates(ctx, target, bundleTemplates(b), validateBound, func(tx *db.WorkspaceTx, pool base.WorkspaceNodeID) (map[string]base.WorkspaceNodeID, error) {
+	err := s.library.InstallTemplates(ctx, target, bundleTemplates(b), validateBound, func(tx *db.LibraryTx, pool base.LibraryNodeID) (map[string]base.LibraryNodeID, error) {
 		var err error
 		existing, err = installedTemplates(tx, b.Manifest.Name, pool)
 		if err != nil {
 			return nil, err
 		}
-		targets := map[string]base.WorkspaceNodeID{}
+		targets := map[string]base.LibraryNodeID{}
 		for name, binding := range existing {
 			targets[name] = binding.TableNodeID
 		}
 		return targets, nil
-	}, func(tx *db.WorkspaceTx, pool base.WorkspaceNodeID, nodes map[string]model.WorkspaceNode) error {
+	}, func(tx *db.LibraryTx, pool base.LibraryNodeID, nodes map[string]model.LibraryNode) error {
 		if err := tx.SavePluginPool(b.Manifest.Name, pool); err != nil {
 			return err
 		}
@@ -76,7 +76,7 @@ func (s *Service) publishTemplates(ctx context.Context, b model.PluginBundle, bo
 	if boundPool != "" {
 		err = missingTarget(err)
 	}
-	if failure := model.WorkspaceBusinessError(err); failure != nil {
+	if failure := model.LibraryBusinessError(err); failure != nil {
 		return failure.ToolError()
 	}
 	return err

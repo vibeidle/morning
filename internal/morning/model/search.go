@@ -9,17 +9,17 @@ import (
 
 // SearchObject is one authorized, sanitized projection; source data remains authoritative.
 type SearchObject struct {
-	// Key is the stable workspace identity or namespaced external identity.
+	// Key is the stable library identity or namespaced external identity.
 	Key string `json:"key" gorm:"column:key;type:text;primaryKey"`
 	// Kind separates document, row, table, catalog and plugin projections.
 	Kind string `json:"kind" gorm:"column:kind;type:text;not null"`
-	// NodeID locates the workspace owner, or is empty for external projections.
-	NodeID base.WorkspaceNodeID `json:"nodeID" gorm:"column:node_id;type:text;not null;index"`
+	// NodeID locates the library owner, or is empty for external projections.
+	NodeID base.LibraryNodeID `json:"nodeID" gorm:"column:node_id;type:text;not null;index"`
 	// RowID locates a logical row, or is empty for other objects.
-	RowID base.WorkspaceRowID `json:"rowID" gorm:"column:row_id;type:text;not null"`
+	RowID base.LibraryRowID `json:"rowID" gorm:"column:row_id;type:text;not null"`
 	// Title is sanitized display text.
 	Title string `json:"title" gorm:"column:title;type:text;not null"`
-	// Reference opens the owning workspace object, catalog function or plugin document.
+	// Reference opens the owning library object, catalog function or plugin document.
 	Reference string `json:"reference" gorm:"column:reference;type:text;not null"`
 	// Fields contains only explicitly selected original text, keyed by field location.
 	Fields sqltype.JSON `json:"fields" gorm:"column:fields;type:json;not null"`
@@ -66,10 +66,10 @@ type ContentSearch struct {
 	Query string `json:"query"`
 	// Kinds optionally limits the supported object categories.
 	Kinds []string `json:"kinds,omitempty"`
-	// Path restricts workspace locations, including directory descendants.
+	// Path restricts library locations, including directory descendants.
 	Path string `json:"path,omitempty"`
 	// Table restricts results to one logical table.
-	Table *WorkspaceTarget `json:"table,omitempty"`
+	Table *LibraryTarget `json:"table,omitempty"`
 	// Filter is the shared typed row predicate and requires Table.
 	Filter jsontext.Value `json:"filter,omitzero"`
 	// After continues forward with unchanged query and generation.
@@ -83,7 +83,7 @@ type ContentSearch struct {
 // SearchHit locates a contributing field and a snippet from a matching fragment.
 type SearchHit struct {
 	// FieldID identifies a contributing table column, independently of its current name.
-	FieldID base.WorkspaceFieldID `json:"fieldID,omitempty"`
+	FieldID base.LibraryFieldID `json:"fieldID,omitempty"`
 	// Field is the current column name, or the fragment name for other locations.
 	Field string `json:"field"`
 	// Terms lists normalized query words contributed by this fragment.
@@ -98,11 +98,11 @@ type ContentSearchItem struct {
 	Kind string `json:"kind"`
 	// Title is sanitized display text.
 	Title string `json:"title"`
-	// Path restricts workspace locations, including directory descendants.
+	// Path restricts library locations, including directory descendants.
 	Path string `json:"path,omitempty"`
 	// RowID locates a logical row, or is empty for other objects.
-	RowID base.WorkspaceRowID `json:"rowID,omitempty"`
-	// Reference opens the owning workspace object, catalog function or plugin document.
+	RowID base.LibraryRowID `json:"rowID,omitempty"`
+	// Reference opens the owning library object, catalog function or plugin document.
 	Reference string `json:"reference"`
 	// Hits retains all contributing field locations.
 	Hits []SearchHit `json:"hits"`

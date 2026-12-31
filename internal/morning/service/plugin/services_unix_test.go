@@ -116,7 +116,7 @@ func newServicesHTTPServer(t *testing.T, f fixture) *api.Service {
 	authentication, err := auth.New(baseconf.AuthConfig{CookieName: "svc-fixture"}, "", auth.Verifiers{
 		Bearer: func(_ context.Context, token string) (*auth.Principal, error) {
 			if token == "viewer-token" {
-				return &auth.Principal{Subject: "viewer-1", Kind: auth.APIKey, WorkspaceRead: true}, nil
+				return &auth.Principal{Subject: "viewer-1", Kind: auth.APIKey, LibraryRead: true}, nil
 			}
 			return nil, errors.ErrUnauthenticated
 		},
@@ -649,7 +649,7 @@ printf 'eof\n' > "$3"
 			t.Fatalf("Close() altered desired_state: %+v err=%v", rowAfterClose, err)
 		}
 
-		f.service = New(f.store, f.catalog, f.runtime, f.workspace, f.service.directory)
+		f.service = New(f.store, f.catalog, f.runtime, f.library, f.service.directory)
 		f.service.jobGrace = 500 * time.Millisecond
 		f.service.SetAutoApprove(true)
 		t.Cleanup(f.service.Close)

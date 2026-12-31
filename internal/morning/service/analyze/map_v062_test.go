@@ -19,17 +19,17 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 )
 
-type recordingWorkspaceTables struct {
-	*workspace.Service
+type recordingLibraryTables struct {
+	*library.Service
 	insertCreateOptions []bool
 	updateCreateOptions []bool
 }
 
-func (w *recordingWorkspaceTables) Insert(ctx context.Context, target, body jsontext.Value, idem string) (model.WorkspaceWriteResult, error) {
+func (w *recordingLibraryTables) Insert(ctx context.Context, target, body jsontext.Value, idem string) (model.LibraryWriteResult, error) {
 	var req struct {
 		CreateOptions bool `json:"createOptions"`
 	}
@@ -38,7 +38,7 @@ func (w *recordingWorkspaceTables) Insert(ctx context.Context, target, body json
 	return w.Service.Insert(ctx, target, body, idem)
 }
 
-func (w *recordingWorkspaceTables) Update(ctx context.Context, target, body jsontext.Value, idem string) (model.WorkspaceWriteResult, error) {
+func (w *recordingLibraryTables) Update(ctx context.Context, target, body jsontext.Value, idem string) (model.LibraryWriteResult, error) {
 	var req struct {
 		CreateOptions bool `json:"createOptions"`
 	}
@@ -51,8 +51,8 @@ func TestAnalyzeMapV062TwoPhaseTaxonomyConsolidationSingleSession(t *testing.T) 
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
-		recWS := &recordingWorkspaceTables{Service: ws}
+		ws := library.New(store, nil)
+		recWS := &recordingLibraryTables{Service: ws}
 		ch, err := store.EnsureChannel(t.Context(), "discord", "v062-taxonomy")
 		if err != nil {
 			t.Fatal(err)
@@ -278,7 +278,7 @@ func TestAnalyzeMapV062TaxonomyConsolidationMultiSessionAndDegradation(t *testin
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "v062-multi-tax")
 		if err != nil {
 			t.Fatal(err)
@@ -396,7 +396,7 @@ func TestAnalyzeMapV062AnchorDatePlaceholderSingleAndMultiSession(t *testing.T) 
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "v062-anchor-date")
 		if err != nil {
 			t.Fatal(err)

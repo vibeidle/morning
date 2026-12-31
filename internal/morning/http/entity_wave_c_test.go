@@ -30,7 +30,7 @@ import (
 	channelservice "github.com/vibeidle/morning/internal/morning/service/channel"
 	entityservice "github.com/vibeidle/morning/internal/morning/service/entity"
 	"github.com/vibeidle/morning/internal/morning/service/execution"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/testutil/channeltest"
 	"github.com/vibeidle/morning/internal/workflow"
 	workflowdb "github.com/vibeidle/morning/internal/workflow/db"
@@ -159,14 +159,14 @@ func TestWaveCContentSixSourcesRelationsM11AndInstanceLink(t *testing.T) {
 		}
 		execSvc := execution.New(store, runStore, engine, nil)
 
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ws.SetRedactionKey([]byte("wave-c-http-redaction"))
 		entSvc := entityservice.New(store)
 		if err := entSvc.InitializeLabels(ctx); err != nil {
 			t.Fatal(err)
 		}
 		entSvc.SetChannelReader(chSvc)
-		entSvc.SetWorkspaceContentReader(ws)
+		entSvc.SetLibraryContentReader(ws)
 		entSvc.SetRunLivenessReader(execSvc)
 		ws.SetSessionExpander(entSvc.ExpandAuthorizedSessionURIs)
 
@@ -175,7 +175,7 @@ func TestWaveCContentSixSourcesRelationsM11AndInstanceLink(t *testing.T) {
 		}
 
 		adminCtx := auth.WithPrincipal(ctx, &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin, Admin: true})
-		if _, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{
+		if _, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{
 			Path:        "/notes/alice-plan.md",
 			Content:     "Roadmap for [Alice](" + aliceURI + ").\n",
 			IfNoneMatch: "*",
@@ -287,20 +287,20 @@ func TestWaveCContentSixSourcesRelationsM11AndInstanceLink(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		s := &Service{entities: entSvc, channels: chSvc, workspace: ws}
+		s := &Service{entities: entSvc, channels: chSvc, library: ws}
 		principals := map[string]*auth.Principal{
 			"admin": {Kind: auth.LocalAdmin, Subject: auth.LocalAdmin, Admin: true},
 			"nonadmin": {
 				Kind:               auth.APIKey,
 				APIKeyID:           "key_nonadmin",
 				Subject:            "key-nonadmin",
-				WorkspaceRead:      true,
+				LibraryRead:        true,
 				ChannelPermissions: []base.ChannelPermission{{ChannelID: string(ch1.ID), ReadOnly: true}},
 			},
 			"instlink": {
 				Kind:               auth.InstanceLink,
 				Subject:            "link-remote",
-				WorkspaceRead:      true,
+				LibraryRead:        true,
 				ChannelPermissions: []base.ChannelPermission{{ChannelID: string(ch1.ID), ReadOnly: true}},
 			},
 		}
@@ -654,24 +654,24 @@ func TestWaveCM5LegacyReferencesBackupOnlyVsContentOnlineFallback(t *testing.T) 
 		aliceURI := uri.FormatIdentityURI(string(chID), model.IdentityKindContact, "alice")
 		sessURI := uri.FormatSessionURI(string(chID), src.sessionID)
 
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ws.SetRedactionKey([]byte("m5-http-redaction"))
 		entSvc := entityservice.New(store)
 		if err := entSvc.InitializeLabels(ctx); err != nil {
 			t.Fatal(err)
 		}
 		entSvc.SetChannelReader(chSvc)
-		entSvc.SetWorkspaceContentReader(ws)
+		entSvc.SetLibraryContentReader(ws)
 		ws.SetSessionExpander(entSvc.ExpandAuthorizedSessionURIs)
 
 		admin := &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin, Admin: true}
 		reader := auth.NewAPIKeyPrincipal(auth.APIKeyGrant{
 			ID:                 "key_m5_reader",
-			WorkspaceRead:      true,
+			LibraryRead:        true,
 			ChannelPermissions: []base.ChannelPermission{{ChannelID: string(chID), ReadOnly: true}},
 		})
 		adminCtx := auth.WithPrincipal(ctx, admin)
-		if _, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{
+		if _, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{
 			Path:        "/notes/session-only.md",
 			Content:     "Session-only note for [Live DM](" + sessURI + ").\n",
 			IfNoneMatch: "*",
@@ -679,7 +679,7 @@ func TestWaveCM5LegacyReferencesBackupOnlyVsContentOnlineFallback(t *testing.T) 
 			t.Fatal(err)
 		}
 
-		srv := &Service{entities: entSvc, workspace: ws, channels: chSvc}
+		srv := &Service{entities: entSvc, library: ws, channels: chSvc}
 		gin.SetMode(gin.TestMode)
 		router := gin.New()
 		router.Use(func(c *gin.Context) {

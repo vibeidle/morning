@@ -320,7 +320,7 @@ func newRootCommand(out io.Writer, started *bool, rawArgs []string) *cobra.Comma
 	createKey.Flags().BoolVar(&keyRequest.AllChannelsReadOnly, "all-channels-read-only", false, "Limit --all-channels to read-only tools")
 	createKey.Flags().BoolVar(&keyRequest.ChannelAccess, "channel-access", false, "Permit Channel registration over HTTP")
 	createKey.Flags().BoolVar(&keyRequest.MorningAccess, "morning-access", false, "Permit sharing Channels into this instance over a link")
-	createKey.Flags().BoolVar(&keyRequest.WorkspaceRead, "workspace-read", false, "Grant read-only access to the shared instance Library")
+	createKey.Flags().BoolVar(&keyRequest.LibraryRead, "library-read", false, "Grant read-only access to the shared instance Library")
 	keys.AddCommand(createKey, &cobra.Command{Use: "rotate <key-id>", Short: "Rotate an API key and invalidate its old value and sessions", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		client, err := connect()
 		if err != nil {

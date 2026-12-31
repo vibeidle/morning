@@ -131,7 +131,7 @@ it("renders MainEmpty with dual connect/allow links and navigates AllowDevice to
     channelPermissions: [],
     channelAccess: false,
     morningAccess: true,
-    workspaceRead: false,
+    libraryRead: false,
     readOnly: false,
     status: 1,
   }) as never);
@@ -313,7 +313,7 @@ it("M1: shares one QueryClient between Remotes and API Keys without crashing and
     channelPermissions: [],
     channelAccess: false,
     morningAccess: true,
-    workspaceRead: false,
+    libraryRead: false,
     linkedDevices: [],
   }));
   const page2Items = [
@@ -329,7 +329,7 @@ it("M1: shares one QueryClient between Remotes and API Keys without crashing and
       channelPermissions: [],
       channelAccess: false,
       morningAccess: true,
-      workspaceRead: false,
+      libraryRead: false,
       linkedDevices: [],
     },
   ];
@@ -493,7 +493,7 @@ it("M6/M7/M10: hides container bridge IP in summary, decouples bidirectional wai
     channelAccess: false,
     morningAccess: false,
     readOnly: false,
-    workspaceRead: false,
+    libraryRead: false,
     channelPermissions: [{ channelID: "ch_in_b", readOnly: true }],
   };
   expect(sharedToPeerSummary(bidirRemote, activeInboundKey)).toEqual({

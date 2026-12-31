@@ -6,7 +6,7 @@ import { isLocalAgentChannelType } from "@/lib/local-agents";
 import type { Contact, Quote } from "@/lib/message-payload";
 import { buildTimelineRows, type TimelineRow } from "@/lib/timeline";
 import { buildRows, type Live } from "@/lib/turn";
-import { MorningRefsBoundary } from "@/lib/workspace-refs";
+import { MorningRefsBoundary } from "@/lib/library-refs";
 
 export type TranscriptStyle = "agent" | "im";
 

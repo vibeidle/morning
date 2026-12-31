@@ -89,7 +89,7 @@ func TestRecordSessionAndMessageEventActivityWithoutBackup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		svc.recordMessageEventActivity(ctx, dirless, []byte(`{"sessionID":"workspace-1","senderID":"assistant","senderName":"Assistant"}`), &bystanderTime)
+		svc.recordMessageEventActivity(ctx, dirless, []byte(`{"sessionID":"library-1","senderID":"assistant","senderName":"Assistant"}`), &bystanderTime)
 		var dirlessRows int64
 		if err := handle.Read().Model(&model.Identity{}).Where("channel_id = ?", dirless.ID).Count(&dirlessRows).Error; err != nil {
 			t.Fatal(err)

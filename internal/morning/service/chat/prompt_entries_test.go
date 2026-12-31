@@ -104,7 +104,7 @@ func TestChatPromptIsolatesInvalidDevTemplate(t *testing.T) {
 			t.Run(item.name, func(t *testing.T) {
 				write(t, "items.data", item.template)
 				_, err := catalog.Resolve(ctx, "draft-target.read")
-				diagnostic := model.WorkspaceBusinessError(err)
+				diagnostic := model.LibraryBusinessError(err)
 				if diagnostic == nil || diagnostic.Code != item.code || diagnostic.FieldPath != item.field {
 					t.Fatalf("explicit lookup: got %v; want %s at %s", err, item.code, item.field)
 				}

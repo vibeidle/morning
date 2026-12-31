@@ -69,11 +69,11 @@ it("hides People & Groups navigation for a key session without channel permissio
   vi.spyOn(events, "subscribe").mockImplementation(() => () => {});
   vi.spyOn(events, "onResync").mockImplementation(() => () => {});
   const query = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  query.setQueryData(["me"], { kind: "apikey", channelPermissions: [], allChannels: false, workspaceRead: true });
+  query.setQueryData(["me"], { kind: "apikey", channelPermissions: [], allChannels: false, libraryRead: true });
   query.setQueryData(["sidebar-channels"], []);
   const root = createRootRoute({ component: AppLayout });
-  const route = createRoute({ getParentRoute: () => root, path: "/workspace", component: () => <h1>工作区</h1> });
-  const router = createRouter({ routeTree: root.addChildren([route]), history: createMemoryHistory({ initialEntries: ["/workspace"] }) });
+  const route = createRoute({ getParentRoute: () => root, path: "/library", component: () => <h1>工作区</h1> });
+  const router = createRouter({ routeTree: root.addChildren([route]), history: createMemoryHistory({ initialEntries: ["/library"] }) });
   render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);
   const nav = await screen.findByRole("navigation", { name: "主导航" });
   expect(within(nav).queryByRole("link", { name: /人与群/ })).toBeNull();
@@ -103,7 +103,7 @@ it("creates mixed per-channel grants via Custom preset and 3-way channel selecto
       allChannelsReadOnly: false,
       channelAccess: true,
       morningAccess: false,
-      workspaceRead: false,
+      libraryRead: false,
     },
   }));
 });
@@ -128,7 +128,7 @@ it("creates channel registration preset with channelAccess only and no channel r
       allChannelsReadOnly: false,
       channelAccess: true,
       morningAccess: false,
-      workspaceRead: false,
+      libraryRead: false,
     },
   });
 });
@@ -136,7 +136,7 @@ it("creates channel registration preset with channelAccess only and no channel r
 it("creates an administrator key with implied grants unset", async () => {
   vi.spyOn(client, "GET").mockResolvedValue(ok({ items: [], pagination: {} }) as never);
   vi.spyOn(client, "POST").mockImplementation((async (_path: string, opts: { body: Record<string, unknown> }) => {
-    if (opts.body.admin !== true || opts.body.allChannelsReadOnly || opts.body.allChannels || opts.body.channelAccess || opts.body.morningAccess || opts.body.workspaceRead) {
+    if (opts.body.admin !== true || opts.body.allChannelsReadOnly || opts.body.allChannels || opts.body.channelAccess || opts.body.morningAccess || opts.body.libraryRead) {
       throw new Error("Contradictory admin grants");
     }
     return ok({ ...opts.body, id: "key_admin", key: "sk-synthetic-admin" });
@@ -151,7 +151,7 @@ it("creates an administrator key with implied grants unset", async () => {
 });
 
 it("keeps environment-managed key actions read-only", async () => {
-  vi.spyOn(client, "GET").mockResolvedValue(ok({ items: [{ id: "key_env", name: "MORNING_ADMIN_KEY", admin: true, readOnly: true, key: "sk-env", status: 1, allChannels: false, allChannelsReadOnly: false, channelPermissions: [], channelAccess: false, morningAccess: false, workspaceRead: false }], pagination: {} }) as never);
+  vi.spyOn(client, "GET").mockResolvedValue(ok({ items: [{ id: "key_env", name: "MORNING_ADMIN_KEY", admin: true, readOnly: true, key: "sk-env", status: 1, allChannels: false, allChannelsReadOnly: false, channelPermissions: [], channelAccess: false, morningAccess: false, libraryRead: false }], pagination: {} }) as never);
   mountAPIKeys();
   const row = (await screen.findByRole("img", { name: "环境管理" })).closest("tr")!;
   fireEvent.keyDown(row, { key: "F10", shiftKey: true });
@@ -159,8 +159,8 @@ it("keeps environment-managed key actions read-only", async () => {
   expect(row.textContent).not.toContain("sk-env");
 });
 
-it("toggles workspaceRead independently in edit mode with scope hint", async () => {
-  let row = { id: "key_ws", name: "Library reader", status: 1, admin: false, readOnly: false, channelPermissions: [], allChannels: false, allChannelsReadOnly: false, channelAccess: false, morningAccess: false, workspaceRead: false };
+it("toggles libraryRead independently in edit mode with scope hint", async () => {
+  let row = { id: "key_ws", name: "Library reader", status: 1, admin: false, readOnly: false, channelPermissions: [], allChannels: false, allChannelsReadOnly: false, channelAccess: false, morningAccess: false, libraryRead: false };
   vi.spyOn(client, "GET").mockImplementation(((path: string) => {
     if (path === "/api/v1/apikeys/{apiKeyID}") return Promise.resolve(ok(row));
     return Promise.resolve(ok({ items: path === "/api/v1/channels" ? [] : [row], pagination: {} }));
@@ -173,12 +173,12 @@ it("toggles workspaceRead independently in edit mode with scope hint", async () 
   fireEvent.pointerDown(await screen.findByRole("button", { name: formatMessage(operationsControlsText.actionsFor, { name: "Library reader" }) }), { button: 0, ctrlKey: false, pointerType: "mouse" });
   fireEvent.click(await screen.findByRole("menuitem", { name: adminAPIKeysChinese.edit }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys/key_ws"));
-  const wsSwitch = await screen.findByRole("switch", { name: adminAPIKeysChinese.allowWorkspaceRead });
-  expect(screen.getByText(adminAPIKeysChinese.workspaceReadHint)).toBeTruthy();
+  const wsSwitch = await screen.findByRole("switch", { name: adminAPIKeysChinese.allowLibraryRead });
+  expect(screen.getByText(adminAPIKeysChinese.libraryReadHint)).toBeTruthy();
   fireEvent.click(wsSwitch);
   fireEvent.click(screen.getByRole("button", { name: adminAPIKeysChinese.save }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys"));
   expect(put).toHaveBeenCalledWith("/api/v1/apikeys/{apiKeyID}", expect.objectContaining({
-    body: expect.objectContaining({ workspaceRead: true, allChannels: false, channelPermissions: [] }),
+    body: expect.objectContaining({ libraryRead: true, allChannels: false, channelPermissions: [] }),
   }));
 });

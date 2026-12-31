@@ -182,13 +182,13 @@ export function invalidateEntityQueries(queryClient: QueryClient, uris?: string[
   }
 }
 
-/** formatEntityContentText converts complete or truncated `@[Label](morning://...)` / `workspace://` mention markup into readable `@Label` text. */
+/** formatEntityContentText converts complete or truncated `@[Label](morning://...)` / `library://` / legacy `workspace://` mention markup into readable `@Label` text. */
 export function formatEntityContentText(text: string | undefined): string {
   if (!text) return "";
   const formatted = formatPromptPlainText(text);
   if (!formatted.includes("@[")) return formatted;
   return formatted.replace(
-    /@\[([^[\]\r\n]+)\]\((?:morning|workspace):\/\/[^)\s\r\n]*\)?/gi,
+    /@\[([^[\]\r\n]+)\]\((?:morning|library|workspace):\/\/[^)\s\r\n]*\)?/gi,
     "@$1",
   );
 }

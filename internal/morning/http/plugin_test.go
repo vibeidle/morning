@@ -24,9 +24,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	aiservice "github.com/vibeidle/morning/internal/morning/service/ai"
 	channelservice "github.com/vibeidle/morning/internal/morning/service/channel"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	pluginservice "github.com/vibeidle/morning/internal/morning/service/plugin"
 	taskservice "github.com/vibeidle/morning/internal/morning/service/task"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	management "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/errors"
@@ -51,12 +51,12 @@ func TestPluginListHTTPAuthorityAndDocuments(t *testing.T) {
 			t.Fatal(err)
 		}
 		catalog := management.NewCatalog(accounts, aiservice.New(store, nil, registry, nil), registry, channels)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		plugins := pluginservice.New(store, catalog, nil, ws, t.TempDir())
 		plugins.SetAutoApprove(true)
 		plugins.SetBuiltinFS(fstest.MapFS{})
 		catalog.SetInstalledFunctions(plugins)
-		if err := registry.Register(append(plugins.Entries(), management.WorkspaceEntries(accounts, ws)...)...); err != nil {
+		if err := registry.Register(append(plugins.Entries(), management.LibraryEntries(accounts, ws)...)...); err != nil {
 			t.Fatal(err)
 		}
 		manager := management.WithAccess(t.Context(), management.Access{Subject: "fixture-key", Management: true})
@@ -257,7 +257,7 @@ func TestFunctionPickerActionMatchesManualHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		catalog := management.NewCatalog(accounts, aiservice.New(store, nil, registry, nil), registry, nil)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		plugins := pluginservice.New(store, catalog, nil, ws, t.TempDir())
 		plugins.SetAutoApprove(true)
 		plugins.SetBuiltinFS(fstest.MapFS{})
@@ -343,7 +343,7 @@ func TestPluginValidateHTTPPreviewAdminOnlyAndZeroSideEffects(t *testing.T) {
 			t.Fatal(err)
 		}
 		catalog := management.NewCatalog(accounts, aiservice.New(store, nil, registry, nil), registry, nil)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		pluginRoot := t.TempDir()
 		plugins := pluginservice.New(store, catalog, nil, ws, pluginRoot)
 		plugins.SetBuiltinFS(fstest.MapFS{})

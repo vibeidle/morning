@@ -81,18 +81,18 @@ func TestWebSocketNonAdminThreeGatesAndViewerKeyIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wsKeyA, err := f.keys.Create(t.Context(), &model.APIKey{Name: "sse-ws-a", WorkspaceRead: true})
+		wsKeyA, err := f.keys.Create(t.Context(), &model.APIKey{Name: "sse-ws-a", LibraryRead: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		wsKeyB, err := f.keys.Create(t.Context(), &model.APIKey{Name: "sse-ws-b", WorkspaceRead: true})
+		wsKeyB, err := f.keys.Create(t.Context(), &model.APIKey{Name: "sse-ws-b", LibraryRead: true})
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		rawEv, err := json.Marshal(event.Event{
 			Type:       event.ViewKVChanged,
-			Visibility: model.PluginVisibilityWorkspace,
+			Visibility: model.PluginVisibilityAll,
 			ViewerKey:  string(wsKeyA.ID),
 			Data:       jsontext.Value(`{"scope":"plugin:board:u:` + string(wsKeyA.ID) + `","key":"k","revision":1}`),
 		})
@@ -109,13 +109,13 @@ func TestWebSocketNonAdminThreeGatesAndViewerKeyIsolation(t *testing.T) {
 
 		evUserA := event.Event{
 			Type:       event.ViewKVChanged,
-			Visibility: model.PluginVisibilityWorkspace,
+			Visibility: model.PluginVisibilityAll,
 			ViewerKey:  string(wsKeyA.ID),
 			Data:       jsontext.Value(`{"scope":"plugin:board:u:` + string(wsKeyA.ID) + `","key":"draft","revision":1}`),
 		}
 		evUserB := event.Event{
 			Type:       event.ViewKVChanged,
-			Visibility: model.PluginVisibilityWorkspace,
+			Visibility: model.PluginVisibilityAll,
 			ViewerKey:  string(wsKeyB.ID),
 			Data:       jsontext.Value(`{"scope":"plugin:board:u:` + string(wsKeyB.ID) + `","key":"secret-b","revision":1}`),
 		}
@@ -127,7 +127,7 @@ func TestWebSocketNonAdminThreeGatesAndViewerKeyIsolation(t *testing.T) {
 		}
 		evSharedWorkspace := event.Event{
 			Type:       event.ViewKVChanged,
-			Visibility: model.PluginVisibilityWorkspace,
+			Visibility: model.PluginVisibilityAll,
 			Data:       jsontext.Value(`{"scope":"plugin:board:shared","key":"banner","revision":1}`),
 		}
 		evSharedAdmin := event.Event{
@@ -137,17 +137,17 @@ func TestWebSocketNonAdminThreeGatesAndViewerKeyIsolation(t *testing.T) {
 		}
 		evPluginChanged := event.Event{
 			Type:       event.PluginChanged,
-			Visibility: model.PluginVisibilityWorkspace,
+			Visibility: model.PluginVisibilityAll,
 			Data:       jsontext.Value(`{"name":"board","enabled":true,"digest":"abc","sourceSessionID":"chat_sess_secret"}`),
 		}
 		evPluginConfig := event.Event{
 			Type:       event.PluginConfigChanged,
-			Visibility: model.PluginVisibilityWorkspace,
+			Visibility: model.PluginVisibilityAll,
 			Data:       jsontext.Value(`{"name":"board"}`),
 		}
 		evViewEvent := event.Event{
 			Type:       event.PluginViewEvent,
-			Visibility: model.PluginVisibilityWorkspace,
+			Visibility: model.PluginVisibilityAll,
 			Data:       jsontext.Value(`{"plugin":"board","event":"ping","data":{}}`),
 		}
 

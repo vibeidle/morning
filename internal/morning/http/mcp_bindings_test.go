@@ -17,8 +17,8 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	botservice "github.com/vibeidle/morning/internal/morning/service/bot"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	taskservice "github.com/vibeidle/morning/internal/morning/service/task"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/database/sqltype"
 )
@@ -42,12 +42,12 @@ func TestBotAndAutomationHTTPMCPBindings(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		ctx := t.Context()
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		bots := botservice.New(store, nil, nil, taskservice.ReconcileBotSchedule)
-		bots.SetWorkspace(ws)
+		bots.SetLibrary(ws)
 		tasks := taskservice.New(store, botTestAccounts{}, nil, nil, nil, nil, 0)
 		t.Cleanup(tasks.Close)
 

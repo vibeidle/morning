@@ -23,10 +23,10 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	aiservice "github.com/vibeidle/morning/internal/morning/service/ai"
 	eventsservice "github.com/vibeidle/morning/internal/morning/service/events"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	pluginservice "github.com/vibeidle/morning/internal/morning/service/plugin"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
 	viewservice "github.com/vibeidle/morning/internal/morning/service/view"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	management "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	"github.com/vibeidle/morning/pkg/database"
@@ -46,7 +46,7 @@ func TestWaveB2HTTPVersionsSwitchRuntimeExportTarGzAndKVOverwrite(t *testing.T) 
 		}
 		aiSvc := aiservice.New(store, nil, registry, nil)
 		catalog := management.NewCatalog(accounts, aiSvc, registry, nil)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		scriptEngine := scriptservice.New(catalog, nil, nil, nil, scriptdb.New(h))
 		t.Cleanup(scriptEngine.Close)
 
@@ -69,7 +69,7 @@ func TestWaveB2HTTPVersionsSwitchRuntimeExportTarGzAndKVOverwrite(t *testing.T) 
 		scriptEngine.SetExecResolver(plugins)
 		catalog.SetInstalledFunctions(plugins)
 
-		nonAdmin := &auth.Principal{Subject: "viewer-key", Kind: auth.APIKey, APIKeyID: "viewer-key", WorkspaceRead: true}
+		nonAdmin := &auth.Principal{Subject: "viewer-key", Kind: auth.APIKey, APIKeyID: "viewer-key", LibraryRead: true}
 		authentication, err := auth.New(baseconf.AuthConfig{CookieName: "waveb2-fixture"}, "", auth.Verifiers{
 			Bearer: func(_ context.Context, token string) (*auth.Principal, error) {
 				switch token {

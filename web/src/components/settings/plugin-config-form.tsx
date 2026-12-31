@@ -4,7 +4,7 @@ import { fieldKind, type InputProblem, type InputSchema } from "@/components/fun
 import { Button } from "@/components/ui/button";
 import { Input, Label, NativeSelect, Switch, Textarea } from "@/components/ui/form";
 import { cn } from "@/lib/utils";
-import { pointer } from "@/lib/workspace";
+import { pointer } from "@/lib/library";
 import { automationsText } from "@/locales/automations";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";

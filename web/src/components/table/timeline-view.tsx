@@ -3,10 +3,10 @@ import { Calendar, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { errorMessage, type Schemas } from "@/lib/api";
 import { formatDateTime } from "@/lib/utils";
-import { afterCursor, useWorkspacePages } from "@/lib/workspace-listing";
-import { mergeWorkspaceRefs, type WorkspaceRefs } from "@/lib/workspace-refs";
-import { face, readRows, rowSummary, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/workspace-rows";
-import { tableText as wt } from "@/locales/workspace";
+import { afterCursor, useLibraryPages } from "@/lib/library-listing";
+import { mergeLibraryRefs, type LibraryRefs } from "@/lib/library-refs";
+import { face, readRows, rowSummary, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/library-rows";
+import { tableText as wt } from "@/locales/library";
 import { OptionChip } from "./editor-ui";
 import { resolveTimelineBodyField } from "./record-page";
 import { referenceCaptions, ReferenceChips, referenceIDs } from "./references";
@@ -28,7 +28,7 @@ function resolveTimelineDateField(table: Table, view: View): FieldInfo | undefin
   );
 }
 
-function rowTimestampLabel(row: Row, dateField: FieldInfo | undefined, refs: WorkspaceRefs): string {
+function rowTimestampLabel(row: Row, dateField: FieldInfo | undefined, refs: LibraryRefs): string {
   if (dateField) {
     const value = row.values[dateField.id];
     if (value != null && value !== "") {
@@ -106,7 +106,7 @@ export function TimelineView({
     return view.view.sort.length ? view.view.sort : undefined;
   }, [dateField, view.view.sort]);
 
-  const query = useWorkspacePages(
+  const query = useLibraryPages(
     tableKeys.timeline(
       table.id,
       view.queryRev,
@@ -135,7 +135,7 @@ export function TimelineView({
   useSyncTableOptionsRev(table, query.data?.pages);
 
   const rows = useMemo(() => query.data?.pages.flatMap(page => page.items) ?? [], [query.data]);
-  const refs = useMemo(() => mergeWorkspaceRefs(...(query.data?.pages.map(page => page.refs) ?? [])), [query.data]);
+  const refs = useMemo(() => mergeLibraryRefs(...(query.data?.pages.map(page => page.refs) ?? [])), [query.data]);
   const timelineRowIDs = useMemo(() => rows.map(row => row.rowID), [rows]);
   useEffect(() => {
     onRowIDsChange?.(timelineRowIDs);

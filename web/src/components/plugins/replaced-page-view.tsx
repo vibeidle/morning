@@ -21,7 +21,7 @@ import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
 
 /**
- * ReplacedPageView renders a plugin page that replaces a host index route (channel:<type>, entities, workspace),
+ * ReplacedPageView renders a plugin page that replaces a host index route (channel:<type>, entities, library),
  * always keeping Morning's 44 px PageHeader and the permanent unforgeable `?` escape hatch.
  */
 export function ReplacedPageView({
@@ -104,8 +104,8 @@ export function ReplacedPageView({
     if (candidate.target === "entities") {
       return { kind: "entities" };
     }
-    if (candidate.target === "workspace") {
-      return { kind: "workspace" };
+    if (candidate.target === "library") {
+      return { kind: "library" };
     }
     return { kind: "plugin" };
   }, [routeHost, candidate.target, channelID]);

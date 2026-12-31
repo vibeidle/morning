@@ -1,23 +1,23 @@
 import { Fragment } from "react";
 import { Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
 import { isMacPlatform } from "@/lib/platform";
-import { shellText, type WorkspaceCopyKey } from "@/locales/workspace";
+import { shellText, type LibraryCopyKey } from "@/locales/library";
 
 export { isMacPlatform };
 
 type KeyToken = "mod" | "alt" | "shift" | "enter" | "backspace" | "esc" | "space" | "tab" | string;
 
 type ShortcutItem = {
-  labelKey: WorkspaceCopyKey;
-  readOnlyLabelKey?: WorkspaceCopyKey;
+  labelKey: LibraryCopyKey;
+  readOnlyLabelKey?: LibraryCopyKey;
   combos: ReadonlyArray<ReadonlyArray<KeyToken>>;
   readOnlyCombos?: ReadonlyArray<ReadonlyArray<KeyToken>>;
   adminOnly?: boolean;
 };
 
 type ShortcutGroup = {
-  titleKey: WorkspaceCopyKey;
-  requiresWorkspace?: boolean;
+  titleKey: LibraryCopyKey;
+  requiresLibrary?: boolean;
   items: readonly ShortcutItem[];
 };
 
@@ -33,7 +33,7 @@ const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   },
   {
     titleKey: "ShortcutGroupTable",
-    requiresWorkspace: true,
+    requiresLibrary: true,
     items: [
       { labelKey: "ShortcutTableFind", combos: [["mod", "F"]] },
       { labelKey: "ShortcutTableSelectAll", combos: [["mod", "A"]] },
@@ -54,7 +54,7 @@ const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   },
   {
     titleKey: "ShortcutGroupDocument",
-    requiresWorkspace: true,
+    requiresLibrary: true,
     items: [
       { labelKey: "ShortcutDocSave", combos: [["mod", "S"]], adminOnly: true },
       { labelKey: "ShortcutDocFind", combos: [["mod", "F"]] },
@@ -95,10 +95,10 @@ function formatKeyToken(token: KeyToken, mac: boolean): string {
   }
 }
 
-function visibleShortcutGroups(isAdmin: boolean, canAccessWorkspace: boolean): ShortcutGroup[] {
-  const workspaceReadable = isAdmin || canAccessWorkspace;
+function visibleShortcutGroups(isAdmin: boolean, canAccessLibrary: boolean): ShortcutGroup[] {
+  const libraryReadable = isAdmin || canAccessLibrary;
   return SHORTCUT_GROUPS.flatMap((group) => {
-    if (group.requiresWorkspace && !workspaceReadable) return [];
+    if (group.requiresLibrary && !libraryReadable) return [];
     const items = group.items.flatMap((item) => {
       if (item.adminOnly && !isAdmin) return [];
       const labelKey = !isAdmin && item.readOnlyLabelKey ? item.readOnlyLabelKey : item.labelKey;
@@ -113,15 +113,15 @@ export function ShortcutHelpDialog({
   open,
   onOpenChange,
   isAdmin,
-  canAccessWorkspace = false,
+  canAccessLibrary = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   isAdmin: boolean;
-  canAccessWorkspace?: boolean;
+  canAccessLibrary?: boolean;
 }) {
   const mac = isMacPlatform();
-  const groups = visibleShortcutGroups(isAdmin, canAccessWorkspace);
+  const groups = visibleShortcutGroups(isAdmin, canAccessLibrary);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent

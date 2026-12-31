@@ -161,7 +161,7 @@ type TableImpactResp struct {
 	RecordPage     []RecordPageEffectResp `json:"recordPage,omitempty"`
 	Dependents     []TableDependentResp   `json:"dependents" binding:"required"`
 	NewOptions     []string               `json:"newOptions" binding:"required"`
-	Blockers       []WorkspaceErrorResp   `json:"blockers" binding:"required"`
+	Blockers       []LibraryErrorResp     `json:"blockers" binding:"required"`
 	RequiresClear  bool                   `json:"requiresClear" binding:"required"`
 	Actions        []ImpactActionResp     `json:"actions,omitempty"`
 }
@@ -184,21 +184,21 @@ func tableImpactResponse(value model.TableImpact) TableImpactResp {
 		RecordPage:     tableList(value.RecordPage, recordPageEffectResponse),
 		Dependents:     tableList(value.Dependents, tableDependentResponse),
 		NewOptions:     value.NewOptions,
-		Blockers:       tableList(value.Blockers, workspaceoutWorkspaceError),
+		Blockers:       tableList(value.Blockers, libraryoutLibraryError),
 		RequiresClear:  value.RequiresClear,
 		Actions:        tableList(value.Actions, impactActionResponse),
 	}
 }
 
-type WorkspaceCreatedOptionResp struct {
+type LibraryCreatedOptionResp struct {
 	FieldID string `json:"fieldID" binding:"required"`
 	ID      string `json:"id" binding:"required"`
 	Name    string `json:"name" binding:"required"`
 	Color   string `json:"color" binding:"required"`
 }
 
-func workspaceCreatedOptionResponse(value model.WorkspaceCreatedOption) WorkspaceCreatedOptionResp {
-	return WorkspaceCreatedOptionResp{
+func libraryCreatedOptionResponse(value model.LibraryCreatedOption) LibraryCreatedOptionResp {
+	return LibraryCreatedOptionResp{
 		FieldID: string(value.FieldID),
 		ID:      string(value.ID),
 		Name:    value.Name,
@@ -206,7 +206,7 @@ func workspaceCreatedOptionResponse(value model.WorkspaceCreatedOption) Workspac
 	}
 }
 
-type WorkspaceErrorResp struct {
+type LibraryErrorResp struct {
 	// Code identifies the failure without parsing prose.
 	Code string `json:"code" binding:"required"`
 	// Message describes the required correction.
@@ -225,28 +225,28 @@ type WorkspaceErrorResp struct {
 	// CurrentETag allows callers to refresh after conflicts.
 	CurrentETag string `json:"currentETag,omitempty"`
 	// Candidates locates at most three permitted current-document snippets.
-	Candidates     []WorkspacePatchCandidateResp `json:"candidates,omitempty"`
-	RowID          string                        `json:"rowID,omitempty"`
-	TableID        string                        `json:"tableID,omitempty"`
-	Hint           string                        `json:"hint,omitempty"`
-	FieldID        string                        `json:"fieldID,omitempty"`
-	DefinitionETag string                        `json:"definitionETag,omitempty"`
-	Current        jsontext.Value                `json:"current,omitzero" swaggertype:"object"`
-	CurrentMissing []string                      `json:"currentMissing,omitempty"`
-	AllowedOps     []string                      `json:"allowedOps,omitempty"`
-	ValidOptions   []string                      `json:"validOptions,omitzero"`
-	OptionsPage    *TableOptionsPageResp         `json:"optionsPage,omitempty"`
-	Impact         *TableImpactResp              `json:"impact,omitempty"`
-	Layer          string                        `json:"layer,omitempty"`
-	Unit           string                        `json:"unit,omitempty"`
-	Actual         *int                          `json:"actual,omitempty"`
-	Limit          *int                          `json:"limit,omitempty"`
+	Candidates     []LibraryPatchCandidateResp `json:"candidates,omitempty"`
+	RowID          string                      `json:"rowID,omitempty"`
+	TableID        string                      `json:"tableID,omitempty"`
+	Hint           string                      `json:"hint,omitempty"`
+	FieldID        string                      `json:"fieldID,omitempty"`
+	DefinitionETag string                      `json:"definitionETag,omitempty"`
+	Current        jsontext.Value              `json:"current,omitzero" swaggertype:"object"`
+	CurrentMissing []string                    `json:"currentMissing,omitempty"`
+	AllowedOps     []string                    `json:"allowedOps,omitempty"`
+	ValidOptions   []string                    `json:"validOptions,omitzero"`
+	OptionsPage    *TableOptionsPageResp       `json:"optionsPage,omitempty"`
+	Impact         *TableImpactResp            `json:"impact,omitempty"`
+	Layer          string                      `json:"layer,omitempty"`
+	Unit           string                      `json:"unit,omitempty"`
+	Actual         *int                        `json:"actual,omitempty"`
+	Limit          *int                        `json:"limit,omitempty"`
 
-	SubtreeReference *WorkspaceSubtreeReferenceResp `json:"subtreeReference,omitempty"`
+	SubtreeReference *LibrarySubtreeReferenceResp `json:"subtreeReference,omitempty"`
 }
 
-func workspaceoutWorkspaceError(value model.WorkspaceError) WorkspaceErrorResp {
-	return WorkspaceErrorResp{
+func libraryoutLibraryError(value model.LibraryError) LibraryErrorResp {
+	return LibraryErrorResp{
 		Code:           value.Code,
 		Message:        value.Message,
 		PatchLine:      value.PatchLine,
@@ -256,7 +256,7 @@ func workspaceoutWorkspaceError(value model.WorkspaceError) WorkspaceErrorResp {
 		FieldPath:      value.FieldPath,
 		Expected:       value.Expected,
 		CurrentETag:    value.CurrentETag,
-		Candidates:     tableList(value.Candidates, workspaceoutWorkspacePatchCandidate),
+		Candidates:     tableList(value.Candidates, libraryoutLibraryPatchCandidate),
 		RowID:          string(value.RowID),
 		TableID:        string(value.TableID),
 		Hint:           value.Hint,
@@ -277,7 +277,7 @@ func workspaceoutWorkspaceError(value model.WorkspaceError) WorkspaceErrorResp {
 	}
 }
 
-type WorkspacePatchCandidateResp struct {
+type LibraryPatchCandidateResp struct {
 	// Line is the one-based current document line.
 	Line int `json:"line" binding:"required"`
 	// Kind is ambiguous_anchor or ambiguous_context.
@@ -286,15 +286,15 @@ type WorkspacePatchCandidateResp struct {
 	Snippet string `json:"snippet" binding:"required"`
 }
 
-func workspaceoutWorkspacePatchCandidate(value model.WorkspacePatchCandidate) WorkspacePatchCandidateResp {
-	return WorkspacePatchCandidateResp{
+func libraryoutLibraryPatchCandidate(value model.LibraryPatchCandidate) LibraryPatchCandidateResp {
+	return LibraryPatchCandidateResp{
 		Line:    value.Line,
 		Kind:    value.Kind,
 		Snippet: value.Snippet,
 	}
 }
 
-type WorkspaceChangedRangeResp struct {
+type LibraryChangedRangeResp struct {
 	// OldStart is the first old line, one-based.
 	OldStart int `json:"oldStart" binding:"required"`
 	// OldCount counts consumed old lines.
@@ -305,8 +305,8 @@ type WorkspaceChangedRangeResp struct {
 	NewCount int `json:"newCount" binding:"required"`
 }
 
-func workspaceoutWorkspaceChangedRange(value model.WorkspaceChangedRange) WorkspaceChangedRangeResp {
-	return WorkspaceChangedRangeResp{
+func libraryoutLibraryChangedRange(value model.LibraryChangedRange) LibraryChangedRangeResp {
+	return LibraryChangedRangeResp{
 		OldStart: value.OldStart,
 		OldCount: value.OldCount,
 		NewStart: value.NewStart,
@@ -314,7 +314,7 @@ func workspaceoutWorkspaceChangedRange(value model.WorkspaceChangedRange) Worksp
 	}
 }
 
-type WorkspaceLinkResp struct {
+type LibraryLinkResp struct {
 	// Input is the href seen at this boundary.
 	Input string `json:"input" binding:"required"`
 	// Reference is the stable canonical URI, absent for unresolved paths.
@@ -325,8 +325,8 @@ type WorkspaceLinkResp struct {
 	State string `json:"state" binding:"required"`
 }
 
-func workspaceoutWorkspaceLink(value model.WorkspaceLink) WorkspaceLinkResp {
-	return WorkspaceLinkResp{
+func libraryoutLibraryLink(value model.LibraryLink) LibraryLinkResp {
+	return LibraryLinkResp{
 		Input:     value.Input,
 		Reference: value.Reference,
 		Path:      value.Path,
@@ -334,8 +334,8 @@ func workspaceoutWorkspaceLink(value model.WorkspaceLink) WorkspaceLinkResp {
 	}
 }
 
-type WorkspaceWriteItemResp struct {
-	// ItemIndex identifies the outer item in a workspace batch.
+type LibraryWriteItemResp struct {
+	// ItemIndex identifies the outer item in a library batch.
 	ItemIndex *int `json:"itemIndex,omitempty"`
 	// SectionIndex identifies a patch section.
 	SectionIndex *int `json:"sectionIndex,omitempty"`
@@ -346,19 +346,19 @@ type WorkspaceWriteItemResp struct {
 	// NodeID is the stable affected node.
 	NodeID string `json:"nodeID,omitempty"`
 	// RowID is the stable affected row when applicable.
-	RowID           string                       `json:"rowID,omitempty"`
-	FieldID         string                       `json:"fieldID,omitempty"`
-	OptionIDs       []string                     `json:"optionIDs,omitempty"`
-	ViewID          string                       `json:"viewID,omitempty"`
-	DefaultViewID   string                       `json:"defaultViewID,omitempty"`
-	DefaultViewETag string                       `json:"defaultViewETag,omitempty"`
-	DefinitionETag  string                       `json:"definitionETag,omitempty"`
-	ViewETag        string                       `json:"viewETag,omitempty"`
-	Count           *int                         `json:"count,omitempty"`
-	RowIDs          []string                     `json:"rowIDs,omitempty"`
-	Old             jsontext.Value               `json:"old,omitzero" swaggertype:"object"`
-	OldMissing      []string                     `json:"oldMissing,omitempty"`
-	CreatedOptions  []WorkspaceCreatedOptionResp `json:"createdOptions,omitempty"`
+	RowID           string                     `json:"rowID,omitempty"`
+	FieldID         string                     `json:"fieldID,omitempty"`
+	OptionIDs       []string                   `json:"optionIDs,omitempty"`
+	ViewID          string                     `json:"viewID,omitempty"`
+	DefaultViewID   string                     `json:"defaultViewID,omitempty"`
+	DefaultViewETag string                     `json:"defaultViewETag,omitempty"`
+	DefinitionETag  string                     `json:"definitionETag,omitempty"`
+	ViewETag        string                     `json:"viewETag,omitempty"`
+	Count           *int                       `json:"count,omitempty"`
+	RowIDs          []string                   `json:"rowIDs,omitempty"`
+	Old             jsontext.Value             `json:"old,omitzero" swaggertype:"object"`
+	OldMissing      []string                   `json:"oldMissing,omitempty"`
+	CreatedOptions  []LibraryCreatedOptionResp `json:"createdOptions,omitempty"`
 	// Action identifies the requested operation.
 	Action string `json:"action" binding:"required"`
 	// Status is applied, unchanged, failed, rolled_back, or not_executed.
@@ -372,17 +372,17 @@ type WorkspaceWriteItemResp struct {
 	// Deleted counts deleted lines.
 	Deleted int `json:"deleted,omitzero"`
 	// Ranges locates changed lines.
-	Ranges []WorkspaceChangedRangeResp `json:"ranges,omitempty"`
+	Ranges []LibraryChangedRangeResp `json:"ranges,omitempty"`
 	// NormalizedLinks reports canonicalized links and unresolved paths.
-	NormalizedLinks []WorkspaceLinkResp `json:"normalizedLinks,omitempty"`
+	NormalizedLinks []LibraryLinkResp `json:"normalizedLinks,omitempty"`
 	// Values contains returning fields; updates also include the touched fields that have values after the edit.
 	Values jsontext.Value `json:"values,omitzero" swaggertype:"object"`
 	// Error locates the first failure in this atomic unit.
-	Error *WorkspaceErrorResp `json:"error,omitempty"`
+	Error *LibraryErrorResp `json:"error,omitempty"`
 }
 
-func workspaceoutWorkspaceWriteItem(value model.WorkspaceWriteItem) WorkspaceWriteItemResp {
-	return WorkspaceWriteItemResp{
+func libraryoutLibraryWriteItem(value model.LibraryWriteItem) LibraryWriteItemResp {
+	return LibraryWriteItemResp{
 		ItemIndex:       value.ItemIndex,
 		SectionIndex:    value.SectionIndex,
 		OperationIndex:  value.OperationIndex,
@@ -400,21 +400,21 @@ func workspaceoutWorkspaceWriteItem(value model.WorkspaceWriteItem) WorkspaceWri
 		RowIDs:          tableStrings(value.RowIDs),
 		Old:             value.Old,
 		OldMissing:      tableStrings(value.OldMissing),
-		CreatedOptions:  tableList(value.CreatedOptions, workspaceCreatedOptionResponse),
+		CreatedOptions:  tableList(value.CreatedOptions, libraryCreatedOptionResponse),
 		Action:          value.Action,
 		Status:          value.Status,
 		ETag:            value.ETag,
 		MatchLevel:      value.MatchLevel,
 		Added:           value.Added,
 		Deleted:         value.Deleted,
-		Ranges:          tableList(value.Ranges, workspaceoutWorkspaceChangedRange),
-		NormalizedLinks: tableList(value.NormalizedLinks, workspaceoutWorkspaceLink),
+		Ranges:          tableList(value.Ranges, libraryoutLibraryChangedRange),
+		NormalizedLinks: tableList(value.NormalizedLinks, libraryoutLibraryLink),
 		Values:          value.Values,
-		Error:           tablePointer(value.Error, workspaceoutWorkspaceError),
+		Error:           tablePointer(value.Error, libraryoutLibraryError),
 	}
 }
 
-type WorkspaceWriteSummaryResp struct {
+type LibraryWriteSummaryResp struct {
 	Operation   string   `json:"operation,omitempty"`
 	Total       int      `json:"total"`
 	Applied     int      `json:"applied"`
@@ -423,8 +423,8 @@ type WorkspaceWriteSummaryResp struct {
 	FirstRowIDs []string `json:"firstRowIDs,omitempty"`
 }
 
-func workspaceoutWorkspaceWriteSummary(value model.WorkspaceWriteSummary) WorkspaceWriteSummaryResp {
-	return WorkspaceWriteSummaryResp{
+func libraryoutLibraryWriteSummary(value model.LibraryWriteSummary) LibraryWriteSummaryResp {
+	return LibraryWriteSummaryResp{
 		Operation:   value.Operation,
 		Total:       value.Total,
 		Applied:     value.Applied,
@@ -434,7 +434,7 @@ func workspaceoutWorkspaceWriteSummary(value model.WorkspaceWriteSummary) Worksp
 	}
 }
 
-type WorkspaceWriteResp struct {
+type LibraryWriteResp struct {
 	// RequestID identifies the receipt lookup and replay key.
 	RequestID string `json:"requestID" binding:"required"`
 	// Status is committed, partial, failed, in_progress, or outcome_unknown.
@@ -444,24 +444,24 @@ type WorkspaceWriteResp struct {
 	// Committed is omitted for partial or unknown outcomes.
 	Committed *bool `json:"committed,omitempty"`
 	// Items preserves every ordered atomic unit status.
-	Items []WorkspaceWriteItemResp `json:"items" binding:"required"`
+	Items []LibraryWriteItemResp `json:"items" binding:"required"`
 	// Error describes request-level failure.
-	Error *WorkspaceErrorResp `json:"error,omitempty"`
+	Error *LibraryErrorResp `json:"error,omitempty"`
 	// Summary records bounded counts and first row IDs when persisted receipt lookup summarizes a large batch.
-	Summary *WorkspaceWriteSummaryResp `json:"summary,omitempty"`
+	Summary *LibraryWriteSummaryResp `json:"summary,omitempty"`
 	// CurrentResourceMissing reports a deleted committed target without rewriting its original guard.
 	CurrentResourceMissing bool `json:"currentResourceMissing,omitzero"`
 }
 
-func workspaceoutWorkspaceWriteResult(value model.WorkspaceWriteResult) WorkspaceWriteResp {
-	return WorkspaceWriteResp{
+func libraryoutLibraryWriteResult(value model.LibraryWriteResult) LibraryWriteResp {
+	return LibraryWriteResp{
 		RequestID:              value.RequestID,
 		Status:                 value.Status,
 		Atomicity:              value.Atomicity,
 		Committed:              value.Committed,
-		Items:                  tableList(value.Items, workspaceoutWorkspaceWriteItem),
-		Error:                  tablePointer(value.Error, workspaceoutWorkspaceError),
-		Summary:                tablePointer(value.Summary, workspaceoutWorkspaceWriteSummary),
+		Items:                  tableList(value.Items, libraryoutLibraryWriteItem),
+		Error:                  tablePointer(value.Error, libraryoutLibraryError),
+		Summary:                tablePointer(value.Summary, libraryoutLibraryWriteSummary),
 		CurrentResourceMissing: value.CurrentResourceMissing,
 	}
 }

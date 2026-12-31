@@ -5,7 +5,7 @@ import { conversationText } from "@/locales/conversation";
 import type { Entity } from "@/lib/message-payload";
 import { buildEntitySegments, type TextSegment } from "@/lib/rich-entities";
 import { cn, mediaHref } from "@/lib/utils";
-import { MorningRefsBoundary } from "@/lib/workspace-refs";
+import { MorningRefsBoundary } from "@/lib/library-refs";
 import { useCopyFeedback } from "./use-copy-feedback";
 
 const Markdown = lazy(() => import("../markdown"));

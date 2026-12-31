@@ -269,12 +269,12 @@ func TestW1FileTooLargeAllThreeEntryPoints(t *testing.T) {
 	})
 }
 
-func TestW1WorkspaceOuterEnvelopeVsShortCodeData(t *testing.T) {
+func TestW1LibraryOuterEnvelopeVsShortCodeData(t *testing.T) {
 	t.Parallel()
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest("PATCH", "/api/v1/workspace/tables/t1/rows", nil)
-	workspaceError(c, model.WorkspaceFailure("etag_conflict", "Version changed"))
+	c.Request = httptest.NewRequest("PATCH", "/api/v1/library/tables/t1/rows", nil)
+	libraryError(c, model.LibraryFailure("etag_conflict", "Version changed"))
 	if w.Code != http.StatusConflict {
 		t.Fatalf("status=%d want=409 body=%s", w.Code, w.Body.String())
 	}
@@ -287,8 +287,8 @@ func TestW1WorkspaceOuterEnvelopeVsShortCodeData(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Code != "workspace.etag_conflict" || env.Data.Code != "etag_conflict" {
-		t.Fatalf("workspace error mismatch: outer=%q inner=%q body=%s", env.Code, env.Data.Code, w.Body.String())
+	if env.Code != "library.etag_conflict" || env.Data.Code != "etag_conflict" {
+		t.Fatalf("library error mismatch: outer=%q inner=%q body=%s", env.Code, env.Data.Code, w.Body.String())
 	}
 }
 

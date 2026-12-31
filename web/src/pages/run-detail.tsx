@@ -73,8 +73,8 @@ import {
   type RunsWorkbenchView,
 } from "@/lib/runs";
 import { cn, formatDateTime, formatDuration, prettyJSON } from "@/lib/utils";
-import { object } from "@/lib/workspace";
-import { MorningRefsBoundary, RefsProvider } from "@/lib/workspace-refs";
+import { object } from "@/lib/library";
+import { MorningRefsBoundary, RefsProvider } from "@/lib/library-refs";
 import { eventsText } from "@/locales/events";
 import { formatMessage } from "@/locales/format-message";
 import { liveCopy } from "@/locales/operations-copy";
@@ -93,18 +93,18 @@ function ReportMarkdown({
   text,
   variant = "document",
   className,
-  workspaceLinks,
+  libraryLinks,
   refs,
-  resolveWorkspacePaths,
+  resolveLibraryPaths,
   resolveMissingRefs = true,
   fallbackClassName,
 }: {
   text: string;
   variant?: "document" | "prose";
   className?: string;
-  workspaceLinks?: TraceArtifact["links"];
+  libraryLinks?: TraceArtifact["links"];
   refs?: TraceArtifact["refs"];
-  resolveWorkspacePaths?: boolean;
+  resolveLibraryPaths?: boolean;
   resolveMissingRefs?: boolean;
   fallbackClassName?: string;
 }) {
@@ -117,9 +117,9 @@ function ReportMarkdown({
             text={text}
             variant={variant}
             className={className}
-            workspaceLinks={workspaceLinks}
+            libraryLinks={libraryLinks}
             refs={refs}
-            resolveWorkspacePaths={resolveWorkspacePaths}
+            resolveLibraryPaths={resolveLibraryPaths}
           />
         </Suspense>
       </MorningRefsBoundary>
@@ -134,7 +134,7 @@ function replyOutboxOf(output: unknown): { outboxID: string; status?: string } |
   return { outboxID: value.outboxID, status: typeof value.status === "string" ? value.status : undefined };
 }
 
-function artifactWorkspaceSearch(artifact: Pick<TraceArtifact, "nodeID" | "path">): Record<string, string> {
+function artifactLibrarySearch(artifact: Pick<TraceArtifact, "nodeID" | "path">): Record<string, string> {
   return artifact.nodeID ? { nodeID: artifact.nodeID } : { path: artifact.path };
 }
 
@@ -171,8 +171,8 @@ function ArtifactsStrip({ artifacts }: { artifacts: TraceArtifact[] }) {
         return (
           <Link
             key={`${art.kind}:${art.nodeID || art.path}`}
-            to="/workspace"
-            search={artifactWorkspaceSearch(art) as never}
+            to="/library"
+            search={artifactLibrarySearch(art) as never}
             data-run-artifact={art.path}
             title={art.path}
             className="group inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full bg-muted/65 px-2.5 py-1 text-xs text-foreground transition-colors hover:bg-hover"
@@ -1029,8 +1029,8 @@ export default function RunDetailPage() {
                 </div>
                 {primaryReport && (
                   <Link
-                    to="/workspace"
-                    search={artifactWorkspaceSearch(primaryReport) as never}
+                    to="/library"
+                    search={artifactLibrarySearch(primaryReport) as never}
                     className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline"
                   >
                     <span>{runsText.openInLibrary}</span>
@@ -1044,9 +1044,9 @@ export default function RunDetailPage() {
                   <ReportMarkdown
                     text={unifiedReportText}
                     variant="document"
-                    workspaceLinks={primaryReport?.links}
+                    libraryLinks={primaryReport?.links}
                     refs={primaryReport?.refs}
-                    resolveWorkspacePaths
+                    resolveLibraryPaths
                     resolveMissingRefs={!trace.isPending}
                   />
                 </div>
@@ -1063,7 +1063,7 @@ export default function RunDetailPage() {
                       variant="prose"
                       className="prose-morning text-xs"
                       refs={primaryReport?.refs}
-                      resolveWorkspacePaths
+                      resolveLibraryPaths
                       resolveMissingRefs={!trace.isPending}
                       fallbackClassName="text-xs"
                     />

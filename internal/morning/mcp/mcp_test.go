@@ -108,7 +108,7 @@ func (s *recordingMorningServer) handler() http.Handler {
 				return
 			}
 			_, _ = w.Write([]byte(`{"code":"ok","data":{"groups":[{"channelID":"` + channelID + `","mode":"live","matchSemantics":"literal_substring","items":[{"uri":"morning://channels/` + url.PathEscape(channelID) + `/sessions/room%2Fmain/messages/msg%2F1%3Fv%3D2","id":"msg/1?v=2","channelID":"` + channelID + `","sessionID":"room/main","sessionName":"Main Room","senderID":"alice","senderName":"Alice","isSelf":false,"isMentionSelf":false,"time":"2026-12-05T10:00:00+08:00","type":"text","content":"hello needle","media":[],"mentions":[]}],"pagination":{"afterCursor":"cur-ms-1","hasMore":true}}],"coverage":{"liveSearchedChannels":["` + channelID + `"],"backupSearchedChannels":[],"unsearchedChannels":[{"channelID":"ch_offline_1","reason":"offline_no_backup"}]}}}`))
-		case r.Method == http.MethodGet && rawPath == "/api/v1/workspace/files":
+		case r.Method == http.MethodGet && rawPath == "/api/v1/library/files":
 			pathParam := r.URL.Query().Get("path")
 			nodeParam := r.URL.Query().Get("nodeID")
 			switch {
@@ -120,7 +120,7 @@ func (s *recordingMorningServer) handler() http.Handler {
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(`{"code":"common.not_found","message":"Node not found"}`))
 			}
-		case r.Method == http.MethodGet && rawPath == "/api/v1/workspace/files/list":
+		case r.Method == http.MethodGet && rawPath == "/api/v1/library/files/list":
 			switch r.URL.Query().Get("path") {
 			case "/":
 				_, _ = w.Write([]byte(`{"code":"ok","data":[{"id":"node_dir_1","path":"/collections","kind":"directory","etag":"e_dir_1","links":[]},{"id":"node_doc_1","path":"/notes/roadmap","kind":"document","etag":"etag-doc-1","links":[]}]}`))
@@ -131,7 +131,7 @@ func (s *recordingMorningServer) handler() http.Handler {
 			default:
 				_, _ = w.Write([]byte(`{"code":"ok","data":[]}`))
 			}
-		case r.Method == http.MethodPost && rawPath == "/api/v1/workspace/tables/node_tbl_1/rows/query":
+		case r.Method == http.MethodPost && rawPath == "/api/v1/library/tables/node_tbl_1/rows/query":
 			var body struct {
 				Keys string `json:"keys"`
 			}
@@ -142,7 +142,7 @@ func (s *recordingMorningServer) handler() http.Handler {
 				return
 			}
 			_, _ = w.Write([]byte(`{"code":"ok","data":{"kind":"rows","tableID":"node_tbl_1","definitionETag":"def-1","viewID":"view_1","viewETag":"view-1","fields":[{"id":"fld_title","name":"Title","kind":"text"},{"id":"fld_status","name":"Status","kind":"select"}],"items":[{"rowID":"row_1","etag":"row-e1","values":{"Title":"Checkout issue","Status":"opt_open"}}],"refs":{"identities":{"morning://channels/` + url.PathEscape(channelID) + `/contacts/alice":{"kind":"contact","name":"Alice","channelID":"` + channelID + `","channelName":"Work","sourceID":"alice","avatarURL":"https://cdn.example.com/alice.png"}},"options":{"opt_open":{"id":"opt_open","name":"Open","color":"green"}}},"total":1,"pagination":{"has_more_before":false,"has_more_after":false}}}`))
-		case r.Method == http.MethodPost && rawPath == "/api/v1/workspace/search":
+		case r.Method == http.MethodPost && rawPath == "/api/v1/library/search":
 			var body struct {
 				Query string   `json:"query"`
 				Kinds []string `json:"kinds"`
@@ -739,7 +739,7 @@ func TestTableListTruncationBoundaries(t *testing.T) {
 		t.Helper()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			if r.Method != http.MethodGet || r.URL.EscapedPath() != "/api/v1/workspace/files/list" {
+			if r.Method != http.MethodGet || r.URL.EscapedPath() != "/api/v1/library/files/list" {
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(`{"code":"common.not_found","message":"not found"}`))
 				return

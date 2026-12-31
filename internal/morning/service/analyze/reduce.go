@@ -144,7 +144,7 @@ type reduceSchemaInfo struct {
 	target            jsontext.Value
 	tablePath         string
 	fields            []model.TableFieldInfo
-	optionNames       map[base.WorkspaceFieldID]map[string]string
+	optionNames       map[base.LibraryFieldID]map[string]string
 	primaryField      *model.TableFieldInfo
 	groupByField      *model.TableFieldInfo
 	weightField       *model.TableFieldInfo
@@ -152,7 +152,7 @@ type reduceSchemaInfo struct {
 	primaryMsgField   *model.TableFieldInfo
 	extraMsgFields    []model.TableFieldInfo
 	renderFields      []model.TableFieldInfo
-	messageFieldIDSet map[base.WorkspaceFieldID]bool
+	messageFieldIDSet map[base.LibraryFieldID]bool
 }
 
 type reduceRowField struct {
@@ -278,7 +278,7 @@ type reduceStepOutput struct {
 
 // Reduce executes host-orchestrated hierarchical semantic reduction over a Library table.
 func (s *Service) Reduce(ctx context.Context, in ReduceInput) (ReduceOutput, error) {
-	if s.workspace == nil || s.models == nil || s.llmClient == nil {
+	if s.library == nil || s.models == nil || s.llmClient == nil {
 		return ReduceOutput{}, errors.ErrUnavailable.New("Analyze reduce service is not fully configured")
 	}
 	tablePath := strings.TrimSpace(in.Table)
@@ -833,14 +833,14 @@ func isCursorStaleErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	we, ok := errors.AsType[*model.WorkspaceError](err)
+	we, ok := errors.AsType[*model.LibraryError](err)
 	return ok && we.Code == "cursor_stale"
 }
 
 func (s *Service) loadReduceSchema(ctx context.Context, target jsontext.Value, tablePath, groupByName, weightName string) (*reduceSchemaInfo, error) {
-	var orderedIDs []base.WorkspaceFieldID
-	fieldByID := map[base.WorkspaceFieldID]*model.TableFieldInfo{}
-	optionSeenByField := map[base.WorkspaceFieldID]map[base.WorkspaceOptionID]bool{}
+	var orderedIDs []base.LibraryFieldID
+	fieldByID := map[base.LibraryFieldID]*model.TableFieldInfo{}
+	optionSeenByField := map[base.LibraryFieldID]map[base.LibraryOptionID]bool{}
 
 	cursor := ""
 	seenCursors := map[string]bool{}
@@ -851,7 +851,7 @@ func (s *Service) loadReduceSchema(ctx context.Context, target jsontext.Value, t
 			args["cursor"] = cursor
 		}
 		rawArgs, _ := json.Marshal(args)
-		page, err := s.workspace.TableSchema(ctx, target, rawArgs)
+		page, err := s.library.TableSchema(ctx, target, rawArgs)
 		if err != nil {
 			return nil, err
 		}
@@ -863,7 +863,7 @@ func (s *Service) loadReduceSchema(ctx context.Context, target jsontext.Value, t
 				cp.Config.Options = slices.Clone(f.Config.Options)
 				fieldByID[f.ID] = &cp
 				orderedIDs = append(orderedIDs, f.ID)
-				seenOpts := make(map[base.WorkspaceOptionID]bool, len(cp.Config.Options))
+				seenOpts := make(map[base.LibraryOptionID]bool, len(cp.Config.Options))
 				for _, opt := range cp.Config.Options {
 					seenOpts[opt.ID] = true
 				}
@@ -900,7 +900,7 @@ func (s *Service) loadReduceSchema(ctx context.Context, target jsontext.Value, t
 				"fields": []string{f.Name},
 				"full":   true,
 			})
-			fullPage, err := s.workspace.TableSchema(ctx, target, rawArgs)
+			fullPage, err := s.library.TableSchema(ctx, target, rawArgs)
 			if err == nil && len(fullPage.Fields) > 0 {
 				seenOpts := optionSeenByField[id]
 				for _, opt := range fullPage.Fields[0].Config.Options {
@@ -914,7 +914,7 @@ func (s *Service) loadReduceSchema(ctx context.Context, target jsontext.Value, t
 	}
 
 	fields := make([]model.TableFieldInfo, 0, len(orderedIDs))
-	optionNames := make(map[base.WorkspaceFieldID]map[string]string)
+	optionNames := make(map[base.LibraryFieldID]map[string]string)
 	byExact := make(map[string]*model.TableFieldInfo, len(orderedIDs))
 	byLower := make(map[string]*model.TableFieldInfo, len(orderedIDs))
 
@@ -972,7 +972,7 @@ func (s *Service) loadReduceSchema(ctx context.Context, target jsontext.Value, t
 		optionNames:       optionNames,
 		groupByField:      groupByField,
 		weightField:       weightField,
-		messageFieldIDSet: make(map[base.WorkspaceFieldID]bool),
+		messageFieldIDSet: make(map[base.LibraryFieldID]bool),
 	}
 
 	for i := range fields {
@@ -1053,7 +1053,7 @@ func (s *Service) loadReduceSchema(ctx context.Context, target jsontext.Value, t
 }
 
 func (s *Service) readAllReduceRows(ctx context.Context, target, filter jsontext.Value) ([]model.TableRowValue, error) {
-	seenRowIDs := make(map[base.WorkspaceRowID]bool)
+	seenRowIDs := make(map[base.LibraryRowID]bool)
 	rows := make([]model.TableRowValue, 0, 256)
 	after := ""
 	seenCursors := map[string]bool{}
@@ -1076,7 +1076,7 @@ func (s *Service) readAllReduceRows(ctx context.Context, target, filter jsontext
 		if err != nil {
 			return nil, err
 		}
-		page, err := s.workspace.Rows(ctx, target, rawReq)
+		page, err := s.library.Rows(ctx, target, rawReq)
 		if err != nil {
 			return nil, err
 		}

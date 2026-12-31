@@ -5,15 +5,15 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { ChannelWorkspace } from "@/components/channel/channel-workspace";
 import { Page, PageHeader } from "@/components/layout/page";
 import { LoadError, Spinner } from "@/components/ui/display";
-import { LibraryShell } from "@/components/workspace/library-shell";
+import { LibraryShell } from "@/components/library/library-shell";
 import { SettingsShell } from "@/components/settings/settings-surface";
 import { client, unwrap, type Principal } from "@/lib/api";
-import { canReadAnyChannel, canReadChannel, canViewWorkspacePlugins, meKey, meQuery } from "@/lib/auth";
-import { parseIdentityReference } from "@/lib/workspace";
+import { canReadAnyChannel, canReadChannel, canViewLibraryPlugins, meKey, meQuery } from "@/lib/auth";
+import { parseIdentityReference } from "@/lib/library";
 import { hasLocalAdministrator } from "@/lib/bridge";
 import { channelKeys, hasCustomChannelView, readChannel } from "@/lib/channels";
 import { isLocalAgentChannelType } from "@/lib/local-agents";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import LoginPage from "@/pages/login";
 
 type RouterContext = { queryClient: QueryClient };
@@ -105,15 +105,15 @@ const appRoute = createRoute({
     const user = await context.queryClient.fetchQuery(meQuery);
     if (!user) throw redirect({ to: "/login", search: { redirect: location.href }, replace: true });
     if (user.kind === "apikey" && !user.admin) {
-      const allowWorkspace = Boolean(user.workspaceRead) && /^\/workspace(\/|$)/.test(location.pathname);
+      const allowLibrary = Boolean(user.libraryRead) && /^\/library(\/|$)/.test(location.pathname);
       const allowEntities = canReadAnyChannel(user) && /^\/entities(\/|$)/.test(location.pathname);
       const allowPlugins =
-        canViewWorkspacePlugins(user) &&
+        canViewLibraryPlugins(user) &&
         (/^\/plugins\/?$/.test(location.pathname) || /^\/plugins\/[^/]+\/[^/]+(\/|$)/.test(location.pathname));
       const channelToolDetailMatch = /^\/ai\/tools\/channel\/([^/]+)\/[^/]+$/.exec(location.pathname);
       const isChannelToolsList = /^\/ai\/tools\/?$/.test(location.pathname) && Boolean(url.searchParams.get("channel")?.trim());
       const allowChannelTools = Boolean(channelToolDetailMatch) || isChannelToolsList;
-      const allowed = /^\/(channels|chat)(\/|$)/.test(location.pathname) || allowWorkspace || allowEntities || allowPlugins || allowChannelTools;
+      const allowed = /^\/(channels|chat)(\/|$)/.test(location.pathname) || allowLibrary || allowEntities || allowPlugins || allowChannelTools;
       if (!allowed) throw redirect({ to: "/channels", replace: true });
       const match = /^\/(?:channels|chat)\/([^/]+)/.exec(location.pathname);
       if (match && !canReadChannel(user, decodeURIComponent(match[1]))) throw redirect({ to: "/channels", replace: true });
@@ -162,7 +162,7 @@ const libraryLayoutRoute = createRoute({
   component: LibraryShell,
 });
 
-const channelWorkspaceRoute = createRoute({
+const channelLibraryRoute = createRoute({
   getParentRoute: () => appRoute,
   id: "channel-workspace",
   component: ChannelWorkspace,
@@ -185,7 +185,7 @@ const chatChannelRoute = createRoute({
   },
 });
 const chatSessionRoute = createRoute({
-  getParentRoute: () => channelWorkspaceRoute,
+  getParentRoute: () => channelLibraryRoute,
   path: "/chat/$channelID/$sessionID",
   staticData: { channelSubnav: "view" as const },
   validateSearch: chatSearch,
@@ -214,7 +214,7 @@ const assistantRoute = createRoute({
 const assistantIndexRoute = createRoute({ getParentRoute: () => assistantRoute, path: "/" });
 const assistantSessionRoute = createRoute({ getParentRoute: () => assistantRoute, path: "$sessionID" });
 const channelRoute = createRoute({
-  getParentRoute: () => channelWorkspaceRoute,
+  getParentRoute: () => channelLibraryRoute,
   path: "/channels/$channelID",
   staticData: { channelSubnav: "view" as const },
   validateSearch: (s: Record<string, unknown>): {
@@ -266,7 +266,7 @@ const channelInfoRoute = createRoute({
   component: lazyRouteComponent(() => import("@/pages/channel-info")),
 });
 const channelToolsRoute = createRoute({
-  getParentRoute: () => channelWorkspaceRoute,
+  getParentRoute: () => channelLibraryRoute,
   path: "/channels/$channelID/tools",
   validateSearch: (s: Record<string, unknown>): { tool?: string } => ({ tool: str(s.tool) }),
   beforeLoad: ({ params, search }) => {
@@ -285,7 +285,7 @@ const channelToolsRoute = createRoute({
   },
 });
 const channelEventsRoute = createRoute({
-  getParentRoute: () => channelWorkspaceRoute,
+  getParentRoute: () => channelLibraryRoute,
   path: "/channels/$channelID/events",
   beforeLoad: ({ params }) => {
     throw redirect({ to: "/events", search: { channelID: params.channelID }, replace: true });
@@ -763,7 +763,7 @@ const skillEditRedirectRoute = createRoute({
     });
   },
 });
-const workspaceRoute = createRoute({ getParentRoute: () => libraryLayoutRoute, path: "/workspace", component: lazyRouteComponent(() => import("@/pages/workspace")) });
+const libraryRoute = createRoute({ getParentRoute: () => libraryLayoutRoute, path: "/library", component: lazyRouteComponent(() => import("@/pages/library")) });
 const pluginsRoute = createRoute({
   getParentRoute: () => settingsLayoutRoute,
   path: "/plugins",
@@ -987,7 +987,7 @@ const routeTree = rootRoute.addChildren([
     chatRoute,
     chatChannelRoute,
     assistantRoute.addChildren([assistantIndexRoute, assistantSessionRoute]),
-    channelWorkspaceRoute.addChildren([channelRoute, channelToolsRoute, channelEventsRoute, chatSessionRoute]),
+    channelLibraryRoute.addChildren([channelRoute, channelToolsRoute, channelEventsRoute, chatSessionRoute]),
     channelSessionRedirectRoute,
     entitiesRoute,
     automationsRoute,
@@ -1045,7 +1045,7 @@ const routeTree = rootRoute.addChildren([
       ]),
     ]),
     pluginViewRoute,
-    libraryLayoutRoute.addChildren([workspaceRoute, filesRoute]),
+    libraryLayoutRoute.addChildren([libraryRoute, filesRoute]),
     notFoundRoute,
   ]),
 ]);

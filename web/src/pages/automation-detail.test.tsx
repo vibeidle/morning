@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { shared } from "@/locales/shared";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { automationsText } from "@/locales/automations";
 import { errorsChinese } from "@/locales/errors";
 import { workbenchText } from "@/locales/workbench";
@@ -464,7 +464,7 @@ it("Wave 3: runs zero-side-effect dry-run trial drawer for message automation an
       ],
       proposedActions: [
         {
-          tool: "workspace.write",
+          tool: "library.write",
           args: { path: "/notes/followup.md" },
           argsDigest: "abc1234567890",
         },
@@ -491,7 +491,7 @@ it("Wave 3: runs zero-side-effect dry-run trial drawer for message automation an
   expect(await within(dialog).findByText("已命中规则")).toBeTruthy();
   expect(within(dialog).getByText("触发器与会话范围校验")).toBeTruthy();
   expect(within(dialog).getByText("您好，已收到您的问题，预计今天下午反馈进展。")).toBeTruthy();
-  expect(within(dialog).getByText("workspace.write")).toBeTruthy();
+  expect(within(dialog).getByText("library.write")).toBeTruthy();
 });
 
 it("shows script details and debounce note on single-column AutomationDetailPage without Edit in Chat or TechInfo", async () => {
@@ -613,7 +613,7 @@ it("uses explicit block wording for deny-list personAccountAdvisories and update
   });
 });
 
-it("M14 & M17: distinguishes manually paused once from consumed once, hides nextRunAt when disabled, and makes main workspace scrollable", async () => {
+it("M14 & M17: distinguishes manually paused once from consumed once, hides nextRunAt when disabled, and makes main library scrollable", async () => {
   const pausedOnce = automation({
     id: "tsk_paused_once",
     name: "手动暂停的一次性规则",
@@ -643,9 +643,9 @@ it("M14 & M17: distinguishes manually paused once from consumed once, hides next
   setup("/automations");
   await screen.findByText("手动暂停的一次性规则");
 
-  const workspace = document.querySelector<HTMLElement>("[data-automation-workspace]");
+  const library = document.querySelector<HTMLElement>("[data-automation-library]");
   const mainScroll = document.querySelector<HTMLElement>("[data-automation-main-scroll]");
-  expect(workspace?.className.includes("overflow-y-auto") || mainScroll?.className.includes("overflow-y-auto")).toBe(true);
+  expect(library?.className.includes("overflow-y-auto") || mainScroll?.className.includes("overflow-y-auto")).toBe(true);
 
   fireEvent.click(screen.getByRole("button", { name: /未生效/ }));
   const completedGroup = await waitFor(() => {

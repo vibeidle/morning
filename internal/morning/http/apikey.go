@@ -53,7 +53,7 @@ func keyResp(k *model.APIKey) (APIKeyResp, error) {
 	if err != nil {
 		return APIKeyResp{}, err
 	}
-	return APIKeyResp{Admin: k.Admin, ReadOnly: k.ReadOnly, ChannelPermissions: grants, AllChannels: k.AllChannels, AllChannelsReadOnly: k.AllChannelsReadOnly, ChannelAccess: k.ChannelAccess, MorningAccess: k.MorningAccess, WorkspaceRead: k.WorkspaceRead, ID: string(k.ID), Name: k.Name, Key: k.Key, Status: k.Status, LastUsedAt: k.LastUsedAt, CreatedAt: k.CreatedAt, UpdatedAt: k.UpdatedAt}, nil
+	return APIKeyResp{Admin: k.Admin, ReadOnly: k.ReadOnly, ChannelPermissions: grants, AllChannels: k.AllChannels, AllChannelsReadOnly: k.AllChannelsReadOnly, ChannelAccess: k.ChannelAccess, MorningAccess: k.MorningAccess, LibraryRead: k.LibraryRead, ID: string(k.ID), Name: k.Name, Key: k.Key, Status: k.Status, LastUsedAt: k.LastUsedAt, CreatedAt: k.CreatedAt, UpdatedAt: k.UpdatedAt}, nil
 }
 
 // authorizedKey reads an instance credential after route-level administrator authorization.
@@ -170,7 +170,7 @@ func (s *Service) handleCreateAPIKey(c *gin.Context) {
 	if req.Status != nil {
 		status = *req.Status
 	}
-	key, err := s.keys.Create(c.Request.Context(), &model.APIKey{Admin: req.Admin, ChannelPermissions: grants, AllChannels: req.AllChannels, AllChannelsReadOnly: req.AllChannelsReadOnly, ChannelAccess: req.ChannelAccess, MorningAccess: req.MorningAccess, WorkspaceRead: req.WorkspaceRead, Name: req.Name, Status: status})
+	key, err := s.keys.Create(c.Request.Context(), &model.APIKey{Admin: req.Admin, ChannelPermissions: grants, AllChannels: req.AllChannels, AllChannelsReadOnly: req.AllChannelsReadOnly, ChannelAccess: req.ChannelAccess, MorningAccess: req.MorningAccess, LibraryRead: req.LibraryRead, Name: req.Name, Status: status})
 	if err != nil {
 		basehttp.Fail(c, err)
 		return
@@ -262,8 +262,8 @@ func (s *Service) handleUpdateAPIKey(c *gin.Context) {
 	if req.ChannelAccess != nil {
 		key.ChannelAccess = *req.ChannelAccess
 	}
-	if req.WorkspaceRead != nil {
-		key.WorkspaceRead = *req.WorkspaceRead
+	if req.LibraryRead != nil {
+		key.LibraryRead = *req.LibraryRead
 	}
 
 	key, err := s.keys.Update(c.Request.Context(), key)

@@ -43,7 +43,7 @@ import {
 } from "@/lib/entities";
 import type { PluginViewEntitySource } from "@/lib/plugin-session";
 import { cn } from "@/lib/utils";
-import { requestID as createRequestID } from "@/lib/workspace";
+import { requestID as createRequestID } from "@/lib/library";
 import { entitiesText } from "@/locales/entities";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";

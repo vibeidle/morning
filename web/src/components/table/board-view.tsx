@@ -5,14 +5,14 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/menu";
 import { client, errorMessage, type Schemas } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { requestID, type Receipt } from "@/lib/workspace";
-import { combineTableFilters, resolveOptionColorIndex } from "@/lib/workspace-fields";
-import { afterCursor, useWorkspacePages } from "@/lib/workspace-listing";
-import { mergeWorkspaceRefs, type WorkspaceRefs } from "@/lib/workspace-refs";
-import { readRows, readRowsWindow, readRowsWindowOrLegacy, readStats, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/workspace-rows";
-import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
+import { requestID, type Receipt } from "@/lib/library";
+import { combineTableFilters, resolveOptionColorIndex } from "@/lib/library-fields";
+import { afterCursor, useLibraryPages } from "@/lib/library-listing";
+import { mergeLibraryRefs, type LibraryRefs } from "@/lib/library-refs";
+import { readRows, readRowsWindow, readRowsWindowOrLegacy, readStats, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/library-rows";
+import { rawResponse, unwrapLibrary } from "@/lib/library-values";
 import { useLocale } from "@/locales/runtime";
-import { tableText as wt, workspaceNoticeText, type WorkspaceNotice } from "@/locales/workspace";
+import { tableText as wt, libraryNoticeText, type LibraryNotice } from "@/locales/library";
 import { attachmentIDs } from "./attachment-cell";
 import { displayCellValue } from "./cell-surface";
 import { dateDraft } from "./date";
@@ -51,7 +51,7 @@ type DragPayload = {
 function resolveBoardCover(
   row: Row,
   coverFieldID: string | undefined,
-  refs: WorkspaceRefs,
+  refs: LibraryRefs,
 ): { url: string; alt: string } | undefined {
   if (!coverFieldID) return undefined;
   const ids = attachmentIDs(row.values[coverFieldID]);
@@ -103,7 +103,7 @@ function BoardCard({
 }: {
   table: Table;
   row: Row;
-  refs: WorkspaceRefs;
+  refs: LibraryRefs;
   groupField: FieldInfo;
   coverFieldID?: string;
   lanes: LaneSpec[];
@@ -334,7 +334,7 @@ function BoardLaneShell({
   lane: LaneSpec;
   lanes: LaneSpec[];
   rows: Row[];
-  refs: WorkspaceRefs;
+  refs: LibraryRefs;
   total: number;
   loading: boolean;
   error?: unknown;
@@ -518,7 +518,7 @@ function BoardLane({
   sortKey: string;
   fieldsKey: string;
   baseRows: Row[];
-  batchRefs?: WorkspaceRefs;
+  batchRefs?: LibraryRefs;
   batchIsSuccess: boolean;
   batchPending: boolean;
   batchError?: unknown;
@@ -587,7 +587,7 @@ function BoardLane({
       let cursor = 0;
       const accumulated: Row[] = [];
       const seen = new Set<string>();
-      let mergedPageRefs: WorkspaceRefs = {};
+      let mergedPageRefs: LibraryRefs = {};
       let lastWin = await readRowsWindow(
         table,
         undefined,
@@ -607,7 +607,7 @@ function BoardLane({
           accumulated.push(row);
         }
       }
-      mergedPageRefs = mergeWorkspaceRefs(mergedPageRefs, lastWin.refs);
+      mergedPageRefs = mergeLibraryRefs(mergedPageRefs, lastWin.refs);
       let nextCursor = lastWin.nextOffset ?? cursor + lastWin.items.length;
       while (target > BOARD_LANE_PAGE_LIMIT && accumulated.length < target && lastWin.hasMore && nextCursor > cursor) {
         cursor = nextCursor;
@@ -630,7 +630,7 @@ function BoardLane({
             accumulated.push(row);
           }
         }
-        mergedPageRefs = mergeWorkspaceRefs(mergedPageRefs, lastWin.refs);
+        mergedPageRefs = mergeLibraryRefs(mergedPageRefs, lastWin.refs);
         nextCursor = lastWin.nextOffset ?? cursor + lastWin.items.length;
       }
       return {
@@ -652,7 +652,7 @@ function BoardLane({
   });
   useSyncTableOptionsRev(table, !isLegacyMode && activePagination ? lanePagesQuery.data?.pages : undefined);
 
-  const legacyQuery = useWorkspacePages(
+  const legacyQuery = useLibraryPages(
     tableKeys.boardLane(table.id, view.queryRev, lane.id, laneFilterKey, sortKey, table.definitionETag),
     (after, signal) =>
       readRows(
@@ -674,7 +674,7 @@ function BoardLane({
   useSyncTableOptionsRev(table, isLegacyMode ? legacyQuery.data?.pages : undefined);
 
   const legacyRows = useMemo(() => legacyQuery.data?.pages.flatMap(page => page.items) ?? [], [legacyQuery.data]);
-  const legacyRefs = useMemo(() => mergeWorkspaceRefs(...(legacyQuery.data?.pages.map(page => page.refs) ?? [])), [legacyQuery.data]);
+  const legacyRefs = useMemo(() => mergeLibraryRefs(...(legacyQuery.data?.pages.map(page => page.refs) ?? [])), [legacyQuery.data]);
   const legacyTotal = legacyQuery.data?.pages[0]?.total ?? legacyRows.length;
 
   const { mergedRows, mergedRefs } = useMemo(() => {
@@ -691,7 +691,7 @@ function BoardLane({
       }
       return {
         mergedRows: ordered,
-        mergedRefs: mergeWorkspaceRefs(...pages.map(page => page.refs)),
+        mergedRefs: mergeLibraryRefs(...pages.map(page => page.refs)),
       };
     }
     return {
@@ -811,7 +811,7 @@ export function BoardView({
   const queryClient = useQueryClient();
   const [dragging, setDragging] = useState<DragPayload>();
   const [movingRowID, setMovingRowID] = useState<string>();
-  const [moveError, setMoveError] = useState<WorkspaceNotice>();
+  const [moveError, setMoveError] = useState<LibraryNotice>();
   const [laneRowIDsByLane, setLaneRowIDsByLane] = useState<Record<string, string[]>>({});
 
   const groupField = useMemo(
@@ -1034,8 +1034,8 @@ export function BoardView({
       ...(originalOptionID === undefined ? { expectMissing: [groupField.id] } : { expect: { [groupField.id]: originalOptionID } }),
     };
     try {
-      const receipt = await unwrapWorkspace<Receipt>(
-        client.PATCH("/api/v1/workspace/tables/{id}/rows", {
+      const receipt = await unwrapLibrary<Receipt>(
+        client.PATCH("/api/v1/library/tables/{id}/rows", {
           ...rawResponse,
           params: { path: { id: table.id } },
           headers: { "Idempotency-Key": id },
@@ -1073,7 +1073,7 @@ export function BoardView({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {moveError && (
         <div role="alert" className="shrink-0 border-b bg-destructive/5 px-4 py-2 text-xs text-destructive">
-          {workspaceNoticeText(moveError)}
+          {libraryNoticeText(moveError)}
         </div>
       )}
       <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden px-4 py-3">

@@ -16,7 +16,7 @@ func TestWave2B2NodesKindTableAndRecordPageHTTP(t *testing.T) {
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		f := newTablePortFixture(t, store, h)
 
-		if err := store.WorkspaceWrite(t.Context(), func(tx *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(t.Context(), func(tx *db.LibraryTx) error {
 			for _, spec := range []struct{ path, kind string }{
 				{"/CRM", "directory"},
 				{"/CRM/Readme.md", "document"},
@@ -39,15 +39,15 @@ func TestWave2B2NodesKindTableAndRecordPageHTTP(t *testing.T) {
 		_, deals := f.create(t, tableWire{"path": "/CRM/Deals"})
 		_, tickets := f.create(t, tableWire{"path": "/Ops/Tickets"})
 
-		getNodes := func(query string) []WorkspaceNodeMatchResp {
-			req := httptest.NewRequest("GET", "/api/v1/workspace/nodes?"+query, nil)
+		getNodes := func(query string) []LibraryNodeMatchResp {
+			req := httptest.NewRequest("GET", "/api/v1/library/nodes?"+query, nil)
 			req.Header.Set("Authorization", "Bearer synthetic")
 			rec := httptest.NewRecorder()
 			f.router.ServeHTTP(rec, req)
 			if rec.Code != 200 {
 				t.Fatalf("GET /nodes?%s status=%d body=%s", query, rec.Code, rec.Body.String())
 			}
-			var resp SuccessResp[[]WorkspaceNodeMatchResp]
+			var resp SuccessResp[[]LibraryNodeMatchResp]
 			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 				t.Fatal(err)
 			}
@@ -58,7 +58,7 @@ func TestWave2B2NodesKindTableAndRecordPageHTTP(t *testing.T) {
 		if len(allTables) != 3 {
 			t.Fatalf("expected 3 tables, got %d: %+v", len(allTables), allTables)
 		}
-		byID := map[string]WorkspaceNodeMatchResp{}
+		byID := map[string]LibraryNodeMatchResp{}
 		for _, item := range allTables {
 			if item.Kind != "table" || item.NodeID == "" || item.ParentID == "" || item.Path == "" {
 				t.Fatalf("unexpected table node match: %+v", item)

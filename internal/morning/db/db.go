@@ -38,10 +38,10 @@ type ChannelLabelChange struct {
 
 // Store does not own the Handle lifecycle. A deployment uses one write domain; run Migrate before startup.
 type Store struct {
-	handle            *database.Handle
-	workspaceWrites   chan struct{}
-	pgWorkspaceWrites chan struct{}
-	eventWrites       sync.Mutex
+	handle          *database.Handle
+	libraryWrites   chan struct{}
+	pgLibraryWrites chan struct{}
+	eventWrites     sync.Mutex
 	// webhookCalls serializes retention with call completion within this process.
 	webhookCalls sync.Mutex
 
@@ -95,9 +95,9 @@ func (s *Store) LockAgentSession(sid base.AgentSessionID) func() {
 // New accepts an already opened database.
 func New(handle *database.Handle) *Store {
 	s := &Store{
-		handle:            handle,
-		workspaceWrites:   make(chan struct{}, 1),
-		pgWorkspaceWrites: make(chan struct{}, 4),
+		handle:          handle,
+		libraryWrites:   make(chan struct{}, 1),
+		pgLibraryWrites: make(chan struct{}, 4),
 	}
 	s.dirIndex = newDirectoryIndex(s)
 	return s
@@ -268,6 +268,9 @@ func (s *Store) InvalidateDirectoryIndex() {
 // Migrate initializes business tables idempotently; run it during single-instance downtime upgrades, never concurrently.
 // Outbox indexes use the default collation; each trigger scope keeps at most one active draft, per Automation or per author outside Automations. Instance aliases and URLs, and Channel aliases within an owner, are unique only when nonempty.
 func (s *Store) Migrate(ctx context.Context) error {
+	if err := s.preMigrateV7(ctx); err != nil {
+		return err
+	}
 	if s.handle.Write().Dialector.Name() == "postgres" {
 		if err := s.handle.Write().WithContext(ctx).Exec(`CREATE TABLE IF NOT EXISTS tool_calls (id text COLLATE "C" PRIMARY KEY)`).Error; err != nil {
 			return err
@@ -289,11 +292,14 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if err := tx.Where("key = ?", "summaryLanguage").Delete(&model.Setting{}).Error; err != nil {
 			return err
 		}
-		return (&WorkspaceTx{tx: tx}).DeleteSearchObjects("kind = ?", "setting")
+		return (&LibraryTx{tx: tx}).DeleteSearchObjects("kind = ?", "setting")
 	}); err != nil {
 		return err
 	}
-	if err := s.initWorkspace(ctx); err != nil {
+	if err := s.initLibrary(ctx); err != nil {
+		return err
+	}
+	if err := s.postMigrateV7(ctx); err != nil {
 		return err
 	}
 	if err := s.handle.AutoMigrate(ctx, &model.PluginPoolBinding{}, &model.PluginTemplateRecord{}); err != nil {
@@ -348,7 +354,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.backfillChatContentRefs(ctx); err != nil {
 		return err
 	}
-	if err := s.rebuildWorkspaceIdentityRefs(ctx); err != nil {
+	if err := s.rebuildLibraryIdentityRefs(ctx); err != nil {
 		return err
 	}
 	return nil

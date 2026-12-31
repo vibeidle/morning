@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvidencePeekProvider } from "@/components/evidence-peek";
 import { client } from "@/lib/api";
 import * as fileUpload from "@/lib/file-upload";
-import type { Row, Table } from "@/lib/workspace-rows";
+import type { Row, Table } from "@/lib/library-rows";
 import { filesText } from "@/locales/files";
 import { chooseLocale } from "@/locales/locale-state";
-import { fieldTerm, shellText as viewText, tableText as wt } from "@/locales/workspace";
+import { fieldTerm, shellText as viewText, tableText as wt } from "@/locales/library";
 import { fieldHeaders, gridNode, tableFixture } from "@/test/row-fixtures";
 import { AttachmentCellChips } from "./attachment-cell";
 import { TableCoreGrid } from "./grid";
@@ -90,7 +90,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
       if (body.aggregate) {
         return ok({ kind: "aggregate", items: [{ total: rows.length, sum_amount: 35 }], pagination: { has_more_before: false, has_more_after: false } });
       }
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         windowCalls.push(body);
         return ok({
           tableID: table.id,
@@ -235,7 +235,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
       if (body.aggregate) {
         return ok({ kind: "aggregate", items: [{ total: rows.length }], pagination: { has_more_before: false, has_more_after: false } });
       }
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -388,7 +388,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
       if (body.aggregate) {
         return ok({ kind: "aggregate", items: [{ total: 2 }], pagination: { has_more_before: false, has_more_after: false } });
       }
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -493,7 +493,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
         statsRequests.push(body.aggregate);
         return ok({ kind: "aggregate", items: [], pagination: { has_more_before: false, has_more_after: false } });
       }
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -590,7 +590,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
       if (body.aggregate) {
         return ok({ kind: "aggregate", items: [{ total: rows.length }], pagination: { has_more_before: false, has_more_after: false } });
       }
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -716,7 +716,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
       if (body.aggregate) {
         return ok({ kind: "aggregate", items: [{ total: rows.length }], pagination: { has_more_before: false, has_more_after: false } });
       }
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -885,7 +885,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
       if (body.aggregate) {
         return ok({ kind: "aggregate", items: [{ total: rows.length }], pagination: { has_more_before: false, has_more_after: false } });
       }
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -1098,7 +1098,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
       if (body.aggregate) {
         return ok({ kind: "aggregate", items: [{ total: rows.length }], pagination: { has_more_before: false, has_more_after: false } });
       }
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -1183,7 +1183,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
     vi.spyOn(client, "GET").mockImplementation(async () => ok(table));
     vi.spyOn(client, "POST").mockImplementation(async (path: string, rawOptions) => {
       const body = (rawOptions as { body: { fields?: string[] } }).body;
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -1275,7 +1275,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
     vi.spyOn(client, "GET").mockImplementation(async () => ok(table));
     vi.spyOn(client, "POST").mockImplementation(async (path: string, rawOptions) => {
       const body = (rawOptions as { body: { fields?: string[]; rows?: string[] } }).body;
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -1359,7 +1359,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
     vi.spyOn(client, "GET").mockImplementation(async () => ok(table));
     vi.spyOn(client, "POST").mockImplementation(async (path: string, rawOptions) => {
       const body = (rawOptions as { body: { fields?: string[] } }).body;
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -1402,7 +1402,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
     vi.spyOn(client, "GET").mockImplementation(async () => ok(table));
     vi.spyOn(client, "POST").mockImplementation(async (path: string, rawOptions) => {
       const body = (rawOptions as { body: { fields?: string[] } }).body;
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -1501,7 +1501,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
     vi.spyOn(client, "GET").mockImplementation(async () => ok(table));
     vi.spyOn(client, "POST").mockImplementation(async (path: string, rawOptions) => {
       const body = (rawOptions as { body: { fields?: string[]; rows?: string[] } }).body;
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -1526,7 +1526,7 @@ describe("Wave 2b-1 Production Canvas 2D Grid, TableStore/ViewSession & Attachme
       });
     });
     vi.spyOn(client, "PATCH").mockImplementation(async (path: string, rawOptions) => {
-      if (path === "/api/v1/workspace/tables/{id}/rows") {
+      if (path === "/api/v1/library/tables/{id}/rows") {
         const body = (rawOptions as { body: { updates: Array<{ row: string; set?: Record<string, unknown> }> } }).body;
         patchCalls.push(body.updates);
         const items = body.updates.map((u) => {

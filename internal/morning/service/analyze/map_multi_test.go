@@ -20,7 +20,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/workflow"
 	workflowdb "github.com/vibeidle/morning/internal/workflow/db"
 	workflowmodel "github.com/vibeidle/morning/internal/workflow/model"
@@ -70,7 +70,7 @@ func TestAnalyzeMapMultiSessionTwelvePresalesGroupsAndMaxParallelOne(t *testing.
 	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
 		ctx := t.Context()
 		adminCtx := auth.WithPrincipal(ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
 		wfStore := workflowdb.New(handle)
 		if err := wfStore.Migrate(ctx); err != nil {
@@ -181,11 +181,11 @@ func TestAnalyzeMapMultiSessionTwelvePresalesGroupsAndMaxParallelOne(t *testing.
 		}
 
 		var idRefCount int64
-		if err := handle.Read().Model(&model.WorkspaceIdentityRef{}).Where("node_id = ?", tableNodeID).Count(&idRefCount).Error; err != nil {
+		if err := handle.Read().Model(&model.LibraryIdentityRef{}).Where("node_id = ?", tableNodeID).Count(&idRefCount).Error; err != nil {
 			t.Fatal(err)
 		}
 		if idRefCount != 24 {
-			t.Fatalf("expected 24 workspace_identity_refs rows (12 identity + 12 session), got %d", idRefCount)
+			t.Fatalf("expected 24 library_identity_refs rows (12 identity + 12 session), got %d", idRefCount)
 		}
 
 		grp1URI := uri.FormatIdentityURI(string(ch.ID), model.IdentityKindGroup, "presales_01@group")
@@ -226,7 +226,7 @@ func TestAnalyzeMapMultiSessionFaultIsolationAndValidation(t *testing.T) {
 		ctx := t.Context()
 		collector := model.NewRunCollector()
 		adminCtx := model.WithRunCollector(auth.WithPrincipal(ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}), collector)
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
 		ch, err := store.EnsureChannel(ctx, "discord", "fault-isolation")
 		if err != nil {
@@ -336,7 +336,7 @@ func TestAnalyzeMapMultiSessionPreFlightRejectsOverBudgetBeforeAnyLLMCall(t *tes
 	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
 		ctx := t.Context()
 		adminCtx := auth.WithPrincipal(ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
 		ch, err := store.EnsureChannel(ctx, "discord", "preflight-budget")
 		if err != nil {
@@ -447,7 +447,7 @@ func TestAnalyzeMapMultiSessionPreFlightRejectsOverBudgetBeforeAnyLLMCall(t *tes
 					t.Fatalf("expected 0 LLM calls before pre-flight rejection, got %d", gotCalls)
 				}
 				var rowCount int64
-				if err := handle.Read().Model(&model.WorkspaceRow{}).Where("table_id = ?", tableNodeID).Count(&rowCount).Error; err != nil {
+				if err := handle.Read().Model(&model.LibraryRow{}).Where("table_id = ?", tableNodeID).Count(&rowCount).Error; err != nil {
 					t.Fatal(err)
 				}
 				if rowCount != 0 {

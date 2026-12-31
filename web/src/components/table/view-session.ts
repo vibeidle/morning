@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, client } from "@/lib/api";
-import type { Kind, LayoutPatch } from "@/lib/workspace-fields";
-import type { FieldInfo, Table, View } from "@/lib/workspace-rows";
-import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
-import type { Receipt } from "@/lib/workspace";
+import type { Kind, LayoutPatch } from "@/lib/library-fields";
+import type { FieldInfo, Table, View } from "@/lib/library-rows";
+import { rawResponse, unwrapLibrary } from "@/lib/library-values";
+import type { Receipt } from "@/lib/library";
 import { clampColWidth, clampFrozen, type RowDensity } from "./canvas";
 
 interface StoredViewPresentation {
@@ -224,8 +224,8 @@ export function useViewSession(
       }
 
       const sendPatch = async (etag: string): Promise<Receipt> => {
-        const receipt = await unwrapWorkspace<Receipt>(
-          client.PATCH("/api/v1/workspace/tables/{id}/views/{vid}", {
+        const receipt = await unwrapLibrary<Receipt>(
+          client.PATCH("/api/v1/library/tables/{id}/views/{vid}", {
             ...rawResponse,
             params: { path: { id: tableID, vid: viewID } },
             body: { ifViewETag: etag, ...patch },
@@ -262,8 +262,8 @@ export function useViewSession(
 
             let latestView: View | undefined;
             try {
-              latestView = await unwrapWorkspace<View>(
-                client.GET("/api/v1/workspace/tables/{id}/views/{vid}", {
+              latestView = await unwrapLibrary<View>(
+                client.GET("/api/v1/library/tables/{id}/views/{vid}", {
                   ...rawResponse,
                   params: { path: { id: tableID, vid: viewID } },
                 }),

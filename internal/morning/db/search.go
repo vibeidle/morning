@@ -42,7 +42,7 @@ func (s *Store) initSearch(ctx context.Context) error {
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.SearchGeneration{ID: 1, Analyzer: lexical.Version, Revision: 1}).Error; err != nil {
 			return err
 		}
-		w := &WorkspaceTx{tx: tx}
+		w := &LibraryTx{tx: tx}
 		g, err := w.SearchGeneration()
 		if err != nil || g.Analyzer == lexical.Version {
 			return err
@@ -68,19 +68,19 @@ func (s *Store) initSearch(ctx context.Context) error {
 }
 
 // SearchGeneration reads the generation within the query's database snapshot.
-func (w *WorkspaceTx) SearchGeneration() (model.SearchGeneration, error) {
+func (w *LibraryTx) SearchGeneration() (model.SearchGeneration, error) {
 	var g model.SearchGeneration
 	err := w.tx.First(&g, "id = 1").Error
 	return g, err
 }
 
 // TouchSearch invalidates relevance positions in the same transaction as a corpus change.
-func (w *WorkspaceTx) TouchSearch() error {
+func (w *LibraryTx) TouchSearch() error {
 	return w.tx.Model(&model.SearchGeneration{}).Where("id = 1").UpdateColumn("revision", gorm.Expr("revision + 1")).Error
 }
 
 // PutSearchObject replaces a sanitized object and all fragments atomically, preserving no stale fields.
-func (w *WorkspaceTx) PutSearchObject(object model.SearchObject) error {
+func (w *LibraryTx) PutSearchObject(object model.SearchObject) error {
 	object.Digest = ""
 	fields, err := object.Fields.Decode[map[string]string]()
 	if err != nil {
@@ -109,7 +109,7 @@ func (w *WorkspaceTx) PutSearchObject(object model.SearchObject) error {
 }
 
 // PutSearchObjectsBatch upserts and deletes search objects in set-based chunks, touching search_generation at most once.
-func (w *WorkspaceTx) PutSearchObjectsBatch(objects []model.SearchObject, deleteKeys []string, isNewInsert bool) error {
+func (w *LibraryTx) PutSearchObjectsBatch(objects []model.SearchObject, deleteKeys []string, isNewInsert bool) error {
 	if len(objects) == 0 && len(deleteKeys) == 0 {
 		return nil
 	}
@@ -209,7 +209,7 @@ func (w *WorkspaceTx) PutSearchObjectsBatch(objects []model.SearchObject, delete
 	return w.TouchSearch()
 }
 
-func (w *WorkspaceTx) replaceSearchFragments(object model.SearchObject) error {
+func (w *LibraryTx) replaceSearchFragments(object model.SearchObject) error {
 	if err := w.tx.Delete(&model.SearchFragment{}, "object_key = ?", object.Key).Error; err != nil {
 		return err
 	}
@@ -238,7 +238,7 @@ func (w *WorkspaceTx) replaceSearchFragments(object model.SearchObject) error {
 }
 
 // DeleteSearchObjects removes selected projections and all their native postings in one transaction.
-func (w *WorkspaceTx) DeleteSearchObjects(where string, args ...any) error {
+func (w *LibraryTx) DeleteSearchObjects(where string, args ...any) error {
 	sub := w.tx.Model(&model.SearchObject{}).Select("key").Where(where, args...)
 	result := w.tx.Where("object_key IN (?)", sub).Delete(&model.SearchFragment{})
 	if result.Error != nil {
@@ -253,7 +253,7 @@ func (w *WorkspaceTx) DeleteSearchObjects(where string, args ...any) error {
 
 // DeleteSearchFieldFragments removes all search fragments for one dropped or non-fulltext table field in one set-based query,
 // cleans up any row search_objects left without fragments, and touches search_generation if anything changed.
-func (w *WorkspaceTx) DeleteSearchFieldFragments(tableID base.WorkspaceNodeID, fieldID base.WorkspaceFieldID) error {
+func (w *LibraryTx) DeleteSearchFieldFragments(tableID base.LibraryNodeID, fieldID base.LibraryFieldID) error {
 	sub := w.tx.Model(&model.SearchObject{}).Select("key").Where("node_id = ? AND kind = 'row'", tableID)
 	res := w.tx.Where("field = ? AND object_key IN (?)", string(fieldID), sub).Delete(&model.SearchFragment{})
 	if res.Error != nil {
@@ -281,7 +281,7 @@ type SearchRankedObject struct {
 
 // SearchObjects ranks once, reusing the complete object ordering for the page and its strict-side probes.
 // On SQLite, AND preserves the OR query's BM25 score when all terms match a candidate's sole fragment.
-func (w *WorkspaceTx) SearchObjects(where string, args []any, terms []string, anchor *SearchRankedObject, backward bool, limit int) ([]SearchRankedObject, bool, bool, error) {
+func (w *LibraryTx) SearchObjects(where string, args []any, terms []string, anchor *SearchRankedObject, backward bool, limit int) ([]SearchRankedObject, bool, bool, error) {
 	encoded := make([]string, len(terms))
 	for i, t := range terms {
 		encoded[i] = lexical.Encode(t)
@@ -339,7 +339,7 @@ func (w *WorkspaceTx) SearchObjects(where string, args []any, terms []string, an
 }
 
 // SearchPreviews loads the selected sanitized objects and one matching fragment per field and term.
-func (w *WorkspaceTx) SearchPreviews(keys []string, terms []string) ([]model.SearchObject, []model.SearchFragment, error) {
+func (w *LibraryTx) SearchPreviews(keys []string, terms []string) ([]model.SearchObject, []model.SearchFragment, error) {
 	objects := []model.SearchObject{}
 	fragments := []model.SearchFragment{}
 	if len(keys) == 0 {
@@ -361,14 +361,14 @@ func (w *WorkspaceTx) SearchPreviews(keys []string, terms []string) ([]model.Sea
 
 // SearchBacklinkCandidate identifies a Library search object whose fragments matched a target token.
 type SearchBacklinkCandidate struct {
-	Key    string               `gorm:"column:key"`
-	Kind   string               `gorm:"column:kind"`
-	NodeID base.WorkspaceNodeID `gorm:"column:node_id"`
-	RowID  base.WorkspaceRowID  `gorm:"column:row_id"`
+	Key    string             `gorm:"column:key"`
+	Kind   string             `gorm:"column:kind"`
+	NodeID base.LibraryNodeID `gorm:"column:node_id"`
+	RowID  base.LibraryRowID  `gorm:"column:row_id"`
 }
 
 // FindBacklinkSearchCandidates recalls one key-ordered batch of Library search objects matching all encoded lexical terms via FTS5 or GIN tsvector.
-func (w *WorkspaceTx) FindBacklinkSearchCandidates(terms []string, afterKey string, limit int) ([]SearchBacklinkCandidate, error) {
+func (w *LibraryTx) FindBacklinkSearchCandidates(terms []string, afterKey string, limit int) ([]SearchBacklinkCandidate, error) {
 	if len(terms) == 0 {
 		return nil, nil
 	}
@@ -409,12 +409,12 @@ LIMIT ?`
 }
 
 // IndexDocument refreshes the lexical search index for a document or dashboard node, including description and tags.
-func (w *WorkspaceTx) IndexDocument(node model.WorkspaceNode) error {
+func (w *LibraryTx) IndexDocument(node model.LibraryNode) error {
 	return w.indexDocument(node)
 }
 
-func (w *WorkspaceTx) indexDocument(node model.WorkspaceNode) error {
-	tagsText := strings.Join(model.DecodeWorkspaceTags(node.Tags), " ")
+func (w *LibraryTx) indexDocument(node model.LibraryNode) error {
+	tagsText := strings.Join(model.DecodeLibraryTags(node.Tags), " ")
 	switch node.Kind {
 	case "document":
 		docFields := map[string]string{"name": node.Name, "body": node.Content}

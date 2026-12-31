@@ -15,7 +15,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	aiservice "github.com/vibeidle/morning/internal/morning/service/ai"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 )
 
@@ -630,7 +630,7 @@ func TestAnalyzeSummarySkillTableQueryExamplesPassRowsValidator(t *testing.T) {
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
 		const tablePath = "/collections/demo/SkillQueryValidation"
 		createBody := fmt.Sprintf(`{
@@ -677,7 +677,7 @@ func TestAnalyzeSummarySkillTableAggregateExamplesPassStatsValidator(t *testing.
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
 		const tablePath = "/collections/demo/SkillAggregateValidation"
 		createBody := fmt.Sprintf(`{

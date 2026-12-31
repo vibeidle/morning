@@ -105,7 +105,7 @@ type ProjectedCall struct {
 	TruncatedBytes int `json:"truncatedBytes,omitempty"`
 	// ScriptReceiptID links to the persisted script call receipt tree.
 	ScriptReceiptID string `json:"scriptReceiptID,omitempty"`
-	// Targets lists accepted workspace targets for this call.
+	// Targets lists accepted library targets for this call.
 	Targets []ExecutionTarget `json:"targets,omitempty"`
 }
 

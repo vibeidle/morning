@@ -156,7 +156,7 @@ function renderBotsApp(initial = "/bots") {
   const runDetailRoute = createRoute({ getParentRoute: () => app, path: "/runs/$runID", component: () => <div /> });
   const attentionRoute = createRoute({ getParentRoute: () => app, path: "/attention", component: () => <div /> });
   const outboxRoute = createRoute({ getParentRoute: () => app, path: "/outbox", component: () => <div /> });
-  const workspaceRoute = createRoute({ getParentRoute: () => app, path: "/workspace", component: () => <div /> });
+  const libraryRoute = createRoute({ getParentRoute: () => app, path: "/library", component: () => <div /> });
 
   const router = createRouter({
     routeTree: root.addChildren([
@@ -174,7 +174,7 @@ function renderBotsApp(initial = "/bots") {
         runDetailRoute,
         attentionRoute,
         outboxRoute,
-        workspaceRoute,
+        libraryRoute,
       ]),
     ]),
     history: createMemoryHistory({ initialEntries: [initial] }),
@@ -220,8 +220,8 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
       if (path === "/api/v1/bots/{botID}") return ok(bot2);
       if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
       if (path === "/api/v1/runs") return ok({ items: [], runs: [], queued: [], unrecordedTerminals: [], pagination: {} });
-      if (path === "/api/v1/workspace/files/read") throw new ApiError(404, "not_found", "not found");
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files/read") throw new ApiError(404, "not_found", "not found");
+      if (path === "/api/v1/library/files/list") return ok([]);
       return ok({ items: [] });
     }) as never);
     vi.spyOn(client, "POST").mockImplementation(disableSpy as never);
@@ -290,7 +290,7 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
           pagination: {},
         });
       }
-      if (path === "/api/v1/workspace/files") {
+      if (path === "/api/v1/library/files") {
         return ok({
           id: "node_soul_1",
           path: "/bots/customer-support/SOUL",
@@ -299,13 +299,13 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
           content: "# 原版 SOUL",
         });
       }
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files/list") return ok([]);
       if (path === "/api/v1/models") return ok({ items: [] });
       return ok({ items: [] });
     }) as never);
 
     vi.spyOn(client, "PUT").mockImplementation((async (path: string) => {
-      if (path === "/api/v1/workspace/files") {
+      if (path === "/api/v1/library/files") {
         throw new ApiError(409, "etag_conflict", "ETag mismatch");
       }
       return ok({});
@@ -372,8 +372,8 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
       if (path === "/api/v1/models") return ok({ items: [] });
       if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
       if (path === "/api/v1/runs") return ok({ items: [], runs: [], queued: [], unrecordedTerminals: [], pagination: {} });
-      if (path === "/api/v1/workspace/files/read") throw new ApiError(404, "not_found", "not found");
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files/read") throw new ApiError(404, "not_found", "not found");
+      if (path === "/api/v1/library/files/list") return ok([]);
       return ok({ items: [] });
     }) as never);
 
@@ -424,9 +424,9 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
       if (path === "/api/v1/channels") return ok({ items: [{ id: "ch_1", name: "Work IM", type: "slack", online: true }] });
       if (path === "/api/v1/models") return ok({ items: [] });
       if (path === "/api/v1/skills") return ok({ items: [] });
-      if (path === "/api/v1/workspace/packages") return ok({ items: [] });
-      if (path === "/api/v1/workspace/files/read") throw new ApiError(404, "not_found", "not found");
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/packages") return ok({ items: [] });
+      if (path === "/api/v1/library/files/read") throw new ApiError(404, "not_found", "not found");
+      if (path === "/api/v1/library/files/list") return ok([]);
       return ok({ items: [] });
     }) as never);
 
@@ -472,8 +472,8 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
       if (path === "/api/v1/bots/{botID}") return ok({ ...bot1, enabled: bot1Enabled });
       if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
       if (path === "/api/v1/runs") return ok({ items: [], runs: [], queued: [], unrecordedTerminals: [], pagination: {} });
-      if (path === "/api/v1/workspace/files/read") throw new ApiError(404, "not_found", "not found");
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files/read") throw new ApiError(404, "not_found", "not found");
+      if (path === "/api/v1/library/files/list") return ok([]);
       if (path === "/api/v1/models") return ok({ items: [] });
       return ok({ items: [] });
     }) as never);
@@ -520,8 +520,8 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
       if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
       if (path === "/api/v1/runs") return ok({ items: [], runs: [], queued: [], unrecordedTerminals: [], pagination: {} });
       if (path === "/api/v1/models") return ok({ items: [] });
-      if (path === "/api/v1/workspace/files/read") throw new ApiError(404, "not_found", "not found");
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files/read") throw new ApiError(404, "not_found", "not found");
+      if (path === "/api/v1/library/files/list") return ok([]);
       return ok({ items: [] });
     }) as never);
 
@@ -582,8 +582,8 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
       if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
       if (path === "/api/v1/runs") return ok({ items: [], runs: [], queued: [], unrecordedTerminals: [], pagination: {} });
       if (path === "/api/v1/models") return ok({ items: [{ info: { id: "fast", name: "Fast" } }] });
-      if (path === "/api/v1/workspace/files/read") throw new ApiError(404, "not_found", "not found");
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files/read") throw new ApiError(404, "not_found", "not found");
+      if (path === "/api/v1/library/files/list") return ok([]);
       return ok({ items: [] });
     }) as never);
 
@@ -665,7 +665,7 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
       if (path === "/api/v1/bots/{botID}") return ok(bot1);
       if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
       if (path === "/api/v1/runs") return ok({ items: [], runs: [], queued: [], unrecordedTerminals: [], pagination: {} });
-      if (path === "/api/v1/workspace/files") {
+      if (path === "/api/v1/library/files") {
         return ok({
           id: "node_soul_m1",
           path: "/bots/customer-support/SOUL",
@@ -675,7 +675,7 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
           etag: remoteEtag,
         });
       }
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files/list") return ok([]);
       return ok({ items: [] });
     }) as never);
 
@@ -737,7 +737,7 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
       if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
       if (path === "/api/v1/runs") return ok({ items: [], runs: [], queued: [], unrecordedTerminals: [], pagination: {} });
       if (path === "/api/v1/models") return ok({ items: [] });
-      if (path === "/api/v1/workspace/files") {
+      if (path === "/api/v1/library/files") {
         return ok({
           id: "node_soul_m2",
           path: "/bots/customer-support/SOUL",
@@ -747,7 +747,7 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
           etag: "etag-m2-v1",
         });
       }
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files/list") return ok([]);
       return ok({ items: [] });
     }) as never);
 
@@ -825,8 +825,8 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
         }
         return ok({ items: [], runs: [], queued: queuedOne, unrecordedTerminals: [], pagination: {} });
       }
-      if (path === "/api/v1/workspace/files") throw new ApiError(404, "not_found", "not found");
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files") throw new ApiError(404, "not_found", "not found");
+      if (path === "/api/v1/library/files/list") return ok([]);
       return ok({ items: [] });
     }) as never);
 
@@ -883,7 +883,7 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
           pagination: {},
         });
       }
-      if (path === "/api/v1/workspace/files") {
+      if (path === "/api/v1/library/files") {
         return ok({
           id: "node_soul_wb",
           path: "/bots/customer-support/SOUL",
@@ -893,7 +893,7 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
           etag: "etag-wb-1",
         });
       }
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files/list") return ok([]);
       return ok({ items: [] });
     }) as never);
 
@@ -947,7 +947,7 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
     fireEvent.keyDown(window, { key: "s", metaKey: true });
 
     await waitFor(() => expect(putCalls).toHaveLength(1));
-    expect(putCalls[0].path).toBe("/api/v1/workspace/files");
+    expect(putCalls[0].path).toBe("/api/v1/library/files");
     expect(putCalls[0].body).toMatchObject({
       ref: { nodeID: "node_soul_wb" },
       ifMatch: "etag-wb-1",
@@ -955,10 +955,10 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
     });
   });
 
-  it("renders bot.description mentions as plain @Label without raw workspace:// or morning:// URIs on list and detail views", async () => {
+  it("renders bot.description mentions as plain @Label without raw library:// or morning:// URIs on list and detail views", async () => {
     const botWithMentionDesc = {
       ...bot1,
-      description: "依据 @[客户手册](workspace://topic/客户手册) 回复并协同 @[客服华东](morning://bots/bot_east)",
+      description: "依据 @[客户手册](library://topic/客户手册) 回复并协同 @[客服华东](morning://bots/bot_east)",
     };
 
     vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
@@ -968,7 +968,7 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
       if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
       if (path === "/api/v1/runs") return ok({ items: [], runs: [], queued: [], unrecordedTerminals: [], pagination: {} });
       if (path === "/api/v1/models") return ok({ items: [] });
-      if (path === "/api/v1/workspace/files") {
+      if (path === "/api/v1/library/files") {
         return ok({
           id: "node_soul_desc",
           path: "/bots/customer-support/SOUL",
@@ -978,7 +978,7 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
           etag: "etag-1",
         });
       }
-      if (path === "/api/v1/workspace/files/list") return ok([]);
+      if (path === "/api/v1/library/files/list") return ok([]);
       return ok({ items: [] });
     }) as never);
 
@@ -989,13 +989,13 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
       return el!;
     });
     expect(row.textContent).toContain("依据 @客户手册 回复并协同 @客服华东");
-    expect(row.textContent).not.toContain("workspace://");
+    expect(row.textContent).not.toContain("library://");
     expect(row.textContent).not.toContain("morning://");
 
     cleanup();
     renderBotsApp("/bots/bot_01cs");
     const desc = await screen.findByText("依据 @客户手册 回复并协同 @客服华东");
-    expect(desc.textContent).not.toContain("workspace://");
+    expect(desc.textContent).not.toContain("library://");
     expect(desc.textContent).not.toContain("morning://");
   });
 });

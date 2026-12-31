@@ -24,16 +24,16 @@ func TestW1A1HTTPReceiptSummaryAndDetailsRemoved(t *testing.T) {
 			rows[i] = tableWire{"Title": fmt.Sprintf("http-row-%04d", i)}
 		}
 		reqID := uuid.NewV7().String()
-		raw := f.http(t, "POST", "/workspace"+path+"/rows", tableWire{"rows": rows}, reqID, "synthetic", 200)
-		res := portDecode[model.WorkspaceWriteResult](t, raw)
+		raw := f.http(t, "POST", "/library"+path+"/rows", tableWire{"rows": rows}, reqID, "synthetic", 200)
+		res := portDecode[model.LibraryWriteResult](t, raw)
 		if res.Status != "committed" || len(res.Items) != 1000 {
 			t.Fatalf("expected 1000 committed items, got status=%s items=%d", res.Status, len(res.Items))
 		}
-		summaryRaw := f.http(t, "GET", "/workspace/writes/"+reqID, nil, "", "synthetic", 200)
-		summary := portDecode[model.WorkspaceWriteResult](t, summaryRaw)
+		summaryRaw := f.http(t, "GET", "/library/writes/"+reqID, nil, "", "synthetic", 200)
+		summary := portDecode[model.LibraryWriteResult](t, summaryRaw)
 		if summary.Status != "committed" || summary.RequestID != reqID {
 			t.Fatalf("unexpected HTTP receipt summary: %+v", summary)
 		}
-		f.envelope(t, "GET", "/workspace/writes/"+reqID+"/details", nil, "", "synthetic", 404)
+		f.envelope(t, "GET", "/library/writes/"+reqID+"/details", nil, "", "synthetic", 404)
 	})
 }

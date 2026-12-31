@@ -23,7 +23,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/errors"
@@ -33,7 +33,7 @@ func TestAnalyzeMapV061StrictOutputCacheKeyFallbackAndMissingItemsRetry(t *testi
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "v061-strict")
 		if err != nil {
 			t.Fatal(err)
@@ -458,7 +458,7 @@ func TestAnalyzeMapV061ZeroSilentDropAndRunFactsInsertedZero(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "v061-zero-drop")
 		if err != nil {
 			t.Fatal(err)
@@ -531,7 +531,7 @@ func TestAnalyzeMapV061AllColumnHardeningAndNonMessageAnchorAndMultiIdentityGuar
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "v061-columns")
 		if err != nil {
 			t.Fatal(err)
@@ -694,9 +694,9 @@ func TestAnalyzeMapV061AllColumnHardeningAndNonMessageAnchorAndMultiIdentityGuar
 	})
 }
 
-func resNodeID(t *testing.T, ws *workspace.Service, ctx context.Context, path string) base.WorkspaceNodeID {
+func resNodeID(t *testing.T, ws *library.Service, ctx context.Context, path string) base.LibraryNodeID {
 	t.Helper()
-	v, err := ws.Read(ctx, model.WorkspaceTarget{Path: path})
+	v, err := ws.Read(ctx, model.LibraryTarget{Path: path})
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
@@ -732,7 +732,7 @@ func TestAnalyzeMapSingleRowSchemaOmitsMinMaxItems(t *testing.T) {
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "v061-single-row")
 		if err != nil {
 			t.Fatal(err)
@@ -811,9 +811,9 @@ func TestDocListTrailingSlashAndTableCreateOptionShorthand(t *testing.T) {
 			Subject:    auth.LocalAdmin,
 			Management: true,
 		})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		entries := map[string]agenttool.Entry{}
-		for _, e := range morningtool.WorkspaceEntries(morningtool.APIKeyAccounts(nil), ws) {
+		for _, e := range morningtool.LibraryEntries(morningtool.APIKeyAccounts(nil), ws) {
 			entries[e.Definition.ID] = e
 		}
 		invoke := func(id string, args any) (string, error) {

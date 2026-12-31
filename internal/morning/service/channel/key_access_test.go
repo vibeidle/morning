@@ -79,7 +79,7 @@ func newKeyFixture(t *testing.T, store *db.Store) *keyFixture {
 			AllChannelsReadOnly: k.AllChannelsReadOnly,
 			ChannelAccess:       k.ChannelAccess,
 			MorningAccess:       k.MorningAccess,
-			WorkspaceRead:       k.WorkspaceRead,
+			LibraryRead:         k.LibraryRead,
 			ChannelPermissions:  grants,
 		}), nil
 	}

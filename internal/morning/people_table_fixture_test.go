@@ -239,11 +239,11 @@ func TestPlanDPeopleTablePluginFixtureMergeSplitAndAuthZeroDrift(t *testing.T) {
 				"notes":    "Discord与飞书同一自然人",
 			}},
 		})
-		var insertReceipt model.WorkspaceWriteResult
+		var insertReceipt model.LibraryWriteResult
 		if err := json.Unmarshal([]byte(insertOut), &insertReceipt); err != nil || insertReceipt.Status != "committed" {
 			t.Fatalf("insert People row = %s %v", insertOut, err)
 		}
-		var personRowID base.WorkspaceRowID
+		var personRowID base.LibraryRowID
 		for _, item := range insertReceipt.Items {
 			if item.RowID != "" {
 				personRowID = item.RowID
@@ -372,7 +372,7 @@ func TestPlanDPeopleTablePluginFixtureMergeSplitAndAuthZeroDrift(t *testing.T) {
 				"set": map[string]any{"accounts": []string{dcURI}},
 			}},
 		})
-		var splitReceipt model.WorkspaceWriteResult
+		var splitReceipt model.LibraryWriteResult
 		if err := json.Unmarshal([]byte(splitOut), &splitReceipt); err != nil || splitReceipt.Status != "committed" {
 			t.Fatalf("split People row = %s %v", splitOut, err)
 		}

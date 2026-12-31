@@ -165,7 +165,7 @@ func TestRunOwnedCancelModels(t *testing.T) {
 		if err != nil || saved.Status != "canceled" || len(active) != 10 || len(exited) != 10 || len(entered) != 0 {
 			t.Fatalf("Run %s, active %d exited %d extra %d: %v", saved.Status, len(active), len(exited), len(entered), err)
 		}
-		var node model.WorkspaceNode
+		var node model.LibraryNode
 		if err := handle.Read().Where("name = ?", "committed.md").First(&node).Error; err != nil || node.Content != "before cancel" {
 			t.Fatalf("committed write %q: %v", node.Content, err)
 		}
@@ -197,7 +197,7 @@ func TestRunOwnedLongWorker(t *testing.T) {
 		if err != nil || saved.Status != "succeeded" || !saved.DeadlineAt.IsZero() {
 			t.Fatalf("Run %s deadline %v: %s (%v)", saved.Status, saved.DeadlineAt, saved.Error, err)
 		}
-		var rows []model.WorkspaceNode
+		var rows []model.LibraryNode
 		if err := handle.Read().Where("name IN ?", []string{"piece0.md", "piece1.md"}).Find(&rows).Error; err != nil || len(rows) != 2 {
 			t.Fatalf("committed documents %d: %v", len(rows), err)
 		}

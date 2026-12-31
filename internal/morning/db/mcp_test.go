@@ -43,7 +43,7 @@ func TestMCPServerCRUDAndSlugConflict(t *testing.T) {
 
 		headers := map[string]string{
 			"Authorization": "Bearer sk-1234567890abcdef",
-			"X-Workspace":   "alpha",
+			"X-Library":     "alpha",
 		}
 		toolModes := map[string]string{
 			"kb_search": model.MCPServerModeEnabled,

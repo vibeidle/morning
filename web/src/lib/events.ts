@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { canViewWorkspacePlugins, notifyUnauthorized } from "./api";
+import { canViewLibraryPlugins, notifyUnauthorized } from "./api";
 import { useSession } from "./auth";
 import { bridgeEvents, showDownloadedItem } from "./bridge";
 import { toast } from "sonner";
@@ -190,7 +190,7 @@ export function useEventStreamBanner(): ConnectionBannerState {
  */
 export function useEvents(handler: Listener, resync?: () => void, active = true) {
   const { user, isAdmin } = useSession();
-  const enabled = active && (isAdmin || canViewWorkspacePlugins(user));
+  const enabled = active && (isAdmin || canViewLibraryPlugins(user));
   const ref = useRef(handler);
   const resyncRef = useRef(resync);
   useEffect(() => {

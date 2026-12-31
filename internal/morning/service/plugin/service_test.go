@@ -27,9 +27,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
 	viewservice "github.com/vibeidle/morning/internal/morning/service/view"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	runtime "github.com/vibeidle/morning/internal/script"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
@@ -45,8 +45,8 @@ func (a *testAccounts) Get(_ context.Context, subject string) (*auth.Principal, 
 	if a.revoked.Load() {
 		return nil, errors.ErrUnauthenticated
 	}
-	if subject == "fixture-workspace-viewer-key" {
-		return &auth.Principal{Subject: subject, Kind: auth.APIKey, APIKeyID: subject, WorkspaceRead: true}, nil
+	if subject == "fixture-library-viewer-key" {
+		return &auth.Principal{Subject: subject, Kind: auth.APIKey, APIKeyID: subject, LibraryRead: true}, nil
 	}
 	if subject == "fixture-admin-key" || subject == "fixture-reader-key" {
 		return &auth.Principal{Subject: subject, Kind: auth.APIKey, APIKeyID: subject, Admin: subject == "fixture-admin-key"}, nil
@@ -77,35 +77,35 @@ func (testChannels) SearchTools(context.Context, base.ChannelID, string) ([]mode
 }
 
 type fixture struct {
-	service   *Service
-	catalog   *morningtool.Catalog
-	workspace *workspace.Service
-	accounts  *testAccounts
-	ctx       context.Context
-	store     *db.Store
-	runtime   *scriptservice.Service
-	registry  *agenttool.Registry
+	service  *Service
+	catalog  *morningtool.Catalog
+	library  *library.Service
+	accounts *testAccounts
+	ctx      context.Context
+	store    *db.Store
+	runtime  *scriptservice.Service
+	registry *agenttool.Registry
 }
 
 func setup(t *testing.T, h *database.Handle, entries ...agenttool.Entry) fixture {
-	return setupWorkspace(t, h, nil, entries...)
+	return setupLibrary(t, h, nil, entries...)
 }
-func setupWorkspace(t *testing.T, h *database.Handle, wrap func(*workspace.Service) morningtool.Workspace, entries ...agenttool.Entry) fixture {
+func setupLibrary(t *testing.T, h *database.Handle, wrap func(*library.Service) morningtool.Library, entries ...agenttool.Entry) fixture {
 	t.Helper()
 	store := db.New(h)
-	dbtest.SeedWorkspaceDirectories(t, store)
+	dbtest.SeedLibraryDirectories(t, store)
 	accounts := &testAccounts{}
 	registry, err := agenttool.NewRegistry(entries)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := morningtool.NewCatalog(accounts, testResources{registry}, registry, testChannels{})
-	w := workspace.New(store, c)
-	var exposed morningtool.Workspace = w
+	w := library.New(store, c)
+	var exposed morningtool.Library = w
 	if wrap != nil {
 		exposed = wrap(w)
 	}
-	if err := registry.Register(morningtool.WorkspaceEntries(accounts, exposed)...); err != nil {
+	if err := registry.Register(morningtool.LibraryEntries(accounts, exposed)...); err != nil {
 		t.Fatal(err)
 	}
 	r := scriptservice.New(c, nil, nil, nil, scriptdb.New(h))
@@ -126,7 +126,7 @@ func setupWorkspace(t *testing.T, h *database.Handle, wrap func(*workspace.Servi
 	}
 	receipts := &morningtool.Late[morningtool.ScriptReceipts]{}
 	receipts.Set(r)
-	if err := registry.Register(morningtool.SystemEntries(accounts, morningtool.SystemServices{Workspace: w, Scripts: receipts})...); err != nil {
+	if err := registry.Register(morningtool.SystemEntries(accounts, morningtool.SystemServices{Library: w, Scripts: receipts})...); err != nil {
 		t.Fatal(err)
 	}
 	ctx := morningtool.WithAccess(t.Context(), morningtool.Access{Subject: auth.LocalAdmin, Management: true})
@@ -162,12 +162,12 @@ func tableBundle() model.PluginBundle {
 func rows(t *testing.T, f fixture, path string) model.RowsPage {
 	t.Helper()
 	ctx := auth.WithPrincipal(f.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-	r, err := f.workspace.Rows(ctx, raw(t, path), jsontext.Value(`{}`))
+	r, err := f.library.Rows(ctx, raw(t, path), jsontext.Value(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for r.Pagination.HasMoreAfter {
-		page, err := f.workspace.Rows(ctx, raw(t, path), raw(t, map[string]any{"after": r.Pagination.AfterCursor}))
+		page, err := f.library.Rows(ctx, raw(t, path), raw(t, map[string]any{"after": r.Pagination.AfterCursor}))
 		if err != nil || len(page.Items) == 0 {
 			t.Fatalf("next rows page: %+v %v", page, err)
 		}
@@ -177,14 +177,14 @@ func rows(t *testing.T, f fixture, path string) model.RowsPage {
 	return r
 }
 
-func TestWorkspaceWriteProjectionReadBudget(t *testing.T) {
+func TestLibraryWriteProjectionReadBudget(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
 		fixture := setup(t, handle)
 		install(t, fixture, tableBundle())
 		const path = "/Plugins/local-todo/items.data"
 		admin := auth.WithPrincipal(fixture.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		table, err := fixture.workspace.ReadTable(admin, raw(t, path))
+		table, err := fixture.library.ReadTable(admin, raw(t, path))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -194,7 +194,7 @@ func TestWorkspaceWriteProjectionReadBudget(t *testing.T) {
 		limits.ReadBytes = 128
 		const code = `export default input => morning.call('table.upsert',{...input, requestID: morning.requestID()}).items[0].values[input.returning.fields[0]]`
 		for _, text := range []string{"Editor", strings.Repeat("x", 128)} {
-			input := map[string]any{"table": path, "rows": []map[string]string{{"text": text}}, "returning": map[string]any{"fields": []base.WorkspaceFieldID{table.Fields[0].ID}}}
+			input := map[string]any{"table": path, "rows": []map[string]string{{"text": text}}, "returning": map[string]any{"fields": []base.LibraryFieldID{table.Fields[0].ID}}}
 			result, err := engine.Run(fixture.ctx, runtime.Request{Code: code, Input: raw(t, input)}, "fixture", fixture.runtime, scriptdb.New(handle), limits)
 			if text == "Editor" {
 				if err != nil || string(result.Output) != `"Editor"` {
@@ -207,7 +207,7 @@ func TestWorkspaceWriteProjectionReadBudget(t *testing.T) {
 	})
 }
 
-func TestRejectedWorkspacePatchReadBudget(t *testing.T) {
+func TestRejectedLibraryPatchReadBudget(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
 		fixture := setup(t, handle)
@@ -220,10 +220,10 @@ func TestRejectedWorkspacePatchReadBudget(t *testing.T) {
 		patch.WriteString("*** End Patch")
 		input := raw(t, map[string]any{"requestID": requestID, "items": []any{map[string]string{"kind": "patch", "patch": patch.String()}}})
 		output, err := fixture.catalog.Call(fixture.ctx, "table.batch", "", input)
-		if !errors.Is(err, errors.ErrContentTooLarge) || !strings.Contains(err.Error(), "Workspace limit exceeded: receipt bytes (") || !strings.Contains(err.Error(), "limit 65536)") {
+		if !errors.Is(err, errors.ErrContentTooLarge) || !strings.Contains(err.Error(), "Library limit exceeded: receipt bytes (") || !strings.Contains(err.Error(), "limit 65536)") {
 			t.Fatalf("%d-byte patch rejection: %v", patch.Len(), err)
 		}
-		var rejected model.WorkspaceWriteResult
+		var rejected model.LibraryWriteResult
 		if err := json.Unmarshal([]byte(output), &rejected); err != nil || rejected.RequestID != requestID || rejected.Status != "failed" || len(rejected.Items) != 100 || len(output) <= 64<<10 {
 			t.Fatalf("rejected patch returned %d bytes, status %q, %d items: %v", len(output), rejected.Status, len(rejected.Items), err)
 		}
@@ -234,11 +234,11 @@ func TestRejectedWorkspacePatchReadBudget(t *testing.T) {
 		const path = "/data/page.md"
 		const pageBytes = 2 << 20
 		admin := auth.WithPrincipal(fixture.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		created, err := fixture.workspace.WriteFile(admin, model.WorkspaceFileWrite{Path: path, RequestID: uuid.NewV7().String(), IfNoneMatch: "*", Content: "x"})
+		created, err := fixture.library.WriteFile(admin, model.LibraryFileWrite{Path: path, RequestID: uuid.NewV7().String(), IfNoneMatch: "*", Content: "x"})
 		if err != nil || created.Status != "committed" {
 			t.Fatalf("create page: %s, %v", created.Status, err)
 		}
-		target := raw(t, model.WorkspaceTarget{Path: path})
+		target := raw(t, model.LibraryTarget{Path: path})
 		initial, err := fixture.catalog.Call(fixture.ctx, "doc.read", "", target)
 		if err != nil {
 			t.Fatal(err)
@@ -247,7 +247,7 @@ func TestRejectedWorkspacePatchReadBudget(t *testing.T) {
 		etag := created.Items[0].ETag
 		var page string
 		for range 10 {
-			updated, err := fixture.workspace.WriteFile(admin, model.WorkspaceFileWrite{Path: path, RequestID: uuid.NewV7().String(), IfMatch: etag, Content: strings.Repeat("x", contentLen)})
+			updated, err := fixture.library.WriteFile(admin, model.LibraryFileWrite{Path: path, RequestID: uuid.NewV7().String(), IfMatch: etag, Content: strings.Repeat("x", contentLen)})
 			if err != nil || updated.Status != "committed" {
 				t.Fatalf("populate page: %s, %v", updated.Status, err)
 			}
@@ -343,14 +343,14 @@ func TestInstalledFunctionTableCatalogAndLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var receipt model.WorkspaceWriteResult
+		var receipt model.LibraryWriteResult
 		if err := json.Unmarshal([]byte(output), &receipt); err != nil || receipt.Status != "committed" || len(receipt.Items) != 1 || receipt.Items[0].RowID == "" {
 			t.Fatalf("receipt %s: %v", output, err)
 		}
 		if r := rows(t, f, "/Plugins/local-todo/items.data"); len(r.Items) != 1 || len(r.Fields) != 1 || string(r.Items[0].Values[string(r.Fields[0].ID)]) != `"first"` {
 			t.Fatalf("stored rows: %+v", r)
 		}
-		page, err := f.workspace.Rows(fixtureAdmin(t), raw(t, "/Plugins/local-todo/items.data"), jsontext.Value(`{"includeMeta":true}`))
+		page, err := f.library.Rows(fixtureAdmin(t), raw(t, "/Plugins/local-todo/items.data"), jsontext.Value(`{"includeMeta":true}`))
 		if err != nil || len(page.Items) != 1 || page.Items[0].RowID != receipt.Items[0].RowID || page.Items[0].Meta == nil {
 			t.Fatalf("plugin row audit missing: %+v %v", page, err)
 		}
@@ -411,24 +411,24 @@ func TestInstalledFunctionTableCatalogAndLifecycle(t *testing.T) {
 			t.Fatalf("unbound asset access: %v", err)
 		}
 
-		workspaceCtx := auth.WithPrincipal(f.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		link, err := f.workspace.WriteFile(workspaceCtx, model.WorkspaceFileWrite{Path: "/data/reference.md", RequestID: uuid.NewV7().String(), IfNoneMatch: "*", Content: "[item](/Plugins/local-todo/items.data#" + string(receipt.Items[0].RowID) + ")"})
+		libraryCtx := auth.WithPrincipal(f.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
+		link, err := f.library.WriteFile(libraryCtx, model.LibraryFileWrite{Path: "/data/reference.md", RequestID: uuid.NewV7().String(), IfNoneMatch: "*", Content: "[item](/Plugins/local-todo/items.data#" + string(receipt.Items[0].RowID) + ")"})
 		if err != nil || link.Status != "committed" {
 			t.Fatalf("formal reference: %+v %v", link, err)
 		}
-		if err := f.store.WorkspaceWrite(f.ctx, func(w *db.WorkspaceTx) error { _, err := w.CreateNode("/topic/topic", "directory", ""); return err }); err != nil {
+		if err := f.store.LibraryWrite(f.ctx, func(w *db.LibraryTx) error { _, err := w.CreateNode("/topic/topic", "directory", ""); return err }); err != nil {
 			t.Fatal(err)
 		}
-		directory, err := f.workspace.Read(workspaceCtx, model.WorkspaceTarget{Path: "/Plugins/local-todo"})
+		directory, err := f.library.Read(libraryCtx, model.LibraryTarget{Path: "/Plugins/local-todo"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		moved, err := f.workspace.Move(workspaceCtx, model.WorkspaceMove{Path: "/Plugins/local-todo", Destination: "/topic/topic/local-todo", IfMatch: directory.ETag, RequestID: uuid.NewV7().String()})
+		moved, err := f.library.Move(libraryCtx, model.LibraryMove{Path: "/Plugins/local-todo", Destination: "/topic/topic/local-todo", IfMatch: directory.ETag, RequestID: uuid.NewV7().String()})
 		if err != nil || moved.Status != "committed" {
 			t.Fatalf("theme move: %+v %v", moved, err)
 		}
 		retainedRows := rows(t, f, "/topic/topic/local-todo/items.data")
-		retainedTable, err := f.workspace.ReadTable(workspaceCtx, raw(t, "/topic/topic/local-todo/items.data"))
+		retainedTable, err := f.library.ReadTable(libraryCtx, raw(t, "/topic/topic/local-todo/items.data"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -447,14 +447,14 @@ func TestInstalledFunctionTableCatalogAndLifecycle(t *testing.T) {
 		if after := rows(t, f, "/topic/topic/local-todo/items.data"); !reflect.DeepEqual(retainedRows, after) {
 			t.Fatal("uninstall changed business rows")
 		}
-		afterTable, err := f.workspace.ReadTable(workspaceCtx, raw(t, "/topic/topic/local-todo/items.data"))
+		afterTable, err := f.library.ReadTable(libraryCtx, raw(t, "/topic/topic/local-todo/items.data"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(retainedTable, afterTable) {
 			t.Fatalf("uninstall changed table: before=%s after=%s", raw(t, retainedTable), raw(t, afterTable))
 		}
-		referenced, err := f.workspace.Read(workspaceCtx, model.WorkspaceTarget{Path: "/data/reference.md"})
+		referenced, err := f.library.Read(libraryCtx, model.LibraryTarget{Path: "/data/reference.md"})
 		if err != nil || !strings.Contains(referenced.Node.Content, "/topic/topic/local-todo/items.data#") {
 			t.Fatalf("uninstall broke retained formal reference: %+v %v", referenced, err)
 		}
@@ -475,8 +475,8 @@ func TestPackageValidationIsAtomicAndPreservesEditedTable(t *testing.T) {
 		if _, err := f.service.Resolve(f.ctx, "local-todo.add"); err == nil {
 			t.Fatal("partially installed function")
 		}
-		if err := f.store.WorkspaceRead(f.ctx, func(w *db.WorkspaceTx) error {
-			_, err := w.Node(model.WorkspaceTarget{Path: "/Plugins/local-todo/items.data"})
+		if err := f.store.LibraryRead(f.ctx, func(w *db.LibraryTx) error {
+			_, err := w.Node(model.LibraryTarget{Path: "/Plugins/local-todo/items.data"})
 			return err
 		}); err == nil {
 			t.Fatal("validation failure created an earlier template")
@@ -484,33 +484,33 @@ func TestPackageValidationIsAtomicAndPreservesEditedTable(t *testing.T) {
 		b.Files["bad.data"] = []byte(`{"name":"Searchable","fields":[{"name":"value","kind":"text"}],"fullText":["value"]}`)
 		install(t, f, b)
 		searchCtx := auth.WithPrincipal(f.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		target := model.WorkspaceTarget{Path: "/Plugins/local-todo/bad.data"}
-		description, err := f.workspace.ReadTable(searchCtx, raw(t, target.Path))
+		target := model.LibraryTarget{Path: "/Plugins/local-todo/bad.data"}
+		description, err := f.library.ReadTable(searchCtx, raw(t, target.Path))
 		if err != nil || len(description.FullText) != 1 || description.FullText[0] != description.Fields[0].ID {
 			t.Fatalf("template fullText binding: %+v %v", description, err)
 		}
-		written, err := f.workspace.Insert(searchCtx, raw(t, target.Path), jsontext.Value(`{"rows":[{"value":"南京 API"}]}`), "")
+		written, err := f.library.Insert(searchCtx, raw(t, target.Path), jsontext.Value(`{"rows":[{"value":"南京 API"}]}`), "")
 		if err != nil || written.Status != "committed" {
 			t.Fatalf("template row: %+v %v", written, err)
 		}
-		hits, err := f.workspace.Search(searchCtx, model.ContentSearch{Query: "南京 API", Table: &target})
+		hits, err := f.library.Search(searchCtx, model.ContentSearch{Query: "南京 API", Table: &target})
 		if err != nil || len(hits.Items) != 1 || hits.Items[0].RowID != written.Items[0].RowID {
 			t.Fatalf("template fullText search: %+v %v", hits, err)
 		}
 		b = tableBundle()
 		install(t, f, b)
 		ctx := auth.WithPrincipal(f.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		d, err := f.workspace.ReadTable(ctx, raw(t, "/Plugins/local-todo/items.data"))
+		d, err := f.library.ReadTable(ctx, raw(t, "/Plugins/local-todo/items.data"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, r, err := f.workspace.EditFields(ctx, raw(t, d.ID), raw(t, map[string]any{"ifDefinitionETag": d.DefinitionETag, "ops": []any{map[string]any{"op": "add", "field": map[string]string{"name": "note", "kind": "text"}}}}), "")
+		_, r, err := f.library.EditFields(ctx, raw(t, d.ID), raw(t, map[string]any{"ifDefinitionETag": d.DefinitionETag, "ops": []any{map[string]any{"op": "add", "field": map[string]string{"name": "note", "kind": "text"}}}}), "")
 		if err != nil || r.Status != "committed" {
 			t.Fatalf("edit: %+v %v", r, err)
 		}
 		b.Files["items.data"] = []byte(`{"name":"Changed template","fields":[{"name":"newField","kind":"number"}]}`)
 		install(t, f, b)
-		d, err = f.workspace.ReadTable(ctx, raw(t, "/Plugins/local-todo/items.data"))
+		d, err = f.library.ReadTable(ctx, raw(t, "/Plugins/local-todo/items.data"))
 		if err != nil || len(d.Fields) != 2 || d.Fields[1].Name != "note" || d.Fields[1].ID != r.Items[0].FieldID {
 			t.Fatalf("template update reset user schema: %+v %v", d, err)
 		}
@@ -627,7 +627,7 @@ func TestDevSnapshotAndDisableCancellation(t *testing.T) {
 		if err != nil || out != `{"version":2}` {
 			t.Fatalf("next dev call: %s %v", out, err)
 		}
-		_, _ = f.workspace.WriteFile(auth.WithPrincipal(f.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}), model.WorkspaceFileWrite{Path: "/plugins/local-todo/add.js", RequestID: uuid.NewV7().String(), IfNoneMatch: "*", Content: `export default () => ({version:999})`})
+		_, _ = f.library.WriteFile(auth.WithPrincipal(f.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}), model.LibraryFileWrite{Path: "/plugins/local-todo/add.js", RequestID: uuid.NewV7().String(), IfNoneMatch: "*", Content: `export default () => ({version:999})`})
 		afterWriteOut, err := f.catalog.Call(f.ctx, "local-todo.add", "", jsontext.Value(`{}`))
 		if err != nil || afterWriteOut != `{"version":2}` {
 			t.Fatalf("generic library write affected installed plugin code: out=%s err=%v", afterWriteOut, err)
@@ -721,8 +721,8 @@ func TestInstalledParameterIdentityAndPrivateAssets(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		f := setup(t, h)
-		var original model.WorkspaceNode
-		if err := f.store.WorkspaceWrite(f.ctx, func(w *db.WorkspaceTx) error {
+		var original model.LibraryNode
+		if err := f.store.LibraryWrite(f.ctx, func(w *db.LibraryTx) error {
 			var err error
 			original, err = w.CreateNode("/data/input.md", "document", "original")
 			return err
@@ -752,7 +752,7 @@ func TestInstalledParameterIdentityAndPrivateAssets(t *testing.T) {
 		if _, err := f.service.Asset(assetCtx, "local-other", "add.js"); !errors.Is(err, errors.ErrPermissionDenied) {
 			t.Fatalf("forged asset package: %v", err)
 		}
-		if err := f.store.WorkspaceWrite(f.ctx, func(w *db.WorkspaceTx) error {
+		if err := f.store.LibraryWrite(f.ctx, func(w *db.LibraryTx) error {
 			_, err := w.SaveNode(original, original.Content, "/data/moved.md")
 			return err
 		}); err != nil {
@@ -762,8 +762,8 @@ func TestInstalledParameterIdentityAndPrivateAssets(t *testing.T) {
 		if err != nil || !strings.Contains(string(result.Output), "original") || !strings.Contains(string(result.Output), "/data/moved.md") {
 			t.Fatalf("binding did not follow move: %s %v", result.Output, err)
 		}
-		if err := f.store.WorkspaceWrite(f.ctx, func(w *db.WorkspaceTx) error {
-			node, err := w.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: original.ID}})
+		if err := f.store.LibraryWrite(f.ctx, func(w *db.LibraryTx) error {
+			node, err := w.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: original.ID}})
 			if err != nil {
 				return err
 			}
@@ -892,16 +892,16 @@ func TestPackagePublicationFailureRollsBackTemplates(t *testing.T) {
 		if _, err := observer.PluginPackage(t.Context(), "local-todo"); !errors.Is(err, errors.ErrNotFound) {
 			t.Fatalf("publication leaked after rollback: %v", err)
 		}
-		if err := observer.WorkspaceRead(t.Context(), func(w *db.WorkspaceTx) error {
-			_, err := w.Node(model.WorkspaceTarget{Path: "/Plugins/local-todo/items.data"})
+		if err := observer.LibraryRead(t.Context(), func(w *db.LibraryTx) error {
+			_, err := w.Node(model.LibraryTarget{Path: "/Plugins/local-todo/items.data"})
 			return err
 		}); err == nil {
 			t.Fatal("template survived failed publication")
 		}
 		fail = false
 		install(t, f, b)
-		if err := observer.WorkspaceRead(t.Context(), func(w *db.WorkspaceTx) error {
-			_, err := w.Node(model.WorkspaceTarget{Path: "/Plugins/local-todo/items.data"})
+		if err := observer.LibraryRead(t.Context(), func(w *db.LibraryTx) error {
+			_, err := w.Node(model.LibraryTarget{Path: "/Plugins/local-todo/items.data"})
 			return err
 		}); err != nil {
 			t.Fatalf("valid install did not recover: %v", err)
@@ -925,12 +925,12 @@ func TestReviewDocsUsesFunctionAuthority(t *testing.T) {
 		b.Manifest.Docs = []string{"README.md"}
 		b.Files["README.md"] = []byte("available help")
 		install(t, f, b)
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(reviewAccounts{}, f.workspace))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(reviewAccounts{}, f.library))
 		if err != nil {
 			t.Fatal(err)
 		}
 		c := morningtool.NewCatalog(reviewAccounts{}, testResources{registry}, registry, testChannels{})
-		service := New(f.store, c, f.runtime, f.workspace, f.service.directory)
+		service := New(f.store, c, f.runtime, f.library, f.service.directory)
 		service.SetAutoApprove(true)
 		c.SetInstalledFunctions(service)
 		if err := registry.Register(service.Entries()...); err != nil {
@@ -983,7 +983,7 @@ func TestReviewDocsConcurrentUpdateAuthority(t *testing.T) {
 		old.Files["README.md"] = []byte("private old documentation")
 		install(t, f, old)
 		c := morningtool.NewCatalog(reviewAccounts{}, testResources{f.registry}, f.registry, testChannels{})
-		service := New(f.store, c, f.runtime, f.workspace, f.service.directory)
+		service := New(f.store, c, f.runtime, f.library, f.service.directory)
 		service.SetAutoApprove(true)
 		c.SetInstalledFunctions(service)
 		reader := morningtool.WithAccess(t.Context(), morningtool.Access{Subject: "reader"})

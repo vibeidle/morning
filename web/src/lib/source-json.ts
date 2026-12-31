@@ -1,4 +1,4 @@
-import { wt } from "@/locales/workspace";
+import { wt } from "@/locales/library";
 
 const raw = JSON as JSON & { rawJSON(source: string): unknown };
 
@@ -13,8 +13,8 @@ class ExactNumber {
 const originalMembers = new WeakMap<object, Map<string, string>>();
 
 function parse(source: string, mode: { originalCells?: boolean } | { path: readonly string[] }): unknown {
-  const workspace = !("path" in mode);
-  const originalCells = workspace && mode.originalCells;
+  const library = !("path" in mode);
+  const originalCells = library && mode.originalCells;
   const token =
     /\s*("(?:[^"\\\u0000-\u001f]|\\.)*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}[\],:])/y;
   let offset = 0;
@@ -42,7 +42,7 @@ function parse(source: string, mode: { originalCells?: boolean } | { path: reado
           else {
             if (!item.startsWith('"')) return invalid();
             const key: string = JSON.parse(item);
-            if (workspace && Object.hasOwn(members, key)) throw new Error(wt("DuplicateKey"));
+            if (library && Object.hasOwn(members, key)) throw new Error(wt("DuplicateKey"));
             if (next() !== ":") return invalid();
             const first = next();
             const start = offset - first.length;

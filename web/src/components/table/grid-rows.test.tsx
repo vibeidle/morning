@@ -5,9 +5,9 @@ import { client } from "@/lib/api";
 import { errorsChinese, errorsEnglish } from "@/locales/errors";
 import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { fieldHeaders } from "@/test/row-fixtures";
-import type { Row } from "@/lib/workspace-rows";
+import type { Row } from "@/lib/library-rows";
 import {
   countLabel,
   mockGet,
@@ -246,9 +246,9 @@ it.each(["failed receipt", "lost reply"])("handles Duplicate %s without insertin
   await user.click(await screen.findByRole("menuitem", { name: wt("Duplicate") }));
   const alert = await screen.findByRole("alert");
   if (error === "failed receipt") {
-    expect(alert.textContent).toContain(errorsEnglish["workspace.schema_changed"]);
+    expect(alert.textContent).toContain(errorsEnglish["library.schema_changed"]);
     act(() => { chooseLocale("zh-Hans"); });
-    expect(alert.textContent).toContain(errorsChinese["workspace.schema_changed"]);
+    expect(alert.textContent).toContain(errorsChinese["library.schema_changed"]);
     expect(rows).toHaveLength(3);
     expect(sent).toHaveLength(1);
   } else {

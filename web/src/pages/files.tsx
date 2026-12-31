@@ -26,7 +26,7 @@ import { filesText } from "@/locales/files";
 import { formatMessage } from "@/locales/format-message";
 import { liveCopy } from "@/locales/operations-copy";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 type FileKindFilter = "all" | "image" | "video" | "audio" | "document" | "other";
 type FilesViewMode = "list" | "grid";
@@ -384,7 +384,7 @@ export default function FilesPage() {
     >
       <PageHeader
         title={shellText("ShellFilesAttachments")}
-        crumbs={[{ label: shellText("ShellLibrary"), link: { to: "/workspace" } }]}
+        crumbs={[{ label: shellText("ShellLibrary"), link: { to: "/library" } }]}
         more={[
           { label: filesText.importFromUrl, icon: Link2, onClick: () => setImportOpen(true) },
           ...(isAdmin ? [{ label: filesText.storageSettings, icon: HardDrive, link: { to: "/admin/storage" as const } }] : []),

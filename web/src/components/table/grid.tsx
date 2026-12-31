@@ -15,8 +15,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/form";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
-import { FieldSidePanel, RelationTarget, TableTools, ToolDialog } from "@/components/workspace/definition";
-import { FieldConfigPopover, FilterToolbar, SortPopover } from "@/components/workspace/view-controls";
+import { FieldSidePanel, RelationTarget, TableTools, ToolDialog } from "@/components/library/definition";
+import { FieldConfigPopover, FilterToolbar, SortPopover } from "@/components/library/view-controls";
 import { ApiError, client, errorMessage, type Schemas } from "@/lib/api";
 import { useOptionalAdmin } from "@/lib/auth";
 import { canAccessPluginViews, useCachedMePrincipal } from "@/lib/plugins";
@@ -24,21 +24,21 @@ import { copyTextToClipboard } from "@/lib/clipboard";
 import { browserDropFiles, uploadDropError, useFileDropHandles, type UploadSource } from "@/lib/file-upload";
 import { useLeaveGuard, useReloadGuard } from "@/lib/leave-guard";
 import { isPrimaryModifier } from "@/lib/platform";
-import { object, parentPath, readOnly, requestID, type Receipt, type WorkspaceNode } from "@/lib/workspace";
-import { workspaceKeys } from "@/lib/workspace-listing";
-import { captionToWorkspaceRefs, emptyWorkspaceRefs, mergeWorkspaceRefs, RefsProvider, type WorkspaceRefs } from "@/lib/workspace-refs";
-import { admitView, exactNumber, readDetails, readExactMany, readRows, readStats, readTable, readView, referenceKind, rowTitle, sameCell, visibleFields, WorkspaceReadMismatch, WorkspaceRowVersionMismatch, type FieldInfo, type Row, type Table, type Update, type View } from "@/lib/workspace-rows";
-import { copyTSV, formatPasteError, PasteError, planPaste, type PasteErrorDetail } from "@/lib/workspace-clipboard";
-import { combineTableFilters, completeOptions, kinds, moveBefore, normalizeSchemaName, type Kind, type OptionOp } from "@/lib/workspace-fields";
-import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
+import { object, parentPath, readOnly, requestID, type Receipt, type LibraryNode } from "@/lib/library";
+import { libraryKeys } from "@/lib/library-listing";
+import { captionToLibraryRefs, emptyLibraryRefs, mergeLibraryRefs, RefsProvider, type LibraryRefs } from "@/lib/library-refs";
+import { admitView, exactNumber, readDetails, readExactMany, readRows, readStats, readTable, readView, referenceKind, rowTitle, sameCell, visibleFields, LibraryReadMismatch, LibraryRowVersionMismatch, type FieldInfo, type Row, type Table, type Update, type View } from "@/lib/library-rows";
+import { copyTSV, formatPasteError, PasteError, planPaste, type PasteErrorDetail } from "@/lib/library-clipboard";
+import { combineTableFilters, completeOptions, kinds, moveBefore, normalizeSchemaName, type Kind, type OptionOp } from "@/lib/library-fields";
+import { rawResponse, unwrapLibrary } from "@/lib/library-values";
 import { FieldIcon } from "./field-icon";
 import { TableSelect } from "./table-select";
 import { formatMessage } from "@/locales/format-message";
 import { liveCopy } from "@/locales/operations-copy";
-import { shellText, tableFieldTerm, tableText as wt, workspaceLocale, type workspaceEnglish } from "@/locales/workspace";
+import { shellText, tableFieldTerm, tableText as wt, libraryLocale, type libraryEnglish } from "@/locales/library";
 import { useLocale } from "@/locales/runtime";
-import { translateWorkspaceError } from "@/locales/errors";
-import { advanceViewPins, replaceViewPin, workspaceViewPin } from "@/lib/workspace-view-history";
+import { translateLibraryError } from "@/locales/errors";
+import { advanceViewPins, replaceViewPin, libraryViewPin } from "@/lib/library-view-history";
 import { attachmentIDs, attachmentToFileItem, MAX_ATTACHMENTS_PER_CELL, removeAttachmentID, resolveAttachmentItems, uploadAttachmentBatch } from "./attachment-cell";
 import { BoardView } from "./board-view";
 import { CalendarView } from "./calendar-view";
@@ -85,7 +85,7 @@ const PROXY_SENTINEL = " \u200B";
 const MAX_UNDO_STACK = 50;
 type UndoEntry = { rowID: string; fieldID: string; before: unknown; after: unknown };
 type UndoBatch = UndoEntry[];
-type GridMessage = { key: keyof typeof workspaceEnglish; row?: number | string; field?: string } | { paste: PasteErrorDetail } | { code: string; message?: string } | { error: unknown } | { message: string };
+type GridMessage = { key: keyof typeof libraryEnglish; row?: number | string; field?: string } | { paste: PasteErrorDetail } | { code: string; message?: string } | { error: unknown } | { message: string };
 
 function isEditableNonProxyTarget(target: EventTarget | null, proxy: HTMLTextAreaElement | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -103,7 +103,7 @@ class TruncatedRowChangedError extends Error {
     super("truncated_row_changed");
   }
 }
-const DENSITY_OPTIONS: ReadonlyArray<{ value: RowDensity; labelKey: keyof typeof workspaceEnglish; lines: number }> = [
+const DENSITY_OPTIONS: ReadonlyArray<{ value: RowDensity; labelKey: keyof typeof libraryEnglish; lines: number }> = [
   { value: "short", labelKey: "RowHeightShort", lines: 1 },
   { value: "medium", labelKey: "RowHeightMedium", lines: 2 },
   { value: "tall", labelKey: "RowHeightTall", lines: 3 },
@@ -254,7 +254,7 @@ function GridScrollRestorer({ id, locationKey, viewport, ready, totalHeight }: {
 }
 
 function ReadFailure({ error, retry, busy }: { error: Error; retry: () => void; busy: boolean }) {
-  const problem = error instanceof ApiError ? error.data as Schemas["http.WorkspaceErrorResp"] | undefined : undefined;
+  const problem = error instanceof ApiError ? error.data as Schemas["http.LibraryErrorResp"] | undefined : undefined;
   return <div role="alert" className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
     <span>{shellText("RowsLoadError")} {errorMessage(error)}</span>
     {problem?.code === "limit_exceeded" && problem.layer && <span>{problem.layer}: {problem.actual} / {problem.limit} {problem.unit}</span>}
@@ -379,7 +379,7 @@ function ViewNeedsRepairPanel({
   );
 }
 
-type TableCoreGridProps = { node: WorkspaceNode; editNewTable?: boolean; viewID?: string; viewETag?: string; viewETags?: Record<string, string>; onViewETagChange?: (viewID: string, viewETag: string) => void; rowID?: string; fieldPath?: string; openRow?: (rowID: string) => void; closeRow?: () => void; onRowTitleChange?: (title: string) => void; onPendingChange?: (unresolved: number, active: number) => void; onViewChange?: (viewID: string) => void; onTotalChange?: (total: number) => void; preview?: boolean; fullHeight?: boolean; pageSize?: number };
+type TableCoreGridProps = { node: LibraryNode; editNewTable?: boolean; viewID?: string; viewETag?: string; viewETags?: Record<string, string>; onViewETagChange?: (viewID: string, viewETag: string) => void; rowID?: string; fieldPath?: string; openRow?: (rowID: string) => void; closeRow?: () => void; onRowTitleChange?: (title: string) => void; onPendingChange?: (unresolved: number, active: number) => void; onViewChange?: (viewID: string) => void; onTotalChange?: (total: number) => void; preview?: boolean; fullHeight?: boolean; pageSize?: number };
 
 export function TableCoreGrid(props: TableCoreGridProps) {
   const writes = useCellWrites(props.node.id!);
@@ -408,7 +408,7 @@ export function TableCoreGridWithWrites({ node, editNewTable, viewID, viewETag, 
     if (reloadEntry) inspectedReloads.add(router);
     return router.history.subscribe(({ action, location }) => {
       setReloadEntry(undefined);
-      if (action.type === "PUSH" || action.type === "REPLACE" || location.pathname !== "/workspace") return;
+      if (action.type === "PUSH" || action.type === "REPLACE" || location.pathname !== "/library") return;
       const params = new URLSearchParams(location.search);
       if (params.has("viewETag") && (params.has("nodeID") ? params.get("nodeID") === tableID : params.get("path") === node.path))
         void refetchTable();
@@ -430,7 +430,7 @@ export function TableCoreGridWithWrites({ node, editNewTable, viewID, viewETag, 
   const [renameNewView, setRenameNewView] = useState<string>();
   const activeView = (onViewChange ? viewID : selectedView) ?? table?.defaultView.view.id;
   const acceptedViewETag = viewETags?.[activeView ?? ""];
-  const routePin = entry ? workspaceViewPin(router, tableID, activeView, viewETag) : undefined;
+  const routePin = entry ? libraryViewPin(router, tableID, activeView, viewETag) : undefined;
   const expectedVersion = routePin?.tag ?? acceptedViewETag ?? viewETag;
   const selectView = (id: string) => {
     if (onViewChange) onViewChange(id);
@@ -458,9 +458,9 @@ export function TableCoreGridWithWrites({ node, editNewTable, viewID, viewETag, 
   const currentVersion = (acceptedViewETag || viewETag) && entry && entry === reloadEntry && viewQuery.data ? viewQuery.data.viewETag : expectedVersion;
   const tools = useDefinitionWrites(table, viewQuery.data, selectView, async (before, item, latest) => {
     if (before.name !== latest.name) {
-      void cache.invalidateQueries({ queryKey: ["workspace-node", { nodeID: tableID }], exact: true });
-      void cache.invalidateQueries({ queryKey: ["workspace-node", { path: node.path }], exact: true });
-      void cache.invalidateQueries({ queryKey: workspaceKeys.childrenPath(parentPath(before.path)) });
+      void cache.invalidateQueries({ queryKey: ["library-node", { nodeID: tableID }], exact: true });
+      void cache.invalidateQueries({ queryKey: ["library-node", { path: node.path }], exact: true });
+      void cache.invalidateQueries({ queryKey: libraryKeys.childrenPath(parentPath(before.path)) });
     }
     const change = advanceViewPins(router ?? undefined, before, item, latest).get(activeView ?? before.defaultView.view.id);
     if (change && change.from === viewQuery.data?.viewETag && (!expectedVersion || expectedVersion === change.from) && entry && router)
@@ -474,7 +474,7 @@ export function TableCoreGridWithWrites({ node, editNewTable, viewID, viewETag, 
   const mismatchedVersion = !!(currentVersion && viewQuery.data && currentVersion !== viewQuery.data.viewETag);
   const quarantineDeletion = writes.quarantineDeletion;
   useEffect(() => {
-    if (error instanceof WorkspaceReadMismatch || mismatchedVersion) quarantineDeletion();
+    if (error instanceof LibraryReadMismatch || mismatchedVersion) quarantineDeletion();
   }, [error, mismatchedVersion, quarantineDeletion]);
   if (error) return <>
     {router && !!pendingCount && <RouteGuard guard={() => Promise.resolve(true)} blocked />}
@@ -570,7 +570,7 @@ export function TableCoreGridWithWrites({ node, editNewTable, viewID, viewETag, 
 
 function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath, openRow, closeRow, onRowTitleChange, onTotalChange, selectView, propertiesChanged, reloadProperties, onViewPresentationSync, readmitVersion, nodeItemCount, renameNewView, setRenameNewView, preview, fullHeight, pageSize, tabsID, focusFirstRow }: { table: Table; view: Table["defaultView"]; tools: ReturnType<typeof useDefinitionWrites>; writes: ReturnType<typeof useCellWrites>; inserts: OptimisticInsertsHandle; initialRow?: string; fieldPath?: string; openRow?: (rowID: string) => void; closeRow?: () => void; onRowTitleChange?: (title: string) => void; onTotalChange?: (total: number) => void; selectView: (id: string) => void; propertiesChanged: boolean; reloadProperties: () => void | Promise<void>; onViewPresentationSync: (event: ViewPresentationSyncEvent) => Promise<void>; readmitVersion: (read: (table: Table, view: View, fields: string[], filter: Parameters<typeof readRows>[2]["filter"]) => Promise<unknown>, fields: string[], filter: Parameters<typeof readRows>[2]["filter"], resetSelection: () => void) => Promise<void>; nodeItemCount?: number; renameNewView?: string; setRenameNewView: (value?: string) => void; preview: boolean; fullHeight: boolean; pageSize: number; tabsID: string; focusFirstRow?: () => boolean }) {
   useLocale();
-  const locale = workspaceLocale();
+  const locale = libraryLocale();
   const cache = useQueryClient();
   const validationID = useId();
   const fields = useMemo(() => {
@@ -714,7 +714,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
     scrollTop: number;
     rows: readonly Row[];
     hydrated: Map<string, Row>;
-    refs: WorkspaceRefs;
+    refs: LibraryRefs;
     pending: typeof writes.pending;
     optimisticByRow: Map<string, unknown>;
     canvasColumns: readonly CanvasColumn[];
@@ -929,7 +929,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   useEffect(() => {
     if (skeleton.isSuccess) onTotalChange?.(count);
   }, [count, onTotalChange, skeleton.isSuccess]);
-  const [optimisticRefs, setOptimisticRefs] = useState<WorkspaceRefs>(emptyWorkspaceRefs);
+  const [optimisticRefs, setOptimisticRefs] = useState<LibraryRefs>(emptyLibraryRefs);
   const [pickerDuplicates, setPickerDuplicates] = useState<Map<string, Set<string>>>(() => new Map());
   const skeletonReady = skeleton.isSuccess;
   const endReady = skeleton.isSuccess && !skeleton.isFetching && !skeleton.hasNextPage;
@@ -978,22 +978,22 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
     retry: false,
     refetchOnWindowFocus: "always",
   });
-  const rejectedPeekID = peekQuery.error instanceof WorkspaceReadMismatch ? activePeekID : rejectedPeek;
-  const readError = windowError ?? (rejectedPeekID ? new WorkspaceReadMismatch() : undefined);
+  const rejectedPeekID = peekQuery.error instanceof LibraryReadMismatch ? activePeekID : rejectedPeek;
+  const readError = windowError ?? (rejectedPeekID ? new LibraryReadMismatch() : undefined);
   const readFailed = !!readError;
   const quarantineDeletion = writes.quarantineDeletion;
-  const incompatible = windowError instanceof WorkspaceReadMismatch || !!rejectedPeekID;
+  const incompatible = windowError instanceof LibraryReadMismatch || !!rejectedPeekID;
   const hasPendingCells = Object.keys(writes.pending).length > 0;
   const hasDrafts = !!state.editing || hasPendingCells || hasFailedInserts;
-  const blockingReadError = readError && (incompatible || readError instanceof WorkspaceRowVersionMismatch || (!rows.length && !hasPendingCells && !hasFailedInserts) || !hasDrafts) ? readError : undefined;
+  const blockingReadError = readError && (incompatible || readError instanceof LibraryRowVersionMismatch || (!rows.length && !hasPendingCells && !hasFailedInserts) || !hasDrafts) ? readError : undefined;
   useEffect(() => {
-    if (peekQuery.error instanceof WorkspaceReadMismatch) setRejectedPeek(activePeekID);
+    if (peekQuery.error instanceof LibraryReadMismatch) setRejectedPeek(activePeekID);
   }, [activePeekID, peekQuery.error]);
   useEffect(() => {
     if (incompatible) quarantineDeletion();
   }, [incompatible, quarantineDeletion]);
   async function retryAdmission() {
-    if (!rejectedPeekID && windowError instanceof WorkspaceRowVersionMismatch) {
+    if (!rejectedPeekID && windowError instanceof LibraryRowVersionMismatch) {
       return readmitVersion(readVersion, fieldIDs, searchFilter, () => dispatch({ type: "clear" }));
     }
     if (!rejectedPeekID) return retryRead();
@@ -1009,7 +1009,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   }
   const peekRow = peekQuery.error ? undefined : peekQuery.data?.row;
   const refs = useMemo(
-    () => mergeWorkspaceRefs(optimisticRefs, windowRefs, peekQuery.data?.refs),
+    () => mergeLibraryRefs(optimisticRefs, windowRefs, peekQuery.data?.refs),
     [optimisticRefs, windowRefs, peekQuery.data?.refs],
   );
   useEffect(() => {
@@ -1485,8 +1485,8 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
     if (!activePeekID) focusProxy();
   }
   function chooseReference(field: FieldInfo, caption: ReferenceCaption) {
-    const delta = captionToWorkspaceRefs(field.kind, caption, field.config.table);
-    setOptimisticRefs(current => mergeWorkspaceRefs(current, delta));
+    const delta = captionToLibraryRefs(field.kind, caption, field.config.table);
+    setOptimisticRefs(current => mergeLibraryRefs(current, delta));
     if (field.kind === "relation" && field.config.table && caption.duplicate) {
       const targetTable = field.config.table;
       setPickerDuplicates(current => {
@@ -1590,8 +1590,8 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
       const value = field.kind === "multiSelect" || (reference && field.config.multiple && edit.selected.length) ? edit.selected : edit.selected[0];
       const captions = reference ? referenceCaptions(field, edit.selected, refs, edit.captions) : undefined;
       if (reference && captions?.length) {
-        const refUpdates = captions.map(caption => captionToWorkspaceRefs(field.kind, caption, field.config.table));
-        setOptimisticRefs(current => mergeWorkspaceRefs(current, ...refUpdates));
+        const refUpdates = captions.map(caption => captionToLibraryRefs(field.kind, caption, field.config.table));
+        setOptimisticRefs(current => mergeLibraryRefs(current, ...refUpdates));
       }
       if (changed) void writeCells([{
         rowID: row.rowID,
@@ -1656,7 +1656,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   }
   const [validation, setValidationState] = useState<GridMessage>();
   const setValidation = (value: GridMessage | string) => setValidationState(value ? typeof value === "string" ? { message: value } : value : undefined);
-  const gridMessageText = (notice?: GridMessage) => notice && ("code" in notice ? translateWorkspaceError(notice.code, notice.message)
+  const gridMessageText = (notice?: GridMessage) => notice && ("code" in notice ? translateLibraryError(notice.code, notice.message)
     : "error" in notice ? errorMessage(notice.error)
     : "message" in notice ? notice.message
     : "paste" in notice ? formatPasteError(notice.paste)
@@ -2001,7 +2001,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
           return;
         }
         if (Object.keys(result.addedRefs.attachments ?? {}).length > 0) {
-          setOptimisticRefs(current => mergeWorkspaceRefs(current, result.addedRefs));
+          setOptimisticRefs(current => mergeLibraryRefs(current, result.addedRefs));
         }
         if (!result.uploadedIDs.length) return;
         await enqueueAttachmentWrite(cellKey, async () => {
@@ -2556,9 +2556,9 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
     if (!skeletonReady || tools.busy || !titleID) return;
     insertBelow(skeleton.hasNextPage ? undefined : matchedRows.at(-1), false, peek ? "peek" : "edit");
   }
-  const handleRecordCreated = useCallback(async (newRowID: string, _values: Row["values"], addedRefs: WorkspaceRefs) => {
+  const handleRecordCreated = useCallback(async (newRowID: string, _values: Row["values"], addedRefs: LibraryRefs) => {
     if (Object.keys(addedRefs).length > 0) {
-      setOptimisticRefs(current => mergeWorkspaceRefs(current, addedRefs));
+      setOptimisticRefs(current => mergeLibraryRefs(current, addedRefs));
     }
     void cache.invalidateQueries({ queryKey: tableKeys.statsPrefix(table.id) });
     void cache.invalidateQueries({ queryKey: tableKeys.boardPrefix(table.id) });
@@ -2945,7 +2945,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   const draftRecovery = schemaDrafts.map(([key, pending]) => {
     const [row, field] = key.split("\u0000");
     return <div role="alert" key={key} className="space-y-2 px-3 py-2 text-sm">
-      <p>{wt("ChooseAgain")} {pending.code ? translateWorkspaceError(pending.code, pending.error) : pending.error}</p><pre className="whitespace-pre-wrap">{pending.value}</pre>
+      <p>{wt("ChooseAgain")} {pending.code ? translateLibraryError(pending.code, pending.error) : pending.error}</p><pre className="whitespace-pre-wrap">{pending.value}</pre>
       <Button size="sm" variant="outline" onClick={() => writes.discard(row, field)}>{wt("Discard")}</Button>
     </div>;
   });
@@ -3017,8 +3017,8 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
     const clean = normalizeSchemaName(optionName);
     if (!clean) return undefined;
     try {
-      const receipt = await unwrapWorkspace<Receipt>(
-        client.PATCH("/api/v1/workspace/tables/{id}/fields/{fid}", {
+      const receipt = await unwrapLibrary<Receipt>(
+        client.PATCH("/api/v1/library/tables/{id}/fields/{fid}", {
           ...rawResponse,
           params: { path: { id: table.id, fid: field.id } },
           body: { optionOps: [{ op: "add", name: clean }], ifDefinitionETag: table.definitionETag, requestID: requestID() },

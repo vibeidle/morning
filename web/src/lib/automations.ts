@@ -8,7 +8,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { client, errorMessage, unwrap, type Automation, type Run } from "./api";
 import { functionLabel, runKeys } from "./runs";
-import { listPackages } from "./workspace";
+import { listPackages } from "./library";
 
 export const automationKeys = {
   all: () => ["automations"] as const,

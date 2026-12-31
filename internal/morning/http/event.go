@@ -102,7 +102,7 @@ func (s *Service) handleEvents(c *gin.Context) {
 		}
 		principal = p
 	}
-	if !principal.IsAdmin() && !principal.CanReadWorkspace() && !principal.AllChannels && len(principal.ChannelPermissions) == 0 {
+	if !principal.IsAdmin() && !principal.CanReadLibrary() && !principal.AllChannels && len(principal.ChannelPermissions) == 0 {
 		basehttp.Fail(c, errors.ErrPermissionDenied)
 		return
 	}
@@ -155,7 +155,7 @@ func (s *Service) handleEvents(c *gin.Context) {
 		if channelID != "" && !p.IsAdmin() && !p.CanReadChannel(channelID) {
 			return errors.ErrPermissionDenied
 		}
-		if !p.IsAdmin() && !p.CanReadWorkspace() && !p.AllChannels && len(p.ChannelPermissions) == 0 {
+		if !p.IsAdmin() && !p.CanReadLibrary() && !p.AllChannels && len(p.ChannelPermissions) == 0 {
 			return errors.ErrPermissionDenied
 		}
 		return nil
@@ -198,7 +198,7 @@ func canDeliverNonChannelEvent(p *auth.Principal, ev event.Event) bool {
 		if p.IsAdmin() {
 			return true
 		}
-		return ev.Visibility == model.PluginVisibilityWorkspace && p.CanViewWorkspacePlugins()
+		return ev.Visibility == model.PluginVisibilityAll && p.CanViewAllPlugins()
 	}
 	if p.IsAdmin() {
 		return true
@@ -206,7 +206,7 @@ func canDeliverNonChannelEvent(p *auth.Principal, ev event.Event) bool {
 	if ev.Type == event.PluginViewEvent {
 		return false
 	}
-	return ev.Visibility == model.PluginVisibilityWorkspace && p.CanViewWorkspacePlugins()
+	return ev.Visibility == model.PluginVisibilityAll && p.CanViewAllPlugins()
 }
 
 // admitEvents is Gate 2: the connection's queue-time zero-I/O filter. It reads the cached principal and

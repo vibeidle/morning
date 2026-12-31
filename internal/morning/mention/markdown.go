@@ -334,7 +334,7 @@ func ExtractBareChannelURIsWithSpans(content string, spans []MarkdownHrefSpan) [
 
 // ExtractDocumentTargetURIs extracts deduplicated canonical identity and session
 // target URIs from a Markdown document using the same Goldmark link, autolink,
-// and bare-URI boundary as workspace document writes.
+// and bare-URI boundary as library document writes.
 func ExtractDocumentTargetURIs(content string) []string {
 	if content == "" || !strings.Contains(content, "morning://channels/") {
 		return nil

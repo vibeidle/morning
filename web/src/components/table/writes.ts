@@ -1,13 +1,13 @@
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient, type InfiniteData, type QueryFilters } from "@tanstack/react-query";
-import { useTableTools } from "@/components/workspace/definition";
+import { useTableTools } from "@/components/library/definition";
 import { ApiError, client } from "@/lib/api";
-import { readReceipt, requestID, type Receipt } from "@/lib/workspace";
-import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
-import { readTable, readView, updateRow, type Changes, type ExactChunk, type ExactDetail, type FieldInfo, type Row, type RowsPage, type RowsWindow, type Table, type Update, type View } from "@/lib/workspace-rows";
-import { translateWorkspaceError } from "@/locales/errors";
+import { readReceipt, requestID, type Receipt } from "@/lib/library";
+import { rawResponse, unwrapLibrary } from "@/lib/library-values";
+import { readTable, readView, updateRow, type Changes, type ExactChunk, type ExactDetail, type FieldInfo, type Row, type RowsPage, type RowsWindow, type Table, type Update, type View } from "@/lib/library-rows";
+import { translateLibraryError } from "@/locales/errors";
 import { LocalizedError } from "@/locales/localized-error";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { matchTablePeekQuery, matchTableSkeletonQuery, matchTableValuesQuery, tableKeys } from "./window";
 
 export function useDefinitionWrites(
@@ -45,8 +45,8 @@ type RowDuplicate = RowOperation & { body: { rows: Row["values"][]; ifDefinition
 function receiptError(receipt: Receipt, fallback: () => string) {
   const problem = receipt.error ?? receipt.items.find(item => item.error)?.error;
   return new LocalizedError(
-    () => (problem?.code ? translateWorkspaceError(problem.code, problem.message || fallback()) : (problem?.message || fallback())),
-    problem?.code || "workspace-receipt-error",
+    () => (problem?.code ? translateLibraryError(problem.code, problem.message || fallback()) : (problem?.message || fallback())),
+    problem?.code || "library-receipt-error",
   );
 }
 function conflictDetails(problem: FailureProblem | undefined) {
@@ -237,7 +237,7 @@ export function useCellWrites(tableID: string) {
     setDeletion({ ...request, state: checking ? "checking" : "writing" });
     let receipt: Receipt;
     try {
-      receipt = checking ? await readReceipt(request.requestID) : await unwrapWorkspace<Receipt>(client.POST("/api/v1/workspace/tables/{id}/rows/delete", {
+      receipt = checking ? await readReceipt(request.requestID) : await unwrapLibrary<Receipt>(client.POST("/api/v1/library/tables/{id}/rows/delete", {
         ...rawResponse,
         params: { path: { id: tableID } },
         headers: { "Idempotency-Key": request.requestID },
@@ -268,7 +268,7 @@ export function useCellWrites(tableID: string) {
     setDuplicate({ ...request, state: checking ? "checking" : "writing" });
     let receipt: Receipt;
     try {
-      receipt = checking ? await readReceipt(request.requestID) : await unwrapWorkspace<Receipt>(client.POST("/api/v1/workspace/tables/{id}/rows", {
+      receipt = checking ? await readReceipt(request.requestID) : await unwrapLibrary<Receipt>(client.POST("/api/v1/library/tables/{id}/rows", {
         ...rawResponse,
         params: { path: { id: tableID } },
         headers: { "Idempotency-Key": request.requestID },
@@ -326,7 +326,7 @@ export function useCellWrites(tableID: string) {
       });
     }
     try {
-      const receipt = await unwrapWorkspace<Receipt>(client.PATCH("/api/v1/workspace/tables/{id}/rows", {
+      const receipt = await unwrapLibrary<Receipt>(client.PATCH("/api/v1/library/tables/{id}/rows", {
         ...rawResponse,
         params: { path: { id: tableID } },
         headers: { "Idempotency-Key": id },
@@ -355,8 +355,8 @@ export function useCellWrites(tableID: string) {
       if (error instanceof ApiError && error.status < 500) {
         const problem: FailureProblem | undefined = data?.code
           ? data
-          : error.code.startsWith("workspace.")
-            ? { ...data, code: error.code.slice("workspace.".length), message: data?.message ?? error.message }
+          : error.code.startsWith("library.")
+            ? { ...data, code: error.code.slice("library.".length), message: data?.message ?? error.message }
             : data;
         const focus = conflictFocus(changes, problem);
         if (focus) failureTargets.current.set(id, focus);

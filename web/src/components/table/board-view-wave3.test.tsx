@@ -4,11 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EvidencePeekProvider } from "@/components/evidence-peek";
 import { client } from "@/lib/api";
-import type { Row, Table } from "@/lib/workspace-rows";
-import type { WorkspaceRefs } from "@/lib/workspace-refs";
+import type { Row, Table } from "@/lib/library-rows";
+import type { LibraryRefs } from "@/lib/library-refs";
 import { errorsChinese, errorsEnglish } from "@/locales/errors";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { fieldHeaders, gridNode } from "@/test/row-fixtures";
 import { TableCoreGrid } from "./grid";
 import { ENABLED_VIEW_TYPES, VIEW_TYPE_REGISTRY, getViewTypeSpec, isEnabledViewLayout } from "./view-registry";
@@ -49,7 +49,7 @@ function boardTableWithCover(): Table {
   };
 }
 
-const boardRefs: WorkspaceRefs = {
+const boardRefs: LibraryRefs = {
   attachments: {
     file_img: {
       id: "file_img",
@@ -149,14 +149,14 @@ it("BoardView uses single /rows/window batch + exact readStats counts, switches 
   const viewPatches: Array<Record<string, unknown>> = [];
 
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-    if (path === "/api/v1/workspace/tables/{id}") return ok(table);
-    if (path === "/api/v1/workspace/tables/{id}/views/{vid}") return ok(boardView);
+    if (path === "/api/v1/library/tables/{id}") return ok(table);
+    if (path === "/api/v1/library/tables/{id}/views/{vid}") return ok(boardView);
     throw new Error(`Unexpected GET ${path}`);
   });
 
   vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
     const body = (options as { body: { aggregate?: unknown[]; groupBy?: string[]; fields?: string[]; offset?: number; sort?: unknown } }).body;
-    if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+    if (path === "/api/v1/library/tables/{id}/rows/window") {
       windowCalls++;
       return ok({
         tableID: table.id,
@@ -187,7 +187,7 @@ it("BoardView uses single /rows/window batch + exact readStats counts, switches 
   });
 
   vi.spyOn(client, "PATCH").mockImplementation(async (path: string, options) => {
-    if (path === "/api/v1/workspace/tables/{id}/views/{vid}") {
+    if (path === "/api/v1/library/tables/{id}/views/{vid}") {
       const body = (options as { body: Record<string, unknown> }).body;
       viewPatches.push(body);
       const nextCover = typeof body.coverFieldID === "string" ? body.coverFieldID : undefined;
@@ -284,16 +284,16 @@ it("BoardView invalidates cached lanes after a cross-lane drag write conflict", 
   let windowCalls = 0;
 
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-    if (path === "/api/v1/workspace/tables/{id}") return ok(table);
-    if (path === "/api/v1/workspace/tables/{id}/views/{vid}") return ok(boardView);
+    if (path === "/api/v1/library/tables/{id}") return ok(table);
+    if (path === "/api/v1/library/tables/{id}/views/{vid}") return ok(boardView);
     throw new Error(`Unexpected GET ${path}`);
   });
   vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
     const body = (options as { body: Record<string, unknown> }).body;
-    if (path === "/api/v1/workspace/tables/{id}/stats") {
+    if (path === "/api/v1/library/tables/{id}/stats") {
       return ok({ tableID: table.id, definitionETag: table.definitionETag, optionsRev: 1, total: 1, groups: [] });
     }
-    if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+    if (path === "/api/v1/library/tables/{id}/rows/window") {
       windowCalls++;
       return ok({
         tableID: table.id,
@@ -350,9 +350,9 @@ it("BoardView invalidates cached lanes after a cross-lane drag write conflict", 
   fireEvent.drop(doneLane, { dataTransfer: transfer });
   fireEvent.dragEnd(card, { dataTransfer: transfer });
 
-  expect(await screen.findByText(errorsChinese["workspace.cell_conflict"])).toBeTruthy();
+  expect(await screen.findByText(errorsChinese["library.cell_conflict"])).toBeTruthy();
   act(() => { chooseLocale("en"); });
-  expect(await screen.findByText(errorsEnglish["workspace.cell_conflict"])).toBeTruthy();
+  expect(await screen.findByText(errorsEnglish["library.cell_conflict"])).toBeTruthy();
   expect(await within(todoLane).findByText("Fresh card")).toBeTruthy();
   expect(windowCalls).toBeGreaterThanOrEqual(2);
 });

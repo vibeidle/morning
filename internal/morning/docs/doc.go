@@ -42,8 +42,8 @@ package docs
 //	@tag.name			File
 //	@tag.description	Globally shared file metadata, uploads, download authorization, and deletion.
 
-//	@tag.name			Workspace
-//	@tag.description	Read and write virtual documents, dashboards, logical tables, and durable write receipts; writes require administrator authority and reads allow workspaceRead keys.
+//	@tag.name			Library
+//	@tag.description	Read and write virtual documents, dashboards, logical tables, and durable write receipts; writes require administrator authority and reads allow libraryRead keys.
 
 //	@tag.name			Entity
 //	@tag.description	Deterministic cross-channel identities, notes, labels, person links, and Library references for people and groups; trigger selection grants no management rights.

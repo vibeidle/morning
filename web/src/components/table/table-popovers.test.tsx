@@ -5,15 +5,15 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
-import { readAllWorkspaceDirectories } from "@/lib/workspace-listing";
-import { RefsProvider } from "@/lib/workspace-refs";
-import type { Row, Table } from "@/lib/workspace-rows";
-import { wt } from "@/locales/workspace";
+import { readAllLibraryDirectories } from "@/lib/library-listing";
+import { RefsProvider } from "@/lib/library-refs";
+import type { Row, Table } from "@/lib/library-rows";
+import { wt } from "@/locales/library";
 import { rowField, tableFixture } from "@/test/row-fixtures";
 import { BoardView } from "./board-view";
 import { computeSelectionStats } from "./grid";
-import { FilterToolbar } from "@/components/workspace/view-controls";
-import { useTableTools } from "@/components/workspace/definition";
+import { FilterToolbar } from "@/components/library/view-controls";
+import { useTableTools } from "@/components/library/definition";
 
 afterEach(() => {
   cleanup();
@@ -286,7 +286,7 @@ describe("Wave 1B polish: selection aggregation, horizontal filter toolbar, boar
     });
   });
 
-  it("paginates readAllWorkspaceDirectories past 200 directories without dropping top-level folders", async () => {
+  it("paginates readAllLibraryDirectories past 200 directories without dropping top-level folders", async () => {
     const page1 = Array.from({ length: 200 }, (_, i) => ({
       nodeID: `dir_${i + 1}`,
       parentID: "dir_1",
@@ -310,7 +310,7 @@ describe("Wave 1B polish: selection aggregation, horizontal filter toolbar, boar
       return ok(after ? page2 : page1);
     });
 
-    const all = await readAllWorkspaceDirectories();
+    const all = await readAllLibraryDirectories();
     expect(seenAfter).toEqual([undefined, "dir_200"]);
     expect(all).toHaveLength(201);
     expect(all.some((item) => item.path === "/TopFolder")).toBe(true);

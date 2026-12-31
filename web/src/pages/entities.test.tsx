@@ -26,7 +26,7 @@ vi.mock("@/lib/auth", () => ({
   useSession: () => ({ isAdmin: mockSession.isAdmin, localAdministrator: mockSession.isAdmin }),
   canReadChannel: () => true,
   canWriteChannel: () => mockSession.isAdmin,
-  canViewWorkspacePlugins: () => false,
+  canViewLibraryPlugins: () => false,
 }));
 
 vi.mock("@/components/plugins/entity-detail-panels", () => ({

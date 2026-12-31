@@ -701,7 +701,7 @@ func (s *Service) handleIdentityLabels(c *gin.Context) {
 // handleIdentityReferences lists Library documents and table rows referencing an identity URI.
 //
 //	@Summary		List identity references
-//	@Description	Requires administrator authority or an API key with workspaceRead and read access to the URI's Channel (instance links are denied). Unauthorized Channels return 404 to avoid disclosing existence. Authorizes directly from the parsed identity URI without requiring a persisted identities row. List Library documents and table rows referencing this identity, paginated stably by (nodeID, fieldID, rowID). When includePerson=true and the identity belongs to a Person, aggregates references across all caller-authorized linked accounts of that Person.
+//	@Description	Requires administrator authority or an API key with libraryRead and read access to the URI's Channel (instance links are denied). Unauthorized Channels return 404 to avoid disclosing existence. Authorizes directly from the parsed identity URI without requiring a persisted identities row. List Library documents and table rows referencing this identity, paginated stably by (nodeID, fieldID, rowID). When includePerson=true and the identity belongs to a Person, aggregates references across all caller-authorized linked accounts of that Person.
 //	@ID				listIdentityReferences
 //	@Tags			Entity
 //	@Produce		json
@@ -720,7 +720,7 @@ func (s *Service) handleIdentityLabels(c *gin.Context) {
 //	@Security		CookieAuth
 //	@Router			/api/v1/identities/references [get]
 func (s *Service) handleIdentityReferences(c *gin.Context) {
-	if s.workspace == nil {
+	if s.library == nil {
 		basehttp.Fail(c, errors.ErrUnavailable)
 		return
 	}
@@ -751,9 +751,9 @@ func (s *Service) handleIdentityReferences(c *gin.Context) {
 	}
 	rows, pagination, err := readList(c, page, func(p model.Page) ([]model.IdentityReference, error) {
 		if len(targetURIs) == 1 {
-			return s.workspace.IdentityReferences(c.Request.Context(), canonical, p)
+			return s.library.IdentityReferences(c.Request.Context(), canonical, p)
 		}
-		return s.workspace.IdentityReferencesMany(c.Request.Context(), targetURIs, p)
+		return s.library.IdentityReferencesMany(c.Request.Context(), targetURIs, p)
 	}, func(v model.IdentityReference) string {
 		return model.IdentityRefPosition(v.NodeID, v.FieldID, v.RowID)
 	})
@@ -814,7 +814,7 @@ func contentCoverageResp(c model.IdentityContentCoverage) IdentityContentCoverag
 // handleIdentityContent aggregates cross-module content linked to an identity across up to 6 sources.
 //
 //	@Summary		List identity related content
-//	@Description	Requires administrator authority or an API key with read access to the URI's Channel (instance links are rejected with 403; unauthorized channels return 404). Aggregates deduplicated related content across documents, table rows (requires workspaceRead), built-in chats (admin only), live runs (admin only), automations (admin only), and backed-up files. Authorization and redaction projections run before keyword filtering and pagination. Never writes on read.
+//	@Description	Requires administrator authority or an API key with read access to the URI's Channel (instance links are rejected with 403; unauthorized channels return 404). Aggregates deduplicated related content across documents, table rows (requires libraryRead), built-in chats (admin only), live runs (admin only), automations (admin only), and backed-up files. Authorization and redaction projections run before keyword filtering and pagination. Never writes on read.
 //	@ID				listIdentityContent
 //	@Tags			Entity
 //	@Produce		json

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatTranscript } from "@/components/chat-transcript";
 import { client, type Message } from "@/lib/api";
-import { extractMorningURIs, MorningRefsBoundary } from "@/lib/workspace-refs";
+import { extractMorningURIs, MorningRefsBoundary } from "@/lib/library-refs";
 import Markdown from "./markdown";
 
 const validID = "file_0000000000e008000000000004";
@@ -299,7 +299,7 @@ describe("Markdown without channelID (model and report output)", () => {
     expect(posted).toEqual([[aliceURI, bobURI]]);
   });
 
-  it("turns standalone Library paths into clickable /workspace links when resolveWorkspacePaths is enabled without touching code or API paths", () => {
+  it("turns standalone Library paths into clickable /library links when resolveLibraryPaths is enabled without touching code or API paths", () => {
     const onNavigate = vi.fn();
     const md = [
       "报告已生成：/collections/Discord/产品群/2026-12-09_分析报告，附表见 /reports/Weekly.data。",
@@ -308,21 +308,21 @@ describe("Markdown without channelID (model and report output)", () => {
     ].join("\n");
 
     const { container } = render(
-      <Markdown text={md} variant="document" resolveWorkspacePaths onNavigate={onNavigate} />,
+      <Markdown text={md} variant="document" resolveLibraryPaths onNavigate={onNavigate} />,
     );
 
     const reportLink = screen.getByRole("link", { name: "/collections/Discord/产品群/2026-12-09_分析报告" });
     expect(reportLink.getAttribute("href")).toBe(
-      `/workspace?path=${encodeURIComponent("/collections/Discord/产品群/2026-12-09_分析报告")}`,
+      `/library?path=${encodeURIComponent("/collections/Discord/产品群/2026-12-09_分析报告")}`,
     );
     fireEvent.click(reportLink);
     expect(onNavigate).toHaveBeenCalledWith(
-      `/workspace?path=${encodeURIComponent("/collections/Discord/产品群/2026-12-09_分析报告")}`,
+      `/library?path=${encodeURIComponent("/collections/Discord/产品群/2026-12-09_分析报告")}`,
     );
 
     const tableLink = screen.getByRole("link", { name: "/reports/Weekly.data" });
     expect(tableLink.getAttribute("href")).toBe(
-      `/workspace?path=${encodeURIComponent("/reports/Weekly.data")}`,
+      `/library?path=${encodeURIComponent("/reports/Weekly.data")}`,
     );
 
     expect(container.querySelector("code")?.textContent).toBe("/collections/code/ignored");
@@ -350,7 +350,7 @@ describe("Markdown without channelID (model and report output)", () => {
     expect(container.textContent).toContain("的发言.");
   });
 
-  it("renders @[Name](morning://...) with 16px avatar and @[Title](workspace://...) via EntityMentionChip without raw URIs or stray @", () => {
+  it("renders @[Name](morning://...) with 16px avatar and @[Title](library://...) via EntityMentionChip without raw URIs or stray @", () => {
     const aliceURI = "morning://channels/work/contacts/alice";
     const { container } = render(
       <Markdown
@@ -365,7 +365,7 @@ describe("Markdown without channelID (model and report output)", () => {
             },
           },
         }}
-        text={`Ask @[Alice Chen](${aliceURI}) about @[Q4 Plan v2](workspace://Projects/Q4%20Plan%20%28v2%29.md).`}
+        text={`Ask @[Alice Chen](${aliceURI}) about @[Q4 Plan v2](library://Projects/Q4%20Plan%20%28v2%29.md).`}
       />,
     );
 
@@ -380,11 +380,26 @@ describe("Markdown without channelID (model and report output)", () => {
     expect(fileChip).toBeTruthy();
     expect(fileChip?.textContent).toContain("Q4 Plan v2");
     const fileLink = withinLinkHref(fileChip);
-    expect(fileLink).toBe(`/workspace?${new URLSearchParams({ path: "/Projects/Q4 Plan (v2).md" }).toString()}`);
+    expect(fileLink).toBe(`/library?${new URLSearchParams({ path: "/Projects/Q4 Plan (v2).md" }).toString()}`);
 
     expect(container.textContent).not.toContain("morning://");
-    expect(container.textContent).not.toContain("workspace://");
+    expect(container.textContent).not.toContain("library://");
     expect(container.textContent).not.toContain("@");
+  });
+
+  it("keeps read-only fallback rendering for historical @[Title](workspace://...) links in old chat messages", () => {
+    const { container } = render(
+      <Markdown
+        text="Legacy ref @[Old Guide](workspace://Projects/Old%20Guide.md) should still link to Library."
+      />,
+    );
+
+    const fileChip = container.querySelector<HTMLElement>('[data-mention-kind="file"]');
+    expect(fileChip).toBeTruthy();
+    expect(fileChip?.textContent).toContain("Old Guide");
+    const fileLink = withinLinkHref(fileChip);
+    expect(fileLink).toBe(`/library?${new URLSearchParams({ path: "/Projects/Old Guide.md" }).toString()}`);
+    expect(container.textContent).not.toContain("workspace://");
   });
 
   it("blocks remote images and strips raw script/svg HTML when blockRemoteImages is true", () => {

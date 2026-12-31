@@ -279,7 +279,7 @@ func TestExecJobsShutdown(t *testing.T) {
 		pid := ready()
 		f.service.Close()
 		execjobtest.Gone(t, pid)
-		f.service = New(f.store, f.catalog, f.runtime, f.workspace, f.service.directory)
+		f.service = New(f.store, f.catalog, f.runtime, f.library, f.service.directory)
 		f.service.SetAutoApprove(true)
 		t.Cleanup(f.service.Close)
 		f.runtime.SetExecResolver(f.service)

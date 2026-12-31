@@ -19,7 +19,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/errors"
 )
@@ -28,7 +28,7 @@ func TestAnalyzeMapGrainDayWeekMonthIncrementalExpansionAndDeterministicSet(t *t
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-grain-test")
 		if err != nil {
 			t.Fatal(err)
@@ -255,7 +255,7 @@ func TestAnalyzeMapGrainSessionExistingRowInjectionAndMultiChunkUnitReduce(t *te
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-crm")
 		if err != nil {
 			t.Fatal(err)
@@ -355,7 +355,7 @@ func TestAnalyzeMapClosedSelectNormalizationAndSlimOutput(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-select-norm")
 		if err != nil {
 			t.Fatal(err)
@@ -640,7 +640,7 @@ func TestAnalyzeMapWorkUnitBudgetCapAndIncrementalWithoutCancelCommit(t *testing
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-budget-cancel")
 		if err != nil {
 			t.Fatal(err)
@@ -741,7 +741,7 @@ func TestAnalyzeMapFieldsUpdateOnlyBackfillAndValidation(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-backfill")
 		if err != nil {
 			t.Fatal(err)
@@ -835,7 +835,7 @@ func TestAnalyzeMapGrainDayHalfSplitPartialFailureAndFullRecovery(t *testing.T) 
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-split-day")
 		if err != nil {
 			t.Fatal(err)
@@ -1588,7 +1588,7 @@ func TestAnalyzeMapWorkUnitBudgetDynamicHalfSplit(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-budget-bucketed")
 			if err != nil {
 				t.Fatal(err)
@@ -1722,8 +1722,8 @@ func TestAnalyzeMapWorkUnitBudgetDynamicHalfSplit(t *testing.T) {
 	})
 }
 
-type serialProbeWorkspace struct {
-	analyze.WorkspaceTables
+type serialProbeLibrary struct {
+	analyze.LibraryTables
 	activeInserts        atomic.Int32
 	maxConcurrentInserts atomic.Int32
 	insertCalls          atomic.Int32
@@ -1732,7 +1732,7 @@ type serialProbeWorkspace struct {
 	overlapOnce          sync.Once
 }
 
-func (w *serialProbeWorkspace) Insert(ctx context.Context, target, input jsontext.Value, headerID string) (model.WorkspaceWriteResult, error) {
+func (w *serialProbeLibrary) Insert(ctx context.Context, target, input jsontext.Value, headerID string) (model.LibraryWriteResult, error) {
 	cur := w.activeInserts.Add(1)
 	for {
 		prev := w.maxConcurrentInserts.Load()
@@ -1763,14 +1763,14 @@ func (w *serialProbeWorkspace) Insert(ctx context.Context, target, input jsontex
 		}
 	}
 doInsert:
-	return w.WorkspaceTables.Insert(ctx, target, input, headerID)
+	return w.LibraryTables.Insert(ctx, target, input, headerID)
 }
 
 func TestAnalyzeMapFreeConcurrentCommitSerialized(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-free-race")
 		if err != nil {
 			t.Fatal(err)
@@ -1807,8 +1807,8 @@ func TestAnalyzeMapFreeConcurrentCommitSerialized(t *testing.T) {
 		}
 
 		var chunksCompleted atomic.Int32
-		probeWS := &serialProbeWorkspace{
-			WorkspaceTables: ws,
+		probeWS := &serialProbeLibrary{
+			LibraryTables:   ws,
 			chunksCompleted: &chunksCompleted,
 			overlapDetected: make(chan struct{}),
 		}
@@ -1869,7 +1869,7 @@ func TestAnalyzeMapSingleSessionBucketed200WorkUnitPreflightRejects(t *testing.T
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "discord", "analyze-bucketed-200")
 		if err != nil {
 			t.Fatal(err)

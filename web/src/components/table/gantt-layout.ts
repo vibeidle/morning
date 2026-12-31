@@ -1,4 +1,4 @@
-import type { FieldInfo } from "@/lib/workspace-rows";
+import type { FieldInfo } from "@/lib/library-rows";
 import { addDaysToDayKey, diffDayKeys, formatDayKey, parseDayKey, shiftDateValueByDays, weekStartDayKey } from "./calendar-layout";
 
 export type GanttScale = "day" | "week" | "month" | "quarter" | "year";

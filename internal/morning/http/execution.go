@@ -369,7 +369,7 @@ func (s *Service) handleRun(c *gin.Context) {
 		}
 	}
 	for _, target := range detail.Targets {
-		out.Targets = append(out.Targets, ExecutionTargetResp{Ref: WorkspaceBindingDTO{NodeID: string(target.Ref.NodeID), AdmissionPath: target.Ref.AdmissionPath}, RowID: string(target.RowID)})
+		out.Targets = append(out.Targets, ExecutionTargetResp{Ref: LibraryBindingDTO{NodeID: string(target.Ref.NodeID), AdmissionPath: target.Ref.AdmissionPath}, RowID: string(target.RowID)})
 	}
 	if detail.HasMoreSteps && len(detail.Steps) > 0 {
 		out.StepsPagination.HasMoreAfter = true

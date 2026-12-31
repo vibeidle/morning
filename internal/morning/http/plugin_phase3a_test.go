@@ -121,7 +121,7 @@ func TestPhase3ALayer2FullBindingFormulaAndPatchConfig(t *testing.T) {
 			return w
 		}
 
-		if w := do(http.MethodPost, "/api/v1/workspace/tables/"+string(tbl1ID)+"/rows/query", `{}`, "plugin:local-bindings"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "binding_required") {
+		if w := do(http.MethodPost, "/api/v1/library/tables/"+string(tbl1ID)+"/rows/query", `{}`, "plugin:local-bindings"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "binding_required") {
 			t.Fatalf("manifest default config must NOT grant table access: got %d %s", w.Code, w.Body.String())
 		}
 		if w := do(http.MethodGet, "/api/v1/channels/"+string(ch1.ID), "", "plugin:local-bindings"); w.Code != http.StatusForbidden {
@@ -147,7 +147,7 @@ func TestPhase3ALayer2FullBindingFormulaAndPatchConfig(t *testing.T) {
 		if w := do(http.MethodPatch, "/api/v1/plugins/local-bindings/config", unconfirmedPatch, ""); w.Code != http.StatusOK {
 			t.Fatalf("PATCH config = %d %s", w.Code, w.Body.String())
 		}
-		if w := do(http.MethodPost, "/api/v1/workspace/tables/"+string(tbl1ID)+"/rows/query", `{}`, "plugin:local-bindings"); w.Code != http.StatusForbidden {
+		if w := do(http.MethodPost, "/api/v1/library/tables/"+string(tbl1ID)+"/rows/query", `{}`, "plugin:local-bindings"); w.Code != http.StatusForbidden {
 			t.Fatalf("plugin without library.read must return 403: got %d %s", w.Code, w.Body.String())
 		}
 		if w := do(http.MethodPatch, "/api/v1/plugins/local-bindings/config", unconfirmedPatch, ""); w.Code != http.StatusConflict {
@@ -162,16 +162,16 @@ func TestPhase3ALayer2FullBindingFormulaAndPatchConfig(t *testing.T) {
 		if err := writeTestFile(dir, "plugin.json", readPermBytes); err != nil {
 			t.Fatal(err)
 		}
-		if w := do(http.MethodPost, "/api/v1/workspace/tables/"+string(tbl1ID)+"/rows/query", `{}`, "plugin:local-bindings"); w.Code != http.StatusForbidden {
+		if w := do(http.MethodPost, "/api/v1/library/tables/"+string(tbl1ID)+"/rows/query", `{}`, "plugin:local-bindings"); w.Code != http.StatusForbidden {
 			t.Fatalf("unapproved library.read upgrade must return 403 approval_required: got %d %s", w.Code, w.Body.String())
 		}
 		if w := do(http.MethodPost, "/api/v1/plugins/local-bindings/approve", `{}`, ""); w.Code != http.StatusOK {
 			t.Fatalf("approve library.read upgrade = %d %s", w.Code, w.Body.String())
 		}
-		if w := do(http.MethodPost, "/api/v1/workspace/tables/"+string(tbl1ID)+"/rows/query", `{}`, "plugin:local-bindings"); w.Code != http.StatusOK {
+		if w := do(http.MethodPost, "/api/v1/library/tables/"+string(tbl1ID)+"/rows/query", `{}`, "plugin:local-bindings"); w.Code != http.StatusOK {
 			t.Fatalf("library.read plugin table query must succeed: got %d %s", w.Code, w.Body.String())
 		}
-		if w := do(http.MethodPost, "/api/v1/workspace/tables/"+string(tbl1ID)+"/rows", `{"rows":[{"Title":"Blocked Write"}]}`, "plugin:local-bindings"); w.Code != http.StatusForbidden {
+		if w := do(http.MethodPost, "/api/v1/library/tables/"+string(tbl1ID)+"/rows", `{"rows":[{"Title":"Blocked Write"}]}`, "plugin:local-bindings"); w.Code != http.StatusForbidden {
 			t.Fatalf("read-only library.read plugin must reject writes: got %d %s", w.Code, w.Body.String())
 		}
 		if w := do(http.MethodGet, "/api/v1/channels/"+string(ch1.ID), "", "plugin:local-bindings"); w.Code != http.StatusOK {
@@ -192,7 +192,7 @@ func TestPhase3ALayer2FullBindingFormulaAndPatchConfig(t *testing.T) {
 		if w := do(http.MethodPost, "/api/v1/plugins/local-bindings/approve", `{}`, ""); w.Code != http.StatusOK {
 			t.Fatalf("approve library.write upgrade = %d %s", w.Code, w.Body.String())
 		}
-		if w := do(http.MethodPost, "/api/v1/workspace/tables/"+string(tbl1ID)+"/rows", `{"rows":[{"Title":"Allowed Write"}]}`, "plugin:local-bindings"); w.Code != http.StatusOK {
+		if w := do(http.MethodPost, "/api/v1/library/tables/"+string(tbl1ID)+"/rows", `{"rows":[{"Title":"Allowed Write"}]}`, "plugin:local-bindings"); w.Code != http.StatusOK {
 			t.Fatalf("library.write plugin must allow table insert: got %d %s", w.Code, w.Body.String())
 		}
 

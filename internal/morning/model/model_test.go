@@ -121,7 +121,7 @@ func TestPersistedModelTagsAndStorageUsage(t *testing.T) {
 		reflect.TypeFor[PluginPoolBinding](),
 		reflect.TypeFor[RunAssignment](),
 		reflect.TypeFor[ChatRunDelivery](),
-		reflect.TypeFor[WorkspaceTableView](),
+		reflect.TypeFor[LibraryTableView](),
 	} {
 		for field := range typ.Fields() {
 			if !field.IsExported() {
@@ -170,13 +170,13 @@ func TestExpandedModelWireJSON(t *testing.T) {
 			}
 		}
 	}
-	snap := PluginSnapshot{Package: "pkg", Name: "fn", Pool: WorkspaceBinding{NodeID: "node_1"}}
+	snap := PluginSnapshot{Package: "pkg", Name: "fn", Pool: LibraryBinding{NodeID: "node_1"}}
 	assertKeys(t, snap, "package", "name", "pool")
 
 	bound := BoundAutomationAction{}
 	bound.Tool = "pkg.fn"
 	bound.Kind = "tool"
-	bound.Pool = WorkspaceBinding{NodeID: "node_1"}
+	bound.Pool = LibraryBinding{NodeID: "node_1"}
 	assertKeys(t, bound, "tool", "kind", "pool")
 
 	sub := SubmessageData{Name: "tool"}
@@ -197,7 +197,7 @@ func TestExpandedModelWireJSON(t *testing.T) {
 	tv.Layout = "table"
 	assertKeys(t, tv, "id", "name", "layout")
 
-	opt := WorkspaceCreatedOption{FieldID: "field_1"}
+	opt := LibraryCreatedOption{FieldID: "field_1"}
 	opt.ID = "opt_1"
 	opt.Name = "Open"
 	opt.Color = "blue"

@@ -38,39 +38,39 @@ type TableFieldOp struct {
 		Kind   string         `json:"kind"`
 		Config jsontext.Value `json:"config"`
 	} `json:"to"`
-	ReplacementPrimary *string                 `json:"replacementPrimary"`
-	OptionOps          []jsontext.Value        `json:"optionOps"`
-	Primary            jsontext.Value          `json:"primary"`
-	Indexes            []TableIndex            `json:"indexes"`
-	FullText           []base.WorkspaceFieldID `json:"fullText"`
-	RecordPage         jsontext.Value          `json:"recordPage"`
+	ReplacementPrimary *string               `json:"replacementPrimary"`
+	OptionOps          []jsontext.Value      `json:"optionOps"`
+	Primary            jsontext.Value        `json:"primary"`
+	Indexes            []TableIndex          `json:"indexes"`
+	FullText           []base.LibraryFieldID `json:"fullText"`
+	RecordPage         jsontext.Value        `json:"recordPage"`
 }
 
 // TableOptionOp is one validated option dictionary operation.
 type TableOptionOp struct {
-	Op     string                 `json:"op"`
-	ID     base.WorkspaceOptionID `json:"id"`
-	Into   base.WorkspaceOptionID `json:"into"`
-	Name   *string                `json:"name"`
-	Color  *string                `json:"color"`
-	Before jsontext.Value         `json:"before"`
+	Op     string               `json:"op"`
+	ID     base.LibraryOptionID `json:"id"`
+	Into   base.LibraryOptionID `json:"into"`
+	Name   *string              `json:"name"`
+	Color  *string              `json:"color"`
+	Before jsontext.Value       `json:"before"`
 }
 
-// WorkspacePublicError preserves a field diagnostic at a transport boundary without turning storage failures into input errors.
-func WorkspacePublicError(err error) error {
-	if reason := WorkspaceBusinessError(err); reason != nil {
+// LibraryPublicError preserves a field diagnostic at a transport boundary without turning storage failures into input errors.
+func LibraryPublicError(err error) error {
+	if reason := LibraryBusinessError(err); reason != nil {
 		return reason
 	}
 	return err
 }
 
-// WorkspaceBusinessError extracts or converts a domain workspace failure or table diagnostic into a public WorkspaceError.
-func WorkspaceBusinessError(err error) *WorkspaceError {
-	if e, ok := stderrors.AsType[*WorkspaceError](err); ok {
+// LibraryBusinessError extracts or converts a domain library failure or table diagnostic into a public LibraryError.
+func LibraryBusinessError(err error) *LibraryError {
+	if e, ok := stderrors.AsType[*LibraryError](err); ok {
 		return e
 	}
 	if d, ok := stderrors.AsType[*TableDiagnostic](err); ok {
-		e := &WorkspaceError{
+		e := &LibraryError{
 			Code:           d.Code,
 			Message:        d.Message,
 			FieldPath:      string(d.FieldPath),
@@ -96,7 +96,7 @@ func WorkspaceBusinessError(err error) *WorkspaceError {
 					page.NextCursor = OptionPosition(e.TableID, e.FieldID, e.DefinitionETag, *next).Cursor()
 					e.Hint = fmt.Sprintf("Showing options %d…%d of %d. Continue with table.schema using tableID as table, [fieldID] as fields and optionsPage.nextCursor as cursor.", page.Offset+1, *next, page.Total)
 				} else {
-					page.DetailsRef = "/api/v1/workspace/tables/" + string(e.TableID)
+					page.DetailsRef = "/api/v1/library/tables/" + string(e.TableID)
 				}
 			}
 			e.OptionsPage = &page
@@ -106,30 +106,30 @@ func WorkspaceBusinessError(err error) *WorkspaceError {
 	return nil
 }
 
-func fieldEditFailure(at jsontext.Pointer, message string) *WorkspaceError {
-	return &WorkspaceError{Code: "invalid_field", Message: message, FieldPath: string(at)}
+func fieldEditFailure(at jsontext.Pointer, message string) *LibraryError {
+	return &LibraryError{Code: "invalid_field", Message: message, FieldPath: string(at)}
 }
 
 func closedEditObject(raw jsontext.Value, required, optional string) (map[string]jsontext.Value, error) {
 	var obj map[string]jsontext.Value
 	if raw.Kind() != '{' || json.Unmarshal(raw, &obj) != nil {
-		return nil, WorkspaceFailure("invalid_field", "Expected an object with unique members")
+		return nil, LibraryFailure("invalid_field", "Expected an object with unique members")
 	}
 	names := strings.Fields(required + " " + optional)
 	for key, v := range obj {
 		if !slices.Contains(names, key) {
-			return nil, WorkspaceFailure("invalid_field", "Unexpected member: "+key)
+			return nil, LibraryFailure("invalid_field", "Unexpected member: "+key)
 		}
 		if v.Kind() == 'n' {
-			return nil, WorkspaceFailure("invalid_field", "Unexpected or null member: "+key)
+			return nil, LibraryFailure("invalid_field", "Unexpected or null member: "+key)
 		}
 		if key == "requestID" && (v.Kind() != '"' || string(v) == `""`) {
-			return nil, WorkspaceFailure("invalid_field", "Expected a requestID")
+			return nil, LibraryFailure("invalid_field", "Expected a requestID")
 		}
 	}
 	for key := range strings.FieldsSeq(required) {
 		if len(obj[key]) == 0 {
-			return nil, WorkspaceFailure("invalid_field", "Missing member: "+key)
+			return nil, LibraryFailure("invalid_field", "Missing member: "+key)
 		}
 	}
 	return obj, nil
@@ -248,7 +248,7 @@ func ResolveFieldEdit(raw jsontext.Value) (req TableFieldEdit, ops []TableFieldO
 		return req, nil, false, err
 	}
 	if err := json.Unmarshal(raw, &req, json.RejectUnknownMembers(true)); err != nil {
-		return req, nil, false, WorkspaceFailure("invalid_field", "Wrong member or value type")
+		return req, nil, false, LibraryFailure("invalid_field", "Wrong member or value type")
 	}
 	if req.IfDefinitionETag == "" {
 		return req, nil, false, fieldEditFailure("/ifDefinitionETag", "Explicit definition edits require a definition ETag")
@@ -258,13 +258,13 @@ func ResolveFieldEdit(raw jsontext.Value) (req TableFieldEdit, ops []TableFieldO
 		return req, nil, false, err
 	}
 	if len(compact) > MaxTableDefinitionBytes {
-		return req, nil, false, WorkspaceLimit("definition", "bytes", len(compact), MaxTableDefinitionBytes)
+		return req, nil, false, LibraryLimit("definition", "bytes", len(compact), MaxTableDefinitionBytes)
 	}
 	if len(req.Ops) < 1 {
-		return req, nil, false, WorkspaceLimit("definition", "operations", len(req.Ops), 1)
+		return req, nil, false, LibraryLimit("definition", "operations", len(req.Ops), 1)
 	}
 	if len(req.Ops) > 100 {
-		return req, nil, false, WorkspaceLimit("definition", "operations", len(req.Ops), 100)
+		return req, nil, false, LibraryLimit("definition", "operations", len(req.Ops), 100)
 	}
 	ops = make([]TableFieldOp, len(req.Ops))
 	for i, input := range req.Ops {
@@ -283,7 +283,7 @@ func ResolveFieldEdit(raw jsontext.Value) (req TableFieldEdit, ops []TableFieldO
 		return req, nil, false, fieldEditFailure("/ifTableMatch", "dropTable requires the whole-table guard; expectedPath is drop-only")
 	}
 	if req.Preview && req.Force {
-		return req, nil, false, WorkspaceFailure("invalid_field", "A preview cannot force a destructive edit")
+		return req, nil, false, LibraryFailure("invalid_field", "A preview cannot force a destructive edit")
 	}
 	if req.Force && req.IfTableMatch == nil {
 		return req, nil, false, fieldEditFailure("/ifTableMatch", "force:true requires the reviewed whole-table guard in ifTableMatch")

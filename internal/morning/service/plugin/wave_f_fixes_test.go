@@ -348,46 +348,46 @@ func TestPatchPluginSettingsNativeReplacementSentinel(t *testing.T) {
 
 		stNative, err := f.service.PatchPluginSettings(f.ctx, jsontext.Value(`{
 			"replacementOrder": {
-				"workspace": ["$native"]
+				"library": ["$native"]
 			}
 		}`))
 		if err != nil {
 			t.Fatalf("PatchPluginSettings $native: %v", err)
 		}
-		if !slices.Equal(stNative.ReplacementOrder["workspace"], []string{model.PluginReplacementNative}) {
-			t.Fatalf("expected workspace=[$native], got %+v", stNative.ReplacementOrder)
+		if !slices.Equal(stNative.ReplacementOrder["library"], []string{model.PluginReplacementNative}) {
+			t.Fatalf("expected library=[$native], got %+v", stNative.ReplacementOrder)
 		}
 
 		loaded, err := f.service.GetPluginSettings(f.ctx)
 		if err != nil {
 			t.Fatalf("GetPluginSettings: %v", err)
 		}
-		if !slices.Equal(loaded.ReplacementOrder["workspace"], []string{model.PluginReplacementNative}) {
+		if !slices.Equal(loaded.ReplacementOrder["library"], []string{model.PluginReplacementNative}) {
 			t.Fatalf("persisted native sentinel lost: %+v", loaded.ReplacementOrder)
 		}
 
 		stPkgNamedNative, err := f.service.PatchPluginSettings(f.ctx, jsontext.Value(`{
 			"replacementOrder": {
-				"workspace": ["native", "other"]
+				"library": ["native", "other"]
 			}
 		}`))
 		if err != nil {
 			t.Fatalf("PatchPluginSettings package named native: %v", err)
 		}
-		if !slices.Equal(stPkgNamedNative.ReplacementOrder["workspace"], []string{"native", "other"}) {
+		if !slices.Equal(stPkgNamedNative.ReplacementOrder["library"], []string{"native", "other"}) {
 			t.Fatalf("expected package named native preserved distinctly from $native, got %+v", stPkgNamedNative.ReplacementOrder)
 		}
 
 		stReset, err := f.service.PatchPluginSettings(f.ctx, jsontext.Value(`{
 			"replacementOrder": {
-				"workspace": null
+				"library": null
 			}
 		}`))
 		if err != nil {
 			t.Fatalf("PatchPluginSettings reset null: %v", err)
 		}
-		if _, exists := stReset.ReplacementOrder["workspace"]; exists {
-			t.Fatalf("expected workspace key deleted on null reset, got %+v", stReset.ReplacementOrder)
+		if _, exists := stReset.ReplacementOrder["library"]; exists {
+			t.Fatalf("expected library key deleted on null reset, got %+v", stReset.ReplacementOrder)
 		}
 	})
 }

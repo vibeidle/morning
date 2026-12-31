@@ -58,7 +58,7 @@ type Service struct {
 	storages      StorageService
 	catalog       CatalogService
 	mcp           MCPService
-	workspace     WorkspaceService
+	library       LibraryService
 	plugins       PluginService
 	pluginViews   PluginViewService
 	views         ViewService
@@ -108,7 +108,7 @@ type Deps struct {
 	Storages       StorageService
 	Catalog        CatalogService
 	MCP            MCPService
-	Workspace      WorkspaceService
+	Library        LibraryService
 	Plugins        PluginService
 	PluginViews    PluginViewService
 	Views          ViewService
@@ -157,7 +157,7 @@ func New(deps Deps) (*Service, error) {
 		storages:       deps.Storages,
 		catalog:        deps.Catalog,
 		mcp:            deps.MCP,
-		workspace:      deps.Workspace,
+		library:        deps.Library,
 		plugins:        deps.Plugins,
 		pluginViews:    deps.PluginViews,
 		views:          deps.Views,

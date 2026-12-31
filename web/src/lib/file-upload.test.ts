@@ -2,7 +2,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { ApiError, client } from "./api";
 import { mediaTypeForMime, uploadDropError, uploadFile, useComposerUploadQueue } from "./file-upload";
 

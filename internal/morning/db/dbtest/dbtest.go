@@ -55,15 +55,15 @@ func Run(t *testing.T, test func(*testing.T, *db.Store, *database.Handle)) {
 	t.Helper()
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		store := db.New(h)
-		SeedWorkspaceDirectories(t, store)
+		SeedLibraryDirectories(t, store)
 		test(t, store, h)
 	})
 }
 
-// SeedWorkspaceDirectories creates the ordinary folders shared by existing workspace fixtures.
-func SeedWorkspaceDirectories(t *testing.T, store *db.Store) {
+// SeedLibraryDirectories creates the ordinary folders shared by existing library fixtures.
+func SeedLibraryDirectories(t *testing.T, store *db.Store) {
 	t.Helper()
-	if err := store.WorkspaceWrite(t.Context(), func(tx *db.WorkspaceTx) error {
+	if err := store.LibraryWrite(t.Context(), func(tx *db.LibraryTx) error {
 		for _, name := range []string{"/data", "/topic", "/session"} {
 			if _, err := tx.EnsureDirectory(name); err != nil {
 				return err
@@ -71,7 +71,7 @@ func SeedWorkspaceDirectories(t *testing.T, store *db.Store) {
 		}
 		return nil
 	}); err != nil {
-		t.Fatal("seed ordinary workspace fixture directories:", err)
+		t.Fatal("seed ordinary library fixture directories:", err)
 	}
 }
 
@@ -80,7 +80,7 @@ func RunSQLite(t *testing.T, test func(*testing.T, *db.Store, *database.Handle))
 	t.Helper()
 	databasetest.RunSQLite(t, func(t *testing.T, h *database.Handle) {
 		store := db.New(h)
-		SeedWorkspaceDirectories(t, store)
+		SeedLibraryDirectories(t, store)
 		test(t, store, h)
 	})
 }

@@ -19,7 +19,7 @@ interface ResolvedEntityPanel {
   title: string;
 }
 
-/** Renders inline `entity.detail` plugin panels (all enabled for admins; workspace-visible for eligible non-admins). */
+/** Renders inline `entity.detail` plugin panels (all enabled for admins; all-visible for eligible non-admins). */
 export function EntityDetailPanels({
   identityURI,
   source,

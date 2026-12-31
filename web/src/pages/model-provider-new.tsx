@@ -35,7 +35,7 @@ import {
 import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 export default function ModelProviderNewPage() {
   useLocale();

@@ -20,7 +20,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/internal/morning/transcript"
 	"github.com/vibeidle/morning/internal/workflow"
@@ -82,7 +82,7 @@ func (c *countingLedgerChannels) ListMessages(ctx context.Context, _ base.Channe
 	return model.MessagePage{Items: items}, nil
 }
 
-func createLegacy7ColLedgerTable(t *testing.T, ctx context.Context, ws *workspace.Service, path string) {
+func createLegacy7ColLedgerTable(t *testing.T, ctx context.Context, ws *library.Service, path string) {
 	t.Helper()
 	body := fmt.Sprintf(`{
 		"path": %q,
@@ -101,7 +101,7 @@ func createLegacy7ColLedgerTable(t *testing.T, ctx context.Context, ws *workspac
 	}
 }
 
-func createPerspectiveTable(t *testing.T, ctx context.Context, ws *workspace.Service, path string) base.WorkspaceNodeID {
+func createPerspectiveTable(t *testing.T, ctx context.Context, ws *library.Service, path string) base.LibraryNodeID {
 	t.Helper()
 	body := fmt.Sprintf(`{
 		"path": %q,
@@ -128,7 +128,7 @@ func TestAnalyzeMapV09WaveB_ACB1_IsolationFastPathEmptyGuardAndUntrackedWarning(
 
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-wb-acb1")
 		if err != nil {
 			t.Fatal(err)
@@ -358,7 +358,7 @@ func TestAnalyzeMapV09WaveB_ACB2_TodayTruncationPointGapPoisonNoPermanentForceAn
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-wb-s1s2")
 			if err != nil {
 				t.Fatal(err)
@@ -472,7 +472,7 @@ func TestAnalyzeMapV09WaveB_ACB2_TodayTruncationPointGapPoisonNoPermanentForceAn
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-wb-s2s4")
 			if err != nil {
 				t.Fatal(err)
@@ -563,7 +563,7 @@ func TestAnalyzeMapV09WaveB_ACB2_TodayTruncationPointGapPoisonNoPermanentForceAn
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-wb-val")
 			if err != nil {
 				t.Fatal(err)
@@ -637,7 +637,7 @@ func TestAnalyzeMapV09WaveB_ACB3_BudgetSuffixBackupMultiSubrangeStep4AndDateFilt
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-wb-acb3a")
 			if err != nil {
 				t.Fatal(err)
@@ -801,7 +801,7 @@ func TestAnalyzeMapV09WaveB_ACB3_BudgetSuffixBackupMultiSubrangeStep4AndDateFilt
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-wb-acb3b")
 			if err != nil {
 				t.Fatal(err)
@@ -913,7 +913,7 @@ func TestAnalyzeMapV09WaveB_ACB3_BudgetSuffixBackupMultiSubrangeStep4AndDateFilt
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-wb-acb3c")
 			if err != nil {
 				t.Fatal(err)
@@ -969,7 +969,7 @@ func TestAnalyzeMapV09WaveB_ACB3_BudgetSuffixBackupMultiSubrangeStep4AndDateFilt
 				t.Fatalf("expected 1st subrange booked in ledger, got %+v", outCap.Incremental)
 			}
 
-			failWS := &targetInsertFailingWorkspace{WorkspaceTables: ws, failTargetSubstring: "WriteFailTopics"}
+			failWS := &targetInsertFailingLibrary{LibraryTables: ws, failTargetSubstring: "WriteFailTopics"}
 			failTable := "/collections/WeChat/V09B/WriteFailTopics"
 			createPerspectiveTable(t, adminCtx, ws, failTable)
 			svcFail := analyze.New(chStub, stubModels{}, llmStub, failWS, nil, nil)
@@ -990,16 +990,16 @@ func TestAnalyzeMapV09WaveB_ACB3_BudgetSuffixBackupMultiSubrangeStep4AndDateFilt
 	})
 }
 
-type targetInsertFailingWorkspace struct {
-	analyze.WorkspaceTables
+type targetInsertFailingLibrary struct {
+	analyze.LibraryTables
 	failTargetSubstring string
 }
 
-func (w *targetInsertFailingWorkspace) Insert(ctx context.Context, target, input jsontext.Value, headerID string) (model.WorkspaceWriteResult, error) {
+func (w *targetInsertFailingLibrary) Insert(ctx context.Context, target, input jsontext.Value, headerID string) (model.LibraryWriteResult, error) {
 	if strings.Contains(string(target), w.failTargetSubstring) {
-		return model.WorkspaceWriteResult{}, errors.ErrInternal.New("simulated target table write failure")
+		return model.LibraryWriteResult{}, errors.ErrInternal.New("simulated target table write failure")
 	}
-	return w.WorkspaceTables.Insert(ctx, target, input, headerID)
+	return w.LibraryTables.Insert(ctx, target, input, headerID)
 }
 
 func TestAnalyzeMapV09WaveB_ReviewM1_ClearTargetInvalidatesStaleLedgerCoverage(t *testing.T) {
@@ -1009,7 +1009,7 @@ func TestAnalyzeMapV09WaveB_ReviewM1_ClearTargetInvalidatesStaleLedgerCoverage(t
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m1-poison")
 			if err != nil {
 				t.Fatal(err)
@@ -1150,7 +1150,7 @@ func TestAnalyzeMapV09WaveB_ReviewM1_ClearTargetInvalidatesStaleLedgerCoverage(t
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m1-refill")
 			if err != nil {
 				t.Fatal(err)
@@ -1233,7 +1233,7 @@ func TestAnalyzeMapV09WaveB_ReviewM2_SessionIDPreservesTrailingWhitespace(t *tes
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m2-sess")
 		if err != nil {
 			t.Fatal(err)
@@ -1286,7 +1286,7 @@ func TestAnalyzeMapV09WaveB_ReviewM3_LedgerRejectsFieldsBackfill(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m3-fields")
 		if err != nil {
 			t.Fatal(err)
@@ -1330,7 +1330,7 @@ func TestAnalyzeMapV09WaveB_ReviewM4_PartialReuseRunTotalsScopedToCurrentCall(t 
 		t.Cleanup(engine.Close)
 
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m4-flow")
 		if err != nil {
 			t.Fatal(err)
@@ -1424,7 +1424,7 @@ func TestAnalyzeMapV09WaveB_ReviewM5_RegistryPreWriteValidationCorrectable(t *te
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m5-reg")
 		if err != nil {
 			t.Fatal(err)
@@ -1507,7 +1507,7 @@ func TestAnalyzeMapV09WaveB_ReviewM5_RegistryPreWriteValidationCorrectable(t *te
 			}
 		}
 
-		failWS := &targetInsertFailingWorkspace{WorkspaceTables: ws, failTargetSubstring: "FailWriteReg"}
+		failWS := &targetInsertFailingLibrary{LibraryTables: ws, failTargetSubstring: "FailWriteReg"}
 		failTable := "/collections/WeChat/V09M5/FailWriteReg"
 		createPerspectiveTable(t, adminCtx, ws, failTable)
 		svcFail := analyze.New(chStub, stubModels{}, llmStub, failWS, nil, nil)
@@ -1540,7 +1540,7 @@ func TestAnalyzeMapV09WaveB_OpusFinalGate_M1_ClearThenForceInvalidatesStaleCover
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-opus-m1a")
 			if err != nil {
 				t.Fatal(err)
@@ -1616,7 +1616,7 @@ func TestAnalyzeMapV09WaveB_OpusFinalGate_M1_ClearThenForceInvalidatesStaleCover
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-opus-m1b")
 			if err != nil {
 				t.Fatal(err)
@@ -1709,7 +1709,7 @@ func TestAnalyzeMapV09WaveB_OpusFinalGate_M2_S1TodayEmptyAnd10MinMargin(t *testi
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-opus-m2a")
 			if err != nil {
 				t.Fatal(err)
@@ -1779,7 +1779,7 @@ func TestAnalyzeMapV09WaveB_OpusFinalGate_M2_S1TodayEmptyAnd10MinMargin(t *testi
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-opus-m2b")
 			if err != nil {
 				t.Fatal(err)
@@ -1860,7 +1860,7 @@ func TestAnalyzeMapV09WaveB_MissingTableAndLedgerNotFoundCorrectable(t *testing.
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-notfound-reg")
 		if err != nil {
 			t.Fatal(err)
@@ -1961,7 +1961,7 @@ func TestAnalyzeMapV09WaveB_MissingTableAndLedgerNotFoundCorrectable(t *testing.
 			t.Fatalf("reduce invalid filter error must be correctable=true, got err=%v", reduceFilterErr)
 		}
 
-		wsErrStub := &workspaceErrorInsertStub{WorkspaceTables: ws, failTargetSubstring: "PostWriteWSErr"}
+		wsErrStub := &libraryErrorInsertStub{LibraryTables: ws, failTargetSubstring: "PostWriteWSErr"}
 		wsErrTable := "/collections/WeChat/V09NF/PostWriteWSErr"
 		createPerspectiveTable(t, adminCtx, ws, wsErrTable)
 		svcPostFail := analyze.New(chStub, stubModels{}, llmStub, wsErrStub, nil, nil)
@@ -1979,10 +1979,10 @@ func TestAnalyzeMapV09WaveB_MissingTableAndLedgerNotFoundCorrectable(t *testing.
 		})
 		_, postWSErr := regPostFail.Execute(execCtx, resolvedPostMap, rawPostWrite, false, false)
 		if postWSErr == nil {
-			t.Fatalf("expected post-write WorkspaceError")
+			t.Fatalf("expected post-write LibraryError")
 		}
 		if gotKind := errors.Describe(postWSErr).Kind; gotKind == errors.Internal {
-			t.Fatalf("post-write WorkspaceError must NOT leak as Internal, got %v", postWSErr)
+			t.Fatalf("post-write LibraryError must NOT leak as Internal, got %v", postWSErr)
 		}
 		if agenttool.IsCorrectable(postWSErr) {
 			t.Fatalf("post-write failure must NOT be classified as correctable=true, got %v", postWSErr)
@@ -1990,16 +1990,16 @@ func TestAnalyzeMapV09WaveB_MissingTableAndLedgerNotFoundCorrectable(t *testing.
 	})
 }
 
-type workspaceErrorInsertStub struct {
-	analyze.WorkspaceTables
+type libraryErrorInsertStub struct {
+	analyze.LibraryTables
 	failTargetSubstring string
 }
 
-func (w *workspaceErrorInsertStub) Insert(ctx context.Context, target, input jsontext.Value, headerID string) (model.WorkspaceWriteResult, error) {
+func (w *libraryErrorInsertStub) Insert(ctx context.Context, target, input jsontext.Value, headerID string) (model.LibraryWriteResult, error) {
 	if strings.Contains(string(target), w.failTargetSubstring) {
-		return model.WorkspaceWriteResult{}, model.WorkspaceFailure("invalid_field", "simulated post-write workspace failure")
+		return model.LibraryWriteResult{}, model.LibraryFailure("invalid_field", "simulated post-write library failure")
 	}
-	return w.WorkspaceTables.Insert(ctx, target, input, headerID)
+	return w.LibraryTables.Insert(ctx, target, input, headerID)
 }
 
 type milliValidatingLedgerChannels struct {
@@ -2060,7 +2060,7 @@ func TestAnalyzeMapV09WaveB_SubMillisecondStartAlignedForMillisecondChannel(t *t
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "telegram", "v09-milli-edge")
 			if err != nil {
 				t.Fatal(err)
@@ -2175,7 +2175,7 @@ func TestAnalyzeMapV09WaveB_SubMillisecondStartAlignedForMillisecondChannel(t *t
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "telegram", "v09-milli-zero")
 			if err != nil {
 				t.Fatal(err)

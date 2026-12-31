@@ -29,7 +29,7 @@ type activePluginScope struct {
 	readOnly         bool
 	viewerNonAdmin   bool
 	agentRule        bool
-	templateTableIDs map[base.WorkspaceNodeID]bool
+	templateTableIDs map[base.LibraryNodeID]bool
 	secretValues     []string
 }
 
@@ -61,7 +61,7 @@ type enteredPlugin struct {
 	publicAgentCfg   jsontext.Value
 	secretValues     []string
 	effectivePerms   model.PluginPermissionSet
-	templateTableIDs map[base.WorkspaceNodeID]bool
+	templateTableIDs map[base.LibraryNodeID]bool
 }
 
 // EnterPlugin is the single authoritative entry point into a plugin's execution scope (SPEC 2.2B).
@@ -164,9 +164,9 @@ func (s *Service) enterPlugin(ctx context.Context, pkg string, opts enterPluginO
 		slotScope.Writable = false
 	}
 
-	templateTableIDs := map[base.WorkspaceNodeID]bool{}
+	templateTableIDs := map[base.LibraryNodeID]bool{}
 	if s.store != nil {
-		if tErr := s.store.WorkspaceRead(admittedCtx, func(tx *db.WorkspaceTx) error {
+		if tErr := s.store.LibraryRead(admittedCtx, func(tx *db.LibraryTx) error {
 			bindings, bErr := tx.PluginTemplates(pkg, "")
 			if bErr != nil {
 				return bErr

@@ -33,7 +33,7 @@ func (s *Store) PluginPackages(ctx context.Context, after string, limit int) ([]
 	return rows, err
 }
 
-func (w *WorkspaceTx) PluginPackage(name string) (model.PluginPackage, error) {
+func (w *LibraryTx) PluginPackage(name string) (model.PluginPackage, error) {
 	var row model.PluginPackage
 	err := w.tx.Where("name = ?", name).First(&row).Error
 	return row, lookupError(err)
@@ -48,7 +48,7 @@ func skippedPluginName(name string, skip []map[string]struct{}) bool {
 	return false
 }
 
-func (w *WorkspaceTx) CheckPluginNames(candidate model.PluginManifest, skip ...map[string]struct{}) error {
+func (w *LibraryTx) CheckPluginNames(candidate model.PluginManifest, skip ...map[string]struct{}) error {
 	var others []model.PluginPackage
 	if err := w.tx.Select("name", "manifest").Where("name <> ?", candidate.Name).Find(&others).Error; err != nil {
 		return err
@@ -75,7 +75,7 @@ func (w *WorkspaceTx) CheckPluginNames(candidate model.PluginManifest, skip ...m
 // On conflict, all host-managed columns (origin, approved_by, auto_update_policy,
 // visibility_override, forked_from_json, approved_capabilities_json, accepted_mounts_json,
 // pinned_pages_json, secret_keys_json) and user_config are strictly preserved.
-func (w *WorkspaceTx) SavePlugin(row model.PluginPackage, bundle model.PluginBundle, skip ...map[string]struct{}) error {
+func (w *LibraryTx) SavePlugin(row model.PluginPackage, bundle model.PluginBundle, skip ...map[string]struct{}) error {
 	if bundle.Manifest.Name != "" {
 		if err := w.CheckPluginNames(bundle.Manifest, skip...); err != nil {
 			return err
@@ -93,7 +93,7 @@ func (w *WorkspaceTx) SavePlugin(row model.PluginPackage, bundle model.PluginBun
 // InsertDiscoveredLocalPlugin registers a newly discovered managed directory plugin (either local
 // or an installed package verified via .morning-meta.json) without racing against concurrent
 // install or uninstall transitions (ON CONFLICT (name) DO NOTHING).
-func (w *WorkspaceTx) InsertDiscoveredLocalPlugin(row model.PluginPackage) (bool, error) {
+func (w *LibraryTx) InsertDiscoveredLocalPlugin(row model.PluginPackage) (bool, error) {
 	if row.Origin == "" {
 		row.Origin = model.PluginOriginLocal
 	}
@@ -103,7 +103,7 @@ func (w *WorkspaceTx) InsertDiscoveredLocalPlugin(row model.PluginPackage) (bool
 
 // RefreshDisabledPluginMetadata updates only manifest and digest for a disabled package
 // without altering enabled state or capability approval records.
-func (w *WorkspaceTx) RefreshDisabledPluginMetadata(name string, manifest sqltype.JSON, digest string) error {
+func (w *LibraryTx) RefreshDisabledPluginMetadata(name string, manifest sqltype.JSON, digest string) error {
 	return w.tx.Model(&model.PluginPackage{}).Where("name = ? AND enabled = false", name).Updates(map[string]any{
 		"manifest":   manifest,
 		"digest":     digest,
@@ -112,7 +112,7 @@ func (w *WorkspaceTx) RefreshDisabledPluginMetadata(name string, manifest sqltyp
 }
 
 // UpdatePluginSourceRevision silently refreshes source_revision for an unchanged digest check (e.g. GitHub subdir).
-func (w *WorkspaceTx) UpdatePluginSourceRevision(name, revision string) error {
+func (w *LibraryTx) UpdatePluginSourceRevision(name, revision string) error {
 	return w.tx.Model(&model.PluginPackage{}).Where("name = ?", name).Updates(map[string]any{
 		"source_revision": revision,
 		"updated_at":      sqltype.NormalizeTime(time.Now()),
@@ -120,7 +120,7 @@ func (w *WorkspaceTx) UpdatePluginSourceRevision(name, revision string) error {
 }
 
 // UpdatePluginSourceRevisionIfMatch atomically refreshes source_revision only when the stored installation snapshot still matches.
-func (w *WorkspaceTx) UpdatePluginSourceRevisionIfMatch(name, expectedEpoch, expectedSpec, expectedRevision, expectedDigest, nextRevision string) (bool, error) {
+func (w *LibraryTx) UpdatePluginSourceRevisionIfMatch(name, expectedEpoch, expectedSpec, expectedRevision, expectedDigest, nextRevision string) (bool, error) {
 	res := w.tx.Model(&model.PluginPackage{}).
 		Where("name = ? AND epoch = ? AND source_spec = ? AND source_revision = ? AND digest = ?", name, expectedEpoch, expectedSpec, expectedRevision, expectedDigest).
 		Updates(map[string]any{
@@ -131,7 +131,7 @@ func (w *WorkspaceTx) UpdatePluginSourceRevisionIfMatch(name, expectedEpoch, exp
 }
 
 // SavePluginPreferences persists per-plugin autoUpdatePolicy and visibilityOverride preferences.
-func (w *WorkspaceTx) SavePluginPreferences(name string, autoUpdatePolicy, visibilityOverride *string) error {
+func (w *LibraryTx) SavePluginPreferences(name string, autoUpdatePolicy, visibilityOverride *string) error {
 	updates := map[string]any{
 		"updated_at": sqltype.NormalizeTime(time.Now()),
 	}
@@ -152,7 +152,7 @@ func (w *WorkspaceTx) SavePluginPreferences(name string, autoUpdatePolicy, visib
 }
 
 // SavePluginConfig persists or clears administrator configuration overrides for an installed package row.
-func (w *WorkspaceTx) SavePluginConfig(name string, userConfig sqltype.JSON) error {
+func (w *LibraryTx) SavePluginConfig(name string, userConfig sqltype.JSON) error {
 	return w.tx.Model(&model.PluginPackage{}).Where("name = ?", name).Updates(map[string]any{
 		"user_config": userConfig,
 		"updated_at":  sqltype.NormalizeTime(time.Now()),
@@ -160,7 +160,7 @@ func (w *WorkspaceTx) SavePluginConfig(name string, userConfig sqltype.JSON) err
 }
 
 // SavePluginConfigState atomically persists administrator configuration overrides and monotonic writeOnly key history.
-func (w *WorkspaceTx) SavePluginConfigState(name string, userConfig, secretKeys sqltype.JSON) error {
+func (w *LibraryTx) SavePluginConfigState(name string, userConfig, secretKeys sqltype.JSON) error {
 	return w.tx.Model(&model.PluginPackage{}).Where("name = ?", name).Updates(map[string]any{
 		"user_config":      userConfig,
 		"secret_keys_json": secretKeys,
@@ -169,12 +169,12 @@ func (w *WorkspaceTx) SavePluginConfigState(name string, userConfig, secretKeys 
 }
 
 // SavePluginSecretState updates user_config and secret_keys_json during monotonic writeOnly reconciliation.
-func (w *WorkspaceTx) SavePluginSecretState(name string, userConfig, secretKeys sqltype.JSON) error {
+func (w *LibraryTx) SavePluginSecretState(name string, userConfig, secretKeys sqltype.JSON) error {
 	return w.SavePluginConfigState(name, userConfig, secretKeys)
 }
 
 // SavePluginSecretKeys updates only secret_keys_json without touching user_config (M1 concurrent-safe refresh).
-func (w *WorkspaceTx) SavePluginSecretKeys(name string, secretKeys sqltype.JSON) error {
+func (w *LibraryTx) SavePluginSecretKeys(name string, secretKeys sqltype.JSON) error {
 	return w.tx.Model(&model.PluginPackage{}).Where("name = ?", name).Updates(map[string]any{
 		"secret_keys_json": secretKeys,
 		"updated_at":       sqltype.NormalizeTime(time.Now()),
@@ -182,7 +182,7 @@ func (w *WorkspaceTx) SavePluginSecretKeys(name string, secretKeys sqltype.JSON)
 }
 
 // SavePluginApproval persists host-confirmed capability approval metadata and updates the active lifecycle state.
-func (w *WorkspaceTx) SavePluginApproval(name, approvedBy string, approvedCaps, manifest sqltype.JSON, digest, epoch string, enabled bool) error {
+func (w *LibraryTx) SavePluginApproval(name, approvedBy string, approvedCaps, manifest sqltype.JSON, digest, epoch string, enabled bool) error {
 	updates := map[string]any{
 		"approved_by":                approvedBy,
 		"approved_capabilities_json": approvedCaps,
@@ -198,7 +198,7 @@ func (w *WorkspaceTx) SavePluginApproval(name, approvedBy string, approvedCaps, 
 }
 
 // SavePluginMounts persists host-confirmed panel and action mount approvals.
-func (w *WorkspaceTx) SavePluginMounts(name string, acceptedMounts sqltype.JSON) error {
+func (w *LibraryTx) SavePluginMounts(name string, acceptedMounts sqltype.JSON) error {
 	return w.tx.Model(&model.PluginPackage{}).Where("name = ?", name).Updates(map[string]any{
 		"accepted_mounts_json": acceptedMounts,
 		"updated_at":           sqltype.NormalizeTime(time.Now()),
@@ -206,7 +206,7 @@ func (w *WorkspaceTx) SavePluginMounts(name string, acceptedMounts sqltype.JSON)
 }
 
 // SavePluginPinnedPages persists sidebar-pinned page IDs for a package.
-func (w *WorkspaceTx) SavePluginPinnedPages(name string, pinnedPages sqltype.JSON) error {
+func (w *LibraryTx) SavePluginPinnedPages(name string, pinnedPages sqltype.JSON) error {
 	return w.tx.Model(&model.PluginPackage{}).Where("name = ?", name).Updates(map[string]any{
 		"pinned_pages_json": pinnedPages,
 		"updated_at":        sqltype.NormalizeTime(time.Now()),
@@ -214,7 +214,7 @@ func (w *WorkspaceTx) SavePluginPinnedPages(name string, pinnedPages sqltype.JSO
 }
 
 // RefreshBuiltinPackage updates persisted metadata for an existing built-in row without changing its lifecycle state or host-managed columns.
-func (w *WorkspaceTx) RefreshBuiltinPackage(row model.PluginPackage) error {
+func (w *LibraryTx) RefreshBuiltinPackage(row model.PluginPackage) error {
 	return w.tx.Model(&model.PluginPackage{}).Where("name = ?", row.Name).Updates(map[string]any{
 		"origin":              model.PluginOriginBuiltin,
 		"manifest":            row.Manifest,
@@ -231,7 +231,7 @@ func (w *WorkspaceTx) RefreshBuiltinPackage(row model.PluginPackage) error {
 
 // EnsureBuiltinPackage inserts a built-in package row if absent or updates its non-lifecycle metadata if present,
 // so SQL joins on plugin_packages (such as plugin-owned automation scheduling) match on first startup.
-func (w *WorkspaceTx) EnsureBuiltinPackage(row model.PluginPackage) error {
+func (w *LibraryTx) EnsureBuiltinPackage(row model.PluginPackage) error {
 	now := sqltype.NormalizeTime(time.Now())
 	if row.CreatedAt.IsZero() {
 		row.CreatedAt = now
@@ -259,7 +259,7 @@ func (w *WorkspaceTx) EnsureBuiltinPackage(row model.PluginPackage) error {
 
 // RemovePlugin deletes code, plugin-owned automations, plugin-owned bots (detaching user references),
 // plugin KV state, search documents, and plugin skill overlays.
-func (w *WorkspaceTx) RemovePlugin(name string) ([]BotDisableTxResult, error) {
+func (w *LibraryTx) RemovePlugin(name string) ([]BotDisableTxResult, error) {
 	if err := w.DeletePluginAutomations(name); err != nil {
 		return nil, err
 	}
@@ -288,7 +288,7 @@ func (w *WorkspaceTx) RemovePlugin(name string) ([]BotDisableTxResult, error) {
 }
 
 // CancelPluginWork settles admitted but not-started work before a lifecycle change commits.
-func (w *WorkspaceTx) CancelPluginWork(name string) error {
+func (w *LibraryTx) CancelPluginWork(name string) error {
 	var rows []model.EventExecution
 	if err := w.tx.Where("status IN ?", []string{"queued", "retrying", "deferred", "run_failed"}).Find(&rows).Error; err != nil {
 		return err
@@ -308,13 +308,13 @@ func (w *WorkspaceTx) CancelPluginWork(name string) error {
 	return nil
 }
 
-func (w *WorkspaceTx) deletePluginDocuments(name string) error {
+func (w *LibraryTx) deletePluginDocuments(name string) error {
 	prefix := "plugin:" + name + ":"
 	return w.DeleteSearchObjects("kind = ? AND substr(key,1,?) = ?", "plugin", len(prefix), prefix)
 }
 
 // IndexPlugin refreshes the public document projection without changing installed code.
-func (w *WorkspaceTx) IndexPlugin(row model.PluginPackage, bundle model.PluginBundle) error {
+func (w *LibraryTx) IndexPlugin(row model.PluginPackage, bundle model.PluginBundle) error {
 	if err := w.deletePluginDocuments(row.Name); err != nil {
 		return err
 	}
@@ -334,7 +334,7 @@ func (w *WorkspaceTx) IndexPlugin(row model.PluginPackage, bundle model.PluginBu
 }
 
 // ReloadPlugin publishes validated live-directory bytes and their index without overwriting a newer installation.
-func (w *WorkspaceTx) ReloadPlugin(previous model.PluginPackage, bundle model.PluginBundle, digest string, skip ...map[string]struct{}) error {
+func (w *LibraryTx) ReloadPlugin(previous model.PluginPackage, bundle model.PluginBundle, digest string, skip ...map[string]struct{}) error {
 	var current model.PluginPackage
 	if err := w.tx.First(&current, "name = ?", previous.Name).Error; err != nil {
 		return err
@@ -373,8 +373,8 @@ func (s *Store) PluginService(ctx context.Context, pkg, name string) (model.Plug
 	return row, err
 }
 
-// PluginServices returns persisted managed service rows inside an active WorkspaceTx.
-func (w *WorkspaceTx) PluginServices(pkg string) ([]model.PluginService, error) {
+// PluginServices returns persisted managed service rows inside an active LibraryTx.
+func (w *LibraryTx) PluginServices(pkg string) ([]model.PluginService, error) {
 	rows := []model.PluginService{}
 	q := w.tx
 	if pkg != "" {
@@ -384,22 +384,22 @@ func (w *WorkspaceTx) PluginServices(pkg string) ([]model.PluginService, error) 
 	return rows, err
 }
 
-// PluginService returns one persisted managed service row inside an active WorkspaceTx.
-func (w *WorkspaceTx) PluginService(pkg, name string) (model.PluginService, error) {
+// PluginService returns one persisted managed service row inside an active LibraryTx.
+func (w *LibraryTx) PluginService(pkg, name string) (model.PluginService, error) {
 	var row model.PluginService
 	err := w.tx.Where("package = ? AND name = ?", pkg, name).First(&row).Error
 	return row, lookupError(err)
 }
 
 // CountPluginServices returns the number of persisted managed services for pkg.
-func (w *WorkspaceTx) CountPluginServices(pkg string) (int64, error) {
+func (w *LibraryTx) CountPluginServices(pkg string) (int64, error) {
 	var count int64
 	err := w.tx.Model(&model.PluginService{}).Where("package = ?", pkg).Count(&count).Error
 	return count, err
 }
 
 // SavePluginService inserts or updates a managed service specification by composite key (package, name).
-func (w *WorkspaceTx) SavePluginService(row model.PluginService) error {
+func (w *LibraryTx) SavePluginService(row model.PluginService) error {
 	now := sqltype.NormalizeTime(row.UpdatedAt)
 	if now.IsZero() {
 		now = sqltype.NormalizeTime(time.Now())
@@ -424,7 +424,7 @@ func (w *WorkspaceTx) SavePluginService(row model.PluginService) error {
 }
 
 // SetPluginServiceDesiredState updates desired_state (and optionally approved_digest when non-empty) for one service.
-func (w *WorkspaceTx) SetPluginServiceDesiredState(pkg, name, desiredState, approvedDigest string, now time.Time) (bool, error) {
+func (w *LibraryTx) SetPluginServiceDesiredState(pkg, name, desiredState, approvedDigest string, now time.Time) (bool, error) {
 	updates := map[string]any{
 		"desired_state": desiredState,
 		"updated_at":    sqltype.NormalizeTime(now),
@@ -437,7 +437,7 @@ func (w *WorkspaceTx) SetPluginServiceDesiredState(pkg, name, desiredState, appr
 }
 
 // StopAllPluginServices marks every managed service belonging to pkg as desired_state = 'stopped'.
-func (w *WorkspaceTx) StopAllPluginServices(pkg string, now time.Time) error {
+func (w *LibraryTx) StopAllPluginServices(pkg string, now time.Time) error {
 	return w.tx.Model(&model.PluginService{}).Where("package = ?", pkg).Updates(map[string]any{
 		"desired_state": model.PluginServiceDesiredStopped,
 		"updated_at":    sqltype.NormalizeTime(now),
@@ -445,7 +445,7 @@ func (w *WorkspaceTx) StopAllPluginServices(pkg string, now time.Time) error {
 }
 
 // RefreshRunningPluginServicesDigest atomically updates approved_digest for all desired_state = 'running' services of pkg.
-func (w *WorkspaceTx) RefreshRunningPluginServicesDigest(pkg, digest string, now time.Time) error {
+func (w *LibraryTx) RefreshRunningPluginServicesDigest(pkg, digest string, now time.Time) error {
 	return w.tx.Model(&model.PluginService{}).
 		Where("package = ? AND desired_state = ?", pkg, model.PluginServiceDesiredRunning).
 		Updates(map[string]any{

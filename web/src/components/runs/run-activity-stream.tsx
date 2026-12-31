@@ -50,7 +50,7 @@ function formatReceiptError(errVal: unknown): string {
   return fieldPath ? `${base} (${fieldPath})` : base;
 }
 
-/** extractSoftReceiptError detects uncommitted/failed workspace write receipts wrapped inside succeeded tool entries. */
+/** extractSoftReceiptError detects uncommitted/failed library write receipts wrapped inside succeeded tool entries. */
 export function extractSoftReceiptError(node: TraceNode): string | undefined {
   const out = unwrapToolOutput(node.output);
   if (!isPlainObject(out)) return undefined;

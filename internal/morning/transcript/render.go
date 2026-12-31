@@ -23,7 +23,7 @@ const (
 
 // OpenRowHint supplies compact existing row context to prompts so cross-chunk updates can reference existing rows.
 type OpenRowHint struct {
-	RowID  base.WorkspaceRowID
+	RowID  base.LibraryRowID
 	Kind   string
 	Title  string
 	Status string

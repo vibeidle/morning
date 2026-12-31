@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestWorkspaceSearchAndMessageSource(t *testing.T) {
+func TestLibrarySearchAndMessageSource(t *testing.T) {
 	t.Parallel()
 	var gotSource string
 	var gotSearch struct {
@@ -19,7 +19,7 @@ func TestWorkspaceSearchAndMessageSource(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method + " " + r.URL.Path {
-		case http.MethodPost + " /api/v1/workspace/search":
+		case http.MethodPost + " /api/v1/library/search":
 			if err := json.UnmarshalRead(r.Body, &gotSearch); err != nil {
 				t.Errorf("decode search: %v", err)
 			}
@@ -40,14 +40,14 @@ func TestWorkspaceSearchAndMessageSource(t *testing.T) {
 	}
 	t.Cleanup(client.Close)
 
-	searchPage, err := client.WorkspaceSearch(t.Context(), WorkspaceSearchOptions{
+	searchPage, err := client.LibrarySearch(t.Context(), LibrarySearchOptions{
 		Limit: 15,
 		Query: "needle",
 		Kinds: []string{"document"},
 		Path:  "/doc.md",
 	})
 	if err != nil {
-		t.Fatalf("WorkspaceSearch: %v", err)
+		t.Fatalf("LibrarySearch: %v", err)
 	}
 	if gotSearch.Query != "needle" || gotSearch.Path != "/doc.md" || gotSearch.Limit != 15 || len(searchPage.Items) != 1 {
 		t.Fatalf("unexpected search call/result: req=%+v page=%+v", gotSearch, searchPage)

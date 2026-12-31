@@ -232,7 +232,7 @@ function ExternalChannelOnboarding({
             allChannelsReadOnly: false,
             channelPermissions: [],
             morningAccess: false,
-            workspaceRead: false,
+            libraryRead: false,
             status: 1,
           },
         }),

@@ -1,7 +1,7 @@
 import { Page, PageHeader } from "@/components/layout/app-layout";
 import { AboutSettingsPanel } from "@/components/settings/about-panel";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 export default function AdminAboutPage() {
   useLocale();

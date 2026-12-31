@@ -7,7 +7,7 @@ import { chromium, expect } from "@playwright/test";
 const { MORNING_HOME, WEB_UPLOAD_ORIGIN, WEB_UPLOAD_KEY, WEB_UPLOAD_BROWSER_DOC } = process.env;
 assert.match(MORNING_HOME ?? "", /^\/tmp\/morning-985-[^/]+\/home$/);
 assert.match(WEB_UPLOAD_ORIGIN ?? "", /^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/);
-assert.match(WEB_UPLOAD_BROWSER_DOC ?? "", /^\/workspace\?path=%2Fw4-browser\.md$/);
+assert.match(WEB_UPLOAD_BROWSER_DOC ?? "", /^\/library\?path=%2Fw4-browser\.md$/);
 const screenshot = await readFile(join(MORNING_HOME, "browser-paste.png"));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const browser = await chromium.launch({ channel: "chrome", headless: true });

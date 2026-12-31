@@ -21,7 +21,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	entityservice "github.com/vibeidle/morning/internal/morning/service/entity"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/errors"
 )
@@ -43,8 +43,8 @@ func TestIdentityReferencesHTTPPaginationAndAuth(t *testing.T) {
 			t.Fatal(err)
 		}
 		aliceURI := uri.FormatIdentityURI(string(ch.ID), model.IdentityKindContact, "org/alice")
-		ws := workspace.New(store, nil)
-		docRes, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{
+		ws := library.New(store, nil)
+		docRes, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{
 			Path:        "/data/memo.md",
 			Content:     "See [Alice](" + aliceURI + ").\n",
 			IfNoneMatch: "*",
@@ -77,12 +77,12 @@ func TestIdentityReferencesHTTPPaginationAndAuth(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := &Service{
-			auth:      authentication,
-			accounts:  entityRefAccountsStub{},
-			keys:      entityRefKeysStub{},
-			jwt:       entityRefJWTStub{},
-			entities:  entityservice.New(store),
-			workspace: ws,
+			auth:     authentication,
+			accounts: entityRefAccountsStub{},
+			keys:     entityRefKeysStub{},
+			jwt:      entityRefJWTStub{},
+			entities: entityservice.New(store),
+			library:  ws,
 		}
 		s.engine = gin.New()
 		s.initAPIRouter()
@@ -185,7 +185,7 @@ func TestIdentityReferencesPreviewFieldsAndRedaction(t *testing.T) {
 		allowedMsgURI := uri.FormatMessageURI(string(chAllowed.ID), "crm_grp@group", "m10")
 		allowedSessURI := uri.FormatSessionURI(string(chAllowed.ID), "crm_grp@group")
 
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ws.SetRedactionKey([]byte("preview-fields-test-redaction-key"))
 
 		createRes, err := ws.CreateTable(adminCtx, jsontext.Value(`{
@@ -211,14 +211,14 @@ func TestIdentityReferencesPreviewFieldsAndRedaction(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fieldIDByName := map[string]base.WorkspaceFieldID{}
+		fieldIDByName := map[string]base.LibraryFieldID{}
 		for _, f := range tblRead.Fields {
 			fieldIDByName[f.Name] = f.ID
 		}
 
 		viewPatch, _ := json.Marshal(map[string]any{
 			"ifViewETag": tblRead.DefaultView.ViewETag,
-			"fieldOrder": []base.WorkspaceFieldID{
+			"fieldOrder": []base.LibraryFieldID{
 				fieldIDByName["客户群"],
 				fieldIDByName["备注"],
 				fieldIDByName["阶段"],
@@ -230,7 +230,7 @@ func TestIdentityReferencesPreviewFieldsAndRedaction(t *testing.T) {
 				fieldIDByName["会话"],
 				fieldIDByName["来源消息"],
 			},
-			"hidden": []base.WorkspaceFieldID{
+			"hidden": []base.LibraryFieldID{
 				fieldIDByName["来源消息"],
 				fieldIDByName["金额"],
 			},
@@ -263,7 +263,7 @@ func TestIdentityReferencesPreviewFieldsAndRedaction(t *testing.T) {
 				Subject:            "key_reader",
 				Kind:               auth.APIKey,
 				APIKeyID:           "key_reader",
-				WorkspaceRead:      true,
+				LibraryRead:        true,
 				ChannelPermissions: []base.ChannelPermission{{ChannelID: string(chAllowed.ID), ReadOnly: true}},
 			},
 		}
@@ -279,12 +279,12 @@ func TestIdentityReferencesPreviewFieldsAndRedaction(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := &Service{
-			auth:      authentication,
-			accounts:  entityRefAccountsStub{},
-			keys:      entityRefKeysStub{},
-			jwt:       entityRefJWTStub{},
-			entities:  entityservice.New(store),
-			workspace: ws,
+			auth:     authentication,
+			accounts: entityRefAccountsStub{},
+			keys:     entityRefKeysStub{},
+			jwt:      entityRefJWTStub{},
+			entities: entityservice.New(store),
+			library:  ws,
 		}
 		s.engine = gin.New()
 		s.initAPIRouter()
@@ -432,7 +432,7 @@ func TestIdentityReferencesUnauthorizedSourceChannelSuppressesPlainText(t *testi
 		secretMsgURI := uri.FormatMessageURI(string(chB.ID), "secret_room", "m_secret_1")
 		secretSessURI := uri.FormatSessionURI(string(chB.ID), "secret_room_2")
 
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ws.SetRedactionKey([]byte("m1-plain-text-redaction-key"))
 
 		createRes, err := ws.CreateTable(adminCtx, jsontext.Value(`{
@@ -483,14 +483,14 @@ func TestIdentityReferencesUnauthorizedSourceChannelSuppressesPlainText(t *testi
 				Subject:            "key_a_only",
 				Kind:               auth.APIKey,
 				APIKeyID:           "key_a_only",
-				WorkspaceRead:      true,
+				LibraryRead:        true,
 				ChannelPermissions: []base.ChannelPermission{{ChannelID: string(chA.ID), ReadOnly: true}},
 			},
 			"scoped-both": {
-				Subject:       "key_both",
-				Kind:          auth.APIKey,
-				APIKeyID:      "key_both",
-				WorkspaceRead: true,
+				Subject:     "key_both",
+				Kind:        auth.APIKey,
+				APIKeyID:    "key_both",
+				LibraryRead: true,
 				ChannelPermissions: []base.ChannelPermission{
 					{ChannelID: string(chA.ID), ReadOnly: true},
 					{ChannelID: string(chB.ID), ReadOnly: true},
@@ -509,12 +509,12 @@ func TestIdentityReferencesUnauthorizedSourceChannelSuppressesPlainText(t *testi
 			t.Fatal(err)
 		}
 		s := &Service{
-			auth:      authentication,
-			accounts:  entityRefAccountsStub{},
-			keys:      entityRefKeysStub{},
-			jwt:       entityRefJWTStub{},
-			entities:  entityservice.New(store),
-			workspace: ws,
+			auth:     authentication,
+			accounts: entityRefAccountsStub{},
+			keys:     entityRefKeysStub{},
+			jwt:      entityRefJWTStub{},
+			entities: entityservice.New(store),
+			library:  ws,
 		}
 		s.engine = gin.New()
 		s.initAPIRouter()

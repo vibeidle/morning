@@ -53,7 +53,7 @@ func TestWebHistoryWindowProbe(t *testing.T) {
 	}
 	defer response.Body.Close()
 	spec, err := io.ReadAll(response.Body)
-	if err != nil || response.StatusCode != 200 || !strings.Contains(string(spec), `"/api/v1/workspace/files"`) || !strings.Contains(string(spec), `"/api/v1/workspace/tables"`) {
+	if err != nil || response.StatusCode != 200 || !strings.Contains(string(spec), `"/api/v1/library/files"`) || !strings.Contains(string(spec), `"/api/v1/library/tables"`) {
 		t.Fatalf("instance OpenAPI missing Library: %v status=%d", err, response.StatusCode)
 	}
 	_, source, _, ok := runtime.Caller(0)
@@ -81,7 +81,7 @@ func TestWebHistoryWindowProbe(t *testing.T) {
 	}
 	defer window.Close()
 	probe := webPluginProbe{t, window}
-	if err := window.Page().LoadURL(webPreviewOrigin + "/workspace"); err != nil {
+	if err := window.Page().LoadURL(webPreviewOrigin + "/library"); err != nil {
 		t.Fatal(err)
 	}
 	rowAction := fmt.Sprintf(`document.querySelector(%q)`, fmt.Sprintf(`button[aria-label^=%q]`, labels.RowMenu+" "))
@@ -95,7 +95,7 @@ func TestWebHistoryWindowProbe(t *testing.T) {
 				!labels.some(label => /^(Back|Forward|后退|前进)$/.test(label));
 		})()`, title))
 	}
-	probe.wait("Library route and header", `location.pathname === '/workspace' && document.querySelector('header[role=region]') && `+webProbeByLabel("aside", labels.Library))
+	probe.wait("Library route and header", `location.pathname === '/library' && document.querySelector('header[role=region]') && `+webProbeByLabel("aside", labels.Library))
 	probe.eval(`window.clickText = (selector, text) => [...document.querySelectorAll(selector)].find(element => element.textContent.trim() === text).click(); window.crumb = () => document.querySelector('header [aria-current=page]')?.textContent.trim(); window.buttons = () => [...document.querySelectorAll('header button[aria-label]')].map(button => [button.getAttribute('aria-label'), button.disabled]); return true;`)
 	menu := func() string {
 		var items []string

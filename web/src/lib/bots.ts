@@ -3,7 +3,7 @@ import { client, unwrap, type Schemas } from "./api";
 import { useEvents } from "./events";
 import { refreshLive } from "./live-cache";
 import { formatPromptPlainText } from "./prompt-mentions";
-import { missingResource, readNode, type WorkspaceNode } from "./workspace";
+import { missingResource, readNode, type LibraryNode } from "./library";
 
 export type Bot = Schemas["http.BotResp"];
 export type BotsResp = Schemas["http.BotsResp"];
@@ -70,7 +70,7 @@ export function useBotsLive(enabled = true) {
 
 export type BotSoulResult = {
   missing: boolean;
-  node: WorkspaceNode | null;
+  node: LibraryNode | null;
   content: string;
   etag: string;
 };

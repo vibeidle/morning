@@ -190,17 +190,17 @@ type MessageGetOutput struct {
 	FromBackup bool    `json:"fromBackup,omitzero"`
 }
 
-// SearchInput holds parameters for search backed by POST /api/v1/workspace/search.
+// SearchInput holds parameters for search backed by POST /api/v1/library/search.
 type SearchInput struct {
 	Query  string   `json:"query" jsonschema:"Plain lexical search text (1-32 analyzed terms, max 4096 characters); punctuation is treated as data"`
 	Kinds  []string `json:"kinds,omitempty" jsonschema:"Optional category filter: subset of document, row, table, catalog, plugin"`
-	Path   string   `json:"path,omitempty" jsonschema:"Optional workspace path prefix limiting results to that node or its descendants"`
+	Path   string   `json:"path,omitempty" jsonschema:"Optional library path prefix limiting results to that node or its descendants"`
 	After  string   `json:"after,omitempty" jsonschema:"Opaque cursor to continue forward under unchanged query and corpus; mutually exclusive with before"`
 	Before string   `json:"before,omitempty" jsonschema:"Opaque cursor to continue backward, or END for the last page; mutually exclusive with after"`
 	Limit  *int     `json:"limit,omitempty" jsonschema:"Maximum number of items to return (1-500, default 100, subject to the 256 KiB result budget)"`
 }
 
-// SearchHit locates one matching field or indexed fragment in a workspace search item.
+// SearchHit locates one matching field or indexed fragment in a library search item.
 type SearchHit struct {
 	Field   string   `json:"field"`
 	FieldID string   `json:"fieldID,omitempty"`
@@ -208,7 +208,7 @@ type SearchHit struct {
 	Snippet string   `json:"snippet"`
 }
 
-// SearchItem previews one matched Morning Workspace object.
+// SearchItem previews one matched Morning Library object.
 type SearchItem struct {
 	Kind      string      `json:"kind"`
 	Title     string      `json:"title"`
@@ -330,8 +330,8 @@ type MessageSearchOutput struct {
 	Coverage MessageSearchCoverage `json:"coverage"`
 }
 
-// WorkspaceLink describes one link inside a Library document.
-type WorkspaceLink struct {
+// LibraryLink describes one link inside a Library document.
+type LibraryLink struct {
 	Input     string `json:"input"`
 	Path      string `json:"path,omitempty"`
 	Reference string `json:"reference,omitempty"`
@@ -339,10 +339,10 @@ type WorkspaceLink struct {
 }
 
 // TableFieldHeader identifies one projected column in table.query results.
-type TableFieldHeader = platform.WorkspaceTableFieldHeader
+type TableFieldHeader = platform.LibraryTableFieldHeader
 
-// WorkspaceRefs is the top-level deduplicated reference dictionary shared across doc.read and table.query.
-type WorkspaceRefs = platform.WorkspaceRefs
+// LibraryRefs is the top-level deduplicated reference dictionary shared across doc.read and table.query.
+type LibraryRefs = platform.LibraryRefs
 
 // DocReadInput holds parameters for doc.read.
 type DocReadInput struct {
@@ -352,13 +352,13 @@ type DocReadInput struct {
 
 // DocReadOutput is the structured result of doc.read.
 type DocReadOutput struct {
-	ID      string          `json:"id"`
-	Path    string          `json:"path"`
-	Kind    string          `json:"kind"`
-	ETag    string          `json:"etag"`
-	Content *string         `json:"content,omitempty"`
-	Links   []WorkspaceLink `json:"links"`
-	Refs    *WorkspaceRefs  `json:"refs,omitempty"`
+	ID      string        `json:"id"`
+	Path    string        `json:"path"`
+	Kind    string        `json:"kind"`
+	ETag    string        `json:"etag"`
+	Content *string       `json:"content,omitempty"`
+	Links   []LibraryLink `json:"links"`
+	Refs    *LibraryRefs  `json:"refs,omitempty"`
 }
 
 // TableListInput holds parameters for table.list.
@@ -397,7 +397,7 @@ type TableQueryInput struct {
 }
 
 // TableRow is one row returned by table.query.
-type TableRow = platform.WorkspaceTableRow
+type TableRow = platform.LibraryTableRow
 
 // TableQueryOutput is the structured result of table.query.
 type TableQueryOutput struct {
@@ -408,7 +408,7 @@ type TableQueryOutput struct {
 	ViewETag       string             `json:"viewETag,omitempty"`
 	Fields         []TableFieldHeader `json:"fields"`
 	Items          []TableRow         `json:"items"`
-	Refs           *WorkspaceRefs     `json:"refs,omitempty"`
+	Refs           *LibraryRefs       `json:"refs,omitempty"`
 	Total          *int64             `json:"total,omitempty"`
 	Pagination     Pagination         `json:"pagination"`
 }

@@ -310,7 +310,7 @@ func (c *Catalog) authorizeRuntime(ctx context.Context) (Access, error) {
 		if err != nil {
 			return authed, err
 		}
-		if !authed.principal.IsAdmin() && !authed.principal.CanViewWorkspacePlugins() {
+		if !authed.principal.IsAdmin() && !authed.principal.CanViewAllPlugins() {
 			return authed, errors.ErrPermissionDenied
 		}
 		authed.Management = false

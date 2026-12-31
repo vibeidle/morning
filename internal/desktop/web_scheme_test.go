@@ -19,12 +19,12 @@ func TestWebSchemeDoesNotForwardUnlistedRequests(t *testing.T) {
 	for _, sample := range []struct{ method, target string }{
 		{"GET", "mygo://localhost/api/v1/me"},
 		{"POST", "mygo://localhost/api/v1/logout"},
-		{"POST", "mygo://localhost/workspace"},
+		{"POST", "mygo://localhost/library"},
 		{"OPTIONS", "mygo://localhost/files/example"},
 		{"OPTIONS", "mygo://localhost/"},
-		{"GET", "mygo://other/workspace"},
-		{"GET", "mygo://localhost:80/workspace"},
-		{"GET", "http://localhost/workspace"},
+		{"GET", "mygo://other/library"},
+		{"GET", "mygo://localhost:80/library"},
+		{"GET", "http://localhost/library"},
 		{"GET", "mygo://localhost/not-a-web-page.js"},
 		{"GET", "mygo://localhost/unknown.png"},
 		{"GET", "mygo://localhost/health"},
@@ -76,7 +76,7 @@ func TestWebSchemeDoesNotForwardUnlistedRequests(t *testing.T) {
 func TestWebSchemeForwardsOnlyPageAssetFileAndPluginDocument(t *testing.T) {
 	for _, sample := range []struct{ method, path, wantUpstream string }{
 		{"GET", "/", "/"},
-		{"GET", "/workspace?nodeID=example", "/?nodeID=example"},
+		{"GET", "/library?nodeID=example", "/?nodeID=example"},
 		{"GET", "/assistant/session.1", "/"},
 		{"GET", "/chat/ch_1/room.main", "/"},
 		{"GET", "/channels/ch_1/sessions/ses_1", "/"},
@@ -184,7 +184,7 @@ func TestWebSchemeShowsFallbackWhenServerIsUnavailable(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	handler := webSchemeProxy(socketClient(dir))
-	request := httptest.NewRequest(http.MethodGet, webPreviewOrigin+"/workspace", nil)
+	request := httptest.NewRequest(http.MethodGet, webPreviewOrigin+"/library", nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "When the service is running again") || !strings.Contains(response.Body.String(), "WebBridge.OpenLogs") {
@@ -315,7 +315,7 @@ func TestWebSchemeWaitsForStartupBeforeOfflineFallback(t *testing.T) {
 		close(startupDone)
 		handler := webSchemeProxyWithStartup(socketClient(dir), func() string { return "en" }, startupDone, 3*time.Second)
 		started := time.Now()
-		req := httptest.NewRequest(http.MethodGet, webPreviewOrigin+"/workspace", nil)
+		req := httptest.NewRequest(http.MethodGet, webPreviewOrigin+"/library", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadGateway || time.Since(started) >= 500*time.Millisecond {

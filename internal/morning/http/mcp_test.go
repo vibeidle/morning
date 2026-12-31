@@ -244,7 +244,7 @@ func newMCPHTTPTestHarness(t *testing.T, store *db.Store) (*Service, *mcpsvc.Ser
 			case mcpTestAdminToken:
 				return &auth.Principal{Kind: auth.APIKey, Subject: "admin-key", APIKeyID: "ak_admin", Admin: true}, nil
 			case mcpTestNonAdminToken:
-				return &auth.Principal{Kind: auth.APIKey, Subject: "viewer-key", APIKeyID: "ak_viewer", Admin: false, WorkspaceRead: true}, nil
+				return &auth.Principal{Kind: auth.APIKey, Subject: "viewer-key", APIKeyID: "ak_viewer", Admin: false, LibraryRead: true}, nil
 			default:
 				return nil, errors.ErrUnauthenticated.New("invalid key")
 			}

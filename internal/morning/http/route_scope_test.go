@@ -50,9 +50,9 @@ func publicOrSharedAPIV1Routes() []string {
 	return routes
 }
 
-func workspaceReadAPIV1Routes() []string {
+func libraryReadAPIV1Routes() []string {
 	const api = "/api/v1"
-	const ws = api + "/workspace"
+	const ws = api + "/library"
 	routes := []string{
 		"GET " + api + "/identities/avatar",
 		"GET " + api + "/identities/references",
@@ -76,18 +76,18 @@ func workspaceReadAPIV1Routes() []string {
 func TestSharedBusinessRoutes(t *testing.T) {
 	t.Parallel()
 	wantShared := publicOrSharedAPIV1Routes()
-	wantWorkspaceRead := workspaceReadAPIV1Routes()
+	wantLibraryRead := libraryReadAPIV1Routes()
 	var shared []string
-	var workspaceRead []string
+	var libraryRead []string
 	service := &Service{engine: gin.New(), auth: &auth.Service{}}
 	service.engine.Use(func(ctx *gin.Context) {
 		names := ctx.HandlerNames()
 		hasAdmin := slices.ContainsFunc(names, func(name string) bool { return strings.HasSuffix(name, ".(*Service).requireAdmin-fm") })
-		hasWorkspaceRead := slices.ContainsFunc(names, func(name string) bool { return strings.HasSuffix(name, ".(*Service).requireWorkspaceRead-fm") })
+		hasLibraryRead := slices.ContainsFunc(names, func(name string) bool { return strings.HasSuffix(name, ".(*Service).requireLibraryRead-fm") })
 		if !hasAdmin {
 			route := ctx.Request.Method + " " + ctx.FullPath()
-			if hasWorkspaceRead {
-				workspaceRead = append(workspaceRead, route)
+			if hasLibraryRead {
+				libraryRead = append(libraryRead, route)
 			} else {
 				shared = append(shared, route)
 			}
@@ -105,12 +105,12 @@ func TestSharedBusinessRoutes(t *testing.T) {
 		}
 	}
 	slices.Sort(shared)
-	slices.Sort(workspaceRead)
+	slices.Sort(libraryRead)
 	if !slices.Equal(shared, wantShared) {
-		t.Errorf("business routes without administrator or workspaceRead gate:\ngot %v\nwant %v", shared, wantShared)
+		t.Errorf("business routes without administrator or libraryRead gate:\ngot %v\nwant %v", shared, wantShared)
 	}
-	if !slices.Equal(workspaceRead, wantWorkspaceRead) {
-		t.Errorf("business routes with workspaceRead gate:\ngot %v\nwant %v", workspaceRead, wantWorkspaceRead)
+	if !slices.Equal(libraryRead, wantLibraryRead) {
+		t.Errorf("business routes with libraryRead gate:\ngot %v\nwant %v", libraryRead, wantLibraryRead)
 	}
 }
 

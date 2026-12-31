@@ -204,7 +204,7 @@ func keyPrincipal(key *model.APIKey) (*auth.Principal, error) {
 		AllChannelsReadOnly: key.AllChannelsReadOnly,
 		ChannelAccess:       key.ChannelAccess,
 		MorningAccess:       key.MorningAccess,
-		WorkspaceRead:       key.WorkspaceRead,
+		LibraryRead:         key.LibraryRead,
 		ChannelPermissions:  grants,
 	}), nil
 }

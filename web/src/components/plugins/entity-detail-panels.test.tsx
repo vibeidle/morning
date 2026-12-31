@@ -20,7 +20,7 @@ const sessionState: { user?: Principal; isAdmin: boolean } = {
     allChannelsReadOnly: false,
     channelAccess: true,
     morningAccess: true,
-    workspaceRead: false,
+    libraryRead: false,
     channelPermissions: [],
   },
   isAdmin: true,
@@ -95,14 +95,14 @@ afterEach(() => {
     allChannelsReadOnly: false,
     channelAccess: true,
     morningAccess: true,
-    workspaceRead: false,
+    libraryRead: false,
     channelPermissions: [],
   };
   vi.restoreAllMocks();
 });
 
 describe("EntityDetailPanels", () => {
-  it("stays hidden without fetching plugins for non-admin without workspaceRead or channel access, and fetches /api/v1/views/plugins for eligible non-admin while hiding admin-only plugins", async () => {
+  it("stays hidden without fetching plugins for non-admin without libraryRead or channel access, and fetches /api/v1/views/plugins for eligible non-admin while hiding admin-only plugins", async () => {
     sessionState.isAdmin = false;
     sessionState.user = {
       kind: "apikey",
@@ -112,7 +112,7 @@ describe("EntityDetailPanels", () => {
       allChannelsReadOnly: true,
       channelAccess: false,
       morningAccess: false,
-      workspaceRead: false,
+      libraryRead: false,
       channelPermissions: [],
     };
     const getSpy = vi.spyOn(client, "GET").mockResolvedValue(ok({ items: [] }) as never);
@@ -136,7 +136,7 @@ describe("EntityDetailPanels", () => {
       allChannelsReadOnly: true,
       channelAccess: true,
       morningAccess: false,
-      workspaceRead: false,
+      libraryRead: false,
       channelPermissions: [],
     };
     getSpy.mockImplementation((async (url: string) => {
@@ -152,13 +152,13 @@ describe("EntityDetailPanels", () => {
               ui: { digest: SHA_B, panels: [{ id: "admin-card", title: "Admin Console", slot: "entity.detail" }] },
             },
             {
-              name: "workspace-crm",
-              description: "Workspace CRM",
+              name: "library-crm",
+              description: "Library CRM",
               version: "1.0.0",
               execution: "sandboxed-ui",
-              visibility: "workspace",
+              visibility: "all",
               acceptedMounts: { panels: [{ panelID: "ws-card", slot: "entity.detail", channelTypes: ["discord"] }] },
-              ui: { digest: SHA_A, panels: [{ id: "ws-card", title: "Workspace CRM", slot: "entity.detail", channelTypes: ["discord"] }] },
+              ui: { digest: SHA_A, panels: [{ id: "ws-card", title: "Library CRM", slot: "entity.detail", channelTypes: ["discord"] }] },
             },
           ],
         });
@@ -174,7 +174,7 @@ describe("EntityDetailPanels", () => {
     await waitFor(() => {
       expect(view2.container.querySelectorAll("iframe")).toHaveLength(1);
     });
-    expect(screen.getByText("Workspace CRM")).toBeTruthy();
+    expect(screen.getByText("Library CRM")).toBeTruthy();
     expect(screen.queryByText("Admin Console")).toBeNull();
     expect(getSpy).toHaveBeenCalledWith("/api/v1/views/plugins");
   });

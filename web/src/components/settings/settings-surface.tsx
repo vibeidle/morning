@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { Boxes, Cable, ChevronRight, Globe, HardDrive, Info, Puzzle, SlidersHorizontal, Wrench, type LucideIcon } from "lucide-react";
 import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { RegisterSubnavToggleContext, WorkspaceCrumbsContext, type BreadcrumbSegment } from "@/components/layout/page";
+import { RegisterSubnavToggleContext, LibraryCrumbsContext, type BreadcrumbSegment } from "@/components/layout/page";
 import { settingsLeaf, settingsLinks, type SettingsLeaf } from "@/components/settings/settings-context";
 import { useSession } from "@/lib/auth";
 import { computePluginAttention } from "@/lib/plugin-helpers";
@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 const dockedQuery = "(min-width: 960px)";
 const sidebarStorageKey = "morning-settings-sidebar-open";
@@ -66,7 +66,7 @@ function navClass(active: boolean) {
   );
 }
 
-/** SettingsShell leaves the scoped API-key Channels page outside the administrator workspace. */
+/** SettingsShell leaves the scoped API-key Channels page outside the administrator library. */
 export function SettingsShell() {
   const { isAdmin } = useSession();
   return isAdmin ? <AdminSettingsShell /> : <Outlet />;
@@ -153,7 +153,7 @@ function AdminSettingsShell() {
   };
 
   return (
-    <WorkspaceCrumbsContext.Provider value={crumbs}>
+    <LibraryCrumbsContext.Provider value={crumbs}>
       <div className="relative flex h-full min-h-0 min-w-0 overflow-hidden">
         {drawerOpen && !docked && <div aria-hidden onClick={closeDrawer} className="absolute inset-0 z-30 bg-scrim" />}
         {open && (
@@ -193,6 +193,6 @@ function AdminSettingsShell() {
         )}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-contain"><Outlet /></div>
       </div>
-    </WorkspaceCrumbsContext.Provider>
+    </LibraryCrumbsContext.Provider>
   );
 }

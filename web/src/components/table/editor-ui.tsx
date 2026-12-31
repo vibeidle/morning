@@ -1,9 +1,9 @@
 import type { ComponentProps, ReactNode, RefObject } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
-import { tableText as wt } from "@/locales/workspace";
-import { resolveOptionColorIndex } from "@/lib/workspace-fields";
-import type { FieldInfo } from "@/lib/workspace-rows";
+import { tableText as wt } from "@/locales/library";
+import { resolveOptionColorIndex } from "@/lib/library-fields";
+import type { FieldInfo } from "@/lib/library-rows";
 
 export function CellPopover({
   close,

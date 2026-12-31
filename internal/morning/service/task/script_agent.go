@@ -160,7 +160,7 @@ func actionExecutionContext(ctx context.Context, run execution.Run, cfg model.Ru
 		Management:      true,
 	})
 	ctx = installRunPermissions(ctx, run, cfg, automationID, trig)
-	return model.WithWorkspaceExecution(ctx, model.WorkspaceExecution{RunID: run.ID})
+	return model.WithLibraryExecution(ctx, model.LibraryExecution{RunID: run.ID})
 }
 
 func installRunPermissions(ctx context.Context, run execution.Run, cfg model.RunConfig, automationID base.TaskID, trig model.OutboxTrigger) context.Context {
@@ -405,7 +405,7 @@ func (s *Service) executeAgent(ctx context.Context, run execution.Run, flow *wor
 		"Use authorized tools to read messages, query or update Library documents and tables, or draft/send messages as instructed. " +
 		"To send or draft replies to chat sessions, invoke outbox.send or outbox.draft; plain assistant text is only stored as the run summary. " +
 		"No human user is present to answer questions; ask_user is unavailable. Complete the task and return a concise final summary. " +
-		"Mentions in the task text and the Bot SOUL: @[name](workspace://path) is the Library node at /path; @[name](morning://channels/{channelID}/contacts|groups/{sourceID}) is a channel contact or group (use identity.get); @[name](morning://bots/{botID}) is another Bot you can consult with bot.ask. Skills referenced as /<skillID> in the SOUL or the task text are included below."
+		"Mentions in the task text and the Bot SOUL: @[name](library://path) is the Library node at /path; @[name](morning://channels/{channelID}/contacts|groups/{sourceID}) is a channel contact or group (use identity.get); @[name](morning://bots/{botID}) is another Bot you can consult with bot.ask. Skills referenced as /<skillID> in the SOUL or the task text are included below."
 	var boundBot *model.Bot
 	var soulContent string
 	if cfg.BotID != "" && s.store != nil {

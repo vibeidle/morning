@@ -74,7 +74,7 @@ type PluginDetailResp struct {
 	Version            string                            `json:"version"`
 	Permissions        []string                          `json:"permissions,omitempty"`
 	RiskLevel          string                            `json:"riskLevel,omitempty" enums:"declarative,sandboxed,standard,elevated"`
-	Visibility         string                            `json:"visibility,omitempty" enums:"admin,workspace"`
+	Visibility         string                            `json:"visibility,omitempty" enums:"admin,all"`
 	VisibilityOverride string                            `json:"visibilityOverride,omitempty" enums:",admin"`
 	AutoUpdatePolicy   string                            `json:"autoUpdatePolicy,omitempty" enums:",manual,auto"`
 	Origin             string                            `json:"origin,omitempty" enums:"local,installed,dev,builtin"`
@@ -155,7 +155,7 @@ type PluginSettingsResp struct {
 // PluginPreferencesReq updates per-plugin host preferences.
 type PluginPreferencesReq struct {
 	AutoUpdatePolicy   *string `json:"autoUpdatePolicy,omitempty" enums:",manual,auto"`
-	VisibilityOverride *string `json:"visibilityOverride,omitempty" enums:",admin,workspace"`
+	VisibilityOverride *string `json:"visibilityOverride,omitempty" enums:",admin,all"`
 }
 
 func pluginSettingsResp(v model.PluginSettings) PluginSettingsResp {
@@ -287,7 +287,7 @@ func (s *Service) handleGetPluginDetail(c *gin.Context) {
 		Permissions:        summary.Permissions,
 		RiskLevel:          summary.RiskLevel,
 		Visibility:         summary.Visibility,
-		VisibilityOverride: summary.VisibilityOverride,
+		VisibilityOverride: normalizeVisibilityOverrideResp(summary.VisibilityOverride),
 		AutoUpdatePolicy:   summary.AutoUpdatePolicy,
 		Origin:             summary.Origin,
 		DevDirectory:       summary.DevDirectory,
@@ -508,7 +508,7 @@ func (s *Service) handlePatchPluginSettings(c *gin.Context) {
 // handleUpdatePluginPreferences updates per-plugin host preferences.
 //
 //	@Summary		Update plugin preferences
-//	@Description	Administrator host UI only. Updates autoUpdatePolicy and visibilityOverride (can only tighten visibility from workspace to admin, never widen). Cookie writes require same origin.
+//	@Description	Administrator host UI only. Updates autoUpdatePolicy and visibilityOverride (can only tighten visibility from all to admin, never widen). Cookie writes require same origin.
 //	@ID				updatePluginPreferences
 //	@Tags			Tool
 //	@Param			name	path	string					true	"Package name"	maxlength(64)

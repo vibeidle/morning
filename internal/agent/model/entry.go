@@ -102,10 +102,10 @@ type HookRecord struct {
 }
 
 type HookWrite struct {
-	Operation string                `json:"operation"`
-	CallID    string                `json:"callID"`
-	RequestID string                `json:"requestID,omitempty"`
-	RowIDs    []base.WorkspaceRowID `json:"rowIDs,omitempty"`
+	Operation string              `json:"operation"`
+	CallID    string              `json:"callID"`
+	RequestID string              `json:"requestID,omitempty"`
+	RowIDs    []base.LibraryRowID `json:"rowIDs,omitempty"`
 }
 
 // Execution is a processing receipt for actual input, not a separate execution resource.

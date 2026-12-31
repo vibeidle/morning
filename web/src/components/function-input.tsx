@@ -2,8 +2,8 @@ import { automationsText } from "@/locales/automations";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, NativeSelect, Textarea } from "@/components/ui/form";
-import { pointer } from "@/lib/workspace";
-import { JSONInput } from "@/components/workspace/tree";
+import { pointer } from "@/lib/library";
+import { JSONInput } from "@/components/library/tree";
 
 export type InputSchema = {
   type?: unknown;

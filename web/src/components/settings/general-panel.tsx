@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import { adminSystemChinese, adminSystemEnglish } from "@/locales/admin-system";
 import { type WebLocale } from "@/locales/locale-state";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 const serverFixedListenerReason = "MORNING_HTTP_ADDR fixes the HTTP listener; change the environment and restart to use the sharing switch.";
 

@@ -219,7 +219,7 @@ func (s *Service) unregisterCollector(runID base.RunID) {
 	s.collectorsMu.Unlock()
 }
 
-// ActiveRunOutputs returns a snapshot of committed workspace outputs for an active (non-terminal) Run.
+// ActiveRunOutputs returns a snapshot of committed library outputs for an active (non-terminal) Run.
 func (s *Service) ActiveRunOutputs(runID base.RunID) []model.RunOutput {
 	if s == nil || runID == "" {
 		return nil

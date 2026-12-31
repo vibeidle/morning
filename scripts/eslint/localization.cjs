@@ -86,7 +86,7 @@ function lookups(context, report) {
   return {
     CallExpression(node) {
       const name = localeImport(context, node.callee);
-      if (!name || ["workspaceLocale", "getLocale", "localeSnapshot", "useLocale", "useLocaleContext"].includes(name)) return;
+      if (!name || ["libraryLocale", "getLocale", "localeSnapshot", "useLocale", "useLocaleContext"].includes(name)) return;
       if (name === "formatMessage") {
         const template = node.arguments[0];
         if (template?.type === "MemberExpression" && (liveCatalog(template.object) || /(?:English|Chinese)$/.test(localeImport(context, template.object) ?? ""))) report(node);
@@ -139,7 +139,7 @@ const noStoredCopy = {
       const name = hook(node, "react");
       return retainedHooks.has(name) && (name !== "useMemo" || !node.arguments[1]?.elements?.some(dep => {
         const init = binding(source, dep)?.defs[0]?.node.init;
-        return init?.type === "CallExpression" && ["useLocale", "useLocaleContext", "workspaceLocale"].includes(localeImport(context, init.callee));
+        return init?.type === "CallExpression" && ["useLocale", "useLocaleContext", "libraryLocale"].includes(localeImport(context, init.callee));
       }));
     }
     function cacheOption(node) {

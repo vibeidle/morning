@@ -48,17 +48,17 @@ type LLMClient interface {
 	Generate(ctx context.Context, req llm.Request, emit func(llm.Event) error) (llm.Response, error)
 }
 
-// WorkspaceTables provides Library table schema, row query, insert, and update operations for direct-write mode.
-type WorkspaceTables interface {
+// LibraryTables provides Library table schema, row query, insert, and update operations for direct-write mode.
+type LibraryTables interface {
 	TableSchema(ctx context.Context, target, raw jsontext.Value) (model.SchemaPage, error)
 	Rows(ctx context.Context, target, raw jsontext.Value) (model.RowsPage, error)
-	Insert(ctx context.Context, target, input jsontext.Value, headerID string) (model.WorkspaceWriteResult, error)
-	Update(ctx context.Context, target, input jsontext.Value, headerID string) (model.WorkspaceWriteResult, error)
+	Insert(ctx context.Context, target, input jsontext.Value, headerID string) (model.LibraryWriteResult, error)
+	Update(ctx context.Context, target, input jsontext.Value, headerID string) (model.LibraryWriteResult, error)
 }
 
-// WorkspaceFieldEditor optionally enables host auto-provisioning of missing machine-readable ledger columns.
-type WorkspaceFieldEditor interface {
-	EditField(ctx context.Context, target jsontext.Value, action string, members, conditions map[string]jsontext.Value, header string) (*model.TableImpact, *model.WorkspaceWriteResult, error)
+// LibraryFieldEditor optionally enables host auto-provisioning of missing machine-readable ledger columns.
+type LibraryFieldEditor interface {
+	EditField(ctx context.Context, target jsontext.Value, action string, members, conditions map[string]jsontext.Value, header string) (*model.TableImpact, *model.LibraryWriteResult, error)
 }
 
 // RunAdmissions submits one-off summarize Runs through the task service so Chat wake deliveries are created atomically.
@@ -80,7 +80,7 @@ type Service struct {
 	channels         Channels
 	models           ModelSelector
 	llmClient        LLMClient
-	workspace        WorkspaceTables
+	library          LibraryTables
 	admissions       RunAdmissions
 	skills           SkillStore
 	chunkBudget      int64
@@ -89,12 +89,12 @@ type Service struct {
 }
 
 // New constructs an analyze Service with its collaborators.
-func New(channels Channels, models ModelSelector, llmClient LLMClient, workspace WorkspaceTables, admissions RunAdmissions, skills SkillStore) *Service {
+func New(channels Channels, models ModelSelector, llmClient LLMClient, library LibraryTables, admissions RunAdmissions, skills SkillStore) *Service {
 	return &Service{
 		channels:      channels,
 		models:        models,
 		llmClient:     llmClient,
-		workspace:     workspace,
+		library:       library,
 		admissions:    admissions,
 		skills:        skills,
 		chunkBudget:   defaultChunkBudget,

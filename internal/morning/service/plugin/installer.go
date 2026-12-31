@@ -22,7 +22,7 @@ import (
 	"github.com/vibeidle/morning/pkg/id"
 )
 
-// UninstallOptions controls optional workspace data and local directory cleanup during uninstall.
+// UninstallOptions controls optional library data and local directory cleanup during uninstall.
 type UninstallOptions = model.PluginUninstallOptions
 
 // ValidatePackage checks function bundles and table declarations.
@@ -34,7 +34,7 @@ func (s *Service) ValidatePackage(ctx context.Context, b model.PluginBundle) err
 	return s.validatePackage(ctx, b, row.PoolNodeID)
 }
 
-func (s *Service) validatePackage(ctx context.Context, b model.PluginBundle, pool base.WorkspaceNodeID) error {
+func (s *Service) validatePackage(ctx context.Context, b model.PluginBundle, pool base.LibraryNodeID) error {
 	if err := Validate(b); err != nil {
 		return err
 	}
@@ -48,7 +48,7 @@ func (s *Service) validatePackage(ctx context.Context, b model.PluginBundle, poo
 	if err := checkBuiltinFunctionConflicts(b.Manifest, active); err != nil {
 		return err
 	}
-	if err := s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error { return tx.CheckPluginNames(b.Manifest, reserved) }); err != nil {
+	if err := s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error { return tx.CheckPluginNames(b.Manifest, reserved) }); err != nil {
 		return err
 	}
 	if _, err := bundleFunctions(ctx, b); err != nil {
@@ -58,7 +58,7 @@ func (s *Service) validatePackage(ctx context.Context, b model.PluginBundle, poo
 		return nil
 	}
 	validated := stderrors.New("validated templates")
-	err = s.publishTemplates(ctx, b, pool, true, func(*db.WorkspaceTx, base.WorkspaceNodeID) error { return validated })
+	err = s.publishTemplates(ctx, b, pool, true, func(*db.LibraryTx, base.LibraryNodeID) error { return validated })
 	if stderrors.Is(err, validated) {
 		return nil
 	}
@@ -400,7 +400,7 @@ func (s *Service) Uninstall(ctx context.Context, name string) error {
 	return s.UninstallWithOptions(ctx, name, UninstallOptions{})
 }
 
-// UninstallWithOptions removes a package with optional Library workspace pool cleanup (DeleteData);
+// UninstallWithOptions removes a package with optional Library library pool cleanup (DeleteData);
 // managed directories under plugins/ are always removed, while dev external directories are never touched.
 func (s *Service) UninstallWithOptions(ctx context.Context, name string, opts UninstallOptions) error {
 	return s.lifecycle(ctx, name, nil, opts)
@@ -570,7 +570,7 @@ func (s *Service) changeLifecycle(ctx context.Context, name string, enabled *boo
 	if enabled != nil && *enabled && !row.Builtin && row.PoolNodeID == "" {
 		err = s.savePackageWithSideEffects(ctx, row, b, true, updateApproval, false)
 	} else if row.Builtin && enabled != nil && *enabled && len(b.Manifest.Templates) > 0 {
-		save := func(w *db.WorkspaceTx) error {
+		save := func(w *db.LibraryTx) error {
 			if err := w.SavePlugin(row, b, reserved); err != nil {
 				return err
 			}
@@ -578,15 +578,15 @@ func (s *Service) changeLifecycle(ctx context.Context, name string, enabled *boo
 			botStops, sErr = syncPluginAutomationBundleTx(w, row.Name, b, now, true, true)
 			return sErr
 		}
-		err = s.publishTemplates(ctx, b, row.PoolNodeID, false, func(tx *db.WorkspaceTx, pool base.WorkspaceNodeID) error {
+		err = s.publishTemplates(ctx, b, row.PoolNodeID, false, func(tx *db.LibraryTx, pool base.LibraryNodeID) error {
 			row.PoolNodeID = pool
 			return save(tx)
 		})
 		if errors.Is(err, ErrTargetMissing) {
-			err = s.store.WorkspaceWrite(ctx, save)
+			err = s.store.LibraryWrite(ctx, save)
 		}
 	} else {
-		err = s.store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		err = s.store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if enabled == nil || !*enabled {
 				if err := w.CancelPluginWork(name); err != nil {
 					return err
@@ -816,7 +816,7 @@ func (s *Service) savePackageWithSideEffects(ctx context.Context, row model.Plug
 		return err
 	}
 	var botStops []db.BotDisableTxResult
-	persist := func(tx *db.WorkspaceTx) error {
+	persist := func(tx *db.LibraryTx) error {
 		persisted, lookupErr := tx.PluginPackage(row.Name)
 		if lookupErr != nil && !errors.Is(lookupErr, errors.ErrNotFound) {
 			return lookupErr
@@ -883,7 +883,7 @@ func (s *Service) savePackageWithSideEffects(ctx context.Context, row model.Plug
 		return sErr
 	}
 	if len(b.Manifest.Templates) == 0 {
-		err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+		err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 			pool, err := installedPool(tx, row, explicitInstall)
 			if err != nil {
 				return err
@@ -895,7 +895,7 @@ func (s *Service) savePackageWithSideEffects(ctx context.Context, row model.Plug
 			return persist(tx)
 		})
 	} else {
-		err = s.publishTemplates(ctx, b, row.PoolNodeID, false, func(w *db.WorkspaceTx, pool base.WorkspaceNodeID) error {
+		err = s.publishTemplates(ctx, b, row.PoolNodeID, false, func(w *db.LibraryTx, pool base.LibraryNodeID) error {
 			row.PoolNodeID = pool
 			return persist(w)
 		})
@@ -906,9 +906,9 @@ func (s *Service) savePackageWithSideEffects(ctx context.Context, row model.Plug
 	return err
 }
 
-func ensurePoolParent(tx *db.WorkspaceTx) error {
+func ensurePoolParent(tx *db.LibraryTx) error {
 	const parentPath = "/Plugins"
-	node, err := tx.Node(model.WorkspaceTarget{Path: parentPath})
+	node, err := tx.Node(model.LibraryTarget{Path: parentPath})
 	if err == nil {
 		if node.Kind != "directory" {
 			return errors.ErrConflict.New("Cannot create plugin pool: /Plugins is occupied by a non-directory")
@@ -922,9 +922,9 @@ func ensurePoolParent(tx *db.WorkspaceTx) error {
 	return err
 }
 
-func installedPool(tx *db.WorkspaceTx, row model.PluginPackage, reinstall bool) (model.WorkspaceBinding, error) {
+func installedPool(tx *db.LibraryTx, row model.PluginPackage, reinstall bool) (model.LibraryBinding, error) {
 	path := model.PluginPoolPath(row.Name)
-	ref := model.WorkspaceBinding{NodeID: row.PoolNodeID}
+	ref := model.LibraryBinding{NodeID: row.PoolNodeID}
 	if ref.NodeID == "" {
 		var err error
 		ref.NodeID, err = tx.PluginPool(row.Name)
@@ -933,7 +933,7 @@ func installedPool(tx *db.WorkspaceTx, row model.PluginPackage, reinstall bool) 
 		}
 	}
 	if ref.NodeID != "" {
-		node, err := tx.Node(model.WorkspaceTarget{Ref: &ref})
+		node, err := tx.Node(model.LibraryTarget{Ref: &ref})
 		if err == nil {
 			if node.Kind != "directory" {
 				return ref, ErrTargetMissing
@@ -944,7 +944,7 @@ func installedPool(tx *db.WorkspaceTx, row model.PluginPackage, reinstall bool) 
 		if !errors.Is(missingTarget(err), ErrTargetMissing) || !reinstall {
 			return ref, missingTarget(err)
 		}
-		if _, err := tx.Node(model.WorkspaceTarget{Path: path}); err == nil {
+		if _, err := tx.Node(model.LibraryTarget{Path: path}); err == nil {
 			return ref, errors.ErrConflict.New("A different object occupies the package pool: " + path)
 		} else if !errors.Is(missingTarget(err), ErrTargetMissing) {
 			return ref, err
@@ -957,7 +957,7 @@ func installedPool(tx *db.WorkspaceTx, row model.PluginPackage, reinstall bool) 
 		return ref, err
 	}
 	node, err := tx.CreateNode(path, "directory", "")
-	return model.WorkspaceBinding{NodeID: node.ID, AdmissionPath: path}, err
+	return model.LibraryBinding{NodeID: node.ID, AdmissionPath: path}, err
 }
 
 // recoverPackages treats a replacement still in .tmp as unpublished even if the old directory moved.

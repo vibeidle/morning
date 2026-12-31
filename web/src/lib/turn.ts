@@ -1,7 +1,7 @@
 import { assistantText } from "@/locales/assistant";
 import { formatMessage } from "@/locales/format-message";
 import type { ChatStreamEvent, Message } from "./api";
-import type { CallBlock } from "./chat-workspace-history";
+import type { CallBlock } from "./chat-library-history";
 import { compareTime, formatSpan, parseTime } from "./utils";
 
 /**

@@ -222,7 +222,7 @@ func (b *workUnitBudget) Used() int64 {
 }
 
 type resolvedTableInfo struct {
-	nodeID               base.WorkspaceNodeID
+	nodeID               base.LibraryNodeID
 	path                 string
 	canonicalPath        string
 	definitionETag       string
@@ -231,17 +231,17 @@ type resolvedTableInfo struct {
 	byExactName          map[string]model.TableFieldInfo
 	byLowerName          map[string]model.TableFieldInfo
 	byID                 map[string]model.TableFieldInfo
-	setFieldIDs          map[base.WorkspaceFieldID]bool
+	setFieldIDs          map[base.LibraryFieldID]bool
 	messageField         *model.TableFieldInfo
 	extraMessageFields   []model.TableFieldInfo
-	extraMessageFieldIDs map[base.WorkspaceFieldID]bool
+	extraMessageFieldIDs map[base.LibraryFieldID]bool
 	identityFields       []model.TableFieldInfo
 }
 
 // selectTableMessageFields selects the primary anchor column using strict four-tier priority
 // after setFieldIDs are known, and collects all remaining writable non-set kind:"message" columns
 // as auxiliary message columns.
-func selectTableMessageFields(tbl *resolvedTableInfo, setFieldIDs map[base.WorkspaceFieldID]bool) {
+func selectTableMessageFields(tbl *resolvedTableInfo, setFieldIDs map[base.LibraryFieldID]bool) {
 	if tbl == nil {
 		return
 	}
@@ -297,7 +297,7 @@ func selectTableMessageFields(tbl *resolvedTableInfo, setFieldIDs map[base.Works
 		}
 		tbl.extraMessageFields = append(tbl.extraMessageFields, f)
 		if tbl.extraMessageFieldIDs == nil {
-			tbl.extraMessageFieldIDs = map[base.WorkspaceFieldID]bool{}
+			tbl.extraMessageFieldIDs = map[base.LibraryFieldID]bool{}
 		}
 		tbl.extraMessageFieldIDs[f.ID] = true
 	}
@@ -403,17 +403,17 @@ type mapPreparedConfig struct {
 	tbl                    *resolvedTableInfo
 	ledgerPath             string
 	ledgerTbl              *resolvedTableInfo
-	setFieldIDs            map[base.WorkspaceFieldID]bool
+	setFieldIDs            map[base.LibraryFieldID]bool
 	setByFieldName         map[string]any
 	anchorDateFields       []string
 	threadSetFields        map[string]any
 	participantCountFields []string
 	writeParticipantCount  bool
 	selectOptionGuidance   string
-	targetFieldIDs         map[base.WorkspaceFieldID]bool
+	targetFieldIDs         map[base.LibraryFieldID]bool
 	matchFields            []string
-	matchFieldIDs          []base.WorkspaceFieldID
-	matchFieldIDSet        map[base.WorkspaceFieldID]bool
+	matchFieldIDs          []base.LibraryFieldID
+	matchFieldIDSet        map[base.LibraryFieldID]bool
 	nonSetIdentityFlds     []model.TableFieldInfo
 	outputSchema           jsontext.Value
 	validationSchema       *jsonschema.Schema
@@ -536,8 +536,8 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 	var tbl *resolvedTableInfo
 	var ledgerTbl *resolvedTableInfo
 	if tablePath != "" {
-		if s.workspace == nil {
-			return nil, errors.ErrUnavailable.New("Library workspace service is unavailable")
+		if s.library == nil {
+			return nil, errors.ErrUnavailable.New("Library library service is unavailable")
 		}
 		tbl, err = s.loadTableSchema(ctx, tablePath)
 		if err != nil {
@@ -564,7 +564,7 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 		}
 	}
 
-	setFieldIDs := map[base.WorkspaceFieldID]bool{}
+	setFieldIDs := map[base.LibraryFieldID]bool{}
 	setByFieldName := map[string]any{}
 	var anchorDateFields []string
 	var threadSetFields map[string]any
@@ -618,8 +618,8 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 	}
 
 	var matchFields []string
-	var matchFieldIDs []base.WorkspaceFieldID
-	matchFieldIDSet := map[base.WorkspaceFieldID]bool{}
+	var matchFieldIDs []base.LibraryFieldID
+	matchFieldIDSet := map[base.LibraryFieldID]bool{}
 	if len(in.Match) > 0 {
 		for _, ref := range in.Match {
 			f, ok := resolveTableField(tbl, ref)
@@ -638,7 +638,7 @@ func (s *Service) prepareMapConfig(ctx context.Context, in MapInput) (*mapPrepar
 		}
 	}
 
-	targetFieldIDs := map[base.WorkspaceFieldID]bool{}
+	targetFieldIDs := map[base.LibraryFieldID]bool{}
 	if len(in.Fields) > 0 {
 		if len(matchFields) == 0 && (tbl == nil || tbl.messageField == nil) {
 			return nil, errors.ErrInvalidArgument.New("fields backfill requires match or a message anchor column on the target table")
@@ -3783,7 +3783,7 @@ func resolveItemMessageFields(
 func verifyReducedItemMessageFields(
 	item map[string]jsontext.Value,
 	tbl *resolvedTableInfo,
-	setFieldIDs map[base.WorkspaceFieldID]bool,
+	setFieldIDs map[base.LibraryFieldID]bool,
 	allowedURIs map[string]bool,
 	fallbackPrimaryURI string,
 ) {
@@ -4391,7 +4391,7 @@ func wrapPreWriteTableSchemaError(kind, targetPath string, err error) error {
 	if err == nil {
 		return nil
 	}
-	if failure, ok := model.WorkspacePublicError(err).(*model.WorkspaceError); ok {
+	if failure, ok := model.LibraryPublicError(err).(*model.LibraryError); ok {
 		if failure.Code == "not_found" {
 			if kind == "ledger" {
 				return agenttool.Correctable(errors.ErrNotFound.Newf("ledger table %q not found; create it first via table.create or omit ledger", targetPath))
@@ -4408,7 +4408,7 @@ func (s *Service) loadTableSchema(ctx context.Context, tablePath string) (*resol
 	if err != nil {
 		return nil, err
 	}
-	var tableNodeID base.WorkspaceNodeID
+	var tableNodeID base.LibraryNodeID
 	var tableDefETag string
 	var tableCanonicalPath string
 	var allFields []model.TableFieldInfo
@@ -4420,7 +4420,7 @@ func (s *Service) loadTableSchema(ctx context.Context, tablePath string) (*resol
 			args["cursor"] = cursor
 		}
 		rawArgs, _ := json.Marshal(args)
-		page, err := s.workspace.TableSchema(ctx, target, rawArgs)
+		page, err := s.library.TableSchema(ctx, target, rawArgs)
 		if err != nil {
 			return nil, err
 		}
@@ -4464,7 +4464,7 @@ func (s *Service) loadTableSchema(ctx context.Context, tablePath string) (*resol
 	return info, nil
 }
 
-func checkTableWriteReceipt(op string, receipt model.WorkspaceWriteResult) error {
+func checkTableWriteReceipt(op string, receipt model.LibraryWriteResult) error {
 	if receipt.Status != "committed" {
 		if receipt.Error != nil && strings.TrimSpace(receipt.Error.Message) != "" {
 			return errors.ErrInvalidArgument.Newf("table %s rejected (%s): %s", op, receipt.Status, receipt.Error.Message)
@@ -4488,7 +4488,7 @@ func checkTableWriteReceipt(op string, receipt model.WorkspaceWriteResult) error
 	return nil
 }
 
-func (s *Service) lookupMessageAnchorsByURIs(ctx context.Context, tbl *resolvedTableInfo, uris []string, out map[string]base.WorkspaceRowID) error {
+func (s *Service) lookupMessageAnchorsByURIs(ctx context.Context, tbl *resolvedTableInfo, uris []string, out map[string]base.LibraryRowID) error {
 	if tbl == nil || tbl.messageField == nil || len(uris) == 0 {
 		return nil
 	}
@@ -4520,7 +4520,7 @@ func (s *Service) lookupMessageAnchorsByURIs(ctx context.Context, tbl *resolvedT
 			if err != nil {
 				return err
 			}
-			page, err := s.workspace.Rows(ctx, tbl.target, body)
+			page, err := s.library.Rows(ctx, tbl.target, body)
 			if err != nil {
 				return err
 			}
@@ -4606,10 +4606,10 @@ func isValidFileRef(raw string) (string, bool) {
 	if s == "" {
 		return "", false
 	}
-	if base.WorkspaceNodeID(s).Validate() == nil {
+	if base.LibraryNodeID(s).Validate() == nil {
 		return s, true
 	}
-	if rest, ok := strings.CutPrefix(s, "morning://files/"); ok && base.WorkspaceNodeID(rest).Validate() == nil {
+	if rest, ok := strings.CutPrefix(s, "morning://files/"); ok && base.LibraryNodeID(rest).Validate() == nil {
 		return s, true
 	}
 	return "", false
@@ -4620,12 +4620,12 @@ func isValidRelationRef(raw string) (string, bool) {
 	if s == "" {
 		return "", false
 	}
-	if base.WorkspaceRowID(s).Validate() == nil {
+	if base.LibraryRowID(s).Validate() == nil {
 		return s, true
 	}
 	if rest, ok := strings.CutPrefix(s, "morning://tables/"); ok {
 		tablePart, rowPart, hasRows := strings.Cut(rest, "/rows/")
-		if hasRows && base.WorkspaceNodeID(tablePart).Validate() == nil && base.WorkspaceRowID(rowPart).Validate() == nil {
+		if hasRows && base.LibraryNodeID(tablePart).Validate() == nil && base.LibraryRowID(rowPart).Validate() == nil {
 			return s, true
 		}
 	}
@@ -4812,7 +4812,7 @@ func coerceTableCellValue(f model.TableFieldInfo, channelID base.ChannelID, val 
 func stripSetFieldsFromItemSchema(
 	itemSchemaRaw jsontext.Value,
 	tbl *resolvedTableInfo,
-	setFieldIDs map[base.WorkspaceFieldID]bool,
+	setFieldIDs map[base.LibraryFieldID]bool,
 	stripProperties bool,
 ) jsontext.Value {
 	if tbl == nil || len(setFieldIDs) == 0 || len(itemSchemaRaw) == 0 || itemSchemaRaw.Kind() != '{' {
@@ -4885,9 +4885,9 @@ func stripSetFieldsFromItemSchema(
 func buildMapOutputSchema(
 	userSchema jsontext.Value,
 	tbl *resolvedTableInfo,
-	setFieldIDs map[base.WorkspaceFieldID]bool,
-	targetFieldIDs map[base.WorkspaceFieldID]bool,
-	matchFieldIDSet map[base.WorkspaceFieldID]bool,
+	setFieldIDs map[base.LibraryFieldID]bool,
+	targetFieldIDs map[base.LibraryFieldID]bool,
+	matchFieldIDSet map[base.LibraryFieldID]bool,
 	singleRow bool,
 	includeSelectEnums bool,
 	stripCustomSetProps bool,
@@ -5067,7 +5067,7 @@ func wrapItemsEnvelope(itemsArraySchema jsontext.Value) (jsontext.Value, error) 
 	})
 }
 
-func buildSelectOptionGuidance(tbl *resolvedTableInfo, setFieldIDs, targetFieldIDs map[base.WorkspaceFieldID]bool) string {
+func buildSelectOptionGuidance(tbl *resolvedTableInfo, setFieldIDs, targetFieldIDs map[base.LibraryFieldID]bool) string {
 	if tbl == nil {
 		return ""
 	}

@@ -43,7 +43,7 @@ func detachSlugBase(raw string) string {
 	return s
 }
 
-func allocateDetachedBotSlugTx(tx *db.WorkspaceTx, desiredBase string) (string, error) {
+func allocateDetachedBotSlugTx(tx *db.LibraryTx, desiredBase string) (string, error) {
 	baseSlug := detachSlugBase(desiredBase)
 	for i := range 1000 {
 		candidate := baseSlug
@@ -63,7 +63,7 @@ func allocateDetachedBotSlugTx(tx *db.WorkspaceTx, desiredBase string) (string, 
 		if exists {
 			continue
 		}
-		if _, nodeErr := tx.Node(model.WorkspaceTarget{Path: "/bots/" + candidate}); nodeErr == nil {
+		if _, nodeErr := tx.Node(model.LibraryTarget{Path: "/bots/" + candidate}); nodeErr == nil {
 			continue
 		}
 		return candidate, nil
@@ -71,15 +71,15 @@ func allocateDetachedBotSlugTx(tx *db.WorkspaceTx, desiredBase string) (string, 
 	return "", errors.ErrConflict.New("Unable to allocate unique detached Bot slug")
 }
 
-func ensureWorkspaceDirTx(tx *db.WorkspaceTx, dirPath string) error {
-	node, err := tx.Node(model.WorkspaceTarget{Path: dirPath})
+func ensureLibraryDirTx(tx *db.LibraryTx, dirPath string) error {
+	node, err := tx.Node(model.LibraryTarget{Path: dirPath})
 	if err == nil {
 		if node.Kind != "directory" {
-			return errors.ErrConflict.New("Workspace path is occupied by a non-directory: " + dirPath)
+			return errors.ErrConflict.New("Library path is occupied by a non-directory: " + dirPath)
 		}
 		return nil
 	}
-	if failure, ok := err.(*model.WorkspaceError); ok && failure.Code == "not_found" {
+	if failure, ok := err.(*model.LibraryError); ok && failure.Code == "not_found" {
 		_, err = tx.CreateNode(dirPath, "directory", "")
 		return err
 	}
@@ -103,7 +103,7 @@ func bakeAgentPluginConfig(prompt, sanitizedCfg string) string {
 }
 
 // DetachBot detaches a plugin-owned Bot together with all of its plugin-owned rules into editable
-// user copies in a single WorkspaceWrite transaction, writing the copied SOUL to Library /bots/<newSlug>/SOUL
+// user copies in a single LibraryWrite transaction, writing the copied SOUL to Library /bots/<newSlug>/SOUL
 // and disabling the original plugin Bot (with post-commit stop cascade) (M3).
 func (s *Service) DetachBot(ctx context.Context, subject string, botID base.BotID) (model.PluginBotDetachResult, error) {
 	if err := s.authorize(ctx, subject); err != nil {
@@ -135,7 +135,7 @@ func (s *Service) DetachBot(ctx context.Context, subject string, botID base.BotI
 	}
 
 	var allBotRules []model.Automation
-	if err := s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+	if err := s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 		var rErr error
 		allBotRules, rErr = tx.BotAutomationsTx(botID)
 		return rErr
@@ -244,10 +244,10 @@ func (s *Service) DetachBot(ctx context.Context, subject string, botID base.BotI
 	}
 	slices.Sort(expectedRuleIDs)
 
-	// Single WorkspaceWrite transaction: verify epoch/digest/rule set, write SOUL to Library, create Bot + rules, disable orig Bot.
+	// Single LibraryWrite transaction: verify epoch/digest/rule set, write SOUL to Library, create Bot + rules, disable orig Bot.
 	var newBot model.Bot
 	var disableRes db.BotDisableTxResult
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		pkgRow, pErr := tx.PluginPackage(pkgName)
 		if pErr != nil {
 			return errors.ErrConflict.Wrap(pErr, "Plugin is no longer installed")
@@ -274,11 +274,11 @@ func (s *Service) DetachBot(ctx context.Context, subject string, botID base.BotI
 		if slugErr != nil {
 			return slugErr
 		}
-		if err := ensureWorkspaceDirTx(tx, "/bots"); err != nil {
+		if err := ensureLibraryDirTx(tx, "/bots"); err != nil {
 			return err
 		}
 		botDir := "/bots/" + newSlug
-		if err := ensureWorkspaceDirTx(tx, botDir); err != nil {
+		if err := ensureLibraryDirTx(tx, botDir); err != nil {
 			return err
 		}
 		soulPath := model.DefaultBotSoulPath(newSlug)
@@ -337,7 +337,7 @@ func (s *Service) DetachBot(ctx context.Context, subject string, botID base.BotI
 }
 
 // DetachAutomation detaches a standalone plugin-owned automation rule (not bound to a plugin Bot, not kind="script")
-// into an editable user rule and disables the original plugin rule in one WorkspaceWrite transaction (M3).
+// into an editable user rule and disables the original plugin rule in one LibraryWrite transaction (M3).
 func (s *Service) DetachAutomation(ctx context.Context, subject string, automationID base.TaskID) (model.PluginAutomationDetachResult, error) {
 	if err := s.authorize(ctx, subject); err != nil {
 		return model.PluginAutomationDetachResult{}, err
@@ -443,7 +443,7 @@ func (s *Service) DetachAutomation(ctx context.Context, subject string, automati
 		return model.PluginAutomationDetachResult{}, err
 	}
 
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		pkgRow, pErr := tx.PluginPackage(pkgName)
 		if pErr != nil {
 			return errors.ErrConflict.Wrap(pErr, "Plugin is no longer installed")

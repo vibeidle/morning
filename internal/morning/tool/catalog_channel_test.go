@@ -286,7 +286,7 @@ func (s stubInstalledFunctions) Execute(context.Context, agenttool.ResolvedTool,
 func TestCatalogResolveTargetIgnoresExtraneousChannelForBuiltins(t *testing.T) {
 	t.Parallel()
 	c, accounts, channels, ctx := newCatalogFixture(t)
-	if err := c.registry.Register(WorkspaceEntries(accounts, nil)...); err != nil {
+	if err := c.registry.Register(LibraryEntries(accounts, nil)...); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.registry.Register(

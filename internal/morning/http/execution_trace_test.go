@@ -23,7 +23,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/execution"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	scriptmodel "github.com/vibeidle/morning/internal/script/model"
 	"github.com/vibeidle/morning/internal/trace"
@@ -318,14 +318,14 @@ func TestRunTraceStandaloneAgentAndStepParentIndentation(t *testing.T) {
 	})
 }
 
-type countingWorkspace struct {
-	WorkspaceService
+type countingLibrary struct {
+	LibraryService
 	reads atomic.Int32
 }
 
-func (c *countingWorkspace) Read(ctx context.Context, target model.WorkspaceTarget) (model.WorkspaceNodeView, error) {
+func (c *countingLibrary) Read(ctx context.Context, target model.LibraryTarget) (model.LibraryNodeView, error) {
 	c.reads.Add(1)
-	return c.WorkspaceService.Read(ctx, target)
+	return c.LibraryService.Read(ctx, target)
 }
 
 func TestRunTraceExtractsArtifactsAndPrimaryReportFromLibrary(t *testing.T) {
@@ -344,13 +344,13 @@ func TestRunTraceExtractsArtifactsAndPrimaryReportFromLibrary(t *testing.T) {
 		agents := agent.NewService(agentStore)
 		t.Cleanup(agents.Close)
 		execSvc := execution.New(store, wfStore, nil, agents)
-		ws := workspace.New(store, nil)
-		spyWS := &countingWorkspace{WorkspaceService: ws}
-		execSvc.SetWorkspaceReader(spyWS)
+		ws := library.New(store, nil)
+		spyWS := &countingLibrary{LibraryService: ws}
+		execSvc.SetLibraryReader(spyWS)
 
 		reportPath := "/collections/Discord/出海群/2026-12-08_分析报告"
 		liveReportContent := "# 产品出海群 2026-12-08 分析报告\n\n## 核心结论\n1. 共分析 120 条消息，沉淀 19 条核心议题。\n"
-		reportWriteRes, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{
+		reportWriteRes, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{
 			Path:        reportPath,
 			Content:     liveReportContent,
 			IfNoneMatch: "*",
@@ -378,10 +378,10 @@ func TestRunTraceExtractsArtifactsAndPrimaryReportFromLibrary(t *testing.T) {
 			"text":         "已完成分析。",
 			"insertedRows": 20,
 			"outputs": []model.RunOutput{
-				{NodeID: base.NewWorkspaceNodeID(), Kind: "document", Path: "/collections/Discord/出海群/ANALYZE"},
-				{NodeID: base.NewWorkspaceNodeID(), Kind: "table", Path: "/collections/Discord/出海群/核心议题", Inserted: 19},
+				{NodeID: base.NewLibraryNodeID(), Kind: "document", Path: "/collections/Discord/出海群/ANALYZE"},
+				{NodeID: base.NewLibraryNodeID(), Kind: "table", Path: "/collections/Discord/出海群/核心议题", Inserted: 19},
 				{NodeID: reportNodeID, Kind: "document", Path: reportPath},
-				{NodeID: base.NewWorkspaceNodeID(), Kind: "table", Path: "/collections/Discord/出海群/分析记录", Inserted: 1},
+				{NodeID: base.NewLibraryNodeID(), Kind: "table", Path: "/collections/Discord/出海群/分析记录", Inserted: 1},
 			},
 		})
 		if err := wfStore.FinishRun(ctx, runID, "succeeded", "", new(workflowdb.NewContent(runID, "json", string(resultPayload))), workflowdb.WithInsertedRows(20)); err != nil {
@@ -389,7 +389,7 @@ func TestRunTraceExtractsArtifactsAndPrimaryReportFromLibrary(t *testing.T) {
 		}
 
 		gin.SetMode(gin.TestMode)
-		svc := &Service{executions: execSvc, workspace: spyWS}
+		svc := &Service{executions: execSvc, library: spyWS}
 		router := gin.New()
 		router.GET("/api/v1/runs/:runID/trace", func(c *gin.Context) {
 			c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}))
@@ -409,7 +409,7 @@ func TestRunTraceExtractsArtifactsAndPrimaryReportFromLibrary(t *testing.T) {
 		}
 
 		if got := spyWS.reads.Load(); got != 1 {
-			t.Fatalf("terminal run /trace called workspace.Read %d times, want 1", got)
+			t.Fatalf("terminal run /trace called library.Read %d times, want 1", got)
 		}
 		if len(resp.Data.Artifacts) != 4 {
 			t.Fatalf("expected 4 artifacts (ANALYZE, 核心议题, report, 分析记录), got %d: %+v", len(resp.Data.Artifacts), resp.Data.Artifacts)
@@ -454,7 +454,7 @@ func TestRunTraceExtractsArtifactsAndPrimaryReportFromLibrary(t *testing.T) {
 			t.Fatalf("GET /trace (active) status=%d body=%s", rec.Code, rec.Body.String())
 		}
 		if got := spyWS.reads.Load(); got != 0 {
-			t.Fatalf("active run /trace called workspace.Read %d times, want 0", got)
+			t.Fatalf("active run /trace called library.Read %d times, want 0", got)
 		}
 		var activeResp struct {
 			Data RunTraceResp `json:"data"`
@@ -521,11 +521,11 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 		t.Cleanup(agents.Close)
 		execSvc := execution.New(store, wfStore, nil, agents)
 		execSvc.SetScriptStore(scriptStore)
-		ws := workspace.New(store, nil)
-		execSvc.SetWorkspaceReader(ws)
+		ws := library.New(store, nil)
+		execSvc.SetLibraryReader(ws)
 
 		gin.SetMode(gin.TestMode)
-		svc := &Service{executions: execSvc, workspace: ws}
+		svc := &Service{executions: execSvc, library: ws}
 		router := gin.New()
 		router.GET("/api/v1/runs/:runID/trace", func(c *gin.Context) {
 			c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}))
@@ -550,7 +550,7 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 
 		t.Run("M8_deleted_node_not_hijacked_by_same_path_new_doc", func(t *testing.T) {
 			reportPath := "/collections/M8/Report"
-			oldRes, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{Path: reportPath, Content: "old report body", IfNoneMatch: "*"})
+			oldRes, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{Path: reportPath, Content: "old report body", IfNoneMatch: "*"})
 			if err != nil || oldRes.Status != "committed" {
 				t.Fatalf("create old doc: %+v %v", oldRes, err)
 			}
@@ -559,7 +559,7 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 			if err != nil || delRes.Status != "committed" {
 				t.Fatalf("delete old doc: %+v %v", delRes, err)
 			}
-			newRes, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{Path: reportPath, Content: "BRAND NEW UNRELATED DOC", IfNoneMatch: "*"})
+			newRes, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{Path: reportPath, Content: "BRAND NEW UNRELATED DOC", IfNoneMatch: "*"})
 			if err != nil || newRes.Status != "committed" {
 				t.Fatalf("create new doc: %+v %v", newRes, err)
 			}
@@ -602,7 +602,7 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 			tblNodeID := tblRes.Items[0].NodeID
 
 			linkedPath := "/collections/M10/LinkedReport"
-			linkedRes, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{
+			linkedRes, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{
 				Path:        linkedPath,
 				Content:     "查看 [业务表](/collections/M10/Topics)\n",
 				IfNoneMatch: "*",
@@ -613,13 +613,13 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 			linkedNodeID := linkedRes.Items[0].NodeID
 
 			emptyPath := "/collections/M9/EmptyReport"
-			emptyRes, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{Path: emptyPath, Content: "", IfNoneMatch: "*"})
+			emptyRes, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{Path: emptyPath, Content: "", IfNoneMatch: "*"})
 			if err != nil || emptyRes.Status != "committed" {
 				t.Fatalf("create empty doc: %+v %v", emptyRes, err)
 			}
 			emptyNodeID := emptyRes.Items[0].NodeID
 
-			makeRun := func(reportPath string, nodeID base.WorkspaceNodeID) base.RunID {
+			makeRun := func(reportPath string, nodeID base.LibraryNodeID) base.RunID {
 				runID := base.NewRunID()
 				t0 := sqltype.NormalizeTime(time.Now().Add(-5 * time.Second))
 				cfgJSON, _ := sqltype.EncodeJSON(model.RunConfig{Name: "Doc Run", Subject: auth.LocalAdmin, Action: &model.AutomationAction{Kind: "agent"}})
@@ -655,7 +655,7 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 
 		t.Run("M15_agent_execute_tool_subreceipt_included_in_timeline_and_artifacts", func(t *testing.T) {
 			docPath := "/collections/M15/ScriptReport"
-			docRes, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{Path: docPath, Content: "# Script Report\nBody", IfNoneMatch: "*"})
+			docRes, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{Path: docPath, Content: "# Script Report\nBody", IfNoneMatch: "*"})
 			if err != nil || docRes.Status != "committed" {
 				t.Fatalf("seed doc: %+v %v", docRes, err)
 			}
@@ -736,17 +736,17 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 			collector := model.NewRunCollector()
 			runCtx := model.WithRunCollector(adminCtx, collector)
 
-			resA, err := ws.WriteFile(runCtx, model.WorkspaceFileWrite{Path: "/m7/report-a", Content: "# Report A v1\n", IfNoneMatch: "*"})
+			resA, err := ws.WriteFile(runCtx, model.LibraryFileWrite{Path: "/m7/report-a", Content: "# Report A v1\n", IfNoneMatch: "*"})
 			if err != nil || resA.Status != "committed" {
 				t.Fatalf("write A: %+v %v", resA, err)
 			}
-			resB, err := ws.WriteFile(runCtx, model.WorkspaceFileWrite{Path: "/m7/notes-b", Content: "# Notes B\n", IfNoneMatch: "*"})
+			resB, err := ws.WriteFile(runCtx, model.LibraryFileWrite{Path: "/m7/notes-b", Content: "# Notes B\n", IfNoneMatch: "*"})
 			if err != nil || resB.Status != "committed" {
 				t.Fatalf("write B: %+v %v", resB, err)
 			}
-			editA, err := ws.EditDocument(runCtx, model.WorkspaceDocumentEdit{
+			editA, err := ws.EditDocument(runCtx, model.LibraryDocumentEdit{
 				Path:  "/m7/report-a",
-				Edits: []model.WorkspaceTextEdit{{OldText: "# Report A v1", NewText: "# Report A Final"}},
+				Edits: []model.LibraryTextEdit{{OldText: "# Report A v1", NewText: "# Report A Final"}},
 			})
 			if err != nil || editA.Status != "committed" {
 				t.Fatalf("edit A: %+v %v", editA, err)
@@ -763,11 +763,11 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 				t.Fatal(err)
 			}
 
-			spy := &countingWorkspace{WorkspaceService: ws}
+			spy := &countingLibrary{LibraryService: ws}
 			spyExecSvc := execution.New(store, wfStore, nil, agents)
 			spyExecSvc.SetScriptStore(scriptStore)
-			spyExecSvc.SetWorkspaceReader(spy)
-			spySvc := &Service{executions: spyExecSvc, workspace: spy}
+			spyExecSvc.SetLibraryReader(spy)
+			spySvc := &Service{executions: spyExecSvc, library: spy}
 			spyRouter := gin.New()
 			spyRouter.GET("/api/v1/runs/:runID/trace", func(c *gin.Context) {
 				c.Request = c.Request.WithContext(adminCtx)
@@ -785,7 +785,7 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 				t.Fatal(err)
 			}
 			if got := spy.reads.Load(); got != 1 {
-				t.Fatalf("M7 /trace called workspace.Read %d times, want 1", got)
+				t.Fatalf("M7 /trace called library.Read %d times, want 1", got)
 			}
 			if len(resp.Data.Artifacts) != 2 {
 				t.Fatalf("expected 2 artifacts (A and B), got %+v", resp.Data.Artifacts)
@@ -804,7 +804,7 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 
 		t.Run("legacy_doc_write_fallback_without_run_facts", func(t *testing.T) {
 			docPath := "/collections/Legacy/WeeklyReport.md"
-			docRes, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{
+			docRes, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{
 				Path:        docPath,
 				Content:     "# Legacy Weekly Report\nFull body from Library.",
 				IfNoneMatch: "*",
@@ -856,11 +856,11 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 				t.Fatal(err)
 			}
 
-			spy := &countingWorkspace{WorkspaceService: ws}
+			spy := &countingLibrary{LibraryService: ws}
 			spyExecSvc := execution.New(store, wfStore, nil, agents)
 			spyExecSvc.SetScriptStore(scriptStore)
-			spyExecSvc.SetWorkspaceReader(spy)
-			spySvc := &Service{executions: spyExecSvc, workspace: spy}
+			spyExecSvc.SetLibraryReader(spy)
+			spySvc := &Service{executions: spyExecSvc, library: spy}
 			spyRouter := gin.New()
 			spyRouter.GET("/api/v1/runs/:runID/trace", func(c *gin.Context) {
 				c.Request = c.Request.WithContext(adminCtx)
@@ -878,7 +878,7 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 				t.Fatal(err)
 			}
 			if got := spy.reads.Load(); got != 1 {
-				t.Fatalf("legacy /trace called workspace.Read %d times, want 1", got)
+				t.Fatalf("legacy /trace called library.Read %d times, want 1", got)
 			}
 			if len(resp.Data.Artifacts) != 1 {
 				t.Fatalf("expected 1 legacy doc artifact, got %+v", resp.Data.Artifacts)
@@ -913,7 +913,7 @@ func TestRunTraceM8M9M10M15ArtifactIdentityEmptyContentLinksAndExecuteSubReceipt
 				t.Fatal(err)
 			}
 
-			gapSvc := &Service{executions: execSvc, workspace: ws}
+			gapSvc := &Service{executions: execSvc, library: ws}
 			gapRouter := gin.New()
 			gapRouter.GET("/api/v1/runs/:runID/trace", func(c *gin.Context) {
 				c.Request = c.Request.WithContext(adminCtx)

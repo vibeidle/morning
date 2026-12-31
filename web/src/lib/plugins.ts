@@ -96,7 +96,7 @@ export function isActionMountAccepted(
 export function canAccessPluginViews(user: Principal | null | undefined, isAdminFlag?: boolean): boolean {
   if (isAdminFlag || user?.admin) return true;
   if (!user) return false;
-  return Boolean(user.workspaceRead || user.allChannels || (user.channelPermissions?.length ?? 0) > 0);
+  return Boolean(user.libraryRead || user.allChannels || (user.channelPermissions?.length ?? 0) > 0);
 }
 
 /** Reads the cached principal directly from QueryClient without requiring additional auth-mock exports. */
@@ -343,14 +343,14 @@ export function pluginViewCatalogFullQuery() {
   });
 }
 
-/** Compact plugin view catalog for non-admin viewers; returns only workspace-visible enabled packages. */
+/** Compact plugin view catalog for non-admin viewers; returns only all-visible enabled packages. */
 export function pluginViewCatalogQuery() {
   return queryOptions({
     queryKey: pluginKeys.viewCatalog(),
     queryFn: async (): Promise<VisiblePluginEntry[]> => {
       const items = (await unwrap<Schemas["http.PluginViewCatalogResp"]>(client.GET("/api/v1/views/plugins")))?.items ?? [];
       return items
-        .filter((item) => item.visibility === "workspace")
+        .filter((item) => item.visibility === "all")
         .map((item) => ({
           name: item.name,
           title: item.title,
@@ -384,7 +384,7 @@ export function useVisiblePluginCatalog(opts: { isAdmin: boolean; user?: Princip
     ...pluginViewCatalogFullQuery(),
     enabled: enabled && allowNonAdmin,
     select: (data): VisiblePluginEntry[] =>
-      data.items.filter((item) => item.visibility === "workspace"),
+      data.items.filter((item) => item.visibility === "all"),
   });
   return opts.isAdmin ? adminQuery : viewQuery;
 }

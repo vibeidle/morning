@@ -42,7 +42,7 @@ def seed(home, origin, key):
     def write(route, method="POST", **body):
         conn = http.client.HTTPConnection("127.0.0.1", urlsplit(origin).port, timeout=10)
         try:
-            conn.request(method, "/api/v1/workspace/" + route,
+            conn.request(method, "/api/v1/library/" + route,
                          json.dumps({**body, "requestID": request_id()}).encode(),
                          {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
             response = conn.getresponse()
@@ -58,7 +58,7 @@ def seed(home, origin, key):
     document = fixture["document"]
     conn = http.client.HTTPConnection("127.0.0.1", urlsplit(origin).port, timeout=10)
     try:
-        conn.request("PUT", "/api/v1/workspace/files", json.dumps({**document, "ifNoneMatch": "*", "requestID": request_id()}).encode(),
+        conn.request("PUT", "/api/v1/library/files", json.dumps({**document, "ifNoneMatch": "*", "requestID": request_id()}).encode(),
                      {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
         response = conn.getresponse()
         result = json.load(response)

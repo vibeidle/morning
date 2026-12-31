@@ -1,4 +1,4 @@
-import type { FieldInfo } from "@/lib/workspace-rows";
+import type { FieldInfo } from "@/lib/library-rows";
 
 export type CalendarMode = "month" | "week" | "day";
 

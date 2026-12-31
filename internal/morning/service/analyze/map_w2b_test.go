@@ -22,7 +22,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/database/sqltype"
 	"github.com/vibeidle/morning/pkg/errors"
@@ -92,7 +92,7 @@ func TestW2BLocalAnchorsAndHashTextPreservation(t *testing.T) {
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "telegram", "w2b-anchors")
 		if err != nil {
 			t.Fatalf("EnsureChannel: %v", err)
@@ -563,7 +563,7 @@ func TestW2BLocalGroupIdentityResolutionZeroWarn(t *testing.T) {
 		var logBuf bytes.Buffer
 		logger := zerolog.New(&logBuf)
 		adminCtx := logger.WithContext(auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}))
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
 		ch, err := store.EnsureChannel(t.Context(), "telegram", "w2b-localgroup")
 		if err != nil {
@@ -696,7 +696,7 @@ func TestW2BMultiSessionSmallWindowClampAndReplyAnchors(t *testing.T) {
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "telegram", "w2b-multi-clamp")
 		if err != nil {
 			t.Fatalf("EnsureChannel: %v", err)
@@ -861,7 +861,7 @@ func TestW2BM1CrossChunkReplyEstimationFits16KBudget(t *testing.T) {
 		t.Parallel()
 		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "telegram", "w2b-m1-multi")
 			if err != nil {
 				t.Fatalf("EnsureChannel: %v", err)
@@ -1051,7 +1051,7 @@ func TestW2BM4SanitizeLocalAnchorsPreservesMultilineIndentAndInternalSpaces(t *t
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "telegram", "w2b-m4-indent")
 		if err != nil {
 			t.Fatalf("EnsureChannel: %v", err)

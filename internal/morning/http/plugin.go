@@ -58,7 +58,7 @@ type PluginService interface {
 	SetAcceptedMounts(context.Context, string, model.PluginAcceptedMounts) (model.PluginMountsResult, error)
 	PutBoard(context.Context, string, string, model.PluginBoardWriteInput) (model.PluginBoardWriteResult, error)
 	ConvertBoardToCode(context.Context, string, string) (model.PluginBoardConvertResult, error)
-	MigrateLegacyDashboard(context.Context, base.WorkspaceNodeID, string) (model.PluginMigrateDashboardResult, error)
+	MigrateLegacyDashboard(context.Context, base.LibraryNodeID, string) (model.PluginMigrateDashboardResult, error)
 	ExportPackage(context.Context, string, string) (model.PluginExportResult, error)
 	InUse(context.Context, string) (model.PluginInUse, error)
 	ListCommunityCatalog(context.Context) (model.PluginCatalog, error)
@@ -113,8 +113,8 @@ type PluginResp struct {
 	Permissions []string `json:"permissions,omitempty"`
 	// RiskLevel is the read-only derived risk tier (declarative, sandboxed, standard, or elevated).
 	RiskLevel string `json:"riskLevel,omitempty" enums:"declarative,sandboxed,standard,elevated"`
-	// Visibility is the effective runtime visibility tier (admin or workspace).
-	Visibility string `json:"visibility,omitempty" enums:"admin,workspace"`
+	// Visibility is the effective runtime visibility tier (admin or all).
+	Visibility string `json:"visibility,omitempty" enums:"admin,all"`
 	// VisibilityOverride is the optional host visibility tightening override ("admin" or "").
 	VisibilityOverride string `json:"visibilityOverride,omitempty" enums:",admin"`
 	// AutoUpdatePolicy controls automatic update eligibility ("", "manual", or "auto").
@@ -300,11 +300,18 @@ type PluginToolResp struct {
 	Description string         `json:"description" binding:"required"`
 	Script      string         `json:"script,omitempty"`
 	InputSchema jsontext.Value `json:"inputSchema" binding:"required" swaggertype:"object" extensions:"x-json-value"`
-	// Parameters names the tool input properties that bind workspace nodes.
+	// Parameters names the tool input properties that bind library nodes.
 	Parameters   map[string]string `json:"parameters,omitempty"`
 	ReadOnly     bool              `json:"readOnly,omitempty"`
 	AgentVisible bool              `json:"agentVisible"`
 	RedactInput  bool              `json:"redactInput"`
+}
+
+func normalizeVisibilityOverrideResp(override string) string {
+	if override == model.PluginVisibilityAdmin {
+		return model.PluginVisibilityAdmin
+	}
+	return ""
 }
 
 func pluginSummaryToResp(row model.PluginSummary) PluginResp {
@@ -348,7 +355,7 @@ func pluginSummaryToResp(row model.PluginSummary) PluginResp {
 		Permissions:        row.Permissions,
 		RiskLevel:          row.RiskLevel,
 		Visibility:         row.Visibility,
-		VisibilityOverride: row.VisibilityOverride,
+		VisibilityOverride: normalizeVisibilityOverrideResp(row.VisibilityOverride),
 		AutoUpdatePolicy:   row.AutoUpdatePolicy,
 		Origin:             row.Origin,
 		DevDirectory:       row.DevDirectory,

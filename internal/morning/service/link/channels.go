@@ -61,7 +61,7 @@ func linkPrincipal(k *model.APIKey) (*auth.Principal, error) {
 		AllChannelsReadOnly: k.AllChannelsReadOnly,
 		ChannelAccess:       k.ChannelAccess,
 		MorningAccess:       k.MorningAccess,
-		WorkspaceRead:       k.WorkspaceRead,
+		LibraryRead:         k.LibraryRead,
 		ChannelPermissions:  grants,
 	}), nil
 }

@@ -40,7 +40,7 @@ it("blocks web/src/lib production files from importing components or pages", asy
 });
 
 it("allows web/src/lib tests and peer lib/locale imports", async () => {
-  expect(await lint('import { api } from "@/lib/api";\nimport { wt } from "@/locales/workspace";\nexport type ApiRef = typeof import("@/lib/api");\nexport { api, wt };', "web/src/lib/file-upload.ts")).toEqual([]);
+  expect(await lint('import { api } from "@/lib/api";\nimport { wt } from "@/locales/library";\nexport type ApiRef = typeof import("@/lib/api");\nexport { api, wt };', "web/src/lib/file-upload.ts")).toEqual([]);
   expect(await lint('import { Button } from "@/components/ui/button";\nimport { FilesPage } from "@/pages/files";\nexport type ReviewButton = import("../components/ui/button").ButtonProps;\nexport { Button, FilesPage };', "web/src/lib/bridge.test.ts")).toEqual([]);
 });
 

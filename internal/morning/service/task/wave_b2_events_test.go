@@ -15,10 +15,10 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	eventsservice "github.com/vibeidle/morning/internal/morning/service/events"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/plugin"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
 	viewservice "github.com/vibeidle/morning/internal/morning/service/view"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	"github.com/vibeidle/morning/pkg/database"
@@ -41,8 +41,8 @@ func TestWaveB2Probe5EventCycleGuardThroughRunStartAndChannellessTrial(t *testin
 		hub.SetAdmission(store, nil)
 
 		tasks := windowFixture(t, h, store, nil, nil, hub)
-		ws := workspace.New(store, nil)
-		entries := append([]agenttool.Entry{}, morningtool.WorkspaceEntries(tasks.accounts, ws)...)
+		ws := library.New(store, nil)
+		entries := append([]agenttool.Entry{}, morningtool.LibraryEntries(tasks.accounts, ws)...)
 		entries = append(entries, morningtool.AutomationEntries(tasks.accounts, tasks, nil)...)
 		registry, err := agenttool.NewRegistry(entries)
 		if err != nil {
@@ -245,8 +245,8 @@ func TestWaveB2ChannellessNonStringSessionIDAndLongPluginEventName(t *testing.T)
 		hub.SetAdmission(store, nil)
 
 		tasks := windowFixture(t, h, store, nil, nil, hub)
-		ws := workspace.New(store, nil)
-		entries := append([]agenttool.Entry{}, morningtool.WorkspaceEntries(tasks.accounts, ws)...)
+		ws := library.New(store, nil)
+		entries := append([]agenttool.Entry{}, morningtool.LibraryEntries(tasks.accounts, ws)...)
 		entries = append(entries, morningtool.AutomationEntries(tasks.accounts, tasks, nil)...)
 		registry, err := agenttool.NewRegistry(entries)
 		if err != nil {

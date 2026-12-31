@@ -5,15 +5,15 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, Maximize2, MoreHor
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/menu";
-import { BacklinksSection } from "@/components/workspace/backlinks-section";
+import { BacklinksSection } from "@/components/library/backlinks-section";
 import { RecordHeaderPluginActions } from "@/components/plugins/table-plugin-actions";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import { readOnly, workspaceLink } from "@/lib/workspace";
-import type { WorkspaceRefs } from "@/lib/workspace-refs";
-import { readRowsWindow, referenceKind, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/workspace-rows";
+import { readOnly, libraryLink } from "@/lib/library";
+import type { LibraryRefs } from "@/lib/library-refs";
+import { readRowsWindow, referenceKind, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/library-rows";
 import { cn, formatRelative } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { CellSurface, displayCellValue, displayedValue, formatInteger, type CellSurfaceHandle } from "./cell-surface";
 import { FieldIcon } from "./field-icon";
 import { RecordDetailPluginPanels } from "./record-detail-plugin-panels";
@@ -44,7 +44,7 @@ function isEmptyRecordFieldValue(field: FieldInfo, value: unknown): boolean {
   return false;
 }
 
-export function rowDetailsTitle(table: Table, row: Row, refs?: WorkspaceRefs) {
+export function rowDetailsTitle(table: Table, row: Row, refs?: LibraryRefs) {
   return rowTitle(table, row, `${table.name} · ${formatRelative(row.meta?.createdAt) || wt("Row")}`, refs);
 }
 
@@ -566,7 +566,7 @@ export function RecordOpenPage({
           <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (confirm || about) event.preventDefault(); }}>
             <DropdownMenuItem disabled={!row || !deleteRow || deleting} destructive onSelect={() => row && setConfirm({ row, name })}>{wt("DeleteRow")}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => {
-              const href = workspaceLink(`morning://tables/${encodeURIComponent(table.id)}/rows/${encodeURIComponent(rowID)}`);
+              const href = libraryLink(`morning://tables/${encodeURIComponent(table.id)}/rows/${encodeURIComponent(rowID)}`);
               if (href) copy(new URL(href, location.origin).href);
             }}>{wt("CopyLink")}</DropdownMenuItem>
             <DropdownMenuItem disabled={!row || !table.fields.length} onSelect={() => setAbout(title?.id ?? ordered[0]?.id)}>{wt("AboutValue")}</DropdownMenuItem>
