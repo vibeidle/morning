@@ -325,7 +325,7 @@ it("renders view_needs_repair banner for deleted groupByFieldID and repairs via 
 
   expect(await screen.findByText(wt("RepairBoardGroupHint"))).toBeTruthy();
   const picker = screen.getByRole("combobox", { name: wt("GroupByField") });
-  expect((picker as HTMLSelectElement).value).toBe("fld_status");
+  expect(picker.textContent).toContain("Status");
   await user.click(screen.getByRole("button", { name: wt("RepairApply") }));
 
   await waitFor(() => expect(patched).toHaveLength(1));
@@ -521,10 +521,10 @@ it("renders Feishu two-row chrome with 0 StatsBar, 0 ColumnFooterSummary, 0 redu
   const tabMenuTrigger = container.querySelector("[data-view-tab-menu-trigger]") as HTMLElement;
   expect(tabMenuTrigger).toBeTruthy();
   await user.click(tabMenuTrigger);
-  const menu = within(await screen.findByRole("menu"));
-  expect(menu.getByText(wt("SwitchViewType"))).toBeTruthy();
-  expect(menu.getByRole("menuitem", { name: wt("RenameView") })).toBeTruthy();
-  expect(menu.getByRole("menuitem", { name: wt("DuplicateView") })).toBeTruthy();
+  const popover = within(await screen.findByRole("dialog", { name: wt("ViewSettings") }));
+  expect(popover.getByRole("textbox", { name: wt("ViewName") })).toBeTruthy();
+  expect(popover.getByRole("group", { name: wt("ViewLayout") })).toBeTruthy();
+  expect(popover.getByRole("button", { name: wt("DuplicateView") })).toBeTruthy();
   await user.keyboard("{Escape}");
 
   await user.click(screen.getByRole("button", { name: wt("SearchTable") }));
@@ -614,11 +614,11 @@ it("supports in-place layout switch from tab menu, resets transients, and disabl
 
   const tabMenuTrigger = container.querySelector("[data-view-tab-menu-trigger]") as HTMLElement;
   await user.click(tabMenuTrigger);
-  const blockedMenu = within(await screen.findByRole("menu"));
-  const timelineWhileEditing = blockedMenu.getByRole("menuitem", { name: wt("NewTimelineView") });
-  expect(timelineWhileEditing.getAttribute("data-disabled")).not.toBeNull();
+  const blockedPopover = within(await screen.findByRole("dialog", { name: wt("ViewSettings") }));
+  const timelineWhileEditing = blockedPopover.getByRole("button", { name: wt("LayoutTimeline") });
+  expect(timelineWhileEditing.hasAttribute("disabled")).toBe(true);
   await user.keyboard("{Escape}");
-  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: wt("ViewSettings") })).toBeNull());
 
   const currentEditor = screen.getByRole("textbox", { name: "Title" });
   await user.click(currentEditor);
@@ -626,9 +626,13 @@ it("supports in-place layout switch from tab menu, resets transients, and disabl
   await waitFor(() => expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull());
 
   await user.click(tabMenuTrigger);
-  const menu = within(await screen.findByRole("menu"));
-  await user.click(menu.getByRole("menuitem", { name: wt("NewTimelineView") }));
+  const popover = within(await screen.findByRole("dialog", { name: wt("ViewSettings") }));
+  await user.click(popover.getByRole("button", { name: wt("LayoutTimeline") }));
 
   await waitFor(() => expect(patchCalls.some(p => p.layout === "timeline")).toBe(true));
   await waitFor(() => expect(screen.queryByRole("textbox", { name: wt("SearchTable") })).toBeNull());
+  const nonTableStatusBar = container.querySelector("[data-table-status-bar]");
+  expect(nonTableStatusBar).not.toBeNull();
+  expect(nonTableStatusBar!.className).not.toContain("hidden");
+  await waitFor(() => expect(nonTableStatusBar!.textContent).toContain("3"));
 });

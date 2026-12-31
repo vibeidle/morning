@@ -65,6 +65,7 @@ export interface CanvasAriaShadowLayerProps {
   reorderColumn: (id: string, target: string, after: boolean) => void;
   resizeColumn: (field: FieldInfo, event: PointerEvent<HTMLSpanElement>) => void;
   fitColumn: (field: FieldInfo) => void;
+  onColumnHeaderClick?: (field: FieldInfo, anchor: HTMLElement) => void;
   addPropertyControl: ReactNode;
   onSelectAllRows?: () => void;
   onGutterPointerDown?: (rowIndex: number, event: PointerEvent<HTMLTableCellElement>) => void;
@@ -132,6 +133,7 @@ export const CanvasAriaShadowLayer = memo(function CanvasAriaShadowLayer({
   reorderColumn,
   resizeColumn,
   fitColumn,
+  onColumnHeaderClick,
   addPropertyControl,
   onSelectAllRows,
   onGutterPointerDown,
@@ -297,7 +299,10 @@ export const CanvasAriaShadowLayer = memo(function CanvasAriaShadowLayer({
                     aria-expanded={tools.panel?.id === field.id && !!tools.panel.anchor}
                     disabled={tools.busy}
                     onClick={(event) => {
-                      if (!columnDrag) tools.open("Field", field.id, event.currentTarget);
+                      if (!columnDrag) {
+                        if (onColumnHeaderClick) onColumnHeaderClick(field, event.currentTarget);
+                        else tools.open("Field", field.id, event.currentTarget);
+                      }
                     }}
                     onContextMenu={(event) => {
                       event.preventDefault();

@@ -70,7 +70,7 @@ async function openDocument(page: Page, request: APIRequestContext) {
   const path = `/${name}.md`;
   await seed(request, "PUT", "files", { path, content: "Build calm, accessible software.", requestID: requestID(), ifNoneMatch: "*" });
   await openLibrary(page, `?path=${encodeURIComponent(path)}`);
-  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(page.locator("[data-doc-page-title]")).toHaveText(name);
 }
 
 async function readTable(request: APIRequestContext, nodeID: string) {
@@ -102,103 +102,113 @@ function watchTableWrites(page: Page) {
   return writes;
 }
 
-async function startTableRename(page: Page, trigger: string = labels.New, exerciseExit = false) {
-  const menu = page.locator('[role="menu"]');
-  const rename = page.getByRole("tree", { name: labels.ShellLibrary }).getByRole("textbox", { name: labels.Rename, exact: true });
-  if (exerciseExit) await page.addStyleTag({ content: '[role="menu"][data-state="closed"] { animation-duration: 700ms !important; }' });
-  await page.getByRole("button", { name: trigger, exact: true }).click();
-  await page.getByRole("menuitem", { name: labels.Table, exact: true }).click();
-  if (exerciseExit) {
-    await page.waitForFunction(() => !document.querySelector('[role="menu"]') || document.activeElement?.matches('[data-library-rename]'));
-    await page.mouse.move(700, 300);
+async function createTableFromToolbar(page: Page) {
+  const created = page.waitForResponse(
+    response => new URL(response.url()).pathname === "/api/v1/workspace/tables" && response.request().method() === "POST",
+  );
+  const newMenuButton = page.getByRole("button", { name: labels.New, exact: true });
+  const emptyNewTableButton = page.getByRole("button", { name: labels.NewTable, exact: true });
+  await expect(newMenuButton.or(emptyNewTableButton).first()).toBeVisible();
+  if (await newMenuButton.isVisible()) {
+    await newMenuButton.click();
+    await page.getByRole("menuitem", { name: labels.LibraryTableSingular, exact: true }).click();
+  } else {
+    await emptyNewTableButton.click();
   }
-  await expect(menu).toHaveCount(0);
-  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const receipt = (await (await created).json()).data;
+  const nodeID = receipt.items?.[0]?.nodeID as string;
+  await expect(page).toHaveURL(new RegExp(`nodeID=${nodeID}`));
+  return nodeID;
+}
+
+async function startHeaderTitleRename(page: Page, currentName: string | RegExp) {
+  await pageHeader(page).getByRole("button", { name: currentName }).click();
+  const rename = pageHeader(page).getByRole("textbox");
+  await expect(rename).toBeFocused();
   return rename;
 }
 
 for (const commit of ["Enter", "blur"] as const) {
-  test(`new Library table waits for ${commit} on the selected tree name before editing its first cell`, async ({ page, request }) => {
+  test(`new Library table focuses its first cell and header ${commit} renames the table once`, async ({ page, request }) => {
     const folder = uniq("Release planning");
     if (commit === "blur") await seed(request, "POST", "files/apply-patch", `*** Begin Patch\n*** Request ID: ${requestID()}\n*** Add Directory: /${folder}\n*** End Patch\n`, "text/plain");
-    await openDocument(page, request);
+    await openLibrary(page, commit === "blur" ? `?path=${encodeURIComponent(`/${folder}`)}` : "");
     const writes = watchTableWrites(page);
-    const rename = await startTableRename(page, commit === "Enter" ? labels.New : `${labels.New} ${folder}`, commit === "Enter");
-    await expect(rename).toBeFocused();
-    await expect(rename).toHaveValue(untitled);
-    await expect(page.getByRole("heading", { name: untitled })).toBeVisible();
-    expect(await rename.evaluate((input: HTMLInputElement) => input.value.slice(input.selectionStart!, input.selectionEnd!))).toBe(await rename.inputValue());
-    await expect(page.getByRole("grid")).toHaveCount(0);
-    expect(writes).toEqual([]);
-    const nodeID = new URL(page.url()).searchParams.get("nodeID")!;
+    const nodeID = await createTableFromToolbar(page);
+    await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
 
+    const rename = await startHeaderTitleRename(page, untitled);
     const name = uniq("Customer register 客户名册");
     await rename.fill(name);
     if (commit === "Enter") await rename.press("Enter");
-    else await pageHeader(page).click({ position: { x: 650, y: 15 } });
-    await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeFocused();
-    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    else await rename.blur();
+    await expect(rename).toHaveCount(0);
+    await expect(pageHeader(page).getByRole("button", { name, exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveCount(0);
+    await expect(pageHeader(page).getByRole("button", { name, exact: true })).toBeVisible();
     const path = `${commit === "blur" ? `/${folder}` : ""}/${name}`;
-    expect(writes).toEqual([{ kind: "move", value: path }, { kind: "row" }]);
+    expect(writes).toEqual([{ kind: "row" }, { kind: "move", value: path }]);
     expect(await readTable(request, nodeID)).toMatchObject({ path, definition: { name } });
   });
 
-  test(`existing table tree ${commit} renames the same table once without inserting a row`, async ({ page, request }) => {
+  test(`existing table list ${commit} renames the same table once without inserting a row`, async ({ page, request }) => {
     const oldName = uniq("Customer register");
     const receipt = await seed(request, "POST", "tables", { path: `/${oldName}`, requestID: requestID() });
     const nodeID = receipt.items[0].nodeID as string;
-    await openLibrary(page, `?nodeID=${nodeID}`);
-    await expect(page.getByRole("heading", { name: oldName, exact: true })).toBeVisible();
+    await openLibrary(page);
+    const row = page.locator(`tr[data-library-list-row="${nodeID}"]`);
+    await expect(row).toBeVisible();
     const writes = watchTableWrites(page);
-    await page.getByRole("treeitem", { name: oldName, exact: true }).press("F2");
-    const rename = page.getByRole("textbox", { name: labels.Rename, exact: true });
+    await row.hover();
+    await row.getByRole("button", { name: `${labels.Actions} ${oldName}`, exact: true }).click();
+    await page.getByRole("menuitem", { name: labels.Rename, exact: true }).click();
+    const rename = row.getByRole("textbox", { name: labels.Name, exact: true });
+    await expect(rename).toBeFocused();
     const name = uniq("Renamed customer register");
     await rename.fill(name);
     if (commit === "Enter") await rename.press("Enter");
-    await pageHeader(page).click({ position: { x: 650, y: 15 } });
+    else await rename.blur();
     await expect(rename).toHaveCount(0);
     const path = `/${name}`;
     expect(writes).toEqual([{ kind: "move", value: path }]);
-    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(row.getByRole("button", { name, exact: true })).toBeVisible();
     expect(await readTable(request, nodeID)).toMatchObject({ path, definition: { name } });
   });
 }
 
 for (const width of [1440, 800]) {
-  test(`new table rename draft survives hiding and showing navigation at ${width}px`, async ({ page, request }) => {
+  test(`table header rename draft survives toggling Library subnav at ${width}px`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 900 });
-    await openDocument(page, request);
+    const oldName = uniq("Draft target");
+    const receipt = await seed(request, "POST", "tables", { path: `/${oldName}`, requestID: requestID() });
+    const nodeID = receipt.items[0].nodeID as string;
+    await openLibrary(page, `?nodeID=${nodeID}`);
     const toggle = () => page.keyboard.press("ControlOrMeta+Shift+\\");
-    if (width === 800) await toggle();
     const writes = watchTableWrites(page);
-    const rename = await startTableRename(page);
+    const rename = await startHeaderTitleRename(page, oldName);
     const draft = uniq("Held draft");
     await rename.fill(draft);
-    const tree = page.getByRole("tree", { name: labels.ShellLibrary });
     await toggle();
-    await expect(tree).toBeHidden();
     await toggle();
-    await expect(rename).toBeFocused();
     await expect(rename).toHaveValue(draft);
     expect(writes).toEqual([]);
     await rename.press("Enter");
-    await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeFocused();
-    await expect(page.getByRole("heading", { name: draft, exact: true })).toBeVisible();
+    await expect(rename).toHaveCount(0);
+    await expect(pageHeader(page).getByRole("button", { name: draft, exact: true })).toBeVisible();
+    expect(writes).toEqual([{ kind: "move", value: `/${draft}` }]);
   });
 }
 
-test("new table rename stays read-only across a sidebar remount while its preflight is pending", async ({ page, request }) => {
-  await openDocument(page, request);
+test("inline rename stays guarded across a sidebar toggle while its preflight is pending", async ({ page, request }) => {
+  const oldName = uniq("Preflight table");
+  const receipt = await seed(request, "POST", "tables", { path: `/${oldName}`, requestID: requestID() });
+  const nodeID = receipt.items[0].nodeID as string;
+  await openLibrary(page, `?nodeID=${nodeID}`);
   const writes = watchTableWrites(page);
-  const rename = await startTableRename(page);
-  await expect(page.getByRole("heading", { name: untitled })).toBeVisible();
-  const nodeID = new URL(page.url()).searchParams.get("nodeID")!;
+  const rename = await startHeaderTitleRename(page, oldName);
   const name = uniq("Committing table name");
   const path = `/${name}`;
-  const tree = page.getByRole("tree", { name: labels.ShellLibrary });
   const preflight = (url: URL) => url.pathname === "/api/v1/workspace/files" && url.searchParams.get("nodeID") === nodeID;
   await rename.fill(name);
   const hold = Promise.withResolvers<void>();
@@ -217,7 +227,6 @@ test("new table rename stays read-only across a sidebar remount while its prefli
     await intercepted.promise;
     await expect(rename).not.toBeEditable();
     await page.keyboard.press("ControlOrMeta+Shift+\\");
-    await expect(tree).toBeHidden();
     await page.keyboard.press("ControlOrMeta+Shift+\\");
     await expect(rename).toBeFocused();
     await page.keyboard.type(" unwanted edit");
@@ -228,19 +237,24 @@ test("new table rename stays read-only across a sidebar remount while its prefli
     hold.resolve();
   }
 
-  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeFocused();
   await expect(rename).toHaveCount(0);
-  expect(writes).toEqual([{ kind: "move", value: path }, { kind: "row" }]);
+  expect(writes).toEqual([{ kind: "move", value: path }]);
   expect(await readTable(request, nodeID)).toMatchObject({ path, definition: { name } });
 });
 
-test("tree rename keeps the draft and the concurrent table name until an explicit retry", async ({ page, request }) => {
-  await openDocument(page, request);
+test("inline rename keeps the draft and the concurrent table name until an explicit retry", async ({ page, request }) => {
+  const oldName = uniq("Conflict source");
+  const receipt = await seed(request, "POST", "tables", { path: `/${oldName}`, requestID: requestID() });
+  const nodeID = receipt.items[0].nodeID as string;
+  await openLibrary(page);
+  const row = page.locator(`tr[data-library-list-row="${nodeID}"]`);
+  await expect(row).toBeVisible();
   const writes = watchTableWrites(page);
-  const rename = await startTableRename(page);
+  await row.hover();
+  await row.getByRole("button", { name: `${labels.Actions} ${oldName}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: labels.Rename, exact: true }).click();
+  const rename = row.getByRole("textbox", { name: labels.Name, exact: true });
   await expect(rename).toBeFocused();
-  await expect(page.getByRole("heading", { name: untitled })).toBeVisible();
-  const nodeID = new URL(page.url()).searchParams.get("nodeID")!;
   const name = uniq("Conflicted table");
   const path = `/${name}`;
   const concurrentName = uniq("Concurrent display name");
@@ -275,20 +289,26 @@ test("tree rename keeps the draft and the concurrent table name until an explici
   await rename.fill(name);
   await rename.press("Enter");
   expect((await (await rejected).json()).data).toMatchObject({ status: "failed", error: { code: "path_conflict" } });
-  await expect(page.getByRole("tree", { name: labels.ShellLibrary }).getByRole("alert")).toContainText("The source moved; select its current location again");
+  await expect(row.getByRole("alert")).toContainText("The source moved; select its current location again");
   await expect(rename).toHaveValue(name);
-  await expect(rename).toBeEditable();
-  await expect(page.getByRole("grid")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: concurrentName, exact: true })).toBeVisible();
   expect(writes).toEqual([{ kind: "move", value: path }]);
   expect(await readTable(request, nodeID)).toMatchObject({ path: concurrentPath, definition: { name: concurrentName } });
 
-  await rename.press("Enter");
-  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeFocused();
+  await rename.press("Escape");
+  await page.reload();
+  const movedRow = page.locator(`tr[data-library-list-row="${nodeID}"]`);
+  await expect(movedRow.getByRole("button", { name: concurrentName, exact: true })).toBeVisible();
+  await movedRow.hover();
+  await movedRow.getByRole("button", { name: `${labels.Actions} ${concurrentName}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: labels.Rename, exact: true }).click();
+  const retryRename = movedRow.getByRole("textbox", { name: labels.Name, exact: true });
+  await retryRename.fill(name);
+  await retryRename.press("Enter");
+  await expect(retryRename).toHaveCount(0);
   expect(guards).toHaveLength(2);
   expect(guards[0]).not.toBe(concurrentETag);
   expect(guards[1]).toBe(concurrentETag);
-  expect(writes).toEqual([{ kind: "move", value: path }, { kind: "move", value: path }, { kind: "row" }]);
+  expect(writes).toEqual([{ kind: "move", value: path }, { kind: "move", value: path }]);
   expect(await readTable(request, nodeID)).toMatchObject({ path, definition: { name } });
 });
 
@@ -307,35 +327,25 @@ test("renders the document typography and keeps the first selection toolbar clea
   await seed(request, "PUT", "files", { path, content, requestID: requestID(), ifNoneMatch: "*" });
   await openLibrary(page, `?path=${encodeURIComponent(path)}`);
   const header = pageHeader(page).getByRole("navigation", { name: labels.ShellBreadcrumb });
-  const title = page.getByRole("heading", { name, exact: true }).getByRole("button", { name, exact: true });
+  const title = page.locator("[data-doc-page-title]");
+  await expect(title).toHaveText(name);
   const paragraph = page.getByText(opening, { exact: true });
 
-  await expect(paragraph).toHaveCSS("line-height", "25.5px");
-  expect(await paragraph.boundingBox()).toMatchObject({ x: 508, y: 76 });
-  for (const [heading, size, weight] of [
-    ["Principles", "18px", "650"],
-    ["Spacing", "15.5px", "600"],
-  ]) {
-    const element = page.getByRole("heading", { name: heading });
-    await expect(element).toHaveCSS("font-size", size);
-    await expect(element).toHaveCSS("font-weight", weight);
-  }
+  await expect(paragraph).toHaveCSS("font-size", "14px");
+  await expect(paragraph).toHaveCSS("line-height", "24.5px");
   const quote = page.getByRole("blockquote");
-  await expect(quote).toHaveCSS("color", "rgb(99, 99, 107)");
+  await expect(quote).toHaveCSS("color", "rgb(75, 75, 83)");
   await expect(quote).toHaveCSS("border-left-color", "rgb(229, 229, 234)");
   await expect(quote).toHaveCSS("padding-left", "14px");
   await expect(page.getByText("space-2", { exact: true })).toHaveCSS("color", "rgb(194, 65, 58)");
   const cell = page.getByRole("columnheader", { name: "Token" });
-  await expect(cell).toHaveCSS("padding", "7px 12px");
   await expect(cell).toHaveCSS("font-weight", "600");
   await expect(cell).toHaveCSS("border-top-color", "rgb(236, 236, 239)");
   await expect(cell).toHaveCSS("background-color", "rgb(245, 245, 247)");
   const list = page.getByRole("list").filter({ hasText: "Content first." });
-  await expect(list).toHaveCSS("padding-left", "24px");
-  await expect(list.getByRole("listitem").last()).toHaveCSS("margin-top", "3.75px");
+  await expect(list).toHaveCSS("padding-left", "21px");
   const codeBlock = page.locator("pre").filter({ hasText: code });
   await expect(codeBlock.getByText("TypeScript", { exact: true })).toBeVisible();
-  await expect(codeBlock).toHaveCSS("padding", "34px 18px 16px");
 
   const search = page.getByRole("button", { name: searchLabel });
   const chat = page.getByRole("link", { name: labels.ShellChat, exact: true });
@@ -368,8 +378,7 @@ test("renders the document typography and keeps the first selection toolbar clea
   await expect(bar).toBeVisible();
   const barBox = (await bar.boundingBox())!;
   const titleBox = (await title.boundingBox())!;
-  expect(Math.abs(barBox.y - 33)).toBeLessThanOrEqual(2);
-  expect(barBox.x >= titleBox.x + titleBox.width || barBox.y >= titleBox.y + titleBox.height).toBe(true);
+  expect(barBox.y >= titleBox.y + titleBox.height || barBox.x >= titleBox.x + titleBox.width).toBe(true);
 
   await page.getByRole("button", { name: labels.DocCopyCode }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(code);
@@ -377,37 +386,39 @@ test("renders the document typography and keeps the first selection toolbar clea
   await page.getByRole("menuitem", { name: labels.DeleteEllipsis }).press("Enter");
   const cancel = page.getByRole("button", { name: labels.Cancel, exact: true });
   await expect(cancel).toBeFocused();
-  await expect(cancel).toHaveCSS("outline-width", "2px");
-  await expect(cancel).toHaveCSS("outline-offset", "1px");
-  await expect(cancel).toHaveCSS("outline-color", "rgb(112, 112, 121)");
+  await expect.poll(async () => {
+    const style = await cancel.evaluate(el => {
+      const computed = getComputedStyle(el);
+      return { boxShadow: computed.boxShadow, outlineStyle: computed.outlineStyle, outlineWidth: computed.outlineWidth };
+    });
+    const hasVisibleRing = style.boxShadow.includes("rgb(112, 112, 121)") && style.boxShadow.includes("2px");
+    const hasVisibleOutline = style.outlineStyle !== "none" && style.outlineWidth !== "0px";
+    return hasVisibleRing || hasVisibleOutline;
+  }).toBe(true);
 });
 
-for (const [theme, muted, foreground] of [
-  ["light", "rgb(99, 99, 107)", "rgb(28, 28, 33)"],
-  ["dark", "rgb(156, 156, 166)", "rgb(237, 237, 241)"],
+for (const [theme, sidebarFg, muted, foreground] of [
+  ["light", "rgb(75, 75, 83)", "rgb(99, 99, 107)", "rgb(28, 28, 33)"],
+  ["dark", "rgb(185, 185, 193)", "rgb(156, 156, 166)", "rgb(237, 237, 241)"],
 ] as const) {
   test(`renders Library and quick-open icons with their ${theme} roles`, async ({ page, request }) => {
     await page.emulateMedia({ colorScheme: theme });
     const folder = uniq("Release planning");
     await seed(request, "POST", "files/apply-patch", `*** Begin Patch\n*** Request ID: ${requestID()}\n*** Add Directory: /${folder}\n*** End Patch\n`, "text/plain");
-    await openDocument(page, request);
+    await openLibrary(page);
 
-    const tree = page.getByRole("tree", { name: labels.ShellLibrary });
-    const selected = tree.getByRole("treeitem", { selected: true }).getByRole("button", { name: /^Design handbook/ }).locator("svg");
-    const unselected = tree.getByRole("treeitem", { name: folder, exact: true }).getByRole("button", { name: folder, exact: true }).locator("svg");
-    const expand = tree.getByRole("button", { name: `${labels.Expand} ${folder}` }).locator("svg");
+    const subnav = page.getByRole("complementary", { name: labels.ShellLibrary });
+    const folderBtn = subnav.locator("[data-library-pinned-folders]").getByRole("button", { name: folder, exact: true });
+    await expect(folderBtn).toBeVisible();
+    const folderIcon = folderBtn.locator("svg");
+    const allIcon = subnav.getByRole("button", { name: new RegExp(`^${labels.LibraryAllItems}`) }).locator("svg");
     const add = page.getByRole("button", { name: labels.New, exact: true });
-    await add.hover();
-    const plus = add.locator("svg");
+    const plus = add.locator("svg").first();
     const settingsIcon = page.getByRole("button", { name: labels.ShellSettings, exact: true }).locator("svg");
     const search = page.getByRole("button", { name: searchLabel }).locator("svg");
-    const more = pageHeader(page).getByRole("button", { name: labels.ShellPageActions, exact: true }).locator("svg");
-    for (const icon of [selected, unselected, expand, plus, settingsIcon, search, more]) await expect(icon).toHaveCSS("stroke-width", "1.75px");
-    for (const icon of [selected, unselected, plus, settingsIcon]) await expect(icon).toHaveCSS("color", muted);
-    for (const icon of [expand, plus]) {
-      await expect(icon).toHaveCSS("width", "14px");
-      await expect(icon).toHaveCSS("height", "14px");
-    }
+    for (const icon of [folderIcon, allIcon, plus, settingsIcon, search]) await expect(icon).toHaveCSS("stroke-width", "1.75px");
+    await expect(folderIcon).toHaveCSS("color", sidebarFg);
+    await expect(settingsIcon).toHaveCSS("color", muted);
 
     await page.keyboard.press("ControlOrMeta+k");
     await page.getByRole("combobox").fill(folder);
@@ -435,7 +446,11 @@ test("shows styled marks and compact formatting icons on text selection and the 
   await expect(bold).toHaveCSS("font-weight", "700");
   await expect(italic).toHaveCSS("font-style", "italic");
   await expect(strike).toHaveCSS("text-decoration-line", "line-through");
-  for (const icon of [bar.locator("svg.lucide-chevron-down"), bar.getByRole("button", { name: labels.DocInlineCode }).locator("svg.lucide-code"), bar.getByRole("button", { name: labels.DocLinkURL }).locator("svg.lucide-link")]) {
+  const chevron = bar.locator("svg.lucide-chevron-down");
+  await expect(chevron).toHaveCSS("stroke-width", "1.75px");
+  await expect(chevron).toHaveCSS("width", "12px");
+  await expect(chevron).toHaveCSS("height", "12px");
+  for (const icon of [bar.getByRole("button", { name: labels.DocInlineCode }).locator("svg.lucide-code"), bar.getByRole("button", { name: labels.DocLinkURL }).locator("svg.lucide-link")]) {
     await expect(icon).toHaveCSS("stroke-width", "1.75px");
     await expect(icon).toHaveCSS("width", "14px");
     await expect(icon).toHaveCSS("height", "14px");

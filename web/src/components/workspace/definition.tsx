@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, Copy, EyeOff, ListFilter, Pin, PinOff, SquarePen, Trash2, type LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, Copy, EyeOff, ListFilter, Pin, PinOff, SquarePen, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input, NativeSelect } from "@/components/ui/form";
+import { Field, FormRow, Input, Switch } from "@/components/ui/form";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { ApiError, client, errorMessage, type Schemas } from "@/lib/api";
 import {
@@ -32,11 +32,14 @@ import { tableFieldTerm, tableText, wt, workspaceNoticeText, type WorkspaceNotic
 import { LocalizedError } from "@/locales/localized-error";
 import { shared } from "@/locales/shared";
 import { ProblemView, useWorkspaceWrite, WriteView } from "./write";
-import { LayoutEditor, TableSettings } from "./view-controls";
+import { LayoutEditor } from "./view-controls";
+import { TableSettings } from "./table-settings";
+import { TableSettingsSaveQueue } from "./table-settings-queue";
 import { FieldConfigForm } from "./field-config-form";
 import { CommandMenu } from "./command-menu";
 import { TablePickerCombobox } from "./table-picker-combobox";
 import { FieldIcon } from "@/components/table/field-icon";
+import { TableSelect } from "@/components/table/table-select";
 
 type PanelMode =
   | "Field"
@@ -338,10 +341,24 @@ export function useTableTools(
     const requestedLayout = options?.layout ?? (duplicate ? layout : undefined);
     const propose = (latest: Table) => {
       const proposed = name ?? nextViewName(latest, requestedLayout ?? "table");
+      const liveFieldIDs = new Set(latest.fields.map((field) => field.id));
+      const inheritedFieldOrder = [
+        ...fieldOrder.filter((id) => liveFieldIDs.has(id)),
+        ...latest.fields.map((field) => field.id).filter((id) => !fieldOrder.includes(id)),
+      ];
+      const requiredVisible = new Set(
+        [
+          latest.primary,
+          options?.groupByFieldID,
+          options?.dateFieldID,
+          options?.endDateFieldID,
+        ].filter((id): id is string => Boolean(id)),
+      );
+      const inheritedHidden = hidden.filter((id) => liveFieldIDs.has(id) && !requiredVisible.has(id));
       const extra: Partial<Schemas["http.TableCreateViewReq"]> = duplicate
         ? {
-            fieldOrder,
-            hidden,
+            fieldOrder: inheritedFieldOrder,
+            hidden: hidden.filter((id) => liveFieldIDs.has(id)),
             widths,
             sort,
             filter,
@@ -359,6 +376,8 @@ export function useTableTools(
             ...(frozenFieldID ? { frozenFieldID } : {}),
           }
         : {
+            fieldOrder: inheritedFieldOrder,
+            hidden: inheritedHidden,
             ...(options?.layout ? { layout: options.layout } : {}),
             ...(options?.pluginPackage ? { pluginPackage: options.pluginPackage } : {}),
             ...(options?.pluginPanelID ? { pluginPanelID: options.pluginPanelID } : {}),
@@ -525,6 +544,8 @@ export function TableTools({
   frozenCount = 0,
   onFreezeUpTo,
   onUnfreezeAll,
+  fieldPanelHandledExternally = false,
+  totalCount,
 }: {
   table: Table;
   view: View;
@@ -535,6 +556,8 @@ export function TableTools({
   frozenCount?: number;
   onFreezeUpTo?: (fieldID: string) => void;
   onUnfreezeAll?: () => void;
+  fieldPanelHandledExternally?: boolean;
+  totalCount?: number;
 }) {
   const panel = tools.panel,
     field = table.fields.find((item) => item.id === panel?.id),
@@ -567,11 +590,8 @@ export function TableTools({
             if (table.fields.some(entry => entry.id !== field.id && entry.name === name)) tools.fail({ key: "DuplicateProperty" });
             else tools.patchField(field, { name });
           }} /></div>
-          <button role="menuitem" disabled={tools.busy} onClick={() => tools.open("FieldSettings", field.id)}><SquarePen aria-hidden="true" className="size-3.5 text-muted-foreground" />{tableText("EditProperty")}</button>
-          <button role="menuitem" ref={typeButtonRef} aria-haspopup="menu" aria-expanded={!!typeMenu} disabled={tools.busy} className={typeMenu ? "bg-hover" : undefined} onClick={() => setTypeMenu(current => current ? undefined : fieldMenuRef.current ?? undefined)} onKeyDown={event => {
-            if (event.key === "ArrowRight") { event.preventDefault(); setTypeMenu(fieldMenuRef.current ?? undefined); }
-          }}><FieldIcon kind={field.kind} className="size-3.5 text-muted-foreground" />{tableText("Type")}<span className="ml-auto inline-flex items-center gap-1 text-sm text-faint">{tableFieldTerm(field.kind)}<ChevronRight aria-hidden="true" className="size-3.5" /></span></button>
-          <hr />
+          <button role="menuitem" disabled={tools.busy} onClick={() => tools.open("FieldSettings", field.id, panel.anchor)}><SquarePen aria-hidden="true" className="size-3.5 text-muted-foreground" />{tableText("EditProperty")}</button>
+          {enableFilterField && onFilterField && fieldCommand("Filter", () => onFilterField(field.id), !field.operators.length, ListFilter)}
           {fieldCommand(
             "Ascending",
             () => tools.patchView({ sort: firstSort(view, field.id, false) }),
@@ -584,16 +604,17 @@ export function TableTools({
             !field.sortable,
             ArrowDown,
           )}
-          {enableFilterField && onFilterField && fieldCommand("Filter", () => onFilterField(field.id), !field.operators.length, ListFilter)}
-          {fieldCommand("HideFieldMenu", () => tools.patchView({ hidden: [...view.view.hidden, field.id] }), table.primary === field.id, EyeOff)}
-          {onFreezeUpTo && fieldCommand("FreezeUpToColumn", () => onFreezeUpTo(field.id), false, Pin)}
-          {onUnfreezeAll && frozenCount > 0 && fieldCommand("UnfreezeColumns", () => onUnfreezeAll(), false, PinOff)}
+          <button role="menuitem" ref={typeButtonRef} aria-haspopup="menu" aria-expanded={!!typeMenu} disabled={tools.busy} className={typeMenu ? "bg-hover" : undefined} onClick={() => setTypeMenu(current => current ? undefined : fieldMenuRef.current ?? undefined)} onKeyDown={event => {
+            if (event.key === "ArrowRight") { event.preventDefault(); setTypeMenu(fieldMenuRef.current ?? undefined); }
+          }}><FieldIcon kind={field.kind} className="size-3.5 text-muted-foreground" />{tableText("Type")}<span className="ml-auto inline-flex items-center gap-1 text-sm text-faint">{tableFieldTerm(field.kind)}<ChevronRight aria-hidden="true" className="size-3.5" /></span></button>
           <hr />
+          {fieldCommand("DuplicatePropertyMenu", () => tools.add({ after: field.id }, field), false, Copy)}
           {fieldCommand("InsertLeft", () => tools.add({ before: field.id }), false, ArrowLeft)}
           {fieldCommand("InsertRight", () => tools.add({ after: field.id }), false, ArrowRight)}
-          {fieldCommand("DuplicatePropertyMenu", () => tools.add({ after: field.id }, field), false, Copy)}
           <hr />
-          <button role="menuitem" className="text-destructive" disabled={tools.busy} onClick={() => tools.open("DeleteField", field.id)}><Trash2 aria-hidden="true" className="size-3.5" />{tableText("DeletePropertyMenu")}</button>
+          {onFreezeUpTo && fieldCommand("FreezeUpToColumn", () => onFreezeUpTo(field.id), false, Pin)}
+          {onUnfreezeAll && frozenCount > 0 && fieldCommand("UnfreezeColumns", () => onUnfreezeAll(), false, PinOff)}
+          {fieldCommand("HideFieldMenu", () => tools.patchView({ hidden: [...view.view.hidden, field.id] }), table.primary === field.id, EyeOff)}
           {typeMenu && <CommandMenu anchor={typeMenu} label={tableText("Type")} side="right" neutralFocus className="w-[220px] min-w-[220px]" close={() => { setTypeMenu(undefined); typeButtonRef.current?.focus({ preventScroll: true }); }}>
             <div role="heading" aria-level={2} className="px-2 pt-1.5 pb-1 text-xs font-medium text-faint">{tableText("Type")}</div>
             {kinds.map(kind => <button key={kind} role="menuitemradio" aria-checked={kind === field.kind} onClick={() => {
@@ -608,20 +629,17 @@ export function TableTools({
           <FieldName field={field} table={table} tools={tools} />
         </ToolDialog>
       )}
-      {panel?.mode === "FieldSettings" && field && (
-        <ToolDialog
-          key={`${field.id}:${table.definitionETag}:FieldSettings`}
-          title={`${tableText("EditProperty")}: ${field.name}`}
-          close={tools.close}
-        >
-          <FieldConfigForm
-            table={table}
-            field={field}
-            tools={tools}
-            rowsKey={rowsKey}
-            onCancel={tools.close}
-          />
-        </ToolDialog>
+      {panel?.mode === "FieldSettings" && field && !fieldPanelHandledExternally && (
+        <FieldSidePanel
+          key={table.id}
+          table={table}
+          view={view}
+          field={field}
+          tools={tools}
+          rowsKey={rowsKey}
+          returnFocusEl={panel.anchor}
+          onNavigateToSearchIndex={() => tools.open("TableSettings", "advanced")}
+        />
       )}
       {panel &&
         field &&
@@ -657,6 +675,7 @@ export function TableTools({
           tools={tools}
           rowsKey={rowsKey}
           initialTab={panel.id}
+          totalCount={totalCount}
         />
       )}
     </>
@@ -922,25 +941,29 @@ function FieldEditor({
         <ConfigInputs kind={kind} config={config} set={set} currentTablePath={table.path} />
       )}
       {needsReplacement && (
-        <label>
-          {tableText("Replacement")}{" "}
-          <NativeSelect
-            value={replacement}
-            onChange={(event) => {
-              discard();
-              replace(event.target.value);
-            }}
-          >
-            <option value="">{tableText("NoPrimary")}</option>
-            {table.fields
-              .filter((entry) => entry.id !== field.id && primaryEligible(entry.kind, entry.config))
-              .map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.name}
-                </option>
-              ))}
-          </NativeSelect>
-        </label>
+        <Field label={tableText("Replacement")}>
+          {({ id }) => (
+            <TableSelect
+              id={id}
+              aria-label={tableText("Replacement")}
+              value={replacement}
+              options={[
+                { value: "", label: tableText("NoPrimary") },
+                ...table.fields
+                  .filter((entry) => entry.id !== field.id && primaryEligible(entry.kind, entry.config))
+                  .map((entry) => ({
+                    value: entry.id,
+                    label: entry.name,
+                    icon: <FieldIcon kind={entry.kind} className="size-3.5" />,
+                  })),
+              ]}
+              onChange={(nextValue) => {
+                discard();
+                replace(nextValue);
+              }}
+            />
+          )}
+        </Field>
       )}
       {loading && <p role="status">{tableText("Loading")}</p>}
       {!!error && (
@@ -958,11 +981,240 @@ function FieldEditor({
     </ToolDialog>
   );
 }
-function LossyChangeSamples({ impact }: { impact: Impact }) {
+export function FieldSidePanel({
+  table,
+  view,
+  field,
+  tools,
+  rowsKey,
+  returnFocusEl,
+  onNavigateToSearchIndex,
+  pendingSwitchField,
+  onConfirmPendingSwitch,
+  onCancelPendingSwitch,
+  onInlineConfirmStateChange,
+}: {
+  table: Table;
+  view?: View;
+  field: FieldInfo;
+  tools: Tools;
+  rowsKey: string | number;
+  returnFocusEl?: HTMLElement;
+  onNavigateToSearchIndex?: () => void;
+  pendingSwitchField?: { id: string; name: string; anchor?: HTMLElement };
+  onConfirmPendingSwitch?: () => void;
+  onCancelPendingSwitch?: () => void;
+  onInlineConfirmStateChange?: (active: boolean) => void;
+}) {
+  const [pendingCount, setPendingCount] = useState(0);
+  const [hasInlineConfirm, setHasInlineConfirm] = useState(false);
+  const [escapeSignal, setEscapeSignal] = useState(0);
+  const [undoAction, setUndoAction] = useState<(() => void) | undefined>();
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const panelRef = useRef<HTMLElement>(null);
+  const tableRef = useRef(table);
+  tableRef.current = table;
+  const toolsRef = useRef(tools);
+  toolsRef.current = tools;
+  const hasInlineConfirmRef = useRef(hasInlineConfirm);
+  hasInlineConfirmRef.current = hasInlineConfirm;
+
+  const saveQueue = useMemo(
+    () =>
+      new TableSettingsSaveQueue({
+        getDefinitionETag: () => tableRef.current.definitionETag,
+        readLatestTable: () => readTable(tableRef.current.id),
+        onAfterCommit: async (receipt) => {
+          const applied = receipt.items?.find((item) => item.status === "applied");
+          return await toolsRef.current.refresh(applied);
+        },
+        onStateChange: (count) => setPendingCount(count),
+      }),
+    [table.id],
+  );
+
+  useEffect(() => {
+    saveQueue.syncETag(table.definitionETag, table);
+  }, [saveQueue, table]);
+
+  useEffect(
+    () => () => {
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    setHasInlineConfirm(false);
+    panelRef.current?.focus({ preventScroll: true });
+  }, [field.id]);
+
+  useEffect(() => {
+    onInlineConfirmStateChange?.(hasInlineConfirm);
+  }, [hasInlineConfirm, onInlineConfirmStateChange]);
+
+  useEffect(
+    () => () => {
+      onInlineConfirmStateChange?.(false);
+    },
+    [onInlineConfirmStateChange],
+  );
+
+  const closeAndRestoreFocus = useCallback(() => {
+    const target = returnFocusEl;
+    toolsRef.current.close();
+    if (target?.isConnected) {
+      target.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        if (target.isConnected) target.focus({ preventScroll: true });
+      });
+    }
+  }, [returnFocusEl]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== "Escape") return;
+      if (document.querySelector('[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"]')) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (hasInlineConfirmRef.current) {
+        setEscapeSignal((n) => n + 1);
+        return;
+      }
+      closeAndRestoreFocus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [closeAndRestoreFocus]);
+
+  const showUndo = useCallback((action: () => void) => {
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setUndoAction(() => action);
+    undoTimerRef.current = setTimeout(() => setUndoAction(undefined), 7000);
+  }, []);
+
+  return (
+    <aside
+      ref={panelRef}
+      tabIndex={-1}
+      data-field-side-panel=""
+      aria-label={`${tableText("EditProperty")}: ${field.name}`}
+      className="flex h-full min-h-0 w-[340px] shrink-0 flex-col border-l border-border-subtle bg-background outline-none max-sm:w-full"
+    >
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <FieldIcon
+            kind={field.kind}
+            primary={field.id === table.primary}
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+          <h2 className="min-w-0 truncate text-sm font-semibold text-foreground">{field.name}</h2>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {pendingCount > 0 && (
+            <span role="status" className="text-xs text-muted-foreground">
+              {wt("Sending")}
+            </span>
+          )}
+          {undoAction && pendingCount === 0 && (
+            <div
+              role="status"
+              data-settings-inline-undo=""
+              className="inline-flex items-center gap-1 rounded-control border border-border-subtle bg-muted/60 px-1.5 py-0.5 text-[11px]"
+            >
+              <span className="text-muted-foreground">{wt("SettingsSavedUndo")}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = undoAction;
+                  setUndoAction(undefined);
+                  if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+                  fn();
+                }}
+                className="font-medium text-primary hover:underline"
+              >
+                {wt("SettingsUndo")}
+              </button>
+            </div>
+          )}
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={wt("Close")}
+            onClick={closeAndRestoreFocus}
+          >
+            <X className="size-4" />
+          </Button>
+        </div>
+      </div>
+      {pendingSwitchField && (
+        <div
+          role="alert"
+          data-field-switch-guard=""
+          className="shrink-0 space-y-2 border-b border-warning/35 bg-warning-soft/50 px-4 py-2.5 text-xs"
+        >
+          <p className="text-foreground">
+            {formatMessage(wt("FieldPanelSwitchGuard"), { name: pendingSwitchField.name })}
+          </p>
+          <div className="flex items-center justify-end gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-xs"
+              onClick={onCancelPendingSwitch}
+            >
+              {wt("FieldPanelKeepConfirming")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              className="h-7 px-2 text-xs"
+              onClick={onConfirmPendingSwitch}
+            >
+              {wt("FieldPanelDiscardAndSwitch")}
+            </Button>
+          </div>
+        </div>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+        <FieldConfigForm
+          key={field.id}
+          table={table}
+          view={view}
+          field={field}
+          tools={tools}
+          rowsKey={rowsKey}
+          inline
+          showPrimaryToggle
+          saveQueue={saveQueue}
+          onShowUndo={showUndo}
+          onInlineConfirmChange={setHasInlineConfirm}
+          escapeSignal={escapeSignal}
+          onNavigateToSearchIndex={onNavigateToSearchIndex}
+          onDeleted={closeAndRestoreFocus}
+        />
+      </div>
+    </aside>
+  );
+}
+export function LossyChangeSamples({ impact }: { impact: Impact }) {
   const count = impact.counts.clearCount;
+  const clearedSamples = impact.samples.filter(
+    (sample) =>
+      sample.afterMissing ||
+      sample.after === undefined ||
+      sample.after === null ||
+      Boolean(sample.reason),
+  );
+  const shown = clearedSamples.slice(0, 3);
   return <div className="pt-1 pb-2.5">
-    {impact.samples.length > 0 && <div className="rounded-control bg-sidebar px-2.5 py-2 text-sm leading-[1.45]">{impact.samples.slice(0, 3).map(sample => <div key={sample.rowID} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 py-0.5"><span className="truncate">“{typeof sample.before === "string" ? sample.before : JSON.stringify(sample.before)}”</span><span className="text-faint">→ {tableText("EmptyAfterChange")}</span></div>)}
-      {count > Math.min(3, impact.samples.length) && <p className="py-0.5 text-faint">{formatMessage(tableText("MoreSamples"), { n: count - Math.min(3, impact.samples.length) })}</p>}
+    {shown.length > 0 && <div className="rounded-control bg-sidebar px-2.5 py-2 text-sm leading-[1.45]">{shown.map(sample => <div key={sample.rowID} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 py-0.5"><span className="truncate">“{typeof sample.before === "string" ? sample.before : JSON.stringify(sample.before)}”</span><span className="text-faint">→ {tableText("EmptyAfterChange")}</span></div>)}
+      {count > shown.length && <p className="py-0.5 text-faint">{formatMessage(tableText("MoreSamples"), { n: count - shown.length })}</p>}
     </div>}
   </div>;
 }
@@ -971,93 +1223,199 @@ export function ConfigInputs({
   config,
   set,
   currentTablePath,
+  disabled = false,
+  autoDisplayHint,
+  onFormatCommit,
+  onDisplayCommit,
+  onDetailBlur,
 }: {
   kind: string;
   config: Config;
   set: (value: Config) => void;
   currentTablePath?: string;
+  disabled?: boolean;
+  autoDisplayHint?: "long" | "short";
+  onFormatCommit?: (next: Config) => void;
+  onDisplayCommit?: (next: Config) => void;
+  onDetailBlur?: (prop: "decimals" | "currency" | "timezone", next: Config) => void;
 }) {
+  if (kind === "text") {
+    const autoLabel = autoDisplayHint
+      ? formatMessage(tableText("TextDisplayAutoCurrent"), {
+          current: tableText(autoDisplayHint === "long" ? "TextDisplayLongBadge" : "TextDisplayShortBadge"),
+        })
+      : tableText("TextDisplayAuto");
+    const currentDisplay = config.display === "long" || config.display === "short" ? config.display : "auto";
+    const displayChoices: Array<{ value: "auto" | "long" | "short"; label: string; description: string }> = [
+      { value: "auto", label: autoLabel, description: tableText("TextDisplayAutoDesc") },
+      { value: "long", label: tableText("TextDisplayLong"), description: tableText("TextDisplayLongDesc") },
+      { value: "short", label: tableText("TextDisplayShort"), description: tableText("TextDisplayShortDesc") },
+    ];
+    const chooseDisplay = (nextDisplay: "auto" | "long" | "short") => {
+      if (disabled || nextDisplay === currentDisplay) return;
+      const nextConfig: Config = { ...config, display: nextDisplay };
+      set(nextConfig);
+      onDisplayCommit?.(nextConfig);
+    };
+    return (
+      <div className="grid gap-1.5">
+        <span className="text-xs font-medium text-foreground">{tableText("TextDisplayMode")}</span>
+        <div
+          role="radiogroup"
+          aria-label={tableText("TextDisplayMode")}
+          className="grid gap-1.5"
+        >
+          {displayChoices.map((choice, index) => {
+            const checked = currentDisplay === choice.value;
+            return (
+              <button
+                key={choice.value}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                disabled={disabled}
+                onClick={() => chooseDisplay(choice.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+                    event.preventDefault();
+                    chooseDisplay(displayChoices[(index + 1) % displayChoices.length].value);
+                  } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+                    event.preventDefault();
+                    chooseDisplay(
+                      displayChoices[(index - 1 + displayChoices.length) % displayChoices.length].value,
+                    );
+                  }
+                }}
+                className={`flex w-full items-start gap-2.5 rounded-control border px-3 py-2 text-left transition-colors disabled:opacity-50 ${
+                  checked
+                    ? "border-primary/50 bg-primary/5"
+                    : "border-border-subtle bg-background hover:bg-hover/60"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border ${
+                    checked ? "border-primary" : "border-input"
+                  }`}
+                >
+                  {checked && <span className="size-2 rounded-full bg-primary" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-medium text-foreground">{choice.label}</span>
+                  <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">
+                    {choice.description}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
   if (kind === "number")
     return (
-      <>
-        <label>
-          {tableText("Format")}{" "}
-          <NativeSelect
-            value={config.format ?? "plain"}
-            onChange={(event) =>
-              set({
-                format: event.target.value,
-                decimals: event.target.value === "integer" ? 0 : config.decimals,
-                ...(event.target.value === "currency" ? { currency: "CNY" } : {}),
-              })
-            }
-          >
-            {(["plain", "integer", "percent", "currency"] as const).map((format) => (
-              <option key={format} value={format}>
-                {tableFieldTerm(format)}
-              </option>
-            ))}
-          </NativeSelect>
-        </label>
-        <label>
-          {tableText("Decimals")}{" "}
-          <Input
-            type="number"
-            min="0"
-            step="1"
-            disabled={config.format === "integer"}
-            value={config.decimals ?? ""}
-            onChange={(event) =>
-              set({ ...config, decimals: event.target.value ? Number(event.target.value) : undefined })
-            }
-          />
-        </label>
+      <div className="grid gap-3">
+        <FormRow cols={2}>
+          <Field label={tableText("Format")}>
+            {({ id }) => (
+              <TableSelect
+                id={id}
+                aria-label={tableText("Format")}
+                value={config.format ?? "plain"}
+                disabled={disabled}
+                options={(["plain", "integer", "percent", "currency"] as const).map((format) => ({
+                  value: format,
+                  label: tableFieldTerm(format),
+                }))}
+                onChange={(nextFormat) => {
+                  const nextConfig: Config = {
+                    format: nextFormat,
+                    decimals: nextFormat === "integer" ? 0 : config.decimals,
+                    ...(nextFormat === "currency" ? { currency: config.currency || "CNY" } : {}),
+                  };
+                  set(nextConfig);
+                  onFormatCommit?.(nextConfig);
+                }}
+              />
+            )}
+          </Field>
+          <Field label={tableText("Decimals")}>
+            {({ id }) => (
+              <Input
+                id={id}
+                aria-label={tableText("Decimals")}
+                type="number"
+                min="0"
+                step="1"
+                disabled={disabled || config.format === "integer"}
+                value={config.decimals ?? ""}
+                onChange={(event) =>
+                  set({ ...config, decimals: event.target.value ? Number(event.target.value) : undefined })
+                }
+                onBlur={() => onDetailBlur?.("decimals", config)}
+              />
+            )}
+          </Field>
+        </FormRow>
         {config.format === "currency" && (
-          <label>
-            {tableText("Currency")}{" "}
-            <Input
-              value={config.currency ?? ""}
-              onChange={(event) => set({ ...config, currency: event.target.value.toUpperCase() })}
-            />
-          </label>
+          <Field label={tableText("Currency")}>
+            {({ id }) => (
+              <Input
+                id={id}
+                aria-label={tableText("Currency")}
+                disabled={disabled}
+                value={config.currency ?? ""}
+                onChange={(event) => set({ ...config, currency: event.target.value.toUpperCase() })}
+                onBlur={() => onDetailBlur?.("currency", config)}
+              />
+            )}
+          </Field>
         )}
-      </>
+      </div>
     );
   if (kind === "date")
     return (
-      <>
-        <label>
-          <input
-            type="checkbox"
+      <div className="grid gap-3">
+        <div className="flex items-center justify-between gap-2 rounded-control border border-border-subtle bg-background px-3 py-2">
+          <span className="text-sm font-medium text-foreground">{tableText("WithTime")}</span>
+          <Switch
+            aria-label={tableText("WithTime")}
             checked={!!config.withTime}
-            onChange={(event) =>
-              set(event.target.checked ? { withTime: true, timezone: "UTC" } : { withTime: false })
+            disabled={disabled}
+            onCheckedChange={(checked) =>
+              set(checked ? { withTime: true, timezone: config.timezone || "UTC" } : { withTime: false })
             }
-          />{" "}
-          {tableText("WithTime")}
-        </label>
+          />
+        </div>
         {config.withTime && (
-          <label>
-            {tableText("Timezone")}{" "}
-            <Input
-              value={config.timezone ?? "UTC"}
-              onChange={(event) => set({ ...config, timezone: event.target.value })}
-            />
-          </label>
+          <Field label={tableText("Timezone")}>
+            {({ id }) => (
+              <Input
+                id={id}
+                aria-label={tableText("Timezone")}
+                disabled={disabled}
+                value={config.timezone ?? "UTC"}
+                onChange={(event) => set({ ...config, timezone: event.target.value })}
+                onBlur={() => onDetailBlur?.("timezone", config)}
+              />
+            )}
+          </Field>
         )}
-      </>
+      </div>
     );
   if (kind === "file" || kind === "relation" || kind === "identity" || kind === "message" || kind === "session")
     return (
-      <>
-        <label>
-          <input
-            type="checkbox"
+      <div className="grid gap-3">
+        <div className="flex items-center justify-between gap-2 rounded-control border border-border-subtle bg-background px-3 py-2">
+          <span className="text-sm font-medium text-foreground">{tableText("Multiple")}</span>
+          <Switch
+            aria-label={tableText("Multiple")}
             checked={!!config.multiple}
-            onChange={(event) => set({ ...config, multiple: event.target.checked })}
-          />{" "}
-          {tableText("Multiple")}
-        </label>
+            disabled={disabled}
+            onCheckedChange={(checked) => set({ ...config, multiple: checked })}
+          />
+        </div>
         {kind === "relation" && (
           <RelationTarget
             id={typeof config.table === "string" ? config.table : ""}
@@ -1065,7 +1423,7 @@ export function ConfigInputs({
             currentTablePath={currentTablePath}
           />
         )}
-      </>
+      </div>
     );
   return null;
 }

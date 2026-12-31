@@ -15,8 +15,10 @@ vi.hoisted(() => {
 
 const projects = { id: "node_projects", kind: "directory", path: "/Projects", etag: "projects", links: [] };
 const handbook = { id: "node_handbook", kind: "document", path: "/Projects/Design handbook.md", content: "Working agreements", etag: "handbook", links: [] };
-const handbookMatch = { path: handbook.path, name: "Design handbook", kind: "document" };
+const handbookMatch = { nodeID: handbook.id, parentID: projects.id, path: handbook.path, name: "Design handbook", kind: "document", updatedAt: "2026-12-30T10:00:00Z" };
 const customers = { id: "node_customers", kind: "table", path: "/Projects/Customers.data", etag: "customers" };
+const projectsMatch = { nodeID: projects.id, parentID: "node_root", path: projects.path, name: "Projects", kind: "directory", updatedAt: "2026-12-30T10:00:00Z", itemCount: 2 };
+const customersMatch = { nodeID: customers.id, parentID: projects.id, path: customers.path, name: "Customers", kind: "table", updatedAt: "2026-12-30T10:00:00Z", itemCount: 0 };
 const recentKey = "morning-library-recent";
 const reply = (data: unknown) => ({ data: { code: "ok", data }, response: new Response() }) as never;
 const palette = () => screen.getByRole("dialog", { name: "Quick open" });
@@ -45,7 +47,7 @@ async function setup(initial = "/workspace", empty = false, channels: unknown[] 
       return { error: { code: "common.not_found", message: "Bound target is missing" }, response: new Response(null, { status: 404 }) } as never;
     }
     if (path.endsWith("/files")) return reply({ ...projects, path: "/", id: "node_root" });
-    if (path.endsWith("/nodes")) return reply(query?.nameContains === "des" ? [handbookMatch, { path: "/A Design note.md", name: "A Design note", kind: "document" }] : query?.nameContains === "cu" ? [{ path: customers.path, name: "Customers", kind: "table" }] : []);
+    if (path.endsWith("/nodes")) return reply(query?.nameContains === "des" ? [handbookMatch, { nodeID: "node_note", parentID: "node_root", path: "/A Design note.md", name: "A Design note", kind: "document", updatedAt: "2026-12-30T09:00:00Z" }] : query?.nameContains === "cu" ? [customersMatch] : query?.nameContains ? [] : empty ? [] : [projectsMatch, customersMatch, handbookMatch]);
     if (path === "/api/v1/workspace/tables/{id}") return reply({});
     throw new Error(`Unexpected GET ${path}`);
   });
@@ -76,8 +78,9 @@ afterEach(() => {
 
 it("shows the ranked name and parent for a collapsed-folder match", async () => {
   const { user } = await setup();
-  expect((await screen.findByRole("treeitem", { name: "Projects" })).getAttribute("aria-expanded")).toBe("false");
-  expect(screen.queryByRole("treeitem", { name: "Design handbook" })).toBeNull();
+  const rail = await screen.findByRole("complementary", { name: "Library" });
+  expect(await within(rail).findByRole("button", { name: "Projects" })).toBeTruthy();
+  expect(within(rail).queryByRole("button", { name: "Design handbook" })).toBeNull();
   await user.keyboard("{Meta>}k{/Meta}");
   const input = within(palette()).getByRole("combobox");
   expect(document.activeElement).toBe(input);
@@ -105,8 +108,6 @@ it("opens the keyboard choice by stable ID and puts it first in Recent", async (
   expect(await screen.findByRole("heading", { name: "Design handbook" })).toBeTruthy();
   expect(new URLSearchParams(window.location.search).get("nodeID")).toBe(handbook.id);
   expect(window.location.search).not.toContain(".md");
-  const tree = screen.getByRole("tree", { name: "Library" });
-  expect(await within(tree).findByRole("treeitem", { name: "Design handbook", selected: true })).toBeTruthy();
   expect(destinations).toEqual([`/workspace?nodeID=${handbook.id}`]);
   await user.click(trigger);
   const recent = await within(palette()).findAllByRole("option");
@@ -117,18 +118,18 @@ it("opens the keyboard choice by stable ID and puts it first in Recent", async (
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
-it("reveals the selected document from a direct link on a fresh tree", async () => {
+it("opens a document from a direct link with breadcrumb path and auto-collapsed rail", async () => {
   await setup(`/workspace?nodeID=${handbook.id}`);
-  const tree = screen.getByRole("tree", { name: "Library" });
-  expect(await within(tree).findByRole("treeitem", { name: "Design handbook", selected: true })).toBeTruthy();
-  expect(within(tree).getByRole("treeitem", { name: "Projects", expanded: true })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Design handbook" })).toBeTruthy();
+  const crumbNav = screen.getByRole("navigation", { name: shellText("ShellBreadcrumb") });
+  expect(within(crumbNav).getByRole("button", { name: "Projects" })).toBeTruthy();
 });
 
 it("offers the document page actions together and confirms deletion by path", async () => {
   const { user } = await setup(`/workspace?nodeID=${handbook.id}`);
   await user.click(within(screen.getByRole("region", { name: shellText("ShellPageHeader") })).getByRole("button", { name: shellText("ShellPageActions") }));
   const menu = screen.getByRole("menu");
-  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Rename", "Move to…", "Copy link", "View Markdown source", "Download .md", "Page info", "Delete…"]);
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Rename", "Move to…", "Copy link", "Copy @reference", "View Markdown source", "Download .md", "Page info", "Delete…"]);
   expect(within(menu).getAllByRole("separator")).toHaveLength(2);
   await user.click(within(menu).getByRole("menuitem", { name: "Delete…" }));
   const confirm = await screen.findByRole("dialog", { name: /Delete.*Design handbook/ });
@@ -153,7 +154,7 @@ it("opens the selected table beside the current document without changing its UR
 
 it("shows an empty tree hint and no duplicate heading or empty-page menu", async () => {
   await setup("/workspace", true);
-  expect(within(screen.getByRole("tree", { name: "Library" })).getByText("Nothing here yet")).toBeTruthy();
+  expect(within(screen.getByRole("complementary", { name: "Library" })).getByText("Nothing here yet")).toBeTruthy();
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   expect(within(screen.getByRole("region", { name: shellText("ShellPageHeader") })).queryByRole("button", { name: shellText("ShellPageActions") })).toBeNull();
 });
@@ -184,7 +185,7 @@ it("refreshes the Library tree, body and quick open after navigation and window 
     if (path === "/api/v1/channels" || path === "/api/v1/automations" || path === "/api/v1/runs" || path === "/api/v1/outbox") return reply({ items: [], pagination: { has_more_after: false } });
     if (path.endsWith("/files/list")) return reply(query?.path === "/" ? entries : []);
     if (path.endsWith("/files")) return reply({ ...projects, path: "/", id: "node_root" });
-    if (path.endsWith("/nodes")) return reply(entries.filter(item => item.path.toLowerCase().includes((query?.nameContains ?? "").toLowerCase())).map(item => ({ path: item.path, name: item.path.slice(1).replace(/\.(md|data)$/, ""), kind: item.kind })));
+    if (path.endsWith("/nodes")) return reply(entries.filter(item => item.path.toLowerCase().includes((query?.nameContains ?? "").toLowerCase())).map(item => ({ nodeID: item.id, parentID: "node_root", path: item.path, name: item.path.slice(1).replace(/\.(md|data)$/, ""), kind: item.kind, updatedAt: "2026-12-30T10:00:00Z" })));
     if (path === "/api/v1/directory") return reply({ items: [], pagination: { has_more_after: false } });
     throw new Error(`Unexpected GET ${path}`);
   });
@@ -192,17 +193,17 @@ it("refreshes the Library tree, body and quick open after navigation and window 
   const router = createAppRouter(queries);
   render(<QueryClientProvider client={queries}><RouterProvider router={router} /></QueryClientProvider>);
   const user = userEvent.setup();
-  const tree = () => screen.getByRole("tree", { name: "Library" });
+  const rail = () => screen.getByRole("complementary", { name: "Library" });
 
   await screen.findByRole("heading", { name: "Your Library is empty" });
-  expect(within(tree()).getByText("Nothing here yet")).toBeTruthy();
+  expect(within(rail()).getByText("Nothing here yet")).toBeTruthy();
 
   entries = [projects, { ...customers, path: "/Customers.data" }];
   await user.click(screen.getByRole("link", { name: "Files & attachments" }));
-  expect(await within(tree()).findByRole("treeitem", { name: "Customers" })).toBeTruthy();
-  expect(within(tree()).getByRole("treeitem", { name: "Projects" })).toBeTruthy();
+  expect(await within(rail()).findByRole("button", { name: "Projects" })).toBeTruthy();
+  expect(within(rail()).queryByRole("button", { name: "Customers" })).toBeNull();
 
-  await user.click(within(screen.getByRole("complementary", { name: "Library" })).getByRole("button", { name: "Library" }));
+  await user.click(within(rail()).getByRole("button", { name: /All items/ }));
   const content = () => screen.getByRole("main").querySelector<HTMLElement>("[data-page-content]")!;
   expect(await within(content()).findByRole("button", { name: "Customers" })).toBeTruthy();
 
@@ -213,13 +214,13 @@ it("refreshes the Library tree, body and quick open after navigation and window 
   entries = [];
   window.dispatchEvent(new Event("focus"));
   await screen.findByRole("heading", { name: "Your Library is empty" });
-  expect(await within(tree()).findByText("Nothing here yet")).toBeTruthy();
-  expect(within(tree()).queryByRole("treeitem", { name: "Projects" })).toBeNull();
+  expect(await within(rail()).findByText("Nothing here yet")).toBeTruthy();
+  expect(within(rail()).queryByRole("button", { name: "Projects" })).toBeNull();
 
   entries = [projects];
   Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
   document.dispatchEvent(new Event("visibilitychange"));
-  expect(await within(tree()).findByRole("treeitem", { name: "Projects" })).toBeTruthy();
+  expect(await within(rail()).findByRole("button", { name: "Projects" })).toBeTruthy();
   expect(await within(content()).findByRole("button", { name: "Projects" })).toBeTruthy();
 });
 

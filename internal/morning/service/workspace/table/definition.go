@@ -534,9 +534,16 @@ func (f *field) configure(raw jsontext.Value, creating bool, nodes Nodes, at jso
 			dst = &f.Config.WithTime
 		case "timezone":
 			dst = &f.Config.Timezone
+		case "display":
+			dst = &f.Config.Display
 		}
 		if err := closed(value, dst, at.AppendToken(name)); err != nil {
 			return err
+		}
+	}
+	if _, ok := props["display"]; ok {
+		if f.Config.Display != "" && !slices.Contains([]string{"auto", "long", "short"}, f.Config.Display) {
+			return diagnostic("invalid_config", "Expected auto, long, or short", at.AppendToken("display"))
 		}
 	}
 	if f.Kind == "number" {

@@ -125,10 +125,11 @@ it("keeps the sort popover open after a newly selected sort commits", async () =
   await screen.findByRole("grid", { name: "Orders" });
   await user.click(screen.getByRole("button", { name: /Sort|排序/ }));
   const picker = within(screen.getByRole("dialog")).getByRole("combobox");
-  fireEvent.change(picker, { target: { value: "amount" } });
+  await user.click(picker);
+  await user.click(await screen.findByRole("option", { name: "Amount" }));
   await waitFor(() => expect(table.defaultView.view.sort).toEqual([{ field: "amount" }]));
   await waitFor(() => expect(new URLSearchParams(router.state.location.searchStr).get("viewETag")).toBe("dv2"));
-  expect(within(screen.getByRole("dialog")).getByRole("button", { name: /Descending|降序/ })).toBeTruthy();
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: tableText("SortDirNumberDesc") })).toBeTruthy();
 });
 
 it.each(["default", "follow"])("selects and routes to a surviving view after deleting the current %s view", async removed => {
@@ -164,8 +165,9 @@ it.each(["default", "follow"])("selects and routes to a surviving view after del
   });
   const router = library(`${table.id}&view=${removed}`);
   await screen.findByText(`${removed}-row`);
-  await user.click(screen.getByRole("tab", { selected: true }));
-  await user.click(await screen.findByRole("menuitem", { name: tableText("DeleteViewAction") }));
+  await user.click(screen.getByRole("button", { name: tableText("ViewSettings") }));
+  const settingsPopover = await screen.findByRole("dialog", { name: tableText("ViewSettings") });
+  await user.click(within(settingsPopover).getByRole("button", { name: tableText("DeleteViewAction") }));
   await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /Delete|删除/ }));
   const survivor = removed === "default" ? "follow" : "default";
   await screen.findByText(`${survivor}-row`);
@@ -213,8 +215,9 @@ it.each([false, true])("opens the view named by the create receipt after its nam
   const router = library(`${table.id}&view=default`);
   await screen.findByText("Rows of default");
   if (duplicate) {
-    await user.click(screen.getByRole("tab", { selected: true }));
-    await user.click(await screen.findByRole("menuitem", { name: tableText("DuplicateView") }));
+    await user.click(screen.getByRole("button", { name: tableText("ViewSettings") }));
+    const settingsPopover = await screen.findByRole("dialog", { name: tableText("ViewSettings") });
+    await user.click(within(settingsPopover).getByRole("button", { name: tableText("DuplicateView") }));
   } else {
     await user.click(screen.getByRole("button", { name: tableText("NewView") }));
     await user.click(await screen.findByRole("menuitem", { name: tableText("NewTableView") }));
@@ -225,9 +228,15 @@ it.each([false, true])("opens the view named by the create receipt after its nam
   expect(screen.queryByText("Rows of namesake")).toBeNull();
   const queries = vi.mocked(client.POST).mock.calls as unknown as [string, { body: { view?: string } }][];
   expect(new Set(queries.filter(([endpoint, { body }]) => (endpoint.endsWith("/rows/query") || endpoint.endsWith("/rows/window")) && body.view).map(([, { body }]) => body.view))).toEqual(new Set(["default", "created"]));
-  expect(writes).toEqual([{ name: formatMessage(tableText("NewViewDefault"), { n: 3 }), requestID: expect.any(String), ...(duplicate ? {
-    fieldOrder: table.defaultView.view.fieldOrder, hidden: table.defaultView.view.hidden, widths: { amount: 320 }, sort: [{ field: "amount", desc: true }],
-  } : {}) }]);
+  expect(writes).toEqual([{
+    name: formatMessage(tableText("NewViewDefault"), { n: 3 }),
+    requestID: expect.any(String),
+    fieldOrder: table.defaultView.view.fieldOrder,
+    hidden: table.defaultView.view.hidden,
+    ...(duplicate ? {
+      widths: { amount: 320 }, sort: [{ field: "amount", desc: true }],
+    } : {}),
+  }]);
 });
 
 it("copies a Chat preview row link that opens independently in Library", async () => {
@@ -720,7 +729,7 @@ it.each(["discard", "save", "reject", "unknown"])(
       await screen.findByRole("button", { name: shellText("LoadLatest") });
       expect(screen.getByDisplayValue(draft)).toBeTruthy();
     } else {
-      await screen.findByRole("button", { name: shellText("NewDocument") });
+      await screen.findByRole("button", { name: shellText("New") });
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.queryByRole("textbox", { name: shellText("Document") })).toBeNull();
       expect(await screen.findByRole("button", { name: "a" })).toBeTruthy();
@@ -1612,8 +1621,9 @@ it("advances pinned route viewETag without ReadMismatch or redundant /rows/windo
   const router = library(`${table.id}&view=v_board&viewETag=vb1`);
   await screen.findByRole("region", { name: "Todo" });
   const boardWindowBefore = windowCalls;
-  await user.click(screen.getByRole("button", { name: tableText("ViewConfig") }));
-  await user.selectOptions(await screen.findByRole("combobox", { name: tableText("CoverField") }), "fld_cover");
+  await user.click(screen.getByRole("button", { name: tableText("ViewSettings") }));
+  await user.click(await screen.findByRole("combobox", { name: tableText("CoverField") }));
+  await user.click(await screen.findByRole("option", { name: "Cover" }));
   await waitFor(() => expect(new URLSearchParams(router.state.location.searchStr).get("viewETag")).toBe("v_board_v2"));
   expect(screen.queryByText(shellText("ReadMismatch"))).toBeNull();
   expect(windowCalls).toBe(boardWindowBefore);

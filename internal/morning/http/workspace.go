@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -23,8 +24,12 @@ type WorkspaceService interface {
 	Search(context.Context, model.ContentSearch) (model.ContentSearchResult, error)
 	Read(context.Context, model.WorkspaceTarget) (model.WorkspaceNodeView, error)
 	List(context.Context, model.WorkspaceTarget, string, int) ([]model.WorkspaceNodeView, error)
+	Summary(context.Context) (model.WorkspaceSummary, error)
+	Backlinks(context.Context, model.WorkspaceBacklinksInput) (model.WorkspaceBacklinksPage, error)
+	UpdateNodeMeta(context.Context, model.WorkspaceNodeMetaUpdate) (model.WorkspaceNodeView, error)
 	FindNodes(context.Context, string, int) ([]model.WorkspaceNodeMatch, error)
 	FindNodesByKind(context.Context, string, string, int) ([]model.WorkspaceNodeMatch, error)
+	FindNodesQuery(context.Context, model.WorkspaceNodeQuery) ([]model.WorkspaceNodeMatch, error)
 	ApplyPatch(context.Context, string) (model.WorkspaceWriteResult, error)
 	WriteFile(context.Context, model.WorkspaceFileWrite) (model.WorkspaceWriteResult, error)
 	Move(context.Context, model.WorkspaceMove) (model.WorkspaceWriteResult, error)
@@ -53,10 +58,13 @@ func (s *Service) initWorkspaceRouter(api *gin.RouterGroup) {
 	read.GET("/files", s.handleWorkspaceRead)
 	read.GET("/files/list", s.handleWorkspaceList)
 	read.GET("/nodes", s.handleWorkspaceNodeSearch)
+	read.GET("/summary", s.handleWorkspaceSummary)
+	read.GET("/backlinks", s.handleWorkspaceBacklinks)
 
 	write := api.Group("/workspace", s.requireAdmin, s.requireWorkspace)
 	write.POST("/files/apply-patch", s.handleWorkspacePatch)
 	write.PUT("/files", s.handleWorkspaceWriteFile)
+	write.PATCH("/files/meta", s.handleWorkspaceUpdateMeta)
 	write.POST("/files/move", s.handleWorkspaceMove)
 	write.DELETE("/files/subtree", s.handleWorkspaceDeleteSubtree)
 	write.GET("/writes/:requestID", s.handleWorkspaceReceipt)
@@ -108,8 +116,20 @@ type WorkspaceNodeResp struct {
 	Path string `json:"path"`
 	// Kind is directory, document, table, or dashboard.
 	Kind string `json:"kind"`
-	// ETag guards the displayed representation.
-	ETag string `json:"etag"`
+	// ETag guards the displayed representation. Omitted for document and dashboard entries in directory listings; read the node first before writing.
+	ETag string `json:"etag,omitempty"`
+	// Description is an optional summary shared across all node kinds.
+	Description string `json:"description"`
+	// Tags holds normalized tag labels for this node.
+	Tags []string `json:"tags"`
+	// CreatedAt records host creation time.
+	CreatedAt time.Time `json:"createdAt,omitzero" format:"date-time"`
+	// UpdatedAt records last modification time.
+	UpdatedAt time.Time `json:"updatedAt,omitzero" format:"date-time"`
+	// SizeBytes is the UTF-8 byte length of stored content for document and dashboard nodes.
+	SizeBytes *int64 `json:"sizeBytes,omitempty"`
+	// ItemCount is the direct child count for directories or row count for tables.
+	ItemCount *int64 `json:"itemCount,omitempty"`
 	// Content contains displayed Markdown or DashboardSpec JSON, including an empty document.
 	Content *string `json:"content,omitempty"`
 	// Definition is a bounded logical table description.
@@ -121,7 +141,24 @@ type WorkspaceNodeResp struct {
 }
 
 func workspaceNodeResponse(v model.WorkspaceNodeView) WorkspaceNodeResp {
-	out := WorkspaceNodeResp{ID: string(v.Node.ID), Path: v.Path, Kind: v.Node.Kind, ETag: v.ETag, Links: []WorkspaceLinkResp{}, Refs: workspaceRefsResponse(v.Refs)}
+	tags := model.DecodeWorkspaceTags(v.Node.Tags)
+	if tags == nil {
+		tags = []string{}
+	}
+	out := WorkspaceNodeResp{
+		ID:          string(v.Node.ID),
+		Path:        v.Path,
+		Kind:        v.Node.Kind,
+		ETag:        v.ETag,
+		Description: v.Node.Description,
+		Tags:        tags,
+		CreatedAt:   v.Node.CreatedAt,
+		UpdatedAt:   v.Node.UpdatedAt,
+		SizeBytes:   v.SizeBytes,
+		ItemCount:   v.ItemCount,
+		Links:       []WorkspaceLinkResp{},
+		Refs:        workspaceRefsResponse(v.Refs),
+	}
 	if v.Node.Kind == "document" || v.Node.Kind == "dashboard" {
 		out.Content = new(v.Node.Content)
 	}
@@ -199,23 +236,213 @@ func (s *Service) handleWorkspaceList(c *gin.Context) {
 }
 
 type WorkspaceNodeMatchResp struct {
-	NodeID   string `json:"nodeID,omitempty"`
-	ParentID string `json:"parentID,omitempty"`
-	Path     string `json:"path" binding:"required"`
-	Kind     string `json:"kind" binding:"required"`
-	Name     string `json:"name" binding:"required"`
+	NodeID      string    `json:"nodeID" binding:"required"`
+	ParentID    string    `json:"parentID,omitempty"`
+	Path        string    `json:"path" binding:"required"`
+	Kind        string    `json:"kind" binding:"required"`
+	Name        string    `json:"name" binding:"required"`
+	Description string    `json:"description" binding:"required"`
+	Tags        []string  `json:"tags" binding:"required"`
+	UpdatedAt   time.Time `json:"updatedAt,omitzero" format:"date-time"`
+	SizeBytes   *int64    `json:"sizeBytes,omitempty"`
+	ItemCount   *int64    `json:"itemCount,omitempty"`
 }
 
-// handleWorkspaceNodeSearch lists name matches without reading content.
+// WorkspaceNodeMetaReq updates node description and/or tags without incrementing revision or updated_at.
+type WorkspaceNodeMetaReq struct {
+	Path        string    `json:"path,omitempty"`
+	NodeID      string    `json:"nodeID,omitempty"`
+	Description *string   `json:"description,omitempty"`
+	Tags        *[]string `json:"tags,omitempty"`
+}
+
+// WorkspaceSummaryCountsResp reports Library navigation counts.
+type WorkspaceSummaryCountsResp struct {
+	All      int64 `json:"all" binding:"required"`
+	Document int64 `json:"document" binding:"required"`
+	Table    int64 `json:"table" binding:"required"`
+}
+
+// WorkspaceTagCountResp reports usage count for one tag across Library nodes.
+type WorkspaceTagCountResp struct {
+	Name  string `json:"name" binding:"required"`
+	Count int64  `json:"count" binding:"required"`
+}
+
+// WorkspaceSummaryResp carries lightweight navigation counts and tag directory for the Library sidebar.
+type WorkspaceSummaryResp struct {
+	Counts WorkspaceSummaryCountsResp `json:"counts" binding:"required"`
+	Tags   []WorkspaceTagCountResp    `json:"tags" binding:"required"`
+}
+
+// WorkspaceBacklinkItemResp describes one incoming Library reference to a node, table row, or managed file.
+type WorkspaceBacklinkItemResp struct {
+	SourceKind      string    `json:"sourceKind" binding:"required"`
+	SourceNodeID    string    `json:"sourceNodeID" binding:"required"`
+	SourcePath      string    `json:"sourcePath" binding:"required"`
+	SourceTitle     string    `json:"sourceTitle" binding:"required"`
+	SourceRowID     string    `json:"sourceRowID,omitempty"`
+	SourceRowTitle  string    `json:"sourceRowTitle,omitempty"`
+	SourceFieldName string    `json:"sourceFieldName,omitempty"`
+	ReferenceKind   string    `json:"referenceKind" binding:"required" enums:"link,relation,attachment"`
+	Excerpt         string    `json:"excerpt" binding:"required"`
+	UpdatedAt       time.Time `json:"updatedAt" binding:"required" format:"date-time"`
+}
+
+// WorkspaceBacklinksResp holds one stably paginated page of incoming Library references.
+type WorkspaceBacklinksResp struct {
+	Items     []WorkspaceBacklinkItemResp `json:"items" binding:"required"`
+	Total     int                         `json:"total" binding:"required"`
+	HasMore   bool                        `json:"hasMore" binding:"required"`
+	NextAfter string                      `json:"nextAfter,omitempty"`
+}
+
+// handleWorkspaceBacklinks returns Library-internal incoming references for a node, table row, or managed file.
 //
-//	@Summary		List workspace node name matches
-//	@Description	Match a literal case-insensitive substring of a Library node name, or list nodes filtered by kind (such as kind=table). Requires administrator authority or an API key with workspaceRead (instance links are denied). Returns prefix matches first, then name order, without content or table details.
+//	@Summary		List workspace backlinks
+//	@Description	Return stably paginated Library-internal incoming references for a document/table node, specific table row, or managed file. Requires administrator authority or an API key with workspaceRead.
+//	@ID				listWorkspaceBacklinks
+//	@Tags			Workspace
+//	@Param			targetKind	query	string	true	"Target type"	Enums(node,row,file)
+//	@Param			targetID	query	string	true	"Target node ID (node_...) or managed file ID (file_...)"
+//	@Param			targetRowID	query	string	false	"Target row ID (row_...), required when targetKind=row and forbidden otherwise"
+//	@Param			limit		query	int		false	"Page size (1..100)"	default(50)	minimum(1)	maximum(100)
+//	@Param			after		query	string	false	"Opaque cursor from previous page nextAfter"
+//	@Produce		json
+//	@Success		200		{object}	SuccessResp[WorkspaceBacklinksResp]
+//	@Failure		default	{object}	basehttp.Response
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/workspace/backlinks [get]
+func (s *Service) handleWorkspaceBacklinks(c *gin.Context) {
+	limit := 0
+	if raw, present := c.GetQueryArray("limit"); present {
+		if len(raw) != 1 || raw[0] == "" {
+			basehttp.Fail(c, errors.ErrInvalidArgument)
+			return
+		}
+		value, err := strconv.Atoi(raw[0])
+		if err != nil || value < 1 || value > 100 {
+			basehttp.Fail(c, errors.ErrInvalidArgument)
+			return
+		}
+		limit = value
+	}
+	page, err := s.workspace.Backlinks(c.Request.Context(), model.WorkspaceBacklinksInput{
+		TargetKind:  c.Query("targetKind"),
+		TargetID:    c.Query("targetID"),
+		TargetRowID: base.WorkspaceRowID(c.Query("targetRowID")),
+		Limit:       limit,
+		After:       c.Query("after"),
+	})
+	if err != nil {
+		workspaceError(c, s.publicWorkspaceError(err))
+		return
+	}
+	items := make([]WorkspaceBacklinkItemResp, 0, len(page.Items))
+	for _, item := range page.Items {
+		items = append(items, WorkspaceBacklinkItemResp{
+			SourceKind:      item.SourceKind,
+			SourceNodeID:    string(item.SourceNodeID),
+			SourcePath:      item.SourcePath,
+			SourceTitle:     item.SourceTitle,
+			SourceRowID:     string(item.SourceRowID),
+			SourceRowTitle:  item.SourceRowTitle,
+			SourceFieldName: item.SourceFieldName,
+			ReferenceKind:   item.ReferenceKind,
+			Excerpt:         item.Excerpt,
+			UpdatedAt:       item.UpdatedAt,
+		})
+	}
+	basehttp.Success(c, WorkspaceBacklinksResp{
+		Items:     items,
+		Total:     page.Total,
+		HasMore:   page.HasMore,
+		NextAfter: page.NextAfter,
+	})
+}
+
+// handleWorkspaceSummary returns lightweight Library counts and tags.
+//
+//	@Summary		Get workspace summary
+//	@Description	Return document/table counts and sorted tag usage counts for Library navigation. Requires administrator authority or an API key with workspaceRead.
+//	@ID				getWorkspaceSummary
+//	@Tags			Workspace
+//	@Produce		json
+//	@Success		200		{object}	SuccessResp[WorkspaceSummaryResp]
+//	@Failure		default	{object}	basehttp.Response
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/workspace/summary [get]
+func (s *Service) handleWorkspaceSummary(c *gin.Context) {
+	summary, err := s.workspace.Summary(c.Request.Context())
+	if err != nil {
+		workspaceError(c, s.publicWorkspaceError(err))
+		return
+	}
+	resp := WorkspaceSummaryResp{
+		Counts: WorkspaceSummaryCountsResp{
+			All:      summary.Counts.All,
+			Document: summary.Counts.Document,
+			Table:    summary.Counts.Table,
+		},
+		Tags: make([]WorkspaceTagCountResp, 0, len(summary.Tags)),
+	}
+	for _, tag := range summary.Tags {
+		resp.Tags = append(resp.Tags, WorkspaceTagCountResp{Name: tag.Name, Count: tag.Count})
+	}
+	basehttp.Success(c, resp)
+}
+
+// handleWorkspaceUpdateMeta updates a node's description and/or tags without incrementing revision or updated_at.
+//
+//	@Summary		Update workspace node metadata
+//	@Description	Update description and/or tags on a document, directory, or table without changing revision or updatedAt. Refreshes lexical search index in the same transaction. Administrator only.
+//	@ID				updateWorkspaceNodeMeta
+//	@Tags			Workspace
+//	@Accept			json
+//	@Param			body	body	WorkspaceNodeMetaReq	true	"Metadata update parameters"
+//	@Produce		json
+//	@Success		200		{object}	SuccessResp[WorkspaceNodeResp]
+//	@Failure		default	{object}	basehttp.Response
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/workspace/files/meta [patch]
+func (s *Service) handleWorkspaceUpdateMeta(c *gin.Context) {
+	var in WorkspaceNodeMetaReq
+	if !readJSONLimit(c, &in, model.WorkspaceEnvelopeLimit("doc.manage")) {
+		return
+	}
+	v, err := s.workspace.UpdateNodeMeta(c.Request.Context(), model.WorkspaceNodeMetaUpdate{
+		Path:        in.Path,
+		NodeID:      base.WorkspaceNodeID(in.NodeID),
+		Description: in.Description,
+		Tags:        in.Tags,
+	})
+	if err != nil {
+		workspaceError(c, s.publicWorkspaceError(err))
+		return
+	}
+	resp := workspaceNodeResponse(v)
+	resp.Content = nil
+	resp.Links = nil
+	resp.Refs = nil
+	basehttp.Success(c, resp)
+}
+
+// handleWorkspaceNodeSearch lists Library nodes without reading content.
+//
+//	@Summary		List workspace nodes or name matches
+//	@Description	List Library nodes with optional case-insensitive substring filter, kind filter, tag filter (repeatable AND), sort order, and nodeID cursor without reading document bodies. Requires administrator authority or an API key with workspaceRead (instance links are denied).
 //	@ID				listWorkspaceNodeNameMatches
 //	@Tags			Workspace
-//	@Param			nameContains	query	string	false	"Literal substring of the suffixless node name (required when kind is omitted)"
-//	@Param			q				query	string	false	"Alias for nameContains"
-//	@Param			kind			query	string	false	"Optional node kind filter"									Enums(directory,document,table,dashboard)
-//	@Param			limit			query	int		false	"Maximum results (1..20 without kind, 1..100 with kind)"	default(20)	minimum(1)	maximum(100)
+//	@Param			nameContains	query	string		false	"Literal substring of the suffixless node name"
+//	@Param			q				query	string		false	"Alias for nameContains"
+//	@Param			kind			query	string		false	"Optional node kind filter"											Enums(directory,document,table,dashboard)
+//	@Param			tag				query	[]string	false	"Repeatable tag filter (AND semantics)"								collectionFormat(multi)
+//	@Param			sort			query	string		false	"Sort order (defaults to updated_desc when nameContains is empty)"	Enums(updated_desc,name_asc)
+//	@Param			after			query	string		false	"Exclusive last returned nodeID cursor"
+//	@Param			limit			query	int			false	"Maximum results (1..200)"	default(100)	minimum(1)	maximum(200)
 //	@Produce		json
 //	@Success		200		{object}	SuccessResp[[]WorkspaceNodeMatchResp]
 //	@Failure		default	{object}	basehttp.Response
@@ -228,10 +455,10 @@ func (s *Service) handleWorkspaceNodeSearch(c *gin.Context) {
 	if queryText == "" {
 		queryText = c.Query("q")
 	}
-	limit := 20
-	if kind != "" {
-		limit = 100
-	}
+	tags := c.QueryArray("tag")
+	sortMode := c.Query("sort")
+	after := base.WorkspaceNodeID(c.Query("after"))
+	limit := 100
 	if raw, present := c.GetQueryArray("limit"); present {
 		value, err := strconv.Atoi(raw[0])
 		if err != nil {
@@ -240,32 +467,36 @@ func (s *Service) handleWorkspaceNodeSearch(c *gin.Context) {
 		}
 		limit = value
 	}
-	var (
-		matches []model.WorkspaceNodeMatch
-		err     error
-	)
-	if kind == "" {
-		matches, err = s.workspace.FindNodes(c.Request.Context(), queryText, limit)
-	} else {
-		matches, err = s.workspace.FindNodesByKind(c.Request.Context(), kind, queryText, limit)
-	}
+	matches, err := s.workspace.FindNodesQuery(c.Request.Context(), model.WorkspaceNodeQuery{
+		Kind:         kind,
+		NameContains: queryText,
+		Tags:         tags,
+		Sort:         sortMode,
+		After:        after,
+		Limit:        limit,
+	})
 	if err != nil {
 		workspaceError(c, s.publicWorkspaceError(err))
 		return
 	}
 	out := make([]WorkspaceNodeMatchResp, 0, len(matches))
 	for _, match := range matches {
-		if kind == "" {
-			out = append(out, WorkspaceNodeMatchResp{Path: match.Path, Kind: match.Kind, Name: match.Name})
-		} else {
-			out = append(out, WorkspaceNodeMatchResp{
-				NodeID:   string(match.NodeID),
-				ParentID: string(match.ParentID),
-				Path:     match.Path,
-				Kind:     match.Kind,
-				Name:     match.Name,
-			})
+		matchTags := match.Tags
+		if matchTags == nil {
+			matchTags = []string{}
 		}
+		out = append(out, WorkspaceNodeMatchResp{
+			NodeID:      string(match.NodeID),
+			ParentID:    string(match.ParentID),
+			Path:        match.Path,
+			Kind:        match.Kind,
+			Name:        match.Name,
+			Description: match.Description,
+			Tags:        matchTags,
+			UpdatedAt:   match.UpdatedAt,
+			SizeBytes:   match.SizeBytes,
+			ItemCount:   match.ItemCount,
+		})
 	}
 	basehttp.Success(c, out)
 }

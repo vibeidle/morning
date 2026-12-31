@@ -51,11 +51,13 @@ func filePath(c *gin.Context) (base.FileID, bool) {
 //	@ID				listFiles
 //	@Tags			File
 //
-//	@Param			after	query	string	false	"Read the page after this opaque cursor; mutually exclusive with before"							maxlength(8192)
-//	@Param			before	query	string	false	"Read the page before this opaque cursor; mutually exclusive with after; END locates the last page"	maxlength(8192)
-//	@Param			limit	query	int		false	"Maximum number of items to return"																	default(100)	minimum(1)	maximum(500)
-//	@Param			keyword	query	string	false	"Literal case-insensitive filename substring filter"
-//	@Param			kind	query	string	false	"Media kind filter"	Enums(image,video,audio,document,other)
+//	@Param			after			query	string	false	"Read the page after this opaque cursor; mutually exclusive with before"							maxlength(8192)
+//	@Param			before			query	string	false	"Read the page before this opaque cursor; mutually exclusive with after; END locates the last page"	maxlength(8192)
+//	@Param			limit			query	int		false	"Maximum number of items to return"																	default(100)	minimum(1)	maximum(500)
+//	@Param			keyword			query	string	false	"Literal case-insensitive filename substring filter"
+//	@Param			kind			query	string	false	"Media kind filter"			Enums(image,video,audio,document,other)
+//	@Param			source			query	string	false	"Origin provenance filter"	Enums(local,channel,unknown)
+//	@Param			originChannelID	query	string	false	"Filter archived Channel media by source Channel ID"
 //
 //	@Produce		json
 //	@Success		200		{object}	SuccessResp[FilesResp]
@@ -69,15 +71,19 @@ func filePath(c *gin.Context) (base.FileID, bool) {
 //	@Router			/api/v1/files [get]
 func (s *Service) handleFiles(c *gin.Context) {
 	var q FileQuery
-	if c.ShouldBindQuery(&q) != nil || !model.ValidFileKind(q.Kind) {
+	if c.ShouldBindQuery(&q) != nil || !model.ValidFileKind(q.Kind) || !model.ValidFileSource(q.Source) {
 		basehttp.Fail(c, errors.ErrInvalidArgument)
+		return
+	}
+	if q.OriginChannelID != "" && (q.Source == "local" || q.Source == "unknown") {
+		basehttp.Fail(c, errors.ErrInvalidArgument.New("originChannelID conflicts with source filter"))
 		return
 	}
 	page, ok := listPage(c)
 	if !ok {
 		return
 	}
-	filter := model.FileFilter{Keyword: q.Keyword, Kind: q.Kind}
+	filter := model.FileFilter{Keyword: q.Keyword, Kind: q.Kind, Source: q.Source, OriginChannelID: base.ChannelID(q.OriginChannelID)}
 	var total int64
 	rows, pagination, err := readList(c, page, func(p model.Page) ([]model.File, error) {
 		v, n, err := s.files.List(c.Request.Context(), filter, p)

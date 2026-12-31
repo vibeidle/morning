@@ -14,6 +14,12 @@ type FileResp struct {
 	// ChannelID is the source Channel; empty for user uploads.
 	ChannelID string `json:"channelID,omitempty"`
 
+	// OriginKind records immutable upload/archive provenance ("local", "channel", or omitted when unknown).
+	OriginKind string `json:"originKind,omitempty" enums:"local,channel"`
+
+	// OriginChannelID records the source Channel for archived Channel media.
+	OriginChannelID string `json:"originChannelID,omitempty"`
+
 	// Name is the original name.
 	Name string `json:"name"`
 
@@ -43,12 +49,16 @@ type FileResp struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// FileQuery filters managed file listings by keyword and media kind.
+// FileQuery filters managed file listings by keyword, media kind, and provenance.
 type FileQuery struct {
 	// Keyword matches a literal case-insensitive substring of the filename.
 	Keyword string `form:"keyword" binding:"max=4096"`
 	// Kind filters by media category: image, video, audio, document, or other.
 	Kind string `form:"kind"`
+	// Source filters by provenance: local, channel, or unknown.
+	Source string `form:"source"`
+	// OriginChannelID filters archived Channel media from one specific Channel.
+	OriginChannelID string `form:"originChannelID" binding:"max=100"`
 }
 
 // FilesResp paginates metadata.
@@ -155,7 +165,7 @@ type FileDownloadsResp struct {
 
 // fileResp returns file metadata and public status labels.
 func fileResp(f *model.File) FileResp {
-	return FileResp{ID: string(f.ID), ChannelID: string(f.ChannelID), Name: f.Name, Ext: f.Ext, Size: f.Size, MimeType: f.MimeType, Hash: f.Hash, Status: model.FileStatusLabel(f.Status), Ref: "media://" + string(f.ID), StorageID: f.PrimaryStorageID, CreatedAt: f.CreatedAt}
+	return FileResp{ID: string(f.ID), ChannelID: string(f.ChannelID), OriginKind: f.OriginKind, OriginChannelID: string(f.OriginChannelID), Name: f.Name, Ext: f.Ext, Size: f.Size, MimeType: f.MimeType, Hash: f.Hash, Status: model.FileStatusLabel(f.Status), Ref: "media://" + string(f.ID), StorageID: f.PrimaryStorageID, CreatedAt: f.CreatedAt}
 }
 
 // fileUploadResp returns the storage upload description, including method, headers, or form fields.

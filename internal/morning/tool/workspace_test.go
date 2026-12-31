@@ -216,3 +216,60 @@ func TestWorkspaceDashboardToolReadAndDelete(t *testing.T) {
 		t.Fatal("expected doc.search to reject removed kinds=['setting']")
 	}
 }
+
+type docListStub struct {
+	Workspace
+	lastQuery model.WorkspaceNodeQuery
+}
+
+func (s *docListStub) FindNodesQuery(_ context.Context, q model.WorkspaceNodeQuery) ([]model.WorkspaceNodeMatch, error) {
+	s.lastQuery = q
+	size := int64(42)
+	return []model.WorkspaceNodeMatch{{
+		NodeID:    base.WorkspaceNodeID("node_doc_99"),
+		ParentID:  base.WorkspaceNodeID("node_root"),
+		Path:      "/notes/Spec",
+		Kind:      "document",
+		Name:      "Spec",
+		SizeBytes: &size,
+	}}, nil
+}
+
+func (s *docListStub) List(_ context.Context, _ model.WorkspaceTarget, _ string, _ int) ([]model.WorkspaceNodeView, error) {
+	size := int64(15)
+	cnt := int64(3)
+	return []model.WorkspaceNodeView{
+		{Node: model.WorkspaceNode{ID: "node_d1", Kind: "document"}, Path: "/notes/A", SizeBytes: &size},
+		{Node: model.WorkspaceNode{ID: "node_f1", Kind: "directory"}, Path: "/notes/Sub", ETag: "node_f1-1", ItemCount: &cnt},
+	}, nil
+}
+
+func TestWorkspaceDocListMetadataAndKindQuery(t *testing.T) {
+	t.Parallel()
+	stub := &docListStub{}
+	catalog, accounts, _, ctx := newCatalogFixture(t)
+	if err := catalog.registry.Register(WorkspaceEntries(accounts, stub)...); err != nil {
+		t.Fatal(err)
+	}
+	found, err := catalog.Search(ctx, model.ToolQuery{Names: []string{"doc.list"}})
+	if err != nil || len(found.Items) != 1 || !strings.Contains(found.Items[0].Description, "doc.read") {
+		t.Fatalf("doc.list description must mention doc.read for etag: %+v %v", found, err)
+	}
+	out, err := catalog.Call(ctx, "doc.list", "", jsontext.Value(`{"query":"Spec","kind":"document"}`))
+	if err != nil {
+		t.Fatalf("doc.list query+kind: %v", err)
+	}
+	if stub.lastQuery.Kind != "document" || stub.lastQuery.NameContains != "Spec" {
+		t.Fatalf("forwarded query = %+v", stub.lastQuery)
+	}
+	if !strings.Contains(out, `"id":"node_doc_99"`) || !strings.Contains(out, `"sizeBytes":42`) {
+		t.Fatalf("doc.list query output missing id/sizeBytes: %s", out)
+	}
+	dirOut, err := catalog.Call(ctx, "doc.list", "", jsontext.Value(`{"path":"/notes"}`))
+	if err != nil {
+		t.Fatalf("doc.list dir: %v", err)
+	}
+	if !strings.Contains(dirOut, `"sizeBytes":15`) || !strings.Contains(dirOut, `"itemCount":3`) || !strings.Contains(dirOut, `"etag":"node_f1-1"`) {
+		t.Fatalf("doc.list dir output missing metadata: %s", dirOut)
+	}
+}

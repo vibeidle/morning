@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, ChevronRight, Lock, PanelRight, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -102,7 +103,10 @@ export function CalendarView({
   filter,
   readOnly,
   initialAnchorDay,
+  toolbarPortalContainer,
   onOpenRow,
+  onTotalCountChange,
+  onRowIDsChange,
   onPersistPresentation,
 }: {
   table: Table;
@@ -110,7 +114,10 @@ export function CalendarView({
   filter?: TableFilter;
   readOnly: boolean;
   initialAnchorDay?: string;
+  toolbarPortalContainer?: HTMLElement | null;
   onOpenRow: (rowID: string) => void;
+  onTotalCountChange?: (count: number | undefined) => void;
+  onRowIDsChange?: (rowIDs: string[]) => void;
   onPatchView?: (patch: LayoutPatch) => void;
   onPersistPresentation?: (patch: ViewPresentationPatch) => void;
 }) {
@@ -279,6 +286,39 @@ export function CalendarView({
     () => mergeWorkspaceRefs(...(undatedQuery.data?.pages.map(page => page.refs) ?? [])),
     [undatedQuery.data?.pages],
   );
+
+  const calendarRowIDs = useMemo(() => {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const row of scheduledRows) {
+      if (!seen.has(row.rowID)) {
+        seen.add(row.rowID);
+        ids.push(row.rowID);
+      }
+    }
+    for (const row of undatedRows) {
+      if (!seen.has(row.rowID)) {
+        seen.add(row.rowID);
+        ids.push(row.rowID);
+      }
+    }
+    return ids;
+  }, [scheduledRows, undatedRows]);
+
+  useEffect(() => {
+    onRowIDsChange?.(calendarRowIDs);
+  }, [calendarRowIDs, onRowIDsChange]);
+
+  const calendarTotalCount = useMemo(() => {
+    if (!eventsQuery.data && !undatedQuery.data) return undefined;
+    const scheduledTotal = eventsQuery.data?.pages[0]?.total ?? scheduledRows.length;
+    const undatedTotal = undatedQuery.data?.pages[0]?.total ?? undatedRows.length;
+    return scheduledTotal + undatedTotal;
+  }, [eventsQuery.data, scheduledRows.length, undatedQuery.data, undatedRows.length]);
+
+  useEffect(() => {
+    onTotalCountChange?.(calendarTotalCount);
+  }, [calendarTotalCount, onTotalCountChange]);
 
   const scheduledRowsByID = useMemo(() => {
     const map = new Map<string, Row>();
@@ -509,88 +549,99 @@ export function CalendarView({
     },
   });
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-calendar-view="">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-xs">
-        <div className="flex items-center gap-1.5">
-          <div role="group" aria-label={wt("NewCalendarView")} className="inline-flex rounded-control border bg-muted/30 p-0.5">
-            {(["month", "week", "day"] as const).map(item => (
-              <Button
-                key={item}
-                type="button"
-                size="sm"
-                variant={mode === item ? "secondary" : "ghost"}
-                aria-pressed={mode === item}
-                className="h-6 px-2.5 text-xs"
-                onClick={() => handleModeChange(item)}
-              >
-                {wt(item === "month" ? "CalendarModeMonth" : item === "week" ? "CalendarModeWeek" : "CalendarModeDay")}
-              </Button>
-            ))}
-          </div>
-          <div className="ml-1 inline-flex items-center gap-1">
+  const controlsBar = (
+    <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1">
+        <div role="group" aria-label={wt("NewCalendarView")} className="inline-flex shrink-0 rounded-control border bg-muted/30 p-0.5">
+          {(["month", "week", "day"] as const).map(item => (
             <Button
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              aria-label={wt("CalendarPrevPeriod")}
-              className="size-7"
-              onClick={() => setAnchorDay(cur => shiftCalendarAnchor(mode, cur, -1))}
-            >
-              <ChevronLeft className="size-3.5" />
-            </Button>
-            <Button
+              key={item}
               type="button"
               size="sm"
-              variant="outline"
-              className="h-7 px-2.5 text-xs"
-              onClick={() => setAnchorDay(today)}
+              variant={mode === item ? "secondary" : "ghost"}
+              aria-pressed={mode === item}
+              className="h-6 px-2 text-xs"
+              onClick={() => handleModeChange(item)}
             >
-              {wt("TodayButton")}
+              {wt(item === "month" ? "CalendarModeMonth" : item === "week" ? "CalendarModeWeek" : "CalendarModeDay")}
             </Button>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              aria-label={wt("CalendarNextPeriod")}
-              className="size-7"
-              onClick={() => setAnchorDay(cur => shiftCalendarAnchor(mode, cur, 1))}
-            >
-              <ChevronRight className="size-3.5" />
-            </Button>
-          </div>
-          <h2 className="ml-2 text-sm font-semibold text-foreground" data-calendar-period-title="">
-            {periodTitle}
-          </h2>
+          ))}
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {eventsQuery.hasNextPage && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-calendar-load-more=""
-              disabled={eventsQuery.isFetchingNextPage}
-              className="h-7 text-xs"
-              onClick={() => void eventsQuery.fetchNextPage()}
-            >
-              {wt("LoadMoreCards")}
-            </Button>
-          )}
+        <div className="inline-flex shrink-0 items-center gap-0.5">
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={wt("CalendarPrevPeriod")}
+            className="size-6"
+            onClick={() => setAnchorDay(cur => shiftCalendarAnchor(mode, cur, -1))}
+          >
+            <ChevronLeft className="size-3.5" />
+          </Button>
           <Button
             type="button"
             size="sm"
-            variant={undatedOpen ? "secondary" : "outline"}
-            aria-expanded={undatedOpen}
-            className="h-7 gap-1.5 text-xs"
-            onClick={() => setUndatedOpen(open => !open)}
+            variant="ghost"
+            className="h-6 px-2 text-xs"
+            onClick={() => setAnchorDay(today)}
           >
-            <PanelRight className="size-3.5" aria-hidden />
-            <span>{formatMessage(wt("CalendarUndatedCount"), { n: undatedCount })}</span>
+            {wt("TodayButton")}
+          </Button>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={wt("CalendarNextPeriod")}
+            className="size-6"
+            onClick={() => setAnchorDay(cur => shiftCalendarAnchor(mode, cur, 1))}
+          >
+            <ChevronRight className="size-3.5" />
           </Button>
         </div>
-      </header>
+        <span className="whitespace-nowrap px-1 text-xs font-semibold text-foreground" data-calendar-period-title="">
+          {periodTitle}
+        </span>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1">
+        {eventsQuery.hasNextPage && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-calendar-load-more=""
+            disabled={eventsQuery.isFetchingNextPage}
+            className="h-6 text-xs"
+            onClick={() => void eventsQuery.fetchNextPage()}
+          >
+            {wt("LoadMoreCards")}
+          </Button>
+        )}
+        <Button
+          type="button"
+          size="sm"
+          variant={undatedOpen ? "secondary" : "ghost"}
+          aria-expanded={undatedOpen}
+          className="h-6 gap-1 px-2 text-xs whitespace-nowrap"
+          onClick={() => setUndatedOpen(open => !open)}
+        >
+          <PanelRight className="size-3.5 shrink-0" aria-hidden />
+          <span>{formatMessage(wt("CalendarUndatedCount"), { n: undatedCount })}</span>
+        </Button>
+      </div>
+      {toolbarPortalContainer && <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle" />}
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-calendar-view="">
+      {toolbarPortalContainer ? (
+        createPortal(controlsBar, toolbarPortalContainer)
+      ) : (
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-xs">
+          {controlsBar}
+        </header>
+      )}
 
       {!readOnly && !canReschedule && (
         <div className="flex shrink-0 items-center gap-1.5 border-b bg-muted/40 px-4 py-1 text-xs text-muted-foreground">

@@ -185,6 +185,38 @@ func querySQLiteRowCount(t *testing.T, path, table string) int {
 	return count
 }
 
+func querySQLiteKVStore(t *testing.T, path string) map[[2]string]string {
+	t.Helper()
+	q := url.Values{}
+	q.Set("mode", "ro")
+	dsn, err := sqlite.FileURI(path, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := sql.Open(sqlite.DriverName, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	rows, err := conn.QueryContext(t.Context(), `SELECT scope, key, value FROM kv_store ORDER BY scope, key`)
+	if err != nil {
+		t.Fatalf("query kv_store in %s: %v", path, err)
+	}
+	defer rows.Close()
+	entries := make(map[[2]string]string)
+	for rows.Next() {
+		var scope, key, val string
+		if err := rows.Scan(&scope, &key, &val); err != nil {
+			t.Fatalf("scan kv_store in %s: %v", path, err)
+		}
+		entries[[2]string{scope, key}] = val
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate kv_store in %s: %v", path, err)
+	}
+	return entries
+}
+
 func sqliteHasTable(t *testing.T, path, table string) bool {
 	t.Helper()
 	q := url.Values{}
@@ -720,7 +752,8 @@ func TestUpgradeFromV1MatchesFreshSchema(t *testing.T) {
 	morningPath, workflowPath := seedV1Home(t, home)
 
 	origSettings := querySQLiteRowCount(t, morningPath, "settings")
-	origKV := querySQLiteRowCount(t, morningPath, "kv_store")
+	origKVEntries := querySQLiteKVStore(t, morningPath)
+	origKV := len(origKVEntries)
 	origChannels := querySQLiteRowCount(t, morningPath, "channels")
 	origSessions := querySQLiteRowCount(t, workflowPath, "agent_sessions")
 	origRuns := querySQLiteRowCount(t, workflowPath, "runs")
@@ -782,8 +815,28 @@ func TestUpgradeFromV1MatchesFreshSchema(t *testing.T) {
 	if err != nil || wState.Version != schema.CurrentVersion {
 		t.Fatalf("upgraded workflow.db state = %+v err=%v", wState, err)
 	}
-	if got := querySQLiteRowCount(t, morningPath, "kv_store"); got != origKV {
-		t.Fatalf("upgraded kv_store count = %d, want %d", got, origKV)
+	upgradedKVEntries := querySQLiteKVStore(t, morningPath)
+	wantBackfillKey := [2]string{"internal:migration", "v6_table_updated_at_backfilled"}
+	for k, wantVal := range origKVEntries {
+		gotVal, ok := upgradedKVEntries[k]
+		if !ok {
+			t.Fatalf("upgraded kv_store missing pre-existing entry %v", k)
+		}
+		if gotVal != wantVal {
+			t.Fatalf("upgraded kv_store[%v] = %q, want %q", k, gotVal, wantVal)
+		}
+	}
+	var extraKeys [][2]string
+	for k := range upgradedKVEntries {
+		if _, existed := origKVEntries[k]; !existed {
+			extraKeys = append(extraKeys, k)
+		}
+	}
+	if len(extraKeys) != 1 || extraKeys[0] != wantBackfillKey {
+		t.Fatalf("upgraded kv_store extra keys = %v, want exactly [%v]", extraKeys, wantBackfillKey)
+	}
+	if got := upgradedKVEntries[wantBackfillKey]; got != "1" {
+		t.Fatalf("upgraded kv_store[%v] = %q, want %q", wantBackfillKey, got, "1")
 	}
 	if got := querySQLiteRowCount(t, morningPath, "channels"); got != origChannels {
 		t.Fatalf("upgraded channels count = %d, want %d", got, origChannels)

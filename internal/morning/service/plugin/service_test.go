@@ -243,12 +243,26 @@ func TestRejectedWorkspacePatchReadBudget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		updated, err := fixture.workspace.WriteFile(admin, model.WorkspaceFileWrite{Path: path, RequestID: uuid.NewV7().String(), IfMatch: created.Items[0].ETag, Content: strings.Repeat("x", pageBytes-len(initial)+1)})
-		if err != nil || updated.Status != "committed" {
-			t.Fatalf("populate page: %s, %v", updated.Status, err)
+		contentLen := pageBytes - len(initial) + 1
+		etag := created.Items[0].ETag
+		var page string
+		for range 10 {
+			updated, err := fixture.workspace.WriteFile(admin, model.WorkspaceFileWrite{Path: path, RequestID: uuid.NewV7().String(), IfMatch: etag, Content: strings.Repeat("x", contentLen)})
+			if err != nil || updated.Status != "committed" {
+				t.Fatalf("populate page: %s, %v", updated.Status, err)
+			}
+			etag = updated.Items[0].ETag
+			page, err = fixture.catalog.Call(fixture.ctx, "doc.read", "", target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page) == pageBytes {
+				break
+			}
+			contentLen -= len(page) - pageBytes
 		}
-		if page, err := fixture.catalog.Call(fixture.ctx, "doc.read", "", target); err != nil || len(page) != pageBytes {
-			t.Fatalf("doc.read returned %d bytes, want %d: %v", len(page), pageBytes, err)
+		if len(page) != pageBytes {
+			t.Fatalf("doc.read returned %d bytes, want %d", len(page), pageBytes)
 		}
 
 		engine := runtime.New()

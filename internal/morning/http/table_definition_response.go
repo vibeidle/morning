@@ -81,6 +81,7 @@ type TableFieldConfigResp struct {
 	Options  []TableOptionResp `json:"options,omitzero"`
 	Multiple bool              `json:"multiple,omitzero"`
 	Table    string            `json:"table,omitempty"`
+	Display  string            `json:"display,omitempty" enums:"auto,long,short"`
 }
 
 func tableFieldConfigResponse(value model.TableFieldConfig) TableFieldConfigResp {
@@ -93,6 +94,7 @@ func tableFieldConfigResponse(value model.TableFieldConfig) TableFieldConfigResp
 		Options:  tableList(value.Options, tableOptionResponse),
 		Multiple: value.Multiple,
 		Table:    string(value.Table),
+		Display:  value.Display,
 	}
 }
 
@@ -366,6 +368,7 @@ type TableReadResp struct {
 	ID             string                `json:"id" binding:"required"`
 	Path           string                `json:"path" binding:"required"`
 	Name           string                `json:"name" binding:"required"`
+	Description    string                `json:"description,omitempty"`
 	Fields         []TableFieldInfoResp  `json:"fields" binding:"required"`
 	Primary        *string               `json:"primary" binding:"required" extensions:"x-nullable"`
 	Indexes        []TableIndexResp      `json:"indexes" binding:"required"`
@@ -384,6 +387,7 @@ func tableReadResponse(value model.TableRead) TableReadResp {
 		ID:             string(value.ID),
 		Path:           value.Path,
 		Name:           value.Name,
+		Description:    value.Description,
 		Fields:         tableList(value.Fields, tableFieldInfoResponse),
 		Primary:        tableStringPointer(value.Primary),
 		Indexes:        tableList(value.Indexes, tableIndexResponse),

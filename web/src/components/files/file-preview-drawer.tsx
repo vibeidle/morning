@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Copy, Download, ExternalLink, File, FileArch
 import { toast } from "sonner";
 import { StatusBadge, TechInfo } from "@/components/common";
 import { MediaLightbox } from "@/components/conversation/media/media-lightbox";
+import { BacklinksSection } from "@/components/workspace/backlinks-section";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { KeyValue, Spinner } from "@/components/ui/display";
@@ -75,6 +76,26 @@ export function FileTypeIcon({ file, className }: { file: Pick<FileItem, "mimeTy
   }
   if (kind === "pdf" || kind === "markdown" || kind === "text") return <FileText className={cls} aria-hidden />;
   return <File className={cls} aria-hidden />;
+}
+
+/** fileOriginLabel resolves the human-readable provenance of a file from originKind/originChannelID without misclassifying unknown legacy rows as local uploads. */
+export function fileOriginLabel(
+  file: { originKind?: FileItem["originKind"] | ""; originChannelID?: string; channelID?: string },
+  channels: Channel[] | undefined,
+): string {
+  if (file.originKind === "channel") {
+    const channelID = file.originChannelID || file.channelID;
+    const found = channelID ? channels?.find((c) => c.id === channelID) : undefined;
+    return channelID ? channelLabel(found, channelID) : filesText.sourceChannel;
+  }
+  if (file.originKind === "local") {
+    return filesText.sourceLocal;
+  }
+  if (file.channelID) {
+    const found = channels?.find((c) => c.id === file.channelID);
+    return channelLabel(found, file.channelID);
+  }
+  return filesText.sourceUnknown;
 }
 
 /** storageDisplayName maps a storageID to a human-readable pool name, never exposing raw sto_ IDs. */
@@ -165,6 +186,7 @@ export function FilePreviewDrawer({
   const [showSource, setShowSource] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [preview, setPreview] = useState<PreviewState>({ status: "idle" });
+  const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number }>();
 
   const fileID = file.id ?? "";
   const fileName = file.name || filesText.files;
@@ -186,6 +208,7 @@ export function FilePreviewDrawer({
   useEffect(() => {
     setShowSource(false);
     setLightboxOpen(false);
+    setImageDimensions(undefined);
   }, [fileID]);
 
   useEffect(() => {
@@ -248,8 +271,7 @@ export function FilePreviewDrawer({
   };
 
   const storageName = storageDisplayName(file.storageID, storages);
-  const sourceChannel = file.channelID ? channels?.find((c) => c.id === file.channelID) : undefined;
-  const sourceLabel = file.channelID ? channelLabel(sourceChannel, file.channelID) : filesText.directUpload;
+  const sourceLabel = fileOriginLabel(file, channels);
   const downloadURL = fileID ? `${location.origin}/files/${encodeURIComponent(fileID)}` : "";
 
   const renderPreviewBody = () => {
@@ -277,7 +299,18 @@ export function FilePreviewDrawer({
             aria-label={filesText.zoomImage}
             className="group relative flex w-full cursor-zoom-in items-center justify-center overflow-hidden rounded-card border bg-muted/40 p-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <img src={href} alt={fileName} referrerPolicy="no-referrer" className="max-h-72 max-w-full rounded-control object-contain" />
+            <img
+              src={href}
+              alt={fileName}
+              referrerPolicy="no-referrer"
+              onLoad={(event) => {
+                const { naturalWidth, naturalHeight } = event.currentTarget;
+                if (naturalWidth > 0 && naturalHeight > 0) {
+                  setImageDimensions({ width: naturalWidth, height: naturalHeight });
+                }
+              }}
+              className="max-h-72 max-w-full rounded-control object-contain"
+            />
           </button>
           {lightboxOpen && <MediaLightbox src={href} alt={fileName} open={lightboxOpen} onOpenChange={setLightboxOpen} />}
         </div>
@@ -302,7 +335,18 @@ export function FilePreviewDrawer({
             )
           ) : (
             <div className="flex items-center justify-center overflow-hidden rounded-card border bg-muted/40 p-3">
-              <img src={href} alt={fileName} referrerPolicy="no-referrer" className="max-h-72 max-w-full object-contain" />
+              <img
+                src={href}
+                alt={fileName}
+                referrerPolicy="no-referrer"
+                onLoad={(event) => {
+                  const { naturalWidth, naturalHeight } = event.currentTarget;
+                  if (naturalWidth > 0 && naturalHeight > 0) {
+                    setImageDimensions({ width: naturalWidth, height: naturalHeight });
+                  }
+                }}
+                className="max-h-72 max-w-full object-contain"
+              />
             </div>
           )}
         </div>
@@ -501,6 +545,9 @@ export function FilePreviewDrawer({
           <KeyValue
             items={[
               [filesText.size, <span className="tabular">{formatBytes(file.size)}</span>],
+              ...(imageDimensions
+                ? [[filesText.dimensions, <span className="tabular">{`${imageDimensions.width} × ${imageDimensions.height}`}</span>] as [string, React.ReactNode]]
+                : []),
               [filesText.mediaType, file.mimeType || fileTypeShortLabel(file)],
               [filesText.created, <span className="tabular">{formatDateTime(file.createdAt)}</span>],
               ...(file.status && file.status !== "success" ? [[filesText.status, <StatusBadge status={file.status} />] as [string, React.ReactNode]] : []),
@@ -517,6 +564,8 @@ export function FilePreviewDrawer({
               [filesText.downloadUrl, downloadURL || undefined],
             ]}
           />
+
+          {fileID && <BacklinksSection targetKind="file" targetID={fileID} compact />}
         </div>
 
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5">

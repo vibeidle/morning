@@ -796,4 +796,150 @@ describe("Production Canvas 2D Core", () => {
       Object.defineProperty(navigator, "userAgent", { value: origUA, configurable: true });
     }
   });
+
+  it("keeps FontTracker synchronized across ctx.save/restore so select option pills use FONT_PILL on every row", () => {
+    const origUA = navigator.userAgent;
+    Object.defineProperty(navigator, "userAgent", {
+      value: "Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36",
+      configurable: true,
+    });
+    try {
+      const fontStack: string[] = [];
+      const measuredCalls: Array<{ text: string; font: string }> = [];
+      const filledCalls: Array<{ text: string; font: string }> = [];
+
+      const makeStatefulCtx = (record: boolean) => {
+        const ctxObj = {
+          font: "",
+          fillStyle: "",
+          strokeStyle: "",
+          lineWidth: 1,
+          textBaseline: "middle",
+          textAlign: "left" as CanvasTextAlign,
+          globalAlpha: 1,
+          save() {
+            fontStack.push(ctxObj.font);
+          },
+          restore() {
+            const prev = fontStack.pop();
+            if (prev !== undefined) ctxObj.font = prev;
+          },
+          setTransform() {},
+          beginPath() {},
+          rect() {},
+          clip() {},
+          closePath() {},
+          moveTo() {},
+          lineTo() {},
+          arc() {},
+          arcTo() {},
+          fill() {},
+          stroke() {},
+          setLineDash() {},
+          strokeRect() {},
+          fillRect() {},
+          clearRect() {},
+          drawImage() {},
+          createLinearGradient() {
+            return { addColorStop() {} };
+          },
+          measureText(text: string) {
+            if (record) measuredCalls.push({ text: String(text), font: ctxObj.font });
+            const charWidth = ctxObj.font.includes("11.5px") ? 11.5 : 13;
+            return { width: String(text).length * charWidth };
+          },
+          fillText(text: string) {
+            if (record) filledCalls.push({ text: String(text), font: ctxObj.font });
+          },
+        };
+        return ctxObj as unknown as CanvasRenderingContext2D;
+      };
+
+      const backCtx = makeStatefulCtx(true);
+      const frontCtx = makeStatefulCtx(false);
+      const backCanvas = { width: 0, height: 0, getContext: () => backCtx } as unknown as HTMLCanvasElement;
+      const frontCanvas = { width: 0, height: 0, getContext: () => frontCtx } as unknown as HTMLCanvasElement;
+
+      const fields = [
+        { id: "title", name: "Title", kind: "text", writable: true, config: {}, operators: [] },
+        {
+          id: "category",
+          name: "Category",
+          kind: "select",
+          writable: true,
+          config: {
+            options: [
+              { id: "opt_policy", name: "公共政策与社会", color: "blue" },
+              { id: "opt_privacy", name: "隐私与平台治理", color: "purple" },
+            ],
+          },
+          operators: [],
+        },
+        { id: "summary", name: "Summary", kind: "text", writable: true, config: {}, operators: [] },
+      ] as const;
+
+      const columns = fields.map((field, index) => ({
+        id: field.id,
+        name: field.name,
+        kind: field.kind,
+        width: 220,
+        primary: index === 0,
+        readOnly: false,
+        field: field as never,
+      }));
+      const rows = [
+        { rowID: "r1", etag: "e1", values: { title: "Row 1", category: "opt_policy", summary: "First note" } },
+        { rowID: "r2", etag: "e2", values: { title: "Row 2", category: "opt_policy", summary: "Second note" } },
+        { rowID: "r3", etag: "e3", values: { title: "Row 3", category: "opt_privacy", summary: "Third note" } },
+        { rowID: "r4", etag: "e4", values: { title: "Row 4", category: "opt_privacy", summary: "Fourth note" } },
+      ];
+      const cm = new CoordinateManager(columns, rows.length, "short", 1, DEFAULT_GUTTER_WIDTH);
+      const lru = new BitmapLRU();
+
+      renderCanvasGrid({
+        frontCanvas,
+        backCanvas,
+        width: 800,
+        height: 240,
+        dpr: 1,
+        scrollLeft: 0,
+        scrollTop: 0,
+        coordManager: cm,
+        columns,
+        visual: {
+          active: null,
+          selectionRange: null,
+          hoveredRow: null,
+          fillPreview: null,
+          dropTarget: null,
+          getRowData: (rowIndex) => (rows[rowIndex] ? { row: rows[rowIndex], hydrated: true } : undefined),
+          getPending: () => undefined,
+          refs: {},
+          locale: "zh-CN",
+          titleID: "title",
+        },
+        palette: readCanvasPalette(null),
+        bitmapLru: lru,
+      });
+      lru.dispose();
+
+      const policyFills = filledCalls.filter((call) => call.text === "公共政策与社会");
+      const privacyFills = filledCalls.filter((call) => call.text === "隐私与平台治理");
+      expect(policyFills).toHaveLength(2);
+      expect(privacyFills).toHaveLength(2);
+      for (const fill of [...policyFills, ...privacyFills]) {
+        expect(fill.font).toContain("11.5px");
+      }
+
+      const pillMeasures = measuredCalls.filter(
+        (call) => call.text === "公共政策与社会" || call.text === "隐私与平台治理",
+      );
+      expect(pillMeasures.length).toBeGreaterThanOrEqual(2);
+      for (const measure of pillMeasures) {
+        expect(measure.font).toContain("11.5px");
+      }
+    } finally {
+      Object.defineProperty(navigator, "userAgent", { value: origUA, configurable: true });
+    }
+  });
 });

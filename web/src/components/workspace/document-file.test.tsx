@@ -67,3 +67,30 @@ it.each(["audio", "video"])("uses Open and Download when a %s GET redirects", as
   expect(screen.getByRole("link", { name: t("DocDownload") })).toBeTruthy();
   expect(container.querySelector(`${kind}[src]`)).toBeNull();
 });
+
+it("recognizes PDF MIME prefix with charset parameters and shows truncation / size notices", async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { headers: { "Content-Type": "application/pdf; charset=binary", "Content-Length": "128" } }))
+    .mockResolvedValueOnce(new Response(null, { headers: { "Content-Type": "application/pdf; charset=binary", "Content-Disposition": "inline" } }));
+  vi.stubGlobal("fetch", fetchMock);
+  const { container } = render(<DocumentFile reference={ref("spec.pdf")} label="Spec" />);
+  expect(await screen.findByText(`${t("DocPDF")} · 128 B`)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: t("Preview") }));
+  expect(await screen.findByTitle("spec.pdf")).toBeTruthy();
+  expect(container.querySelector("iframe")?.getAttribute("src")).toBe(`/files/${id}?disposition=inline`);
+});
+
+it("shows CSV 200-row truncation notice and >1 MiB text preview limit notice", async () => {
+  const csv = Array.from({ length: 205 }, (_, i) => `row-${i + 1},${i + 1}`).join("\n");
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(new Response(null, { headers: { "Content-Type": "text/csv", "Content-Length": String(csv.length) } }))
+    .mockResolvedValueOnce(new Response(csv)));
+  render(<DocumentFile reference={ref("big.csv")} label="Big CSV" />);
+  fireEvent.click(await screen.findByRole("button", { name: t("Preview") }));
+  expect(await screen.findByText(t("DocCsvTruncated"))).toBeTruthy();
+  cleanup();
+
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { headers: { "Content-Type": "text/plain", "Content-Length": String(1024 * 1024 + 50) } })));
+  render(<DocumentFile reference={ref("huge.txt")} label="Huge" />);
+  expect(await screen.findByText(t("DocFileTooLargePreview"))).toBeTruthy();
+});

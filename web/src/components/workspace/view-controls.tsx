@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Check,
   ChevronDown,
   Columns3,
   GripVertical,
@@ -10,43 +11,138 @@ import {
   MoreHorizontal,
   Plus,
   Search,
-  SlidersHorizontal,
+  Settings2,
   Trash2,
   X,
 } from "lucide-react";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { Button } from "@/components/ui/button";
-import { Checkbox, Input, NativeSelect } from "@/components/ui/form";
+import { Input, Switch, Textarea } from "@/components/ui/form";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { type Schemas } from "@/lib/api";
-import { moveBefore, optionKind } from "@/lib/workspace-fields";
+import { colors, moveBefore, normalizeSchemaName, optionKind, type Kind } from "@/lib/workspace-fields";
+import { resolveWorkspaceRefs, useWorkspaceRefs, type WorkspaceRefs } from "@/lib/workspace-refs";
 import { parseInput, sameCell, type FieldInfo, type Table, type View } from "@/lib/workspace-rows";
 import { cellText } from "@/lib/workspace-values";
-import { fieldTerm, shellText as viewText, wt, workspaceLocale } from "@/locales/workspace";
+import { formatMessage } from "@/locales/format-message";
+import { fieldTerm, shellText as viewText, tableFieldTerm, wt, workspaceLocale } from "@/locales/workspace";
 import { ToolDialog, type Tools } from "./definition";
+import { TablePickerCombobox } from "./table-picker-combobox";
 import { ProblemView } from "./write";
 import { OptionList } from "@/components/table/option-list";
-import { OptionChip } from "@/components/table/editor-ui";
+import { OptionChip, optionClasses } from "@/components/table/editor-ui";
 import { IdentityPicker, PageLinkPicker, RelationPicker } from "@/components/table/references";
 import { FieldIcon } from "@/components/table/field-icon";
+import { TableSelect, type TableSelectOption } from "@/components/table/table-select";
 import type { ViewPresentationPatch } from "@/components/table/view-session";
 
 type Filter = Schemas["http.TableFilterInput"];
 const comparisonSigns: Record<string, string> = { eq: "=", isNot: "≠", lt: "<", lte: "≤", gt: ">", gte: "≥" };
 
-function displayValue(field: FieldInfo | undefined, value: unknown): string {
+export const FIELD_TYPE_GROUPS: ReadonlyArray<{
+  labelKey: "FieldGroupBasic" | "FieldGroupFilesRelations" | "FieldGroupNativeRefs" | "FieldGroupSystem";
+  kinds: readonly Kind[];
+}> = [
+  { labelKey: "FieldGroupBasic", kinds: ["text", "number", "select", "multiSelect", "date", "checkbox", "url"] },
+  { labelKey: "FieldGroupFilesRelations", kinds: ["attachment", "file", "relation"] },
+  { labelKey: "FieldGroupNativeRefs", kinds: ["identity", "message", "session"] },
+  { labelKey: "FieldGroupSystem", kinds: ["createdAt", "updatedAt", "createdBy", "updatedBy"] },
+];
+
+export function buildFieldTypeSelectOptions(): TableSelectOption[] {
+  const out: TableSelectOption[] = [];
+  for (const group of FIELD_TYPE_GROUPS) {
+    const groupLabel = wt(group.labelKey);
+    for (const kind of group.kinds) {
+      out.push({
+        value: kind,
+        label: tableFieldTerm(kind),
+        group: groupLabel,
+        icon: <FieldIcon kind={kind} className="size-3.5" />,
+      });
+    }
+  }
+  return out;
+}
+
+function resolveRefLabel(field: FieldInfo, id: string, refs?: WorkspaceRefs): string {
+  if (!refs) return id;
+  if (field.kind === "relation") {
+    if (refs.rows?.[id]?.title) return refs.rows[id].title;
+    const tableID = field.config.table;
+    if (tableID && refs.rows?.[`${tableID}:${id}`]?.title) return refs.rows[`${tableID}:${id}`].title;
+    return id;
+  }
+  if (field.kind === "identity") {
+    const entry = refs.identities?.[id];
+    if (entry?.name) return entry.name;
+    return id;
+  }
+  if (field.kind === "file") {
+    const entry = refs.files?.[id];
+    if (entry?.path) return entry.path.split("/").at(-1) || entry.path;
+    return id;
+  }
+  return id;
+}
+
+function collectUnresolvedRefURIs(
+  drafts: readonly Draft[],
+  table: Table,
+  refs: WorkspaceRefs | undefined,
+  resolvedLabels: Record<string, string>,
+): Array<{ id: string; uri: string; kind: "relation" | "identity" | "file" }> {
+  const out: Array<{ id: string; uri: string; kind: "relation" | "identity" | "file" }> = [];
+  const seen = new Set<string>();
+  const visit = (node: Draft) => {
+    if (node.args) {
+      for (const child of node.args) visit(child);
+      return;
+    }
+    const field = table.fields.find((f) => f.id === node.field);
+    if (!field || !["relation", "identity", "file"].includes(field.kind)) return;
+    const values = [node.value, ...(node.values ?? [])];
+    for (const raw of values) {
+      if (typeof raw !== "string" || !raw || seen.has(raw) || resolvedLabels[raw]) continue;
+      if (resolveRefLabel(field, raw, refs) !== raw) continue;
+      seen.add(raw);
+      if (field.kind === "relation" && field.config.table) {
+        out.push({
+          id: raw,
+          kind: "relation",
+          uri: `morning://tables/${encodeURIComponent(field.config.table)}/rows/${encodeURIComponent(raw)}`,
+        });
+      } else if (field.kind === "file") {
+        out.push({
+          id: raw,
+          kind: "file",
+          uri: `morning://files/${encodeURIComponent(raw)}`,
+        });
+      } else if (field.kind === "identity" && raw.startsWith("morning://")) {
+        out.push({ id: raw, kind: "identity", uri: raw });
+      }
+    }
+  };
+  for (const draft of drafts) visit(draft);
+  return out;
+}
+
+function displayValue(field: FieldInfo | undefined, value: unknown, refs?: WorkspaceRefs): string {
   if (value == null) return "";
   if (field && optionKind(field.kind)) return field.config.options?.find(option => option.id === value)?.name ?? String(value);
+  if (field && typeof value === "string" && ["relation", "identity", "file"].includes(field.kind)) {
+    return resolveRefLabel(field, value, refs);
+  }
   if (typeof value === "number") return new Intl.NumberFormat(workspaceLocale()).format(value);
   if (typeof value === "boolean") return viewText(value ? "true" : "false");
   return cellText(value);
 }
 
-function condition(table: Table, filter: Filter): string {
+function condition(table: Table, filter: Filter, refs?: WorkspaceRefs): string {
   if ("all" in filter) return viewText("AllRows");
-  if ("args" in filter) return `${fieldTerm(filter.op)} (${filter.args.map(item => condition(table, item)).join(", ")})`;
+  if ("args" in filter) return `${fieldTerm(filter.op)} (${filter.args.map(item => condition(table, item, refs)).join(", ")})`;
   const field = table.fields.find(entry => entry.id === filter.field);
-  const value = (operand: unknown) => displayValue(field, operand);
+  const value = (operand: unknown) => displayValue(field, operand, refs);
   const property = field?.name ?? viewText("MissingField");
   const label = comparisonSigns[filter.op] ?? fieldTerm(filter.op).toLocaleLowerCase();
   if (filter.op === "is") return `${property}: ${value("value" in filter ? filter.value : undefined)}`;
@@ -57,18 +153,27 @@ function condition(table: Table, filter: Filter): string {
   else if ("value" in filter) parts.push(value(filter.value));
   return parts.join(" ");
 }
-export function filterChips(table: Table, filter?: Filter) {
+
+export function filterChips(table: Table, filter?: Filter, refs?: WorkspaceRefs) {
   const entries: { key: string; path: number[]; label: string }[] = [];
   function visit(current: Filter, path: number[] = []) {
     if ("args" in current) {
-      if (current.op === "not" || current.op === "and" || current.op === "or") entries.push({ key: `group-${path.join(".")}`, path, label: condition(table, current) });
+      if (current.op === "not" || current.op === "and" || current.op === "or") entries.push({ key: `group-${path.join(".")}`, path, label: condition(table, current, refs) });
       if (current.op !== "not") current.args.forEach((child, index) => visit(child, [...path, index]));
     }
-    else entries.push({ key: path.join("."), path, label: condition(table, current) });
+    else entries.push({ key: path.join("."), path, label: condition(table, current, refs) });
   }
   if (filter) visit(filter);
   return entries;
 }
+
+export function countFilterLeaves(filter?: Filter): number {
+  if (!filter) return 0;
+  if ("all" in filter) return 0;
+  if ("args" in filter) return filter.args.reduce((sum, child) => sum + countFilterLeaves(child), 0);
+  return 1;
+}
+
 export type Draft = {
   all?: boolean;
   op?: string;
@@ -79,11 +184,14 @@ export type Draft = {
   start?: unknown;
   end?: unknown;
 };
+
 const presence = ["exists", "isMissing", "isNull", "isEmpty", "isNotEmpty"],
   lists = ["in", "hasAny", "hasAll"];
+
 class OperandText {
   constructor(readonly text: string) {}
 }
+
 function validFilter(draft: Draft, table: Table): boolean {
   if (draft.all) return true;
   if (draft.args)
@@ -111,15 +219,47 @@ function validFilter(draft: Draft, table: Table): boolean {
   );
 }
 
-function ChoiceMenu({ label, value, choices, change, className, compact = false }: {
-  label: string; value: string; choices: { value: string; label: string }[]; change: (value: string) => void; className?: string; compact?: boolean;
+function ChoiceMenu({
+  label,
+  value,
+  choices,
+  change,
+  className,
+  compact = false,
+  icon,
+}: {
+  label: string;
+  value: string;
+  choices: { value: string; label: string; icon?: React.ReactNode }[];
+  change: (value: string) => void;
+  className?: string;
+  compact?: boolean;
+  icon?: React.ReactNode;
 }) {
-  const selected = choices.find(choice => choice.value === value)?.label ?? "";
+  const selected = choices.find(choice => choice.value === value);
   return <DropdownMenu modal={false}>
-    <DropdownMenuTrigger asChild><Button type="button" variant={compact ? "ghost" : "outline"} className={`justify-between ${compact ? "h-6 gap-1 px-1.5" : ""} ${className ?? ""}`} aria-label={label}>{selected || label}{compact && <ChevronDown className="size-3.5" />}</Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild>
+      <Button
+        type="button"
+        variant={compact ? "ghost" : "outline"}
+        className={`h-7 justify-between gap-1 text-xs ${compact ? "px-1.5" : "px-2"} ${className ?? ""}`}
+        aria-label={label}
+      >
+        <span className="flex min-w-0 items-center gap-1.5 truncate">
+          {selected?.icon ?? icon}
+          <span className="truncate">{selected?.label || label}</span>
+        </span>
+        <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+      </Button>
+    </DropdownMenuTrigger>
     <DropdownMenuContent aria-label={label} className="max-h-64 overflow-y-auto">
       <DropdownMenuRadioGroup value={value} onValueChange={change}>
-        {choices.map(choice => <DropdownMenuRadioItem key={choice.value} value={choice.value}>{choice.label}</DropdownMenuRadioItem>)}
+        {choices.map(choice => (
+          <DropdownMenuRadioItem key={choice.value} value={choice.value} className="gap-1.5 text-xs">
+            {choice.icon}
+            <span>{choice.label}</span>
+          </DropdownMenuRadioItem>
+        ))}
       </DropdownMenuRadioGroup>
     </DropdownMenuContent>
   </DropdownMenu>;
@@ -131,14 +271,15 @@ function OptionValue({ field, value, change, label }: { field: FieldInfo; value:
   const input = useRef<HTMLInputElement>(null);
   const selected = typeof value === "string" ? [value] : [];
   return <Popover open={open} onOpenChange={value => { setOpen(value); if (!value) setQuery(""); }}>
-    <PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="min-w-36 justify-start">
-      {selected.length ? <OptionChip field={field} id={selected[0]} /> : viewText("ChooseValue")}
+    <PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="h-7 min-w-28 justify-start px-2 text-xs">
+      {selected.length ? <OptionChip field={field} id={selected[0]} /> : <span className="text-muted-foreground">{viewText("ChooseValue")}</span>}
     </Button></PopoverTrigger>
     <PopoverContent aria-label={label} onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus({ preventScroll: true }); }}>
       <OptionList field={field} selected={selected} query={query} search={setQuery} inputRef={input} choose={id => { change(id); setOpen(false); }} />
     </PopoverContent>
   </Popover>;
 }
+
 function InlineOptionValue({ field, selected, change, multiple }: { field: FieldInfo; selected: string[]; change: (value: string) => void; multiple?: boolean }) {
   const [query, setQuery] = useState("");
   return <OptionList field={field} selected={selected} query={query} search={setQuery} choose={change} multiple={multiple} leadingCheck />;
@@ -151,6 +292,9 @@ function Operand({
   change,
   label,
   inline = false,
+  refs,
+  resolvedLabels,
+  onResolveLabel,
 }: {
   field: FieldInfo;
   op: string;
@@ -158,51 +302,99 @@ function Operand({
   change: (value: unknown) => void;
   label: string;
   inline?: boolean;
+  refs?: WorkspaceRefs;
+  resolvedLabels?: Record<string, string>;
+  onResolveLabel?: (id: string, title: string) => void;
 }) {
   if (optionKind(field.kind) && op !== "text.search") return inline ? <InlineOptionValue field={field} selected={typeof value === "string" ? [value] : []} change={change} /> : <OptionValue field={field} value={value} change={change} label={label} />;
-  if (field.kind === "relation") return <RelationOperand field={field} value={value} change={change} label={label} inline={inline} />;
-  if (field.kind === "identity") return <IdentityOperand field={field} value={value} change={change} label={label} inline={inline} />;
-  if (field.kind === "file" && inline) return <PageLinkPicker selected={typeof value === "string" ? value : undefined} choose={caption => change(caption.id)} />;
-  if (field.kind === "file") return <Popover>
-    <PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="justify-start">{typeof value === "string" ? value : viewText("ChooseValue")}</Button></PopoverTrigger>
-    <PopoverContent aria-label={label}><PageLinkPicker selected={typeof value === "string" ? value : undefined} choose={caption => change(caption.id)} /></PopoverContent>
-  </Popover>;
-  if (field.kind === "checkbox") return <label className="flex items-center gap-2 rounded-control border px-2 py-1.5 text-sm">
-    <Checkbox aria-label={label} checked={value === true} onCheckedChange={checked => change(checked === true)} />
-    {viewText(value === true ? "true" : "false")}
-  </label>;
+  if (field.kind === "relation") return <RelationOperand field={field} value={value} change={change} label={label} inline={inline} refs={refs} resolvedLabels={resolvedLabels} onResolveLabel={onResolveLabel} />;
+  if (field.kind === "identity") return <IdentityOperand field={field} value={value} change={change} label={label} inline={inline} refs={refs} resolvedLabels={resolvedLabels} onResolveLabel={onResolveLabel} />;
+  if (field.kind === "file" && inline) return <PageLinkPicker selected={typeof value === "string" ? value : undefined} choose={caption => { onResolveLabel?.(caption.id, caption.name); change(caption.id); }} />;
+  if (field.kind === "file") {
+    const fileLabel = typeof value === "string" ? (resolvedLabels?.[value] ?? resolveRefLabel(field, value, refs)) : viewText("ChooseValue");
+    return <Popover>
+      <PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="h-7 max-w-44 justify-start truncate px-2 text-xs">{fileLabel}</Button></PopoverTrigger>
+      <PopoverContent aria-label={label}><PageLinkPicker selected={typeof value === "string" ? value : undefined} choose={caption => { onResolveLabel?.(caption.id, caption.name); change(caption.id); }} /></PopoverContent>
+    </Popover>;
+  }
+  if (field.kind === "checkbox") return <div className="flex h-7 items-center gap-2 rounded-control border px-2 text-xs">
+    <Switch aria-label={label} checked={value === true} onCheckedChange={checked => change(checked === true)} />
+    <span>{viewText(value === true ? "true" : "false")}</span>
+  </div>;
   return (
     <Input
       type={field.kind === "number" ? "number" : field.kind === "date" ? field.config.withTime ? "datetime-local" : "date" : "text"}
       step={field.kind === "number" ? "any" : undefined}
       aria-label={label}
+      className="h-7 min-w-28 text-xs"
       value={value instanceof OperandText ? value.text : cellText(value)}
       onChange={(event) => change(new OperandText(event.target.value))}
     />
   );
 }
 
-function RelationOperand({ field, value, change, label, inline }: { field: FieldInfo; value: unknown; change: (value: unknown) => void; label: string; inline: boolean }) {
+function RelationOperand({
+  field,
+  value,
+  change,
+  label,
+  inline,
+  refs,
+  resolvedLabels,
+  onResolveLabel,
+}: {
+  field: FieldInfo;
+  value: unknown;
+  change: (value: unknown) => void;
+  label: string;
+  inline: boolean;
+  refs?: WorkspaceRefs;
+  resolvedLabels?: Record<string, string>;
+  onResolveLabel?: (id: string, title: string) => void;
+}) {
   const inputRef = useRef<HTMLInputElement>(null), [query, search] = useState("");
+  const [open, setOpen] = useState(false);
   const picker = <RelationPicker field={field} query={query} selected={typeof value === "string" ? [value] : []} inputRef={inputRef}
-    search={search} choose={caption => change(caption.id)} removeLast={() => change(undefined)} commit={() => {}} />;
+    search={search} choose={caption => { onResolveLabel?.(caption.id, caption.name); change(caption.id); setOpen(false); }} removeLast={() => change(undefined)} commit={() => setOpen(false)} />;
   if (inline) return picker;
-  return <Popover>
-    <PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="justify-start">{typeof value === "string" ? value : viewText("ChooseValue")}</Button></PopoverTrigger>
+  const shown = typeof value === "string" ? (resolvedLabels?.[value] ?? resolveRefLabel(field, value, refs)) : viewText("ChooseValue");
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="h-7 max-w-44 justify-start truncate px-2 text-xs">{shown}</Button></PopoverTrigger>
     <PopoverContent aria-label={label}>{picker}</PopoverContent>
   </Popover>;
 }
 
-function IdentityOperand({ field, value, change, label, inline }: { field: FieldInfo; value: unknown; change: (value: unknown) => void; label: string; inline: boolean }) {
+function IdentityOperand({
+  field,
+  value,
+  change,
+  label,
+  inline,
+  refs,
+  resolvedLabels,
+  onResolveLabel,
+}: {
+  field: FieldInfo;
+  value: unknown;
+  change: (value: unknown) => void;
+  label: string;
+  inline: boolean;
+  refs?: WorkspaceRefs;
+  resolvedLabels?: Record<string, string>;
+  onResolveLabel?: (id: string, title: string) => void;
+}) {
   const inputRef = useRef<HTMLInputElement>(null), [query, search] = useState("");
+  const [open, setOpen] = useState(false);
   const picker = <IdentityPicker field={field} query={query} selected={typeof value === "string" ? [value] : []} inputRef={inputRef}
-    search={search} choose={caption => change(caption.id)} removeLast={() => change(undefined)} commit={() => {}} />;
+    search={search} choose={caption => { onResolveLabel?.(caption.id, caption.name); change(caption.id); setOpen(false); }} removeLast={() => change(undefined)} commit={() => setOpen(false)} />;
   if (inline) return picker;
-  return <Popover>
-    <PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="justify-start">{typeof value === "string" ? value : viewText("ChooseValue")}</Button></PopoverTrigger>
+  const shown = typeof value === "string" ? (resolvedLabels?.[value] ?? resolveRefLabel(field, value, refs)) : viewText("ChooseValue");
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="h-7 max-w-44 justify-start truncate px-2 text-xs">{shown}</Button></PopoverTrigger>
     <PopoverContent aria-label={label}>{picker}</PopoverContent>
   </Popover>;
 }
+
 function filterInput(draft: Draft, table: Table): Draft {
   if (draft.args) return { ...draft, args: draft.args.map((child) => filterInput(child, table)) };
   const field = table.fields.find((entry) => entry.id === draft.field);
@@ -219,6 +411,38 @@ function filterInput(draft: Draft, table: Table): Draft {
   if (draft.op === "range") return { ...draft, start: parse(draft.start), end: parse(draft.end) };
   return { ...draft, value: parse(draft.value) };
 }
+
+function compactValidFilter(draft: Draft, table: Table): Filter | null {
+  if (draft.args) {
+    const validChildren = draft.args
+      .map((child) => compactValidFilter(child, table))
+      .filter((child): child is Filter => child !== null);
+    if (validChildren.length === 0) return null;
+    if (draft.op === "not") {
+      return { op: "not", args: [validChildren[0]] };
+    }
+    if (validChildren.length === 1) return validChildren[0];
+    return { op: draft.op === "or" ? "or" : "and", args: validChildren };
+  }
+  if (!validFilter(draft, table)) return null;
+  return filterInput(draft, table) as Filter;
+}
+
+function filterToDraftList(filter?: Filter): { joinOp: "and" | "or"; rows: Draft[]; wrappedNot: boolean } {
+  if (!filter || "all" in filter) return { joinOp: "and", rows: [{}], wrappedNot: false };
+  if ("args" in filter) {
+    if (filter.op === "not") {
+      return { joinOp: "and", rows: [filter as Draft], wrappedNot: true };
+    }
+    return {
+      joinOp: filter.op === "or" ? "or" : "and",
+      rows: filter.args.length > 0 ? filter.args.map((child) => ({ ...(child as Draft) })) : [{}],
+      wrappedNot: false,
+    };
+  }
+  return { joinOp: "and", rows: [{ ...(filter as Draft) }], wrappedNot: false };
+}
+
 function Condition({
   table,
   view,
@@ -228,6 +452,11 @@ function Condition({
   depth = 0,
   compact = false,
   inlineValues = false,
+  horizontal = false,
+  canRemove = true,
+  refs,
+  resolvedLabels,
+  onResolveLabel,
 }: {
   table: Table;
   view: View;
@@ -237,128 +466,243 @@ function Condition({
   depth?: number;
   compact?: boolean;
   inlineValues?: boolean;
+  horizontal?: boolean;
+  canRemove?: boolean;
+  refs?: WorkspaceRefs;
+  resolvedLabels?: Record<string, string>;
+  onResolveLabel?: (id: string, title: string) => void;
 }) {
   const field = table.fields.find((entry) => entry.id === draft.field),
     op = draft.op ?? "";
   const operators = field?.operators.filter(operator => operator !== "text.search" || field.fullTextSelected) ?? [];
   const changeOperator = (value: string) => { if (field) change({ field: field.id, op: value }); };
-  const showHeaderControls = !compact && (depth > 0 || Boolean(draft.field) || Boolean(draft.args));
-  return (
-    <fieldset className={`grid min-w-0 ${compact ? "" : showHeaderControls ? "gap-1.5 rounded-control border border-border/70 p-2" : "gap-1.5"}`}>
-      {showHeaderControls && <div className="flex flex-wrap items-center gap-1">
-        {draft.args && <ChoiceMenu label={viewText("Group")} value={op} choices={["and", "or"].map(value => ({ value, label: fieldTerm(value) }))} change={value => change({ ...draft, op: value })} />}
-        {depth === 0 && <Button type="button" size="sm" variant={op === "not" ? "secondary" : "ghost"} className="h-7 px-2 text-xs" aria-label={fieldTerm("not")} aria-pressed={op === "not"} onClick={() => change(op === "not" && draft.args?.length === 1 ? draft.args[0] : { op: "not", args: [draft] })}>{fieldTerm("not")}</Button>}
-        <Button type="button" variant="ghost" size="sm" className="ml-auto h-7 px-2 text-xs text-muted-foreground hover:text-destructive" onClick={remove}>{viewText("Remove")}</Button>
-      </div>}
-      {draft.args ? (
-        <>
-          {draft.args.map((child, index) => (
-            <Condition
-              key={`${index}:${child.field}:${child.op}`}
-              table={table}
-              view={view}
-              draft={child}
-              depth={depth + 1}
-              inlineValues={inlineValues}
-              change={(next) =>
-                change({
-                  ...draft,
-                  args: draft.args!.map((old, position) => (position === index ? next : old)),
-                })
-              }
-              remove={() =>
-                change({ ...draft, args: draft.args!.filter((_, position) => index !== position) })
-              }
+
+  if (draft.args) {
+    return (
+      <fieldset className="grid min-w-0 gap-1.5 rounded-control border border-border/70 bg-muted/20 p-2">
+        <div className="flex flex-wrap items-center gap-1">
+          {draft.op !== "not" && (
+            <ChoiceMenu
+              label={viewText("Group")}
+              value={op}
+              choices={["and", "or"].map(value => ({ value, label: fieldTerm(value) }))}
+              change={value => change({ ...draft, op: value })}
             />
-          ))}
-          {(op !== "not" || !draft.args.length) && (
-            <Button type="button" variant="ghost" size="sm" className="h-7 justify-start px-2 text-xs text-muted-foreground" onClick={() => change({ ...draft, args: [...draft.args!, {}] })}>
-              {viewText("Add")} {viewText("Condition")}
+          )}
+          {depth === 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant={op === "not" ? "secondary" : "ghost"}
+              className="h-7 px-2 text-xs"
+              aria-label={fieldTerm("not")}
+              aria-pressed={op === "not"}
+              onClick={() => change(op === "not" && draft.args?.length === 1 ? draft.args[0] : { op: "not", args: [draft] })}
+            >
+              {fieldTerm("not")}
             </Button>
           )}
-        </>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={viewText("Remove")}
+            className="ml-auto size-6 text-muted-foreground hover:text-destructive"
+            onClick={remove}
+          >
+            <X className="size-3.5" aria-hidden />
+          </Button>
+        </div>
+        {draft.args.map((child, index) => (
+          <Condition
+            key={`${index}:${child.field}:${child.op}`}
+            table={table}
+            view={view}
+            draft={child}
+            depth={depth + 1}
+            inlineValues={inlineValues}
+            horizontal={horizontal}
+            refs={refs}
+            resolvedLabels={resolvedLabels}
+            onResolveLabel={onResolveLabel}
+            change={(next) =>
+              change({
+                ...draft,
+                args: draft.args!.map((old, position) => (position === index ? next : old)),
+              })
+            }
+            remove={() =>
+              change({ ...draft, args: draft.args!.filter((_, position) => index !== position) })
+            }
+          />
+        ))}
+        {(op !== "not" || !draft.args.length) && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 justify-start gap-1 px-2 text-xs text-muted-foreground"
+            onClick={() => change({ ...draft, args: [...draft.args!, {}] })}
+          >
+            <Plus className="size-3" aria-hidden />
+            {viewText("Add")} {viewText("Condition")}
+          </Button>
+        )}
+      </fieldset>
+    );
+  }
+
+  const fieldChoices = [
+    ...(!field && draft.field ? [{ value: draft.field, label: `${draft.field} · ${viewText("MissingField")}` }] : []),
+    ...table.fields.map(item => ({
+      value: item.id,
+      label: `${item.name}${view.view.hidden.includes(item.id) ? ` · ${viewText("Hidden")}` : ""}`,
+      icon: <FieldIcon kind={item.kind} className="size-3.5 text-muted-foreground" />,
+    })),
+  ];
+
+  const renderValueControls = () => {
+    if (!field || !op || presence.includes(op)) return null;
+    if (lists.includes(op) && inlineValues && optionKind(field.kind)) {
+      return (
+        <InlineOptionValue
+          field={field}
+          selected={(draft.values ?? []).filter((value): value is string => typeof value === "string")}
+          multiple
+          change={value => {
+            const values = draft.values ?? [];
+            change({ ...draft, values: values.includes(value) ? values.filter(item => item !== value) : [...values, value] });
+          }}
+        />
+      );
+    }
+    if (lists.includes(op)) {
+      return (
+        <div className="flex flex-wrap items-center gap-1">
+          {(draft.values ?? []).map((value, index) => (
+            <div key={index} className="flex items-center gap-1">
+              <Operand
+                field={field}
+                op={op}
+                value={value}
+                label={`${viewText("Value")} ${index + 1}`}
+                inline={inlineValues}
+                refs={refs}
+                resolvedLabels={resolvedLabels}
+                onResolveLabel={onResolveLabel}
+                change={(val) =>
+                  change({
+                    ...draft,
+                    values: draft.values!.map((old, at) => (at === index ? val : old)),
+                  })
+                }
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={viewText("Remove")}
+                className="size-6 text-muted-foreground hover:text-destructive"
+                onClick={() =>
+                  change({ ...draft, values: draft.values!.filter((_, at) => at !== index) })
+                }
+              >
+                <X className="size-3" aria-hidden />
+              </Button>
+            </div>
+          ))}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs text-muted-foreground"
+            onClick={() => change({ ...draft, values: [...(draft.values ?? []), undefined] })}
+          >
+            {viewText("Add")} {viewText("Value")}
+          </Button>
+        </div>
+      );
+    }
+    return (
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+        {(op === "range" ? (["start", "end"] as const) : (["value"] as const)).map((part) => (
+          <Operand
+            key={`${field.id}:${op}:${part}`}
+            field={field}
+            op={op}
+            value={draft[part]}
+            label={viewText(part === "start" ? "Start" : part === "end" ? "End" : "Value")}
+            inline={inlineValues}
+            refs={refs}
+            resolvedLabels={resolvedLabels}
+            onResolveLabel={onResolveLabel}
+            change={(value) => change({ ...draft, [part]: value })}
+          />
+        ))}
+      </div>
+    );
+  };
+
+  if (horizontal && !compact) {
+    return (
+      <div data-filter-rule-row="" className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <ChoiceMenu
+          label={viewText("Field")}
+          value={draft.field ?? ""}
+          choices={fieldChoices}
+          className="min-w-[120px] max-w-[160px]"
+          change={value => {
+            const nextField = table.fields.find(item => item.id === value);
+            const firstOp = nextField?.operators.find(o => o !== "text.search" || nextField.fullTextSelected);
+            change({ field: value, ...(firstOp ? { op: firstOp } : {}) });
+          }}
+        />
+        {field && (
+          <ChoiceMenu
+            label={viewText("Operator")}
+            value={op}
+            choices={operators.map(operator => ({ value: operator, label: fieldTerm(operator) }))}
+            className="min-w-[96px]"
+            change={changeOperator}
+          />
+        )}
+        {renderValueControls()}
+        {canRemove && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={viewText("Remove")}
+            className="ml-auto size-7 shrink-0 text-muted-foreground hover:text-destructive"
+            onClick={remove}
+          >
+            <X className="size-3.5" aria-hidden />
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <fieldset className={`grid min-w-0 ${compact ? "" : "gap-1.5"}`}>
+      {compact && field ? (
+        <div className="flex min-w-0 items-center gap-1.5 px-1 pt-0.5 pb-2 text-sm text-muted-foreground">
+          <span className="truncate" title={field.name}>{field.name}</span>
+          <ChoiceMenu compact label={viewText("Operator")} value={op} choices={operators.map(operator => ({ value: operator, label: operator === "is" ? fieldTerm(operator).toLocaleLowerCase() : fieldTerm(operator) }))} change={changeOperator} />
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" className="ml-auto size-6" aria-label={viewText("MoreActions")}><MoreHorizontal className="size-3.5" /></Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => change({})}>{viewText("ChangeProperty")}</DropdownMenuItem>
+              {depth === 0 && <DropdownMenuItem onSelect={() => change({ op: "not", args: [draft] })}>{fieldTerm("not")}</DropdownMenuItem>}
+              <DropdownMenuItem destructive onSelect={remove}><Trash2 />{viewText("Remove")}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       ) : (
-        <>
-          {compact && field ? <div className="flex min-w-0 items-center gap-1.5 px-1 pt-0.5 pb-2 text-sm text-muted-foreground">
-            <span className="truncate" title={field.name}>{field.name}</span>
-            <ChoiceMenu compact label={viewText("Operator")} value={op} choices={operators.map(operator => ({ value: operator, label: operator === "is" ? fieldTerm(operator).toLocaleLowerCase() : fieldTerm(operator) }))} change={changeOperator} />
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" className="ml-auto size-6" aria-label={viewText("MoreActions")}><MoreHorizontal className="size-3.5" /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => change({})}>{viewText("ChangeProperty")}</DropdownMenuItem>
-                {depth === 0 && <DropdownMenuItem onSelect={() => change({ op: "not", args: [draft] })}>{fieldTerm("not")}</DropdownMenuItem>}
-                <DropdownMenuItem destructive onSelect={remove}><Trash2 />{viewText("Remove")}</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div> : <ChoiceMenu label={viewText("Field")} value={draft.field ?? ""} choices={[
-            ...(!field && draft.field ? [{ value: draft.field, label: `${draft.field} · ${viewText("MissingField")}` }] : []),
-            ...table.fields.map(item => ({ value: item.id, label: `${item.name}${view.view.hidden.includes(item.id) ? ` · ${viewText("Hidden")}` : ""}` })),
-          ]} change={value => change({ field: value })} />}
-          {field && (
-            <>
-              {!compact && <ChoiceMenu label={viewText("Operator")} value={op} choices={operators.map(operator => ({ value: operator, label: fieldTerm(operator) }))} change={changeOperator} />}
-              {op &&
-                !presence.includes(op) &&
-                (lists.includes(op) && inlineValues && optionKind(field.kind) ? <InlineOptionValue field={field} selected={(draft.values ?? []).filter((value): value is string => typeof value === "string")} multiple change={value => {
-                  const values = draft.values ?? [];
-                  change({ ...draft, values: values.includes(value) ? values.filter(item => item !== value) : [...values, value] });
-                }} /> : lists.includes(op) ? (
-                  <>
-                    {(draft.values ?? []).map((value, index) => (
-                      <div key={index}>
-                        <Operand
-                          field={field}
-                          op={op}
-                          value={value}
-                          label={`${viewText("Value")} ${index + 1}`}
-                          inline={inlineValues}
-                          change={(value) =>
-                            change({
-                              ...draft,
-                              values: draft.values!.map((old, at) => (at === index ? value : old)),
-                            })
-                          }
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
-                          onClick={() =>
-                            change({ ...draft, values: draft.values!.filter((_, at) => at !== index) })
-                          }
-                        >
-                          {viewText("Remove")}
-                        </Button>
-                      </div>
-                    ))}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 justify-start px-2 text-xs text-muted-foreground"
-                      onClick={() => change({ ...draft, values: [...(draft.values ?? []), undefined] })}
-                    >
-                      {viewText("Add")} {viewText("Value")}
-                    </Button>
-                  </>
-                ) : (
-                  (op === "range" ? (["start", "end"] as const) : (["value"] as const)).map((part) => (
-                    <Operand
-                      key={`${field.id}:${op}:${part}`}
-                      field={field}
-                      op={op}
-                      value={draft[part]}
-                      label={viewText(part === "start" ? "Start" : part === "end" ? "End" : "Value")}
-                      inline={inlineValues}
-                      change={(value) => change({ ...draft, [part]: value })}
-                    />
-                  ))
-                ))}
-            </>
-          )}
-        </>
+        <ChoiceMenu label={viewText("Field")} value={draft.field ?? ""} choices={fieldChoices} change={value => change({ field: value })} />
       )}
+      {field && !compact && <ChoiceMenu label={viewText("Operator")} value={op} choices={operators.map(operator => ({ value: operator, label: fieldTerm(operator) }))} change={changeOperator} />}
+      {renderValueControls()}
     </fieldset>
   );
 }
@@ -366,6 +710,7 @@ function Condition({
 function filterAt(filter: Filter, path: number[]): Filter {
   return path.length && "args" in filter ? filterAt(filter.args[path[0]], path.slice(1)) : filter;
 }
+
 function replaceFilter(filter: Filter, path: number[], replacement: Filter | null): Filter | null {
   if (!path.length) return replacement;
   if (!("args" in filter)) return filter;
@@ -378,115 +723,325 @@ function replaceFilter(filter: Filter, path: number[], replacement: Filter | nul
   if (args.length === 1 && filter.op !== "not") return args[0];
   return { ...filter, args };
 }
-function addFilter(filter: Filter | undefined, addition: Filter): Filter {
-  if (!filter) return addition;
-  if ("args" in filter && (filter.op === "and" || filter.op === "or")) return { ...filter, args: [...filter.args, addition] };
-  return { op: "and", args: [filter, addition] };
-}
-export function FilterToolbar({ table, view, tools, request, onRequestHandled }: { table: Table; view: View; tools: Tools; request?: { field?: string; anchor?: HTMLElement }; onRequestHandled?: () => void }) {
-  const [open, setOpen] = useState(false), [draft, setDraft] = useState<Draft>(), [group, setGroup] = useState(false);
+
+export function FilterToolbar({
+  table,
+  view,
+  tools,
+  request,
+  onRequestHandled,
+  totalCount,
+  unfilteredTotal,
+}: {
+  table: Table;
+  view: View;
+  tools: Tools;
+  request?: { field?: string; anchor?: HTMLElement };
+  onRequestHandled?: () => void;
+  totalCount?: number;
+  unfilteredTotal?: number;
+}) {
+  const refs = useWorkspaceRefs();
+  const [open, setOpen] = useState(false);
+  const [joinOp, setJoinOp] = useState<"and" | "or">("and");
+  const [rows, setRows] = useState<Draft[]>([]);
+  const [resolvedLabels, setResolvedLabels] = useState<Record<string, string>>({});
   const [anchor, setAnchor] = useState<HTMLElement>();
-  const baseFilter = useRef<Filter | null | undefined>(undefined), currentFilter = useRef(view.view.filter), apply = useRef(tools.patchView);
+  const currentFilter = useRef(view.view.filter);
+  const apply = useRef(tools.patchView);
+  const rowsRef = useRef(rows);
+  const joinOpRef = useRef(joinOp);
+  const busyRef = useRef(tools.busy);
+  const queuedFilterRef = useRef<{ filter: Filter | null } | undefined>(undefined);
   currentFilter.current = view.view.filter;
   apply.current = tools.patchView;
+  rowsRef.current = rows;
+  joinOpRef.current = joinOp;
+  busyRef.current = tools.busy;
+
+  const initFromView = (extraField?: string) => {
+    const parsed = filterToDraftList(view.view.filter);
+    setJoinOp(parsed.joinOp);
+    if (extraField) {
+      const hasExisting = Boolean(view.view.filter);
+      const nextField = table.fields.find(item => item.id === extraField);
+      const firstOp = nextField?.operators.find(o => o !== "text.search" || nextField.fullTextSelected);
+      const newRule: Draft = { field: extraField, ...(firstOp ? { op: firstOp } : {}) };
+      setRows(hasExisting ? [...parsed.rows, newRule] : [newRule]);
+    } else {
+      setRows(parsed.rows);
+    }
+  };
+
   useEffect(() => {
     if (!request) return;
-    baseFilter.current = view.view.filter ?? undefined;
-    setGroup(false);
-    setDraft(request.field ? { field: request.field } : {});
+    initFromView(request.field);
     setAnchor(request.anchor);
     setOpen(true);
     onRequestHandled?.();
   }, [request]);
+
   useEffect(() => {
-    if (!open || !draft || tools.busy || !validFilter(draft, table)) return;
-    const next = addFilter(baseFilter.current ?? undefined, filterInput(draft, table) as Filter);
-    if (sameCell(next, currentFilter.current)) return;
-    const timer = window.setTimeout(() => apply.current({ filter: next }), 200);
-    return () => window.clearTimeout(timer);
-  }, [draft, open, table, tools.busy]);
-  function addGroup() {
-    baseFilter.current = view.view.filter ?? undefined;
-    setGroup(true);
-    setDraft({ op: "and", args: [{}, {}] });
-  }
-  const activeCount = filterChips(table, view.view.filter).length;
-  return <Popover open={open} onOpenChange={value => {
-    setOpen(value);
-    if (value) {
-      if (!draft) {
-        baseFilter.current = view.view.filter ?? undefined;
-        setGroup(false);
-        setDraft({});
-      }
-    } else {
-      setDraft(undefined);
-      setGroup(false);
+    if (!open || rows.length === 0) return;
+    const missing = collectUnresolvedRefURIs(rows, table, refs, resolvedLabels);
+    if (missing.length === 0) return;
+    const controller = new AbortController();
+    void resolveWorkspaceRefs(missing.map((item) => item.uri), controller.signal)
+      .then((fetched) => {
+        if (controller.signal.aborted) return;
+        const updates: Record<string, string> = {};
+        for (const item of missing) {
+          if (item.kind === "relation" && fetched.rows?.[item.id]?.title) {
+            updates[item.id] = fetched.rows[item.id].title;
+          } else if (item.kind === "file" && fetched.files?.[item.id]?.path) {
+            const p = fetched.files[item.id].path;
+            updates[item.id] = p.split("/").at(-1) || p;
+          } else if (item.kind === "identity" && fetched.identities?.[item.id]?.name) {
+            updates[item.id] = fetched.identities[item.id].name;
+          }
+        }
+        if (Object.keys(updates).length > 0) {
+          setResolvedLabels((prev) => ({ ...prev, ...updates }));
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [open, refs, resolvedLabels, rows, table]);
+
+  const flushPendingDraft = () => {
+    const currentRows = rowsRef.current;
+    if (currentRows.length === 0) return;
+    const combined: Draft = currentRows.length === 1 ? currentRows[0] : { op: joinOpRef.current, args: currentRows };
+    const nextFilter = compactValidFilter(combined, table);
+    const hasAnyIncomplete = currentRows.some((r) => !validFilter(r, table));
+    if (hasAnyIncomplete && !nextFilter) return;
+    if (busyRef.current) {
+      queuedFilterRef.current = { filter: nextFilter };
+      return;
     }
-  }}>
-    {anchor && open && <PopoverPrimitive.Anchor virtualRef={{ current: anchor }} />}
-    <PopoverTrigger asChild>
-      <Button
-        variant="ghost"
-        size="sm"
-        className={`h-7 gap-1.5 px-2 text-xs font-medium ${activeCount > 0 ? "bg-primary-soft/70 text-primary hover:bg-primary-soft" : "text-muted-foreground hover:text-foreground"}`}
-        disabled={tools.busy}
+    queuedFilterRef.current = undefined;
+    if (!nextFilter && !currentFilter.current) return;
+    if (sameCell(nextFilter ?? undefined, currentFilter.current)) return;
+    apply.current({ filter: nextFilter });
+  };
+
+  const commitRows = (nextRows: Draft[], nextJoinOp: "and" | "or") => {
+    const combined: Draft = nextRows.length === 1 ? nextRows[0] : { op: nextJoinOp, args: nextRows };
+    const nextFilter = compactValidFilter(combined, table);
+    if (busyRef.current) {
+      queuedFilterRef.current = { filter: nextFilter };
+      return;
+    }
+    queuedFilterRef.current = undefined;
+    if (sameCell(nextFilter ?? undefined, currentFilter.current)) return;
+    apply.current({ filter: nextFilter });
+  };
+
+  useEffect(() => {
+    if (tools.busy) return;
+    const queued = queuedFilterRef.current;
+    if (!queued) return;
+    queuedFilterRef.current = undefined;
+    if (!queued.filter && !currentFilter.current) return;
+    if (sameCell(queued.filter ?? undefined, currentFilter.current)) return;
+    apply.current({ filter: queued.filter });
+  }, [tools.busy, view.viewETag]);
+
+  useEffect(() => {
+    if (!open || rows.length === 0 || tools.busy) return;
+    const combined: Draft = rows.length === 1 ? rows[0] : { op: joinOp, args: rows };
+    const nextFilter = compactValidFilter(combined, table);
+    if (!nextFilter && !currentFilter.current) return;
+    if (sameCell(nextFilter ?? undefined, currentFilter.current)) return;
+    const hasAnyIncomplete = rows.some((r) => !validFilter(r, table));
+    if (hasAnyIncomplete && !nextFilter) return;
+    const timer = window.setTimeout(() => {
+      queuedFilterRef.current = undefined;
+      apply.current({ filter: nextFilter });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [rows, joinOp, open, table, tools.busy]);
+
+  const activeCount = countFilterLeaves(view.view.filter);
+  const rememberLabel = (id: string, title: string) => {
+    setResolvedLabels((prev) => (prev[id] === title ? prev : { ...prev, [id]: title }));
+  };
+
+  return <div className="inline-flex items-center">
+    <Popover open={open} onOpenChange={value => {
+      if (!value) flushPendingDraft();
+      setOpen(value);
+      if (value) {
+        if (rows.length === 0) initFromView();
+      } else {
+        setRows([]);
+      }
+    }}>
+      {anchor && open && <PopoverPrimitive.Anchor virtualRef={{ current: anchor }} />}
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={`h-7 gap-1.5 px-2 text-xs font-medium ${activeCount > 0 ? "bg-primary-soft/70 text-primary hover:bg-primary-soft" : "text-muted-foreground hover:text-foreground"}`}
+          disabled={tools.busy}
+          aria-label={viewText("Filter")}
+          title={viewText("Filter")}
+          onClick={() => setAnchor(undefined)}
+        >
+          <ListFilter className="size-3.5 shrink-0" aria-hidden />
+          <span className="@max-[1120px]/table-bar:hidden">{viewText("Filter")}</span>
+          {activeCount > 0 && <span data-filter-active-count="" className="text-[11px] font-semibold tabular-nums">{activeCount}</span>}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
         aria-label={viewText("Filter")}
-        title={viewText("Filter")}
-        onClick={() => setAnchor(undefined)}
+        align={anchor ? "start" : "end"}
+        className="max-h-[min(70vh,34rem)] w-[min(560px,calc(100vw-2rem))] overflow-y-auto p-3"
+        onCloseAutoFocus={event => { if (anchor) { event.preventDefault(); anchor.focus({ preventScroll: true }); } }}
       >
-        <ListFilter className="size-3.5 shrink-0" aria-hidden />
-        <span className="@max-[760px]/row-peek:hidden">{viewText("Filter")}</span>
-        {activeCount > 0 && <span className="text-[11px] font-semibold tabular-nums">{activeCount}</span>}
-      </Button>
-    </PopoverTrigger>
-    <PopoverContent aria-label={viewText("Filter")} align="start" className="max-h-[min(70vh,32rem)] w-[300px] overflow-y-auto p-2.5" onCloseAutoFocus={event => { if (anchor) { event.preventDefault(); anchor.focus({ preventScroll: true }); } }}>
-      <div className="grid gap-2">
-        <div className="flex items-center justify-between gap-2 pb-1 border-b border-border/60">
-          <span className="text-xs font-semibold text-foreground">{viewText("Filter")}</span>
-          {view.view.filter && (
-            <button
+        <div className="grid gap-2.5">
+          <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-foreground">{viewText("Filter")}</span>
+              {totalCount !== undefined && activeCount > 0 && (
+                <span data-filter-match-count="" className="rounded-chip bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground tabular">
+                  {unfilteredTotal !== undefined && unfilteredTotal >= totalCount
+                    ? formatMessage(wt("FilterCountOfTotal"), {
+                        count: new Intl.NumberFormat(workspaceLocale()).format(totalCount),
+                        total: new Intl.NumberFormat(workspaceLocale()).format(unfilteredTotal),
+                      })
+                    : formatMessage(wt("FilterCountMatching"), { count: totalCount })}
+                </span>
+              )}
+            </div>
+            {view.view.filter && (
+              <button
+                type="button"
+                disabled={tools.busy}
+                onClick={() => {
+                  queuedFilterRef.current = undefined;
+                  tools.patchView({ filter: null });
+                  setRows([{}]);
+                  setJoinOp("and");
+                }}
+                className="text-xs text-muted-foreground hover:text-destructive"
+              >
+                {wt("ClearAll")}
+              </button>
+            )}
+          </div>
+
+          <div className="grid gap-2">
+            {rows.map((rowDraft, index) => (
+              <div key={index} className="flex min-w-0 items-start gap-1.5">
+                {rows.length > 1 && (
+                  <div className="w-12 shrink-0 pt-0.5">
+                    {index === 0 ? (
+                      <span className="inline-flex h-6 items-center px-1.5 text-[11px] text-muted-foreground">
+                        {wt("FilterWhen")}
+                      </span>
+                    ) : index === 1 ? (
+                      <ChoiceMenu
+                        compact
+                        label={viewText("Group")}
+                        value={joinOp}
+                        choices={[
+                          { value: "and", label: wt("FilterJoinAnd") },
+                          { value: "or", label: wt("FilterJoinOr") },
+                        ]}
+                        change={(val) => {
+                          const next = val === "or" ? "or" : "and";
+                          setJoinOp(next);
+                        }}
+                      />
+                    ) : (
+                      <span className="inline-flex h-6 items-center px-1.5 text-[11px] text-muted-foreground">
+                        {wt(joinOp === "or" ? "FilterJoinOr" : "FilterJoinAnd")}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <Condition
+                    table={table}
+                    view={view}
+                    draft={rowDraft}
+                    horizontal
+                    canRemove={rows.length > 1 || Boolean(rowDraft.field || rowDraft.op || view.view.filter)}
+                    refs={refs}
+                    resolvedLabels={resolvedLabels}
+                    onResolveLabel={rememberLabel}
+                    change={(next) =>
+                      setRows((prev) => prev.map((item, at) => (at === index ? next : item)))
+                    }
+                    remove={() => {
+                      const nextRows = rows.filter((_, at) => at !== index);
+                      const fallback = nextRows.length > 0 ? nextRows : [{}];
+                      setRows(fallback);
+                      commitRows(nextRows, joinOp);
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border/60 pt-2">
+            <div className="flex flex-wrap items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                onClick={() => setRows((prev) => [...prev, {}])}
+              >
+                <Plus className="size-3.5" aria-hidden />
+                {wt("AddCondition")}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                onClick={() => setRows((prev) => [...prev, { op: "and", args: [{}, {}] }])}
+              >
+                <Plus className="size-3.5" aria-hidden />
+                {viewText("AddFilterGroup")}
+              </Button>
+            </div>
+            <Button
               type="button"
-              disabled={tools.busy}
-              onClick={() => {
-                tools.patchView({ filter: null });
-                setDraft({});
-                setGroup(false);
-                baseFilter.current = undefined;
-              }}
-              className="text-xs text-muted-foreground hover:text-destructive"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs text-muted-foreground"
+              onClick={() => { flushPendingDraft(); setOpen(false); setRows([]); }}
             >
-              {wt("ClearAll")}
-            </button>
-          )}
-        </div>
-        {group && <p className="text-xs text-muted-foreground">{viewText("FilterGroupHint")}</p>}
-        <Condition
-          table={table}
-          view={view}
-          draft={draft ?? {}}
-          change={setDraft}
-          remove={() => { setDraft({}); setGroup(false); }}
-        />
-        <div className="flex items-center justify-between gap-1 border-t border-border/60 pt-1.5">
-          {!group ? (
-            <Button type="button" variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs text-muted-foreground" onClick={addGroup}>
-              <Plus className="size-3.5" aria-hidden />
-              {viewText("AddFilterGroup")}
+              {viewText("Close")}
             </Button>
-          ) : (
-            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground" onClick={() => { setGroup(false); setDraft({}); }}>
-              {viewText("AddFilter")}
-            </Button>
-          )}
-          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground" onClick={() => { setOpen(false); setDraft(undefined); setGroup(false); }}>
-            {viewText("Close")}
-          </Button>
+          </div>
         </div>
-      </div>
-    </PopoverContent>
-  </Popover>;
+      </PopoverContent>
+    </Popover>
+    {activeCount > 0 && (
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={wt("ClearFilter")}
+        title={wt("ClearFilter")}
+        disabled={tools.busy}
+        className="size-6 text-primary/70 hover:text-destructive"
+        onClick={() => {
+          queuedFilterRef.current = undefined;
+          tools.patchView({ filter: null });
+        }}
+      >
+        <X className="size-3" aria-hidden />
+      </Button>
+    )}
+  </div>;
 }
+
 export function FilterChip({ table, view, tools, path, label }: { table: Table; view: View; tools: Tools; path: number[]; label: string }) {
   const [open, setOpen] = useState(false);
   const current = view.view.filter && filterAt(view.view.filter, path);
@@ -509,6 +1064,17 @@ export function FilterChip({ table, view, tools, path, label }: { table: Table; 
     </PopoverContent>
   </Popover>;
 }
+
+function sortDirectionLabels(kind?: string): { asc: string; desc: string } {
+  if (kind === "date" || kind === "createdAt" || kind === "updatedAt") {
+    return { asc: wt("SortDirDateAsc"), desc: wt("SortDirDateDesc") };
+  }
+  if (kind === "number") {
+    return { asc: wt("SortDirNumberAsc"), desc: wt("SortDirNumberDesc") };
+  }
+  return { asc: wt("SortDirTextAsc"), desc: wt("SortDirTextDesc") };
+}
+
 export function SortPopover({ table, view, tools }: { table: Table; view: View; tools: Tools }) {
   const [open, setOpen] = useState(false), [dragging, setDragging] = useState<string>();
   const sort = view.view.sort;
@@ -531,13 +1097,13 @@ export function SortPopover({ table, view, tools }: { table: Table; view: View; 
         title={viewText("Sort")}
       >
         <ArrowUpDown className="size-3.5 shrink-0" aria-hidden />
-        <span className="@max-[760px]/row-peek:hidden">{viewText("Sort")}</span>
+        <span className="@max-[1120px]/table-bar:hidden">{viewText("Sort")}</span>
         {sort.length > 0 && <span className="text-[11px] font-semibold tabular-nums">{sort.length}</span>}
       </Button>
     </PopoverTrigger>
-    <PopoverContent align="start" className="w-76 max-w-[calc(100vw-1rem)] max-h-[min(70vh,32rem)] overflow-y-auto p-2.5">
+    <PopoverContent align="end" className="w-80 max-w-[calc(100vw-1rem)] max-h-[min(70vh,32rem)] overflow-y-auto p-2.5">
       <div className="grid gap-2">
-        <div className="flex items-center justify-between gap-2 pb-1 border-b border-border/60">
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1">
           <span className="text-xs font-semibold text-foreground">{viewText("Sort")}</span>
           {sort.length > 0 && (
             <button
@@ -551,7 +1117,9 @@ export function SortPopover({ table, view, tools }: { table: Table; view: View; 
           )}
         </div>
         {sort.map((item, index) => {
-          const fieldName = table.fields.find(field => field.id === item.field)?.name ?? item.field;
+          const fieldObj = table.fields.find(field => field.id === item.field);
+          const fieldName = fieldObj?.name ?? item.field;
+          const dirs = sortDirectionLabels(fieldObj?.kind);
           return (
             <div
               key={item.field}
@@ -573,18 +1141,36 @@ export function SortPopover({ table, view, tools }: { table: Table; view: View; 
               className="flex min-w-0 items-center gap-1.5 rounded-control border border-border/70 bg-background/60 px-1.5 py-1 focus-visible:ring-2 focus-visible:ring-ring"
             >
               <GripVertical aria-hidden="true" className="size-3.5 shrink-0 cursor-grab text-muted-foreground" />
+              {fieldObj && <FieldIcon kind={fieldObj.kind} className="size-3.5 shrink-0 text-muted-foreground" />}
               <span className="min-w-0 flex-1 truncate text-xs font-medium">{fieldName}</span>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                aria-label={viewText(item.desc ? "AscendingDirection" : "DescendingDirection")}
-                disabled={tools.busy}
-                onClick={() => update(sort.map(entry => entry.field === item.field ? { ...entry, desc: !item.desc } : entry))}
-              >
-                {item.desc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />}
-                <span>{viewText(item.desc ? "DescendingDirection" : "AscendingDirection")}</span>
-              </Button>
+              <div role="group" aria-label={fieldName} className="inline-flex shrink-0 rounded-control border bg-muted/40 p-0.5">
+                <button
+                  type="button"
+                  aria-label={dirs.asc}
+                  aria-pressed={!item.desc}
+                  disabled={tools.busy}
+                  onClick={() => {
+                    if (item.desc) update(sort.map(entry => entry.field === item.field ? { ...entry, desc: false } : entry));
+                  }}
+                  className={`inline-flex h-5 items-center gap-0.5 rounded-[4px] px-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${!item.desc ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+                >
+                  <ArrowUp className="size-3 shrink-0" aria-hidden />
+                  <span>{dirs.asc}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={dirs.desc}
+                  aria-pressed={Boolean(item.desc)}
+                  disabled={tools.busy}
+                  onClick={() => {
+                    if (!item.desc) update(sort.map(entry => entry.field === item.field ? { ...entry, desc: true } : entry));
+                  }}
+                  className={`inline-flex h-5 items-center gap-0.5 rounded-[4px] px-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${item.desc ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+                >
+                  <ArrowDown className="size-3 shrink-0" aria-hidden />
+                  <span>{dirs.desc}</span>
+                </button>
+              </div>
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -598,20 +1184,27 @@ export function SortPopover({ table, view, tools }: { table: Table; view: View; 
             </div>
           );
         })}
-        <NativeSelect
+        <TableSelect
           aria-label={viewText("AddSort")}
-          disabled={tools.busy || !available.length}
+          placeholder={viewText("AddSort")}
           value=""
-          onChange={event => update([...sort, { field: event.target.value }])}
-          className="h-7 text-xs"
-        >
-          <option value="" disabled>{viewText("AddSort")}</option>
-          {available.map(field => <option key={field.id} value={field.id}>{field.name}</option>)}
-        </NativeSelect>
+          size="sm"
+          searchable
+          disabled={tools.busy || !available.length}
+          options={available.map(field => ({
+            value: field.id,
+            label: field.name,
+            icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+          }))}
+          onChange={fieldID => {
+            if (fieldID) update([...sort, { field: fieldID }]);
+          }}
+        />
       </div>
     </PopoverContent>
   </Popover>;
 }
+
 function ViewFieldVisibilityList({
   table,
   order,
@@ -619,6 +1212,7 @@ function ViewFieldVisibilityList({
   disabled,
   onReorder,
   onToggleVisible,
+  onEditField,
   visibleLabel,
   upLabel,
   downLabel,
@@ -632,6 +1226,7 @@ function ViewFieldVisibilityList({
   disabled?: boolean;
   onReorder: (nextOrder: string[]) => void;
   onToggleVisible: (nextHidden: string[]) => void;
+  onEditField?: (fieldID: string) => void;
   visibleLabel: (name: string) => string;
   upLabel: (name: string) => string;
   downLabel: (name: string) => string;
@@ -673,19 +1268,43 @@ function ViewFieldVisibilityList({
                 reorder(id, order[index + 2]);
               }
             }}
-            className="flex items-center gap-2 rounded-control px-1.5 py-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            className="group/vis flex items-center gap-2 rounded-control px-1.5 py-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
           >
             <GripVertical aria-hidden="true" className="size-3.5 shrink-0 cursor-grab text-muted-foreground/70" />
-            <Checkbox
-              aria-label={visibleLabel(field.name)}
-              checked={!hidden.includes(id)}
-              disabled={disabled}
-              onCheckedChange={checked => toggle(id, checked === true)}
-            />
             <span className="min-w-0 flex-1 truncate text-sm">
               <FieldIcon className="mr-1.5 inline-block size-3.5 text-faint" kind={field.kind} />
               {field.name}
             </span>
+            {onEditField && (
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label={`${wt("EditField")} ${field.name}`}
+                title={wt("EditField")}
+                disabled={disabled}
+                onClick={() => onEditField(field.id)}
+                className="size-6 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/vis:opacity-100"
+              >
+                <Settings2 className="size-3.5" aria-hidden />
+              </Button>
+            )}
+            {table.primary === field.id ? (
+              <span
+                data-primary-field-badge=""
+                className="shrink-0 rounded-pill bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
+              >
+                {wt("PrimaryBadge")}
+              </span>
+            ) : (
+              <Switch
+                aria-label={visibleLabel(field.name)}
+                checked={!hidden.includes(id)}
+                disabled={disabled}
+                className={compact ? "scale-[0.85]" : undefined}
+                onCheckedChange={checked => toggle(id, checked === true)}
+              />
+            )}
             {!compact && (textButtons ? (
               <>
                 <Button disabled={disabled || index === 0} onClick={() => reorder(id, order[index - 1])}>
@@ -707,18 +1326,297 @@ function ViewFieldVisibilityList({
     </div>
   );
 }
+
 export { TableSettings } from "./table-settings";
+
+export function NewFieldPopover({
+  table,
+  tools,
+  trigger,
+  keepPanel = false,
+  onCreated,
+}: {
+  table: Table;
+  tools: Tools;
+  trigger: React.ReactNode;
+  keepPanel?: boolean;
+  onCreated?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [kind, setKind] = useState<Kind>("text");
+  const [typeQuery, setTypeQuery] = useState("");
+  const [relationTarget, setRelationTarget] = useState<string>();
+  const [draftOptions, setDraftOptions] = useState<Array<{ key: number; name: string; color: (typeof colors)[number] }>>([]);
+  const optionKeyRef = useRef(1);
+
+  const clean = normalizeSchemaName(name);
+  const duplicate = Boolean(clean && table.fields.some((f) => f.name === clean));
+  const isOptionField = kind === "select" || kind === "multiSelect";
+  const isSystemField = kind === "createdAt" || kind === "updatedAt" || kind === "createdBy" || kind === "updatedBy";
+  const filteredGroups = useMemo(() => {
+    const q = typeQuery.trim().toLowerCase();
+    return FIELD_TYPE_GROUPS.map((group) => ({
+      ...group,
+      kinds: group.kinds.filter(
+        (k) => !q || k.toLowerCase().includes(q) || tableFieldTerm(k).toLowerCase().includes(q),
+      ),
+    })).filter((group) => group.kinds.length > 0);
+  }, [typeQuery]);
+
+  const addDraftOption = () => {
+    const key = optionKeyRef.current++;
+    const color = colors[(key - 1) % colors.length] ?? "default";
+    setDraftOptions((prev) => [...prev, { key, name: "", color }]);
+  };
+
+  const resetForm = () => {
+    setName("");
+    setDescription("");
+    setKind("text");
+    setTypeQuery("");
+    setRelationTarget(undefined);
+    setDraftOptions([]);
+  };
+
+  const submit = () => {
+    if (tools.busy || !clean || duplicate || (kind === "relation" && !relationTarget)) return;
+    const preparedOptions = isOptionField
+      ? draftOptions
+          .map((item) => ({ name: normalizeSchemaName(item.name), color: item.color }))
+          .filter((item) => Boolean(item.name))
+      : [];
+    const config: Schemas["http.TableConfigInput"] | undefined =
+      kind === "relation" && relationTarget
+        ? { table: relationTarget }
+        : preparedOptions.length > 0
+          ? { options: preparedOptions }
+          : undefined;
+    const cleanDesc = description.trim();
+    tools.add(
+      undefined,
+      undefined,
+      {
+        name: clean,
+        kind,
+        ...(cleanDesc ? { description: cleanDesc } : {}),
+        ...(config ? { config } : {}),
+      },
+      { keepPanel },
+    );
+    setOpen(false);
+    resetForm();
+    onCreated?.();
+  };
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) {
+          setTypeQuery("");
+        }
+      }}
+    >
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverContent
+        align="start"
+        aria-label={wt("NewField")}
+        data-new-field-popover=""
+        className="@container/new-field w-[min(540px,calc(100vw-2rem))] overflow-hidden p-0"
+      >
+        <div className="grid grid-cols-1 @min-[480px]/new-field:grid-cols-[208px_minmax(0,1fr)]">
+          <div className="flex max-h-[420px] flex-col border-b border-border-subtle @min-[480px]/new-field:border-r @min-[480px]/new-field:border-b-0">
+            <div className="relative flex h-10 shrink-0 items-center border-b border-border-subtle px-2.5">
+              <Search aria-hidden className="pointer-events-none absolute left-4 size-3.5 text-muted-foreground" />
+              <Input
+                aria-label={wt("SearchFieldTypes")}
+                placeholder={wt("SearchFieldTypes")}
+                value={typeQuery}
+                onChange={(event) => setTypeQuery(event.target.value)}
+                className="h-7 border-0 bg-transparent pl-6 text-xs shadow-none inset-ring-0 focus-visible:ring-0"
+              />
+            </div>
+            <div role="listbox" aria-label={wt("FieldType")} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-1.5">
+              {filteredGroups.map((group) => (
+                <div key={group.labelKey} className="space-y-0.5">
+                  <div className="px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    {wt(group.labelKey)}
+                  </div>
+                  {group.kinds.map((k) => {
+                    const selected = kind === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => {
+                          setKind(k);
+                          if (k !== "relation") setRelationTarget(undefined);
+                          if (k !== "select" && k !== "multiSelect") setDraftOptions([]);
+                        }}
+                        className={`flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs transition-colors ${selected ? "bg-selected font-medium text-foreground" : "text-foreground hover:bg-hover"}`}
+                      >
+                        <FieldIcon kind={k} className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 flex-1 truncate">{tableFieldTerm(k)}</span>
+                        {selected && <Check className="size-3.5 shrink-0 text-foreground" aria-hidden />}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+              {filteredGroups.length === 0 && (
+                <p className="px-2 py-3 text-center text-xs text-muted-foreground">{wt("NoMatches")}</p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex min-w-0 flex-col">
+            <div className="grid min-w-0 flex-1 gap-3.5 overflow-y-auto p-4">
+              <div className="flex items-center gap-2">
+                <span className="grid size-7 shrink-0 place-items-center rounded-control bg-muted text-muted-foreground">
+                  <FieldIcon kind={kind} className="size-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-foreground">{tableFieldTerm(kind)}</div>
+                  <div className="text-[11px] text-muted-foreground">{wt("AddField")}</div>
+                </div>
+              </div>
+
+              <div className="grid gap-1">
+                <label className="text-xs font-medium text-muted-foreground">{wt("PropertyName")}</label>
+                <Input
+                  autoFocus
+                  aria-label={wt("PropertyName")}
+                  placeholder={wt("PropertyName")}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      submit();
+                    }
+                  }}
+                />
+                {duplicate && <p role="alert" className="text-xs text-destructive">{wt("DuplicateProperty")}</p>}
+              </div>
+
+              {isOptionField && (
+                <div className="grid gap-1.5">
+                  <span className="text-xs font-medium text-muted-foreground">{wt("FieldOptionsHeading")}</span>
+                  <div className="grid gap-1.5">
+                    {draftOptions.map((opt, idx) => {
+                      const colorIdx = Math.max(0, colors.indexOf(opt.color));
+                      return (
+                        <div key={opt.key} className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            aria-label={`${wt("OptionColors")} ${idx + 1}`}
+                            onClick={() => {
+                              const nextColor = colors[(colorIdx + 1) % colors.length] ?? "default";
+                              setDraftOptions((prev) =>
+                                prev.map((entry) => (entry.key === opt.key ? { ...entry, color: nextColor } : entry)),
+                              );
+                            }}
+                            className={`size-5 shrink-0 rounded-[5px] ${optionClasses[colorIdx] ?? optionClasses[0]}`}
+                          />
+                          <Input
+                            aria-label={`${wt("FieldOptionsHeading")} ${idx + 1}`}
+                            placeholder={wt("AddOption")}
+                            value={opt.name}
+                            onChange={(event) => {
+                              const val = event.target.value;
+                              setDraftOptions((prev) =>
+                                prev.map((entry) => (entry.key === opt.key ? { ...entry, name: val } : entry)),
+                              );
+                            }}
+                            className="h-7 flex-1 text-xs"
+                          />
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={wt("Remove")}
+                            onClick={() => setDraftOptions((prev) => prev.filter((entry) => entry.key !== opt.key))}
+                            className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
+                          >
+                            <X className="size-3.5" aria-hidden />
+                          </Button>
+                        </div>
+                      );
+                    })}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={addDraftOption}
+                      className="h-7 justify-start gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <Plus className="size-3.5" aria-hidden />
+                      {wt("AddOption")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {kind === "relation" && (
+                <TablePickerCombobox
+                  value={relationTarget}
+                  currentTablePath={table.path}
+                  onChange={setRelationTarget}
+                />
+              )}
+
+              {!isSystemField && (
+                <div className="grid gap-1">
+                  <label className="text-xs font-medium text-muted-foreground">{wt("Description")}</label>
+                  <Textarea
+                    rows={2}
+                    aria-label={wt("Description")}
+                    placeholder={wt("FieldDescriptionPlaceholder")}
+                    value={description}
+                    onChange={(event) => setDescription(event.target.value)}
+                    className="text-xs"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-1.5 border-t border-border-subtle px-4 py-2.5">
+              <Button type="button" size="sm" variant="outline" onClick={() => setOpen(false)}>
+                {wt("Cancel")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={tools.busy || !clean || duplicate || (kind === "relation" && !relationTarget)}
+                onClick={submit}
+              >
+                {wt("AddField")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 export function FieldConfigPopover({
   table,
   view,
   tools,
   onAddField,
+  onEditField,
 }: {
   table: Table;
   view: View;
   tools: Tools;
   onAddField?: () => void;
+  onEditField?: (fieldID: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -744,51 +1642,45 @@ export function FieldConfigPopover({
           className={`h-7 gap-1.5 px-2 text-xs font-medium ${hiddenCount > 0 ? "bg-primary-soft/70 text-primary hover:bg-primary-soft" : "text-muted-foreground hover:text-foreground"}`}
         >
           <Columns3 className="size-3.5 shrink-0" aria-hidden />
-          <span className="@max-[760px]/row-peek:hidden">{wt("FieldConfig")}</span>
+          <span className="@max-[1120px]/table-bar:hidden">{wt("FieldConfig")}</span>
           {hiddenCount > 0 && <span className="text-[11px] font-semibold tabular-nums">{shownCount}/{totalCount}</span>}
         </Button>
       </PopoverTrigger>
       <PopoverContent
         aria-label={wt("FieldConfig")}
-        align="start"
-        className="w-72 max-h-[min(70vh,32rem)] overflow-y-auto p-2.5"
+        align="end"
+        className="w-76 max-h-[min(70vh,32rem)] overflow-y-auto p-2.5"
       >
         <div className="grid gap-2">
-          <div className="relative flex items-center">
-            <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" />
-            <Input
-              aria-label={wt("SearchFields")}
-              placeholder={wt("SearchFields")}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              className="h-7 pl-7 text-xs"
-            />
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex min-w-0 flex-1 items-center">
+              <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" />
+              <Input
+                aria-label={wt("SearchFields")}
+                placeholder={wt("SearchFields")}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                className="h-7 pl-7 text-xs"
+              />
+            </div>
+            {hiddenCount > 0 && (
+              <span data-fields-hidden-summary="" className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                {formatMessage(wt("FieldsHiddenCount"), { count: hiddenCount })}
+              </span>
+            )}
           </div>
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>{wt("FieldConfig")}</span>
-            <div className="flex items-center gap-2">
+          {hiddenCount > 0 && (
+            <div className="flex items-center justify-end text-xs text-muted-foreground">
               <button
                 type="button"
-                disabled={tools.busy || hiddenCount === 0}
+                disabled={tools.busy}
                 onClick={() => tools.patchView({ hidden: [] }, view)}
                 className="hover:text-foreground disabled:opacity-40"
               >
                 {wt("ShowAllFields")}
               </button>
-              <button
-                type="button"
-                disabled={tools.busy || shownCount <= 1}
-                onClick={() => {
-                  const keep = table.primary ?? view.view.fieldOrder[0];
-                  const nextHidden = view.view.fieldOrder.filter((id) => id !== keep);
-                  tools.patchView({ hidden: nextHidden }, view);
-                }}
-                className="hover:text-foreground disabled:opacity-40"
-              >
-                {wt("HideAllFields")}
-              </button>
             </div>
-          </div>
+          )}
           <ViewFieldVisibilityList
             table={table}
             order={view.view.fieldOrder}
@@ -796,6 +1688,14 @@ export function FieldConfigPopover({
             disabled={tools.busy}
             compact
             filterQuery={query}
+            onEditField={
+              onEditField
+                ? (fieldID) => {
+                    setOpen(false);
+                    onEditField(fieldID);
+                  }
+                : undefined
+            }
             onReorder={(fieldOrder) => tools.patchView({ fieldOrder }, view)}
             onToggleVisible={(hidden) => tools.patchView({ hidden }, view)}
             visibleLabel={(name) => `${viewText("Visible")} ${name}`}
@@ -826,7 +1726,7 @@ export function FieldConfigPopover({
   );
 }
 
-export function ViewConfigPopover({
+export function ViewSettingsFields({
   table,
   view,
   tools,
@@ -834,6 +1734,7 @@ export function ViewConfigPopover({
   onFreezeUpTo,
   onUnfreezeAll,
   onPersistPresentation,
+  showGanttRowMode = false,
 }: {
   table: Table;
   view: View;
@@ -842,8 +1743,8 @@ export function ViewConfigPopover({
   onFreezeUpTo?: (fieldID: string) => void;
   onUnfreezeAll?: () => void;
   onPersistPresentation?: (patch: ViewPresentationPatch) => void;
+  showGanttRowMode?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
   const layout = view.view.layout;
 
   const visibleOrderedFields = useMemo(
@@ -869,229 +1770,173 @@ export function ViewConfigPopover({
 
   if (layout === "plugin") return null;
 
+  const fieldOptions = (items: readonly FieldInfo[], emptyLabel?: string): TableSelectOption[] => [
+    ...(emptyLabel ? [{ value: "", label: emptyLabel }] : []),
+    ...items.map((field) => ({
+      value: field.id,
+      label: field.name,
+      icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+    })),
+  ];
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={tools.busy}
-          aria-label={wt("ViewConfig")}
-          title={wt("ViewConfig")}
-          className="h-7 gap-1.5 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
-        >
-          <SlidersHorizontal className="size-3.5 shrink-0" aria-hidden />
-          <span className="@max-[760px]/row-peek:hidden">{wt("ViewConfig")}</span>
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent aria-label={wt("ViewConfig")} align="start" className="w-72 p-3">
-        <div className="grid gap-3">
-          <div className="border-b border-border/60 pb-1.5 text-xs font-semibold text-foreground">
-            {wt("ViewConfig")}
-          </div>
-
-          {layout === "table" && onFreezeUpTo && onUnfreezeAll && (
-            <label className="grid gap-1 text-xs font-medium text-muted-foreground">
-              {viewText("FrozenColumn")}
-              <NativeSelect
-                aria-label={viewText("FrozenColumn")}
-                value={frozenFieldID ?? ""}
-                disabled={tools.busy}
-                onChange={(event) => {
-                  const selected = event.target.value;
-                  if (!selected) onUnfreezeAll();
-                  else onFreezeUpTo(selected);
-                }}
-                className="h-7 text-xs"
-              >
-                <option value="">{viewText("NoFrozenColumn")}</option>
-                {visibleOrderedFields.map((field) => (
-                  <option key={field.id} value={field.id}>
-                    {field.name}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
-          )}
-
-          {layout === "board" && (
-            <>
-              <label className="grid gap-1 text-xs font-medium text-muted-foreground">
-                {wt("GroupByField")}
-                <NativeSelect
-                  aria-label={wt("GroupByField")}
-                  value={view.view.groupByFieldID ?? ""}
-                  disabled={tools.busy || selectFields.length === 0}
-                  onChange={(event) => tools.patchView({ groupByFieldID: event.target.value }, view)}
-                  className="h-7 text-xs"
-                >
-                  {selectFields.map((field) => (
-                    <option key={field.id} value={field.id}>
-                      {field.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </label>
-              <label className="grid gap-1 text-xs font-medium text-muted-foreground">
-                {wt("CoverField")}
-                <NativeSelect
-                  aria-label={wt("CoverField")}
-                  value={view.view.coverFieldID ?? ""}
-                  disabled={tools.busy}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    if (onPersistPresentation) onPersistPresentation({ coverFieldID: next || "" });
-                    else tools.patchView({ coverFieldID: next || null }, view);
-                  }}
-                  className="h-7 text-xs"
-                >
-                  <option value="">{wt("CoverFieldNone")}</option>
-                  {attachmentFields.map((field) => (
-                    <option key={field.id} value={field.id}>
-                      {field.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </label>
-            </>
-          )}
-
-          {layout === "calendar" && (
-            <>
-              <label className="grid gap-1 text-xs font-medium text-muted-foreground">
-                {wt("StartDateField")}
-                <NativeSelect
-                  aria-label={wt("StartDateField")}
-                  value={view.view.dateFieldID ?? ""}
-                  disabled={tools.busy || dateFields.length === 0}
-                  onChange={(event) => tools.patchView({ dateFieldID: event.target.value }, view)}
-                  className="h-7 text-xs"
-                >
-                  {dateFields.map((field) => (
-                    <option key={field.id} value={field.id}>
-                      {field.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </label>
-              <label className="grid gap-1 text-xs font-medium text-muted-foreground">
-                {wt("EndDateField")}
-                <NativeSelect
-                  aria-label={wt("EndDateField")}
-                  value={view.view.endDateFieldID ?? ""}
-                  disabled={tools.busy}
-                  onChange={(event) => tools.patchView({ endDateFieldID: event.target.value || null }, view)}
-                  className="h-7 text-xs"
-                >
-                  <option value="">{wt("EndDateFieldNone")}</option>
-                  {dateFields.map((field) => (
-                    <option key={field.id} value={field.id}>
-                      {field.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </label>
-            </>
-          )}
-
-          {layout === "gantt" && (
-            <>
-              <label className="grid gap-1 text-xs font-medium text-muted-foreground">
-                {wt("StartDateField")}
-                <NativeSelect
-                  aria-label={wt("StartDateField")}
-                  value={view.view.dateFieldID ?? ""}
-                  disabled={tools.busy || dateFields.length === 0}
-                  onChange={(event) => tools.patchView({ dateFieldID: event.target.value }, view)}
-                  className="h-7 text-xs"
-                >
-                  {dateFields.map((field) => (
-                    <option key={field.id} value={field.id}>
-                      {field.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </label>
-              <label className="grid gap-1 text-xs font-medium text-muted-foreground">
-                {wt("EndDateField")}
-                <NativeSelect
-                  aria-label={wt("EndDateField")}
-                  value={view.view.endDateFieldID ?? ""}
-                  disabled={tools.busy}
-                  onChange={(event) => tools.patchView({ endDateFieldID: event.target.value || null }, view)}
-                  className="h-7 text-xs"
-                >
-                  <option value="">{wt("EndDateFieldNone")}</option>
-                  {dateFields.map((field) => (
-                    <option key={field.id} value={field.id}>
-                      {field.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </label>
-              {selectFields.length > 0 && (
-                <label className="grid gap-1 text-xs font-medium text-muted-foreground">
-                  {wt("GroupByField")}
-                  <NativeSelect
-                    aria-label={wt("GroupByField")}
-                    value={view.view.groupByFieldID ?? ""}
-                    disabled={tools.busy}
-                    onChange={(event) => tools.patchView({ groupByFieldID: event.target.value || null }, view)}
-                    className="h-7 text-xs"
-                  >
-                    <option value="">{wt("GroupByFieldNone")}</option>
-                    {selectFields.map((field) => (
-                      <option key={field.id} value={field.id}>
-                        {field.name}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </label>
-              )}
-              <label className="grid gap-1 text-xs font-medium text-muted-foreground">
-                {wt("GanttRowMode")}
-                <NativeSelect
-                  aria-label={wt("GanttRowMode")}
-                  value={view.view.ganttRowMode ?? "all_rows"}
-                  disabled={tools.busy}
-                  onChange={(event) => {
-                    const nextMode = event.target.value as "all_rows" | "visible_horizon";
-                    if (onPersistPresentation) onPersistPresentation({ ganttRowMode: nextMode });
-                    else tools.patchView({ ganttRowMode: nextMode }, view);
-                  }}
-                  className="h-7 text-xs"
-                >
-                  <option value="all_rows">{wt("GanttRowModeAll")}</option>
-                  <option value="visible_horizon">{wt("GanttRowModeVisible")}</option>
-                </NativeSelect>
-              </label>
-            </>
-          )}
-
-          {layout === "timeline" && (
-            <label className="grid gap-1 text-xs font-medium text-muted-foreground">
-              {wt("DateField")}
-              <NativeSelect
-                aria-label={wt("DateField")}
-                value={view.view.dateFieldID ?? ""}
-                disabled={tools.busy}
-                onChange={(event) => tools.patchView({ dateFieldID: event.target.value || null }, view)}
-                className="h-7 text-xs"
-              >
-                <option value="">{wt("DateFieldDefault")}</option>
-                {dateFields.map((field) => (
-                  <option key={field.id} value={field.id}>
-                    {field.name}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
-          )}
+    <>
+      {layout === "table" && onFreezeUpTo && onUnfreezeAll && (
+        <div className="grid gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">{viewText("FrozenColumn")}</span>
+          <TableSelect
+            aria-label={viewText("FrozenColumn")}
+            value={frozenFieldID ?? ""}
+            size="sm"
+            disabled={tools.busy}
+            options={fieldOptions(visibleOrderedFields, viewText("NoFrozenColumn"))}
+            onChange={(selected) => {
+              if (!selected) onUnfreezeAll();
+              else onFreezeUpTo(selected);
+            }}
+          />
         </div>
-      </PopoverContent>
-    </Popover>
+      )}
+
+      {layout === "board" && (
+        <>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{wt("GroupByField")}</span>
+            <TableSelect
+              aria-label={wt("GroupByField")}
+              value={view.view.groupByFieldID ?? ""}
+              size="sm"
+              disabled={tools.busy || selectFields.length === 0}
+              options={fieldOptions(selectFields)}
+              onChange={(val) => tools.patchView({ groupByFieldID: val }, view)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{wt("CoverField")}</span>
+            <TableSelect
+              aria-label={wt("CoverField")}
+              value={view.view.coverFieldID ?? ""}
+              size="sm"
+              disabled={tools.busy}
+              options={fieldOptions(attachmentFields, wt("CoverFieldNone"))}
+              onChange={(next) => {
+                if (onPersistPresentation) onPersistPresentation({ coverFieldID: next || "" });
+                else tools.patchView({ coverFieldID: next || null }, view);
+              }}
+            />
+          </div>
+        </>
+      )}
+
+      {layout === "calendar" && (
+        <>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{wt("StartDateField")}</span>
+            <TableSelect
+              aria-label={wt("StartDateField")}
+              value={view.view.dateFieldID ?? ""}
+              size="sm"
+              disabled={tools.busy || dateFields.length === 0}
+              options={fieldOptions(dateFields)}
+              onChange={(val) => tools.patchView({ dateFieldID: val }, view)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{wt("EndDateField")}</span>
+            <TableSelect
+              aria-label={wt("EndDateField")}
+              value={view.view.endDateFieldID ?? ""}
+              size="sm"
+              disabled={tools.busy}
+              options={fieldOptions(dateFields, wt("EndDateFieldNone"))}
+              onChange={(val) => tools.patchView({ endDateFieldID: val || null }, view)}
+            />
+          </div>
+        </>
+      )}
+
+      {layout === "gantt" && (
+        <>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{wt("StartDateField")}</span>
+            <TableSelect
+              aria-label={wt("StartDateField")}
+              value={view.view.dateFieldID ?? ""}
+              size="sm"
+              disabled={tools.busy || dateFields.length === 0}
+              options={fieldOptions(dateFields)}
+              onChange={(val) => tools.patchView({ dateFieldID: val }, view)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{wt("EndDateField")}</span>
+            <TableSelect
+              aria-label={wt("EndDateField")}
+              value={view.view.endDateFieldID ?? ""}
+              size="sm"
+              disabled={tools.busy}
+              options={fieldOptions(dateFields, wt("EndDateFieldNone"))}
+              onChange={(val) => tools.patchView({ endDateFieldID: val || null }, view)}
+            />
+          </div>
+          {selectFields.length > 0 && (
+            <div className="grid gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">{wt("GroupByField")}</span>
+              <TableSelect
+                aria-label={wt("GroupByField")}
+                value={view.view.groupByFieldID ?? ""}
+                size="sm"
+                disabled={tools.busy}
+                options={fieldOptions(selectFields, wt("GroupByFieldNone"))}
+                onChange={(val) => tools.patchView({ groupByFieldID: val || null }, view)}
+              />
+            </div>
+          )}
+          {showGanttRowMode && (
+            <div className="grid gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">{wt("GanttRowMode")}</span>
+              <div role="group" aria-label={wt("GanttRowMode")} className="grid grid-cols-2 rounded-control border bg-muted/30 p-0.5">
+                {(["all_rows", "visible_horizon"] as const).map((modeOption) => {
+                  const active = (view.view.ganttRowMode ?? "all_rows") === modeOption;
+                  return (
+                    <button
+                      key={modeOption}
+                      type="button"
+                      aria-pressed={active}
+                      disabled={tools.busy}
+                      onClick={() => {
+                        if (onPersistPresentation) onPersistPresentation({ ganttRowMode: modeOption });
+                        else tools.patchView({ ganttRowMode: modeOption }, view);
+                      }}
+                      className={`h-6 rounded-[4px] px-2 text-xs font-medium transition-colors ${active ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+                    >
+                      {wt(modeOption === "all_rows" ? "GanttRowModeAll" : "GanttRowModeVisible")}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {layout === "timeline" && (
+        <div className="grid gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">{wt("DateField")}</span>
+          <TableSelect
+            aria-label={wt("DateField")}
+            value={view.view.dateFieldID ?? ""}
+            size="sm"
+            disabled={tools.busy}
+            options={fieldOptions(dateFields, wt("DateFieldDefault"))}
+            onChange={(val) => tools.patchView({ dateFieldID: val || null }, view)}
+          />
+        </div>
+      )}
+    </>
   );
 }
+
 export function LayoutEditor({
   table,
   view,

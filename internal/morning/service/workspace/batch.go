@@ -20,44 +20,71 @@ func (s *Service) EditDocument(ctx context.Context, in model.WorkspaceDocumentEd
 	if vs := model.ViewScopeFromContext(ctx); vs != nil && !vs.CanWriteWorkspace() {
 		return model.WorkspaceWriteResult{}, errors.ErrPermissionDenied.New("View scope does not permit document writes")
 	}
+	hasEdits := len(in.Edits) > 0
+	hasAppendPrepend := in.Append != "" || in.Prepend != ""
+	if !hasEdits && !hasAppendPrepend {
+		return model.WorkspaceWriteResult{}, model.WorkspaceFailure("invalid_field", "Supply edits, append, or prepend")
+	}
+	if hasEdits && hasAppendPrepend {
+		return model.WorkspaceWriteResult{}, model.WorkspaceFailure("invalid_field", "edits is mutually exclusive with append and prepend")
+	}
+	if !utf8.ValidString(in.Append) || !utf8.ValidString(in.Prepend) {
+		return model.WorkspaceWriteResult{}, model.WorkspaceFailure("invalid_field", "append and prepend must be valid UTF-8")
+	}
 	id, err := EffectiveRequestID(ctx, in.RequestID, "")
 	if err != nil {
 		return model.WorkspaceWriteResult{}, err
 	}
 	in.RequestID = id
-	return s.atomic(ctx, "doc.edit", in.RequestID, in, []model.WorkspaceWriteItem{{Path: in.Path, Action: "update", Status: "not_executed"}}, func(w *db.WorkspaceTx, _ model.WorkspaceActor, r *model.WorkspaceWriteResult) error {
+	targetPath := in.Path
+	if targetPath == "" && in.Ref != nil {
+		targetPath = in.Ref.AdmissionPath
+	}
+	return s.atomic(ctx, "doc.edit", in.RequestID, in, []model.WorkspaceWriteItem{{Path: targetPath, Action: "update", Status: "not_executed"}}, func(w *db.WorkspaceTx, _ model.WorkspaceActor, r *model.WorkspaceWriteResult) error {
 		item := &r.Items[0]
 		item.Status = "failed"
-		node, err := writableTarget(w, model.WorkspaceTarget{Path: in.Path})
+		node, err := writableTarget(w, model.WorkspaceTarget{Path: in.Path, Ref: in.Ref})
 		if err != nil {
 			return err
 		}
 		if node.Kind != "document" {
-			return model.WorkspaceFailure("unsupported_operation", in.Path+" is not a Markdown document")
+			return model.WorkspaceFailure("unsupported_operation", targetPath+" is not a Markdown document")
 		}
 		view, err := presentNode(w, node)
 		if err != nil {
 			return err
 		}
+		item.Path = view.Path
 		if in.IfMatch != "" && in.IfMatch != view.ETag {
 			return &model.WorkspaceError{Code: "etag_conflict", Message: "The document changed since ifMatch was read; read it again and redo the edits", CurrentETag: view.ETag}
 		}
 		text, replacements := view.Node.Content, 0
-		for index, edit := range in.Edits {
-			count := strings.Count(text, edit.OldText)
-			switch {
-			case edit.OldText == "":
-				return model.WorkspaceFailure("invalid_field", fmt.Sprintf("Edit %d: oldText must not be empty", index+1))
-			case count == 0:
-				return model.WorkspaceFailure("not_found", fmt.Sprintf("Edit %d: oldText does not occur in the document; copy it exactly from doc.read", index+1))
-			case count > 1 && !edit.ReplaceAll:
-				return model.WorkspaceFailure("invalid_field", fmt.Sprintf("Edit %d: oldText occurs %d times; include more surrounding text or set replaceAll", index+1, count))
-			case edit.ReplaceAll:
-				text = strings.ReplaceAll(text, edit.OldText, edit.NewText)
-				replacements += count
-			default:
-				text = strings.Replace(text, edit.OldText, edit.NewText, 1)
+		if hasAppendPrepend {
+			if in.Prepend != "" {
+				text = in.Prepend + text
 				replacements++
+			}
+			if in.Append != "" {
+				text = text + in.Append
+				replacements++
+			}
+		} else {
+			for index, edit := range in.Edits {
+				count := strings.Count(text, edit.OldText)
+				switch {
+				case edit.OldText == "":
+					return model.WorkspaceFailure("invalid_field", fmt.Sprintf("Edit %d: oldText must not be empty", index+1))
+				case count == 0:
+					return model.WorkspaceFailure("not_found", fmt.Sprintf("Edit %d: oldText does not occur in the document; copy it exactly from doc.read", index+1))
+				case count > 1 && !edit.ReplaceAll:
+					return model.WorkspaceFailure("invalid_field", fmt.Sprintf("Edit %d: oldText occurs %d times; include more surrounding text or set replaceAll", index+1, count))
+				case edit.ReplaceAll:
+					text = strings.ReplaceAll(text, edit.OldText, edit.NewText)
+					replacements += count
+				default:
+					text = strings.Replace(text, edit.OldText, edit.NewText, 1)
+					replacements++
+				}
 			}
 		}
 		item.Count = &replacements

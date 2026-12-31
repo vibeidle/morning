@@ -17,6 +17,12 @@ export const libraryName = (node: WorkspaceNode) => {
   const name = basename(node.path ?? "");
   return node.kind === "document" ? name.replace(/\.md$/, "") : node.kind === "table" ? name.replace(/\.data$/, "") : name;
 };
+export function formatWorkspaceAtReference(item: { name: string; path: string }): string {
+  const title = item.name.replace(/[[\]()]/g, "").trim() || item.path.split("/").filter(Boolean).at(-1) || "Library";
+  const target = item.path.replace(/^\/+/, "");
+  const encoded = encodeURI(target).replace(/\(/g, "%28").replace(/\)/g, "%29");
+  return `@[${title}](workspace://${encoded})`;
+}
 export const parentPath = (path: string) =>
   path.slice(0, path.lastIndexOf("/")) || "/";
 export const validBasename = (name: string) =>

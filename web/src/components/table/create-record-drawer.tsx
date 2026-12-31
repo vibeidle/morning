@@ -37,7 +37,9 @@ export type CreateRecordDrawerProps = {
   view: View;
   refs: WorkspaceRefs;
   locale: string;
+  initialValues?: Record<string, unknown>;
   returnFocusRef?: RefObject<HTMLElement | null>;
+  onCreateOption?: (field: FieldInfo, name: string) => Promise<string | undefined> | void;
   onClose: () => void;
   onCreated: (rowID: string, values: Row["values"], addedRefs: WorkspaceRefs) => void | Promise<void>;
 };
@@ -75,7 +77,9 @@ export function CreateRecordDrawer({
   view,
   refs,
   locale,
+  initialValues,
   returnFocusRef,
+  onCreateOption,
   onClose,
   onCreated,
 }: CreateRecordDrawerProps) {
@@ -156,7 +160,7 @@ export function CreateRecordDrawer({
     uploadAbortRef.current?.abort();
     uploadAbortRef.current = null;
     setTextDrafts({});
-    setValues({});
+    setValues(initialValues ? { ...initialValues } : {});
     setDraftRefs(emptyWorkspaceRefs);
     setFieldErrors({});
     setSubmitError(undefined);
@@ -167,13 +171,15 @@ export function CreateRecordDrawer({
     setDateInlineError("");
     setConfirmDiscard(false);
     if (bumpFocus) setResetTick(tick => tick + 1);
-  }, []);
+  }, [initialValues]);
 
   useEffect(() => {
     if (!open) {
       resetForm(false);
+    } else if (initialValues && Object.keys(initialValues).length > 0) {
+      setValues(prev => (Object.keys(prev).length === 0 ? { ...initialValues } : prev));
     }
-  }, [open, resetForm]);
+  }, [open, initialValues, resetForm]);
 
   useEffect(() => {
     if (!open) return;
@@ -598,6 +604,18 @@ export function CreateRecordDrawer({
               query={pickerQuery}
               search={setPickerQuery}
               choose={id => toggleOption(field, id)}
+              create={
+                onCreateOption
+                  ? (optionName) => {
+                      void Promise.resolve(onCreateOption(field, optionName)).then((createdID) => {
+                        if (createdID) {
+                          toggleOption(field, createdID);
+                        }
+                        setPickerQuery("");
+                      });
+                    }
+                  : undefined
+              }
               multiple={field.kind === "multiSelect"}
               removeLast={
                 field.kind === "multiSelect" && selected.length > 0

@@ -204,7 +204,7 @@ func parseTableFieldOp(raw jsontext.Value, at jsontext.Pointer) (TableFieldOp, e
 		required += " field"
 		optional = "replacementPrimary"
 	case "tableSettings":
-		optional = "name primary indexes fullText recordPage"
+		optional = "name description primary indexes fullText recordPage"
 		nullable = "primary recordPage"
 	case "dropTable":
 	default:

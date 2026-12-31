@@ -124,7 +124,7 @@ func (s *Service) describeWorkspaceTable(c *gin.Context) {
 //	@Security		CookieAuth
 //	@Router			/api/v1/workspace/tables/{id} [patch]
 func (s *Service) updateWorkspaceTableSettings(c *gin.Context) {
-	s.fieldResource(c, "tableSettings", "name primary indexes fullText recordPage", "ifDefinitionETag requestID")
+	s.fieldResource(c, "tableSettings", "name description primary indexes fullText recordPage", "ifDefinitionETag requestID")
 }
 
 // deleteWorkspaceTable handles the DELETE resource.

@@ -117,7 +117,38 @@ func (s *Service) Apply(ctx context.Context, tx *db.WorkspaceTx, plan *ApplyItem
 	if err := unit.refresh(items); err != nil {
 		return items, err
 	}
+	if err := unit.touchMutatedTables(items); err != nil {
+		return items, err
+	}
 	return items, finalizeDocumentsWithState(tx, &model.WorkspaceWriteResult{Items: items}, unit.patchState)
+}
+
+func (u *writeUnit) touchMutatedTables(items []model.WorkspaceWriteItem) error {
+	seen := make(map[base.WorkspaceNodeID]bool)
+	var touched []base.WorkspaceNodeID
+	for _, item := range items {
+		if item.Status != "applied" || item.NodeID == "" {
+			continue
+		}
+		if item.Action != "table_insert" && item.Action != "table_update" && item.Action != "table_delete" &&
+			item.Action != "insert" && item.Action != "update" && item.Action != "delete" && item.Action != "deleteWhere" {
+			continue
+		}
+		if item.RowID == "" && item.Count != nil && *item.Count == 0 {
+			continue
+		}
+		if _, isTable := u.tables[item.NodeID]; !isTable {
+			continue
+		}
+		if !seen[item.NodeID] {
+			seen[item.NodeID] = true
+			touched = append(touched, item.NodeID)
+		}
+	}
+	if len(touched) == 0 {
+		return nil
+	}
+	return u.TouchNodeUpdatedAt(touched, time.Now())
 }
 
 func (u *writeUnit) recordLatestRow(row model.WorkspaceRow) {

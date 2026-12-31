@@ -290,6 +290,12 @@ func (s *Service) redactNodeView(principal *auth.Principal, view *model.Workspac
 	if view.Node.Content != "" {
 		view.Node.Content = redactChannelText(s.redactionKey, principal, view.Node.Content)
 	}
+	if view.Node.Description != "" {
+		view.Node.Description = redactChannelText(s.redactionKey, principal, view.Node.Description)
+	}
+	if view.Definition != nil && view.Definition.Description != "" {
+		view.Definition.Description = redactChannelText(s.redactionKey, principal, view.Definition.Description)
+	}
 	for i := range view.Links {
 		view.Links[i].Input = redactChannelText(s.redactionKey, principal, view.Links[i].Input)
 		view.Links[i].Reference = redactChannelText(s.redactionKey, principal, view.Links[i].Reference)

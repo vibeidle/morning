@@ -3,13 +3,14 @@ import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { QueryClientContext, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, ChevronDown, Code, Copy, FileText, Heading1, Heading2, Heading3, Image, LayoutDashboard, Link, List, ListOrdered, ListTodo, Minus, Paperclip, Table, Table2, TextAlignStart, TextQuote, Upload, X } from "lucide-react";
+import { Check, ChevronDown, Code, Columns3, Copy, FileText, GripVertical, Heading1, Heading2, Heading3, Image, LayoutDashboard, Link, List, ListOrdered, ListTodo, Minus, Paperclip, Plus, Rows3, Table, Table2, TextAlignStart, TextQuote, Trash2, Upload, X } from "lucide-react";
 import { Editor, defaultValueCtx, editorViewCtx, parserCtx, remarkStringifyOptionsCtx, rootCtx, serializerCtx } from "@milkdown/kit/core";
 import { codeBlockSchema, commonmark, linkSchema, toggleEmphasisCommand, toggleInlineCodeCommand, toggleStrongCommand, wrapInBlockquoteCommand, wrapInHeadingCommand } from "@milkdown/kit/preset/commonmark";
 import { gfm, toggleStrikethroughCommand } from "@milkdown/kit/preset/gfm";
 import { history, redoCommand } from "@milkdown/kit/plugin/history";
 import { lift, setBlockType } from "@milkdown/kit/prose/commands";
 import { liftListItem, sinkListItem, wrapInList } from "@milkdown/kit/prose/schema-list";
+import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable, isInTable } from "@milkdown/kit/prose/tables";
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState } from "@milkdown/kit/prose/state";
 import { DOMSerializer, type Node as ProseNode, type NodeType } from "@milkdown/kit/prose/model";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
@@ -22,14 +23,15 @@ import { parseMentionTarget, resolveInternalHref } from "@/components/markdown";
 import { avatarSrc } from "@/components/source-avatar";
 import { Button } from "@/components/ui/button";
 import { Avatar, Badge } from "@/components/ui/display";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
 import { Progress } from "@/components/ui/progress";
-import { documentMarkdownOptions, markdownRoundTrips } from "@/lib/markdown-roundtrip";
+import { documentMarkdownOptions, markdownRoundTrips, unescapeGitHubCallouts } from "@/lib/markdown-roundtrip";
 import { client, errorMessage, unwrap, type Channel, type DirectoryExcludedChannel, type DirectoryItem, type DirectoryPage, type Schemas } from "@/lib/api";
 import { channelKeys, channelLabel } from "@/lib/channels";
 import { formatDirectoryChannelContext } from "@/lib/entities";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { browserDropFiles, chooseFiles, uploadDropError, uploadFile, useFileDropHandles, type UploadSource } from "@/lib/file-upload";
-import { fileHref } from "@/lib/utils";
+import { cn, fileHref } from "@/lib/utils";
 import { basename, libraryName, parentPath, requestID, workspaceLink, type WorkspaceNode } from "@/lib/workspace";
 import { workspaceKeys } from "@/lib/workspace-listing";
 import { findBareMorningURIs, mergeWorkspaceRefs, type WorkspaceRefs } from "@/lib/workspace-refs";
@@ -37,9 +39,10 @@ import { assistantText } from "@/locales/assistant";
 import { entitiesText } from "@/locales/entities";
 import { formatMessage } from "@/locales/format-message";
 import { shellText as t, tableText as wt } from "@/locales/workspace";
-import { documentCodeColors } from "./document-code";
+import { CODE_LANGUAGE_OPTIONS, codeLanguageLabel, documentCodeColors } from "./document-code";
 import { DocumentFile, DocumentFileCard, DocumentImage } from "./document-file";
 import "@milkdown/kit/prose/view/style/prosemirror.css";
+import "@milkdown/kit/prose/tables/style/tables.css";
 
 const textStyles = [
   { label: "DocText", level: 0, icon: TextAlignStart },
@@ -71,8 +74,16 @@ const taskRule = $inputRule(() => new InputRule(/^\[\] $/, (state, _match, from,
 }));
 const fenceRule = $inputRule(ctx => textblockTypeInputRule(/^```$/, codeBlockSchema.type(ctx)));
 
+type ActiveMarks = {
+  strong: boolean;
+  emphasis: boolean;
+  strike: boolean;
+  inlineCode: boolean;
+  link: boolean;
+};
+
 type Popup = {
-  mode: "format" | "slash" | "mention" | "link";
+  mode: "format" | "slash" | "mention" | "link" | "image";
   x: number;
   above: number;
   below: number;
@@ -80,7 +91,76 @@ type Popup = {
   from?: number;
   to?: number;
   level?: number;
+  activeMarks?: ActiveMarks;
 };
+
+function readActiveMarks(state: EditorState): ActiveMarks {
+  const { selection, storedMarks, schema } = state;
+  const hasMark = (name: string) => {
+    const type = schema.marks[name];
+    if (!type) return false;
+    if (selection.empty) {
+      return Boolean(type.isInSet(storedMarks ?? selection.$from.marks()));
+    }
+    return state.doc.rangeHasMark(selection.from, selection.to, type);
+  };
+  return {
+    strong: hasMark("strong"),
+    emphasis: hasMark("emphasis"),
+    strike: hasMark("strike_through"),
+    inlineCode: hasMark("inlineCode") || hasMark("code"),
+    link: hasMark("link"),
+  };
+}
+
+const CALLOUT_DECO_RE = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s|$)/i;
+
+const documentStructureDecorations = $prose(() => {
+  const decorate = (doc: ProseNode) => {
+    const decos: Decoration[] = [];
+    let headingIndex = 0;
+    doc.descendants((node, pos) => {
+      if (node.type.name === "heading") {
+        const level = Number(node.attrs.level);
+        if (level >= 1 && level <= 3) {
+          decos.push(Decoration.node(pos, pos + node.nodeSize, {
+            id: `doc-h-${headingIndex++}`,
+            "data-doc-heading-level": String(level),
+          }));
+        }
+        return false;
+      }
+      if (node.type.name === "blockquote") {
+        const match = CALLOUT_DECO_RE.exec(node.textContent);
+        if (match) {
+          const kind = match[1].toLowerCase();
+          decos.push(Decoration.node(pos, pos + node.nodeSize, {
+            class: `doc-callout doc-callout-${kind}`,
+            "data-callout": kind,
+          }));
+        }
+      }
+      return true;
+    });
+    return DecorationSet.create(doc, decos);
+  };
+  const plugin: Plugin<DecorationSet> = new Plugin({
+    state: {
+      init: (_config, state) => decorate(state.doc),
+      apply: (tr, prev) => (tr.docChanged ? decorate(tr.doc) : prev),
+    },
+    props: {
+      decorations: state => plugin.getState(state),
+      attributes: (state): Record<string, string> => {
+        const empty = state.doc.childCount === 1 && state.doc.firstChild?.type.name === "paragraph" && state.doc.firstChild.content.size === 0;
+        return empty
+          ? { "data-empty": "true", "data-placeholder": t("DocEmptyPlaceholder") }
+          : { "data-empty": "false" };
+      },
+    },
+  });
+  return plugin;
+});
 type Props = {
   value: string;
   syncVersion?: number;
@@ -97,6 +177,7 @@ type Props = {
   findActiveIndex?: number;
   findScrollTrigger?: number;
   onFindMatchesChange?: (count: number) => void;
+  onContentReady?: () => void;
   editorFocusRef?: RefObject<(() => void) | null>;
 };
 
@@ -594,28 +675,112 @@ function mountBlock(tag: "span" | "div") {
   return { dom, render: (child: ReactNode) => root.render(child), destroy: () => queueMicrotask(() => root.unmount()), stopEvent: () => true, ignoreMutation: () => true };
 }
 
-const codeLanguages = new Map([["ts", "TypeScript"], ["js", "JavaScript"], ["sh", "Shell"], ["py", "Python"]]);
+function CodeBlockToolbar({
+  language,
+  onSelectLanguage,
+  onCopy,
+}: {
+  language: string;
+  onSelectLanguage: (lang: string) => void;
+  onCopy: () => void;
+}) {
+  const label = codeLanguageLabel(language, t("DocCodePlainText"));
+  return (
+    <div className="pointer-events-none flex h-8 items-center justify-between px-2 font-sans select-none">
+      <div className="pointer-events-auto relative">
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={t("DocCodeLanguage")}
+              onMouseDown={(event) => event.preventDefault()}
+              className="inline-flex h-6 items-center gap-1 rounded-control px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+            >
+              <span className="max-w-36 truncate">{label}</span>
+              <ChevronDown aria-hidden className="size-3 shrink-0 opacity-75" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            className="max-h-56 w-40 overflow-y-auto p-1"
+            onCloseAutoFocus={(event) => event.preventDefault()}
+          >
+            {CODE_LANGUAGE_OPTIONS.map((option) => {
+              const active = option.value === language.trim().toLowerCase();
+              const optLabel = option.label || t("DocCodePlainText");
+              return (
+                <DropdownMenuItem
+                  key={option.value || "__plain"}
+                  onSelect={() => onSelectLanguage(option.value)}
+                  className={cn(
+                    "flex h-7 items-center gap-2 px-2 text-xs",
+                    active ? "font-medium text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  <span className="min-w-0 flex-1 truncate">{optLabel}</span>
+                  {active && <Check aria-hidden className="size-3.5 shrink-0" />}
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="pointer-events-auto size-6 text-muted-foreground hover:bg-hover hover:text-foreground"
+        aria-label={t("DocCopyCode")}
+        title={t("DocCopyCode")}
+        onClick={onCopy}
+      >
+        <Copy className="icon-size-compact" />
+      </Button>
+    </div>
+  );
+}
 
-function codeBlockView(node: ProseNode) {
+function codeBlockView(node: ProseNode, view: EditorView, getPos: () => number | undefined) {
   const { dom, contentDOM } = DOMSerializer.renderSpec(document, node.type.spec.toDOM!(node));
-  const actions = mountBlock("span");
+  const actions = mountBlock("div");
   actions.dom.className = "document-code-actions pointer-events-none absolute inset-x-0 top-0 select-none font-sans";
-  const language = String(node.attrs.language);
   let current = node;
-  actions.render(<>
-    <span className="absolute top-2 left-3.5 max-w-[calc(100%-3.5rem)] truncate text-xs leading-[normal] font-medium text-faint">{codeLanguages.get(language.toLowerCase()) ?? (language || t("DocCodeBlock"))}</span>
-    <Button variant="ghost" size="icon-sm" className="pointer-events-auto absolute top-1.5 right-2 size-6 text-muted-foreground hover:bg-hover hover:text-foreground" aria-label={t("DocCopyCode")} title={t("DocCopyCode")}
-      onClick={async () => {
-        try { await copyTextToClipboard(current.textContent); toast.success(t("DocCodeCopied")); }
-        catch { toast.error(t("DocCopyCodeFailed")); }
-      }}><Copy className="icon-size-compact" /></Button>
-  </>);
+  const renderActions = () => {
+    const language = String(current.attrs.language ?? "");
+    actions.render(
+      <CodeBlockToolbar
+        language={language}
+        onSelectLanguage={(nextLang) => {
+          const pos = getPos();
+          if (pos === undefined) return;
+          view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, language: nextLang }));
+          view.focus();
+        }}
+        onCopy={() => {
+          void (async () => {
+            try {
+              await copyTextToClipboard(current.textContent);
+              toast.success(t("DocCodeCopied"));
+            } catch {
+              toast.error(t("DocCopyCodeFailed"));
+            }
+          })();
+        }}
+      />,
+    );
+  };
+  renderActions();
   dom.insertBefore(actions.dom, contentDOM ?? null);
-  return { dom, contentDOM, destroy: actions.destroy, stopEvent: (event: Event) => event.target instanceof Node && actions.dom.contains(event.target),
+  return {
+    dom,
+    contentDOM,
+    destroy: actions.destroy,
+    stopEvent: (event: Event) => event.target instanceof Node && actions.dom.contains(event.target),
     ignoreMutation: (mutation: { target: Node }) => actions.dom.contains(mutation.target),
     update: (next: ProseNode) => {
-      if (!next.sameMarkup(node)) return false;
+      if (next.type !== node.type) return false;
+      const langChanged = next.attrs.language !== current.attrs.language;
       current = next;
+      if (langChanged) renderActions();
       return true;
     },
   };
@@ -710,10 +875,16 @@ export function MarkdownEditor(props: Props) {
   const editor = useRef<Editor | undefined>(undefined);
   const syncDocument = useRef<(value: string) => void>(undefined);
   const linkInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const linkRangeRef = useRef<{ from: number; to: number; hadLink: boolean } | null>(null);
   const openLinkEditorRef = useRef<(view: EditorView) => void>(() => {});
   const [popup, setPopup] = useState<Popup>();
   const [linkDraft, setLinkDraft] = useState("");
+  const [imageDraft, setImageDraft] = useState("");
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const [tableActive, setTableActive] = useState<{ top: number; left: number } | undefined>(undefined);
+  const [hoveredBlock, setHoveredBlock] = useState<{ index: number; top: number } | undefined>(undefined);
+  const [blockMenuOpen, setBlockMenuOpen] = useState(false);
   const [selected, select] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [mentionPortals, setMentionPortals] = useState<MentionPortalEntry[]>([]);
@@ -753,7 +924,10 @@ export function MarkdownEditor(props: Props) {
     if (popup?.mode === "link") {
       linkInputRef.current?.focus({ preventScroll: true });
       linkInputRef.current?.select();
+    } else if (popup?.mode === "image") {
+      imageInputRef.current?.focus({ preventScroll: true });
     }
+    if (popup?.mode !== "format") setStyleMenuOpen(false);
   }, [popup?.mode, popup?.from, popup?.to]);
   const mentionMode = popup?.mode === "mention";
   const mentionKeyword = mentionMode ? (popup.query ?? "") : "";
@@ -846,7 +1020,7 @@ export function MarkdownEditor(props: Props) {
     const host = root.current;
     if (!popup || !box || !host) return;
     const bounds = host.getBoundingClientRect();
-    const format = popup.mode === "format" || popup.mode === "link";
+    const format = popup.mode === "format" || popup.mode === "link" || popup.mode === "image";
     const top = format ? popup.above - box.offsetHeight - 10 : popup.below + 4;
     const fallback = format ? popup.below + 4 : popup.above - box.offsetHeight - 4;
     const fits = (y: number) => y + bounds.top >= 8 && y + bounds.top + box.offsetHeight <= window.innerHeight - 8;
@@ -902,22 +1076,43 @@ export function MarkdownEditor(props: Props) {
     setPopup(undefined);
   };
 
-  const insertImageURL = () => {
-    // eslint-disable-next-line morning/no-native-dialogs -- tracked legacy native dialog
-    const href = window.prompt(t("DocImageURL"));
+  const openImageURLPopover = () => {
+    setImageDraft("");
+    editor.current?.action(ctx => {
+      const view = ctx.get(editorViewCtx);
+      const bounds = root.current?.getBoundingClientRect();
+      const coords = view.coordsAtPos(view.state.selection.from);
+      setPopup({
+        mode: "image",
+        x: bounds ? Math.max(0, coords.left - bounds.left) : 0,
+        above: bounds ? coords.top - bounds.top : 0,
+        below: bounds ? coords.bottom - bounds.top : 32,
+      });
+    });
+  };
+
+  const applyImageURLPopover = () => {
+    const href = imageDraft.trim();
     if (href && (fileHref({ url: href }) || (defaultUrlTransform(href) && /^https?:\/\//i.test(href)))) {
       editor.current?.action(ctx => {
         const view = ctx.get(editorViewCtx);
         const { paragraph, image } = view.state.schema.nodes;
-        insertSlashBlock(view, paragraph.create(null, image.create({ src: href })));
+        if (slashQuery(view) !== undefined) {
+          insertSlashBlock(view, paragraph.create(null, image.create({ src: href })));
+        } else {
+          const pos = view.state.selection.to;
+          view.dispatch(view.state.tr.insert(pos, paragraph.create(null, image.create({ src: href }))).scrollIntoView());
+          view.focus();
+        }
       });
     }
+    setImageDraft("");
     setPopup(undefined);
   };
 
   const pick = (item: (typeof blocks)[number]) => {
     if (item.label === "DocImageURL") {
-      insertImageURL();
+      openImageURLPopover();
       return;
     }
     if ("upload" in item) { choose(item.upload, true); return; }
@@ -1116,7 +1311,7 @@ export function MarkdownEditor(props: Props) {
       ctx.set(defaultValueCtx, initial.current);
       ctx.update(remarkStringifyOptionsCtx, options => ({ ...options, ...documentMarkdownOptions }));
     }).use(commonmark).use(safeLink).use(gfm).use(history).use(taskRule).use(fenceRule)
-      .use(documentCodeColors).use($prose(() => new Plugin({
+      .use(documentCodeColors).use(documentStructureDecorations).use($prose(() => new Plugin({
       key: uploadDecorations,
       state: {
         init: () => DecorationSet.empty,
@@ -1310,6 +1505,13 @@ export function MarkdownEditor(props: Props) {
         },
         nodeViews: {
           code_block: codeBlockView,
+          table: node => {
+            const { dom: tableDom, contentDOM } = DOMSerializer.renderSpec(document, node.type.spec.toDOM!(node));
+            const wrapper = document.createElement("div");
+            wrapper.className = "document-table-scroll";
+            wrapper.appendChild(tableDom);
+            return { dom: wrapper, contentDOM };
+          },
           image: node => {
             const image = mountBlock("span");
             image.render(<DocumentImage reference={node.attrs.src} alt={node.attrs.alt} title={node.attrs.title} />);
@@ -1417,7 +1619,7 @@ export function MarkdownEditor(props: Props) {
         const docChanged = !previous.doc.eq(view.state.doc);
         if (docChanged) {
           linkRangeRef.current = null;
-          const value = ctx.get(serializerCtx)(view.state.doc);
+          const value = unescapeGitHubCallouts(ctx.get(serializerCtx)(view.state.doc));
           const ending = initial.current.match(/[\r\n]*$/)?.[0] || (initial.current ? "" : "\n");
           latest.current.onChange(value.replace(/[\r\n]*$/, ending));
         }
@@ -1427,11 +1629,26 @@ export function MarkdownEditor(props: Props) {
         const mentionKey = mention ? `${mention.from}:${mention.query}` : undefined;
         if (mentionKey !== dismissedMention.current) dismissedMention.current = undefined;
         const { selection } = view.state;
+        if (isInTable(view.state)) {
+          const domAt = view.domAtPos(selection.from).node;
+          const el = domAt instanceof Element ? domAt : domAt.parentElement;
+          const tableEl = el?.closest(".document-table-scroll, table");
+          if (tableEl) {
+            const hostBounds = host.getBoundingClientRect();
+            const tableBounds = tableEl.getBoundingClientRect();
+            setTableActive({
+              top: Math.max(0, tableBounds.top - hostBounds.top - 34),
+              left: Math.max(0, tableBounds.left - hostBounds.left),
+            });
+          }
+        } else {
+          setTableActive(undefined);
+        }
         const selectedText = selection instanceof TextSelection && !selection.empty;
         const hasSlash = query !== undefined && query !== dismissed.current;
         const hasMention = mention !== undefined && mentionKey !== dismissedMention.current;
         if ((!view.hasFocus() && !host.parentElement?.contains(document.activeElement)) || (!selectedText && !hasSlash && !hasMention)) {
-          setPopup(prev => (prev?.mode === "link" && !docChanged ? prev : undefined));
+          setPopup(prev => ((prev?.mode === "link" || prev?.mode === "image") && !docChanged ? prev : undefined));
           return;
         }
         const bounds = host.getBoundingClientRect();
@@ -1467,12 +1684,19 @@ export function MarkdownEditor(props: Props) {
         const textRange = nativeSelection?.rangeCount ? nativeSelection.getRangeAt(0).getBoundingClientRect() : undefined;
         const left = textRange?.width ? textRange.left : pos.left;
         const level = selection.$from.parent.type.name === "heading" ? Number(selection.$from.parent.attrs.level) : 0;
-        setPopup({ mode: "format", x: Math.max(0, left - bounds.left), above: pos.top - bounds.top, below: pos.bottom - bounds.top, level });
+        setPopup({
+          mode: "format",
+          x: Math.max(0, left - bounds.left),
+          above: pos.top - bounds.top,
+          below: pos.bottom - bounds.top,
+          level,
+          activeMarks: readActiveMarks(view.state),
+        });
       } }),
     })));
     void instance.create().then(created => {
       if (!alive) { void created.destroy(); return; }
-      if (!markdownRoundTrips(initial.current, () => created.action(getMarkdown()))) {
+      if (!markdownRoundTrips(initial.current, () => unescapeGitHubCallouts(created.action(getMarkdown())))) {
         latest.current.onSource(true);
         void created.destroy();
         return;
@@ -1486,6 +1710,7 @@ export function MarkdownEditor(props: Props) {
       });
       editor.current = created;
       admitted = true;
+      latest.current.onContentReady?.();
       if (latest.current.editorFocusRef) {
         latest.current.editorFocusRef.current = () => {
           editor.current?.action(ctx => ctx.get(editorViewCtx).focus());
@@ -1567,8 +1792,101 @@ export function MarkdownEditor(props: Props) {
     setPopup(undefined);
   };
 
-  return <div data-document-editor="" className="relative min-h-40" onKeyDownCapture={event => {
-    if (event.nativeEvent.isComposing || !popup || popup.mode === "format" || popup.mode === "link") return;
+  const runTableCommand = (command: (state: EditorState, dispatch?: EditorView["dispatch"]) => boolean) => {
+    editor.current?.action(ctx => {
+      const view = ctx.get(editorViewCtx);
+      command(view.state, view.dispatch);
+      view.focus();
+    });
+  };
+
+  const resolveTopLevelBlockPos = (doc: ProseNode, index: number): { pos: number; node: ProseNode } | undefined => {
+    if (index < 0 || index >= doc.childCount) return undefined;
+    let pos = 0;
+    for (let i = 0; i < index; i += 1) {
+      pos += doc.child(i).nodeSize;
+    }
+    return { pos, node: doc.child(index) };
+  };
+
+  const insertParagraphAfterBlock = (index: number) => {
+    editor.current?.action(ctx => {
+      const view = ctx.get(editorViewCtx);
+      const found = resolveTopLevelBlockPos(view.state.doc, index);
+      if (!found) return;
+      const insertAt = found.pos + found.node.nodeSize;
+      const paragraph = view.state.schema.nodes.paragraph.create();
+      const tr = view.state.tr.insert(insertAt, paragraph);
+      tr.setSelection(TextSelection.create(tr.doc, insertAt + 1));
+      view.dispatch(tr.scrollIntoView());
+      view.focus();
+    });
+  };
+
+  const duplicateBlock = (index: number) => {
+    editor.current?.action(ctx => {
+      const view = ctx.get(editorViewCtx);
+      const found = resolveTopLevelBlockPos(view.state.doc, index);
+      if (!found) return;
+      const insertAt = found.pos + found.node.nodeSize;
+      const tr = view.state.tr.insert(insertAt, found.node.copy(found.node.content));
+      view.dispatch(tr.scrollIntoView());
+      view.focus();
+    });
+    setBlockMenuOpen(false);
+    setHoveredBlock(undefined);
+  };
+
+  const deleteTopBlock = (index: number) => {
+    editor.current?.action(ctx => {
+      const view = ctx.get(editorViewCtx);
+      const found = resolveTopLevelBlockPos(view.state.doc, index);
+      if (!found) return;
+      let tr = view.state.tr.delete(found.pos, found.pos + found.node.nodeSize);
+      if (tr.doc.childCount === 0) {
+        tr = tr.insert(0, view.state.schema.nodes.paragraph.create());
+      }
+      view.dispatch(tr.scrollIntoView());
+      view.focus();
+    });
+    setBlockMenuOpen(false);
+    setHoveredBlock(undefined);
+  };
+
+  const handleBlockPointerMove = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (blockMenuOpen) return;
+    const pm = root.current?.querySelector<HTMLElement>(".ProseMirror");
+    if (!pm || !root.current) return;
+    const hostBounds = root.current.getBoundingClientRect();
+    const y = event.clientY;
+    const children = Array.from(pm.children) as HTMLElement[];
+    for (let i = 0; i < children.length; i += 1) {
+      const rect = children[i].getBoundingClientRect();
+      if (y >= rect.top - 4 && y <= rect.bottom + 4) {
+        const nextTop = Math.max(0, rect.top - hostBounds.top + 2);
+        setHoveredBlock(prev => (prev?.index === i && Math.abs(prev.top - nextTop) < 2 ? prev : { index: i, top: nextTop }));
+        return;
+      }
+    }
+  };
+
+  const activeStyleItem = textStyles.find(item => item.level === (popup?.level ?? 0)) ?? textStyles[0];
+  const markActiveMap: Record<string, boolean> = {
+    DocBold: Boolean(popup?.activeMarks?.strong),
+    DocItalic: Boolean(popup?.activeMarks?.emphasis),
+    DocStrike: Boolean(popup?.activeMarks?.strike),
+    DocInlineCode: Boolean(popup?.activeMarks?.inlineCode),
+  };
+
+  return <div
+    data-document-editor=""
+    className="relative min-h-40"
+    onMouseMove={handleBlockPointerMove}
+    onMouseLeave={() => {
+      if (!blockMenuOpen) setHoveredBlock(undefined);
+    }}
+    onKeyDownCapture={event => {
+    if (event.nativeEvent.isComposing || !popup || popup.mode === "format" || popup.mode === "link" || popup.mode === "image") return;
     if (popup.mode === "slash") {
       if (event.key === "Escape") { dismissed.current = popup.query; setPopup(undefined); event.preventDefault(); event.stopPropagation(); return; }
       if (!choices.length || !["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
@@ -1587,26 +1905,228 @@ export function MarkdownEditor(props: Props) {
       else { active.current = (active.current + (event.key === "ArrowDown" ? 1 : mentionOptions.length - 1)) % mentionOptions.length; select(active.current); }
     }
   }}>
-    {popup?.mode === "format" && <div ref={popupBox} role="toolbar" aria-label={t("FormatBar")} className="absolute z-30 flex w-max max-w-full flex-wrap items-center gap-0.5 rounded-card bg-popover p-1 text-sm leading-[1.45] shadow-popover">
+    {hoveredBlock && (
+      <div
+        data-doc-block-handle=""
+        style={{ top: hoveredBlock.top }}
+        className="absolute -left-11 z-20 hidden items-center gap-0.5 @md/doc:flex"
+      >
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label={t("DocBlockInsertBelow")}
+          title={t("DocBlockInsertBelow")}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => insertParagraphAfterBlock(hoveredBlock.index)}
+          className="size-5.5 text-faint hover:bg-hover hover:text-foreground"
+        >
+          <Plus aria-hidden className="size-3.5" />
+        </Button>
+        <DropdownMenu
+          open={blockMenuOpen}
+          onOpenChange={(open) => {
+            setBlockMenuOpen(open);
+            if (!open) setHoveredBlock(undefined);
+          }}
+        >
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t("DocBlockActions")}
+              title={t("DocBlockActions")}
+              onMouseDown={(e) => e.preventDefault()}
+              className="size-5.5 text-faint hover:bg-hover hover:text-foreground"
+            >
+              <GripVertical aria-hidden className="size-3.5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-40">
+            <DropdownMenuItem onSelect={() => duplicateBlock(hoveredBlock.index)}>
+              <Copy aria-hidden className="size-3.5" />
+              <span>{t("DocBlockDuplicate")}</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem destructive onSelect={() => deleteTopBlock(hoveredBlock.index)}>
+              <Trash2 aria-hidden className="size-3.5" />
+              <span>{t("DocBlockDelete")}</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    )}
+    {tableActive && (
+      <div
+        role="toolbar"
+        aria-label={t("DocTableControls")}
+        data-doc-table-controls=""
+        style={{ top: tableActive.top, left: tableActive.left }}
+        className="absolute z-20 flex items-center gap-0.5 rounded-card border border-border-subtle bg-popover px-1 py-0.5 text-xs shadow-popover"
+      >
+        <Button type="button" size="sm" variant="ghost" className="h-6 gap-1 px-1.5 text-xs" onMouseDown={e => e.preventDefault()} onClick={() => runTableCommand(addRowAfter)}>
+          <Rows3 aria-hidden className="size-3" />
+          <span>{t("DocTableAddRowAfter")}</span>
+        </Button>
+        <Button type="button" size="sm" variant="ghost" className="h-6 gap-1 px-1.5 text-xs" onMouseDown={e => e.preventDefault()} onClick={() => runTableCommand(addColumnAfter)}>
+          <Columns3 aria-hidden className="size-3" />
+          <span>{t("DocTableAddColAfter")}</span>
+        </Button>
+        <span className="mx-0.5 h-3.5 w-px bg-border" />
+        <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5 text-xs text-muted-foreground hover:text-destructive" onMouseDown={e => e.preventDefault()} onClick={() => runTableCommand(deleteRow)}>
+          {t("DocTableDeleteRow")}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5 text-xs text-muted-foreground hover:text-destructive" onMouseDown={e => e.preventDefault()} onClick={() => runTableCommand(deleteColumn)}>
+          {t("DocTableDeleteCol")}
+        </Button>
+        <Button type="button" size="icon-sm" variant="ghost" aria-label={t("DocTableDeleteTable")} title={t("DocTableDeleteTable")} className="size-6 text-muted-foreground hover:text-destructive" onMouseDown={e => e.preventDefault()} onClick={() => runTableCommand(deleteTable)}>
+          <Trash2 aria-hidden className="size-3" />
+        </Button>
+      </div>
+    )}
+    {popup?.mode === "format" && <div ref={popupBox} role="toolbar" aria-label={t("FormatBar")} className="absolute z-30 flex w-max max-w-full flex-wrap items-center gap-0.5 rounded-card border border-border-subtle bg-popover p-1 text-sm leading-[1.45] shadow-popover">
       <div className="relative flex items-center">
-        <select aria-label={t("FormatBar")} value={popup.level ?? 0} className="h-7 appearance-none pl-2 pr-6 [field-sizing:content] hover:bg-hover" onChange={event => {
-          const level = Number(event.target.value);
-          editor.current?.action(ctx => {
-            callCommand(wrapInHeadingCommand.key, level)(ctx);
-            ctx.get(editorViewCtx).focus();
-          });
-        }}>
-          {textStyles.map(item => <option key={item.label} value={item.level}>{t(item.label)}</option>)}
-        </select>
-        <ChevronDown aria-hidden className="icon-size-compact pointer-events-none absolute right-2" />
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={styleMenuOpen}
+          aria-label={t("FormatBar")}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => setStyleMenuOpen((open) => !open)}
+          className="inline-flex h-7 items-center gap-1 rounded-control px-2 text-xs font-medium text-foreground transition-colors hover:bg-hover"
+        >
+          <span>{t(activeStyleItem.label)}</span>
+          <ChevronDown aria-hidden className="size-3 text-muted-foreground" />
+        </button>
+        {styleMenuOpen && (
+          <div
+            role="menu"
+            aria-label={t("FormatBar")}
+            className="absolute top-8 left-0 z-40 flex w-40 flex-col rounded-card border border-border-subtle bg-popover p-1 shadow-popover"
+          >
+            {textStyles.map((item) => {
+              const Icon = item.icon;
+              const isCurrent = item.level === (popup.level ?? 0);
+              return (
+                <button
+                  key={item.label}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={isCurrent}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setStyleMenuOpen(false);
+                    editor.current?.action(ctx => {
+                      const view = ctx.get(editorViewCtx);
+                      if (item.level === 0) applyHeadingLevel(view, 0);
+                      else callCommand(wrapInHeadingCommand.key, item.level)(ctx);
+                      view.focus();
+                    });
+                  }}
+                  className={cn(
+                    "flex h-7 items-center gap-2 rounded-control px-2 text-left text-xs transition-colors hover:bg-hover",
+                    isCurrent ? "font-medium text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">{t(item.label)}</span>
+                  {isCurrent && <Check aria-hidden className="size-3.5 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
       <span className="mx-1 h-[18px] w-px bg-border" />
-      {marks.map(([label, glyph, command]) => <Button key={label} size="icon-sm" variant="ghost" className="font-normal" aria-label={t(label)} title={t(label)} onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.action(callCommand(command.key))}>{glyph}</Button>)}
-      <Button size="icon-sm" variant="ghost" aria-label={t("DocLinkURL")} title={t("DocLinkURL")} onMouseDown={event => event.preventDefault()} onClick={openLinkPopover}><Link aria-hidden className="icon-size-compact" /></Button>
+      {marks.map(([label, glyph, command]) => {
+        const active = markActiveMap[label];
+        return (
+          <Button
+            key={label}
+            size="icon-sm"
+            variant="ghost"
+            aria-pressed={active}
+            className={cn("font-normal", active && "bg-active text-foreground")}
+            aria-label={t(label)}
+            title={t(label)}
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => editor.current?.action(callCommand(command.key))}
+          >
+            {glyph}
+          </Button>
+        );
+      })}
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-pressed={Boolean(popup.activeMarks?.link)}
+        className={cn(popup.activeMarks?.link && "bg-active text-foreground")}
+        aria-label={t("DocLinkURL")}
+        title={t("DocLinkURL")}
+        onMouseDown={event => event.preventDefault()}
+        onClick={openLinkPopover}
+      >
+        <Link aria-hidden className="icon-size-compact" />
+      </Button>
       <span className="mx-1 h-[18px] w-px bg-border" />
       <Button size="icon-sm" variant="ghost" aria-label={t("DocQuote")} title={t("DocQuote")} onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.action(callCommand(wrapInBlockquoteCommand.key))}><TextQuote /></Button>
       <Button size="icon-sm" variant="ghost" aria-label={t("DocAttach")} title={t("DocAttach")} onMouseDown={event => event.preventDefault()} onClick={() => choose()}><Paperclip /></Button>
     </div>}
+    {popup?.mode === "image" && (
+      <div
+        ref={popupBox}
+        role="dialog"
+        aria-label={t("DocInsertImage")}
+        data-doc-image-popover=""
+        className="absolute z-30 flex w-[min(340px,calc(100vw-2rem))] items-center gap-1 rounded-card border border-border-subtle bg-popover p-1.5 text-sm shadow-popover"
+      >
+        <input
+          ref={imageInputRef}
+          type="text"
+          aria-label={t("DocImageURL")}
+          placeholder={t("DocImageURLPlaceholder")}
+          value={imageDraft}
+          onChange={event => setImageDraft(event.target.value)}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Enter") {
+              event.preventDefault();
+              applyImageURLPopover();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              setImageDraft("");
+              setPopup(undefined);
+            }
+          }}
+          className="h-7 min-w-0 flex-1 rounded-control border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        />
+        <Button
+          type="button"
+          size="sm"
+          className="h-7 shrink-0 px-2 text-xs"
+          onMouseDown={event => event.preventDefault()}
+          onClick={applyImageURLPopover}
+        >
+          {t("DocInsert")}
+        </Button>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label={t("Cancel")}
+          title={t("Cancel")}
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => {
+            setImageDraft("");
+            setPopup(undefined);
+          }}
+          className="size-7 shrink-0 text-muted-foreground hover:bg-hover hover:text-foreground"
+        >
+          <X aria-hidden className="size-3.5" />
+        </Button>
+      </div>
+    )}
     {popup?.mode === "link" && (
       <div
         ref={popupBox}
@@ -1783,7 +2303,7 @@ export function MarkdownEditor(props: Props) {
       setPopup(undefined);
     }} />
     {dragging && <p className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-card border border-dashed border-primary bg-primary-soft/70 text-sm font-medium">{t("DocDropFile")}</p>}
-    <div ref={root} className="document-editor prose-document text-doc" />
+    <div ref={root} className="document-editor prose-document" />
     {mentionPortals.map(entry =>
       createPortal(
         <EntityMentionChip

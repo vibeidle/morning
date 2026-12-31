@@ -168,7 +168,7 @@ func tableEntries(accounts Accounts, w Workspace) []agenttool.Entry {
 		return workspaceWriteResult(ctx, r, err)
 	}
 	return []agenttool.Entry{
-		tableCall(builtin("table.schema", "Describe table", "Describe a table's typed fields, option IDs, views and definition ETag. Follow nextCursor as cursor until complete; full:true requires exactly one selected field.", true, false, 15, object(tableRef+`,"fields":`+strList+`,"view":{"type":"string"},"cursor":{"type":"string"},"full":{"type":"boolean"}`, "table"), "columns", "fields", "structure", "definition"), func(ctx context.Context, target jsontext.Value, args tableArguments) (any, error) {
+		tableCall(builtin("table.schema", "Describe table", "Describe a table's description, rowCount, typed fields, option IDs, views and definition ETag. Optional includeSample (0..5, first page only) includes 512B-truncated preview sample rows. Follow nextCursor as cursor until complete; full:true requires exactly one selected field.", true, false, 15, object(tableRef+`,"fields":`+strList+`,"view":{"type":"string"},"cursor":{"type":"string"},"full":{"type":"boolean"},"includeSample":{"type":"integer","minimum":0,"maximum":5}`, "table"), "columns", "fields", "structure", "definition"), func(ctx context.Context, target jsontext.Value, args tableArguments) (any, error) {
 			body, err := json.Marshal(args)
 			if err != nil {
 				return nil, err
@@ -262,7 +262,7 @@ func tableEntries(accounts Accounts, w Workspace) []agenttool.Entry {
 			r, err := w.Delete(ctx, target, body, "")
 			return written(ctx, r, err)
 		}),
-		tableCall(builtin("table.create", "Create, drop or configure table", "op create (default) makes a Library table at the path in table (missing parent directories are created automatically; table name equals node name) with fields [{name, kind, config}], optional primary, indexes, fullText, recordPage and initialView (e.g. {\"hidden\":[\"message\"]}); add more views with table.view. op drop deletes the table: needs ifDefinitionETag, ifTableMatch, and optionally expectedPath. op settings changes primary, indexes, fullText or recordPage under ifDefinitionETag. A lossy edit is refused with its impact; resend with force:true and previewed tableETag as ifTableMatch.", false, false, 15, object(`"op":`+enum("create", "drop", "settings")+`,`+tableRef+`,"fields":{"type":"array"},"primary":{},"indexes":{"type":"array"},"fullText":{"type":"array"},"recordPage":{"type":["object","null"]},"initialView":{"type":"object"},"expectedPath":{"type":"string"},`+definitionGuards, "table"), "new", "schema", "drop", "settings", "primary"), func(ctx context.Context, target jsontext.Value, args tableArguments) (any, error) {
+		tableCall(builtin("table.create", "Create, drop or configure table", "op create (default) makes a Library table at the path in table (missing parent directories are created automatically; table name equals node name) with optional description, fields [{name, kind, config}], primary, indexes, fullText, recordPage and initialView (e.g. {\"hidden\":[\"message\"]}); add more views with table.view. op drop deletes the table: needs ifDefinitionETag, ifTableMatch, and optionally expectedPath. op settings changes description, primary, indexes, fullText or recordPage under ifDefinitionETag. A lossy edit is refused with its impact; resend with force:true and previewed tableETag as ifTableMatch.", false, false, 15, object(`"op":`+enum("create", "drop", "settings")+`,`+tableRef+`,"description":{"type":"string"},"fields":{"type":"array"},"primary":{},"indexes":{"type":"array"},"fullText":{"type":"array"},"recordPage":{"type":["object","null"]},"initialView":{"type":"object"},"expectedPath":{"type":"string"},`+definitionGuards, "table"), "new", "schema", "drop", "settings", "primary"), func(ctx context.Context, target jsontext.Value, args tableArguments) (any, error) {
 			var op string
 			if raw := takeMember(args, "op"); raw != nil && json.Unmarshal(raw, &op) != nil {
 				return nil, model.WorkspaceFailure("invalid_field", "Expected an operation name")
@@ -287,7 +287,7 @@ func tableEntries(accounts Accounts, w Workspace) []agenttool.Entry {
 			case "drop":
 				return editDefinition(ctx, w, target, args, "dropTable")
 			case "settings":
-				return editDefinition(ctx, w, target, args, "tableSettings", "primary", "indexes", "fullText", "recordPage")
+				return editDefinition(ctx, w, target, args, "tableSettings", "description", "primary", "indexes", "fullText", "recordPage")
 			}
 			return nil, invalidOp(op)
 		}),

@@ -356,7 +356,7 @@ func TestFreshWorkspaceRestart(t *testing.T) {
 		if e != nil || actual.TableID != tid || actual.ETag() != edit.ETag || string(values[def.Fields[1].ID]) != "14" {
 			t.Fatal(actual.ID, actual.ETag(), e)
 		}
-		tables := map[string]string{"workspace_nodes": "id parent_id name name_digest kind content revision created_at updated_at", "workspace_definitions": "node_id definition revision options_revision order_revision", "workspace_views": "id table_id name name_digest layout_state issues is_default revision query_revision", "workspace_rows": "id table_id position values revision created_at updated_at created_by updated_by", "workspace_members": "table_id field_id value_digest row_id", "workspace_relations": "source_id field_id node_id row_id source_table_id admission_path", "workspace_receipts": "principal request_id operation digest expires_at result bytes"}
+		tables := map[string]string{"workspace_nodes": "id parent_id name name_digest kind content description tags revision created_at updated_at", "workspace_definitions": "node_id definition revision options_revision order_revision", "workspace_views": "id table_id name name_digest layout_state issues is_default revision query_revision", "workspace_rows": "id table_id position values revision created_at updated_at created_by updated_by", "workspace_members": "table_id field_id value_digest row_id", "workspace_relations": "source_id field_id node_id row_id source_table_id admission_path", "workspace_receipts": "principal request_id operation digest expires_at result bytes"}
 		for name, columns := range tables {
 			types, err := f.h.Read().Migrator().ColumnTypes(name)
 			if err != nil {

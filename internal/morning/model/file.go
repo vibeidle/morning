@@ -103,12 +103,33 @@ func ClassifyFileKind(mimeType, ext string) string {
 	}
 }
 
-// FileFilter filters managed files by literal filename substring and media kind.
+// File origin kinds record immutable provenance for managed files without altering channel_id ownership routing.
+const (
+	FileOriginUnknown = ""
+	FileOriginLocal   = "local"
+	FileOriginChannel = "channel"
+)
+
+// ValidFileSource reports whether source is empty or a supported file provenance filter.
+func ValidFileSource(source string) bool {
+	switch source {
+	case "", "local", "channel", "unknown":
+		return true
+	default:
+		return false
+	}
+}
+
+// FileFilter filters managed files by literal filename substring, media kind, and origin provenance.
 type FileFilter struct {
 	// Keyword matches a literal case-insensitive substring of the filename.
 	Keyword string
 	// Kind selects a media category: image, video, audio, document, or other.
 	Kind string
+	// Source selects provenance: local, channel, or unknown.
+	Source string
+	// OriginChannelID filters archived channel media from one specific Channel.
+	OriginChannelID base.ChannelID
 }
 
 // File records fixed content, its owner, managed replicas and disposable local cache.
@@ -143,6 +164,12 @@ type File struct {
 
 	// ChannelID is the owning Channel, independent of where that Channel is connected.
 	ChannelID base.ChannelID `json:"channelID"   gorm:"column:channel_id;type:varchar(100);index"`
+
+	// OriginKind records immutable upload/archive provenance ("local", "channel", or "" for legacy unknown).
+	OriginKind string `json:"originKind" gorm:"column:origin_kind;type:text;not null;default:''"`
+
+	// OriginChannelID records the source Channel when a known Channel file was archived into managed storage.
+	OriginChannelID base.ChannelID `json:"originChannelID" gorm:"column:origin_channel_id;type:text;not null;default:'';index"`
 
 	// Name is the original filename, used only for display.
 	Name string `json:"name"        gorm:"column:name;type:text"`

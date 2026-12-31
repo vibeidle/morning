@@ -37,6 +37,7 @@ type Service struct {
 	autoIndexPolicy     AutoIndexPolicy
 	autoIndexClock      time.Time
 	sessionExpander     func(context.Context, *auth.Principal, []string) ([]string, error)
+	backlinkBatchSize   int
 }
 
 // SetSessionExpander injects a read-only helper that expands authorized account identity URIs
@@ -588,7 +589,7 @@ func clearUncommitted(items []model.WorkspaceWriteItem) {
 	}
 }
 
-// List reads a bounded direct-child page without creating missing folders.
+// List reads a bounded direct-child page without creating missing folders or reading document bodies.
 func (s *Service) List(ctx context.Context, target model.WorkspaceTarget, after string, limit int) ([]model.WorkspaceNodeView, error) {
 	principal, err := authorizeRead(ctx)
 	if err != nil {
@@ -606,32 +607,44 @@ func (s *Service) List(ctx context.Context, target model.WorkspaceTarget, after 
 		if node.Kind != "directory" {
 			return model.WorkspaceFailure("invalid_field", "Listing requires a directory")
 		}
-		rows, e := w.Children(node.ID, after, limit)
+		parentPath, e := w.Path(node)
 		if e != nil {
 			return e
 		}
-		var docIDs []base.WorkspaceNodeID
-		for _, r := range rows {
-			if r.Kind == "document" {
-				docIDs = append(docIDs, r.ID)
-			}
-		}
-		docContents, e := w.NodeContents(docIDs)
+		rows, e := w.ChildrenWithSize(node.ID, after, limit)
 		if e != nil {
 			return e
 		}
-		resolver := newLinkResolver(w)
+		var dirIDs, tableIDs []base.WorkspaceNodeID
 		for _, r := range rows {
-			if r.Kind == "document" {
-				r.Content = docContents[r.ID]
+			switch r.Kind {
+			case "directory":
+				dirIDs = append(dirIDs, r.ID)
+			case "table":
+				tableIDs = append(tableIDs, r.ID)
 			}
-			view, _, e := presentNodeWithResolver(resolver, r)
-			if e != nil {
-				return e
+		}
+		counts, e := w.WorkspaceNodeItemCounts(dirIDs, tableIDs)
+		if e != nil {
+			return e
+		}
+		for _, r := range rows {
+			childPath := "/" + r.Name
+			if parentPath != "/" {
+				childPath = parentPath + "/" + r.Name
 			}
-			view.Node.Content = ""
-			view.Links = nil
-			view.Refs = nil
+			childNode := r.Node()
+			view := model.WorkspaceNodeView{
+				Node: childNode,
+				Path: childPath,
+			}
+			switch r.Kind {
+			case "directory", "table":
+				view.ETag = db.WorkspaceETag(childNode)
+				view.ItemCount = new(counts[r.ID])
+			case "document", "dashboard":
+				view.SizeBytes = new(r.SizeBytes)
+			}
 			s.redactNodeView(principal, &view)
 			out = append(out, view)
 		}
@@ -645,34 +658,55 @@ func (s *Service) FindNodes(ctx context.Context, nameContains string, limit int)
 }
 
 func (s *Service) FindNodesByKind(ctx context.Context, kind, nameContains string, limit int) ([]model.WorkspaceNodeMatch, error) {
-	if _, err := authorizeRead(ctx); err != nil {
+	return s.FindNodesQuery(ctx, model.WorkspaceNodeQuery{
+		Kind:         kind,
+		NameContains: nameContains,
+		Limit:        limit,
+	})
+}
+
+func (s *Service) FindNodesQuery(ctx context.Context, q model.WorkspaceNodeQuery) ([]model.WorkspaceNodeMatch, error) {
+	principal, err := authorizeRead(ctx)
+	if err != nil {
 		return nil, err
 	}
-	if kind != "" && !slices.Contains([]string{"directory", "document", "table", "dashboard"}, kind) {
+	if q.Kind != "" && !slices.Contains([]string{"directory", "document", "table", "dashboard"}, q.Kind) {
 		return nil, model.WorkspaceFailure("invalid_field", "Expected directory, document, table, or dashboard for kind")
 	}
-	if !utf8.ValidString(nameContains) || strings.ContainsRune(nameContains, 0) {
+	if !utf8.ValidString(q.NameContains) || strings.ContainsRune(q.NameContains, 0) {
 		return nil, model.WorkspaceFailure("invalid_field", "Expected a valid UTF-8 name substring")
 	}
-	if kind == "" && nameContains == "" {
-		return nil, model.WorkspaceFailure("invalid_field", "Expected a nonempty UTF-8 name substring")
-	}
-	maxLimit := 20
-	if kind != "" {
-		maxLimit = 100
-	}
-	if limit < 1 || limit > maxLimit {
-		if kind != "" {
-			return nil, model.WorkspaceFailure("invalid_field", "Node list limit must be 1..100")
+	if len(q.Tags) > 0 {
+		normalized, _, normErr := NormalizeNodeTags(q.Tags)
+		if normErr != nil {
+			return nil, normErr
 		}
-		return nil, model.WorkspaceFailure("invalid_field", "Name search limit must be 1..20")
+		q.Tags = normalized
+	}
+	if q.Sort != "" && q.Sort != "updated_desc" && q.Sort != "name_asc" {
+		return nil, model.WorkspaceFailure("invalid_field", "Expected updated_desc or name_asc for sort")
+	}
+	if q.After != "" {
+		if err := q.After.Validate(); err != nil {
+			return nil, model.WorkspaceFailure("invalid_field", "Invalid after cursor nodeID")
+		}
+	}
+	if q.Limit < 1 || q.Limit > 200 {
+		return nil, model.WorkspaceFailure("invalid_field", "Node list limit must be 1..200")
 	}
 	var matches []model.WorkspaceNodeMatch
-	err := s.store.WorkspaceSnapshot(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.WorkspaceSnapshot(ctx, func(tx *db.WorkspaceTx) error {
 		var err error
-		matches, err = tx.FindNodesByKind(kind, nameContains, limit)
+		matches, err = tx.FindNodesQuery(q)
 		return err
 	})
+	if err == nil && (principal == nil || !principal.IsAdmin()) {
+		for i := range matches {
+			if matches[i].Description != "" {
+				matches[i].Description = redactChannelText(s.redactionKey, principal, matches[i].Description)
+			}
+		}
+	}
 	return matches, err
 }
 

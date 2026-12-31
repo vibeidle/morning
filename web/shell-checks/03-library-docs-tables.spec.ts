@@ -146,11 +146,12 @@ async function addSelectFilter(page: Page, property: string, value: string): Pro
 
   await dialog.getByLabel("Value", { exact: true }).click();
   await page.getByRole("listbox", { name: property }).getByRole("option", { name: value, exact: true }).click();
-  await expect(page.getByRole("button", { name: `${property}: ${value}`, exact: true })).toBeVisible();
+  await expect(dialog.locator("[data-filter-rule-row]")).toContainText(value);
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Filter", exact: true }).locator("[data-filter-active-count]")).toHaveText("1");
 }
 
-test("manages Library tree nodes with create, F2 rename, drag-move, relation delete block, and delete 404", async ({ page, request }) => {
+test("manages Library items with create, list rename, drag-move, relation delete block, and delete 404", async ({ page, request }) => {
   const fixture = await seedWorkspace(request);
   await loginAsAdmin(page);
   const readFile = (path: string) => request.get("/api/v1/workspace/files", {
@@ -159,41 +160,46 @@ test("manages Library tree nodes with create, F2 rename, drag-move, relation del
   });
 
   await page.goto(`/workspace?${new URLSearchParams({ path: fixture.projects })}`);
-  const tree = page.getByRole("tree", { name: labels.ShellLibrary });
-  const rootRow = tree.getByRole("treeitem", { name: fixture.root.slice(1), exact: true });
-  const row = (name: string) => rootRow.getByRole("treeitem", { name, exact: true });
-  const renameInput = page.getByRole("textbox", { name: "Rename", exact: true });
-
-  await rootRow.focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(rootRow).toHaveAttribute("aria-expanded", "true");
-
-  await row("Projects").getByRole("button", { name: "Projects", exact: true }).hover();
-  await row("Projects").getByRole("button", { name: "New Projects", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Document", exact: true }).click();
-  await expect(renameInput).toBeFocused();
-  await page.keyboard.type("Kickoff");
-  await page.keyboard.press("Enter");
-  await expect(row("Projects").getByRole("treeitem", { name: "Kickoff", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Kickoff", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: labels.New, exact: true }).click();
+  await page.getByRole("menuitem", { name: labels.Document, exact: true }).click();
+  const titleBtn = page.locator("[data-doc-page-title]");
+  await expect(titleBtn).toBeVisible();
+  await titleBtn.click();
+  const titleInput = page.getByRole("textbox", { name: labels.Name, exact: true });
+  await titleInput.fill("Kickoff");
+  await titleInput.press("Enter");
+  await expect(titleBtn).toHaveText("Kickoff");
   expect((await (await readFile(`${fixture.projects}/Kickoff`)).json()).data.path).toBe(`${fixture.projects}/Kickoff`);
 
-  await row("Notes").focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(row("Notes")).toHaveAttribute("aria-expanded", "true");
-  await row("Draft note").focus();
-  await page.keyboard.press("F2");
+  await page.goto(`/workspace?${new URLSearchParams({ path: fixture.notes })}`);
+  const initialDraftRow = page.locator("tr[data-library-list-row]").filter({ hasText: "Draft note" });
+  await expect(initialDraftRow).toBeVisible();
+  const draftNodeID = await initialDraftRow.getAttribute("data-library-list-row");
+  expect(draftNodeID).toBeTruthy();
+  const draftRow = page.locator(`tr[data-library-list-row="${draftNodeID}"]`);
+  await draftRow.hover();
+  await draftRow.getByRole("button", { name: `${labels.Actions} Draft note`, exact: true }).click();
+  await page.getByRole("menuitem", { name: labels.Rename, exact: true }).click();
+  const renameInput = draftRow.getByRole("textbox", { name: labels.Name, exact: true });
   await expect(renameInput).toBeFocused();
-  await page.keyboard.type("Plan");
-  await page.keyboard.press("Enter");
-  await expect(row("Plan")).toBeVisible();
+  await renameInput.fill("Plan");
+  await renameInput.press("Enter");
+  await expect(draftRow.getByRole("button", { name: "Plan", exact: true })).toBeVisible();
   expect((await (await readFile(`${fixture.notes}/Plan`)).json()).data.path).toBe(`${fixture.notes}/Plan`);
 
-  await row("Tasks").getByRole("button", { name: "Tasks", exact: true }).dragTo(
-    row("Archive").getByRole("button", { name: "Archive", exact: true }),
-  );
-  await expect(row("Archive")).toHaveAttribute("aria-expanded", "true");
-  await expect(row("Archive").getByRole("treeitem", { name: "Tasks", exact: true })).toBeVisible();
+  await page.goto(`/workspace?${new URLSearchParams({ path: fixture.projects })}`);
+  const rail = page.locator("[data-library-pinned-folders]");
+  const rootRailBtn = rail.getByRole("button", { name: fixture.root.slice(1), exact: true });
+  await expect(rootRailBtn).toBeVisible();
+  if ((await rootRailBtn.getAttribute("aria-expanded")) !== "true") {
+    await rootRailBtn.click();
+  }
+  await page.goto(`/workspace?${new URLSearchParams({ path: fixture.projects })}`);
+  const archiveRailBtn = rail.getByRole("button", { name: "Archive", exact: true });
+  await expect(archiveRailBtn).toBeVisible();
+  const tasksRow = page.locator("tr[data-library-list-row]").filter({ hasText: "Tasks" });
+  await tasksRow.dragTo(archiveRailBtn);
+  await expect(tasksRow).toHaveCount(0);
   expect((await (await readFile(`${fixture.archive}/Tasks.data`)).json()).data.path).toBe(`${fixture.archive}/Tasks.data`);
 
   const writes: string[] = [];
@@ -204,8 +210,9 @@ test("manages Library tree nodes with create, F2 rename, drag-move, relation del
     }
   });
 
-  await row("People").focus();
-  await page.keyboard.press("Shift+F10");
+  const peopleRow = page.locator("tr[data-library-list-row]").filter({ hasText: "People" });
+  await peopleRow.hover();
+  await peopleRow.getByRole("button", { name: `${labels.Actions} People`, exact: true }).click();
   await page.getByRole("menuitem", { name: labels.DeleteEllipsis }).click();
   const blockedDialog = page.getByRole("dialog", { name: formatMessage(labels.DeleteItemTitle, { name: "People" }) });
   await expect(
@@ -219,18 +226,15 @@ test("manages Library tree nodes with create, F2 rename, drag-move, relation del
   await blockedDialog.getByRole("button", { name: labels.Cancel }).click();
   await expect(blockedDialog).toBeHidden();
 
-  await row("Design handbook").focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Design handbook", exact: true })).toBeVisible();
-  await row("Design handbook").focus();
-  await page.keyboard.press("Delete");
+  await page.locator("tr[data-library-list-row]").getByRole("button", { name: "Design handbook", exact: true }).click();
+  await expect(page.locator("[data-doc-page-title]")).toHaveText("Design handbook");
+  await page.getByRole("button", { name: labels.ShellPageActions, exact: true }).click();
+  await page.getByRole("menuitem", { name: labels.DeleteEllipsis }).click();
   const deleteDialog = page.getByRole("dialog", { name: formatMessage(labels.DeleteItemTitle, { name: "Design handbook" }) });
   await deleteDialog.getByRole("button", { name: labels.DeleteDocument }).click();
   await expect(deleteDialog).toBeHidden();
-  await expect(row("Design handbook")).toHaveCount(0);
   expect((await readFile(fixture.handbookPath)).status()).toBe(404);
   await expect(page.getByText(labels.ThisPageDeleted)).toBeVisible();
-  await expect(tree).toBeVisible();
 });
 
 test("edits a Milkdown document, toggles Markdown source, persists across reload, and uploads a real file", async ({ page, request }) => {
@@ -249,7 +253,7 @@ test("edits a Milkdown document, toggles Markdown source, persists across reload
 
   await page.getByRole("button", { name: labels.ShellPageActions, exact: true }).click();
   await page.getByRole("menuitem", { name: labels.ViewMarkdownSource, exact: true }).click();
-  await expect(page.locator("textarea")).toHaveValue(/Persisted visual edit\./);
+  await expect(page.getByRole("textbox", { name: "Document", exact: true })).toHaveValue(/Persisted visual edit\./);
 
   await page.getByRole("button", { name: labels.ShellPageActions, exact: true }).click();
   await page.getByRole("menuitem", { name: labels.VisualEditor, exact: true }).click();
@@ -368,7 +372,7 @@ test("supports multi-view table row CRUD, duplicate, peek-to-full-page, select f
 
   await page.getByRole("button", { name: `${labels.RowMenu} ${duplicatedRowID}`, exact: true }).click();
   await page.getByRole("menuitem", { name: "Row details", exact: true }).click();
-  const peek = page.getByRole("region", { name: "Details" });
+  const peek = page.getByRole("region", { name: labels.Details, exact: true });
   await expect(peek).toBeVisible();
   await peek.getByRole("button", { name: labels.FullPage, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`[?&]row=${duplicatedRowID}(?:&|$)`));
@@ -396,8 +400,9 @@ test("supports multi-view table row CRUD, duplicate, peek-to-full-page, select f
 
   await page.getByRole("button", { name: "Sort", exact: true }).click();
   const sortPicker = page.getByRole("combobox", { name: "Add sort" });
-  await sortPicker.selectOption({ label: "Estimate" });
-  await page.getByRole("button", { name: "Descending", exact: true }).click();
+  await sortPicker.click();
+  await page.getByRole("option", { name: "Estimate", exact: true }).click();
+  await page.getByRole("button", { name: "9 → 1", exact: true }).click();
   await page.keyboard.press("Escape");
 
   const visibleNames = async () => grid.getByRole("gridcell", { name: /^Name · / }).locator("[data-cell-value]").allTextContents();
@@ -424,26 +429,19 @@ test("supports Library full-text search and blocks browser Back on an unsaved ta
   const fixture = await seedWorkspace(request);
   await loginAsAdmin(page);
 
-  await page.goto("/workspace");
-  const aside = page.getByRole("complementary", { name: labels.ShellLibrary });
-  await aside.getByRole("button", { name: labels.ShellFilterLibrary, exact: true }).click();
-  const searchInput = aside.getByRole("textbox", { name: labels.ShellFilterLibrary });
   const searchResponse = page.waitForResponse(
     res => new URL(res.url()).pathname === "/api/v1/workspace/search" && res.request().method() === "POST",
   );
-  await searchInput.fill(fixture.searchNeedle);
+  await page.goto(`/workspace?search=${encodeURIComponent(fixture.searchNeedle)}`);
   expect((await searchResponse).ok()).toBe(true);
-  await expect(aside.getByRole("treeitem", { name: "Draft note.md", exact: true })).toBeVisible();
+  await expect(page.getByRole("article").filter({ hasText: "Draft note" })).toBeVisible();
 
   await page.goto("/workspace");
-  const tree = page.getByRole("tree", { name: labels.ShellLibrary });
-  const rootRow = tree.getByRole("treeitem", { name: fixture.root.slice(1), exact: true });
-  await rootRow.focus();
-  await page.keyboard.press("ArrowRight");
-  const projectsRow = rootRow.getByRole("treeitem", { name: "Projects", exact: true });
-  await projectsRow.focus();
-  await page.keyboard.press("ArrowRight");
-  await projectsRow.getByRole("treeitem", { name: "Tasks", exact: true }).click();
+  await page.locator("tr[data-library-list-row]").getByRole("button", { name: fixture.root.slice(1), exact: true }).click();
+  await page.locator("tr[data-library-list-row]").getByRole("button", { name: "Projects", exact: true }).click();
+  await expect(page.locator("tr[data-library-list-row]").getByRole("button", { name: "Tasks", exact: true })).toBeVisible();
+  const projectsURL = page.url();
+  await page.locator("tr[data-library-list-row]").getByRole("button", { name: "Tasks", exact: true }).click();
   await expect(page.getByRole("grid", { name: "Tasks" })).toBeVisible();
 
   const firstCell = page.getByRole("gridcell", { name: /^Name · / }).first();
@@ -463,5 +461,6 @@ test("supports Library full-text search and blocks browser Back on an unsaved ta
   await page.goBack();
   await expect(leaveDialog).toBeVisible();
   await leaveDialog.getByRole("button", { name: labels.Discard, exact: true }).click();
-  await expect(page).toHaveURL(/\/workspace$/);
+  await expect(page).toHaveURL(projectsURL);
+  await expect(page.getByRole("grid", { name: "Tasks" })).toHaveCount(0);
 });

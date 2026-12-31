@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useElementScrollRestoration, useRouter, type AnyRouter } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, Plus, Rows3, Search, Settings2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, Rows3, Search, Settings, X } from "lucide-react";
 import { toast } from "sonner";
 import { FilePreviewDrawer } from "@/components/files/file-preview-drawer";
 import {
@@ -13,23 +13,26 @@ import {
 } from "@/components/plugins/table-plugin-actions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
-import { Input, NativeSelect } from "@/components/ui/form";
+import { Input } from "@/components/ui/form";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
-import { RelationTarget, TableTools, ToolDialog } from "@/components/workspace/definition";
-import { FieldConfigPopover, FilterChip, FilterToolbar, SortPopover, ViewConfigPopover, filterChips } from "@/components/workspace/view-controls";
-import { ApiError, errorMessage, type Schemas } from "@/lib/api";
+import { FieldSidePanel, RelationTarget, TableTools, ToolDialog } from "@/components/workspace/definition";
+import { FieldConfigPopover, FilterToolbar, SortPopover } from "@/components/workspace/view-controls";
+import { ApiError, client, errorMessage, type Schemas } from "@/lib/api";
 import { useOptionalAdmin } from "@/lib/auth";
 import { canAccessPluginViews, useCachedMePrincipal } from "@/lib/plugins";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { browserDropFiles, uploadDropError, useFileDropHandles, type UploadSource } from "@/lib/file-upload";
 import { useLeaveGuard, useReloadGuard } from "@/lib/leave-guard";
 import { isPrimaryModifier } from "@/lib/platform";
-import { object, parentPath, readOnly, type Receipt, type WorkspaceNode } from "@/lib/workspace";
+import { object, parentPath, readOnly, requestID, type Receipt, type WorkspaceNode } from "@/lib/workspace";
 import { workspaceKeys } from "@/lib/workspace-listing";
 import { captionToWorkspaceRefs, emptyWorkspaceRefs, mergeWorkspaceRefs, RefsProvider, type WorkspaceRefs } from "@/lib/workspace-refs";
-import { admitView, exactNumber, readDetails, readExactMany, readRows, readTable, readView, referenceKind, rowTitle, sameCell, visibleFields, WorkspaceReadMismatch, WorkspaceRowVersionMismatch, type FieldInfo, type Row, type Table, type Update, type View } from "@/lib/workspace-rows";
+import { admitView, exactNumber, readDetails, readExactMany, readRows, readStats, readTable, readView, referenceKind, rowTitle, sameCell, visibleFields, WorkspaceReadMismatch, WorkspaceRowVersionMismatch, type FieldInfo, type Row, type Table, type Update, type View } from "@/lib/workspace-rows";
 import { copyTSV, formatPasteError, PasteError, planPaste, type PasteErrorDetail } from "@/lib/workspace-clipboard";
 import { combineTableFilters, completeOptions, kinds, moveBefore, normalizeSchemaName, type Kind, type OptionOp } from "@/lib/workspace-fields";
+import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
+import { FieldIcon } from "./field-icon";
+import { TableSelect } from "./table-select";
 import { formatMessage } from "@/locales/format-message";
 import { liveCopy } from "@/locales/operations-copy";
 import { shellText, tableFieldTerm, tableText as wt, workspaceLocale, type workspaceEnglish } from "@/locales/workspace";
@@ -62,7 +65,6 @@ import {
 } from "./canvas";
 import { auditKind, canClear, canEdit, displayCellValue, displayedValue, formatInteger, optionKind, optionValue, textValue, webHref, type CellSurfaceHandle } from "./cell-surface";
 import { dateDraft, dateValue } from "./date";
-import { FieldIcon } from "./field-icon";
 import { computeMoveTarget, gridBounds, gridMachine, resolveOptionChoice, type Cell, type GridEvent, type GridState, type ReferenceCaption } from "./machine";
 import { PluginTableView } from "./plugin-table-view";
 import { referenceCaptions, referenceDuplicates, referenceIDs } from "./references";
@@ -78,6 +80,7 @@ import { matchTableSkeletonQuery, matchTableValuesQuery, tableKeys } from "./win
 import { useCellWrites, useDefinitionWrites, type DeleteTarget } from "./writes";
 
 const emptyState: GridState = {};
+const EMPTY_NON_TABLE_ROW_IDS: string[] = [];
 const PROXY_SENTINEL = " \u200B";
 const MAX_UNDO_STACK = 50;
 type UndoEntry = { rowID: string; fieldID: string; before: unknown; after: unknown };
@@ -100,12 +103,93 @@ class TruncatedRowChangedError extends Error {
     super("truncated_row_changed");
   }
 }
-const DENSITY_OPTIONS: ReadonlyArray<{ value: RowDensity; labelKey: keyof typeof workspaceEnglish }> = [
-  { value: "short", labelKey: "RowHeightShort" },
-  { value: "medium", labelKey: "RowHeightMedium" },
-  { value: "tall", labelKey: "RowHeightTall" },
-  { value: "extraTall", labelKey: "RowHeightExtraTall" },
+const DENSITY_OPTIONS: ReadonlyArray<{ value: RowDensity; labelKey: keyof typeof workspaceEnglish; lines: number }> = [
+  { value: "short", labelKey: "RowHeightShort", lines: 1 },
+  { value: "medium", labelKey: "RowHeightMedium", lines: 2 },
+  { value: "tall", labelKey: "RowHeightTall", lines: 3 },
+  { value: "extraTall", labelKey: "RowHeightExtraTall", lines: 4 },
 ];
+
+export type SelectionAggregation = {
+  cellCount: number;
+  nonEmptyCount: number;
+  numericOnly: boolean;
+  sum?: number;
+  avg?: number;
+  max?: number;
+};
+
+export function computeSelectionStats(
+  range: CanvasSelectionRect | null,
+  rows: readonly Row[],
+  hydrated: ReadonlyMap<string, Row>,
+  fields: readonly FieldInfo[],
+): SelectionAggregation | undefined {
+  if (!range) return undefined;
+  const cellCount = (range.bottom - range.top + 1) * (range.right - range.left + 1);
+  if (cellCount <= 1) return undefined;
+  let nonEmptyCount = 0;
+  let numericOnly = true;
+  let sum = 0;
+  let numericCount = 0;
+  let max = -Infinity;
+  for (let c = range.left; c <= range.right; c++) {
+    const field = fields[c];
+    if (!field) continue;
+    if (field.kind !== "number") numericOnly = false;
+    for (let r = range.top; r <= range.bottom; r++) {
+      const base = rows[r];
+      if (!base) continue;
+      const row = hydrated.get(base.rowID) ?? base;
+      const raw = row.values[field.id];
+      const empty = raw === undefined || raw === null || raw === "" || (Array.isArray(raw) && raw.length === 0);
+      if (empty) continue;
+      nonEmptyCount++;
+      if (field.kind === "number" && typeof raw === "number" && Number.isFinite(raw)) {
+        sum += raw;
+        numericCount++;
+        if (raw > max) max = raw;
+      }
+    }
+  }
+  if (numericOnly && numericCount > 0) {
+    return {
+      cellCount,
+      nonEmptyCount,
+      numericOnly: true,
+      sum,
+      avg: sum / numericCount,
+      max,
+    };
+  }
+  return { cellCount, nonEmptyCount, numericOnly: false };
+}
+
+function RowHeightThumbnail({ density }: { density: RowDensity }) {
+  const dividers =
+    density === "short"
+      ? "M1 10H43M1 20H43M1 30H43"
+      : density === "medium"
+        ? "M1 14H43M1 27H43"
+        : density === "tall"
+          ? "M1 20H43"
+          : "";
+  const lines =
+    density === "short"
+      ? "M6 5H30M6 15H34M6 25H26M6 35H32"
+      : density === "medium"
+        ? "M6 6H30M6 10H22M6 19H34M6 23H24M6 32H28"
+        : density === "tall"
+          ? "M6 6H32M6 11H28M6 15H20M6 26H34M6 31H26M6 35H18"
+          : "M6 8H34M6 14H30M6 20H32M6 26H24M6 32H18";
+  return (
+    <svg aria-hidden="true" width="44" height="40" viewBox="0 0 44 40" className="block shrink-0">
+      <rect x="0.5" y="0.5" width="43" height="39" rx="4" fill="var(--background)" stroke="var(--border)" />
+      {dividers && <path d={dividers} stroke="var(--border)" fill="none" />}
+      <path d={lines} stroke="var(--muted-foreground)" strokeWidth="2" strokeLinecap="round" fill="none" />
+    </svg>
+  );
+}
 const IS_JSDOM = typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent);
 const inspectedReloads = new WeakSet<AnyRouter>();
 
@@ -223,14 +307,18 @@ function ViewNeedsRepairPanel({
             <p className="text-xs text-muted-foreground">{wt("RepairBoardGroupHint")}</p>
             {selectFields.length > 0 ? (
               <div className="flex flex-wrap items-center gap-2">
-                <NativeSelect
+                <TableSelect
                   aria-label={wt("GroupByField")}
                   value={effectiveGroupChoice}
-                  onChange={event => setGroupChoice(event.target.value)}
+                  size="sm"
                   className="max-w-64"
-                >
-                  {selectFields.map(field => <option key={field.id} value={field.id}>{field.name}</option>)}
-                </NativeSelect>
+                  options={selectFields.map(field => ({
+                    value: field.id,
+                    label: field.name,
+                    icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                  }))}
+                  onChange={setGroupChoice}
+                />
                 <Button
                   type="button"
                   size="sm"
@@ -254,15 +342,21 @@ function ViewNeedsRepairPanel({
               <p className="text-xs text-destructive">{wt("NoDateFieldsForView")}</p>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <NativeSelect
+                <TableSelect
                   aria-label={wt("DateField")}
                   value={effectiveDateChoice}
-                  onChange={event => setDateChoice(event.target.value)}
+                  size="sm"
                   className="max-w-64"
-                >
-                  {!requiresDateField && <option value="">{wt("DateFieldDefault")}</option>}
-                  {dateFields.map(field => <option key={field.id} value={field.id}>{field.name}</option>)}
-                </NativeSelect>
+                  options={[
+                    ...(!requiresDateField ? [{ value: "", label: wt("DateFieldDefault") }] : []),
+                    ...dateFields.map(field => ({
+                      value: field.id,
+                      label: field.name,
+                      icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                    })),
+                  ]}
+                  onChange={setDateChoice}
+                />
                 <Button
                   type="button"
                   size="sm"
@@ -466,7 +560,7 @@ export function TableCoreGridWithWrites({ node, editNewTable, viewID, viewETag, 
     cache.setQueryData(tableKeys.view(tableID, activeView!, latest.views.find(item => item.id === activeView)?.viewETag), current);
     if (entry && router) await replaceViewPin(router, entry, latest, activeView!, current.viewETag);
     else onViewETagChange?.(activeView!, current.viewETag);
-  }} renameNewView={renameNewView} setRenameNewView={setRenameNewView} preview={preview} fullHeight={fullHeight} pageSize={pageSize} tabsID={tabsID} focusFirstRow={newTableID === tableID && !rowID ? () => {
+  }} nodeItemCount={node.itemCount} renameNewView={renameNewView} setRenameNewView={setRenameNewView} preview={preview} fullHeight={fullHeight} pageSize={pageSize} tabsID={tabsID} focusFirstRow={newTableID === tableID && !rowID ? () => {
     if (!router || router.state.location.state.newTableID !== tableID) return false;
     const current = router.state.location;
     void router.navigate({ href: current.href, state: { ...current.state, newTableID: undefined }, replace: true, ignoreBlocker: true });
@@ -474,7 +568,7 @@ export function TableCoreGridWithWrites({ node, editNewTable, viewID, viewETag, 
   } : undefined} />;
 }
 
-function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath, openRow, closeRow, onRowTitleChange, onTotalChange, selectView, propertiesChanged, reloadProperties, onViewPresentationSync, readmitVersion, renameNewView, setRenameNewView, preview, fullHeight, pageSize, tabsID, focusFirstRow }: { table: Table; view: Table["defaultView"]; tools: ReturnType<typeof useDefinitionWrites>; writes: ReturnType<typeof useCellWrites>; inserts: OptimisticInsertsHandle; initialRow?: string; fieldPath?: string; openRow?: (rowID: string) => void; closeRow?: () => void; onRowTitleChange?: (title: string) => void; onTotalChange?: (total: number) => void; selectView: (id: string) => void; propertiesChanged: boolean; reloadProperties: () => void | Promise<void>; onViewPresentationSync: (event: ViewPresentationSyncEvent) => Promise<void>; readmitVersion: (read: (table: Table, view: View, fields: string[], filter: Parameters<typeof readRows>[2]["filter"]) => Promise<unknown>, fields: string[], filter: Parameters<typeof readRows>[2]["filter"], resetSelection: () => void) => Promise<void>; renameNewView?: string; setRenameNewView: (value?: string) => void; preview: boolean; fullHeight: boolean; pageSize: number; tabsID: string; focusFirstRow?: () => boolean }) {
+function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath, openRow, closeRow, onRowTitleChange, onTotalChange, selectView, propertiesChanged, reloadProperties, onViewPresentationSync, readmitVersion, nodeItemCount, renameNewView, setRenameNewView, preview, fullHeight, pageSize, tabsID, focusFirstRow }: { table: Table; view: Table["defaultView"]; tools: ReturnType<typeof useDefinitionWrites>; writes: ReturnType<typeof useCellWrites>; inserts: OptimisticInsertsHandle; initialRow?: string; fieldPath?: string; openRow?: (rowID: string) => void; closeRow?: () => void; onRowTitleChange?: (title: string) => void; onTotalChange?: (total: number) => void; selectView: (id: string) => void; propertiesChanged: boolean; reloadProperties: () => void | Promise<void>; onViewPresentationSync: (event: ViewPresentationSyncEvent) => Promise<void>; readmitVersion: (read: (table: Table, view: View, fields: string[], filter: Parameters<typeof readRows>[2]["filter"]) => Promise<unknown>, fields: string[], filter: Parameters<typeof readRows>[2]["filter"], resetSelection: () => void) => Promise<void>; nodeItemCount?: number; renameNewView?: string; setRenameNewView: (value?: string) => void; preview: boolean; fullHeight: boolean; pageSize: number; tabsID: string; focusFirstRow?: () => boolean }) {
   useLocale();
   const locale = workspaceLocale();
   const cache = useQueryClient();
@@ -486,6 +580,44 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   }, [table, view]);
   const definitions = useViewDefinitions(table, view);
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
+  const [createDrawerInitialValues, setCreateDrawerInitialValues] = useState<Record<string, unknown> | undefined>(undefined);
+  const [viewToolbarRightSlot, setViewToolbarRightSlot] = useState<HTMLDivElement | null>(null);
+  const viewScopeKey = `${view.view.layout}:${view.view.id}:${view.queryRev}`;
+  const [nonTableTotalState, setNonTableTotalState] = useState<{ scope: string; value: number | undefined }>({
+    scope: viewScopeKey,
+    value: undefined,
+  });
+  const [nonTableRowIDsState, setNonTableRowIDsState] = useState<{ scope: string; ids: string[] }>({
+    scope: viewScopeKey,
+    ids: EMPTY_NON_TABLE_ROW_IDS,
+  });
+  const nonTableTotalCount = nonTableTotalState.scope === viewScopeKey ? nonTableTotalState.value : undefined;
+  const nonTableRowIDs = nonTableRowIDsState.scope === viewScopeKey ? nonTableRowIDsState.ids : EMPTY_NON_TABLE_ROW_IDS;
+  const setNonTableTotalCount = useCallback(
+    (value: number | undefined) => {
+      setNonTableTotalState(prev =>
+        prev.scope === viewScopeKey && prev.value === value ? prev : { scope: viewScopeKey, value },
+      );
+    },
+    [viewScopeKey],
+  );
+  const setNonTableRowIDs = useCallback(
+    (ids: string[]) => {
+      setNonTableRowIDsState(prev =>
+        prev.scope === viewScopeKey
+        && prev.ids.length === ids.length
+        && prev.ids.every((item, index) => item === ids[index])
+          ? prev
+          : { scope: viewScopeKey, ids },
+      );
+    },
+    [viewScopeKey],
+  );
+  const fieldPanelHasConfirmRef = useRef(false);
+  const [pendingFieldSwitch, setPendingFieldSwitch] = useState<{ id: string; name: string; anchor?: HTMLElement }>();
+  useEffect(() => {
+    setPendingFieldSwitch(undefined);
+  }, [tools.panel?.mode, tools.panel?.id]);
   const addRecordButtonRef = useRef<HTMLButtonElement>(null);
   const [search, setSearch] = useState("");
   const [searchQueryState, setSearchQueryState] = useState<{ query: string; revision: number }>({ query: "", revision: 0 });
@@ -709,6 +841,91 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   const loadedRows = useMemo(() => (searchUnmatchable ? [] : storeLoadedRows), [searchUnmatchable, storeLoadedRows]);
   const matchedRows = useMemo(() => (searchUnmatchable ? [] : storeMatchedRows), [searchUnmatchable, storeMatchedRows]);
   const count = searchUnmatchable ? 0 : storeCount;
+  const hasActiveFilter = Boolean(view.view.filter || effectiveTableFilter || searchUnmatchable);
+  const effectiveFullFilterKey = useMemo(() => JSON.stringify(effectiveFullFilter ?? null), [effectiveFullFilter]);
+  const [unfilteredTableTotal, setUnfilteredTableTotal] = useState<number | undefined>(() => nodeItemCount);
+  useEffect(() => {
+    if (typeof nodeItemCount === "number") {
+      setUnfilteredTableTotal(nodeItemCount);
+    }
+  }, [nodeItemCount]);
+  const needsWholeTableStats = !preview && (layout === "timeline" || layout === "calendar");
+  const wholeTableCountQuery = useQuery({
+    queryKey: [...tableKeys.statsPrefix(table.id), "whole-table-total", view.queryRev, table.definitionETag],
+    enabled: needsWholeTableStats,
+    queryFn: ({ signal }) =>
+      readStats(
+        table,
+        { aggregate: [{ name: "count", op: "count" }] },
+        signal,
+      ),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const wholeTableStatsCount = useMemo(() => {
+    const items = wholeTableCountQuery.data?.items;
+    if (!items) return undefined;
+    if (items.length === 0) return 0;
+    let total = 0;
+    let seenNumeric = false;
+    for (const item of items) {
+      if (typeof item.count === "number") {
+        total += item.count;
+        seenNumeric = true;
+      }
+    }
+    return seenNumeric ? total : undefined;
+  }, [wholeTableCountQuery.data]);
+  const filteredNonTableCountQuery = useQuery({
+    queryKey: [...tableKeys.statsPrefix(table.id), "filtered-total", view.queryRev, effectiveFullFilterKey, table.definitionETag],
+    enabled: needsWholeTableStats && hasActiveFilter && !searchUnmatchable,
+    queryFn: ({ signal }) =>
+      readStats(
+        table,
+        {
+          aggregate: [{ name: "count", op: "count" }],
+          ...(effectiveFullFilter ? { filter: effectiveFullFilter } : {}),
+        },
+        signal,
+      ),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const filteredNonTableStatsCount = useMemo(() => {
+    const items = filteredNonTableCountQuery.data?.items;
+    if (!items) return undefined;
+    if (items.length === 0) return 0;
+    let total = 0;
+    let seenNumeric = false;
+    for (const item of items) {
+      if (typeof item.count === "number") {
+        total += item.count;
+        seenNumeric = true;
+      }
+    }
+    return seenNumeric ? total : undefined;
+  }, [filteredNonTableCountQuery.data]);
+  useEffect(() => {
+    if (wholeTableStatsCount !== undefined) {
+      setUnfilteredTableTotal(wholeTableStatsCount);
+    }
+  }, [wholeTableStatsCount]);
+  useEffect(() => {
+    if (!hasActiveFilter && skeleton.isSuccess) {
+      setUnfilteredTableTotal(count);
+    }
+  }, [count, hasActiveFilter, skeleton.isSuccess]);
+  const effectiveUnfilteredTotal = wholeTableStatsCount ?? unfilteredTableTotal;
+  const activeStatusCount =
+    layout === "table"
+      ? count
+      : layout === "timeline" || layout === "calendar"
+        ? hasActiveFilter
+          ? searchUnmatchable
+            ? 0
+            : (filteredNonTableStatsCount ?? nonTableTotalCount)
+          : (effectiveUnfilteredTotal ?? nonTableTotalCount)
+        : (nonTableTotalCount ?? effectiveUnfilteredTotal);
   useEffect(() => {
     if (skeleton.isSuccess) onTotalChange?.(count);
   }, [count, onTotalChange, skeleton.isSuccess]);
@@ -800,9 +1017,15 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
     return () => onRowTitleChange?.("");
   }, [initialRow, onRowTitleChange, peekRow, peekQuery.error, readFailed, refs, table]);
   const showPeek = (rowID: string) => {
+    if (tools.panel?.mode === "FieldSettings") tools.close();
     const origin = state.cell?.rowID === rowID ? state.cell : titleID && { rowID, fieldID: titleID };
     if (origin) dispatch({ type: "openPeek", cell: origin });
   };
+  useEffect(() => {
+    if (tools.panel?.mode === "FieldSettings" && activePeekID && !initialRow) {
+      dispatch({ type: "closePeek" });
+    }
+  }, [activePeekID, initialRow, tools.panel?.mode]);
   const prevPeekID = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const opened = !prevPeekID.current && !!activePeekID;
@@ -2766,7 +2989,8 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
     mode={activePeekMode}
     onModeChange={next => setPeekModeOverride(next)}
     navigation={{
-      rowIDs: loadedRows.map(row => row.rowID),
+      rowIDs: layout === "table" ? loadedRows.map(row => row.rowID) : nonTableRowIDs,
+      totalCount: layout === "table" ? (count > 0 ? count : effectiveUnfilteredTotal) : activeStatusCount,
       onClose: () => { if (!deletingPeek) { setPeekModeOverride(undefined); closePeek(); } },
       onFullPage: openRow && (() => { setPeekModeOverride(undefined); dispatch({ type: "closePeek" }); openRow(activePeekID); }),
       navigate: movePeek,
@@ -2789,10 +3013,47 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
       } : undefined,
     }}
   />;
-  const filters = filterChips(table, view.view.filter);
+  const handleDrawerCreateOption = useCallback(async (field: FieldInfo, optionName: string): Promise<string | undefined> => {
+    const clean = normalizeSchemaName(optionName);
+    if (!clean) return undefined;
+    try {
+      const receipt = await unwrapWorkspace<Receipt>(
+        client.PATCH("/api/v1/workspace/tables/{id}/fields/{fid}", {
+          ...rawResponse,
+          params: { path: { id: table.id, fid: field.id } },
+          body: { optionOps: [{ op: "add", name: clean }], ifDefinitionETag: table.definitionETag, requestID: requestID() },
+        }),
+      );
+      if (receipt.status !== "committed") return undefined;
+      await reloadProperties();
+      const latest = await readTable(table.id);
+      const updatedField = latest.fields.find((item) => item.id === field.id);
+      return updatedField?.config.options?.find((opt) => opt.name === clean)?.id;
+    } catch {
+      return undefined;
+    }
+  }, [reloadProperties, table]);
   const pasteInvalidated = pasteConfirm?.invalidated || pasteConfirm?.layout !== pasteLayout;
   const blockedLeave = dirty || hasPendingCells || hasFailedInserts || hasInFlightInsert || !!deletion || !!writes.duplicate;
-  const tabs = <ViewTabs table={table} view={view} definitions={definitions} tools={tools} selectView={selectView} tabsID={tabsID} manage={!preview && !readError} renameNewView={renameNewView} setRenameNewView={setRenameNewView} blockedLeave={blockedLeave} />;
+  const tabs = (
+    <ViewTabs
+      table={table}
+      view={view}
+      definitions={definitions}
+      tools={tools}
+      selectView={selectView}
+      tabsID={tabsID}
+      manage={!preview && !readError}
+      renameNewView={renameNewView}
+      setRenameNewView={setRenameNewView}
+      blockedLeave={blockedLeave}
+      readOnlyTable={readOnly(table.path)}
+      frozenFieldID={viewSession.frozenFieldID}
+      onFreezeUpTo={viewSession.freezeUpTo}
+      onUnfreezeAll={viewSession.unfreezeAll}
+      onPersistPresentation={viewSession.persistViewPresentation}
+    />
+  );
   const blocker = router ? <RouteGuard guard={routeGuard} blocked={blockedLeave} /> : <ReloadGuard guard={routeGuard} blocked={blockedLeave} />;
 
   useLayoutEffect(() => {
@@ -2817,7 +3078,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
       window.removeEventListener("resize", onResize);
       observer?.disconnect();
     };
-  }, [layout, blockingReadError, rowControls, activePeekID]);
+  }, [layout, blockingReadError, rowControls, activePeekID, tools.panel?.mode]);
 
   const activeCoord = useMemo<CanvasCellCoord | null>(() => {
     if (!visibleCell) return null;
@@ -2831,6 +3092,11 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
     if (!activeCoord) return null;
     return { top: activeCoord.rowIndex, bottom: activeCoord.rowIndex, left: activeCoord.colIndex, right: activeCoord.colIndex };
   }, [activeCoord, bounds]);
+
+  const selectionStats = useMemo(
+    () => (layout === "table" ? computeSelectionStats(activeSelectionRange, rows, hydrated, fields) : undefined),
+    [activeSelectionRange, fields, hydrated, layout, rows],
+  );
 
   const [activeMatchState, setActiveMatchState] = useState<{ query: string; revision: number; index: number }>({
     query: "",
@@ -3199,6 +3465,23 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   );
   const currentPreviewFile = attachmentPreview ? activePreviewFiles[attachmentPreview.index] : undefined;
 
+  const handleInlineConfirmStateChange = useCallback((active: boolean) => {
+    fieldPanelHasConfirmRef.current = active;
+  }, []);
+  const handleColumnHeaderClick = useCallback((field: FieldInfo, anchor: HTMLElement) => {
+    if (tools.panel?.mode === "FieldSettings") {
+      if (field.id === tools.panel.id) return;
+      if (fieldPanelHasConfirmRef.current) {
+        setPendingFieldSwitch({ id: field.id, name: field.name, anchor });
+        return;
+      }
+      setPendingFieldSwitch(undefined);
+      tools.open("FieldSettings", field.id, anchor);
+      return;
+    }
+    tools.open("Field", field.id, anchor);
+  }, [tools]);
+
   if (blockingReadError) return <section aria-label={table.name} className="flex min-w-0 flex-col">
     {blocker}
     {tabs}
@@ -3220,8 +3503,12 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   const proxyWidth = activeCellLocalRect ? Math.max(80, activeCellLocalRect.width) : 120;
   const proxyHeight = activeCellLocalRect ? Math.max(32, activeCellLocalRect.height) : currentRowHeight;
 
+  const sidePanelField = !preview && tools.panel?.mode === "FieldSettings"
+    ? table.fields.find((item) => item.id === tools.panel?.id)
+    : undefined;
+  const settingsTotalCount = effectiveUnfilteredTotal ?? (!hasActiveFilter ? (layout === "table" ? count : activeStatusCount) : undefined);
   const inlineValidation = !activePeekID && !!state.editing && !!selectedField && canEdit(selectedField) && !(selectedField.kind === "text" && (longDraft || /[\r\n]/.test(state.editing.value))) && !!validationText;
-  return <RefsProvider refs={refs}><section ref={setSectionContainer} data-table-grid="" className={`@container/row-peek relative flex min-h-0 min-w-0 flex-1 [--peek-width:min(520px,calc(100cqw-48px))] @min-[1080px]/row-peek:[--peek-width:clamp(420px,46cqw,560px)] ${preview ? `${fullHeight ? "" : "max-h-72 "}flex-col` : ""}`} aria-label={table.name}>
+  return <RefsProvider refs={refs}><section ref={setSectionContainer} data-table-grid="" className={`@container/row-peek relative flex min-h-0 min-w-0 flex-1 [--peek-width:min(600px,calc(100cqw-48px))] @min-[1080px]/row-peek:[--peek-width:min(600px,50cqw)] ${preview ? `${fullHeight ? "" : "max-h-72 "}flex-col` : ""}`} aria-label={table.name}>
     {blocker}
     {!initialRow && <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${activePeekID && activePeekMode === "side_peek" ? "@min-[1080px]/row-peek:mr-(--peek-width)" : ""}`} onBlur={event => {
       if (!leave && selectedField && canEdit(selectedField) && event.target === draftInput() && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) void commit(undefined, false);
@@ -3234,50 +3521,39 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
       {!initialRow && fieldPath && <div aria-current="location" className="shrink-0 border-l-2 border-primary pl-2">
         {fieldHit ? <><strong>{fieldHit.name}</strong> · {tableFieldTerm(fieldHit.kind)}{fieldHit.description && <p>{fieldHit.description}</p>}</> : fieldPath === "name" ? <strong>{table.name}</strong> : <p role="alert">{wt("MissingField")}</p>}
       </div>}
-      {tabs}
-      <div data-view-toolbar="" className="flex h-10 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-grid-line bg-background px-2">
-        <div className="flex min-w-0 items-center gap-0.5">
-          {!preview && !readOnly(table.path) && (
-            <>
-              <Button
-                ref={addRecordButtonRef}
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 shrink-0 gap-1 border-border/70 bg-transparent px-2 text-xs font-medium text-foreground shadow-none hover:bg-hover"
-                disabled={tools.busy}
-                aria-label={wt("AddRecord")}
-                title={wt("AddRecord")}
-                onClick={() => setCreateDrawerOpen(true)}
-              >
-                <Plus className="size-3.5 text-primary" aria-hidden />
-                <span className="@max-[760px]/row-peek:hidden">{wt("AddRecord")}</span>
-              </Button>
-              <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border/70" />
-            </>
+      <div
+        data-table-topbar=""
+        className="@container/table-bar flex h-11 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-border-subtle bg-background px-3"
+      >
+        {tabs}
+        <div data-view-toolbar="" className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
+          <div ref={setViewToolbarRightSlot} className="flex shrink-0 items-center gap-1 empty:hidden" />
+          {preview && (
+            <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => void retryRead()}>
+              {wt("Refresh")}
+            </Button>
           )}
-          {preview && <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => void retryRead()}>{wt("Refresh")}</Button>}
+          {!preview && (
+            <FilterToolbar
+              table={table}
+              view={view}
+              tools={tools}
+              request={filterRequest}
+              onRequestHandled={() => setFilterRequest(undefined)}
+              totalCount={activeStatusCount}
+              unfilteredTotal={effectiveUnfilteredTotal}
+            />
+          )}
+          {!preview && <SortPopover table={table} view={view} tools={tools} />}
           {!preview && (
             <FieldConfigPopover
               table={table}
               view={view}
               tools={tools}
               onAddField={!readOnly(table.path) ? () => tools.open("TableSettings", "fields") : undefined}
+              onEditField={!readOnly(table.path) ? (fieldID) => tools.open("TableSettings", `fields:${fieldID}`) : undefined}
             />
           )}
-          {!preview && (
-            <ViewConfigPopover
-              table={table}
-              view={view}
-              tools={tools}
-              frozenFieldID={viewSession.frozenFieldID}
-              onFreezeUpTo={viewSession.freezeUpTo}
-              onUnfreezeAll={viewSession.unfreezeAll}
-              onPersistPresentation={viewSession.persistViewPresentation}
-            />
-          )}
-          {!preview && <FilterToolbar table={table} view={view} tools={tools} request={filterRequest} onRequestHandled={() => setFilterRequest(undefined)} />}
-          {!preview && <SortPopover table={table} view={view} tools={tools} />}
           {!preview && layout === "table" && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -3289,25 +3565,49 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
                   title={wt("RowHeight")}
                 >
                   <Rows3 className="size-3.5 shrink-0" aria-hidden />
-                  <span className="@max-[760px]/row-peek:hidden">{wt("RowHeight")}</span>
+                  <span className="@max-[1120px]/table-bar:hidden">{wt("RowHeight")}</span>
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuLabel>{wt("RowHeight")}</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                {DENSITY_OPTIONS.map(option => (
-                  <DropdownMenuItem key={option.value} onSelect={() => viewSession.setDensity(option.value)}>
-                    <span className="flex w-full items-center justify-between gap-3">
-                      <span>{wt(option.labelKey)}</span>
-                      {viewSession.density === option.value && <Check className="size-3.5 text-primary" aria-hidden />}
-                    </span>
-                  </DropdownMenuItem>
-                ))}
+              <DropdownMenuContent align="end" className="w-[288px] p-2">
+                <DropdownMenuLabel className="px-1 pt-0 pb-1.5 text-xs font-medium text-muted-foreground">
+                  {wt("RowHeight")}
+                </DropdownMenuLabel>
+                <div data-row-height-tiles="" className="grid grid-cols-4 gap-1.5">
+                  {DENSITY_OPTIONS.map(option => {
+                    const selected = viewSession.density === option.value;
+                    return (
+                      <DropdownMenuItem
+                        key={option.value}
+                        data-density-tile={option.value}
+                        data-selected={selected ? "true" : undefined}
+                        onSelect={() => viewSession.setDensity(option.value)}
+                        className={`flex flex-col items-center justify-center gap-1.5 rounded-control px-1 py-2 text-center text-xs ${
+                          selected
+                            ? "bg-primary-soft font-medium text-foreground ring-1 ring-primary/35"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <RowHeightThumbnail density={option.value} />
+                        <span className="truncate">{wt(option.labelKey)}</span>
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </div>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+          {!preview && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-7 text-muted-foreground hover:text-foreground"
+              aria-label={wt("TableSettings")}
+              title={wt("TableSettings")}
+              onClick={() => tools.open("TableSettings")}
+            >
+              <Settings className="size-3.5" aria-hidden />
+            </Button>
+          )}
           {searchOpen ? (
             <div
               className="flex h-7 items-center gap-0.5 rounded-control border border-input bg-background pl-2 pr-1 focus-within:ring-2 focus-within:ring-ring/40"
@@ -3402,18 +3702,6 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             </Button>
           )}
           {!preview && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 text-muted-foreground hover:text-foreground"
-              aria-label={wt("TableSettings")}
-              title={wt("TableSettings")}
-              onClick={() => tools.open("TableSettings")}
-            >
-              <Settings2 className="size-3.5" aria-hidden />
-            </Button>
-          )}
-          {!preview && (
             <TableToolbarPluginActions
               tableID={table.id}
               viewID={view.view.id}
@@ -3421,55 +3709,29 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
               onOpenRow={showPeek}
             />
           )}
+          {!preview && !readOnly(table.path) && (
+            <Button
+              ref={addRecordButtonRef}
+              type="button"
+              variant="default"
+              size="sm"
+              className="ml-1 h-7 shrink-0 gap-1 px-2.5 text-xs font-medium shadow-xs"
+              disabled={tools.busy}
+              aria-label={wt("AddRecord")}
+              title={wt("AddRecord")}
+              onClick={() => {
+                setCreateDrawerInitialValues(undefined);
+                setCreateDrawerOpen(true);
+              }}
+            >
+              <Plus className="size-3.5" aria-hidden />
+              <span>{wt("New")}</span>
+            </Button>
+          )}
         </div>
       </div>
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div id={`${tabsID}-panel`} role="tabpanel" aria-labelledby={`${tabsID}-${view.view.id}`} className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {(filters.length > 0 || view.view.sort.length > 0) && <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b border-grid-line bg-background px-2 py-1 text-sm">
-          {view.view.sort.map(item => {
-            const Direction = item.desc ? ArrowDown : ArrowUp;
-            const name = table.fields.find(field => field.id === item.field)?.name ?? item.field;
-            if (preview) {
-              return <span key={item.field} role="img" aria-label={`${name} · ${wt(item.desc ? "DescendingDirection" : "AscendingDirection")}`} className="inline-flex h-[26px] min-w-0 items-center gap-1 rounded-pill bg-primary-soft px-2 font-semibold text-primary">
-                <Direction aria-hidden="true" className="size-3.5 shrink-0" /><span className="truncate">{name}</span>
-              </span>;
-            }
-            return (
-              <span key={item.field} className="inline-flex h-[26px] min-w-0 items-center rounded-pill bg-primary-soft text-primary">
-                <button
-                  type="button"
-                  disabled={tools.busy}
-                  aria-label={`${name} · ${wt(item.desc ? "DescendingDirection" : "AscendingDirection")}`}
-                  onClick={() => tools.patchView({ sort: view.view.sort.map(entry => entry.field === item.field ? { ...entry, desc: !entry.desc } : entry) })}
-                  className="inline-flex h-full min-w-0 items-center gap-1 rounded-l-pill pl-2 pr-1 font-semibold hover:brightness-95"
-                >
-                  <Direction aria-hidden="true" className="size-3.5 shrink-0" />
-                  <span className="truncate">{name}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={tools.busy}
-                  aria-label={`${wt("Remove")} ${name}`}
-                  onClick={() => tools.patchView({ sort: view.view.sort.filter(entry => entry.field !== item.field) })}
-                  className="inline-flex h-full items-center justify-center rounded-r-pill pr-1.5 pl-0.5 text-primary/70 hover:text-destructive"
-                >
-                  <X className="size-3" aria-hidden />
-                </button>
-              </span>
-            );
-          })}
-          {filters.map(entry => preview ? <span key={entry.key} className="rounded-pill bg-primary-soft px-2 py-1 text-primary">{entry.label}</span> : <FilterChip key={entry.key} table={table} view={view} tools={tools} path={entry.path} label={entry.label} />)}
-          {!preview && <button type="button" className="inline-flex h-[26px] items-center gap-1 rounded-pill px-2 text-xs text-muted-foreground hover:bg-hover" onClick={event => setFilterRequest({ anchor: event.currentTarget })}><Plus className="size-3.5" />{wt("AddFilter")}</button>}
-          {!preview && (
-            <button
-              type="button"
-              disabled={tools.busy}
-              className="ml-auto inline-flex h-[26px] items-center rounded-pill px-2 text-xs text-muted-foreground hover:bg-hover hover:text-destructive"
-              onClick={() => tools.patchView({ ...(view.view.filter ? { filter: null } : {}), ...(view.view.sort.length ? { sort: [] } : {}) })}
-            >
-              {wt("ClearAll")}
-            </button>
-          )}
-        </div>}
         {layout === "board" ? (
           <BoardView
             table={table}
@@ -3477,6 +3739,12 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             filter={effectiveFullFilter}
             readOnly={readOnly(table.path)}
             onOpenRow={showPeek}
+            onCreateInLane={(initialValues) => {
+              setCreateDrawerInitialValues(initialValues);
+              setCreateDrawerOpen(true);
+            }}
+            onTotalCountChange={setNonTableTotalCount}
+            onRowIDsChange={setNonTableRowIDs}
             onPersistPresentation={viewSession.persistViewPresentation}
           />
         ) : layout === "timeline" ? (
@@ -3485,6 +3753,8 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             view={view}
             filter={effectiveFullFilter}
             onOpenRow={showPeek}
+            onTotalCountChange={setNonTableTotalCount}
+            onRowIDsChange={setNonTableRowIDs}
           />
         ) : layout === "calendar" ? (
           <CalendarView
@@ -3492,7 +3762,10 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             view={view}
             filter={effectiveFullFilter}
             readOnly={readOnly(table.path)}
+            toolbarPortalContainer={viewToolbarRightSlot}
             onOpenRow={showPeek}
+            onTotalCountChange={setNonTableTotalCount}
+            onRowIDsChange={setNonTableRowIDs}
             onPatchView={patch => tools.patchView(patch)}
             onPersistPresentation={viewSession.persistViewPresentation}
           />
@@ -3502,7 +3775,10 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             view={view}
             filter={effectiveFullFilter}
             readOnly={readOnly(table.path)}
+            toolbarPortalContainer={viewToolbarRightSlot}
             onOpenRow={showPeek}
+            onTotalCountChange={setNonTableTotalCount}
+            onRowIDsChange={setNonTableRowIDs}
             onPatchView={patch => tools.patchView(patch)}
             onPersistPresentation={viewSession.persistViewPresentation}
           />
@@ -3585,6 +3861,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             reorderColumn={reorderColumn}
             resizeColumn={resizeColumn}
             fitColumn={fitColumn}
+            onColumnHeaderClick={handleColumnHeaderClick}
             addPropertyControl={addPropertyControl()}
             onSelectAllRows={handleSelectAllRows}
             onGutterPointerDown={handleGutterPointerDown}
@@ -3774,27 +4051,55 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
         )}
         <div
           data-table-status-bar=""
-          className={layout === "table" ? "flex h-7 shrink-0 items-center justify-between border-t border-grid-line bg-background px-3 text-xs text-muted-foreground tabular-nums" : "hidden"}
+          className={layout !== "plugin" ? "flex h-7 shrink-0 items-center justify-between gap-3 border-t border-grid-line bg-background px-3 text-xs text-muted-foreground tabular-nums" : "hidden"}
           aria-live="polite"
         >
           <span>
-            {layout === "table"
+            {layout !== "plugin"
               ? (() => {
+                  const activeCount = activeStatusCount;
+                  if (activeCount === undefined) return "";
                   const baseCount =
-                    matchedRows.length < count
-                      ? formatMessage(wt("RecordCountFiltered"), {
+                    layout === "table" && preview && !hasActiveFilter && matchedRows.length < activeCount
+                      ? formatMessage(wt("RecordCountLoaded"), {
                           loaded: formatInteger(matchedRows.length, locale),
-                          total: formatInteger(count, locale),
+                          total: formatInteger(activeCount, locale),
                         })
-                      : count === 1
-                        ? wt("RecordCountOne")
-                        : formatMessage(wt("RecordCount"), { count: formatInteger(count, locale) });
-                  return selectedFullRows.length > 0
+                      : hasActiveFilter
+                        ? effectiveUnfilteredTotal !== undefined && effectiveUnfilteredTotal >= activeCount
+                          ? formatMessage(wt("RecordCountFiltered"), {
+                              filtered: formatInteger(activeCount, locale),
+                              total: formatInteger(effectiveUnfilteredTotal, locale),
+                            })
+                          : formatMessage(wt("RecordCountFilteredOnly"), {
+                              count: formatInteger(activeCount, locale),
+                            })
+                        : activeCount === 1
+                          ? wt("RecordCountOne")
+                          : formatMessage(wt("RecordCount"), { count: formatInteger(activeCount, locale) });
+                  return layout === "table" && selectedFullRows.length > 0
                     ? `${baseCount} · ${formatMessage(wt("SelectedRows"), { count: selectedFullRows.length })}`
                     : baseCount;
                 })()
               : ""}
           </span>
+          {layout === "table" && selectionStats && (
+            <span data-selection-stats="" className="flex items-center gap-2 truncate text-xs text-muted-foreground">
+              <span>{formatMessage(wt("SelectionCellsCount"), { count: selectionStats.cellCount })}</span>
+              <span>·</span>
+              <span>{formatMessage(wt("SelectionNonEmpty"), { count: selectionStats.nonEmptyCount })}</span>
+              {selectionStats.numericOnly && selectionStats.sum !== undefined && selectionStats.avg !== undefined && selectionStats.max !== undefined && (
+                <>
+                  <span>·</span>
+                  <span>{formatMessage(wt("SelectionSum"), { value: new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }).format(selectionStats.sum) })}</span>
+                  <span>·</span>
+                  <span>{formatMessage(wt("SelectionAvg"), { value: new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(selectionStats.avg) })}</span>
+                  <span>·</span>
+                  <span>{formatMessage(wt("SelectionMax"), { value: new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }).format(selectionStats.max) })}</span>
+                </>
+              )}
+            </span>
+          )}
         </div>
         {menu && <DropdownMenu open onOpenChange={open => !open && setMenu(undefined)}>
           <DropdownMenuTrigger tabIndex={-1} aria-label={wt("RowMenu")} className="pointer-events-none fixed h-px w-px opacity-0" style={{ left: menu.left, top: menu.top }} />
@@ -3911,6 +4216,29 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
         {!activePeekID && rowOperation}
         {!activePeekID && draftRecovery}
       </div>
+      {sidePanelField && (
+        <FieldSidePanel
+          key={table.id}
+          table={table}
+          view={view}
+          field={sidePanelField}
+          tools={tools}
+          rowsKey={skeleton.dataUpdatedAt}
+          returnFocusEl={tools.panel?.anchor}
+          onNavigateToSearchIndex={() => tools.open("TableSettings", "advanced")}
+          pendingSwitchField={pendingFieldSwitch}
+          onConfirmPendingSwitch={() => {
+            if (!pendingFieldSwitch) return;
+            const target = pendingFieldSwitch;
+            setPendingFieldSwitch(undefined);
+            fieldPanelHasConfirmRef.current = false;
+            tools.open("FieldSettings", target.id, target.anchor);
+          }}
+          onCancelPendingSwitch={() => setPendingFieldSwitch(undefined)}
+          onInlineConfirmStateChange={handleInlineConfirmStateChange}
+        />
+      )}
+      </div>
     </div>}
     {deleteConfirm && <Dialog open onOpenChange={open => { if (!open && !deleteConfirm.busy) setDeleteConfirm(undefined); }}><DialogContent closeLabel={false} onCloseAutoFocus={restoreProxy}>
       <DialogHeader title={deletionTitle(deleteConfirm.targets)} description={wt("DeleteRowsEffect")} />
@@ -3949,8 +4277,13 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
         view={view}
         refs={refs}
         locale={locale}
+        initialValues={createDrawerInitialValues}
         returnFocusRef={addRecordButtonRef}
-        onClose={() => setCreateDrawerOpen(false)}
+        onCreateOption={handleDrawerCreateOption}
+        onClose={() => {
+          setCreateDrawerOpen(false);
+          setCreateDrawerInitialValues(undefined);
+        }}
         onCreated={handleRecordCreated}
       />
     )}
@@ -4003,6 +4336,8 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
         frozenCount={viewSession.frozenCount}
         onFreezeUpTo={viewSession.freezeUpTo}
         onUnfreezeAll={viewSession.unfreezeAll}
+        fieldPanelHandledExternally
+        totalCount={settingsTotalCount}
       />
     )}
   </section></RefsProvider>;

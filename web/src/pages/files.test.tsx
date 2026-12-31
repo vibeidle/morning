@@ -334,3 +334,149 @@ it("shows canvas drag-and-drop overlay and uploads dropped files", async () => {
   fireEvent.dragLeave(canvas, { dataTransfer: { types: ["Files"], items: [], files: [] } });
   expect(document.querySelector("[data-drop-overlay]")).toBeNull();
 });
+
+it("Wave 2: filters by URL source/channel, shows local disk notice, groups grid by consecutive added dates, and de-emphasizes hash names", async () => {
+  chooseLocale("en");
+  vi.resetModules();
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", (media: string) => ({ media, matches: true, addEventListener() {}, removeEventListener() {} }));
+  const NativeRequest = Request;
+  vi.stubGlobal("Request", class extends NativeRequest {
+    constructor(input: RequestInfo | URL, init?: RequestInit) {
+      super(typeof input === "string" ? new URL(input, location.origin) : input, init);
+    }
+  });
+
+  const fileQueries: URLSearchParams[] = [];
+  const items = [
+    {
+      id: "file_a",
+      name: "0123456789abcdef0123456789abcdef.png",
+      ext: ".png",
+      size: 1024,
+      mimeType: "image/png",
+      status: "success",
+      originKind: "channel",
+      originChannelID: "ch_feishu",
+      storageID: "sto_local",
+      createdAt: "2026-12-31T08:00:00Z",
+    },
+    {
+      id: "file_b",
+      name: "roadmap.pdf",
+      ext: ".pdf",
+      size: 2048,
+      mimeType: "application/pdf",
+      status: "success",
+      originKind: "local",
+      storageID: "sto_local",
+      createdAt: "2026-12-30T10:00:00Z",
+    },
+    {
+      id: "file_c",
+      name: "second-today.png",
+      ext: ".png",
+      size: 512,
+      mimeType: "image/png",
+      status: "success",
+      originKind: "",
+      storageID: "sto_local",
+      createdAt: "2026-12-31T06:00:00Z",
+    },
+  ];
+
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (url.pathname === "/api/v1/me") return Response.json({ code: "ok", data: { kind: "apikey", apiKeyID: "admin", admin: true } });
+    if (url.pathname === "/api/v1/plugins") return Response.json({ code: "ok", data: { items: [] } });
+    if (url.pathname === "/api/v1/channels") {
+      return Response.json({ code: "ok", data: { items: [{ id: "ch_feishu", name: "Feishu Ops", platform: "feishu" }], pagination: {} } });
+    }
+    if (url.pathname === "/api/v1/storages") {
+      return Response.json({ code: "ok", data: { items: [{ id: "sto_local", name: "Local Disk", type: "local" }] } });
+    }
+    if (url.pathname === "/api/v1/files" && req.method === "GET") {
+      fileQueries.push(url.searchParams);
+      return Response.json({ code: "ok", data: { items, total: items.length, pagination: {} } });
+    }
+    return Response.json({ code: "ok", data: {} });
+  });
+
+  window.history.replaceState(null, "", "/uploads?source=channel&originChannelID=ch_feishu");
+  document.body.innerHTML = '<div id="root"></div>';
+  await act(async () => { await import("../main"); });
+
+  await screen.findByText("roadmap.pdf");
+  expect(fileQueries.some((q) => q.get("source") === "channel" && q.get("originChannelID") === "ch_feishu")).toBe(true);
+  expect(document.querySelector("[data-local-storage-notice]")).toBeNull();
+  expect(document.querySelector("[data-files-count]")?.textContent).toBe(
+    formatMessage(filesText.fileCount, { count: 3 }),
+  );
+  const pageHeaderRegion = screen.queryByRole("region", { name: shellText("ShellPageHeader") });
+  if (pageHeaderRegion) {
+    expect(within(pageHeaderRegion).queryByRole("button", { name: filesText.chooseFiles })).toBeNull();
+  }
+  expect(screen.getByRole("button", { name: filesText.chooseFiles })).toBeTruthy();
+
+  const headerTexts = [...document.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
+  expect(headerTexts).toContain(filesText.fileColumn);
+  expect(headerTexts).toContain(filesText.source);
+  expect(headerTexts).toContain(filesText.created);
+
+  fireEvent.click(screen.getByRole("button", { name: filesText.gridView }));
+  const groups = [...document.querySelectorAll("[data-file-date-group]")].map((el) => el.getAttribute("data-file-date-group"));
+  expect(new Set(groups).size).toBe(groups.length);
+  expect(groups).toHaveLength(2);
+  const cardA = document.querySelector('[data-file-id="file_a"]');
+  expect(cardA?.getAttribute("data-hash-name")).toBe("true");
+  expect(cardA?.className).not.toContain("border ");
+  expect(cardA?.querySelector(".bg-muted\\/35")).not.toBeNull();
+  expect(document.querySelector('[data-file-id="file_b"]')?.getAttribute("data-hash-name")).toBeNull();
+});
+
+it("displays server total count in toolbar when total exceeds the first page item count", async () => {
+  vi.resetModules();
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", (media: string) => ({ media, matches: false, addEventListener() {}, removeEventListener() {} }));
+  const NativeRequest = Request;
+  vi.stubGlobal("Request", class extends NativeRequest {
+    constructor(input: RequestInfo | URL, init?: RequestInit) {
+      super(typeof input === "string" ? new URL(input, location.origin) : input, init);
+    }
+  });
+  const items = Array.from({ length: 10 }, (_, idx) => ({
+    id: `file_page_${idx}`,
+    name: `doc-${idx}.pdf`,
+    ext: ".pdf",
+    size: 1024,
+    mimeType: "application/pdf",
+    status: "success",
+    originKind: "local",
+    storageID: "sto_local",
+    createdAt: "2026-12-31T08:00:00Z",
+  }));
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (url.pathname === "/api/v1/me") return Response.json({ code: "ok", data: { kind: "apikey", apiKeyID: "admin", admin: true } });
+    if (url.pathname === "/api/v1/plugins") return Response.json({ code: "ok", data: { items: [] } });
+    if (url.pathname === "/api/v1/channels") return Response.json({ code: "ok", data: { items: [], pagination: {} } });
+    if (url.pathname === "/api/v1/storages") return Response.json({ code: "ok", data: { items: [], pagination: {} } });
+    if (url.pathname === "/api/v1/files" && req.method === "GET") {
+      return Response.json({ code: "ok", data: { items, total: 105, pagination: { has_more_after: true, next_cursor: "c_2" } } });
+    }
+    return Response.json({ code: "ok", data: {} });
+  });
+
+  window.history.replaceState(null, "", "/uploads");
+  document.body.innerHTML = '<div id="root"></div>';
+  await act(async () => { await import("../main"); });
+
+  await screen.findByText("doc-0.pdf");
+  expect(document.querySelector("[data-files-count]")?.textContent).toBe(
+    formatMessage(filesText.fileCount, { count: 105 }),
+  );
+});

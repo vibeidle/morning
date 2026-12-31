@@ -10,6 +10,7 @@ import { fieldHeaders, tableFixture, gridNode } from "@/test/row-fixtures";
 import type { Row, Table } from "@/lib/workspace-rows";
 import { TableCoreGrid } from "./grid";
 import {
+  countLabel,
   loadedCountLabel,
   numberedRows,
   ok,
@@ -42,7 +43,7 @@ it.each([[501, "501"], [10_000, "10,000"]])("shows the server total of %i indepe
     return reply(body);
   });
   await screen.findByText("Order 1");
-  expect(screen.getByText(loadedCountLabel("500", formatted))).toBeTruthy();
+  expect(screen.getByText(countLabel(formatted))).toBeTruthy();
   expect(requests[0]).toBe(true);
   await act(async () => { release(); });
 });
@@ -182,33 +183,50 @@ it("writes table settings by property ID and uses the refreshed full-text select
     definition.fields[0].operators = ["text.search"];
     definition.fields[1].orderedIndex = true;
   });
-  const settings = vi.mocked(client.PATCH as (path: string, options: { body: { name: string; primary: string | null; indexes: Table["indexes"]; fullText?: string[]; requestID: string } }) => Promise<never>);
+  const settings = vi.mocked(client.PATCH as (path: string, options: { body: { name?: string; primary?: string | null; indexes?: Table["indexes"]; fullText?: string[]; requestID: string } }) => Promise<never>);
+  let etagSeq = 1;
   settings.mockImplementation(async (_path, { body }) => {
-    Object.assign(table, { name: body.name, primary: body.primary, indexes: body.indexes, fullText: body.fullText ?? table.fullText, definitionETag: "d2" });
+    etagSeq++;
+    const nextETag = `d${etagSeq}`;
+    Object.assign(table, {
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.primary !== undefined ? { primary: body.primary } : {}),
+      ...(body.indexes !== undefined ? { indexes: body.indexes } : {}),
+      ...(body.fullText !== undefined ? { fullText: body.fullText } : {}),
+      definitionETag: nextETag,
+    });
     table.fields[0].fullTextSelected = table.fullText.includes("name");
-    return ok({ status: "committed", committed: true, requestID: body.requestID, items: [{ nodeID: table.id, status: "applied", action: "tableSettings", definitionETag: "d2" }] });
+    return ok({ status: "committed", committed: true, requestID: body.requestID, items: [{ nodeID: table.id, status: "applied", action: "tableSettings", definitionETag: nextETag }] });
   });
   await screen.findByText("Dune");
   await user.click(screen.getByRole("button", { name: wt("TableSettings") }));
   const dialog = within(await screen.findByRole("dialog"));
-  await user.clear(dialog.getByRole("textbox", { name: workspaceText("Name") }));
-  await user.type(dialog.getByRole("textbox", { name: workspaceText("Name") }), "Shipments");
-  await user.selectOptions(dialog.getByRole("combobox", { name: workspaceText("Primary") }), "");
-  await user.click(dialog.getByRole("tab", { name: workspaceText("SettingsTabAdvanced") }));
-  await user.click(dialog.getByRole("checkbox", { name: `${workspaceText("FullText")} Name` }));
+  const nameInput = dialog.getByRole("textbox", { name: workspaceText("Name") });
+  await user.clear(nameInput);
+  await user.type(nameInput, "Shipments{Enter}");
+  await waitFor(() => expect(settings).toHaveBeenCalledTimes(1));
+  await user.click(dialog.getByRole("combobox", { name: workspaceText("Primary") }));
+  await user.click(await screen.findByRole("option", { name: workspaceText("NoPrimary") }));
+  await user.click(dialog.getByRole("tab", { name: new RegExp(workspaceText("SettingsTabSearchIndex")) }));
+  await user.click(dialog.getByRole("switch", { name: `${workspaceText("FullText")} Name` }));
   const indexes = within(dialog.getByRole("group", { name: workspaceText("Indexes") }));
   await user.click(indexes.getByRole("button", { name: workspaceText("Add") }));
   await user.type(indexes.getByRole("textbox", { name: workspaceText("Name") }), "by amount");
-  await user.selectOptions(indexes.getByRole("combobox", { name: workspaceText("Fields") }), "amount");
-  await user.click(dialog.getByRole("button", { name: workspaceText("Save") }));
+  await user.click(indexes.getByRole("combobox", { name: workspaceText("Fields") }));
+  await user.click(await screen.findByRole("option", { name: "Amount" }));
+  await user.click(dialog.getByRole("button", { name: workspaceText("SettingsApplyChanges") }));
+  await waitFor(() => expect(settings).toHaveBeenCalledTimes(2));
+  await user.keyboard("{Escape}");
   await screen.findByRole("grid", { name: "Shipments" });
-  expect(settings.mock.calls).toEqual([["/api/v1/workspace/tables/{id}", expect.objectContaining({ body: {
-    name: "Shipments", primary: null, fullText: ["name"], indexes: [{ name: "by amount", fields: ["amount"] }], ifDefinitionETag: "d1", requestID: expect.any(String),
-  } })]]);
+  expect(settings.mock.calls[0]).toEqual(["/api/v1/workspace/tables/{id}", expect.objectContaining({ body: {
+    name: "Shipments", ifDefinitionETag: "d1", requestID: expect.any(String),
+  } })]);
+  expect(settings.mock.calls[1]).toEqual(["/api/v1/workspace/tables/{id}", expect.objectContaining({ body: {
+    primary: null, fullText: ["name"], indexes: [{ name: "by amount", fields: ["amount"] }], ifDefinitionETag: "d2", requestID: expect.any(String),
+  } })]);
   await user.click(screen.getByRole("button", { name: wt("SearchTable") }));
   await user.type(screen.getByRole("textbox", { name: wt("SearchTable") }), "Dune");
   await waitFor(() => expect(tableQueries.at(-1)?.filter).toEqual({ field: "name", op: "text.search", value: "Dune" }));
-  expect(settings).toHaveBeenCalledTimes(1);
 });
 
 it("resizes a column with one view write on pointer release and stops following the pointer after release", async () => {
@@ -287,17 +305,22 @@ it("opens the core filter editor with the property-menu field selected", async (
   expect(writes).toHaveLength(0);
 });
 
-it.each(["click", "right-click", "Shift+F10"])("opens the same view settings from the active tab with %s", async entry => {
+it.each(["trigger", "right-click", "Shift+F10"])("opens the same unified view settings popover from the active tab with %s and renames on double-click without opening popover on plain click", async entry => {
   const user = userEvent.setup();
   setup();
   const tab = await screen.findByRole("tab", { name: "Orders" });
-  if (entry === "click") await user.click(tab);
-  else if (entry === "right-click") fireEvent.contextMenu(tab);
+  if (entry === "trigger") {
+    await user.click(tab);
+    expect(screen.queryByRole("dialog", { name: wt("ViewSettings") })).toBeNull();
+    await user.click(screen.getByRole("button", { name: wt("ViewSettings") }));
+  } else if (entry === "right-click") fireEvent.contextMenu(tab);
   else { tab.focus(); await user.keyboard("{Shift>}{F10}{/Shift}"); }
-  const menu = within(await screen.findByRole("menu"));
-  expect(menu.getByText(wt("ViewSettings"))).toBeTruthy();
-  expect(menu.getByText(wt("SwitchViewType"))).toBeTruthy();
-  await user.click(menu.getByRole("menuitem", { name: wt("RenameView") }));
+  const popover = within(await screen.findByRole("dialog", { name: wt("ViewSettings") }));
+  expect((popover.getByRole("textbox", { name: wt("ViewName") }) as HTMLInputElement).value).toBe("Orders");
+  expect(popover.getByRole("group", { name: wt("ViewLayout") })).toBeTruthy();
+  expect(popover.getByRole("group", { name: wt("OpenRecordWholeTable") })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await user.dblClick(tab);
   expect((screen.getByRole("tab", { name: wt("RenameView") }) as HTMLInputElement).value).toBe("Orders");
 });
 
@@ -311,14 +334,15 @@ it("removes a visible list operand without losing the surviving ID of a hidden f
   });
   await screen.findByRole("gridcell", { name: "Name · r1" });
   expect(screen.queryByRole("columnheader", { name: /Status/ })).toBeNull();
-  await user.click(screen.getByRole("button", { name: /^Status:.*Pilot, Enterprise$/ }));
-  const editor = within(screen.getByRole("dialog"));
-  const choices = within(editor.getByRole("listbox", { name: "Status" }));
-  await user.click(within(choices.getByRole("option", { name: "Pilot", selected: true })).getByRole("button"));
+  await user.click(screen.getByRole("button", { name: wt("Filter") }));
+  const editor = within(await screen.findByRole("dialog", { name: wt("Filter") }));
+  expect(editor.getByRole("button", { name: `${wt("Value")} 1` }).textContent).toContain("Pilot");
+  expect(editor.getByRole("button", { name: `${wt("Value")} 2` }).textContent).toContain("Enterprise");
+  const removeButtons = editor.getAllByRole("button", { name: wt("Remove") });
+  await user.click(removeButtons[0]);
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0]).toEqual({ requestID: expect.any(String), ifViewETag: "dv1", filter: { op: "in", field: "status", values: ["opt_enterprise"] } });
-  expect(choices.getByRole("option", { name: "Enterprise", selected: true })).toBeTruthy();
-  expect(choices.getByRole("option", { name: "Pilot", selected: false })).toBeTruthy();
+  expect(editor.getByRole("button", { name: `${wt("Value")} 1` }).textContent).toContain("Enterprise");
 });
 
 it("shows aria-sort on sorted column headers but does not offer F2 header rename", async () => {
@@ -438,15 +462,14 @@ it("renders singular 1 row count, preserves duplicate relation chip name width, 
   await user.keyboard(" ");
   const peek = await screen.findByRole("region", { name: wt("Details") });
   expect(peek.className).toContain("sm:absolute");
-  expect(peek.className).toContain("w-[min(var(--peek-width),100%)]");
+  expect(peek.className).toContain("w-[min(var(--peek-width),100vw)]");
   expect(peek.className).toContain("@max-[1000px]/row-peek:shadow-peek");
   expect(within(peek).getByText("Alpha")).toBeTruthy();
   expect(within(peek).getByText("Beta")).toBeTruthy();
   expect(within(peek).getByText("Gamma")).toBeTruthy();
   expect(within(peek).queryByText("+1")).toBeNull();
   const dueHeaderIcon = screen.getByRole("columnheader", { name: /^Due/ }).querySelector("svg")?.getAttribute("class");
-  const duePeekIcon = within(peek).getByTitle("Due").querySelector("svg")?.getAttribute("class");
-  expect(duePeekIcon?.includes("lucide-calendar") && !duePeekIcon?.includes("lucide-calendar-days")).toBe(true);
+  expect(within(peek).getByTitle("Due").querySelector("svg")).toBeNull();
   expect(dueHeaderIcon?.includes("lucide-calendar")).toBe(true);
 });
 

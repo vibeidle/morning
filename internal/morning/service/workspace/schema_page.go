@@ -80,25 +80,30 @@ func schemaLine(field model.TableFieldInfo) string {
 // TableSchema pages the actual encoded text and metadata of one definition snapshot.
 func (s *Service) TableSchema(ctx context.Context, target, raw jsontext.Value) (model.SchemaPage, error) {
 	var page model.SchemaPage
-	if _, err := authorizeRead(ctx); err != nil {
+	principal, err := authorizeRead(ctx)
+	if err != nil {
 		return page, err
 	}
-	if _, err := closedObject(raw, "", "fields view cursor full"); err != nil {
+	if _, err := closedObject(raw, "", "fields view cursor full includeSample"); err != nil {
 		return page, err
 	}
 	var req struct {
-		Fields []string             `json:"fields"`
-		View   base.WorkspaceViewID `json:"view"`
-		Cursor string               `json:"cursor"`
-		Full   bool                 `json:"full"`
+		Fields        []string             `json:"fields"`
+		View          base.WorkspaceViewID `json:"view"`
+		Cursor        string               `json:"cursor"`
+		Full          bool                 `json:"full"`
+		IncludeSample int                  `json:"includeSample"`
 	}
 	if err := decode(raw, &req); err != nil {
 		return page, err
 	}
+	if req.IncludeSample < 0 || req.IncludeSample > 5 {
+		return page, invalid("Expected includeSample from 0 to 5")
+	}
 	if req.Full && (len(req.Fields) != 1 || req.Cursor != "") {
 		return page, invalid("full requires one selected field and no cursor")
 	}
-	err := s.tableRead(ctx, target, func(u *writeUnit, t *writeTable) error {
+	err = s.tableRead(ctx, target, func(u *writeUnit, t *writeTable) error {
 		node, err := u.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: t.ID()}})
 		if err != nil {
 			return err
@@ -107,8 +112,24 @@ func (s *Service) TableSchema(ctx context.Context, target, raw jsontext.Value) (
 		if err != nil {
 			return err
 		}
+		counts, err := u.WorkspaceNodeItemCounts(nil, []base.WorkspaceNodeID{t.ID()})
+		if err != nil {
+			return err
+		}
+		description := node.Description
+		if description != "" {
+			description = redactChannelText(s.redactionKey, principal, description)
+		}
 		definition := t.Definition()
-		page.Table = model.SchemaTable{ID: t.ID(), Path: location, Name: node.Name, DefinitionETag: t.ETag(), TableETag: db.WorkspaceETag(node)}
+		page.Table = model.SchemaTable{
+			ID:             t.ID(),
+			Path:           location,
+			Name:           node.Name,
+			Description:    description,
+			RowCount:       counts[t.ID()],
+			DefinitionETag: t.ETag(),
+			TableETag:      db.WorkspaceETag(node),
+		}
 		names := map[base.WorkspaceFieldID]string{}
 		primary := "none"
 		for _, f := range definition.Fields {
@@ -271,7 +292,96 @@ func (s *Service) TableSchema(ctx context.Context, target, raw jsontext.Value) (
 		}
 		return nil
 	})
+	const maxPage = 32 << 10
+	if err == nil && req.IncludeSample > 0 && req.Cursor == "" && !req.Full && len(page.Fields) > 0 {
+		sampleFieldIDs := make([]string, 0, len(page.Fields))
+		seenFields := make(map[base.WorkspaceFieldID]bool, len(page.Fields))
+		for _, f := range page.Fields {
+			if seenFields[f.ID] {
+				continue
+			}
+			seenFields[f.ID] = true
+			sampleFieldIDs = append(sampleFieldIDs, string(f.ID))
+		}
+		sampleBody := map[string]any{
+			"limit":       req.IncludeSample,
+			"keys":        "name",
+			"includeRefs": false,
+			"fields":      sampleFieldIDs,
+		}
+		if req.View != "" {
+			sampleBody["view"] = req.View
+		}
+		if sampleRaw, mErr := json.Marshal(sampleBody); mErr == nil {
+			if win, wErr := s.Window(ctx, target, sampleRaw); wErr == nil && len(win.Items) > 0 {
+				pageSize := func() int {
+					encoded, _ := json.Marshal(page)
+					return len(encoded)
+				}
+				fieldNames := make([]string, 0, len(page.Fields))
+				seenNames := make(map[string]bool, len(page.Fields))
+				for _, f := range page.Fields {
+					if seenNames[f.Name] {
+						continue
+					}
+					seenNames[f.Name] = true
+					fieldNames = append(fieldNames, f.Name)
+				}
+				for _, row := range win.Items {
+					page.SampleRows = append(page.SampleRows, row)
+					if pageSize() <= maxPage {
+						continue
+					}
+					page.SampleRows = page.SampleRows[:len(page.SampleRows)-1]
+					if len(page.SampleRows) == 0 {
+						trimmed := trimSampleRowToBudget(row, fieldNames, func(candidate model.TableRowValue) bool {
+							page.SampleRows = []model.TableRowValue{candidate}
+							ok := pageSize() <= maxPage
+							page.SampleRows = nil
+							return ok
+						})
+						if trimmed != nil {
+							page.SampleRows = []model.TableRowValue{*trimmed}
+						}
+					}
+					break
+				}
+			}
+		}
+	}
 	return page, err
+}
+
+func trimSampleRowToBudget(row model.TableRowValue, orderedKeys []string, fits func(model.TableRowValue) bool) *model.TableRowValue {
+	for keep := len(orderedKeys) - 1; keep >= 1; keep-- {
+		allowed := make(map[string]bool, keep)
+		for _, k := range orderedKeys[:keep] {
+			allowed[k] = true
+		}
+		values := make(map[string]jsontext.Value, keep)
+		for k, v := range row.Values {
+			if allowed[k] {
+				values[k] = v
+			}
+		}
+		var truncated []string
+		for _, tf := range row.TruncatedFields {
+			if allowed[tf] {
+				truncated = append(truncated, tf)
+			}
+		}
+		candidate := model.TableRowValue{
+			RowID:           row.RowID,
+			ETag:            row.ETag,
+			Values:          values,
+			TruncatedFields: truncated,
+			Meta:            row.Meta,
+		}
+		if fits(candidate) {
+			return &candidate
+		}
+	}
+	return nil
 }
 
 func schemaLimit(id base.WorkspaceNodeID, actual, limit int) error {

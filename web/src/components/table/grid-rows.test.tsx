@@ -10,7 +10,6 @@ import { fieldHeaders } from "@/test/row-fixtures";
 import type { Row } from "@/lib/workspace-rows";
 import {
   countLabel,
-  loadedCountLabel,
   mockGet,
   mockPost,
   numberedRows,
@@ -64,7 +63,7 @@ it.each([
   });
   const add = await screen.findByRole<HTMLButtonElement>("button", { name: wt("NewRow") });
   await waitFor(() => expect(add.disabled).toBe(false));
-  if (view === "multi-page") expect(screen.getByText(loadedCountLabel("500", "502"))).toBeTruthy();
+  if (view === "multi-page") expect(screen.getByText(countLabel("502"))).toBeTruthy();
   if (gesture === "repeated Enter") {
     add.focus();
     await user.keyboard("{Enter>3/}");
@@ -150,7 +149,7 @@ it.each(["filtered", "sorted"])("keeps the inserted title editor below its ancho
 it("offers a first row in an empty table and edits its title from the grid", async () => {
   const user = userEvent.setup();
   const { rows } = setup([]);
-  expect(await screen.findByText("No rows yet. Press Shift+Enter or click + Add record to add the first one.")).toBeTruthy();
+  expect(await screen.findByText("No rows yet. Press Shift+Enter or click + New record to add the first one.")).toBeTruthy();
   expect(screen.getByText(countLabel("0"))).toBeTruthy();
   const blank = screen.getByRole("gridcell", { name: "Name" });
   await user.click(blank);

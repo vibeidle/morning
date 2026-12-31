@@ -87,7 +87,8 @@ it("keeps a pending cell draft on its row after the number sort moves it", async
   expect(within(status).getByText(wt("UnknownCellWrite"))).toBeTruthy();
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: /^(Sort|排序)$/ }));
-  await user.selectOptions(within(screen.getByRole("dialog")).getByRole("combobox"), "amount");
+  await user.click(within(screen.getByRole("dialog")).getByRole("combobox"));
+  await user.click(await screen.findByRole("option", { name: "Amount" }));
   const titles = () => screen.getAllByRole("gridcell", { name: /^Name ·/ }).map(cell => cell.querySelector("[data-cell-value]")?.textContent);
   await waitFor(() => expect(titles()).toEqual(["Later", "", "Dune!"]));
   expect(writes.filter(write => write.updates).flatMap(write => write.updates)).toMatchObject([{ row: "r1", set: { name: "Dune!" } }]);
@@ -144,8 +145,8 @@ it.each([
 });
 
 it.each([
-  ["en", "No rows yet. Press Shift+Enter or click + Add record to add the first one."],
-  ["zh-Hans", "还没有行。按 Shift+Enter 或点“添加记录”添加第一行。"],
+  ["en", "No rows yet. Press Shift+Enter or click + New record to add the first one."],
+  ["zh-Hans", "还没有行。按 Shift+Enter 或点“新建记录”添加第一行。"],
 ] as const)("explains how to add the first row of an empty table in %s", async (locale, sentence) => {
   chooseLocale(locale);
   setup([]);
@@ -368,7 +369,8 @@ it("sets a hidden missing property to null from About this value", async () => {
   await user.click(within(panel).getByRole("button", { name: wt("RowMenu") }));
   await user.click(await screen.findByRole("menuitem", { name: wt("AboutValue") }));
   const about = await screen.findByRole("dialog", { name: wt("AboutValue") });
-  await user.selectOptions(within(about).getByRole("combobox", { name: wt("Field") }), "note");
+  await user.click(within(about).getByRole("combobox", { name: wt("Field") }));
+  await user.click(await screen.findByRole("option", { name: "Note" }));
   expect(within(about).getByText(wt("MissingValue"))).toBeTruthy();
   await user.click(within(about).getByRole("button", { name: wt("SetNull") }));
   expect(await within(about).findByText(wt("ValueIsNull"))).toBeTruthy();
@@ -559,7 +561,7 @@ it("shows multiline text literally, auto-saves dirty Escape in peek, and commits
   expect((await peek.findByRole("button", { name: /four/ })).textContent).toBe(`${original}\n- three\n- four`);
 });
 
-it.each(["peek", "full page"])("shows the editor's name and time in the %s even without audit columns", async entry => {
+it.each(["peek", "full page"])("shows restrained updated-at timestamp without raw key IDs in %s", async entry => {
   const user = userEvent.setup();
   const meta = { createdAt: "2026-11-01T00:00:00Z", createdBy: "key_creator", updatedAt: "2026-11-02T00:00:00Z", updatedBy: "key_writer" };
   setup([{ rowID: "r1", etag: "e1", values: { name: "Plan" }, meta }], false, undefined, undefined, false, entry === "full page" ? "r1" : undefined, undefined, { principals: { key_writer: { name: "Ada" } } });
@@ -568,11 +570,12 @@ it.each(["peek", "full page"])("shows the editor's name and time in the %s even 
     await user.keyboard(" ");
   }
   const peek = within(await screen.findByRole("region", { name: wt("Details") }));
-  const attribution = await peek.findByText(/Edited by Ada/);
+  const attribution = await peek.findByText(/Updated|更新于/);
   expect(attribution.querySelector("time")?.getAttribute("datetime")).toBe(meta.updatedAt);
   expect(attribution.querySelector("time")?.getAttribute("title")).toBe(meta.updatedAt);
   expect(peek.queryByText(meta.createdBy)).toBeNull();
   expect(peek.queryByText(meta.updatedBy)).toBeNull();
+  expect(peek.queryByText(/MORNING_ADMIN_KEY/)).toBeNull();
   expect(mockGet()).not.toHaveBeenCalledWith("/api/v1/apikeys/{apiKeyID}", expect.anything());
 });
 

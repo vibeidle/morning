@@ -346,21 +346,26 @@ func TestWave0ChildrenOmitsContent(t *testing.T) {
 
 		var sqlSeen []string
 		cbName := "w05_children_sql_check"
-		if err := h.Read().Callback().Query().After("gorm:query").Register(cbName, func(tx *gorm.DB) {
-			if tx.Statement != nil && tx.Statement.Table == "workspace_nodes" {
+		capture := func(tx *gorm.DB) {
+			if tx.Statement != nil && strings.Contains(strings.ToLower(tx.Statement.SQL.String()), "workspace_nodes") {
 				sqlSeen = append(sqlSeen, tx.Statement.SQL.String())
 			}
-		}); err != nil {
+		}
+		if err := h.Read().Callback().Query().After("gorm:query").Register(cbName, capture); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Read().Callback().Row().After("gorm:row").Register(cbName, capture); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
 			_ = h.Read().Callback().Query().Remove(cbName)
+			_ = h.Read().Callback().Row().Remove(cbName)
 		})
 
-		var children []model.WorkspaceNode
+		var children []db.WorkspaceNodeListRow
 		if err := store.WorkspaceRead(f.ctx, func(tx *db.WorkspaceTx) error {
 			var err error
-			children, err = tx.Children(parentID, "", 10)
+			children, err = tx.ChildrenWithSize(parentID, "", 10)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -368,15 +373,17 @@ func TestWave0ChildrenOmitsContent(t *testing.T) {
 		if len(children) != 1 || children[0].Name != "big-doc.md" {
 			t.Fatalf("unexpected children: %+v", children)
 		}
-		if children[0].Content != "" {
-			t.Fatalf("WorkspaceTx.Children loaded content (%d bytes); must omit content", len(children[0].Content))
+		if children[0].Node().Content != "" {
+			t.Fatalf("WorkspaceTx.ChildrenWithSize loaded content (%d bytes); must omit content", len(children[0].Node().Content))
 		}
 		if len(sqlSeen) == 0 {
 			t.Fatalf("expected SQL query on workspace_nodes")
 		}
 		for _, q := range sqlSeen {
-			if strings.Contains(strings.ToLower(q), "select *") || strings.Contains(strings.ToLower(q), "content") {
-				t.Fatalf("Children SQL must not select content: %s", q)
+			lower := strings.ToLower(q)
+			withoutOctetLen := strings.ReplaceAll(lower, "octet_length(content)", "")
+			if strings.Contains(lower, "select *") || strings.Contains(withoutOctetLen, "content") {
+				t.Fatalf("ChildrenWithSize SQL must not select raw content column: %s", q)
 			}
 		}
 	})

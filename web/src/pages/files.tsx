@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Download, FileText, HardDrive, LayoutGrid, LayoutList, Link2, Trash2, Upload } from "lucide-react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { Copy, Download, FileText, HardDrive, HelpCircle, LayoutGrid, LayoutList, Link2, MessageSquare, Trash2, Upload } from "lucide-react";
 import { useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { toast } from "sonner";
 import { LoadMore, SearchInput, StatusBadge, TableSkeleton, Td, Th } from "@/components/common";
-import { classifyFilePreview, FilePreviewDrawer, FileTypeIcon, fileTypeShortLabel, storageDisplayName } from "@/components/files/file-preview-drawer";
+import { classifyFilePreview, fileOriginLabel, FilePreviewDrawer, FileTypeIcon, fileTypeShortLabel, storageDisplayName } from "@/components/files/file-preview-drawer";
 import { PageHeader } from "@/components/layout/app-layout";
 import { useMediaRetry } from "@/lib/media-retry";
 import { ConfirmRowAction, MenuRow, RowMenu, shouldIgnoreRowClick } from "@/components/object-list";
@@ -31,6 +32,69 @@ type FileKindFilter = "all" | "image" | "video" | "audio" | "document" | "other"
 type FilesViewMode = "list" | "grid";
 
 const VIEW_STORAGE_KEY = "morning-files-view";
+
+function isHashLikeFileName(name: string): boolean {
+  const trimmed = name.trim();
+  return (
+    /^(?:file_)?[0-9a-f]{24,}(?:\.[a-z0-9]{1,8})?$/i.test(trimmed) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.[a-z0-9]{1,8})?$/i.test(trimmed)
+  );
+}
+
+function localDateKey(iso: string | undefined): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatDateGroupLabel(dateKey: string): string {
+  if (!dateKey) return filesText.created;
+  const now = new Date();
+  const todayKey = localDateKey(now.toISOString());
+  if (dateKey === todayKey) return filesText.today;
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (dateKey === localDateKey(yesterday.toISOString())) return filesText.yesterday;
+  return dateKey;
+}
+
+function groupFilesByAddedDate(items: readonly FileItem[]): Array<{ key: string; label: string; items: FileItem[] }> {
+  const sorted = [...items].sort((a, b) => {
+    const ta = a.createdAt ? Date.parse(a.createdAt) : 0;
+    const tb = b.createdAt ? Date.parse(b.createdAt) : 0;
+    if (tb !== ta) return tb - ta;
+    return (b.id ?? "").localeCompare(a.id ?? "");
+  });
+  const groups: Array<{ key: string; label: string; items: FileItem[] }> = [];
+  for (const item of sorted) {
+    const key = localDateKey(item.createdAt) || "unknown";
+    const last = groups[groups.length - 1];
+    if (last && last.key === key) {
+      last.items.push(item);
+    } else {
+      groups.push({
+        key,
+        label: key === "unknown" ? filesText.created : formatDateGroupLabel(key),
+        items: [item],
+      });
+    }
+  }
+  return groups;
+}
+
+function FileOriginIcon({ file, className }: { file: Pick<FileItem, "originKind" | "channelID">; className?: string }) {
+  if (file.originKind === "channel" || file.channelID) {
+    return <MessageSquare className={cn("size-3.5 shrink-0 text-muted-foreground", className)} aria-hidden />;
+  }
+  if (file.originKind === "local") {
+    return <Upload className={cn("size-3.5 shrink-0 text-muted-foreground", className)} aria-hidden />;
+  }
+  return <HelpCircle className={cn("size-3.5 shrink-0 text-faint", className)} aria-hidden />;
+}
 
 function readInitialView(): FilesViewMode {
   try {
@@ -150,6 +214,8 @@ function URLImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
 export default function FilesPage() {
   useLocale();
   const { isAdmin } = useSession();
+  const routeLocation = useLocation();
+  const nav = useNavigate();
   const queryClient = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const { upload, isPending, progress, queue, cancel } = useFileUpload();
@@ -160,6 +226,14 @@ export default function FilesPage() {
   const [keyword, setKeyword] = useState("");
   const [viewMode, setViewMode] = useState<FilesViewMode>(readInitialView);
   const [selectedID, setSelectedID] = useState<string>();
+
+  const urlParams = new URLSearchParams(routeLocation.searchStr);
+  const rawSource = urlParams.get("source") ?? "";
+  const sourceFilter: "local" | "channel" | "unknown" | undefined =
+    rawSource === "local" || rawSource === "channel" || rawSource === "unknown"
+      ? rawSource
+      : undefined;
+  const originChannelID = urlParams.get("originChannelID")?.trim() || undefined;
 
   const storages = useQuery({
     ...adminStoragesQuery(),
@@ -181,9 +255,9 @@ export default function FilesPage() {
   });
 
   const trimmedKeyword = keyword.trim();
-  const hasFilters = kind !== "all" || trimmedKeyword !== "";
+  const hasFilters = kind !== "all" || trimmedKeyword !== "" || Boolean(sourceFilter) || Boolean(originChannelID);
   const list = useNewestList<FileItem>(
-    [...filesKey, kind, trimmedKeyword],
+    [...filesKey, kind, trimmedKeyword, sourceFilter ?? "", originChannelID ?? ""],
     (before) =>
       unwrap<ListPage<FileItem>>(
         client.GET("/api/v1/files", {
@@ -193,12 +267,16 @@ export default function FilesPage() {
               limit: 100,
               keyword: trimmedKeyword || undefined,
               kind: kind === "all" ? undefined : kind,
+              source: sourceFilter,
+              originChannelID,
             }),
           },
         }),
       ),
     { refetchInterval: false },
   );
+
+  const gridDateGroups = useMemo(() => groupFilesByAddedDate(list.items), [list.items]);
 
   const selectedFile = useMemo(
     () => (selectedID ? list.items.find((item) => item.id === selectedID) : undefined),
@@ -307,7 +385,6 @@ export default function FilesPage() {
       <PageHeader
         title={shellText("ShellFilesAttachments")}
         crumbs={[{ label: shellText("ShellLibrary"), link: { to: "/workspace" } }]}
-        primary={isEmptyUnfiltered ? undefined : { label: filesText.chooseFiles, icon: Upload, disabled: isPending, onClick: choose }}
         more={[
           { label: filesText.importFromUrl, icon: Link2, onClick: () => setImportOpen(true) },
           ...(isAdmin ? [{ label: filesText.storageSettings, icon: HardDrive, link: { to: "/admin/storage" as const } }] : []),
@@ -363,33 +440,51 @@ export default function FilesPage() {
           className="min-w-44 flex-1 sm:max-w-72"
         />
 
-        <div className="ml-auto inline-flex shrink-0 items-center rounded-control bg-seg-track p-0.5">
-          <button
-            type="button"
-            aria-label={filesText.listView}
-            title={filesText.listView}
-            aria-pressed={viewMode === "list"}
-            onClick={() => { setViewMode("list"); writeStoredView("list"); }}
-            className={cn(
-              "inline-flex size-7 items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              viewMode === "list" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <LayoutList className="size-3.5" aria-hidden />
-          </button>
-          <button
-            type="button"
-            aria-label={filesText.gridView}
-            title={filesText.gridView}
-            aria-pressed={viewMode === "grid"}
-            onClick={() => { setViewMode("grid"); writeStoredView("grid"); }}
-            className={cn(
-              "inline-flex size-7 items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              viewMode === "grid" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <LayoutGrid className="size-3.5" aria-hidden />
-          </button>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {!list.isPending && !list.error && (() => {
+            const totalFiles = list.total ?? list.items.length;
+            return (
+              <span data-files-count="" className="text-xs text-muted-foreground tabular whitespace-nowrap">
+                {totalFiles === 1
+                  ? filesText.fileCountOne
+                  : formatMessage(filesText.fileCount, { count: totalFiles })}
+              </span>
+            );
+          })()}
+          <div className="inline-flex shrink-0 items-center rounded-control bg-seg-track p-0.5">
+            <button
+              type="button"
+              aria-label={filesText.listView}
+              title={filesText.listView}
+              aria-pressed={viewMode === "list"}
+              onClick={() => { setViewMode("list"); writeStoredView("list"); }}
+              className={cn(
+                "inline-flex size-7 items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                viewMode === "list" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <LayoutList className="size-3.5" aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-label={filesText.gridView}
+              title={filesText.gridView}
+              aria-pressed={viewMode === "grid"}
+              onClick={() => { setViewMode("grid"); writeStoredView("grid"); }}
+              className={cn(
+                "inline-flex size-7 items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                viewMode === "grid" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <LayoutGrid className="size-3.5" aria-hidden />
+            </button>
+          </div>
+          {!isEmptyUnfiltered && (
+            <Button size="sm" disabled={isPending} onClick={choose} className="h-7 shrink-0 gap-1.5 px-2.5 text-xs">
+              <Upload className="size-3.5" aria-hidden />
+              {filesText.chooseFiles}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -418,10 +513,10 @@ export default function FilesPage() {
               <table className="w-full border-collapse text-sm">
                 <thead>
                   <tr>
-                    <Th>{filesText.name}</Th>
-                    <Th className="hidden @[520px]/files-table:table-cell">{filesText.type}</Th>
-                    <Th className="text-right">{filesText.size}</Th>
+                    <Th>{filesText.fileColumn}</Th>
+                    <Th className="hidden @[520px]/files-table:table-cell">{filesText.source}</Th>
                     <Th className="hidden @[760px]/files-table:table-cell">{filesText.storage}</Th>
+                    <Th className="text-right">{filesText.size}</Th>
                     <Th className="hidden @[640px]/files-table:table-cell text-right">{filesText.created}</Th>
                     <Th className="w-24" />
                   </tr>
@@ -437,7 +532,17 @@ export default function FilesPage() {
                 icon={<FileText />}
                 title={filesText.noMatchingFiles}
                 action={
-                  <Button size="sm" variant="outline" onClick={() => { setKind("all"); setKeyword(""); }}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setKind("all");
+                      setKeyword("");
+                      if (sourceFilter || originChannelID) {
+                        void nav({ href: "/uploads" });
+                      }
+                    }}
+                  >
                     {filesText.clearFilters}
                   </Button>
                 }
@@ -456,46 +561,69 @@ export default function FilesPage() {
               />
             )
           ) : viewMode === "grid" ? (
-            <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 sm:p-4 lg:grid-cols-4 xl:grid-cols-5">
-              {list.items.map((f) => {
-                const active = selectedID === f.id;
-                const displayName = f.name || filesText.files;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    data-file-card=""
-                    data-file-id={f.id}
-                    onClick={() => f.id && setSelectedID(f.id)}
-                    aria-pressed={active}
-                    className={cn(
-                      "group flex flex-col overflow-hidden rounded-card border bg-card text-left transition-colors outline-none hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring",
-                      active && "border-primary ring-2 ring-primary/30",
-                    )}
-                  >
-                    <div className="aspect-[4/3] w-full overflow-hidden border-b">
-                      <ImageThumb file={f} size="card" />
-                    </div>
-                    <div className="grid gap-0.5 px-2.5 py-2">
-                      <span className="truncate text-sm font-medium" title={displayName}>{displayName}</span>
-                      <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground tabular">
-                        <span>{formatBytes(f.size)}</span>
-                        {f.status && f.status !== "success" && <StatusBadge status={f.status} />}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
+            <div className="space-y-5 p-3 sm:p-4">
+              {gridDateGroups.map((group) => (
+                <section key={group.key} data-file-date-group={group.key} className="space-y-2.5">
+                  <h2 className="text-xs font-medium text-muted-foreground">{group.label}</h2>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                    {group.items.map((f) => {
+                      const active = selectedID === f.id;
+                      const displayName = f.name || filesText.files;
+                      const hashLike = isHashLikeFileName(displayName);
+                      const originLabel = fileOriginLabel(f, channels.data);
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          data-file-card=""
+                          data-file-id={f.id}
+                          data-hash-name={hashLike ? "true" : undefined}
+                          onClick={() => f.id && setSelectedID(f.id)}
+                          aria-pressed={active}
+                          className={cn(
+                            "group flex flex-col overflow-hidden rounded-card p-1.5 text-left transition-colors outline-none hover:bg-hover/70 focus-visible:ring-2 focus-visible:ring-ring",
+                            active && "bg-primary-soft/60 ring-1 ring-primary/40",
+                          )}
+                        >
+                          <div className="aspect-[4/3] w-full overflow-hidden rounded-control bg-muted/35">
+                            <ImageThumb file={f} size="card" />
+                          </div>
+                          <div className="grid gap-1 px-1 pt-2 pb-0.5">
+                            <span
+                              className={cn(
+                                "truncate",
+                                hashLike ? "font-mono text-xs text-muted-foreground" : "text-sm font-medium text-foreground",
+                              )}
+                              title={displayName}
+                            >
+                              {displayName}
+                            </span>
+                            <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground tabular">
+                              <span className="inline-flex min-w-0 items-center gap-1 truncate" title={originLabel}>
+                                <FileOriginIcon file={f} className="size-3" />
+                                <span className="truncate">{originLabel}</span>
+                              </span>
+                              <span className="text-faint">·</span>
+                              <span className="shrink-0">{formatBytes(f.size)}</span>
+                              {f.status && f.status !== "success" && <StatusBadge status={f.status} />}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
             </div>
           ) : (
             <div className="@container/files-table overflow-x-auto">
               <table className="w-full border-collapse text-sm">
                 <thead>
                   <tr>
-                    <Th className="w-full min-w-[160px]">{filesText.name}</Th>
-                    <Th className="hidden @[520px]/files-table:table-cell">{filesText.type}</Th>
-                    <Th className="text-right">{filesText.size}</Th>
+                    <Th className="w-full min-w-[160px]">{filesText.fileColumn}</Th>
+                    <Th className="hidden @[520px]/files-table:table-cell">{filesText.source}</Th>
                     <Th className="hidden @[760px]/files-table:table-cell">{filesText.storage}</Th>
+                    <Th className="text-right">{filesText.size}</Th>
                     <Th className="hidden @[640px]/files-table:table-cell text-right">{filesText.created}</Th>
                     <Th className="w-28 text-right" />
                   </tr>
@@ -504,7 +632,9 @@ export default function FilesPage() {
                   {list.items.map((f) => {
                     const active = selectedID === f.id;
                     const displayName = f.name || filesText.files;
+                    const hashLike = isHashLikeFileName(displayName);
                     const storageName = storageDisplayName(f.storageID, storages.data?.items);
+                    const originLabel = fileOriginLabel(f, channels.data);
                     return (
                       <MenuRow
                         key={f.id}
@@ -522,7 +652,10 @@ export default function FilesPage() {
                             <button
                               type="button"
                               onClick={() => f.id && setSelectedID(f.id)}
-                              className="min-w-0 truncate text-left font-medium hover:underline"
+                              className={cn(
+                                "min-w-0 truncate text-left hover:underline",
+                                hashLike ? "font-mono text-xs text-muted-foreground" : "font-medium",
+                              )}
                               title={displayName}
                             >
                               {displayName}
@@ -535,13 +668,16 @@ export default function FilesPage() {
                           </div>
                         </Td>
                         <Td className="hidden @[520px]/files-table:table-cell whitespace-nowrap py-1.5 text-xs text-muted-foreground">
-                          {fileTypeShortLabel(f)}
-                        </Td>
-                        <Td className="py-1.5 text-right whitespace-nowrap text-muted-foreground tabular">
-                          {formatBytes(f.size)}
+                          <span className="inline-flex items-center gap-1.5">
+                            <FileOriginIcon file={f} />
+                            <span>{originLabel}</span>
+                          </span>
                         </Td>
                         <Td className="hidden @[760px]/files-table:table-cell py-1.5 whitespace-nowrap text-muted-foreground">
                           {storageName}
+                        </Td>
+                        <Td className="py-1.5 text-right whitespace-nowrap text-muted-foreground tabular">
+                          {formatBytes(f.size)}
                         </Td>
                         <Td className="hidden @[640px]/files-table:table-cell py-1.5 text-right whitespace-nowrap text-faint tabular">
                           <Timestamp value={f.createdAt} />
@@ -579,7 +715,7 @@ export default function FilesPage() {
                                     <Copy />{filesText.copyRef}
                                   </DropdownMenuItem>
                                 )}
-                                <DropdownMenuItem onSelect={() => void copyText(`${location.origin}/files/${f.id}`, () => filesText.copied)}>
+                                <DropdownMenuItem onSelect={() => void copyText(`${window.location.origin}/files/${f.id}`, () => filesText.copied)}>
                                   <Link2 />{filesText.copyDownloadLink}
                                 </DropdownMenuItem>
                                 {f.status === "success" && (

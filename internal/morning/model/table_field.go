@@ -67,6 +67,7 @@ type TableFieldConfig struct {
 	Options  []TableOption        `json:"options,omitzero"`
 	Multiple bool                 `json:"multiple,omitzero"`
 	Table    base.WorkspaceNodeID `json:"table,omitempty"`
+	Display  string               `json:"display,omitempty"`
 }
 
 type TableOption struct {

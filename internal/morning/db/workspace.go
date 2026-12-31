@@ -73,17 +73,47 @@ func (s *Store) initWorkspace(ctx context.Context) error {
 		return err
 	}
 	now := sqltype.NormalizeTime(time.Now())
-	root := model.WorkspaceNode{ID: base.NewWorkspaceNodeID(), Name: "", NameDigest: workspaceNameDigest(""), Kind: "directory", Revision: 1, CreatedAt: now, UpdatedAt: now}
+	emptyTags, _ := sqltype.ParseJSON([]byte("[]"))
+	root := model.WorkspaceNode{ID: base.NewWorkspaceNodeID(), Name: "", NameDigest: workspaceNameDigest(""), Kind: "directory", Tags: emptyTags, Revision: 1, CreatedAt: now, UpdatedAt: now}
 	if err := s.handle.Write().WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "parent_id"}, {Name: "name_digest"}}, DoNothing: true}).Create(&root).Error; err != nil {
 		return err
 	}
 	if err := s.migrateSuffixlessWorkspaceNodes(ctx); err != nil {
 		return err
 	}
+	if err := s.backfillWorkspaceTableUpdatedAt(ctx); err != nil {
+		return err
+	}
 	if s.handle.Backend() == database.SQLite {
 		return s.migrateSQLiteWorkspaceRowsJSONB(ctx)
 	}
 	return nil
+}
+
+const settingWorkspaceTableUpdatedAtV6 = "v6_table_updated_at_backfilled"
+
+// backfillWorkspaceTableUpdatedAt runs once per database (guarded by kv_store) to align legacy table nodes'
+// updated_at with their latest row update without touching revision.
+func (s *Store) backfillWorkspaceTableUpdatedAt(ctx context.Context) error {
+	done, err := s.migrationDone(ctx, settingWorkspaceTableUpdatedAtV6)
+	if err != nil {
+		return err
+	}
+	if done {
+		return nil
+	}
+	if err := s.handle.Write().WithContext(ctx).Exec(
+		`UPDATE workspace_nodes
+		 SET updated_at = (SELECT MAX(r.updated_at) FROM workspace_rows r WHERE r.table_id = workspace_nodes.id)
+		 WHERE kind = 'table'
+		   AND EXISTS (
+		     SELECT 1 FROM workspace_rows r
+		     WHERE r.table_id = workspace_nodes.id AND r.updated_at > workspace_nodes.updated_at
+		   )`,
+	).Error; err != nil {
+		return err
+	}
+	return s.markMigrationDone(ctx, settingWorkspaceTableUpdatedAtV6)
 }
 
 // migrateSQLiteWorkspaceRowsJSONB idempotently converts legacy SQLite TEXT workspace_rows.values to binary JSONB in 5,000-row chunks.
@@ -418,31 +448,99 @@ func (w *WorkspaceTx) Path(node model.WorkspaceNode) (string, error) {
 	return p, nil
 }
 
-// Children lists a bounded page of direct children in stable name order without loading content blobs.
-func (w *WorkspaceTx) Children(parent base.WorkspaceNodeID, after string, limit int) ([]model.WorkspaceNode, error) {
-	rows := []model.WorkspaceNode{}
+// WorkspaceNodeListRow carries node metadata and SQL-computed content byte length without loading content blobs.
+type WorkspaceNodeListRow struct {
+	ID          base.WorkspaceNodeID `gorm:"column:id"`
+	ParentID    base.WorkspaceNodeID `gorm:"column:parent_id"`
+	Name        string               `gorm:"column:name"`
+	NameDigest  string               `gorm:"column:name_digest"`
+	Kind        string               `gorm:"column:kind"`
+	Description string               `gorm:"column:description"`
+	Tags        sqltype.JSON         `gorm:"column:tags"`
+	Revision    int64                `gorm:"column:revision"`
+	CreatedAt   time.Time            `gorm:"column:created_at"`
+	UpdatedAt   time.Time            `gorm:"column:updated_at"`
+	SizeBytes   int64                `gorm:"column:size_bytes"`
+}
+
+func (r WorkspaceNodeListRow) Node() model.WorkspaceNode {
+	return model.WorkspaceNode{
+		ID:          r.ID,
+		ParentID:    r.ParentID,
+		Name:        r.Name,
+		NameDigest:  r.NameDigest,
+		Kind:        r.Kind,
+		Description: r.Description,
+		Tags:        r.Tags,
+		Revision:    r.Revision,
+		CreatedAt:   r.CreatedAt,
+		UpdatedAt:   r.UpdatedAt,
+	}
+}
+
+// ChildrenWithSize lists a bounded page of direct children with SQL octet_length(content) without loading content blobs.
+func (w *WorkspaceTx) ChildrenWithSize(parent base.WorkspaceNodeID, after string, limit int) ([]WorkspaceNodeListRow, error) {
 	if limit < 1 || limit > 100 {
 		return nil, model.WorkspaceFailure("limit_exceeded", "List limit must be 1..100")
 	}
-	err := w.tx.Omit("content").Where("parent_id = ? AND name > ?", parent, after).Order("name").Limit(limit).Find(&rows).Error
+	rows := []WorkspaceNodeListRow{}
+	err := w.tx.Table("workspace_nodes").
+		Select("id, parent_id, name, name_digest, kind, description, tags, revision, created_at, updated_at, octet_length(content) AS size_bytes").
+		Where("parent_id = ? AND name > ?", parent, after).
+		Order("name").
+		Limit(limit).
+		Scan(&rows).Error
 	return rows, err
 }
 
-// NodeContents loads only the content column for the given node IDs.
-func (w *WorkspaceTx) NodeContents(ids []base.WorkspaceNodeID) (map[base.WorkspaceNodeID]string, error) {
-	out := make(map[base.WorkspaceNodeID]string, len(ids))
-	if len(ids) == 0 {
-		return out, nil
+// WorkspaceNodeItemCounts batch-counts direct children for directories and rows for tables with GROUP BY (zero N+1).
+func (w *WorkspaceTx) WorkspaceNodeItemCounts(dirIDs, tableIDs []base.WorkspaceNodeID) (map[base.WorkspaceNodeID]int64, error) {
+	out := make(map[base.WorkspaceNodeID]int64, len(dirIDs)+len(tableIDs))
+	type countRow struct {
+		ID  base.WorkspaceNodeID `gorm:"column:id"`
+		Cnt int64                `gorm:"column:cnt"`
 	}
-	var rows []struct {
-		ID      base.WorkspaceNodeID `gorm:"column:id"`
-		Content string               `gorm:"column:content"`
+	if len(dirIDs) > 0 {
+		sorted := slices.Clone(dirIDs)
+		slices.Sort(sorted)
+		sorted = slices.Compact(sorted)
+		for _, id := range sorted {
+			out[id] = 0
+		}
+		for chunk := range slices.Chunk(sorted, 500) {
+			var rows []countRow
+			if err := w.tx.Table("workspace_nodes").
+				Select("parent_id AS id, COUNT(*) AS cnt").
+				Where("parent_id IN ?", chunk).
+				Group("parent_id").
+				Scan(&rows).Error; err != nil {
+				return nil, err
+			}
+			for _, r := range rows {
+				out[r.ID] = r.Cnt
+			}
+		}
 	}
-	if err := w.tx.Model(&model.WorkspaceNode{}).Select("id", "content").Where("id IN ?", ids).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	for _, r := range rows {
-		out[r.ID] = r.Content
+	if len(tableIDs) > 0 {
+		sorted := slices.Clone(tableIDs)
+		slices.Sort(sorted)
+		sorted = slices.Compact(sorted)
+		for _, id := range sorted {
+			out[id] = 0
+		}
+		for chunk := range slices.Chunk(sorted, 500) {
+			var rows []countRow
+			if err := w.tx.Table("workspace_rows").
+				Select("table_id AS id, COUNT(*) AS cnt").
+				Where("table_id IN ?", chunk).
+				Group("table_id").
+				Scan(&rows).Error; err != nil {
+				return nil, err
+			}
+			for _, r := range rows {
+				out[r.ID] = r.Cnt
+			}
+		}
 	}
 	return out, nil
 }
@@ -452,30 +550,54 @@ func (w *WorkspaceTx) FindNodes(nameContains string, limit int) ([]model.Workspa
 }
 
 func (w *WorkspaceTx) FindNodesByKind(kind, nameContains string, limit int) ([]model.WorkspaceNodeMatch, error) {
+	return w.FindNodesQuery(model.WorkspaceNodeQuery{
+		Kind:         kind,
+		NameContains: nameContains,
+		Limit:        limit,
+	})
+}
+
+func (w *WorkspaceTx) FindNodesQuery(q model.WorkspaceNodeQuery) ([]model.WorkspaceNodeMatch, error) {
 	var pattern *regexp.Regexp
-	if nameContains != "" {
+	if q.NameContains != "" {
 		var err error
-		pattern, err = regexp.Compile("(?i)" + regexp.QuoteMeta(nameContains))
+		pattern, err = regexp.Compile("(?i)" + regexp.QuoteMeta(q.NameContains))
 		if err != nil {
 			return nil, model.WorkspaceFailure("invalid_field", "Name search query is too long")
 		}
 	}
-	var nodes []model.WorkspaceNode
-	query := w.tx.Select("id", "parent_id", "name", "kind").Where("parent_id <> ''")
-	if kind != "" {
-		query = query.Where("kind = ?", kind)
+	var nodes []WorkspaceNodeListRow
+	query := w.tx.Table("workspace_nodes").
+		Select("id, parent_id, name, kind, description, tags, created_at, updated_at, octet_length(content) AS size_bytes").
+		Where("parent_id <> ''")
+	if q.Kind != "" {
+		query = query.Where("kind = ?", q.Kind)
 	}
-	if err := query.Find(&nodes).Error; err != nil {
+	if err := query.Scan(&nodes).Error; err != nil {
 		return nil, err
 	}
 	type match struct {
-		node   model.WorkspaceNode
+		node   WorkspaceNodeListRow
 		name   string
+		tags   []string
 		folded string
 		prefix bool
 	}
-	var matches []match
+	matches := make([]match, 0, len(nodes))
 	for _, node := range nodes {
+		tags := model.DecodeWorkspaceTags(node.Tags)
+		if len(q.Tags) > 0 {
+			hasAll := true
+			for _, required := range q.Tags {
+				if !slices.Contains(tags, required) {
+					hasAll = false
+					break
+				}
+			}
+			if !hasAll {
+				continue
+			}
+		}
 		name := node.Name
 		switch node.Kind {
 		case "document":
@@ -484,36 +606,99 @@ func (w *WorkspaceTx) FindNodesByKind(kind, nameContains string, limit int) ([]m
 			name = strings.TrimSuffix(name, ".data")
 		}
 		if pattern == nil {
-			matches = append(matches, match{node: node, name: name, folded: strings.ToLower(name)})
+			matches = append(matches, match{node: node, name: name, tags: tags, folded: strings.ToLower(name)})
 			continue
 		}
 		if indices := pattern.FindStringIndex(name); indices != nil {
-			matches = append(matches, match{node: node, name: name, folded: strings.ToLower(name), prefix: indices[0] == 0})
+			matches = append(matches, match{node: node, name: name, tags: tags, folded: strings.ToLower(name), prefix: indices[0] == 0})
+		}
+	}
+	sortMode := q.Sort
+	if sortMode == "" {
+		if q.NameContains != "" {
+			sortMode = "relevance"
+		} else {
+			sortMode = "updated_desc"
 		}
 	}
 	slices.SortFunc(matches, func(left, right match) int {
-		if left.prefix != right.prefix {
-			if left.prefix {
-				return -1
+		switch sortMode {
+		case "updated_desc":
+			if c := right.node.UpdatedAt.Compare(left.node.UpdatedAt); c != 0 {
+				return c
 			}
-			return 1
+			return cmp.Compare(right.node.ID, left.node.ID)
+		case "name_asc":
+			return cmp.Or(cmp.Compare(left.folded, right.folded), cmp.Compare(left.node.ID, right.node.ID))
+		default:
+			if left.prefix != right.prefix {
+				if left.prefix {
+					return -1
+				}
+				return 1
+			}
+			return cmp.Or(cmp.Compare(left.folded, right.folded), cmp.Compare(left.node.ID, right.node.ID))
 		}
-		return cmp.Or(cmp.Compare(left.folded, right.folded), cmp.Compare(left.node.ID, right.node.ID))
 	})
-	count := min(limit, len(matches))
-	out := make([]model.WorkspaceNodeMatch, 0, count)
-	for _, match := range matches[:count] {
-		path, err := w.Path(match.node)
+	if q.After != "" {
+		idx := slices.IndexFunc(matches, func(m match) bool { return m.node.ID == q.After })
+		if idx < 0 || idx+1 >= len(matches) {
+			return []model.WorkspaceNodeMatch{}, nil
+		}
+		matches = matches[idx+1:]
+	}
+	if q.Limit <= 0 || len(matches) == 0 {
+		return []model.WorkspaceNodeMatch{}, nil
+	}
+	out := make([]model.WorkspaceNodeMatch, 0, min(q.Limit, len(matches)))
+	for offset := 0; offset < len(matches) && len(out) < q.Limit; {
+		need := q.Limit - len(out)
+		end := min(offset+need, len(matches))
+		chunk := matches[offset:end]
+		offset = end
+		chunkIDs := make([]base.WorkspaceNodeID, 0, len(chunk))
+		var dirIDs, tableIDs []base.WorkspaceNodeID
+		for _, m := range chunk {
+			chunkIDs = append(chunkIDs, m.node.ID)
+			switch m.node.Kind {
+			case "directory":
+				dirIDs = append(dirIDs, m.node.ID)
+			case "table":
+				tableIDs = append(tableIDs, m.node.ID)
+			}
+		}
+		summaries, err := w.WorkspaceNodesWithPaths(chunkIDs)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, model.WorkspaceNodeMatch{
-			NodeID:   match.node.ID,
-			ParentID: match.node.ParentID,
-			Path:     path,
-			Kind:     match.node.Kind,
-			Name:     match.name,
-		})
+		counts, err := w.WorkspaceNodeItemCounts(dirIDs, tableIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range chunk {
+			summary, ok := summaries[m.node.ID]
+			if !ok {
+				continue
+			}
+			item := model.WorkspaceNodeMatch{
+				NodeID:      m.node.ID,
+				ParentID:    m.node.ParentID,
+				Path:        summary.Path,
+				Kind:        m.node.Kind,
+				Name:        m.name,
+				Description: m.node.Description,
+				Tags:        m.tags,
+				CreatedAt:   m.node.CreatedAt,
+				UpdatedAt:   m.node.UpdatedAt,
+			}
+			switch m.node.Kind {
+			case "document", "dashboard":
+				item.SizeBytes = new(m.node.SizeBytes)
+			case "directory", "table":
+				item.ItemCount = new(counts[m.node.ID])
+			}
+			out = append(out, item)
+		}
 	}
 	return out, nil
 }
@@ -554,7 +739,8 @@ func (w *WorkspaceTx) CreateNode(p, kind, content string) (model.WorkspaceNode, 
 		return node, model.WorkspaceFailure("invalid_field", "Parent is not a directory")
 	}
 	now := sqltype.NormalizeTime(time.Now())
-	node = model.WorkspaceNode{ID: base.NewWorkspaceNodeID(), ParentID: parent.ID, Name: path.Base(p), NameDigest: workspaceNameDigest(path.Base(p)), Kind: kind, Content: content, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	emptyTags, _ := sqltype.ParseJSON([]byte("[]"))
+	node = model.WorkspaceNode{ID: base.NewWorkspaceNodeID(), ParentID: parent.ID, Name: path.Base(p), NameDigest: workspaceNameDigest(path.Base(p)), Kind: kind, Content: content, Tags: emptyTags, Revision: 1, CreatedAt: now, UpdatedAt: now}
 	if err := w.tx.Create(&node).Error; err != nil {
 		if database.Classify(err) == database.Unique {
 			return node, model.WorkspaceFailure("key_conflict", "Destination already exists")
@@ -568,6 +754,66 @@ func (w *WorkspaceTx) CreateNode(p, kind, content string) (model.WorkspaceNode, 
 }
 func (w *WorkspaceTx) touch(id base.WorkspaceNodeID) error {
 	return w.tx.Model(&model.WorkspaceNode{}).Where("id = ?", id).Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "updated_at": sqltype.NormalizeTime(time.Now())}).Error
+}
+
+// UpdateNodeMeta updates description and tags without modifying revision or updated_at.
+func (w *WorkspaceTx) UpdateNodeMeta(id base.WorkspaceNodeID, description string, tags sqltype.JSON) error {
+	return w.tx.Model(&model.WorkspaceNode{}).Where("id = ?", id).UpdateColumns(map[string]any{
+		"description": description,
+		"tags":        tags,
+	}).Error
+}
+
+// TouchNodeUpdatedAt updates updated_at for one or more nodes without modifying revision.
+func (w *WorkspaceTx) TouchNodeUpdatedAt(ids []base.WorkspaceNodeID, at time.Time) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return w.tx.Model(&model.WorkspaceNode{}).Where("id IN ?", ids).UpdateColumn("updated_at", sqltype.NormalizeTime(at)).Error
+}
+
+// WorkspaceSummary returns document/table counts and sorted tag counts across Library nodes.
+func (w *WorkspaceTx) WorkspaceSummary() (model.WorkspaceSummary, error) {
+	var rows []struct {
+		Kind string       `gorm:"column:kind"`
+		Tags sqltype.JSON `gorm:"column:tags"`
+	}
+	if err := w.tx.Table("workspace_nodes").
+		Select("kind, tags").
+		Where("parent_id <> ''").
+		Scan(&rows).Error; err != nil {
+		return model.WorkspaceSummary{}, err
+	}
+	out := model.WorkspaceSummary{Tags: []model.WorkspaceTagCount{}}
+	tagCounts := map[string]int64{}
+	for _, r := range rows {
+		switch r.Kind {
+		case "document":
+			out.Counts.Document++
+			out.Counts.All++
+		case "table":
+			out.Counts.Table++
+			out.Counts.All++
+		}
+		if r.Kind == "directory" || r.Kind == "document" || r.Kind == "table" {
+			for _, tag := range model.DecodeWorkspaceTags(r.Tags) {
+				tagCounts[tag]++
+			}
+		}
+	}
+	if len(tagCounts) > 0 {
+		out.Tags = make([]model.WorkspaceTagCount, 0, len(tagCounts))
+		for name, count := range tagCounts {
+			out.Tags = append(out.Tags, model.WorkspaceTagCount{Name: name, Count: count})
+		}
+		slices.SortFunc(out.Tags, func(a, b model.WorkspaceTagCount) int {
+			if c := cmp.Compare(b.Count, a.Count); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.Name, b.Name)
+		})
+	}
+	return out, nil
 }
 
 // Guard checks the current node representation.

@@ -6676,6 +6676,18 @@
                         "description": "Name is the original name.",
                         "type": "string"
                     },
+                    "originChannelID": {
+                        "description": "OriginChannelID records the source Channel for archived Channel media.",
+                        "type": "string"
+                    },
+                    "originKind": {
+                        "description": "OriginKind records immutable upload/archive provenance (\"local\", \"channel\", or omitted when unknown).",
+                        "enum": [
+                            "local",
+                            "channel"
+                        ],
+                        "type": "string"
+                    },
                     "ref": {
                         "description": "Ref is the stable file reference (media://file_ID).",
                         "type": "string"
@@ -23749,6 +23761,30 @@
                 ],
                 "type": "object"
             },
+            "http.SuccessResp-http_WorkspaceBacklinksResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.WorkspaceBacklinksResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
             "http.SuccessResp-http_WorkspaceNodeResp": {
                 "properties": {
                     "code": {
@@ -23833,6 +23869,30 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.WorkspaceSubtreePreviewResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_WorkspaceSummaryResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.WorkspaceSummaryResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -24406,6 +24466,15 @@
                     "decimals": {
                         "type": "integer"
                     },
+                    "display": {
+                        "description": "Display selects text field record-detail layout: auto (default), long, or short.",
+                        "enum": [
+                            "auto",
+                            "long",
+                            "short"
+                        ],
+                        "type": "string"
+                    },
                     "format": {
                         "type": "string"
                     },
@@ -24522,6 +24591,9 @@
             "http.TableCreateReq": {
                 "additionalProperties": false,
                 "properties": {
+                    "description": {
+                        "type": "string"
+                    },
                     "fields": {
                         "items": {
                             "$ref": "#/components/schemas/http.TableFieldInput"
@@ -24831,6 +24903,14 @@
                     },
                     "decimals": {
                         "type": "integer"
+                    },
+                    "display": {
+                        "enum": [
+                            "auto",
+                            "long",
+                            "short"
+                        ],
+                        "type": "string"
                     },
                     "format": {
                         "type": "string"
@@ -26042,6 +26122,9 @@
                     "definitionETag": {
                         "type": "string"
                     },
+                    "description": {
+                        "type": "string"
+                    },
                     "fields": {
                         "items": {
                             "$ref": "#/components/schemas/http.TableFieldInfoResp"
@@ -26210,6 +26293,9 @@
             "http.TableSettingsReq": {
                 "additionalProperties": false,
                 "properties": {
+                    "description": {
+                        "type": "string"
+                    },
                     "fullText": {
                         "items": {
                             "type": "string"
@@ -28578,6 +28664,82 @@
                 ],
                 "type": "object"
             },
+            "http.WorkspaceBacklinkItemResp": {
+                "properties": {
+                    "excerpt": {
+                        "type": "string"
+                    },
+                    "referenceKind": {
+                        "enum": [
+                            "link",
+                            "relation",
+                            "attachment"
+                        ],
+                        "type": "string"
+                    },
+                    "sourceFieldName": {
+                        "type": "string"
+                    },
+                    "sourceKind": {
+                        "type": "string"
+                    },
+                    "sourceNodeID": {
+                        "type": "string"
+                    },
+                    "sourcePath": {
+                        "type": "string"
+                    },
+                    "sourceRowID": {
+                        "type": "string"
+                    },
+                    "sourceRowTitle": {
+                        "type": "string"
+                    },
+                    "sourceTitle": {
+                        "type": "string"
+                    },
+                    "updatedAt": {
+                        "format": "date-time",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "excerpt",
+                    "referenceKind",
+                    "sourceKind",
+                    "sourceNodeID",
+                    "sourcePath",
+                    "sourceTitle",
+                    "updatedAt"
+                ],
+                "type": "object"
+            },
+            "http.WorkspaceBacklinksResp": {
+                "properties": {
+                    "hasMore": {
+                        "type": "boolean"
+                    },
+                    "items": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.WorkspaceBacklinkItemResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "nextAfter": {
+                        "type": "string"
+                    },
+                    "total": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "hasMore",
+                    "items",
+                    "total"
+                ],
+                "type": "object"
+            },
             "http.WorkspaceBindingDTO": {
                 "properties": {
                     "admissionPath": {
@@ -28855,6 +29017,12 @@
             },
             "http.WorkspaceNodeMatchResp": {
                 "properties": {
+                    "description": {
+                        "type": "string"
+                    },
+                    "itemCount": {
+                        "type": "integer"
+                    },
                     "kind": {
                         "type": "string"
                     },
@@ -28869,13 +29037,51 @@
                     },
                     "path": {
                         "type": "string"
+                    },
+                    "sizeBytes": {
+                        "type": "integer"
+                    },
+                    "tags": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "updatedAt": {
+                        "format": "date-time",
+                        "type": "string"
                     }
                 },
                 "required": [
+                    "description",
                     "kind",
                     "name",
-                    "path"
+                    "nodeID",
+                    "path",
+                    "tags"
                 ],
+                "type": "object"
+            },
+            "http.WorkspaceNodeMetaReq": {
+                "properties": {
+                    "description": {
+                        "type": "string"
+                    },
+                    "nodeID": {
+                        "type": "string"
+                    },
+                    "path": {
+                        "type": "string"
+                    },
+                    "tags": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
                 "type": "object"
             },
             "http.WorkspaceNodeResp": {
@@ -28884,17 +29090,30 @@
                         "description": "Content contains displayed Markdown or DashboardSpec JSON, including an empty document.",
                         "type": "string"
                     },
+                    "createdAt": {
+                        "description": "CreatedAt records host creation time.",
+                        "format": "date-time",
+                        "type": "string"
+                    },
                     "definition": {
                         "$ref": "#/components/schemas/http.TableReadResp",
                         "description": "Definition is a bounded logical table description."
                     },
+                    "description": {
+                        "description": "Description is an optional summary shared across all node kinds.",
+                        "type": "string"
+                    },
                     "etag": {
-                        "description": "ETag guards the displayed representation.",
+                        "description": "ETag guards the displayed representation. Omitted for document and dashboard entries in directory listings; read the node first before writing.",
                         "type": "string"
                     },
                     "id": {
                         "description": "ID is stable across moves.",
                         "type": "string"
+                    },
+                    "itemCount": {
+                        "description": "ItemCount is the direct child count for directories or row count for tables.",
+                        "type": "integer"
                     },
                     "kind": {
                         "description": "Kind is directory, document, table, or dashboard.",
@@ -28915,6 +29134,23 @@
                     "refs": {
                         "$ref": "#/components/schemas/http.WorkspaceRefsResp",
                         "description": "Refs contains deduplicated reference summaries for links and channel URIs in this document."
+                    },
+                    "sizeBytes": {
+                        "description": "SizeBytes is the UTF-8 byte length of stored content for document and dashboard nodes.",
+                        "type": "integer"
+                    },
+                    "tags": {
+                        "description": "Tags holds normalized tag labels for this node.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "updatedAt": {
+                        "description": "UpdatedAt records last modification time.",
+                        "format": "date-time",
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -29234,6 +29470,59 @@
                 },
                 "required": [
                     "kind",
+                    "name"
+                ],
+                "type": "object"
+            },
+            "http.WorkspaceSummaryCountsResp": {
+                "properties": {
+                    "all": {
+                        "type": "integer"
+                    },
+                    "document": {
+                        "type": "integer"
+                    },
+                    "table": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "all",
+                    "document",
+                    "table"
+                ],
+                "type": "object"
+            },
+            "http.WorkspaceSummaryResp": {
+                "properties": {
+                    "counts": {
+                        "$ref": "#/components/schemas/http.WorkspaceSummaryCountsResp"
+                    },
+                    "tags": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.WorkspaceTagCountResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "required": [
+                    "counts",
+                    "tags"
+                ],
+                "type": "object"
+            },
+            "http.WorkspaceTagCountResp": {
+                "properties": {
+                    "count": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "count",
                     "name"
                 ],
                 "type": "object"
@@ -41595,6 +41884,27 @@
                                 "document",
                                 "other"
                             ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Origin provenance filter",
+                        "in": "query",
+                        "name": "source",
+                        "schema": {
+                            "enum": [
+                                "local",
+                                "channel",
+                                "unknown"
+                            ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Filter archived Channel media by source Channel ID",
+                        "in": "query",
+                        "name": "originChannelID",
+                        "schema": {
                             "type": "string"
                         }
                     }
@@ -59703,6 +60013,97 @@
                 ]
             }
         },
+        "/api/v1/workspace/backlinks": {
+            "get": {
+                "description": "Return stably paginated Library-internal incoming references for a document/table node, specific table row, or managed file. Requires administrator authority or an API key with workspaceRead.",
+                "operationId": "listWorkspaceBacklinks",
+                "parameters": [
+                    {
+                        "description": "Target type",
+                        "in": "query",
+                        "name": "targetKind",
+                        "required": true,
+                        "schema": {
+                            "enum": [
+                                "node",
+                                "row",
+                                "file"
+                            ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Target node ID (node_...) or managed file ID (file_...)",
+                        "in": "query",
+                        "name": "targetID",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Target row ID (row_...), required when targetKind=row and forbidden otherwise",
+                        "in": "query",
+                        "name": "targetRowID",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Page size (1..100)",
+                        "in": "query",
+                        "name": "limit",
+                        "schema": {
+                            "default": 50,
+                            "maximum": 100,
+                            "minimum": 1,
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "Opaque cursor from previous page nextAfter",
+                        "in": "query",
+                        "name": "after",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_WorkspaceBacklinksResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "List workspace backlinks",
+                "tags": [
+                    "Workspace"
+                ]
+            }
+        },
         "/api/v1/workspace/batches": {
             "post": {
                 "description": "Atomically apply ordered document patches, row verbs and checks with one receipt and request ID.",
@@ -60061,6 +60462,58 @@
                 ]
             }
         },
+        "/api/v1/workspace/files/meta": {
+            "patch": {
+                "description": "Update description and/or tags on a document, directory, or table without changing revision or updatedAt. Refreshes lexical search index in the same transaction. Administrator only.",
+                "operationId": "updateWorkspaceNodeMeta",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.WorkspaceNodeMetaReq",
+                                "description": "Metadata update parameters",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "Metadata update parameters",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_WorkspaceNodeResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Update workspace node metadata",
+                "tags": [
+                    "Workspace"
+                ]
+            }
+        },
         "/api/v1/workspace/files/move": {
             "post": {
                 "description": "Move to an absent destination while retaining stable identity. For a confirmed location send ref, ifMatch, expectedPath and destinationParentID together, without path. A moved source or replaced destination fails with path_conflict; select again rather than substituting new guards. Cookie writes require same origin.",
@@ -60265,11 +60718,11 @@
         },
         "/api/v1/workspace/nodes": {
             "get": {
-                "description": "Match a literal case-insensitive substring of a Library node name, or list nodes filtered by kind (such as kind=table). Requires administrator authority or an API key with workspaceRead (instance links are denied). Returns prefix matches first, then name order, without content or table details.",
+                "description": "List Library nodes with optional case-insensitive substring filter, kind filter, tag filter (repeatable AND), sort order, and nodeID cursor without reading document bodies. Requires administrator authority or an API key with workspaceRead (instance links are denied).",
                 "operationId": "listWorkspaceNodeNameMatches",
                 "parameters": [
                     {
-                        "description": "Literal substring of the suffixless node name (required when kind is omitted)",
+                        "description": "Literal substring of the suffixless node name",
                         "in": "query",
                         "name": "nameContains",
                         "schema": {
@@ -60299,12 +60752,44 @@
                         }
                     },
                     {
-                        "description": "Maximum results (1..20 without kind, 1..100 with kind)",
+                        "description": "Repeatable tag filter (AND semantics)",
+                        "in": "query",
+                        "name": "tag",
+                        "schema": {
+                            "items": {
+                                "type": "string"
+                            },
+                            "type": "array"
+                        },
+                        "style": "form"
+                    },
+                    {
+                        "description": "Sort order (defaults to updated_desc when nameContains is empty)",
+                        "in": "query",
+                        "name": "sort",
+                        "schema": {
+                            "enum": [
+                                "updated_desc",
+                                "name_asc"
+                            ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Exclusive last returned nodeID cursor",
+                        "in": "query",
+                        "name": "after",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Maximum results (1..200)",
                         "in": "query",
                         "name": "limit",
                         "schema": {
-                            "default": 20,
-                            "maximum": 100,
+                            "default": 100,
+                            "maximum": 200,
                             "minimum": 1,
                             "type": "integer"
                         }
@@ -60339,7 +60824,7 @@
                         "CookieAuth": []
                     }
                 ],
-                "summary": "List workspace node name matches",
+                "summary": "List workspace nodes or name matches",
                 "tags": [
                     "Workspace"
                 ]
@@ -60423,6 +60908,45 @@
                     }
                 ],
                 "summary": "Search workspace content",
+                "tags": [
+                    "Workspace"
+                ]
+            }
+        },
+        "/api/v1/workspace/summary": {
+            "get": {
+                "description": "Return document/table counts and sorted tag usage counts for Library navigation. Requires administrator authority or an API key with workspaceRead.",
+                "operationId": "getWorkspaceSummary",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_WorkspaceSummaryResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Get workspace summary",
                 "tags": [
                     "Workspace"
                 ]

@@ -340,30 +340,76 @@ export function PageHeader({ title, breadcrumb, crumbs, back, status, view, seco
       </h1>
       : <h1 className="truncate text-sm font-semibold text-foreground" title={title}>{titleContent ?? title}</h1>;
   const activeCrumbs = [...workspaceCrumbs, ...(crumbs ?? derivedCrumbs(back, title))];
+  const collapseMiddleCrumbs = compact ? activeCrumbs.length >= 3 : activeCrumbs.length >= 4;
+  const hiddenMiddleCrumbs = collapseMiddleCrumbs ? activeCrumbs.slice(1, -1) : [];
   const crumbLinkClass = "app-no-drag inline-flex h-[26px] min-w-0 items-center gap-1.5 rounded-control px-1.5 text-sm text-muted-foreground hover:bg-hover hover:text-foreground";
+  const renderCrumbSegment = (segment: BreadcrumbSegment, key: string) => (
+    <span key={key} className="flex min-w-0 items-center gap-0.5">
+      {segment.link ? (
+        <Link {...segment.link} className={crumbLinkClass} title={segment.label}>
+          {segment.icon}
+          <span className="truncate">{segment.label}</span>
+        </Link>
+      ) : segment.onClick ? (
+        <button type="button" className={crumbLinkClass} title={segment.label} onClick={segment.onClick}>
+          {segment.icon}
+          <span className="truncate">{segment.label}</span>
+        </button>
+      ) : (
+        <span className="inline-flex h-[26px] min-w-0 items-center gap-1.5 px-1.5 text-muted-foreground">
+          {segment.icon}
+          <span className="truncate">{segment.label}</span>
+        </span>
+      )}
+      <span aria-hidden className="shrink-0 text-faint">/</span>
+    </span>
+  );
   const defaultBreadcrumb = activeCrumbs.length > 0 ? (
     <nav aria-label={shellText("ShellBreadcrumb")} className="flex min-w-0 items-center gap-0.5 text-sm">
-      {activeCrumbs.map((segment, index) => (
-        <span key={`${segment.label}-${index}`} className="flex min-w-0 items-center gap-0.5">
-          {segment.link ? (
-            <Link {...segment.link} className={crumbLinkClass} title={segment.label}>
-              {segment.icon}
-              <span className="truncate">{segment.label}</span>
-            </Link>
-          ) : segment.onClick ? (
-            <button type="button" className={crumbLinkClass} title={segment.label} onClick={segment.onClick}>
-              {segment.icon}
-              <span className="truncate">{segment.label}</span>
-            </button>
-          ) : (
-            <span className="inline-flex h-[26px] min-w-0 items-center gap-1.5 px-1.5 text-muted-foreground">
-              {segment.icon}
-              <span className="truncate">{segment.label}</span>
-            </span>
+      {collapseMiddleCrumbs ? (
+        <>
+          {renderCrumbSegment(activeCrumbs[0], `${activeCrumbs[0].label}-0`)}
+          <span className="flex shrink-0 items-center gap-0.5">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  data-breadcrumb-ellipsis=""
+                  aria-label={shellText("BreadcrumbHiddenLevels")}
+                  title={shellText("BreadcrumbHiddenLevels")}
+                  className={crumbLinkClass}
+                >
+                  <Ellipsis className="size-3.5" aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="min-w-44">
+                {hiddenMiddleCrumbs.map((segment, idx) =>
+                  segment.link ? (
+                    <DropdownMenuItem key={`${segment.label}-${idx}`} asChild>
+                      <Link {...segment.link}>{segment.label}</Link>
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem
+                      key={`${segment.label}-${idx}`}
+                      disabled={!segment.onClick}
+                      onSelect={() => segment.onClick?.()}
+                    >
+                      {segment.label}
+                    </DropdownMenuItem>
+                  ),
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <span aria-hidden className="shrink-0 text-faint">/</span>
+          </span>
+          {renderCrumbSegment(
+            activeCrumbs[activeCrumbs.length - 1],
+            `${activeCrumbs[activeCrumbs.length - 1].label}-${activeCrumbs.length - 1}`,
           )}
-          <span aria-hidden className="shrink-0 text-faint">/</span>
-        </span>
-      ))}
+        </>
+      ) : (
+        activeCrumbs.map((segment, index) => renderCrumbSegment(segment, `${segment.label}-${index}`))
+      )}
       <span aria-current="page" className="inline-flex h-[26px] min-w-0 items-center px-1.5">
         {headerLeaf}
       </span>

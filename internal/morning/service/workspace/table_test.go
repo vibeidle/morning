@@ -130,8 +130,8 @@ func TestWorkspaceManagedLinksFollowIdentity(t *testing.T) {
 			t.Fatal(e)
 		}
 		for _, item := range listed {
-			if item.Node.ID == a.Node.ID && item.ETag != fresh.ETag {
-				t.Fatal("list returned a stale display guard")
+			if item.Node.ID == a.Node.ID && item.ETag != "" {
+				t.Fatalf("document in List must omit etag, got %q", item.ETag)
 			}
 		}
 

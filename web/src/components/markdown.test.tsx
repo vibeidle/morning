@@ -415,6 +415,29 @@ describe("Markdown without channelID (model and report output)", () => {
     expect(screen.getByText("[inline-bad]")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "[inline-bad]" })).toBeNull();
   });
+
+  it("renders syntax-highlighted code blocks with copy button, styled GitHub callouts, and heading anchor links in document variant", () => {
+    const md = [
+      "## Architecture",
+      "",
+      "> [!NOTE]",
+      "> Zero schema migration in Wave 1A.",
+      "",
+      "```go",
+      "type Node struct { Name string }",
+      "```",
+    ].join("\n");
+    const { container } = render(<Markdown variant="document" text={md} />);
+    const callout = container.querySelector('aside[data-callout="note"]');
+    expect(callout).not.toBeNull();
+    expect(callout?.textContent).toContain("Zero schema migration in Wave 1A.");
+
+    const pre = container.querySelector("pre.document-code-highlighted");
+    expect(pre).not.toBeNull();
+    expect(pre?.querySelector(".document-code-keyword")?.textContent).toBe("type");
+    expect(screen.getByRole("button", { name: /Copy code|复制代码/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Copy link to heading|复制标题链接/ })).toBeTruthy();
+  });
 });
 
 function withinLinkHref(el: HTMLElement | null): string | null {

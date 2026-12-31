@@ -6,14 +6,20 @@ import (
 	base "github.com/vibeidle/morning/internal/base/model"
 )
 
-// WorkspaceDocumentEdit replaces exact text in one existing document; its request ID replays the original receipt.
+// WorkspaceDocumentEdit replaces exact text or appends/prepends content in one existing document; its request ID replays the original receipt.
 type WorkspaceDocumentEdit struct {
 	// RequestID identifies the whole edit.
 	RequestID string `json:"requestID"`
-	// Path selects the Markdown document.
-	Path string `json:"path"`
-	// Edits apply in order, each to the result of the previous one.
-	Edits []WorkspaceTextEdit `json:"edits"`
+	// Path selects the Markdown document when Ref is absent.
+	Path string `json:"path,omitempty"`
+	// Ref binds an accepted existing document identity.
+	Ref *WorkspaceBinding `json:"ref,omitempty"`
+	// Edits apply in order, each to the result of the previous one. Mutually exclusive with Append/Prepend.
+	Edits []WorkspaceTextEdit `json:"edits,omitempty"`
+	// Append appends text to the end of the document. Mutually exclusive with Edits.
+	Append string `json:"append,omitempty"`
+	// Prepend prepends text to the start of the document. Mutually exclusive with Edits.
+	Prepend string `json:"prepend,omitempty"`
 	// IfMatch refuses the edit unless the document still has this ETag.
 	IfMatch string `json:"ifMatch,omitempty"`
 }

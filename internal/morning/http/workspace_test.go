@@ -111,7 +111,7 @@ func TestWorkspaceNodeNameSearch(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		search := func(t *testing.T, query string, status int) []map[string]string {
+		search := func(t *testing.T, query string, status int) []WorkspaceNodeMatchResp {
 			t.Helper()
 			request := httptest.NewRequest("GET", "/api/v1/workspace/nodes?"+query, nil)
 			request.Header.Set("Authorization", "Bearer synthetic")
@@ -123,40 +123,65 @@ func TestWorkspaceNodeNameSearch(t *testing.T) {
 			if status != 200 {
 				return nil
 			}
-			var result SuccessResp[[]map[string]string]
+			var result SuccessResp[[]WorkspaceNodeMatchResp]
 			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 				t.Fatal(err)
 			}
 			return result.Data
 		}
-		match := func(path, name string) map[string]string {
-			return map[string]string{"path": path, "name": name, "kind": "document"}
+		type summary struct{ Path, Name, Kind string }
+		summarize := func(rows []WorkspaceNodeMatchResp) []summary {
+			out := make([]summary, 0, len(rows))
+			for _, r := range rows {
+				if r.NodeID == "" || r.ParentID == "" || r.UpdatedAt.IsZero() {
+					t.Fatalf("node match missing required metadata: %+v", r)
+				}
+				if r.Kind == "document" && (r.SizeBytes == nil || *r.SizeBytes != 4) {
+					t.Fatalf("document match sizeBytes = %v, want 4: %+v", r.SizeBytes, r)
+				}
+				if r.Kind == "directory" && r.ItemCount == nil {
+					t.Fatalf("directory match missing itemCount: %+v", r)
+				}
+				out = append(out, summary{Path: r.Path, Name: r.Name, Kind: r.Kind})
+			}
+			return out
+		}
+		match := func(path, name string) summary {
+			return summary{Path: path, Name: name, Kind: "document"}
 		}
 		for _, example := range []struct {
 			label, text, limit string
-			want               []map[string]string
+			want               []summary
 		}{
-			{"finds and ranks a name inside an unlisted folder", "des", "", []map[string]string{match("/Projects/Design handbook.md", "Design handbook"), match("/A Design note.md", "A Design note")}},
-			{"ignores case and applies the limit after ranking", "dEs", "1", []map[string]string{match("/Projects/Design handbook.md", "Design handbook")}},
-			{"ignores Unicode case on both databases", "éCO", "", []map[string]string{match("/Projects/École.md", "École")}},
-			{"folds final sigma as the same letter", "ος", "", []map[string]string{match("/Projects/ΟΣ.md", "ΟΣ")}},
-			{"treats percent as literal", "50%", "", []map[string]string{match("/Projects/50%_done.md", "50%_done")}},
-			{"treats underscore as literal", "_done", "", []map[string]string{match("/Projects/50%_done.md", "50%_done")}},
-			{"returns an empty array when only document content matches", "zzzz", "", []map[string]string{}},
+			{"finds and ranks a name inside an unlisted folder", "des", "", []summary{match("/Projects/Design handbook.md", "Design handbook"), match("/A Design note.md", "A Design note")}},
+			{"ignores case and applies the limit after ranking", "dEs", "1", []summary{match("/Projects/Design handbook.md", "Design handbook")}},
+			{"ignores Unicode case on both databases", "éCO", "", []summary{match("/Projects/École.md", "École")}},
+			{"folds final sigma as the same letter", "ος", "", []summary{match("/Projects/ΟΣ.md", "ΟΣ")}},
+			{"treats percent as literal", "50%", "", []summary{match("/Projects/50%_done.md", "50%_done")}},
+			{"treats underscore as literal", "_done", "", []summary{match("/Projects/50%_done.md", "50%_done")}},
+			{"returns an empty array when only document content matches", "zzzz", "", []summary{}},
 		} {
 			t.Run(example.label, func(t *testing.T) {
 				query := url.Values{"nameContains": {example.text}}
 				if example.limit != "" {
 					query.Set("limit", example.limit)
 				}
-				if got := search(t, query.Encode(), 200); !reflect.DeepEqual(got, example.want) {
+				if got := summarize(search(t, query.Encode(), 200)); !reflect.DeepEqual(got, example.want) {
 					t.Fatalf("got %v, want %v", got, example.want)
 				}
 			})
 		}
-		search(t, "nameContains=des&limit=21", 400)
+		allNodes := search(t, "sort=name_asc&limit=3", 200)
+		if len(allNodes) != 3 {
+			t.Fatalf("empty query limit=3 got %d nodes", len(allNodes))
+		}
+		nextPage := search(t, "sort=name_asc&limit=3&after="+url.QueryEscape(allNodes[2].NodeID), 200)
+		if len(nextPage) != 3 || nextPage[0].NodeID == allNodes[2].NodeID {
+			t.Fatalf("cursor page invalid: %+v", nextPage)
+		}
+		search(t, "nameContains=des&limit=201", 400)
 		search(t, "nameContains=des&limit=0", 400)
-		search(t, "nameContains=", 400)
+		search(t, "sort=bogus", 400)
 		fixture.accounts.principal.Store(&auth.Principal{Subject: "fixture-key", Kind: auth.APIKey, APIKeyID: "fixture-key", AllChannels: true})
 		search(t, "nameContains=des", 403)
 	})
