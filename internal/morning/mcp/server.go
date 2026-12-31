@@ -68,15 +68,43 @@ type Config struct {
 	Logger   *zerolog.Logger
 }
 
+type httpRequestCtxKey struct{}
+
 // NewHTTPHandler constructs Morning's stateless Streamable HTTP MCP handler with
-// reverse-proxy compatibility and raised body limits matching Morning's envelope budgets.
-func NewHTTPHandler(getServer func(*http.Request) *sdkmcp.Server) *sdkmcp.StreamableHTTPHandler {
-	return sdkmcp.NewStreamableHTTPHandler(getServer, &sdkmcp.StreamableHTTPOptions{
+// reverse-proxy compatibility, raised body limits matching Morning's envelope budgets,
+// and request-context propagation across all negotiated MCP protocol versions.
+func NewHTTPHandler(getServer func(*http.Request) *sdkmcp.Server) http.Handler {
+	inner := sdkmcp.NewStreamableHTTPHandler(getServer, &sdkmcp.StreamableHTTPOptions{
 		Stateless:                    true,
 		DisableLocalhostProtection:   true,
 		MaxRequestBodyBytes:          MaxRequestBodyBytes(),
 		PropagateRequestCancellation: true,
 	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCtx := r.Context()
+		inner.ServeHTTP(w, r.WithContext(context.WithValue(reqCtx, httpRequestCtxKey{}, reqCtx)))
+	})
+}
+
+func propagateHTTPRequestCancellation(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+	return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+		reqCtx, ok := ctx.Value(httpRequestCtxKey{}).(context.Context)
+		if !ok || reqCtx == nil || reqCtx.Done() == nil {
+			return next(ctx, method, req)
+		}
+		callCtx, cancel := context.WithCancelCause(ctx)
+		stop := context.AfterFunc(reqCtx, func() {
+			cancel(context.Cause(reqCtx))
+		})
+		defer func() {
+			stop()
+			cancel(nil)
+		}()
+		if reqCtx.Err() != nil {
+			cancel(context.Cause(reqCtx))
+		}
+		return next(callCtx, method, req)
+	}
 }
 
 // NewServer builds a configured go-sdk MCP server for Full or Compact mode.
@@ -96,6 +124,7 @@ func NewServer(cfg Config) *sdkmcp.Server {
 		},
 	})
 
+	server.AddReceivingMiddleware(propagateHTTPRequestCancellation)
 	registerMetaTools(server, cfg.Catalog)
 	if cfg.Mode == ModeFull && cfg.Catalog != nil {
 		registerBuiltinTools(server, cfg.Catalog, cfg.Logger)

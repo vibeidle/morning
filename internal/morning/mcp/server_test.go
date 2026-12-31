@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
@@ -322,5 +323,91 @@ func TestStreamableHTTPHandlerAllowsReverseProxyHostAndLargePayload(t *testing.T
 	}
 	if capturedLen < 5<<20 {
 		t.Fatalf("captured doc_write args len = %d, want >= 5 MiB", capturedLen)
+	}
+}
+
+func TestStreamableHTTPHandlerPropagatesCancellationOnLegacyProtocols(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		mode     Mode
+		version  string
+		body     string
+		resource bool
+	}{
+		{
+			name:    "full-2025-06-18-tool",
+			mode:    ModeFull,
+			version: "2025-06-18",
+			body:    `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":{"code":"export default () => 1"}}}`,
+		},
+		{
+			name:    "compact-2025-03-26-tool",
+			mode:    ModeCompact,
+			version: "2025-03-26",
+			body:    `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":{"code":"export default () => 1"}}}`,
+		},
+		{
+			name:     "full-2025-06-18-resource",
+			mode:     ModeFull,
+			version:  "2025-06-18",
+			body:     `{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"morning://channels/ch_1/sessions/s_1/messages/m_1"}}`,
+			resource: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			started := make(chan struct{})
+			canceled := make(chan error, 1)
+			cat := &stubCatalog{
+				callFn: func(ctx context.Context, _ string, _ string, _ jsontext.Value) (string, error) {
+					close(started)
+					<-ctx.Done()
+					canceled <- ctx.Err()
+					return "", ctx.Err()
+				},
+			}
+			var messages MessageReader
+			if tc.resource {
+				messages = func(ctx context.Context, _ base.ChannelID, _, _ string) (any, error) {
+					close(started)
+					<-ctx.Done()
+					canceled <- ctx.Err()
+					return nil, ctx.Err()
+				}
+			}
+			server := NewServer(Config{Mode: tc.mode, Version: "test", Catalog: cat, Messages: messages})
+			handler := NewHTTPHandler(func(*http.Request) *sdkmcp.Server { return server })
+
+			reqCtx, cancelReq := context.WithCancel(t.Context())
+			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(tc.body)).WithContext(reqCtx)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set("MCP-Protocol-Version", tc.version)
+			rec := httptest.NewRecorder()
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				handler.ServeHTTP(rec, req)
+			}()
+
+			<-started
+			cancelReq()
+
+			select {
+			case err := <-canceled:
+				if err == nil {
+					t.Fatal("expected non-nil cancellation error")
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("%s: tool ctx.Done() did not close after HTTP request cancellation", tc.name)
+			}
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatalf("%s: HTTP handler did not return after cancellation", tc.name)
+			}
+		})
 	}
 }
