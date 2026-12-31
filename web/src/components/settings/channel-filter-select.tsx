@@ -46,6 +46,8 @@ export function ChannelFilterSelect({
 }) {
   const listboxID = useId();
   const searchRef = useRef<HTMLInputElement>(null);
+  const listboxRef = useRef<HTMLDivElement>(null);
+  const activeIndexRef = useRef(0);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -74,15 +76,20 @@ export function ChannelFilterSelect({
 
   const clampedIndex = entries.length > 0 ? Math.min(activeIndex, entries.length - 1) : -1;
 
+  const updateActiveIndex = (nextIndex: number) => {
+    activeIndexRef.current = nextIndex;
+    setActiveIndex(nextIndex);
+  };
+
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
     if (next) {
       setSearch("");
       const selectedIdx = options.findIndex((opt) => opt.id === value);
       if (selectedIdx >= 0) {
-        setActiveIndex(allowAll ? selectedIdx + 1 : selectedIdx);
+        updateActiveIndex(allowAll ? selectedIdx + 1 : selectedIdx);
       } else {
-        setActiveIndex(0);
+        updateActiveIndex(0);
       }
       window.setTimeout(() => searchRef.current?.focus(), 10);
     }
@@ -93,27 +100,32 @@ export function ChannelFilterSelect({
     setOpen(false);
   };
 
+  const moveActive = (nextIndex: number, focusOption: boolean) => {
+    updateActiveIndex(nextIndex);
+    if (focusOption) {
+      listboxRef.current?.querySelector<HTMLButtonElement>(`[data-option-index="${nextIndex}"]`)?.focus();
+    }
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (entries.length === 0) return;
+    const isSearchFocused = event.target === searchRef.current;
+    const currentIndex = Math.min(Math.max(activeIndexRef.current, 0), entries.length - 1);
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActiveIndex((prev) => (prev + 1) % entries.length);
+      moveActive((currentIndex + 1) % entries.length, !isSearchFocused);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveIndex((prev) => (prev - 1 + entries.length) % entries.length);
-    } else if (event.key === "Home") {
+      moveActive((currentIndex - 1 + entries.length) % entries.length, !isSearchFocused);
+    } else if (event.key === "Home" && !isSearchFocused) {
       event.preventDefault();
-      setActiveIndex(0);
-    } else if (event.key === "End") {
+      moveActive(0, true);
+    } else if (event.key === "End" && !isSearchFocused) {
       event.preventDefault();
-      setActiveIndex(entries.length - 1);
+      moveActive(entries.length - 1, true);
     } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      const optionEl =
-        event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[role="option"]') : null;
-      const optionIdx = optionEl?.dataset.optionIndex ? Number(optionEl.dataset.optionIndex) : Number.NaN;
-      const targetIndex = Number.isInteger(optionIdx) && optionIdx >= 0 && optionIdx < entries.length ? optionIdx : clampedIndex;
-      const target = entries[targetIndex];
+      const target = entries[currentIndex];
       if (target) commitSelection(target.id);
     }
   };
@@ -167,7 +179,7 @@ export function ChannelFilterSelect({
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
-                setActiveIndex(0);
+                updateActiveIndex(0);
               }}
               autoCapitalize="none"
               autoCorrect="off"
@@ -178,6 +190,7 @@ export function ChannelFilterSelect({
           </div>
         )}
         <div
+          ref={listboxRef}
           id={listboxID}
           role="listbox"
           aria-label={ariaLabel}
@@ -199,8 +212,8 @@ export function ChannelFilterSelect({
                     role="option"
                     aria-selected={isSelected}
                     data-option-index={idx}
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onFocus={() => setActiveIndex(idx)}
+                    onMouseEnter={() => updateActiveIndex(idx)}
+                    onFocus={() => updateActiveIndex(idx)}
                     onClick={() => commitSelection("")}
                     className={cn(
                       "flex min-h-[32px] w-full items-center gap-2 rounded-control px-2 py-1 text-left text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -221,8 +234,8 @@ export function ChannelFilterSelect({
                   role="option"
                   aria-selected={isSelected}
                   data-option-index={idx}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onFocus={() => setActiveIndex(idx)}
+                  onMouseEnter={() => updateActiveIndex(idx)}
+                  onFocus={() => updateActiveIndex(idx)}
                   onClick={() => commitSelection(opt.id)}
                   className={cn(
                     "flex min-h-[32px] w-full items-center gap-2 rounded-control px-2 py-1 text-left text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",

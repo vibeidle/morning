@@ -102,4 +102,29 @@ describe("ChannelFilterSelect", () => {
     fireEvent.keyDown(telegramOption, { key: "Enter" });
     expect(onChange).toHaveBeenCalledWith("ch_tg");
   });
+
+  it("M2 mixed keyboard: Tab to first option then ArrowDown then Enter selects the highlighted option and moves focus", () => {
+    const onChange = vi.fn();
+    render(
+      <ChannelFilterSelect
+        value=""
+        onChange={onChange}
+        options={sampleOptions}
+        ariaLabel="按通道筛选"
+        allLabel="全部通道"
+        offlineLabel="离线"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("combobox", { name: "按通道筛选" }));
+    const listbox = screen.getByRole("listbox", { name: "按通道筛选" });
+    const allOption = within(listbox).getByRole("option", { name: /全部通道/ });
+    const telegramOption = within(listbox).getByRole("option", { name: /Telegram · 海外客户支持值班/ });
+
+    allOption.focus();
+    fireEvent.keyDown(allOption, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(telegramOption);
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith("ch_tg");
+  });
 });
