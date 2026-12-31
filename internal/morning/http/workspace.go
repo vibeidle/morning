@@ -317,8 +317,12 @@ type WorkspaceBacklinksResp struct {
 func (s *Service) handleWorkspaceBacklinks(c *gin.Context) {
 	limit := 0
 	if raw, present := c.GetQueryArray("limit"); present {
+		if len(raw) != 1 || raw[0] == "" {
+			basehttp.Fail(c, errors.ErrInvalidArgument)
+			return
+		}
 		value, err := strconv.Atoi(raw[0])
-		if err != nil {
+		if err != nil || value < 1 || value > 100 {
 			basehttp.Fail(c, errors.ErrInvalidArgument)
 			return
 		}

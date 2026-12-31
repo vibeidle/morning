@@ -231,8 +231,9 @@ func WorkspaceEntries(accounts Accounts, w Workspace) []agenttool.Entry {
 			}
 			return w.Search(workspaceContext(ctx, a), model.ContentSearch{Query: in.Q, Kinds: in.Kinds, Path: in.Path, Table: in.Table, Filter: in.Filter, After: in.Cursor, Limit: in.Limit})
 		}),
-		workspaceEntry(accounts, builtin("doc.backlinks", "List incoming Library backlinks", "List Library-internal documents, table descriptions, and table rows that reference a document/table node, specific table row, or managed file. Supply either targetKind+targetID (+targetRowID when targetKind=row) or a document/table path/ref. Excludes code blocks, self-references, and chat messages.", true, false, 15, object(docTargetProperties+`,"targetKind":`+enum("node", "row", "file")+`,"targetID":{"type":"string"},"targetRowID":{"type":"string"},"after":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100}`), "backlinks", "references", "links", "graph", "incoming"), func(ctx context.Context, a Access, in struct {
+		workspaceEntry(accounts, builtin("doc.backlinks", "List incoming Library backlinks", "List Library-internal documents, table descriptions, and table rows that reference a document/table node, specific table row, or managed file. Supply either targetKind+targetID (+targetRowID when targetKind=row) or one of nodeID, path, or ref. Excludes code blocks, self-references, and chat messages.", true, false, 15, object(docTargetProperties+`,"nodeID":{"type":"string"},"targetKind":`+enum("node", "row", "file")+`,"targetID":{"type":"string"},"targetRowID":{"type":"string"},"after":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100}`), "backlinks", "references", "links", "graph", "incoming"), func(ctx context.Context, a Access, in struct {
 			docTarget
+			NodeID      string `json:"nodeID"`
 			TargetKind  string `json:"targetKind"`
 			TargetID    string `json:"targetID"`
 			TargetRowID string `json:"targetRowID"`
@@ -243,6 +244,23 @@ func WorkspaceEntries(accounts Accounts, w Workspace) []agenttool.Entry {
 			if err := validateWorkspaceTarget(in.Path, in.Ref); err != nil {
 				return nil, err
 			}
+			hasExplicit := in.TargetKind != "" || in.TargetID != "" || in.TargetRowID != ""
+			shorthandCount := 0
+			if in.NodeID != "" {
+				shorthandCount++
+			}
+			if in.Path != "" {
+				shorthandCount++
+			}
+			if in.Ref != nil {
+				shorthandCount++
+			}
+			if hasExplicit && shorthandCount > 0 {
+				return nil, model.WorkspaceFailure("invalid_field", "Supply either targetKind+targetID or one of nodeID, path, or ref")
+			}
+			if shorthandCount > 1 {
+				return nil, model.WorkspaceFailure("invalid_field", "Supply only one of nodeID, path, or ref")
+			}
 			req := model.WorkspaceBacklinksInput{
 				TargetKind:  in.TargetKind,
 				TargetID:    in.TargetID,
@@ -250,19 +268,21 @@ func WorkspaceEntries(accounts Accounts, w Workspace) []agenttool.Entry {
 				Limit:       in.Limit,
 				After:       in.After,
 			}
-			if req.TargetKind == "" && req.TargetID == "" && (in.Path != "" || in.Ref != nil) {
-				if in.Ref != nil && in.Ref.RowID != "" {
-					req.TargetKind = "row"
-					req.TargetID = string(in.Ref.NodeID)
-					req.TargetRowID = in.Ref.RowID
-				} else {
-					v, err := w.Read(ctx, model.WorkspaceTarget{Path: in.Path, Ref: in.Ref})
-					if err != nil {
-						return nil, err
-					}
-					req.TargetKind = "node"
-					req.TargetID = string(v.Node.ID)
+			switch {
+			case in.NodeID != "":
+				req.TargetKind = "node"
+				req.TargetID = in.NodeID
+			case in.Ref != nil && in.Ref.RowID != "":
+				req.TargetKind = "row"
+				req.TargetID = string(in.Ref.NodeID)
+				req.TargetRowID = in.Ref.RowID
+			case in.Path != "" || in.Ref != nil:
+				v, err := w.Read(ctx, model.WorkspaceTarget{Path: in.Path, Ref: in.Ref})
+				if err != nil {
+					return nil, err
 				}
+				req.TargetKind = "node"
+				req.TargetID = string(v.Node.ID)
 			}
 			return w.Backlinks(ctx, req)
 		}),

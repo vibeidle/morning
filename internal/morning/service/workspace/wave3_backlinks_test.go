@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -340,6 +342,26 @@ func TestWave3BacklinksCoreScenariosAndIsolation(t *testing.T) {
 		if err != nil || tempIns.Status != "committed" {
 			t.Fatalf("insert TempLinks rows: %+v, %v", tempIns, err)
 		}
+		rowKeepID := tempIns.Items[0].RowID
+		rowDropID := tempIns.Items[1].RowID
+		countTempRows := func(items []model.WorkspaceBacklinkItem) []base.WorkspaceRowID {
+			out := []base.WorkspaceRowID{}
+			for _, item := range items {
+				if item.SourceNodeID == tempTblID {
+					out = append(out, item.SourceRowID)
+				}
+			}
+			return out
+		}
+		beforeDelBL, err := f.s.Backlinks(f.ctx, model.WorkspaceBacklinksInput{TargetKind: "node", TargetID: string(targetDocID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforeTemp := countTempRows(beforeDelBL.Items)
+		if len(beforeTemp) != 2 || !slices.Contains(beforeTemp, rowKeepID) || !slices.Contains(beforeTemp, rowDropID) {
+			t.Fatalf("M2 pre-delete: expected both bare-URI rows (2 -> 1 -> 0), got %v", beforeTemp)
+		}
+
 		delRes, err := f.s.Delete(f.ctx, jsontext.Value(`"`+string(tempTblID)+`"`), jsontext.Value(`{"filter":{"field":"Name","op":"eq","value":"RowDrop"},"maxRows":5}`), uuid.NewV7().String())
 		if err != nil || delRes.Status != "committed" {
 			t.Fatalf("deleteWhere RowDrop: %+v, %v", delRes, err)
@@ -348,10 +370,9 @@ func TestWave3BacklinksCoreScenariosAndIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, item := range afterDelBL.Items {
-			if item.SourceRowID == tempIns.Items[1].RowID {
-				t.Fatalf("ghost backlink remained after deleteWhere: %+v", item)
-			}
+		afterDelTemp := countTempRows(afterDelBL.Items)
+		if len(afterDelTemp) != 1 || afterDelTemp[0] != rowKeepID {
+			t.Fatalf("M2 post-delete: expected exactly [RowKeep], got %v", afterDelTemp)
 		}
 
 		convReq := f.edits(tempTblID, record{"op": "convert", "field": "Note", "to": record{"kind": "number"}})
@@ -361,10 +382,8 @@ func TestWave3BacklinksCoreScenariosAndIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, item := range afterConvBL.Items {
-			if item.SourceNodeID == tempTblID {
-				t.Fatalf("ghost backlink remained after text->number conversion: %+v", item)
-			}
+		if afterConvTemp := countTempRows(afterConvBL.Items); len(afterConvTemp) != 0 {
+			t.Fatalf("M2 post-convert: ghost backlink remained after text->number conversion: %v", afterConvTemp)
 		}
 
 		subDocRes, err := f.s.WriteFile(f.ctx, model.WorkspaceFileWrite{
@@ -377,6 +396,19 @@ func TestWave3BacklinksCoreScenariosAndIsolation(t *testing.T) {
 			t.Fatalf("create subtree doc: %+v, %v", subDocRes, err)
 		}
 		subDocID := subDocRes.Items[0].NodeID
+		beforeSubBL, err := f.s.Backlinks(f.ctx, model.WorkspaceBacklinksInput{TargetKind: "node", TargetID: string(targetDocID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hasSubBefore := false
+		for _, item := range beforeSubBL.Items {
+			if item.SourceNodeID == subDocID {
+				hasSubBefore = true
+			}
+		}
+		if !hasSubBefore {
+			t.Fatalf("expected ChildNote backlink before DeleteSubtree")
+		}
 		trashFolder, err := f.s.Read(f.ctx, model.WorkspaceTarget{Path: "/TrashFolder"})
 		if err != nil {
 			t.Fatal(err)
@@ -405,6 +437,391 @@ func TestWave3BacklinksCoreScenariosAndIsolation(t *testing.T) {
 			if item.SourceNodeID == subDocID {
 				t.Fatalf("ghost backlink remained after recursive DeleteSubtree: %+v", item)
 			}
+		}
+	})
+}
+
+func TestWave3BacklinksReworkM1ToM5AndExcerptPolish(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
+		f := fixture(t, store, h)
+
+		hubRes, err := f.s.WriteFile(f.ctx, model.WorkspaceFileWrite{
+			RequestID:   uuid.NewV7().String(),
+			Path:        "/Rework/Hub",
+			Content:     "# Hub\n",
+			IfNoneMatch: "*",
+		})
+		if err != nil || hubRes.Status != "committed" {
+			t.Fatalf("write Hub: %+v, %v", hubRes, err)
+		}
+		hubID := hubRes.Items[0].NodeID
+
+		targetTblRes, err := f.s.CreateTable(f.ctx, jsontext.Value(`{
+			"path":"/Rework/TargetTbl",
+			"fields":[
+				{"name":"Name","kind":"text","primary":true}
+			]
+		}`), uuid.NewV7().String())
+		if err != nil || targetTblRes.Status != "committed" {
+			t.Fatalf("create TargetTbl: %+v, %v", targetTblRes, err)
+		}
+		targetTblID := targetTblRes.Items[0].NodeID
+		targetRowIns, err := f.s.Insert(f.ctx, jsontext.Value(`"`+string(targetTblID)+`"`), jsontext.Value(`{"rows":[{"Name":"Goal"}]}`), uuid.NewV7().String())
+		if err != nil || targetRowIns.Status != "committed" {
+			t.Fatalf("insert TargetTbl row: %+v, %v", targetRowIns, err)
+		}
+		targetRowID := targetRowIns.Items[0].RowID
+
+		targetFileID := base.NewFileID()
+		now := time.Now().UTC()
+		if err := store.CreateFile(t.Context(), &model.File{
+			ID:               targetFileID,
+			Role:             model.FileRoleManaged,
+			OriginKind:       model.FileOriginLocal,
+			Name:             "diagram.png",
+			Ext:              ".png",
+			Size:             512,
+			MimeType:         "image/png",
+			Status:           model.FileStatusSuccess,
+			PrimaryStorageID: "disk",
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		}); err != nil {
+			t.Fatalf("create managed file: %v", err)
+		}
+
+		bareNodeDoc, err := f.s.WriteFile(f.ctx, model.WorkspaceFileWrite{
+			RequestID:   uuid.NewV7().String(),
+			Path:        "/Rework/BareNode",
+			Content:     "Plain bare node link morning://files/" + string(hubID) + " right here.\n",
+			IfNoneMatch: "*",
+		})
+		if err != nil || bareNodeDoc.Status != "committed" {
+			t.Fatalf("write BareNode: %+v, %v", bareNodeDoc, err)
+		}
+		bareRowDoc, err := f.s.WriteFile(f.ctx, model.WorkspaceFileWrite{
+			RequestID:   uuid.NewV7().String(),
+			Path:        "/Rework/BareRow",
+			Content:     "Plain bare row link morning://tables/" + string(targetTblID) + "/rows/" + string(targetRowID) + ".\n",
+			IfNoneMatch: "*",
+		})
+		if err != nil || bareRowDoc.Status != "committed" {
+			t.Fatalf("write BareRow: %+v, %v", bareRowDoc, err)
+		}
+		bareFileDoc, err := f.s.WriteFile(f.ctx, model.WorkspaceFileWrite{
+			RequestID:   uuid.NewV7().String(),
+			Path:        "/Rework/BareFile",
+			Content:     "Plain bare media link media://" + string(targetFileID) + " inline.\n",
+			IfNoneMatch: "*",
+		})
+		if err != nil || bareFileDoc.Status != "committed" {
+			t.Fatalf("write BareFile: %+v, %v", bareFileDoc, err)
+		}
+		indentedCodeDoc, err := f.s.WriteFile(f.ctx, model.WorkspaceFileWrite{
+			RequestID:   uuid.NewV7().String(),
+			Path:        "/Rework/IndentedCodeOnly",
+			Content:     "Code only:\n\n    morning://files/" + string(hubID) + "\n    morning://tables/" + string(targetTblID) + "/rows/" + string(targetRowID) + "\n    media://" + string(targetFileID) + "\n",
+			IfNoneMatch: "*",
+		})
+		if err != nil || indentedCodeDoc.Status != "committed" {
+			t.Fatalf("write IndentedCodeOnly: %+v, %v", indentedCodeDoc, err)
+		}
+
+		extHostDoc, err := f.s.WriteFile(f.ctx, model.WorkspaceFileWrite{
+			RequestID:   uuid.NewV7().String(),
+			Path:        "/Rework/ExternalHostFile",
+			Content:     "External [Link](https://example.invalid/files/" + string(targetFileID) + ") and bare https://example.invalid/files/" + string(targetFileID) + " and //example.invalid/files/" + string(targetFileID) + " and example.invalid/files/" + string(targetFileID) + ".\n",
+			IfNoneMatch: "*",
+		})
+		if err != nil || extHostDoc.Status != "committed" {
+			t.Fatalf("write ExternalHostFile: %+v, %v", extHostDoc, err)
+		}
+		localPathDoc, err := f.s.WriteFile(f.ctx, model.WorkspaceFileWrite{
+			RequestID:   uuid.NewV7().String(),
+			Path:        "/Rework/LocalPathFile",
+			Content:     "Hosted [Local](/files/" + string(targetFileID) + ") image.\n",
+			IfNoneMatch: "*",
+		})
+		if err != nil || localPathDoc.Status != "committed" {
+			t.Fatalf("write LocalPathFile: %+v, %v", localPathDoc, err)
+		}
+
+		readableDoc, err := f.s.WriteFile(f.ctx, model.WorkspaceFileWrite{
+			RequestID:   uuid.NewV7().String(),
+			Path:        "/Rework/ReadableExcerpt",
+			Content:     "See [Architecture Spec](morning://files/" + string(hubID) + ") before rollout.\n\n```go\nsecretFencedSnippet()\n```\n",
+			IfNoneMatch: "*",
+		})
+		if err != nil || readableDoc.Status != "committed" {
+			t.Fatalf("write ReadableExcerpt: %+v, %v", readableDoc, err)
+		}
+		readableDocID := readableDoc.Items[0].NodeID
+
+		nodeBL, err := f.s.Backlinks(f.ctx, model.WorkspaceBacklinksInput{TargetKind: "node", TargetID: string(hubID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if nodeBL.Total != 2 {
+			t.Fatalf("M2/code: expected 2 node backlinks (BareNode + ReadableExcerpt, excluding IndentedCodeOnly), got %+v", nodeBL.Items)
+		}
+		for _, item := range nodeBL.Items {
+			if item.SourceNodeID == readableDocID {
+				if !strings.Contains(item.Excerpt, "Architecture Spec") || strings.Contains(item.Excerpt, "morning://files/") || strings.Contains(item.Excerpt, "secretFencedSnippet") {
+					t.Fatalf("excerpt readability polish failed: %q", item.Excerpt)
+				}
+			}
+		}
+
+		rowBL, err := f.s.Backlinks(f.ctx, model.WorkspaceBacklinksInput{TargetKind: "row", TargetID: string(targetTblID), TargetRowID: targetRowID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rowBL.Total != 1 || rowBL.Items[0].SourceNodeID != bareRowDoc.Items[0].NodeID {
+			t.Fatalf("M2 bare row: expected [BareRow], got %+v", rowBL.Items)
+		}
+
+		fileBL, err := f.s.Backlinks(f.ctx, model.WorkspaceBacklinksInput{TargetKind: "file", TargetID: string(targetFileID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fileSources := make([]base.WorkspaceNodeID, 0, len(fileBL.Items))
+		for _, item := range fileBL.Items {
+			fileSources = append(fileSources, item.SourceNodeID)
+		}
+		if fileBL.Total != 2 || !slices.Contains(fileSources, bareFileDoc.Items[0].NodeID) || !slices.Contains(fileSources, localPathDoc.Items[0].NodeID) {
+			t.Fatalf("M2/M5 file backlinks: expected [BareFile, LocalPathFile] only (no ExternalHostFile/IndentedCodeOnly), got %+v", fileBL.Items)
+		}
+
+		ftTblRes, err := f.s.CreateTable(f.ctx, jsontext.Value(`{
+			"path":"/Rework/FullTextBoundary",
+			"fields":[
+				{"name":"Title","kind":"text","primary":true},
+				{"name":"Body","kind":"text"}
+			],
+			"fullText":["Title"]
+		}`), uuid.NewV7().String())
+		if err != nil || ftTblRes.Status != "committed" {
+			t.Fatalf("create FullTextBoundary table: %+v, %v", ftTblRes, err)
+		}
+		ftTblID := ftTblRes.Items[0].NodeID
+		ftIns, err := f.s.Insert(f.ctx, jsontext.Value(`"`+string(ftTblID)+`"`), jsontext.Value(`{
+			"rows":[
+				{
+					"Title":"Points to [Row](morning://tables/`+string(targetTblID)+`/rows/`+string(targetRowID)+`)",
+					"Body":"Points to [Table](morning://files/`+string(targetTblID)+`)"
+				}
+			]
+		}`), uuid.NewV7().String())
+		if err != nil || ftIns.Status != "committed" {
+			t.Fatalf("insert FullTextBoundary row: %+v, %v", ftIns, err)
+		}
+		ftRowID := ftIns.Items[0].RowID
+
+		rowQueryM3, err := f.s.Backlinks(f.ctx, model.WorkspaceBacklinksInput{TargetKind: "row", TargetID: string(targetTblID), TargetRowID: targetRowID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hasM3Row := false
+		for _, item := range rowQueryM3.Items {
+			if item.SourceRowID == ftRowID {
+				hasM3Row = true
+			}
+		}
+		if !hasM3Row {
+			t.Fatalf("M3: expected Title row link to appear in row backlinks, got %+v", rowQueryM3.Items)
+		}
+		tableQueryM3Before, err := f.s.Backlinks(f.ctx, model.WorkspaceBacklinksInput{TargetKind: "node", TargetID: string(targetTblID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range tableQueryM3Before.Items {
+			if item.SourceRowID == ftRowID {
+				t.Fatalf("M3: non-fullText Body column leaked into table backlinks: %+v", item)
+			}
+		}
+		ftView, err := f.s.Read(f.ctx, model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: ftTblID}})
+		if err != nil || ftView.Definition == nil {
+			t.Fatalf("read FullTextBoundary table: %+v, %v", ftView, err)
+		}
+		f.editDefinition(ftTblID, func(d *model.TableDefinition) {
+			d.FullText = []base.WorkspaceFieldID{ftView.Definition.Fields[0].ID, ftView.Definition.Fields[1].ID}
+		})
+		tableQueryM3After, err := f.s.Backlinks(f.ctx, model.WorkspaceBacklinksInput{TargetKind: "node", TargetID: string(targetTblID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		foundBodyAfter := false
+		for _, item := range tableQueryM3After.Items {
+			if item.SourceRowID == ftRowID && item.SourceFieldName == "Body" {
+				foundBodyAfter = true
+			}
+		}
+		if !foundBodyAfter {
+			t.Fatalf("M3: expected Body column backlink after enabling Body in fullText, got %+v", tableQueryM3After.Items)
+		}
+
+		vsDoc, err := f.s.WriteFile(f.ctx, model.WorkspaceFileWrite{
+			RequestID:   uuid.NewV7().String(),
+			Path:        "/Rework/ViewScopeRedact",
+			Content:     "Context morning://channels/ch_allowed/sessions/s10 references [Hub](morning://files/" + string(hubID) + ").\n",
+			IfNoneMatch: "*",
+		})
+		if err != nil || vsDoc.Status != "committed" {
+			t.Fatalf("write ViewScopeRedact: %+v, %v", vsDoc, err)
+		}
+		vsDocID := vsDoc.Items[0].NodeID
+		vsPrincipal := &auth.Principal{
+			Subject:            "plugin-user",
+			Kind:               auth.APIKey,
+			APIKeyID:           "plugin-user",
+			WorkspaceRead:      true,
+			ChannelPermissions: []base.ChannelPermission{{ChannelID: "ch_allowed", ReadOnly: true}},
+		}
+		restrictedVSCtx := model.WithViewScope(auth.WithPrincipal(t.Context(), vsPrincipal), &model.ViewScope{
+			Kind:        model.ViewScopeKindPlugin,
+			Principal:   vsPrincipal,
+			Permissions: model.NewPluginPermissionSet([]string{model.PluginPermLibraryRead}),
+		})
+		vsBL, err := f.s.Backlinks(restrictedVSCtx, model.WorkspaceBacklinksInput{TargetKind: "node", TargetID: string(hubID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		foundVSDoc := false
+		for _, item := range vsBL.Items {
+			if item.SourceNodeID == vsDocID {
+				foundVSDoc = true
+				if strings.Contains(item.Excerpt, "ch_allowed") || !strings.Contains(item.Excerpt, "morning://redacted/") {
+					t.Fatalf("M1 ViewScope: expected ch_allowed URI to be redacted under channel-less ViewScope, got %q", item.Excerpt)
+				}
+			}
+		}
+		if !foundVSDoc {
+			t.Fatalf("M1 ViewScope: expected ViewScopeRedact doc in results")
+		}
+
+		m4DocRes, err := f.s.WriteFile(f.ctx, model.WorkspaceFileWrite{
+			RequestID:   uuid.NewV7().String(),
+			Path:        "/Rework/BatchTarget",
+			Content:     "# Batch Target\n",
+			IfNoneMatch: "*",
+		})
+		if err != nil || m4DocRes.Status != "committed" {
+			t.Fatalf("write BatchTarget: %+v, %v", m4DocRes, err)
+		}
+		m4TargetID := m4DocRes.Items[0].NodeID
+		m4TblRes, err := f.s.CreateTable(f.ctx, jsontext.Value(`{
+			"path":"/Rework/BatchRows",
+			"fields":[
+				{"name":"Name","kind":"text","primary":true},
+				{"name":"Body","kind":"text"}
+			]
+		}`), uuid.NewV7().String())
+		if err != nil || m4TblRes.Status != "committed" {
+			t.Fatalf("create BatchRows: %+v, %v", m4TblRes, err)
+		}
+		m4TblID := m4TblRes.Items[0].NodeID
+		var distractorRows []map[string]any
+		for i := range 25 {
+			distractorRows = append(distractorRows, map[string]any{
+				"Name": fmt.Sprintf("Noise %02d", i),
+				"Body": "sample " + string(m4TargetID),
+			})
+		}
+		distractorRows = append(distractorRows, map[string]any{
+			"Name": "Last Link",
+			"Body": "Real [Target](morning://files/" + string(m4TargetID) + ")",
+		})
+		rawBatchPayload, err := json.Marshal(map[string]any{"rows": distractorRows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m4Ins, err := f.s.Insert(f.ctx, jsontext.Value(`"`+string(m4TblID)+`"`), jsontext.Value(rawBatchPayload), uuid.NewV7().String())
+		if err != nil || m4Ins.Status != "committed" {
+			t.Fatalf("insert BatchRows: %+v, %v", m4Ins, err)
+		}
+		lastLinkRowID := m4Ins.Items[len(m4Ins.Items)-1].RowID
+		f.s.backlinkBatchSize = 8
+		m4BL, err := f.s.Backlinks(f.ctx, model.WorkspaceBacklinksInput{TargetKind: "node", TargetID: string(m4TargetID)})
+		f.s.backlinkBatchSize = 0
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m4BL.Total != 1 || len(m4BL.Items) != 1 || m4BL.Items[0].SourceRowID != lastLinkRowID {
+			t.Fatalf("M4: expected trailing Last Link across multi-batch candidate scan with total=1, got %+v", m4BL)
+		}
+
+		sameTSDocRes, err := f.s.WriteFile(f.ctx, model.WorkspaceFileWrite{
+			RequestID:   uuid.NewV7().String(),
+			Path:        "/Rework/SameTSTarget",
+			Content:     "# Same TS\n",
+			IfNoneMatch: "*",
+		})
+		if err != nil || sameTSDocRes.Status != "committed" {
+			t.Fatalf("write SameTSTarget: %+v, %v", sameTSDocRes, err)
+		}
+		sameTSTargetID := sameTSDocRes.Items[0].NodeID
+		sameTSTblRes, err := f.s.CreateTable(f.ctx, jsontext.Value(`{
+			"path":"/Rework/SameTSRows",
+			"fields":[
+				{"name":"Name","kind":"text","primary":true},
+				{"name":"Body","kind":"text"}
+			]
+		}`), uuid.NewV7().String())
+		if err != nil || sameTSTblRes.Status != "committed" {
+			t.Fatalf("create SameTSRows: %+v, %v", sameTSTblRes, err)
+		}
+		sameTSTblID := sameTSTblRes.Items[0].NodeID
+		var tsRows []map[string]any
+		for i := range 9 {
+			tsRows = append(tsRows, map[string]any{
+				"Name": fmt.Sprintf("Row %02d", i),
+				"Body": "Link [Target](morning://files/" + string(sameTSTargetID) + ")",
+			})
+		}
+		rawTSPayload, err := json.Marshal(map[string]any{"rows": tsRows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tsIns, err := f.s.Insert(f.ctx, jsontext.Value(`"`+string(sameTSTblID)+`"`), jsontext.Value(rawTSPayload), uuid.NewV7().String())
+		if err != nil || tsIns.Status != "committed" {
+			t.Fatalf("insert SameTSRows: %+v, %v", tsIns, err)
+		}
+		wantRowIDs := make([]base.WorkspaceRowID, 0, len(tsIns.Items))
+		for _, item := range tsIns.Items {
+			wantRowIDs = append(wantRowIDs, item.RowID)
+		}
+		slices.Sort(wantRowIDs)
+		fixedTime := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+		if err := h.Write().Model(&model.WorkspaceRow{}).Where("table_id = ?", sameTSTblID).Update("updated_at", fixedTime).Error; err != nil {
+			t.Fatalf("pin identical updated_at: %v", err)
+		}
+		gotRowIDs := []base.WorkspaceRowID{}
+		after := ""
+		for pageNum := range 10 {
+			pg, err := f.s.Backlinks(f.ctx, model.WorkspaceBacklinksInput{
+				TargetKind: "node",
+				TargetID:   string(sameTSTargetID),
+				Limit:      2,
+				After:      after,
+			})
+			if err != nil {
+				t.Fatalf("same-timestamp page %d: %v", pageNum, err)
+			}
+			if pg.Total != 9 {
+				t.Fatalf("same-timestamp page %d total=%d want 9", pageNum, pg.Total)
+			}
+			for _, item := range pg.Items {
+				gotRowIDs = append(gotRowIDs, item.SourceRowID)
+			}
+			if !pg.HasMore {
+				break
+			}
+			after = pg.NextAfter
+		}
+		slices.Sort(gotRowIDs)
+		if !slices.Equal(gotRowIDs, wantRowIDs) {
+			t.Fatalf("same-timestamp paginated row IDs = %v, want %v", gotRowIDs, wantRowIDs)
 		}
 	})
 }

@@ -3,7 +3,10 @@ package workspace
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/url"
@@ -33,7 +36,10 @@ const (
 	maxBacklinkExcerpt    = 160
 )
 
-var bareBacklinkURIPattern = regexp.MustCompile(`(?i)(?:morning://(?:files|tables)/[^\s<>'"()\[\]{}]+|media://[^\s<>'"()\[\]{}]+|/files/file_[A-Za-z0-9_-]+)`)
+var (
+	bareBacklinkURIPattern = regexp.MustCompile(`(?i)(?:https?://[^\s<>'"()\[\]{}]+|morning://(?:files|tables)/[^\s<>'"()\[\]{}]+|media://[^\s<>'"()\[\]{}]+|/files/file_[A-Za-z0-9_-]+)`)
+	internalMarkdownLinkRe = regexp.MustCompile(`(?i)!?\[([^\[\]\n]+)\]\(((?:morning://(?:files|tables)/|media://|/files/file_)[^\s()]+)\)`)
+)
 
 type backlinkCursor struct {
 	UpdatedAtNano int64  `json:"u"`
@@ -112,10 +118,6 @@ func (s *Service) Backlinks(ctx context.Context, in model.WorkspaceBacklinksInpu
 		u.viewScope = vs
 		proj := s.projection(u, principal)
 
-		candidates, err := tx.FindBacklinkSearchCandidates(terms, 2000)
-		if err != nil {
-			return err
-		}
 		var relations []model.WorkspaceRelation
 		if in.TargetKind == "node" || in.TargetKind == "row" {
 			relations, err = tx.IncomingRowRelations(base.WorkspaceNodeID(in.TargetID), in.TargetRowID)
@@ -158,8 +160,29 @@ func (s *Service) Backlinks(ctx context.Context, in model.WorkspaceBacklinksInpu
 		if err := s.collectAttachmentBacklinks(u, proj, principal, vs, in, members, putItem); err != nil {
 			return err
 		}
-		if err := s.collectSearchBacklinks(u, proj, principal, vs, in, candidates, putItem); err != nil {
-			return err
+		afterKey := ""
+		batchSize := s.backlinkBatchSize
+		if batchSize <= 0 {
+			batchSize = 2000
+		}
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			candidates, err := tx.FindBacklinkSearchCandidates(terms, afterKey, batchSize)
+			if err != nil {
+				return err
+			}
+			if len(candidates) == 0 {
+				break
+			}
+			if err := s.collectSearchBacklinks(u, proj, principal, vs, in, candidates, putItem); err != nil {
+				return err
+			}
+			if len(candidates) < batchSize {
+				break
+			}
+			afterKey = candidates[len(candidates)-1].Key
 		}
 
 		all := make([]model.WorkspaceBacklinkItem, 0, len(dedup))
@@ -341,16 +364,18 @@ func (s *Service) collectRelationBacklinks(
 			if err != nil {
 				rowTitle = string(row.ID)
 			}
-			rowTitle = redactChannelText(s.redactionKey, principal, rowTitle)
-			excerpt := s.buildRowFallbackExcerpt(t, row, field, principal)
+			rowTitle = redactBacklinkText(s.redactionKey, principal, vs, rowTitle)
+			sourceTitle := redactBacklinkText(s.redactionKey, principal, vs, path.Base(summary.Path))
+			sourceFieldName := redactBacklinkText(s.redactionKey, principal, vs, field.Name)
+			excerpt := s.buildRowFallbackExcerpt(t, row, field, principal, vs)
 			put(model.WorkspaceBacklinkItem{
 				SourceKind:      "row",
 				SourceNodeID:    tableID,
 				SourcePath:      summary.Path,
-				SourceTitle:     path.Base(summary.Path),
+				SourceTitle:     sourceTitle,
 				SourceRowID:     row.ID,
 				SourceRowTitle:  rowTitle,
-				SourceFieldName: field.Name,
+				SourceFieldName: sourceFieldName,
 				ReferenceKind:   "relation",
 				Excerpt:         excerpt,
 				UpdatedAt:       row.UpdatedAt,
@@ -451,16 +476,18 @@ func (s *Service) collectAttachmentBacklinks(
 			if err != nil {
 				rowTitle = string(row.ID)
 			}
-			rowTitle = redactChannelText(s.redactionKey, principal, rowTitle)
-			excerpt := s.buildRowFallbackExcerpt(t, row, field, principal)
+			rowTitle = redactBacklinkText(s.redactionKey, principal, vs, rowTitle)
+			sourceTitle := redactBacklinkText(s.redactionKey, principal, vs, path.Base(summary.Path))
+			sourceFieldName := redactBacklinkText(s.redactionKey, principal, vs, field.Name)
+			excerpt := s.buildRowFallbackExcerpt(t, row, field, principal, vs)
 			put(model.WorkspaceBacklinkItem{
 				SourceKind:      "row",
 				SourceNodeID:    tableID,
 				SourcePath:      summary.Path,
-				SourceTitle:     path.Base(summary.Path),
+				SourceTitle:     sourceTitle,
 				SourceRowID:     row.ID,
 				SourceRowTitle:  rowTitle,
-				SourceFieldName: field.Name,
+				SourceFieldName: sourceFieldName,
 				ReferenceKind:   "attachment",
 				Excerpt:         excerpt,
 				UpdatedAt:       row.UpdatedAt,
@@ -572,9 +599,9 @@ func (s *Service) collectSearchBacklinks(
 		if node.Kind != "document" && node.Kind != "dashboard" {
 			continue
 		}
-		excerpt, matched := s.matchAndExcerpt(node.Content, principal, in)
+		excerpt, matched := s.matchAndExcerpt(node.Content, principal, vs, in)
 		if !matched && node.Description != "" {
-			excerpt, matched = s.matchAndExcerpt(node.Description, principal, in)
+			excerpt, matched = s.matchAndExcerpt(node.Description, principal, vs, in)
 		}
 		if !matched {
 			continue
@@ -583,7 +610,7 @@ func (s *Service) collectSearchBacklinks(
 			SourceKind:    node.Kind,
 			SourceNodeID:  node.ID,
 			SourcePath:    summary.Path,
-			SourceTitle:   redactChannelText(s.redactionKey, principal, node.Name),
+			SourceTitle:   redactBacklinkText(s.redactionKey, principal, vs, node.Name),
 			ReferenceKind: "link",
 			Excerpt:       excerpt,
 			UpdatedAt:     node.UpdatedAt,
@@ -599,7 +626,7 @@ func (s *Service) collectSearchBacklinks(
 		if err != nil {
 			continue
 		}
-		excerpt, matched := s.matchAndExcerpt(node.Description, principal, in)
+		excerpt, matched := s.matchAndExcerpt(node.Description, principal, vs, in)
 		if !matched {
 			continue
 		}
@@ -607,7 +634,7 @@ func (s *Service) collectSearchBacklinks(
 			SourceKind:    "table",
 			SourceNodeID:  node.ID,
 			SourcePath:    summary.Path,
-			SourceTitle:   redactChannelText(s.redactionKey, principal, node.Name),
+			SourceTitle:   redactBacklinkText(s.redactionKey, principal, vs, node.Name),
 			ReferenceKind: "link",
 			Excerpt:       excerpt,
 			UpdatedAt:     node.UpdatedAt,
@@ -624,6 +651,13 @@ func (s *Service) collectSearchBacklinks(
 			continue
 		}
 		def := t.Definition()
+		if len(def.FullText) == 0 {
+			continue
+		}
+		fullTextSet := make(map[base.WorkspaceFieldID]bool, len(def.FullText))
+		for _, fid := range def.FullText {
+			fullTextSet[fid] = true
+		}
 		rows, err := u.WorkspaceRowsByID(tableID, rowIDs)
 		if err != nil {
 			return err
@@ -643,6 +677,9 @@ func (s *Service) collectSearchBacklinks(
 			matchedFieldName := ""
 			matchedExcerpt := ""
 			for _, field := range def.Fields {
+				if !fullTextSet[field.ID] {
+					continue
+				}
 				if field.Kind != "text" && field.Kind != "url" {
 					continue
 				}
@@ -654,9 +691,9 @@ func (s *Service) collectSearchBacklinks(
 				if err := json.Unmarshal(rawVal, &cellStr); err != nil || cellStr == "" {
 					continue
 				}
-				excerpt, matched := s.matchAndExcerpt(cellStr, principal, in)
+				excerpt, matched := s.matchAndExcerpt(cellStr, principal, vs, in)
 				if matched {
-					matchedFieldName = field.Name
+					matchedFieldName = redactBacklinkText(s.redactionKey, principal, vs, field.Name)
 					matchedExcerpt = excerpt
 					break
 				}
@@ -668,12 +705,13 @@ func (s *Service) collectSearchBacklinks(
 			if err != nil {
 				rowTitle = string(row.ID)
 			}
-			rowTitle = redactChannelText(s.redactionKey, principal, rowTitle)
+			rowTitle = redactBacklinkText(s.redactionKey, principal, vs, rowTitle)
+			sourceTitle := redactBacklinkText(s.redactionKey, principal, vs, path.Base(summary.Path))
 			put(model.WorkspaceBacklinkItem{
 				SourceKind:      "row",
 				SourceNodeID:    tableID,
 				SourcePath:      summary.Path,
-				SourceTitle:     path.Base(summary.Path),
+				SourceTitle:     sourceTitle,
 				SourceRowID:     row.ID,
 				SourceRowTitle:  rowTitle,
 				SourceFieldName: matchedFieldName,
@@ -686,10 +724,63 @@ func (s *Service) collectSearchBacklinks(
 	return nil
 }
 
-func (s *Service) buildRowFallbackExcerpt(t *writeTable, row model.WorkspaceRow, refField model.TableField, principal *auth.Principal) string {
+func canReadChannelInBacklink(principal *auth.Principal, vs *model.ViewScope, channelID string) bool {
+	if vs != nil && !vs.CanReadChannel(channelID) {
+		return false
+	}
+	if principal != nil && (principal.IsAdmin() || principal.CanReadChannel(channelID)) {
+		return true
+	}
+	return false
+}
+
+func redactBacklinkChannelURI(key []byte, principal *auth.Principal, vs *model.ViewScope, channelID, rawURI string) (string, bool) {
+	if canReadChannelInBacklink(principal, vs, channelID) {
+		return "", false
+	}
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(rawURI))
+	sum := mac.Sum(nil)
+	return "morning://redacted/" + hex.EncodeToString(sum[:8]), true
+}
+
+func redactBacklinkText(key []byte, principal *auth.Principal, vs *model.ViewScope, text string) string {
+	if vs == nil && principal != nil && principal.IsAdmin() {
+		return text
+	}
+	if !strings.Contains(strings.ToLower(text), "morning://channels/") {
+		return text
+	}
+	return channelURIPattern.ReplaceAllStringFunc(text, func(match string) string {
+		if chID, canonical, ok := parseChannelScopedURI(match); ok {
+			if redacted, isRedacted := redactBacklinkChannelURI(key, principal, vs, chID, canonical); isRedacted {
+				return redacted
+			}
+			return match
+		}
+		trimmed, suffix := splitTrailingURIPunctuation(match)
+		if suffix != "" {
+			if chID, canonical, ok := parseChannelScopedURI(trimmed); ok {
+				if redacted, isRedacted := redactBacklinkChannelURI(key, principal, vs, chID, canonical); isRedacted {
+					return redacted + suffix
+				}
+				return match
+			}
+		}
+		if chID := extractChannelSegment(trimmed); chID != "" {
+			if redacted, isRedacted := redactBacklinkChannelURI(key, principal, vs, chID, trimmed); isRedacted {
+				return redacted + suffix
+			}
+		}
+		return match
+	})
+}
+
+func (s *Service) buildRowFallbackExcerpt(t *writeTable, row model.WorkspaceRow, refField model.TableField, principal *auth.Principal, vs *model.ViewScope) string {
+	redactedRefName := redactBacklinkText(s.redactionKey, principal, vs, refField.Name)
 	cells, err := row.Values.Decode[map[base.WorkspaceFieldID]jsontext.Value]()
 	if err != nil {
-		return truncateRunes(refField.Name, maxBacklinkExcerpt)
+		return truncateRunes(redactedRefName, maxBacklinkExcerpt)
 	}
 	parts := []string{}
 	for _, field := range t.Definition().Fields {
@@ -715,31 +806,60 @@ func (s *Service) buildRowFallbackExcerpt(t *writeTable, row model.WorkspaceRow,
 				}
 			}
 		}
-		redacted := redactChannelText(s.redactionKey, principal, textVal)
-		cleaned := collapseWhitespace(redacted)
+		redactedFieldName := redactBacklinkText(s.redactionKey, principal, vs, field.Name)
+		redactedVal := redactBacklinkText(s.redactionKey, principal, vs, textVal)
+		cleaned := collapseWhitespace(redactedVal)
 		if cleaned != "" {
-			parts = append(parts, field.Name+": "+cleaned)
+			parts = append(parts, collapseWhitespace(redactedFieldName)+": "+cleaned)
 		}
 		if len(parts) >= 2 {
 			break
 		}
 	}
 	if len(parts) == 0 {
-		return truncateRunes(refField.Name, maxBacklinkExcerpt)
+		return truncateRunes(collapseWhitespace(redactedRefName), maxBacklinkExcerpt)
 	}
 	return truncateRunes(strings.Join(parts, " · "), maxBacklinkExcerpt)
 }
 
-func (s *Service) matchAndExcerpt(rawText string, principal *auth.Principal, in model.WorkspaceBacklinksInput) (string, bool) {
+func (s *Service) matchAndExcerpt(rawText string, principal *auth.Principal, vs *model.ViewScope, in model.WorkspaceBacklinksInput) (string, bool) {
 	if rawText == "" {
 		return "", false
 	}
-	redacted := redactChannelText(s.redactionKey, principal, rawText)
+	redacted := redactBacklinkText(s.redactionKey, principal, vs, rawText)
 	start, end, ok := findMatchingBacklinkSpan(redacted, in.TargetKind, in.TargetID, in.TargetRowID)
 	if !ok {
 		return "", false
 	}
-	return excerptAroundSpan(redacted, start, end, maxBacklinkExcerpt), true
+	regionStart, regionEnd := nonFencedCodeRegion(redacted, start, end)
+	segment := redacted[regionStart:regionEnd]
+	readable, adjStart, adjEnd := formatExcerptReadable(segment, start-regionStart, end-regionStart)
+	return excerptAroundSpan(readable, adjStart, adjEnd, maxBacklinkExcerpt), true
+}
+
+type textByteRun struct {
+	start int
+	end   int
+}
+
+func coalesceMarkdownTextRuns(source []byte, segs []mention.MarkdownTextSegment) []textByteRun {
+	if len(segs) == 0 {
+		return nil
+	}
+	runs := make([]textByteRun, 0, len(segs))
+	cur := textByteRun{start: segs[0].Start, end: segs[0].Stop}
+	prevBreak := segs[0].LineBreak
+	for _, seg := range segs[1:] {
+		if !prevBreak && (seg.Start == cur.end || (seg.Start == cur.end+1 && cur.end < len(source) && source[cur.end] == '\\')) {
+			cur.end = seg.Stop
+		} else {
+			runs = append(runs, cur)
+			cur = textByteRun{start: seg.Start, end: seg.Stop}
+		}
+		prevBreak = seg.LineBreak
+	}
+	runs = append(runs, cur)
+	return runs
 }
 
 func findMatchingBacklinkSpan(content, targetKind, targetID string, targetRowID base.WorkspaceRowID) (int, int, bool) {
@@ -751,12 +871,13 @@ func findMatchingBacklinkSpan(content, targetKind, targetID string, targetRowID 
 					return span.Start, span.End, true
 				}
 			}
-			for _, seg := range textSegs {
-				if seg.Start < 0 || seg.Stop > len(content) || seg.Start >= seg.Stop {
+			source := []byte(content)
+			for _, run := range coalesceMarkdownTextRuns(source, textSegs) {
+				if run.start < 0 || run.end > len(content) || run.start >= run.end {
 					continue
 				}
-				if s, e, ok := findBareBacklinkURI(content[seg.Start:seg.Stop], targetKind, targetID, targetRowID); ok {
-					return seg.Start + s, seg.Start + e, true
+				if s, e, ok := findBareBacklinkURI(content[run.start:run.end], targetKind, targetID, targetRowID); ok {
+					return run.start + s, run.start + e, true
 				}
 			}
 		}
@@ -773,15 +894,16 @@ func findNonCodeBacklinkSpan(content, targetKind, targetID string, targetRowID b
 	)
 	tree := p.Parse(text.NewReader(source))
 	foundStart, foundEnd := -1, -1
+	var textSegs []mention.MarkdownTextSegment
 	_ = ast.Walk(tree, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if !entering || foundStart >= 0 {
-			if foundStart >= 0 {
-				return ast.WalkStop, nil
-			}
+		if !entering {
 			return ast.WalkContinue, nil
 		}
+		if foundStart >= 0 {
+			return ast.WalkStop, nil
+		}
 		switch node := n.(type) {
-		case *ast.CodeBlock, *ast.FencedCodeBlock, *ast.HTMLBlock, *ast.CodeSpan, *ast.RawHTML:
+		case *ast.CodeBlock, *ast.FencedCodeBlock, *ast.HTMLBlock, *ast.CodeSpan, *ast.RawHTML, *ast.Link, *ast.Image:
 			return ast.WalkSkipChildren, nil
 		case *ast.AutoLink:
 			raw := string(node.URL(source))
@@ -795,10 +917,11 @@ func findNonCodeBacklinkSpan(content, targetKind, targetID string, targetRowID b
 		case *ast.Text:
 			seg := node.Segment
 			if seg.Start >= 0 && seg.Stop <= len(source) && seg.Start < seg.Stop {
-				if s, e, ok := findBareBacklinkURI(content[seg.Start:seg.Stop], targetKind, targetID, targetRowID); ok {
-					foundStart, foundEnd = seg.Start+s, seg.Start+e
-					return ast.WalkStop, nil
-				}
+				textSegs = append(textSegs, mention.MarkdownTextSegment{
+					Start:     seg.Start,
+					Stop:      seg.Stop,
+					LineBreak: node.SoftLineBreak() || node.HardLineBreak(),
+				})
 			}
 		}
 		return ast.WalkContinue, nil
@@ -806,13 +929,29 @@ func findNonCodeBacklinkSpan(content, targetKind, targetID string, targetRowID b
 	if foundStart >= 0 {
 		return foundStart, foundEnd, true
 	}
+	for _, run := range coalesceMarkdownTextRuns(source, textSegs) {
+		if run.start < 0 || run.end > len(content) || run.start >= run.end {
+			continue
+		}
+		if s, e, ok := findBareBacklinkURI(content[run.start:run.end], targetKind, targetID, targetRowID); ok {
+			return run.start + s, run.start + e, true
+		}
+	}
 	return 0, 0, false
+}
+
+func isHostOrPathPrevByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == '-' || b == '~' || b == ':' || b == '/'
 }
 
 func findBareBacklinkURI(segment, targetKind, targetID string, targetRowID base.WorkspaceRowID) (int, int, bool) {
 	matches := bareBacklinkURIPattern.FindAllStringIndex(segment, -1)
 	for _, loc := range matches {
-		candidate, _ := splitTrailingURIPunctuation(segment[loc[0]:loc[1]])
+		raw := segment[loc[0]:loc[1]]
+		if strings.HasPrefix(raw, "/files/") && loc[0] > 0 && isHostOrPathPrevByte(segment[loc[0]-1]) {
+			continue
+		}
+		candidate, _ := splitTrailingURIPunctuation(raw)
 		if hrefMatchesBacklinkTarget(candidate, targetKind, targetID, targetRowID) {
 			return loc[0], loc[0] + len(candidate), true
 		}
@@ -837,9 +976,15 @@ func hrefMatchesBacklinkTarget(rawHref, targetKind, targetID string, targetRowID
 			ref, err := mediaref.Parse(href)
 			return err == nil && base.FileID(ref.FileID) == base.FileID(targetID)
 		}
+		if strings.HasPrefix(href, "//") {
+			return false
+		}
 		u, err := url.Parse(href)
-		if err == nil && strings.HasPrefix(u.Path, "/files/") {
-			candidate := strings.TrimPrefix(u.Path, "/files/")
+		if err != nil || u.Scheme != "" || u.Host != "" {
+			return false
+		}
+		if after, ok := strings.CutPrefix(u.Path, "/files/"); ok {
+			candidate := after
 			if seg, _, _ := strings.Cut(candidate, "/"); seg == targetID {
 				return true
 			}
@@ -848,6 +993,130 @@ func hrefMatchesBacklinkTarget(rawHref, targetKind, targetID string, targetRowID
 	default:
 		return false
 	}
+}
+
+func parseFenceMarker(line string) (byte, int, bool) {
+	trimmed := strings.TrimRight(line, "\r\n")
+	i := 0
+	for i < len(trimmed) && i < 3 && trimmed[i] == ' ' {
+		i++
+	}
+	if i >= len(trimmed) {
+		return 0, 0, false
+	}
+	ch := trimmed[i]
+	if ch != '`' && ch != '~' {
+		return 0, 0, false
+	}
+	n := 0
+	for i+n < len(trimmed) && trimmed[i+n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	rest := trimmed[i+n:]
+	if ch == '`' && strings.ContainsRune(rest, '`') {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func isClosingFence(line string, fenceChar byte, fenceLen int) bool {
+	trimmed := strings.TrimRight(line, "\r\n")
+	i := 0
+	for i < len(trimmed) && i < 3 && trimmed[i] == ' ' {
+		i++
+	}
+	n := 0
+	for i+n < len(trimmed) && trimmed[i+n] == fenceChar {
+		n++
+	}
+	if n < fenceLen {
+		return false
+	}
+	return strings.TrimSpace(trimmed[i+n:]) == ""
+}
+
+func nonFencedCodeRegion(content string, matchStart, matchEnd int) (int, int) {
+	regionStart := 0
+	regionEnd := len(content)
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
+	offset := 0
+	for offset < len(content) {
+		nl := strings.IndexByte(content[offset:], '\n')
+		lineEnd := len(content)
+		if nl >= 0 {
+			lineEnd = offset + nl + 1
+		}
+		line := content[offset:lineEnd]
+		if !inFence {
+			if ch, n, ok := parseFenceMarker(line); ok {
+				inFence = true
+				fenceChar = ch
+				fenceLen = n
+				if offset >= matchEnd {
+					regionEnd = offset
+					break
+				}
+			}
+		} else {
+			if isClosingFence(line, fenceChar, fenceLen) {
+				inFence = false
+				if lineEnd <= matchStart {
+					regionStart = lineEnd
+				}
+			}
+		}
+		offset = lineEnd
+	}
+	if regionStart > matchStart {
+		regionStart = matchStart
+	}
+	if regionEnd < matchEnd {
+		regionEnd = matchEnd
+	}
+	return regionStart, regionEnd
+}
+
+func formatExcerptReadable(segment string, matchStart, matchEnd int) (string, int, int) {
+	locs := internalMarkdownLinkRe.FindAllStringSubmatchIndex(segment, -1)
+	if len(locs) == 0 {
+		return segment, matchStart, matchEnd
+	}
+	var b strings.Builder
+	b.Grow(len(segment))
+	adjStart, adjEnd := matchStart, matchEnd
+	cursor := 0
+	for _, loc := range locs {
+		fullStart, fullEnd := loc[0], loc[1]
+		labelStart, labelEnd := loc[2], loc[3]
+		label := strings.TrimSpace(segment[labelStart:labelEnd])
+		if label == "" {
+			continue
+		}
+		b.WriteString(segment[cursor:fullStart])
+		outStart := b.Len()
+		b.WriteString(label)
+		outEnd := b.Len()
+		delta := (outEnd - outStart) - (fullEnd - fullStart)
+		if matchStart >= fullStart && matchEnd <= fullEnd {
+			adjStart = outStart
+			adjEnd = outEnd
+		} else {
+			if fullEnd <= matchStart {
+				adjStart += delta
+				adjEnd += delta
+			} else if fullStart < matchEnd {
+				adjEnd += delta
+			}
+		}
+		cursor = fullEnd
+	}
+	b.WriteString(segment[cursor:])
+	return b.String(), adjStart, adjEnd
 }
 
 func collapseWhitespace(s string) string {

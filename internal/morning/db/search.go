@@ -367,8 +367,8 @@ type SearchBacklinkCandidate struct {
 	RowID  base.WorkspaceRowID  `gorm:"column:row_id"`
 }
 
-// FindBacklinkSearchCandidates recalls Library search objects matching all encoded lexical terms via FTS5 or GIN tsvector.
-func (w *WorkspaceTx) FindBacklinkSearchCandidates(terms []string, limit int) ([]SearchBacklinkCandidate, error) {
+// FindBacklinkSearchCandidates recalls one key-ordered batch of Library search objects matching all encoded lexical terms via FTS5 or GIN tsvector.
+func (w *WorkspaceTx) FindBacklinkSearchCandidates(terms []string, afterKey string, limit int) ([]SearchBacklinkCandidate, error) {
 	if len(terms) == 0 {
 		return nil, nil
 	}
@@ -386,20 +386,22 @@ func (w *WorkspaceTx) FindBacklinkSearchCandidates(terms []string, limit int) ([
 FROM search_objects o
 JOIN search_fragments f ON f.object_key = o.key
 WHERE o.kind IN ('document', 'dashboard', 'row', 'table')
+  AND (? = '' OR o.key > ?)
   AND f.vector @@ to_tsquery('simple', ?)
 ORDER BY o.key
 LIMIT ?`
-		args = []any{strings.Join(encoded, " & "), limit}
+		args = []any{afterKey, afterKey, strings.Join(encoded, " & "), limit}
 	} else {
 		sql = `SELECT DISTINCT o.key, o.kind, o.node_id, o.row_id
 FROM search_fts
 JOIN search_fragments f ON f.id = search_fts.rowid
 JOIN search_objects o ON o.key = f.object_key
 WHERE o.kind IN ('document', 'dashboard', 'row', 'table')
+  AND (? = '' OR o.key > ?)
   AND search_fts MATCH ?
 ORDER BY o.key
 LIMIT ?`
-		args = []any{strings.Join(encoded, " AND "), limit}
+		args = []any{afterKey, afterKey, strings.Join(encoded, " AND "), limit}
 	}
 	rows := []SearchBacklinkCandidate{}
 	err := w.tx.Raw(sql, args...).Scan(&rows).Error

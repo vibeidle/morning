@@ -37,6 +37,7 @@ type Service struct {
 	autoIndexPolicy     AutoIndexPolicy
 	autoIndexClock      time.Time
 	sessionExpander     func(context.Context, *auth.Principal, []string) ([]string, error)
+	backlinkBatchSize   int
 }
 
 // SetSessionExpander injects a read-only helper that expands authorized account identity URIs
