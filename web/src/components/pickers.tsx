@@ -236,6 +236,10 @@ export function StringListInput({ value, onChange, placeholder, id, pattern }: {
           value={text}
           aria-invalid={invalid || undefined}
           placeholder={placeholder}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          autoComplete="off"
           onChange={(e) => (setText(e.target.value), setInvalid(false))}
           onKeyDown={(e) => {
             if (e.key === "Enter") {

@@ -669,8 +669,8 @@ export interface paths {
         put: operations["updateChannel"];
         post?: never;
         /**
-         * Delete an offline remote Channel
-         * @description Administrator only. Local and online remote Channels cannot be deleted. Supports disabled and undecided remote Channels. When requireDetached=true, returns 409 Conflict unless the Channel is currently detached (no live route and no active direct-peer offer).
+         * Delete an offline Channel
+         * @description Administrator only. Deletes an offline local or remote Channel; online Channels return 409 Conflict. For enabled managed local Agent Channels, atomically disables the Agent and stops its supervisor before deleting. By default clears L1 directory cache, freezes L2 identity snapshots, writes a tombstone, and retains L2 archived entities and local message backup; pass deleteEntities=true to deep-purge L2 entities/labels/relations and deleteBackup=true to remove local message backup files. When requireDetached=true for a remote Channel, returns 409 Conflict unless detached.
          */
         delete: operations["deleteRemoteChannel"];
         options?: never;
@@ -751,6 +751,26 @@ export interface paths {
          * @description Read a synced contact by Channel and source business key; deleted items return 404. displayName uses the source's synced value; groups lists only synced group memberships and group nicknames, not all source groups. Read the cache by default; flush=1 refreshes only this contact without scanning or refreshing groups; unknown scalar values use zero values.
          */
         get: operations["getContact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/{channelID}/delete-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Channel delete preview
+         * @description Administrator only. Returns deterministic online/remote/local-agent status, directory and identity counts, local backup footprint, and affected automations, webhooks, and pending outbox items before deleting a Channel.
+         */
+        get: operations["getChannelDeletePreview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -981,6 +1001,26 @@ export interface paths {
          *     Discover session.list inputSchema.properties.filter through the Channel tools endpoint. Explicitly declared groupID/contactID keys match literal, case-sensitive associations before paging; both keys use AND. Undeclared association keys return 400, never an empty successful page. Keep the same filter when continuing a cursor; changing it returns 400.
          */
         get: operations["listSourceSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/{channelID}/sessions/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List matching Channel sessions
+         * @description Lightweight single-channel session lookup merging local backup sessions, L1 directory contacts and groups (with remark and pinyin matching), and a bounded online first-page fallback when needed. Requires read permission on the target Channel.
+         */
+        get: operations["searchSourceSessions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2167,8 +2207,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List local coding agents
-         * @description Administrator only. Returns the supported manageable local coding agents (claude, codex, pi, agy) in fixed order with detected source paths, persisted enabled flags, allocated Channel IDs, and live supervision state. Reading this resource never creates agent directories or indexes history.
+         * List local agents
+         * @description Administrator only. Returns the supported manageable local agents (claude, codex, pi, agy) in fixed order with detected source paths, persisted enabled flags, allocated Channel IDs, and live supervision state. Reading this resource never creates agent directories or indexes history.
          */
         get: operations["listLocalAgents"];
         put?: never;
@@ -2188,8 +2228,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Update a local coding agent
-         * @description Administrator only. Enables or stops the supervised collector process for one local coding agent (claude, codex, pi, or agy). Enabling allocates a dedicated Channel if absent, locks the shared local accountID on first enable, and starts a lower-priority supervised child under MORNING_HOME/agents/<agent>; re-enabling a failed child retries startup. Disabling stops only that agent's child and retains its Channel identity and index database on disk. Cookie writes require same-origin protection.
+         * Update a local agent
+         * @description Administrator only. Enables or stops the supervised collector process for one local agent (claude, codex, pi, or agy). Enabling allocates a dedicated Channel if absent, locks the shared local accountID on first enable, and starts a lower-priority supervised child under MORNING_HOME/agents/<agent>; re-enabling a failed child retries startup. Disabling stops only that agent's child and retains its Channel identity and index database on disk. Cookie writes require same-origin protection.
          */
         put: operations["updateLocalAgent"];
         post?: never;
@@ -6288,6 +6328,24 @@ export interface components {
             /** @description Title is an optional display title; the host still draws the Channel name. */
             title?: string;
         };
+        "http.ChannelDeletePreviewResp": {
+            affectedAutomations?: components["schemas"]["http.AffectedItemResp"][];
+            affectedOutbox?: components["schemas"]["http.AffectedItemResp"][];
+            affectedWebhooks?: components["schemas"]["http.AffectedItemResp"][];
+            backupBytes?: number;
+            contactsCount?: number;
+            /** @enum {string} */
+            detachedReason?: "source_removed" | "withdrawn";
+            groupsCount?: number;
+            hasActiveRemoteOffer?: boolean;
+            hasBackup?: boolean;
+            identitiesCount?: number;
+            impact?: components["schemas"]["http.ChannelImpactCountsResp"];
+            localAgent?: boolean;
+            localAgentEnabled?: boolean;
+            online?: boolean;
+            remote?: boolean;
+        };
         "http.ChannelIconResp": {
             /** @enum {string} */
             mode?: "stroke" | "fill";
@@ -8467,7 +8525,7 @@ export interface components {
             sourcePath?: string;
             /** @description Supported reports whether local background collection is supported on the host OS. */
             supported: boolean;
-            /** @description Title is the default display title for this local coding agent. */
+            /** @description Title is the default display title for this local agent. */
             title: string;
         };
         "http.LocalAgentsResp": {
@@ -10579,13 +10637,25 @@ export interface components {
             kv: components["schemas"]["http.PluginRuntimeKVEntryResp"][];
             name: string;
         };
-        "http.PluginScanFindingResp": {
-            /** @description Category classifies the static finding type. */
-            category: string;
-            /** @description File is the package-relative path of the finding. */
+        "http.PluginScanFindingLocationResp": {
+            /** @description File is the package-relative path of the occurrence. */
             file: string;
             /** @description Line is the 1-indexed line number when applicable. */
             line?: number;
+            /** @description Snippet is a bounded excerpt of the matched line. */
+            snippet?: string;
+        };
+        "http.PluginScanFindingResp": {
+            /** @description Category classifies the static finding type. */
+            category: string;
+            /** @description Count is the total deduplicated occurrence count for this finding. */
+            count?: number;
+            /** @description File is the package-relative path of the first occurrence. */
+            file: string;
+            /** @description Line is the 1-indexed line number of the first occurrence when applicable. */
+            line?: number;
+            /** @description Locations lists sorted, deduplicated file/line occurrences. */
+            locations?: components["schemas"]["http.PluginScanFindingLocationResp"][];
             /** @description Message describes the finding. */
             message: string;
             /**
@@ -10593,8 +10663,10 @@ export interface components {
              * @enum {string}
              */
             severity: "warn" | "note";
-            /** @description Snippet is a bounded excerpt of the matched line. */
+            /** @description Snippet is a bounded excerpt of the first matched line. */
             snippet?: string;
+            /** @description Target is the normalized aggregation key (for example an external hostname or binary path). */
+            target?: string;
         };
         "http.PluginServiceResp": {
             argv: string[];
@@ -11840,6 +11912,41 @@ export interface components {
             /** @description SessionIDs is an exact list of source session IDs; empty means all sessions in the Channel (optionally narrowed by labels). */
             sessionIDs?: string[];
         };
+        "http.SessionSearchItemResp": {
+            /** @description Content is the optional latest message preview text. */
+            content?: string;
+            /** @description ID is the source session ID within the Channel. */
+            id: string;
+            /**
+             * @description Kind indicates whether the matched session is a group or contact chat when known.
+             * @enum {string}
+             */
+            kind?: "group" | "contact";
+            /**
+             * Format: date-time
+             * @description LastMessageTime is the latest known activity timestamp; zero means unknown.
+             */
+            lastMessageTime?: string;
+            /** @description Name is the display name from online session, backup, or directory. */
+            name?: string;
+            /** @description Remark is the optional directory remark for the matched contact or group. */
+            remark?: string;
+            /**
+             * @description Source indicates which backing store produced this item.
+             * @enum {string}
+             */
+            source: "online" | "backup" | "directory";
+        };
+        "http.SessionSearchResp": {
+            /** @description ChannelID is the Channel resource ID searched. */
+            channelID: string;
+            /** @description HasMore indicates additional matching sessions may exist beyond the returned limit. */
+            hasMore?: boolean;
+            /** @description Items contains matched sessions ordered by relevance and recency. */
+            items: components["schemas"]["http.SessionSearchItemResp"][];
+            /** @description Total is the exact deduplicated match count when no backing source was truncated. */
+            total?: number;
+        };
         "http.SessionsResp": {
             /** @description ChannelID is the Channel ID allocated by morning; source data does not determine this ownership. */
             channelID?: string;
@@ -12412,6 +12519,18 @@ export interface components {
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.ChannelAccessResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_ChannelDeletePreviewResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.ChannelDeletePreviewResp"];
             /** @description Message is an optional result description. */
             message?: string;
         };
@@ -14068,6 +14187,18 @@ export interface components {
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.SessionResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_SessionSearchResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.SessionSearchResp"];
             /** @description Message is an optional result description. */
             message?: string;
         };
@@ -19040,7 +19171,10 @@ export interface operations {
     callFunction: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional call_ UUIDv7 TypeID; invalid returns 400; response headers return the actual value */
+                "X-Call-ID"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -19054,6 +19188,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description Actual call ID */
+                    "X-Call-ID"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -19465,12 +19601,16 @@ export interface operations {
     deleteRemoteChannel: {
         parameters: {
             query?: {
-                /** @description When true, require the Channel to be detached before deletion (returns 409 if recovered) */
+                /** @description When true, require a remote Channel to be detached before deletion (returns 409 if recovered) */
                 requireDetached?: boolean;
+                /** @description When true, also permanently delete L2 identities, labels, person links, and relations for this Channel */
+                deleteEntities?: boolean;
+                /** @description When true (local Channels only), also delete the local message backup directory on disk */
+                deleteBackup?: boolean;
             };
             header?: never;
             path: {
-                /** @description Remote Channel ID */
+                /** @description Channel ID */
                 channelID: string;
             };
             cookie?: never;
@@ -19486,7 +19626,7 @@ export interface operations {
                     "application/json": components["schemas"]["http.Response"];
                 };
             };
-            /** @description Invalid Channel ID or local Channel cannot be deleted */
+            /** @description Invalid Channel ID */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -19504,7 +19644,7 @@ export interface operations {
                     "application/json": components["schemas"]["http.Response"];
                 };
             };
-            /** @description Channel is online or no longer detached */
+            /** @description Channel is online, local Agent supervisor cannot be stopped, or remote Channel is no longer detached */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19812,6 +19952,73 @@ export interface operations {
                 };
             };
             /** @description Business or storage failure; do not blindly retry writes */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    getChannelDeletePreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel ID */
+                channelID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_ChannelDeletePreviewResp"];
+                };
+            };
+            /** @description Invalid Channel ID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Channel not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -20789,6 +20996,79 @@ export interface operations {
                 };
             };
             /** @description Business or storage failure; do not blindly retry writes */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    searchSourceSessions: {
+        parameters: {
+            query?: {
+                /** @description Keyword matching session name, ID, remark, pinyin, or preview; empty returns recent sessions */
+                q?: string;
+                /** @description Maximum number of items to return */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description morning Channel resource ID */
+                channelID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_SessionSearchResp"];
+                };
+            };
+            /** @description Invalid query parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Principal lacks resource permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Business or storage failure */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -25574,7 +25854,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Local coding agent key */
+                /** @description Local agent key */
                 agent: "claude" | "codex" | "pi" | "agy";
             };
             cookie?: never;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import type { AvailableModel, Schemas } from "./api";
-import { expandAvailableModels, hasExecutableLLMCandidate, matchExpandedModel } from "./models";
+import { expandAvailableModels, groupTilePresets, hasExecutableLLMCandidate, matchExpandedModel, matchProviderPreset } from "./models";
 
 function makeInfo(
   id: string,
@@ -312,5 +312,32 @@ describe("hasExecutableLLMCandidate", () => {
         "b/org/m",
       ),
     ).toBe(false);
+  });
+});
+
+describe("groupTilePresets and matchProviderPreset", () => {
+  const samplePresets: Schemas["http.ModelPresetResp"][] = [
+    { id: "magpie", name: "Magpie", protocol: "openai-completions", baseURLs: ["http://127.0.0.1:3425/v1"], keyRequired: false, canListModels: true, compat: {} },
+    { id: "ollama", name: "Ollama", protocol: "openai-completions", baseURLs: ["http://127.0.0.1:11434/v1"], keyRequired: false, canListModels: true, compat: {} },
+    { id: "openrouter", name: "OpenRouter", protocol: "openai-completions", baseURLs: ["https://openrouter.ai/api/v1"], keyRequired: true, canListModels: true, compat: {} },
+    { id: "new-api", name: "New API", protocol: "openai-completions", baseURLs: [], keyRequired: true, canListModels: true, compat: {} },
+    { id: "openai", name: "OpenAI", protocol: "openai-responses", baseURLs: ["https://api.openai.com/v1"], keyRequired: true, canListModels: true, compat: {} },
+    { id: "anthropic", name: "Anthropic", protocol: "anthropic-messages", baseURLs: ["https://api.anthropic.com/v1"], keyRequired: true, canListModels: true, compat: {} },
+    { id: "custom-completions", name: "Custom OpenAI", protocol: "openai-completions", baseURLs: [], keyRequired: false, canListModels: true, compat: {} },
+  ];
+
+  it("places Local first, merges OpenRouter into Cloud providers, and removes relays & new-api", () => {
+    const groups = groupTilePresets(samplePresets);
+    expect(groups.map((g) => g.key)).toEqual(["local", "vendors"]);
+    expect(groups[0].items.map((p) => p.id)).toEqual(["magpie", "ollama"]);
+    expect(groups[1].items.map((p) => p.id)).toEqual(["openai", "anthropic", "openrouter"]);
+    expect(groups.flatMap((g) => g.items).some((p) => p.id === "new-api" || p.id.startsWith("custom-"))).toBe(false);
+  });
+
+  it("matches presets by name, ID, and aliases (e.g. claude -> Anthropic)", () => {
+    const anthropic = samplePresets.find((p) => p.id === "anthropic")!;
+    expect(matchProviderPreset(anthropic, "claude", "Anthropic")).toBe(true);
+    expect(matchProviderPreset(anthropic, "anthropic", "Anthropic")).toBe(true);
+    expect(matchProviderPreset(anthropic, "gpt", "Anthropic")).toBe(false);
   });
 });

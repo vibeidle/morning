@@ -34,7 +34,7 @@ morning-plugin-<platform>/
 | Layer | Owns | Does Not Own |
 | --- | --- | --- |
 | **Engine (`<platform>-engine`)** | Upstream protocol connection(s), local SQLite/media storage, `pkg/channel` yamux tunnel & tools, optional embedded `ui://` Channel View, local control IPC server, `ctl` CLI (including `ctl update check\|apply`) | morning host lifecycle supervision or plugin manifest packaging |
-| **Admin Plugin (`plugin/`)** | Installing and updating `<platform>-engine`, supervising the singleton daemon via `morning.exec.{startService,stopService,listServices}`, overview dashboard (engine status, connection pipeline, version, storage, account summary), account onboarding/management UI, proxy, storage cleanup, and optional `channel.header` shortcut action (only add a Doctor screen when the plugin depends on external host tools/environment) | Protocol sync loops, direct SQLite writes, or secret persistence |
+| **Admin Plugin (`plugin/`)** | Installing and updating `<platform>-engine`, supervising the singleton daemon via `morning.exec.{startService,stopService,listServices}`, overview dashboard (engine status, connection pipeline, version, storage, account summary), account onboarding/management UI, proxy, and storage cleanup (only add a Doctor screen when the plugin depends on external host tools/environment) | Protocol sync loops, direct SQLite writes, or secret persistence |
 
 ### Independent Versioning & Compatibility Floors
 

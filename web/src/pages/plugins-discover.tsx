@@ -138,6 +138,10 @@ export default function PluginsDiscoverPage() {
               placeholder={pt("DiscoverInputPlaceholder")}
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              autoComplete="off"
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                   e.preventDefault();

@@ -24,7 +24,7 @@ export function channelPlatformActions(
     {
       label: channelsText.tools,
       icon: Wrench,
-      link: { to: "/channels/$channelID/tools", params: { channelID } },
+      link: { to: "/ai/tools", search: { channel: channelID } },
       disabled: current === "tools",
     },
   ];

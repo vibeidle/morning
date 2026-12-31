@@ -3,6 +3,7 @@ package scan
 import (
 	"bytes"
 	"cmp"
+	"encoding/json/jsontext"
 	"net/url"
 	"path"
 	"regexp"
@@ -24,9 +25,9 @@ const (
 	CategoryBinaryFile            = "binary_file"
 	CategoryPrivilegedDeclaration = "privileged_declaration"
 
-	maxFindings        = 200
-	maxFindingsPerFile = 25
-	maxSnippetRunes    = 120
+	maxFindings            = 200
+	maxLocationsPerFinding = 20
+	maxSnippetRunes        = 120
 )
 
 // ManifestSummary carries declared privilege facts from plugin.json for static summary reporting.
@@ -45,18 +46,29 @@ type ManifestSummary struct {
 
 // Input holds the non-ignored package files and manifest summary to scan deterministically.
 type Input struct {
-	Files    map[string][]byte
-	Manifest ManifestSummary
+	Files       map[string][]byte
+	Manifest    ManifestSummary
+	ManifestRaw []byte
 }
 
-// Finding represents one deterministic static security fact with file/line location and truncated snippet.
+// FindingLocation represents one specific file/line occurrence of an aggregated finding.
+type FindingLocation struct {
+	File    string `json:"file"`
+	Line    int    `json:"line,omitempty"`
+	Snippet string `json:"snippet,omitempty"`
+}
+
+// Finding represents one deterministic static security fact with aggregated count and locations.
 type Finding struct {
-	Severity string `json:"severity"`
-	Category string `json:"category"`
-	File     string `json:"file"`
-	Line     int    `json:"line,omitempty"`
-	Snippet  string `json:"snippet,omitempty"`
-	Message  string `json:"message"`
+	Severity  string            `json:"severity"`
+	Category  string            `json:"category"`
+	File      string            `json:"file"`
+	Line      int               `json:"line,omitempty"`
+	Snippet   string            `json:"snippet,omitempty"`
+	Message   string            `json:"message"`
+	Count     int               `json:"count,omitempty"`
+	Target    string            `json:"target,omitempty"`
+	Locations []FindingLocation `json:"locations,omitempty"`
 }
 
 // Result contains all findings and the sorted deduplicated list of external hostnames detected.
@@ -77,6 +89,17 @@ var (
 		".woff": true, ".woff2": true, ".ttf": true, ".otf": true, ".eot": true,
 		".mp3": true, ".mp4": true, ".webm": true, ".ogg": true, ".wav": true,
 	}
+	codeFileExts = map[string]bool{
+		".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".mts": true, ".cts": true,
+		".jsx": true, ".tsx": true, ".sh": true, ".bash": true, ".zsh": true, ".ps1": true,
+		".bat": true, ".cmd": true, ".py": true, ".rb": true, ".go": true, ".rs": true,
+		".c": true, ".h": true, ".cpp": true, ".java": true, ".php": true, ".pl": true,
+		".lua": true, ".html": true, ".htm": true, ".css": true, ".svg": true, ".json": true,
+		".yaml": true, ".yml": true, ".toml": true, ".xml": true, ".sql": true, ".wasm": true,
+	}
+	docFileExts = map[string]bool{
+		".md": true, ".markdown": true, ".txt": true, ".rst": true, ".adoc": true,
+	}
 	ignoredNetworkHosts = map[string]bool{
 		"localhost":                  true,
 		"127.0.0.1":                  true,
@@ -89,27 +112,91 @@ var (
 	}
 )
 
+type findingGroupKey struct {
+	severity string
+	category string
+	key      string
+}
+
+type findingLocKey struct {
+	file string
+	line int
+}
+
+type findingGroup struct {
+	finding  Finding
+	seenLocs map[findingLocKey]struct{}
+}
+
+func groupKeyForFinding(f Finding) findingGroupKey {
+	switch f.Category {
+	case CategoryExternalNetwork:
+		return findingGroupKey{severity: f.Severity, category: f.Category, key: f.Target}
+	case CategoryCredentials, CategoryDynamicEval, CategoryDownloadExec, CategoryHiddenChars:
+		return findingGroupKey{severity: f.Severity, category: f.Category, key: f.Message}
+	default:
+		return findingGroupKey{severity: f.Severity, category: f.Category, key: f.Message + "\x00" + f.File}
+	}
+}
+
 // Scan inspects all non-ignored package files and manifest declarations without network or LLM calls.
 func Scan(input Input) Result {
-	var findings []Finding
+	groups := make(map[findingGroupKey]*findingGroup)
 	domainsSet := map[string]struct{}{}
 	addFinding := func(f Finding) {
-		if len(findings) >= maxFindings {
+		f.Snippet = sanitizeSnippet(f.Snippet)
+		gk := groupKeyForFinding(f)
+		grp, exists := groups[gk]
+		if !exists {
+			if len(groups) >= maxFindings {
+				return
+			}
+			grp = &findingGroup{
+				finding: Finding{
+					Severity: f.Severity,
+					Category: f.Category,
+					File:     f.File,
+					Line:     f.Line,
+					Snippet:  f.Snippet,
+					Message:  f.Message,
+					Target:   f.Target,
+				},
+				seenLocs: make(map[findingLocKey]struct{}),
+			}
+			groups[gk] = grp
+		}
+		lk := findingLocKey{file: f.File, line: f.Line}
+		if _, dup := grp.seenLocs[lk]; dup {
 			return
 		}
-		f.Snippet = sanitizeSnippet(f.Snippet)
-		findings = append(findings, f)
+		grp.seenLocs[lk] = struct{}{}
+		grp.finding.Count++
+		if len(grp.finding.Locations) < maxLocationsPerFinding {
+			grp.finding.Locations = append(grp.finding.Locations, FindingLocation{
+				File:    f.File,
+				Line:    f.Line,
+				Snippet: f.Snippet,
+			})
+		}
 	}
 
 	scanManifestSummary(input.Manifest, addFinding)
 
 	paths := make([]string, 0, len(input.Files))
+	hasManifestFile := false
 	for p := range input.Files {
 		if !IsIgnoredPackagePath(p) {
 			paths = append(paths, p)
+			if isManifestFile(p) {
+				hasManifestFile = true
+			}
 		}
 	}
 	slices.Sort(paths)
+
+	if len(input.ManifestRaw) > 0 && !hasManifestFile {
+		scanTextFile("plugin.json", string(input.ManifestRaw), domainsSet, addFinding)
+	}
 
 	for _, relPath := range paths {
 		data := input.Files[relPath]
@@ -128,6 +215,7 @@ func Scan(input Input) Result {
 				Category: CategoryBinaryFile,
 				File:     relPath,
 				Line:     0,
+				Target:   relPath,
 				Message:  msg,
 			})
 			continue
@@ -135,12 +223,30 @@ func Scan(input Input) Result {
 		scanTextFile(relPath, string(data), domainsSet, addFinding)
 	}
 
+	findings := make([]Finding, 0, len(groups))
+	for _, grp := range groups {
+		f := grp.finding
+		slices.SortFunc(f.Locations, func(a, b FindingLocation) int {
+			return cmp.Or(
+				cmp.Compare(a.File, b.File),
+				cmp.Compare(a.Line, b.Line),
+			)
+		})
+		if len(f.Locations) > 0 {
+			f.File = f.Locations[0].File
+			f.Line = f.Locations[0].Line
+			f.Snippet = f.Locations[0].Snippet
+		}
+		findings = append(findings, f)
+	}
+
 	slices.SortFunc(findings, func(a, b Finding) int {
 		return cmp.Or(
 			cmp.Compare(severityRank(a.Severity), severityRank(b.Severity)),
+			cmp.Compare(categoryRank(a.Category), categoryRank(b.Category)),
+			cmp.Compare(a.Target, b.Target),
 			cmp.Compare(a.File, b.File),
 			cmp.Compare(a.Line, b.Line),
-			cmp.Compare(a.Category, b.Category),
 			cmp.Compare(a.Message, b.Message),
 		)
 	})
@@ -162,6 +268,64 @@ func severityRank(sev string) int {
 		return 0
 	}
 	return 1
+}
+
+func categoryRank(cat string) int {
+	switch cat {
+	case CategoryPrivilegedDeclaration:
+		return 0
+	case CategoryHiddenChars:
+		return 1
+	case CategoryDownloadExec:
+		return 2
+	case CategoryDynamicEval:
+		return 3
+	case CategoryCredentials:
+		return 4
+	case CategoryBinaryFile:
+		return 5
+	case CategoryExternalNetwork:
+		return 6
+	default:
+		return 7
+	}
+}
+
+func normalizeScanPath(relPath string) string {
+	cleaned := strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/")
+	cleaned = strings.TrimPrefix(cleaned, "./")
+	cleaned = strings.TrimPrefix(cleaned, "/")
+	return cleaned
+}
+
+func isDocFile(relPath string) bool {
+	lower := strings.ToLower(normalizeScanPath(relPath))
+	if lower == "" {
+		return false
+	}
+	if strings.HasPrefix(lower, "docs/") {
+		return docFileExts[path.Ext(lower)]
+	}
+	base := path.Base(lower)
+	if (strings.HasPrefix(base, "readme") || strings.HasPrefix(base, "changelog") || strings.HasPrefix(base, "contributing")) && strings.HasSuffix(base, ".md") {
+		return true
+	}
+	if base == "license" || base == "licenses" {
+		return true
+	}
+	if strings.HasPrefix(base, "license.") ||
+		strings.HasPrefix(base, "license-") ||
+		strings.HasPrefix(base, "license_") ||
+		strings.HasPrefix(base, "licenses.") ||
+		strings.HasPrefix(base, "licenses-") ||
+		strings.HasPrefix(base, "licenses_") {
+		return !codeFileExts[path.Ext(base)]
+	}
+	return false
+}
+
+func isManifestFile(relPath string) bool {
+	return strings.EqualFold(normalizeScanPath(relPath), "plugin.json")
 }
 
 func scanManifestSummary(m ManifestSummary, emit func(Finding)) {
@@ -313,21 +477,15 @@ func extractExternalHost(rawURL string) string {
 }
 
 func scanTextFile(relPath, content string, domains map[string]struct{}, emit func(Finding)) {
-	fileCount := 0
-	record := func(f Finding) {
-		if fileCount >= maxFindingsPerFile {
-			return
-		}
-		fileCount++
-		emit(f)
-	}
+	docOnly := isDocFile(relPath)
+	manifestFile := isManifestFile(relPath)
 	lines := strings.Split(content, "\n")
 	for idx, rawLine := range lines {
 		lineNo := idx + 1
 		line := strings.TrimSuffix(rawLine, "\r")
 
 		if lineHasHiddenRune(line, lineNo) {
-			record(Finding{
+			emit(Finding{
 				Severity: SeverityWarn,
 				Category: CategoryHiddenChars,
 				File:     relPath,
@@ -336,7 +494,7 @@ func scanTextFile(relPath, content string, domains map[string]struct{}, emit fun
 				Message:  "Hidden zero-width, bidi override, or tag Unicode character detected",
 			})
 		} else if hiddenInstructionPattern.MatchString(line) {
-			record(Finding{
+			emit(Finding{
 				Severity: SeverityWarn,
 				Category: CategoryHiddenChars,
 				File:     relPath,
@@ -346,8 +504,12 @@ func scanTextFile(relPath, content string, domains map[string]struct{}, emit fun
 			})
 		}
 
+		if docOnly {
+			continue
+		}
+
 		if credentialPattern.MatchString(line) {
-			record(Finding{
+			emit(Finding{
 				Severity: SeverityWarn,
 				Category: CategoryCredentials,
 				File:     relPath,
@@ -358,7 +520,7 @@ func scanTextFile(relPath, content string, domains map[string]struct{}, emit fun
 		}
 
 		if downloadExecPattern.MatchString(line) {
-			record(Finding{
+			emit(Finding{
 				Severity: SeverityWarn,
 				Category: CategoryDownloadExec,
 				File:     relPath,
@@ -368,24 +530,27 @@ func scanTextFile(relPath, content string, domains map[string]struct{}, emit fun
 			})
 		}
 
-		for _, match := range externalURLPattern.FindAllString(line, -1) {
-			host := extractExternalHost(match)
-			if host == "" {
-				continue
+		if !manifestFile {
+			for _, match := range externalURLPattern.FindAllString(line, -1) {
+				host := extractExternalHost(match)
+				if host == "" {
+					continue
+				}
+				domains[host] = struct{}{}
+				emit(Finding{
+					Severity: SeverityNote,
+					Category: CategoryExternalNetwork,
+					File:     relPath,
+					Line:     lineNo,
+					Snippet:  line,
+					Target:   host,
+					Message:  "External network host referenced: " + host,
+				})
 			}
-			domains[host] = struct{}{}
-			record(Finding{
-				Severity: SeverityNote,
-				Category: CategoryExternalNetwork,
-				File:     relPath,
-				Line:     lineNo,
-				Snippet:  match,
-				Message:  "External network host referenced: " + host,
-			})
 		}
 
 		if dynamicEvalPattern.MatchString(line) {
-			record(Finding{
+			emit(Finding{
 				Severity: SeverityWarn,
 				Category: CategoryDynamicEval,
 				File:     relPath,
@@ -394,13 +559,55 @@ func scanTextFile(relPath, content string, domains map[string]struct{}, emit fun
 				Message:  "Dynamic code evaluation pattern detected",
 			})
 		} else if !strings.Contains(strings.ToLower(line), "data:image/") && largeBase64Pattern.MatchString(line) {
-			record(Finding{
+			emit(Finding{
 				Severity: SeverityNote,
 				Category: CategoryDynamicEval,
 				File:     relPath,
 				Line:     lineNo,
 				Snippet:  line,
 				Message:  "Large embedded base64 payload detected",
+			})
+		}
+	}
+	if manifestFile {
+		scanManifestJSONStrings(relPath, content, lines, emit)
+	}
+}
+
+func scanManifestJSONStrings(relPath, content string, lines []string, emit func(Finding)) {
+	dec := jsontext.NewDecoder(strings.NewReader(content))
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return
+		}
+		if tok.Kind() != '"' {
+			continue
+		}
+		val := tok.String()
+		endOffset := min(int(dec.InputOffset()), len(content))
+		lineNo := strings.Count(content[:endOffset], "\n") + 1
+		snippet := val
+		if lineNo >= 1 && lineNo <= len(lines) {
+			snippet = strings.TrimSuffix(lines[lineNo-1], "\r")
+		}
+		if lineHasHiddenRune(val, 2) {
+			emit(Finding{
+				Severity: SeverityWarn,
+				Category: CategoryHiddenChars,
+				File:     relPath,
+				Line:     lineNo,
+				Snippet:  snippet,
+				Message:  "Hidden zero-width, bidi override, or tag Unicode character detected",
+			})
+		} else if hiddenInstructionPattern.MatchString(val) {
+			emit(Finding{
+				Severity: SeverityWarn,
+				Category: CategoryHiddenChars,
+				File:     relPath,
+				Line:     lineNo,
+				Snippet:  snippet,
+				Message:  "Suspicious hidden instruction comment detected",
 			})
 		}
 	}

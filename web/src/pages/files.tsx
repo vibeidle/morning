@@ -6,7 +6,7 @@ import { LoadMore, SearchInput, StatusBadge, TableSkeleton, Td, Th } from "@/com
 import { classifyFilePreview, FilePreviewDrawer, FileTypeIcon, fileTypeShortLabel, storageDisplayName } from "@/components/files/file-preview-drawer";
 import { PageHeader } from "@/components/layout/app-layout";
 import { useMediaRetry } from "@/lib/media-retry";
-import { ConfirmRowAction, MenuRow, RowMenu } from "@/components/object-list";
+import { ConfirmRowAction, MenuRow, RowMenu, shouldIgnoreRowClick } from "@/components/object-list";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { EmptyState, LoadError, Spinner, Timestamp } from "@/components/ui/display";
@@ -510,7 +510,11 @@ export default function FilesPage() {
                         key={f.id}
                         data-file-id={f.id}
                         menu={!!f.id}
-                        className={cn("h-10", active && "bg-active")}
+                        className={cn("h-10 cursor-pointer", active && "bg-active")}
+                        onClick={(event) => {
+                          if (!f.id || shouldIgnoreRowClick(event)) return;
+                          setSelectedID(f.id);
+                        }}
                       >
                         <Td className="max-w-0 py-1.5">
                           <div data-row-title className="flex min-w-0 items-center gap-2.5">
@@ -518,7 +522,7 @@ export default function FilesPage() {
                             <button
                               type="button"
                               onClick={() => f.id && setSelectedID(f.id)}
-                              className="min-w-0 truncate text-left font-medium after:absolute after:inset-0"
+                              className="min-w-0 truncate text-left font-medium hover:underline"
                               title={displayName}
                             >
                               {displayName}

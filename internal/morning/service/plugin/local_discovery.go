@@ -195,6 +195,7 @@ func (s *Service) reconcileDiskPackages(ctx context.Context, tryLock bool) error
 		var manifestJSON sqltype.JSON
 		digest := ""
 		var secretKeys sqltype.JSON
+		var pinnedPages sqltype.JSON
 		origin := model.PluginOriginLocal
 		var source model.PluginSource
 		var forkedFromJSON sqltype.JSON
@@ -204,6 +205,7 @@ func (s *Service) reconcileDiskPackages(ctx context.Context, tryLock bool) error
 				manifestJSON = encoded
 				digest = bundleDigest(b)
 				_, secretKeys, _, _ = reconcileSecretKeys(nil, b.Manifest.ConfigSchema, sqltype.JSON{}, sqltype.JSON{})
+				pinnedPages, _ = s.defaultPinnedPagesJSON(ctx, b.Manifest.UI)
 				origin, source, forkedFromJSON, warnReason = recoverDirMeta(fullPath, dirName, digest)
 			}
 		}
@@ -214,17 +216,18 @@ func (s *Service) reconcileDiskPackages(ctx context.Context, tryLock bool) error
 			}
 		}
 		row := model.PluginPackage{
-			Name:           dirName,
-			Epoch:          uuid.NewV7().String(),
-			Enabled:        false,
-			Origin:         origin,
-			Manifest:       manifestJSON,
-			Digest:         digest,
-			SecretKeysJSON: secretKeys,
-			ForkedFromJSON: forkedFromJSON,
-			Source:         source,
-			CreatedAt:      now,
-			UpdatedAt:      now,
+			Name:            dirName,
+			Epoch:           uuid.NewV7().String(),
+			Enabled:         false,
+			Origin:          origin,
+			Manifest:        manifestJSON,
+			Digest:          digest,
+			PinnedPagesJSON: pinnedPages,
+			SecretKeysJSON:  secretKeys,
+			ForkedFromJSON:  forkedFromJSON,
+			Source:          source,
+			CreatedAt:       now,
+			UpdatedAt:       now,
 		}
 		var inserted bool
 		if insertErr := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {

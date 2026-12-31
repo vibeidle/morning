@@ -21,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -1097,6 +1098,7 @@ func finalizeFlexibleFiles(rawFiles map[string][]byte, ignored int) (model.Plugi
 	if err := decodeManifest(manifestBytes, &bundle.Manifest); err != nil {
 		return bundle, ignored, err
 	}
+	bundle.ManifestRaw = slices.Clone(manifestBytes)
 	return bundle, ignored, nil
 }
 
@@ -1317,5 +1319,6 @@ func archiveBundle(ctx context.Context, data []byte, github bool, subdir string)
 	if err := decodeManifest(manifest, &bundle.Manifest); err != nil {
 		return bundle, ignored, err
 	}
+	bundle.ManifestRaw = slices.Clone(manifest)
 	return bundle, ignored, nil
 }

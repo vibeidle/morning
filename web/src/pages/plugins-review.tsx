@@ -6,7 +6,6 @@ import {
   Bot,
   Check,
   ChevronsUpDown,
-  Info,
   LayoutDashboard,
   ListChecks,
   MoreHorizontal,
@@ -20,7 +19,6 @@ import { toast } from "sonner";
 import { Page, PageHeader } from "@/components/layout/page";
 import {
   hostPageLabel,
-  localizeScanFindingMessage,
   permissionMeta,
   PluginIconTile,
   riskHint,
@@ -28,6 +26,7 @@ import {
   SegmentedControl,
   slotLabel,
 } from "@/components/plugins/plugin-ui-meta";
+import { PluginScanFindingsList } from "@/components/plugins/scan-findings";
 import { Button } from "@/components/ui/button";
 import { Badge, LoadError, Skeleton } from "@/components/ui/display";
 import { Checkbox } from "@/components/ui/form";
@@ -39,7 +38,6 @@ import {
   isArchiveSpec,
   isCommitSHA,
   isIncompatibleMorningVersion,
-  isWarningScanFinding,
   parseGitHubSpec,
   parsePluginSourceInput,
   PERMISSION_ORDER,
@@ -50,6 +48,7 @@ import {
 } from "@/lib/plugin-helpers";
 import { adminSettingsQuery } from "@/lib/admin-queries";
 import {
+  isDeprecatedActionPlacement,
   localizePluginText,
   localizePluginTitle,
   pluginCatalogQuery,
@@ -86,15 +85,15 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
   const [docTab, setDocTab] = useState<"readme" | "changelog">("readme");
   const [versionPickerOpen, setVersionPickerOpen] = useState(false);
   const [rememberedSubdir, setRememberedSubdir] = useState("");
-  const [selectedChoice, setSelectedChoice] = useState<{ kind: "channel" | "pinned"; value: string }>(() => {
+  const [selectedChoice, setSelectedChoice] = useState<{ kind: "channel" | "version"; value: string }>(() => {
     const gh = parseGitHubSpec(initialSource);
     if (gh) {
       if ((gh.isTreeUrl && !gh.isPinnedTreeRef) || !gh.ref) return { kind: "channel", value: "" };
-      if (RELEASE_SEMVER_RE.test(gh.ref) || isCommitSHA(gh.ref)) return { kind: "pinned", value: gh.ref };
+      if (RELEASE_SEMVER_RE.test(gh.ref) || isCommitSHA(gh.ref)) return { kind: "version", value: gh.ref };
       return { kind: "channel", value: gh.ref };
     }
     const ref = specRefOf(initialSource);
-    if (ref && RELEASE_SEMVER_RE.test(ref)) return { kind: "pinned", value: ref };
+    if (ref && RELEASE_SEMVER_RE.test(ref)) return { kind: "version", value: ref };
     if (ref) return { kind: "channel", value: ref };
     return { kind: "channel", value: "latest" };
   });
@@ -231,12 +230,12 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
         client.POST("/api/v1/plugins/install", { body }),
       );
       const standalonePageIDs = (preview.pages ?? []).filter((p) => !p.replaces).map((p) => p.id);
-      if (effectivePin && standalonePageIDs.length > 0) {
+      if (standalonePageIDs.length > 0) {
         try {
           await unwrap(
             client.PUT("/api/v1/plugins/{name}/pin", {
               params: { path: { name: installed.name } },
-              body: { pinnedPages: standalonePageIDs },
+              body: { pinnedPages: effectivePin ? standalonePageIDs : [] },
             }),
           );
         } catch (pinErr) {
@@ -323,12 +322,13 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
         sub: preview.panels.map((p) => `${p.title} (${slotLabel(p.slot)})`).join("、"),
       });
     }
-    if (preview.actions?.length) {
+    const visibleActions = (preview.actions ?? []).filter((a) => !isDeprecatedActionPlacement(a.placement));
+    if (visibleActions.length) {
       includesRows.push({
         key: "actions",
         Icon: MoreHorizontal,
-        text: formatMessage(pt("ContentsActions"), { count: preview.actions.length }),
-        sub: preview.actions.map((a) => `${a.title} (${slotLabel(a.placement)})`).join("、"),
+        text: formatMessage(pt("ContentsActions"), { count: visibleActions.length }),
+        sub: visibleActions.map((a) => `${a.title} (${slotLabel(a.placement)})`).join("、"),
       });
     }
     if (preview.skills?.length) {
@@ -411,7 +411,7 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
     systemSettingsQuery.data?.version,
   );
 
-  const selectVersionOrChannel = (next: { kind: "channel" | "pinned"; value: string }) => {
+  const selectVersionOrChannel = (next: { kind: "channel" | "version"; value: string }) => {
     if (effectiveSubdir && !rememberedSubdir) {
       setRememberedSubdir(effectiveSubdir);
     }
@@ -692,14 +692,16 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                         className="flex h-8 w-full items-center gap-2 rounded-control border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <span className="font-medium text-foreground">
-                          {effectiveSelectedChoice.kind === "pinned"
+                          {effectiveSelectedChoice.kind === "version"
                             ? (isCommitSHA(effectiveSelectedChoice.value)
                                 ? formatRevisionLabel(effectiveSelectedChoice.value)
                                 : (effectiveSelectedChoice.value || preview.version))
                             : (effectiveSelectedChoice.value || pt("TrackDefaultBranch"))}
                         </span>
                         <span className="flex-1 text-left font-mono text-xs text-muted-foreground">
-                          {effectiveSelectedChoice.kind === "pinned" ? pt("TrackPinned") : preview.version}
+                          {effectiveSelectedChoice.kind === "version"
+                            ? (isCommitSHA(effectiveSelectedChoice.value) ? preview.version : "")
+                            : preview.version}
                         </span>
                         <ChevronsUpDown className="size-3.5 text-muted-foreground" aria-hidden />
                       </button>
@@ -738,23 +740,23 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
 
                           {versionEntries.length > 0 && (
                             <>
-                              <div className="mt-1 px-2 py-1 text-[11px] font-medium text-faint">
-                                {pt("ReviewVersionGroupPin")}
-                              </div>
+                              {channelEntries.length > 0 && (
+                                <div className="my-1 border-t border-border-subtle" />
+                              )}
                               {versionEntries.map((entry) => {
-                                const selected = effectiveSelectedChoice.kind === "pinned" && effectiveSelectedChoice.value === entry.version;
+                                const selected = effectiveSelectedChoice.kind === "version" && effectiveSelectedChoice.value === entry.version;
                                 return (
                                   <button
                                     key={`ver:${entry.version}`}
                                     type="button"
                                     role="option"
                                     aria-selected={selected}
-                                    onClick={() => selectVersionOrChannel({ kind: "pinned", value: entry.version })}
+                                    onClick={() => selectVersionOrChannel({ kind: "version", value: entry.version })}
                                     className="flex min-h-[30px] w-full items-center gap-2 rounded-control px-2 text-sm hover:bg-hover"
                                   >
                                     <span className="font-mono">{entry.version}</span>
                                     <span className="flex-1 text-left text-xs text-muted-foreground">
-                                      {entry.publishedAt ? entry.publishedAt.slice(0, 10) : pt("TrackPinned")}
+                                      {entry.publishedAt ? entry.publishedAt.slice(0, 10) : ""}
                                     </span>
                                     {selected && <Check className="size-3.5" />}
                                   </button>
@@ -870,27 +872,8 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                       );
                     })
                   )}
-                  {(preview.findings ?? []).map((f, idx) => {
-                    const isWarning = isWarningScanFinding(f);
-                    return (
-                      <li key={idx} className="flex items-start gap-2.5 text-sm">
-                        {isWarning ? (
-                          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                        ) : (
-                          <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className={cn(isWarning ? "font-medium text-foreground" : "text-muted-foreground")}>
-                            {localizeScanFindingMessage(f.message)}
-                          </div>
-                          <div className="font-mono text-xs text-muted-foreground wrap-anywhere">
-                            {f.file}{f.line ? `:${f.line}` : ""}
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
                   {!perms.includes("net") &&
+                    !(preview.findings ?? []).some((f) => f.category === "external_network") &&
                     ((preview.domains?.length ?? 0) > 0 || (preview.approvedCapabilities?.domains?.length ?? 0) > 0) && (
                       <li className="flex items-start gap-2.5 text-sm">
                         <AlertTriangle className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -903,6 +886,10 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                       </li>
                     )}
                 </ul>
+
+                {(preview.findings?.length ?? 0) > 0 && (
+                  <PluginScanFindingsList findings={preview.findings} className="mt-1" />
+                )}
               </div>
 
               {includesRows.length > 0 && (

@@ -5,7 +5,7 @@ Repository guide for contributors and coding agents working on `github.com/vibei
 ## Repository overview
 - Single Go 1.27 binary with embedded React/TypeScript console (`web/src`); desktop shell in `internal/desktop`; public libraries in `pkg/`.
 - Supported databases: SQLite and PostgreSQL 18.
-- Authoritative contracts live in code, `docs/ui/form-spec.md`, `internal/morning/docs/openapi.json`, `web/src/lib/schema.d.ts`, `.golangci.yml`, `web/eslint.config.cjs`, `tools/nativecheck`, and `scripts/test-runner`.
+- Authoritative contracts live in code, `docs/ui/form-spec.md` (enforced by `web/src/components/settings/settings-page-layout.tsx` and `web/src/components/ui/design-contract.test.tsx`), `internal/morning/docs/openapi.json`, `web/src/lib/schema.d.ts`, `.golangci.yml`, `web/eslint.config.cjs`, `tools/nativecheck`, and `scripts/test-runner`.
 
 ## Public compatibility boundaries (v0.x)
 - **Channel protocol v1 (`docs/channel/openapi.json`, `pkg/channel`) and plugin manifest / Release Manifest v1 specs (`docs/plugins/`)**: evolve backward-compatibly; record any contract change in the PR description and Release Notes.

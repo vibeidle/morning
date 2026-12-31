@@ -165,6 +165,7 @@ type ChannelToolService interface {
 type ChannelConversationService interface {
 	GetSession(ctx context.Context, id base.ChannelID, key string) (model.Session, error)
 	ListSessions(ctx context.Context, id base.ChannelID, after, before, filter string, limit int) (model.SessionPage, error)
+	SearchSessions(ctx context.Context, id base.ChannelID, q string, limit int) (model.SessionSearchResult, error)
 	ListMessages(ctx context.Context, id base.ChannelID, q model.MessageQuery) (model.MessagePage, error)
 	SearchChannelMessages(ctx context.Context, id base.ChannelID, q model.MessageSearchQuery) (model.MessageSearchResult, error)
 	SearchMessages(ctx context.Context, q model.MessageSearchQuery) (model.MessageSearchResult, error)

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { assistantChinese } from "../src/locales/assistant";
 import { channelsChinese } from "../src/locales/channels";
 import { chatChinese } from "../src/locales/chat";
+import { formatMessage } from "../src/locales/format-message";
 import { workspaceChinese as labels } from "../src/locales/workspace";
 import { MODEL_URL } from "./env";
 import { emitSource, login, uniq } from "./helpers";
@@ -13,11 +14,17 @@ test("receives messages from an online Channel and replies after login", async (
   await page.getByRole("button", { name: labels.ShellSettings, exact: true }).click();
   await page.getByRole("navigation", { name: labels.ShellSettings, exact: true }).getByRole("link", { name: labels.ShellChannels, exact: true }).click();
   const main = page.getByRole("main");
-  const channelLink = page.getByRole("link", { name: "Example Channel", exact: true });
-  const channelInfoLink = page.getByRole("link", { name: `${channelsChinese.channelInfo}: Example Channel`, exact: true });
-  const row = main.locator("div").filter({ has: channelLink }).filter({ has: channelInfoLink }).last();
+  const channelInfoLink = page.getByRole("link", { name: "Example Channel", exact: true });
+  const openChannelLink = page.getByRole("link", {
+    name: formatMessage(channelsChinese.openChannelAction, { name: "Example Channel" }),
+    exact: true,
+  });
+  const row = main.locator("div").filter({ has: channelInfoLink }).filter({ has: openChannelLink }).last();
   await expect(row.getByText(channelsChinese.online, { exact: true })).toBeVisible();
-  await row.getByRole("link", { name: "Example Channel", exact: true }).click();
+  await row.getByRole("link", {
+    name: formatMessage(channelsChinese.openChannelAction, { name: "Example Channel" }),
+    exact: true,
+  }).click();
   await page.getByRole("navigation", { name: labels.ShellMainNavigation }).getByRole("link", { name: "Example Channel", exact: true }).click();
   await page.getByRole("link", { name: /Example room/ }).click();
   await expect(page.getByRole("heading", { name: "Example room" })).toBeVisible();

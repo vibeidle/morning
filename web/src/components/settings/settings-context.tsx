@@ -51,12 +51,18 @@ export const settingsLinks = {
 
 export type SettingsLeaf = keyof typeof settingsLinks;
 
-/** settingsLeaf matches management routes without classifying Channel details or plugin views as Settings. */
+/** settingsLeaf matches management routes without classifying live Channel views or plugin views as Settings. */
 export function settingsLeaf(pathname: string): SettingsLeaf | undefined {
   const path = pathname.replace(/\/$/, "");
+  if (/^\/channels\/[^/]+\/info$/.test(path)) return "channels";
   if (path === "/ai/mcp" || /^\/ai\/mcp\/.+$/.test(path)) return "mcp";
-  if (/^\/webhooks\/[^/]+$/.test(path)) return "webhooks";
-  if (/^\/admin\/remotes\/[^/]+$/.test(path)) return "remotes";
+  if (path === "/ai/models" || /^\/ai\/models\/.+$/.test(path)) return "models";
+  if (path === "/ai/skills" || /^\/ai\/skills\/.+$/.test(path)) return "skills";
+  if (path === "/ai/tools" || /^\/ai\/tools\/.+$/.test(path)) return "tools";
+  if (path === "/webhooks" || /^\/webhooks\/.+$/.test(path)) return "webhooks";
+  if (path === "/admin/storage" || /^\/admin\/storage\/.+$/.test(path)) return "storage";
+  if (path === "/admin/apikeys" || /^\/admin\/apikeys\/.+$/.test(path)) return "apikeys";
+  if (path === "/admin/remotes" || /^\/admin\/remotes\/.+$/.test(path)) return "remotes";
   if (path === "/settings/plugins/discover" || path === "/settings/plugins/review") return "plugins-discover";
   if (path === "/settings/plugins/settings") return "plugins-settings";
   if (path === "/settings/plugins" || /^\/settings\/plugins\/installed\/[^/]+$/.test(path) || path === "/plugins") {

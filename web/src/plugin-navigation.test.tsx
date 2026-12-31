@@ -60,9 +60,16 @@ function setup(admin = true, href = "/") {
     pkg("local.default", { digest: DEFAULT_SHA, pages: [{ id: "main", title: "local.default" }] }),
     { ...pkg("morning.fixture", { digest: FIXTURE_SHA, pages: [{ id: "main", title: "morning.fixture", icon: { name: "unknown-icon" } }] }), builtin: true },
   ];
-  const get = vi.spyOn(client, "GET").mockImplementation(async (endpoint) => {
+  const get = vi.spyOn(client, "GET").mockImplementation(async (endpoint, input?: { params?: { path?: { name?: string } } }) => {
     if (endpoint === "/api/v1/me") return ok({ kind: "apikey", admin, channelPermissions: [] });
     if (endpoint === "/api/v1/plugins") return ok({ items: packages });
+    if (endpoint === "/api/v1/plugins/{name}") {
+      const target = packages.find(row => row.name === input?.params?.path?.name);
+      if (!target) {
+        return { data: { code: "not_found", message: "not found" }, response: new Response(null, { status: 404 }) };
+      }
+      return ok({ ...target, tools: [], permissions: [], hooks: [], tables: [], automationGroups: [], standaloneRules: [], skills: [] });
+    }
     if (endpoint === "/api/v1/views/plugins") return ok({ items: [], sidebarOrder: [] });
     if (endpoint === "/api/v1/plugin-settings") return ok({ checkUpdatesEnabled: true, defaultAutoUpdate: "manual", pinNewPagesDefault: true, sidebarOrder: [], replacementOrder: {} });
     if (endpoint === "/api/v1/plugins/jobs") return ok({ items: [] });
@@ -136,7 +143,8 @@ it("shows only enabled plugin pages in sidebar order with Lucide and sanitized S
   await screen.findByRole("button", { name: "local.alpha" });
   const pooled = screen.getByTitle(iframeTitle);
   expect(pooled.closest("[data-plugin-active='false']")).not.toBeNull();
-  fireEvent.keyDown(screen.getByRole("button", { name: "local.alpha 的更多操作" }), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("button", { name: "local.alpha" }));
+  fireEvent.keyDown(await screen.findByRole("button", { name: pluginsChinese.MoreActions }), { key: "ArrowDown" });
   fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "打开页面" }));
   expect((await screen.findByTitle(iframeTitle)).getAttribute("src")).toBe(`/api/v1/views/plugin/local.alpha/board/${ALPHA_SHA}?scheme=light`);
   expect(screen.getByTitle(iframeTitle).closest("[data-plugin-active='true']")).not.toBeNull();
@@ -160,7 +168,8 @@ it("refreshes the sidebar after assistant completion and lifecycle mutations", a
   fireEvent.click(screen.getByRole("switch", { name: "启用 local.alpha" }));
   await waitFor(() => expect(nav.queryByRole("link", { name: "Alpha Board" })).not.toBeNull());
 
-  fireEvent.keyDown(screen.getByRole("button", { name: "local.alpha 的更多操作" }), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("button", { name: "local.alpha" }));
+  fireEvent.keyDown(await screen.findByRole("button", { name: pluginsChinese.MoreActions }), { key: "ArrowDown" });
   fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "卸载" }));
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "卸载" }));
   await waitFor(() => expect(nav.queryByRole("link", { name: "Alpha Board" })).toBeNull());

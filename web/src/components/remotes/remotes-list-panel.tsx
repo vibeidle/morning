@@ -4,13 +4,12 @@ import { AlertTriangle, HelpCircle, KeyRound, Link2, MoreHorizontal, Plus, Refre
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { CopyButton } from "@/components/common";
-import { ConnectDeviceDialog, RemoteAliasDialog, useRemotesCopy } from "@/components/remotes/connect-device-dialog";
+import { RemoteAliasDialog, useRemotesCopy } from "@/components/remotes/connect-device-dialog";
 import { DisconnectDialog } from "@/components/remotes/disconnect-dialog";
 import { ImpactMatrixDialog } from "@/components/remotes/impact-matrix-dialog";
 import { RemoveDeviceDialog } from "@/components/remotes/remove-device-dialog";
-import { APIKeyFormDialog } from "@/components/settings/api-key-dialogs";
 import { Button } from "@/components/ui/button";
-import { Badge, LoadError, Skeleton, Spinner, type Tone } from "@/components/ui/display";
+import { Badge, LoadError, Skeleton, type Tone } from "@/components/ui/display";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
 import { adminAPIKeysSummaryQuery, adminKeys, adminSettingsQuery } from "@/lib/admin-queries";
 import { client, errorMessage, unwrap, type APIKey } from "@/lib/api";
@@ -25,7 +24,6 @@ import {
   isLocalRestoreClaim,
   isRemoteIdentityChanged,
   isRemotePaused,
-  previewRemoteReplace,
   readLastRemovedReceipt,
   remoteDisplayName,
   remoteHost,
@@ -34,7 +32,6 @@ import {
   remoteVisualStatus,
   sharedToPeerSummary,
   writeLastRemovedReceipt,
-  type IdentityChangeCandidate,
   type LastRemovedReceipt,
   type RemoteDevice,
   type RemoteVisualStatus,
@@ -134,12 +131,7 @@ export function RemotesPanel() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
-  const [connectOpen, setConnectOpen] = useState(false);
-  const [connectInitialURL, setConnectInitialURL] = useState<string | undefined>();
-  const [allowOpen, setAllowOpen] = useState(false);
   const [impactOpen, setImpactOpen] = useState(false);
-  const [updateKeyTarget, setUpdateKeyTarget] = useState<RemoteDevice | undefined>();
-  const [replacePreviewTarget, setReplacePreviewTarget] = useState<{ remote: RemoteDevice; candidate: IdentityChangeCandidate } | undefined>();
   const [aliasTarget, setAliasTarget] = useState<RemoteDevice | undefined>();
   const [disconnectTarget, setDisconnectTarget] = useState<RemoteDevice | undefined>();
   const [removeTarget, setRemoveTarget] = useState<RemoteDevice | undefined>();
@@ -173,17 +165,6 @@ export function RemotesPanel() {
     },
     refreshLiveRemotes,
   );
-
-  const replacePreview = useMutation({
-    mutationFn: async (device: RemoteDevice) => {
-      const candidate = await previewRemoteReplace(device.id);
-      return { remote: device, candidate };
-    },
-    onSuccess: (result) => {
-      setReplacePreviewTarget(result);
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
 
   const reconnect = useMutation({
     mutationFn: (device: RemoteDevice) =>
@@ -259,19 +240,17 @@ export function RemotesPanel() {
           </Button>
           {!isEmpty && (
             <>
-              <Button size="sm" variant="outline" onClick={() => setAllowOpen(true)}>
-                <KeyRound aria-hidden className="size-3.5" />
-                {copy.allowDevice}
+              <Button size="sm" variant="outline" asChild>
+                <Link to="/admin/apikeys/new" search={{ preset: "device_link", from: "remotes" }}>
+                  <KeyRound aria-hidden className="size-3.5" />
+                  {copy.allowDevice}
+                </Link>
               </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setConnectInitialURL(undefined);
-                  setConnectOpen(true);
-                }}
-              >
-                <Plus aria-hidden className="size-3.5" />
-                {copy.connectDevice}
+              <Button size="sm" asChild>
+                <Link to="/admin/remotes/new" search={{}}>
+                  <Plus aria-hidden className="size-3.5" />
+                  {copy.connectDevice}
+                </Link>
               </Button>
             </>
           )}
@@ -334,15 +313,10 @@ export function RemotesPanel() {
                 </Link>
               </Button>
             )}
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setConnectInitialURL(removedReceipt.url);
-                setConnectOpen(true);
-              }}
-            >
-              {copy.reconnect}
+            <Button size="sm" variant="outline" asChild>
+              <Link to="/admin/remotes/new" search={{ url: removedReceipt.url }}>
+                {copy.reconnect}
+              </Link>
             </Button>
             <Button
               type="button"
@@ -378,12 +352,9 @@ export function RemotesPanel() {
           </div>
 
           <div className="mx-auto grid w-full max-w-xl gap-3 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={() => {
-                setConnectInitialURL(undefined);
-                setConnectOpen(true);
-              }}
+            <Link
+              to="/admin/remotes/new"
+              search={{}}
               className="grid gap-1 rounded-card border border-border bg-background p-4 text-left transition-colors hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -391,11 +362,11 @@ export function RemotesPanel() {
                 {copy.connectDevice}
               </span>
               <span className="text-xs text-muted-foreground">{copy.emptyConnectDesc}</span>
-            </button>
+            </Link>
 
-            <button
-              type="button"
-              onClick={() => setAllowOpen(true)}
+            <Link
+              to="/admin/apikeys/new"
+              search={{ preset: "device_link", from: "remotes" }}
               className="grid gap-1 rounded-card border border-border bg-background p-4 text-left transition-colors hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -403,7 +374,7 @@ export function RemotesPanel() {
                 {copy.allowDevice}
               </span>
               <span className="text-xs text-muted-foreground">{copy.emptyAllowDesc}</span>
-            </button>
+            </Link>
           </div>
 
           <p className="mx-auto max-w-md text-xs text-muted-foreground">{copy.emptyFootnote}</p>
@@ -468,7 +439,6 @@ export function RemotesPanel() {
               const identityChanged = isRemoteIdentityChanged(device);
               const status = remoteVisualStatus(device);
               const paused = isRemotePaused(device);
-              const previewLoading = replacePreview.isPending && replacePreview.variables?.id === device.id;
 
               return (
                 <div key={device.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-hover/40">
@@ -492,18 +462,24 @@ export function RemotesPanel() {
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <Badge tone={statusToneOf(status)}>{statusLabelOf(status, copy)}</Badge>
                     {identityChanged ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={previewLoading}
-                        onClick={() => replacePreview.mutate(device)}
-                      >
-                        {previewLoading && <Spinner className="size-3.5" />}
-                        {copy.confirmAndReplaceDevice}
+                      <Button size="sm" asChild>
+                        <Link
+                          to="/admin/remotes/$remoteID/connect"
+                          params={{ remoteID: device.id }}
+                          search={{ mode: "replace" }}
+                        >
+                          {copy.confirmAndReplaceDevice}
+                        </Link>
                       </Button>
                     ) : status === "needs_attention" && device.url ? (
-                      <Button type="button" size="sm" variant="outline" onClick={() => setUpdateKeyTarget(device)}>
-                        {copy.updateKey}
+                      <Button size="sm" variant="outline" asChild>
+                        <Link
+                          to="/admin/remotes/$remoteID/connect"
+                          params={{ remoteID: device.id }}
+                          search={{}}
+                        >
+                          {copy.updateKey}
+                        </Link>
                       </Button>
                     ) : null}
                     {paused && (
@@ -536,7 +512,17 @@ export function RemotesPanel() {
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => setAliasTarget(device)}>{copy.setAlias}</DropdownMenuItem>
                         {device.url && (
-                          <DropdownMenuItem onSelect={() => setUpdateKeyTarget(device)}>{copy.updateKey}</DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              void navigate({
+                                to: "/admin/remotes/$remoteID/connect",
+                                params: { remoteID: device.id },
+                                search: {},
+                              })
+                            }
+                          >
+                            {copy.updateKey}
+                          </DropdownMenuItem>
                         )}
                         {paused ? (
                           <DropdownMenuItem onSelect={() => reconnect.mutate(device)}>{copy.reconnect}</DropdownMenuItem>
@@ -557,44 +543,6 @@ export function RemotesPanel() {
         </>
       )}
 
-      {connectOpen && (
-        <ConnectDeviceDialog
-          initialURL={connectInitialURL}
-          open
-          onOpenChange={setConnectOpen}
-          onReplaced={(newDevice) => {
-            if (newDevice.id) {
-              void navigate({ to: "/admin/remotes/$remoteID", params: { remoteID: newDevice.id }, replace: true });
-            }
-          }}
-        />
-      )}
-      {updateKeyTarget && (
-        <ConnectDeviceDialog
-          remote={updateKeyTarget}
-          open
-          onOpenChange={(open) => !open && setUpdateKeyTarget(undefined)}
-          onReplaced={(newDevice) => {
-            if (newDevice.id) {
-              void navigate({ to: "/admin/remotes/$remoteID", params: { remoteID: newDevice.id }, replace: true });
-            }
-          }}
-        />
-      )}
-      {replacePreviewTarget && (
-        <ConnectDeviceDialog
-          remote={replacePreviewTarget.remote}
-          initialCandidate={replacePreviewTarget.candidate}
-          open
-          onOpenChange={(open) => !open && setReplacePreviewTarget(undefined)}
-          onReplaced={(newDevice) => {
-            if (newDevice.id) {
-              void navigate({ to: "/admin/remotes/$remoteID", params: { remoteID: newDevice.id }, replace: true });
-            }
-          }}
-        />
-      )}
-      {allowOpen && <APIKeyFormDialog entry="allow_device" open onOpenChange={setAllowOpen} />}
       {aliasTarget && (
         <RemoteAliasDialog
           remote={aliasTarget}

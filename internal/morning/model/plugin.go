@@ -906,8 +906,9 @@ type PluginViewReference struct {
 
 // PluginBundle is the complete immutable installation input; file bytes use JSON base64.
 type PluginBundle struct {
-	Manifest PluginManifest    `json:"manifest"`
-	Files    map[string][]byte `json:"files"`
+	Manifest    PluginManifest    `json:"manifest"`
+	ManifestRaw []byte            `json:"-"`
+	Files       map[string][]byte `json:"files"`
 }
 
 const MaxPluginBundleBytes = 32 << 20

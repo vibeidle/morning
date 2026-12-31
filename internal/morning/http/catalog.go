@@ -87,15 +87,20 @@ func (s *Service) handleSearchTools(c *gin.Context) {
 //	@Description	Resolve and reauthorize the actual target on every call, then validate function objects against their schema or raw strings with the registered parser. A Channel extension tool is named by its source name with channel set to the Channel ID, alias or name; an ambiguous alias fails with the candidate IDs and an offline Channel fails as unavailable. Standard protocol tools are not callable this way. Execute once without retries; output preserves target text or serialized JSON, including known partial results on failure. Identity and management authority come only from authentication.
 //	@ID				callFunction
 //	@Tags			Tool
-//	@Param			body	body	CallFunctionReq	true	"Function name and args (object for JSON functions, string for raw tools); workspace writes use target-specific transport budgets"
+//	@Param			X-Call-ID	header	string			false	"Optional call_ UUIDv7 TypeID; invalid returns 400; response headers return the actual value"
+//	@Param			body		body	CallFunctionReq	true	"Function name and args (object for JSON functions, string for raw tools); workspace writes use target-specific transport budgets"
 //	@Accept			json
 //	@Produce		json
 //	@Success		200		{object}	SuccessResp[CallFunctionResp]
+//	@Header			200		{string}	X-Call-ID	"Actual call ID"
 //	@Failure		default	{object}	FailureResp[CallFunctionResp]
 //	@Security		BearerAuth
 //	@Security		CookieAuth
 //	@Router			/api/v1/call [post]
 func (s *Service) handleCallFunction(c *gin.Context) {
+	if _, ok := callIDFrom(c); !ok {
+		return
+	}
 	var in CallFunctionReq
 	if !readCallJSON(c, &in) {
 		return

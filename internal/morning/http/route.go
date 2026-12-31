@@ -127,6 +127,7 @@ func (s *Service) initAPIRouter() {
 	resources := api.Group("/channels/:channelID")
 	resources.GET("/access", s.requestTimeout, s.handleChannelAccess)
 	resources.GET("/directory", s.requestTimeout, s.handleChannelDirectoryState)
+	resources.GET("/delete-preview", s.requestTimeout, s.handleChannelDeletePreview)
 	resources.POST("/sync", s.handleSync)
 	resources.POST("/directory/sync", s.handleSyncChannelDirectory)
 	resources.POST("/reassign-id", s.requestTimeout, s.handleReassignChannelID)
@@ -210,6 +211,7 @@ func (s *Service) initContactGroupRouter(r *gin.RouterGroup) {
 // initMessageRouter registers session message queries and sends; file reads are centralized under /files.
 func (s *Service) initMessageRouter(r *gin.RouterGroup) {
 	r.GET("/sessions", s.handleSessions)
+	r.GET("/sessions/search", s.handleSearchSessions)
 	r.POST("/sessions/:sessionID/cancel", s.handleCancelSession)
 	r.GET("/sessions/:sessionID", s.handleSourceSession)
 	r.GET("/sessions/:sessionID/messages", s.handleMessages)

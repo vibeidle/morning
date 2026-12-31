@@ -490,7 +490,7 @@ func TestRemoteChannelAdvertisementUpdates(t *testing.T) {
 		xPath := "/api/v1/channels/" + string(x.ID)
 		yPath := "/api/v1/channels/" + string(y.ID)
 		a.request(t, "DELETE", xPath, a.admin, "", 409)
-		b.request(t, "DELETE", xPath, b.admin, "", 400)
+		b.request(t, "DELETE", xPath, b.admin, "", 409)
 		a.request(t, "PUT", yPath, a.admin, `{"alias":"other-alias","comment":"other comment"}`, 200)
 		other := a.request(t, "GET", yPath, a.admin, "", 200)
 		path := remotePathForTest(x.ID, "tools")

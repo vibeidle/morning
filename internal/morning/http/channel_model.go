@@ -212,6 +212,25 @@ type ChannelAccessResp struct {
 	Items []ChannelAccessEntryResp `json:"items" binding:"required"`
 }
 
+// ChannelDeletePreviewResp summarizes deterministic impact and removable artifacts before deleting an offline Channel.
+type ChannelDeletePreviewResp struct {
+	Online               bool                    `json:"online"`
+	Remote               bool                    `json:"remote"`
+	LocalAgent           bool                    `json:"localAgent"`
+	LocalAgentEnabled    bool                    `json:"localAgentEnabled"`
+	DetachedReason       string                  `json:"detachedReason,omitempty" enums:"source_removed,withdrawn"`
+	HasActiveRemoteOffer bool                    `json:"hasActiveRemoteOffer"`
+	HasBackup            bool                    `json:"hasBackup"`
+	BackupBytes          *int64                  `json:"backupBytes,omitempty"`
+	ContactsCount        int64                   `json:"contactsCount"`
+	GroupsCount          int64                   `json:"groupsCount"`
+	IdentitiesCount      int64                   `json:"identitiesCount"`
+	Impact               ChannelImpactCountsResp `json:"impact"`
+	AffectedAutomations  []AffectedItemResp      `json:"affectedAutomations,omitempty"`
+	AffectedWebhooks     []AffectedItemResp      `json:"affectedWebhooks,omitempty"`
+	AffectedOutbox       []AffectedItemResp      `json:"affectedOutbox,omitempty"`
+}
+
 // RegistrationResp means details have been saved, not that the execution connection is established.
 type RegistrationResp struct {
 	// ChannelID is the Channel ID allocated by morning; source data does not determine this ownership.

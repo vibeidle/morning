@@ -2,19 +2,19 @@ package http
 
 import "github.com/vibeidle/morning/internal/morning/model"
 
-// LocalAgentURI identifies one supported local coding agent in management routes.
+// LocalAgentURI identifies one supported local agent in management routes.
 type LocalAgentURI struct {
-	// Agent is the compact local coding agent key: claude, codex, pi, or agy.
+	// Agent is the compact local agent key: claude, codex, pi, or agy.
 	Agent string `uri:"agent" binding:"required"`
 }
 
-// LocalAgentReq sets collection consent for one local coding agent.
+// LocalAgentReq sets collection consent for one local agent.
 type LocalAgentReq struct {
 	// Enabled is required; false stops that agent's supervised process and retains its index data.
 	Enabled *bool `json:"enabled" binding:"required"`
 }
 
-// LocalAgentResp reports source detection, persisted consent, and live supervision status for one local coding agent.
+// LocalAgentResp reports source detection, persisted consent, and live supervision status for one local agent.
 type LocalAgentResp struct {
 	// Agent is the compact agent key: claude, codex, pi, or agy.
 	Agent string `json:"agent" binding:"required" enums:"claude,codex,pi,agy"`
@@ -22,7 +22,7 @@ type LocalAgentResp struct {
 	ChannelType string `json:"channelType" binding:"required" enums:"claude-code,codex,pi,antigravity"`
 	// ChannelID is absent until first enable and retained afterwards.
 	ChannelID string `json:"channelID,omitempty"`
-	// Title is the default display title for this local coding agent.
+	// Title is the default display title for this local agent.
 	Title string `json:"title" binding:"required"`
 	// Supported reports whether local background collection is supported on the host OS.
 	Supported bool `json:"supported" binding:"required"`
@@ -40,7 +40,7 @@ type LocalAgentResp struct {
 	ProcessError string `json:"processError,omitempty"`
 }
 
-// LocalAgentsResp lists all supported local coding agents in fixed display order.
+// LocalAgentsResp lists all supported local agents in fixed display order.
 type LocalAgentsResp struct {
 	// Items always lists claude, codex, pi, and agy in fixed order.
 	Items []LocalAgentResp `json:"items" binding:"required"`

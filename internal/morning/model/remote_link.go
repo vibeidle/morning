@@ -75,9 +75,30 @@ const (
 	CleanableReasonTypeMismatch    = "type_mismatch"
 )
 
-// DeleteRemoteChannelOptions controls deletion preconditions for a retained remote Channel.
+// DeleteRemoteChannelOptions controls deletion preconditions and optional cleanups for an offline Channel.
 type DeleteRemoteChannelOptions struct {
 	RequireDetached bool
+	DeleteEntities  bool
+	DeleteBackup    bool
+}
+
+// ChannelDeletePreview summarizes deterministic impact and removable artifacts before deleting a Channel.
+type ChannelDeletePreview struct {
+	Online               bool
+	Remote               bool
+	LocalAgent           bool
+	LocalAgentEnabled    bool
+	DetachedReason       string
+	HasActiveRemoteOffer bool
+	HasBackup            bool
+	BackupBytes          *int64
+	ContactsCount        int64
+	GroupsCount          int64
+	IdentitiesCount      int64
+	Impact               ChannelImpactCounts
+	AffectedAutomations  []AffectedItem
+	AffectedWebhooks     []AffectedItem
+	AffectedOutbox       []AffectedItem
 }
 
 // Inbound API key modes for unified sharing management.

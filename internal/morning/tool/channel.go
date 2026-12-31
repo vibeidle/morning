@@ -28,23 +28,25 @@ type ChannelAdmin interface {
 
 // channelInput holds the members of the channel domain tools; each tool's schema admits its own subset.
 type channelInput struct {
-	ChannelID    base.ChannelID `json:"channelID"`
-	Op           string         `json:"op"`
-	Kind         string         `json:"kind"`
-	ID           string         `json:"id"`
-	Keyword      string         `json:"keyword"`
-	Flush        bool           `json:"flush"`
-	SessionID    string         `json:"sessionID"`
-	SubsessionID string         `json:"subsessionID"`
-	Filter       jsontext.Value `json:"filter,omitzero"`
-	Name         *string        `json:"name"`
-	Alias        *string        `json:"alias"`
-	Comment      *string        `json:"comment"`
-	Backup       *bool          `json:"backup"`
-	Refresh      bool           `json:"refresh"`
-	Options      jsontext.Value `json:"options,omitzero"`
-	Cursor       string         `json:"cursor"`
-	Limit        int            `json:"limit"`
+	ChannelID      base.ChannelID `json:"channelID"`
+	Op             string         `json:"op"`
+	Kind           string         `json:"kind"`
+	ID             string         `json:"id"`
+	Keyword        string         `json:"keyword"`
+	Flush          bool           `json:"flush"`
+	SessionID      string         `json:"sessionID"`
+	SubsessionID   string         `json:"subsessionID"`
+	Filter         jsontext.Value `json:"filter,omitzero"`
+	Name           *string        `json:"name"`
+	Alias          *string        `json:"alias"`
+	Comment        *string        `json:"comment"`
+	Backup         *bool          `json:"backup"`
+	Refresh        bool           `json:"refresh"`
+	DeleteEntities bool           `json:"deleteEntities"`
+	DeleteBackup   bool           `json:"deleteBackup"`
+	Options        jsontext.Value `json:"options,omitzero"`
+	Cursor         string         `json:"cursor"`
+	Limit          int            `json:"limit"`
 }
 
 type channelSummary struct {
@@ -240,14 +242,14 @@ func ChannelEntries(accounts Accounts, channels ChannelAdmin, agents *Late[Local
 			}
 			return result, nil
 		}),
-		entry(accounts, builtin("channel.manage", "Maintain an account", "op update sets the owner name, local alias, comment, or backup (true enables a separate local message backup and backfills history; false pauses it and keeps data). op sync pulls directory and session changes from the source now (refresh:true refetches everything). op delete_backup disables backup and deletes its local copy without touching source messages. op delete_remote removes a Channel shared by a linked instance.", false, true, 30, object(`"op":`+enum("update", "sync", "delete_backup", "delete_remote")+`,"channelID":{"type":"string"},"name":{"type":"string"},"alias":{"type":"string"},"comment":{"type":"string"},"backup":{"type":"boolean"},"refresh":{"type":"boolean"}`, "op", "channelID"), "rename", "alias", "sync", "backup", "configure", "refresh"), func(ctx context.Context, _ Access, in channelInput) (any, error) {
+		entry(accounts, builtin("channel.manage", "Maintain an account", "op update sets the owner name, local alias, comment, or backup (true enables a separate local message backup and backfills history; false pauses it and keeps data). op sync pulls directory and session changes from the source now (refresh:true refetches everything). op delete_backup disables backup and deletes its local copy without touching source messages. op delete removes an offline local or remote Channel (deleteEntities:true also deep-purges L2 people/group records; deleteBackup:true removes local backup files; op delete_remote is kept as a compatible alias).", false, true, 30, object(`"op":`+enum("update", "sync", "delete_backup", "delete", "delete_remote")+`,"channelID":{"type":"string"},"name":{"type":"string"},"alias":{"type":"string"},"comment":{"type":"string"},"backup":{"type":"boolean"},"refresh":{"type":"boolean"},"deleteEntities":{"type":"boolean"},"deleteBackup":{"type":"boolean"}`, "op", "channelID"), "rename", "alias", "sync", "backup", "configure", "refresh", "delete"), func(ctx context.Context, _ Access, in channelInput) (any, error) {
 			if err := in.ChannelID.Validate(); err != nil {
 				return nil, err
 			}
 			changes := in.Name != nil || in.Alias != nil || in.Comment != nil || in.Backup != nil
 			switch in.Op {
 			case "update":
-				if !changes || in.Refresh {
+				if !changes || in.Refresh || in.DeleteEntities || in.DeleteBackup {
 					return nil, agenttool.ArgumentFailure("update needs name, alias, comment or backup")
 				}
 				row, err := channels.UpdateChannel(ctx, in.ChannelID, model.ChannelChanges{Name: in.Name, Alias: in.Alias, Comment: in.Comment, MessageBackupEnabled: in.Backup})
@@ -256,18 +258,30 @@ func ChannelEntries(accounts Accounts, channels ChannelAdmin, agents *Late[Local
 				}
 				return summary(ctx, row, false)
 			case "sync":
-				if changes {
+				if changes || in.DeleteEntities || in.DeleteBackup {
 					return nil, errors.ErrInvalidArgument
 				}
 				count, err := channels.Sync(ctx, string(in.ChannelID), in.Refresh)
 				return map[string]any{"channelID": in.ChannelID, "synced": count}, err
-			case "delete_backup", "delete_remote":
+			case "delete_backup":
+				if changes || in.Refresh || in.DeleteEntities || in.DeleteBackup {
+					return nil, errors.ErrInvalidArgument
+				}
+				err := channels.DeleteMessageBackup(ctx, in.ChannelID)
+				return map[string]any{"channelID": in.ChannelID, "deleted": err == nil}, err
+			case "delete", "delete_remote":
 				if changes || in.Refresh {
 					return nil, errors.ErrInvalidArgument
 				}
+				type channelDeleterWithOptions interface {
+					DeleteChannelWithOptions(context.Context, base.ChannelID, model.DeleteRemoteChannelOptions) error
+				}
 				var err error
-				if in.Op == "delete_backup" {
-					err = channels.DeleteMessageBackup(ctx, in.ChannelID)
+				if deleter, ok := channels.(channelDeleterWithOptions); ok {
+					err = deleter.DeleteChannelWithOptions(ctx, in.ChannelID, model.DeleteRemoteChannelOptions{
+						DeleteEntities: in.DeleteEntities,
+						DeleteBackup:   in.DeleteBackup,
+					})
 				} else {
 					err = channels.DeleteRemoteChannel(ctx, in.ChannelID)
 				}
@@ -296,17 +310,17 @@ type LocalAgents interface {
 	IsChannelDisabled(base.ChannelID) bool
 }
 
-// LocalAgentEntries exposes the manageable local coding agents; the service is bound after startup.
+// LocalAgentEntries exposes the manageable local agents; the service is bound after startup.
 func LocalAgentEntries(accounts Accounts, agents *Late[LocalAgents]) []agenttool.Entry {
 	return []agenttool.Entry{
-		entry(accounts, builtin("local_agent.list", "List local coding agents", "List the supported local coding agents (claude, codex, pi, agy) with detected source path, enabled flag, allocated Channel ID and live collector state. Reading never creates directories or indexes history.", true, true, 15, object(``), "claude", "codex", "pi", "agy", "antigravity", "collector", "history"), func(ctx context.Context, _ Access, _ struct{}) (any, error) {
+		entry(accounts, builtin("local_agent.list", "List local agents", "List the supported local agents (claude, codex, pi, agy) with detected source path, enabled flag, allocated Channel ID and live collector state. Reading never creates directories or indexes history.", true, true, 15, object(``), "claude", "codex", "pi", "agy", "antigravity", "collector", "history"), func(ctx context.Context, _ Access, _ struct{}) (any, error) {
 			local, ok := agents.Get()
 			if !ok {
 				return nil, errors.ErrUnavailable
 			}
 			return local.List(ctx)
 		}),
-		entry(accounts, builtin("local_agent.set", "Enable a local coding agent", "Enable or disable collecting one local coding agent's session history as a Channel. Disabling stops the collector and keeps collected data.", false, true, 15, object(`"agent":`+enum("claude", "codex", "pi", "agy")+`,"enabled":{"type":"boolean"}`, "agent", "enabled"), "claude", "codex", "pi", "agy", "antigravity", "collector", "enable", "disable"), func(ctx context.Context, _ Access, in struct {
+		entry(accounts, builtin("local_agent.set", "Enable a local agent", "Enable or disable collecting one local agent's session history as a Channel. Disabling stops the collector and keeps collected data.", false, true, 15, object(`"agent":`+enum("claude", "codex", "pi", "agy")+`,"enabled":{"type":"boolean"}`, "agent", "enabled"), "claude", "codex", "pi", "agy", "antigravity", "collector", "enable", "disable"), func(ctx context.Context, _ Access, in struct {
 			Agent   string `json:"agent"`
 			Enabled bool   `json:"enabled"`
 		}) (any, error) {

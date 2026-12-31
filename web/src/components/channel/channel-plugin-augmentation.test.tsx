@@ -274,22 +274,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("ChannelWorkspace plugin augmentation (channel.aside + channel.header + insertDraft)", () => {
+describe("ChannelWorkspace plugin augmentation (channel.aside + deprecated channel.header + insertDraft)", () => {
   it("hides channel.aside and channel.header completely for non-admin principals", async () => {
     const { get } = renderApp({ initialPath: "/chat/ch_builtin/ses_1", admin: false });
     await screen.findByLabelText("Message content");
     expect(screen.queryByRole("button", { name: "Ask Copilot" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Overview Page" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Toggle plugin panel" })).toBeNull();
     expect(document.querySelector("[data-channel-aside='true']")).toBeNull();
     expect(get).not.toHaveBeenCalledWith("/api/v1/plugins", expect.anything());
   });
 
-  it("renders channel.header actions, opens channel.aside with Tab Strip, delivers action, and routes insertDraft to built-in ChatPage composer", async () => {
+  it("does not render deprecated channel.header buttons while keeping channel.aside toggle, Tab Strip, and insertDraft to built-in ChatPage composer", async () => {
     renderApp({ initialPath: "/chat/ch_builtin/ses_1", admin: true, channel: builtinChannel });
     const composer = (await screen.findByLabelText("Message content")) as HTMLTextAreaElement;
 
-    const actionButton = await screen.findByRole("button", { name: "Ask Copilot" });
-    fireEvent.click(actionButton);
+    const asideToggle = await screen.findByRole("button", { name: "Toggle plugin panel" });
+    expect(screen.queryByRole("button", { name: "Ask Copilot" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Overview Page" })).toBeNull();
+
+    fireEvent.click(asideToggle);
 
     const aside = await waitFor(() => {
       const el = document.querySelector("[data-channel-aside='true']");
@@ -311,14 +315,6 @@ describe("ChannelWorkspace plugin augmentation (channel.aside + channel.header +
     expect(readyCtx.slot).toBe("channel.aside");
     expect(readyCtx.channelID).toBe("ch_builtin");
     expect(readyCtx.sessionID).toBe("ses_1");
-
-    await waitFor(() => {
-      expect(conn.messages).toContainEqual({
-        type: "morning-plugin",
-        event: "ui.action",
-        value: { kind: "action", id: "open-assist", channelID: "ch_builtin", sessionID: "ses_1" },
-      });
-    });
 
     const draftReply = await conn.exchange({
       id: "d1",
@@ -349,7 +345,9 @@ describe("ChannelWorkspace plugin augmentation (channel.aside + channel.header +
     const channelConn = connectFrame(channelFrame, { draftAck: true });
     await channelConn.exchange({ id: "cr1", op: "ready" });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Ask Copilot" }));
+    expect(screen.queryByRole("button", { name: "Ask Copilot" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Overview Page" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Toggle plugin panel" }));
     const asideFrame = (await screen.findByTitle("Copilot plugin view")) as HTMLIFrameElement;
     const asideConn = connectFrame(asideFrame);
     const asideReady = await asideConn.exchange({ id: "ar1", op: "ready" });
@@ -386,7 +384,7 @@ describe("ChannelWorkspace plugin augmentation (channel.aside + channel.header +
     const channelConn = connectFrame(channelFrame, { draftAck: false });
     await channelConn.exchange({ id: "cr-no-sub", op: "ready" });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Ask Copilot" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Toggle plugin panel" }));
     const asideFrame = (await screen.findByTitle("Copilot plugin view")) as HTMLIFrameElement;
     const asideConn = connectFrame(asideFrame);
     const asideReady = await asideConn.exchange({ id: "ar-no-sub", op: "ready" });
@@ -419,7 +417,7 @@ describe("ChannelWorkspace plugin augmentation (channel.aside + channel.header +
     )) as HTMLIFrameElement;
     const channelConn = connectFrame(channelFrame, { draftAck: true });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Ask Copilot" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Toggle plugin panel" }));
     const asideFrame = (await screen.findByTitle("Copilot plugin view")) as HTMLIFrameElement;
     const asideConn = connectFrame(asideFrame);
     const asideReady = await asideConn.exchange({ id: "ar-cold", op: "ready" });
@@ -458,13 +456,33 @@ describe("ChannelWorkspace plugin augmentation (channel.aside + channel.header +
     });
   });
 
-  it("navigates to standalone plugin page when channel.header action targets a page", async () => {
-    const { router } = renderApp({ initialPath: "/chat/ch_builtin/ses_1", admin: true, channel: builtinChannel });
-    const pageAction = await screen.findByRole("button", { name: "Overview Page" });
-    fireEvent.click(pageAction);
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/plugins/copilot/overview");
-    });
+  it("omits plugin header controls completely when plugins only declare deprecated channel.header actions and no channel.aside panels", async () => {
+    const headerOnlyPlugins: Schemas["http.PluginResp"][] = [
+      {
+        name: "legacy-header-only",
+        title: "Legacy Header",
+        description: "Only declares channel.header",
+        version: "1.0.0",
+        enabled: true,
+        builtin: false,
+        documents: [],
+        tools: [],
+        acceptedMounts: {
+          actions: [{ actionID: "open-overview", placement: "channel.header", channelTypes: ["discord"] }],
+        },
+        ui: {
+          digest: COPILOT_SHA,
+          pages: [{ id: "overview", title: "Overview" }],
+          actions: [
+            { id: "open-overview", placement: "channel.header", title: "Manage Legacy", open: "overview", channelTypes: ["discord"] },
+          ],
+        },
+      },
+    ];
+    renderApp({ initialPath: "/chat/ch_builtin/ses_1", admin: true, channel: builtinChannel, plugins: headerOnlyPlugins });
+    await screen.findByLabelText("Message content");
+    expect(screen.queryByRole("button", { name: "Manage Legacy" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Toggle plugin panel" })).toBeNull();
   });
 
   it("pushes updated session context smoothly to channel.aside on session switch, exposes aside settings link, confirms direct send, and saves outbox drafts", async () => {
@@ -486,7 +504,7 @@ describe("ChannelWorkspace plugin augmentation (channel.aside + channel.header +
     const { router } = renderApp({ initialPath: "/chat/ch_builtin/ses_1", admin: true, channel: builtinChannel });
     await screen.findByLabelText("Message content");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Ask Copilot" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Toggle plugin panel" }));
     const aside = await waitFor(() => {
       const el = document.querySelector("[data-channel-aside='true']");
       expect(el).not.toBeNull();

@@ -235,6 +235,11 @@ func (s *Service) installWithOptions(ctx context.Context, b model.PluginBundle, 
 			row.ApprovedBy = approver
 			row.ApprovedCapabilitiesJSON = capsJSON
 		}
+		pinnedJSON, pinErr := s.defaultPinnedPagesJSON(ctx, b.Manifest.UI)
+		if pinErr != nil {
+			return model.PluginManifest{}, pinErr
+		}
+		row.PinnedPagesJSON = pinnedJSON
 	}
 
 	updateApproval := false
@@ -720,7 +725,7 @@ func (s *Service) stageWithApproval(row model.PluginPackage, b model.PluginBundl
 			return "", err
 		}
 	}
-	metadata, err := json.Marshal(stagedPackage{PluginPackage: row, Manifest: row.Manifest.Bytes(), ApprovedCapabilities: row.ApprovedCapabilitiesJSON.Bytes(), ExplicitInstall: explicitInstall, UpdateApproval: updateApproval})
+	metadata, err := json.Marshal(stagedPackage{PluginPackage: row, Manifest: row.Manifest.Bytes(), ApprovedCapabilities: row.ApprovedCapabilitiesJSON.Bytes(), PinnedPages: row.PinnedPagesJSON.Bytes(), ExplicitInstall: explicitInstall, UpdateApproval: updateApproval})
 	if err != nil {
 		return "", err
 	}
@@ -738,6 +743,7 @@ type stagedPackage struct {
 	model.PluginPackage
 	Manifest             jsontext.Value `json:"manifest"`
 	ApprovedCapabilities jsontext.Value `json:"approvedCapabilities,omitempty"`
+	PinnedPages          jsontext.Value `json:"pinnedPages,omitempty"`
 	ExplicitInstall      bool           `json:"explicitInstall"`
 	UpdateApproval       bool           `json:"updateApproval,omitempty"`
 }
@@ -988,6 +994,12 @@ func (s *Service) recoverPackages(ctx context.Context) error {
 		}
 		if len(metadata.ApprovedCapabilities) > 0 {
 			row.ApprovedCapabilitiesJSON, err = sqltype.ParseJSON(metadata.ApprovedCapabilities)
+			if err != nil {
+				return err
+			}
+		}
+		if len(metadata.PinnedPages) > 0 {
+			row.PinnedPagesJSON, err = sqltype.ParseJSON(metadata.PinnedPages)
 			if err != nil {
 				return err
 			}

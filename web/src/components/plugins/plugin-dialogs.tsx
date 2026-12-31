@@ -2,13 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ChevronRight,
-  Info,
   PauseCircle,
   SlidersHorizontal,
   Terminal,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { localizeScanFindingMessage, permissionMeta, sourceDisplayLabel } from "@/components/plugins/plugin-ui-meta";
+import { PluginScanFindingsList } from "@/components/plugins/scan-findings";
+import { permissionMeta, sourceDisplayLabel } from "@/components/plugins/plugin-ui-meta";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Badge, Skeleton } from "@/components/ui/display";
@@ -570,8 +570,6 @@ type PluginSwitchDialogRequest = {
   publishedAt?: string;
   changelog?: string;
   isUpgrade: boolean;
-  defaultLock: boolean;
-  canUnlockToChannel?: string;
   preserveSource?: boolean;
   sourceSpec?: string;
   currentPermissions?: readonly string[];
@@ -588,7 +586,7 @@ export function PluginSwitchVersionDialog({
   onSwitched: (res: Schemas["http.PluginSwitchVersionResp"]) => void;
 }) {
   if (!request) return null;
-  const dialogKey = `${request.pluginName}:${request.target}:${request.sourceSpec ?? ""}:${String(request.defaultLock)}:${String(Boolean(request.approvalRequired))}`;
+  const dialogKey = `${request.pluginName}:${request.target}:${request.sourceSpec ?? ""}:${String(Boolean(request.approvalRequired))}`;
   return (
     <PluginSwitchVersionDialogBody
       key={dialogKey}
@@ -608,19 +606,12 @@ function PluginSwitchVersionDialogBody({
   onClose: () => void;
   onSwitched: (res: Schemas["http.PluginSwitchVersionResp"]) => void;
 }) {
-  const [lock, setLock] = useState(request.defaultLock);
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState("");
 
-  const pinTarget = request.targetVersion || request.target || "";
-  const channelTarget = request.canUnlockToChannel || request.targetChannel;
-  const usePreserveSource = Boolean(request.preserveSource && !lock && request.sourceSpec);
-  const effectiveTarget = lock
-    ? pinTarget
-    : usePreserveSource
-      ? request.sourceSpec ?? ""
-      : channelTarget || request.target;
+  const usePreserveSource = Boolean(request.preserveSource && request.sourceSpec);
+  const effectiveTarget = usePreserveSource ? request.sourceSpec ?? "" : request.target;
 
   const previewQuery = useQuery({
     queryKey: [
@@ -671,12 +662,12 @@ function PluginSwitchVersionDialogBody({
   const toVersion = preview?.toVersion || request.targetVersion || request.target;
   const fromVersion = preview?.fromVersion || request.fromVersion || "";
   const isTrackingOnlySwitch = Boolean(!usePreserveSource && fromVersion && toVersion && fromVersion === toVersion);
-  const isPinningTracking = Boolean(isTrackingOnlySwitch && (lock || !request.targetChannel));
+  const isRollback = !usePreserveSource && !isTrackingOnlySwitch && !request.isUpgrade && !request.targetChannel;
   const verb = isTrackingOnlySwitch
-    ? (isPinningTracking ? pt("SwitchVersionPinAction") : pt("SwitchVersionFollowAction"))
+    ? pt("SwitchVersionFollowAction")
     : (request.isUpgrade ? pt("Update") : pt("Rollback"));
   const title = isTrackingOnlySwitch
-    ? formatMessage(isPinningTracking ? pt("SwitchVersionPinTitle") : pt("SwitchVersionFollowTitle"), { name: displayName })
+    ? formatMessage(pt("SwitchVersionFollowTitle"), { name: displayName })
     : request.isUpgrade
       ? formatMessage(pt("SwitchVersionUpdateTitle"), { name: displayName })
       : formatMessage(pt("SwitchVersionRollbackTitle"), { name: displayName });
@@ -739,19 +730,21 @@ function PluginSwitchVersionDialogBody({
             </>
           )}
           <span className="font-mono text-lg font-semibold text-foreground">{toVersion}</span>
-          {isPinningTracking ? (
-            <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
-              {pt("TrackPinned")}
-            </Badge>
-          ) : request.targetChannel ? (
+          {request.targetChannel && (
             <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
               {request.targetChannel}
             </Badge>
-          ) : null}
+          )}
           {request.publishedAt && (
             <span className="text-xs tabular text-muted-foreground">{request.publishedAt.slice(0, 10)}</span>
           )}
         </div>
+
+        {isRollback && (
+          <p className="text-sm text-muted-foreground">
+            {pt("SwitchVersionRollbackAutoUpdateNotice")}
+          </p>
+        )}
 
         {notes.length > 0 && (
           <ul className="grid gap-1 pl-5 text-sm text-foreground list-disc">
@@ -826,34 +819,13 @@ function PluginSwitchVersionDialogBody({
             {(hasExec || findings.length > 0) && needsApproval && (
               <section className="grid gap-1.5">
                 <h3 className="text-xs font-semibold text-foreground">{pt("SwitchVersionExecGroup")}</h3>
-                <div className="divide-y divide-border-subtle rounded-card border bg-card">
-                  {hasExec && (
-                    <div className="flex items-start gap-2.5 px-3.5 py-2.5">
-                      <Terminal className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                      <div className="text-sm font-medium text-foreground">{pt("PermExec")}</div>
-                    </div>
-                  )}
-                  {findings.map((f, idx) => {
-                    const isWarn = isWarningScanFinding(f);
-                    return (
-                      <div key={idx} className="flex items-start gap-2.5 px-3.5 py-2.5">
-                        {isWarn ? (
-                          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                        ) : (
-                          <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className={isWarn ? "text-sm font-medium text-foreground" : "text-sm text-foreground"}>
-                            {localizeScanFindingMessage(f.message)}
-                          </div>
-                          <div className="font-mono text-xs text-muted-foreground">
-                            {f.file}{f.line ? `:${f.line}` : ""}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                {hasExec && (
+                  <div className="flex items-start gap-2.5 rounded-card border bg-card px-3.5 py-2.5">
+                    <Terminal className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+                    <div className="text-sm font-medium text-foreground">{pt("PermExec")}</div>
+                  </div>
+                )}
+                {findings.length > 0 && <PluginScanFindingsList findings={findings} />}
               </section>
             )}
 
@@ -867,13 +839,6 @@ function PluginSwitchVersionDialogBody({
                   {preview.digest}
                 </div>
               </details>
-            )}
-
-            {request.canUnlockToChannel && (
-              <label className="flex cursor-pointer items-center gap-2.5 text-sm">
-                <Checkbox checked={lock} onCheckedChange={(checked) => setLock(checked === true)} />
-                <span>{formatMessage(pt("SwitchVersionLockCheckbox"), { version: toVersion })}</span>
-              </label>
             )}
 
             {needsApproval && (
@@ -1064,34 +1029,13 @@ export function PluginArchiveUpdateDialog({
             {(hasExec || findings.length > 0) && needsApproval && (
               <section className="grid gap-1.5">
                 <h3 className="text-xs font-semibold text-foreground">{pt("SwitchVersionExecGroup")}</h3>
-                <div className="divide-y divide-border-subtle rounded-card border bg-card">
-                  {hasExec && (
-                    <div className="flex items-start gap-2.5 px-3.5 py-2.5">
-                      <Terminal className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                      <div className="text-sm font-medium text-foreground">{pt("PermExec")}</div>
-                    </div>
-                  )}
-                  {findings.map((f, idx) => {
-                    const isWarn = isWarningScanFinding(f);
-                    return (
-                      <div key={idx} className="flex items-start gap-2.5 px-3.5 py-2.5">
-                        {isWarn ? (
-                          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                        ) : (
-                          <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className={isWarn ? "text-sm font-medium text-foreground" : "text-sm text-foreground"}>
-                            {localizeScanFindingMessage(f.message)}
-                          </div>
-                          <div className="font-mono text-xs text-muted-foreground">
-                            {f.file}{f.line ? `:${f.line}` : ""}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                {hasExec && (
+                  <div className="flex items-start gap-2.5 rounded-card border bg-card px-3.5 py-2.5">
+                    <Terminal className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+                    <div className="text-sm font-medium text-foreground">{pt("PermExec")}</div>
+                  </div>
+                )}
+                {findings.length > 0 && <PluginScanFindingsList findings={findings} />}
               </section>
             )}
 

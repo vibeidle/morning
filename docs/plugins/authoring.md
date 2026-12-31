@@ -133,7 +133,7 @@ Package-relative `.data` table schema JSON files initialized automatically under
 - `panels[]`: Embedded views with `id`, `slot`, `entry`, `title`, optional `titles`, `icon`, `assets`, `channelTypes`, `keepAlive`. Allowed `slot` values:
   - `channel.aside`, `entity.detail`, `table.view`, `dashboard.widget`, `record.detail`.
 - `actions[]`: Host menu/header actions with `id`, `placement`, `title`, optional `titles`, `icon`, `channelTypes`, and exactly one of `open` (a declared page or panel ID) or `run` (a `ui.server` handler name).
-  - Channel placements (`channel.header`, `session.menu`, `message.menu`) support **`open` only**.
+  - Channel placements (`session.menu`, `message.menu`) support **`open` only**. (`channel.header` is **deprecated**: still accepted by Manifest v1 validation for backward compatibility, but no longer rendered by the host UI.)
   - Database placements (`table.toolbar`, `row.menu`, `record.header`) support **`open` or `run`**.
 - `server`: Private UI backend module invoked from browser views via `window.morning.call(handlerName, args)` (`POST /api/v1/views/plugin/<pkg>/call`). Never enters the global Tools catalog.
   - String shorthand (`"ui/server.ts"`) or object (`{ "entry": "ui/server.ts", "handlers": { ... } }`).

@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { KeyRound, LockKeyhole, Plus } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useState, type MouseEvent } from "react";
 import { toast } from "sonner";
 import { CopyButton, LoadMore, Table, TableSkeleton, Td, Th } from "@/components/common";
 import { ConfirmRowAction, MenuRow, RowMenu } from "@/components/object-list";
-import { APIKeyFormDialog, ReplaceKeyDialog, useAPIKeyCopy } from "@/components/settings/api-key-dialogs";
+import { ReplaceKeyDialog, SecretDialog, summarizeKeyGrants, useAPIKeyCopy } from "@/components/settings/api-key-dialogs";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, LoadError, Timestamp } from "@/components/ui/display";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/menu";
@@ -16,7 +16,6 @@ import { channelLabel, useChannels } from "@/lib/channels";
 import { useEvents } from "@/lib/events";
 import { compact, useCursorList } from "@/lib/query";
 import { gatewayCheckState, gatewayReachableAddresses } from "@/lib/remotes";
-import { adminAPIKeysEnglish } from "@/locales/admin-apikeys";
 import { adminSystemChinese, adminSystemEnglish } from "@/locales/admin-system";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
@@ -33,48 +32,17 @@ function maskKey(key?: string) {
   return key.length <= 12 ? "••••••" : `${key.slice(0, 6)}…${key.slice(-4)}`;
 }
 
-function summarizeKeyGrants(
-  key: APIKey,
-  copy: typeof adminAPIKeysEnglish,
-  resolveChannelName: (id: string) => string,
-): string {
-  if (key.admin) return copy.administrator;
-  const parts: string[] = [];
-  if (key.allChannels) {
-    parts.push(key.allChannelsReadOnly ? copy.allReadOnlySummary : copy.allReadWriteSummary);
-  } else {
-    const perms = key.channelPermissions ?? [];
-    if (perms.length === 1) {
-      const single = perms[0];
-      const name = resolveChannelName(single.channelID);
-      parts.push(`「${name}」${single.readOnly ? copy.readOnly : copy.readWrite}`);
-    } else if (perms.length > 1) {
-      const readOnlyCount = perms.filter((grant) => grant.readOnly).length;
-      const readWriteCount = perms.length - readOnlyCount;
-      if (readWriteCount > 0) parts.push(formatMessage(copy.selectedReadWrite, { count: readWriteCount }));
-      if (readOnlyCount > 0) parts.push(formatMessage(copy.selectedReadOnly, { count: readOnlyCount }));
-    }
-  }
-  if (key.morningAccess) parts.push(copy.canShareBackSummary);
-  if (key.channelAccess) {
-    if (parts.length === 0 && !key.workspaceRead) return copy.channelRegisterSummary;
-    parts.push(copy.channelGrant);
-  }
-  if (key.workspaceRead) parts.push(copy.workspaceReadGrant);
-  return parts.join("；") || copy.noAccess;
-}
-
 /** APIKeysPanel lists API keys with linked devices/channels, last-used timestamps, and a gateway connectivity summary. */
 export function APIKeysPanel() {
   const copy = useAPIKeyCopy();
   const sysCopy = useLocale() === "zh-Hans" ? adminSystemChinese : adminSystemEnglish;
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useSession();
   const channels = useChannels();
   const settings = useQuery(adminSettingsQuery());
-  const [isCreating, setIsCreating] = useState(false);
-  const [editing, setEditing] = useState<APIKey | undefined>();
   const [replacing, setReplacing] = useState<APIKey | undefined>();
+  const [viewingSecret, setViewingSecret] = useState<APIKey | undefined>();
 
   const list = useCursorList<APIKey>(adminKeys.apiKeys(), (after) =>
     unwrap<ListPage<APIKey>>(client.GET("/api/v1/apikeys", { params: { query: compact({ after, limit: 100 }) as never } })),
@@ -84,6 +52,7 @@ export function APIKeysPanel() {
   const refreshLiveKeys = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeysSummary() });
+    void queryClient.invalidateQueries({ queryKey: ["admin", "apikey"] });
   }, [queryClient]);
 
   useEvents(
@@ -105,6 +74,9 @@ export function APIKeysPanel() {
     toast.success(copy.updated);
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeysSummary() });
+    if (k.id) {
+      void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeyDetail(k.id) });
+    }
   };
 
   const toggleStatus = useMutation({
@@ -117,6 +89,9 @@ export function APIKeysPanel() {
     toast.success(copy.deleted);
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
     void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeysSummary() });
+    if (k.id) {
+      queryClient.removeQueries({ queryKey: adminKeys.apiKeyDetail(k.id) });
+    }
   };
 
   const summaryKeys = keysSummaryQuery.data ?? list.items;
@@ -133,8 +108,10 @@ export function APIKeysPanel() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">{copy.subtitle}</p>
         {list.isSuccess && list.items.length > 0 && (
-          <Button size="sm" onClick={() => setIsCreating(true)}>
-            <Plus /> {copy.createKey}
+          <Button size="sm" asChild>
+            <Link to="/admin/apikeys/new" search={{}}>
+              <Plus aria-hidden /> {copy.createKey}
+            </Link>
           </Button>
         )}
       </div>
@@ -164,7 +141,13 @@ export function APIKeysPanel() {
                     icon={<KeyRound />}
                     title={copy.noKeys}
                     description={copy.noKeysHint}
-                    action={<Button size="sm" onClick={() => setIsCreating(true)}>{copy.createKey}</Button>}
+                    action={
+                      <Button size="sm" asChild>
+                        <Link to="/admin/apikeys/new" search={{}}>
+                          {copy.createKey}
+                        </Link>
+                      </Button>
+                    }
                   />
                 </Td>
               </tr>
@@ -174,8 +157,17 @@ export function APIKeysPanel() {
                 const isActive = k.status === 1;
                 const linkedDevices = k.linkedDevices ?? [];
                 const registeredChannels = k.registeredChannels ?? [];
+                const canEdit = !k.readOnly && Boolean(k.id);
+                const handleRowClick = (event: MouseEvent<HTMLTableRowElement>) => {
+                  if (!canEdit || !k.id) return;
+                  const target = event.target as HTMLElement | null;
+                  if (!target || !event.currentTarget.contains(target)) return;
+                  if (target.closest("button, a, input, select, textarea, [role='switch'], [role='menuitem'], [role='checkbox']")) return;
+                  if (window.getSelection()?.toString()) return;
+                  void navigate({ to: "/admin/apikeys/$apiKeyID", params: { apiKeyID: k.id }, search: {} });
+                };
                 return (
-                  <MenuRow key={k.id} menu={!k.readOnly}>
+                  <MenuRow key={k.id} menu={!k.readOnly} onClick={handleRowClick} className={canEdit ? "cursor-pointer" : undefined}>
                     <Td>
                       <div className="flex items-center gap-2 font-medium">
                         {k.readOnly ? (
@@ -183,7 +175,20 @@ export function APIKeysPanel() {
                         ) : (
                           <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                         )}
-                        <span>{k.name || copy.unnamed}</span>
+                        {canEdit ? (
+                          <span data-row-title className="min-w-0 truncate">
+                            <Link
+                              to="/admin/apikeys/$apiKeyID"
+                              params={{ apiKeyID: k.id! }}
+                              search={{}}
+                              className="truncate text-foreground underline-offset-2 hover:underline"
+                            >
+                              {k.name || copy.unnamed}
+                            </Link>
+                          </span>
+                        ) : (
+                          <span>{k.name || copy.unnamed}</span>
+                        )}
                         {isCurrent && <Badge tone="primary">{copy.currentSession}</Badge>}
                       </div>
                     </Td>
@@ -236,7 +241,24 @@ export function APIKeysPanel() {
                     <Td className="sticky right-0 bg-card text-right whitespace-nowrap">
                       {!k.readOnly && (
                         <RowMenu name={k.name || copy.unnamed}>
-                          <DropdownMenuItem onSelect={() => setEditing(k)}>{copy.edit}</DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => {
+                              if (k.id) {
+                                void navigate({
+                                  to: "/admin/apikeys/$apiKeyID",
+                                  params: { apiKeyID: k.id },
+                                  search: {},
+                                });
+                              }
+                            }}
+                          >
+                            {copy.edit}
+                          </DropdownMenuItem>
+                          {k.key && (
+                            <DropdownMenuItem onSelect={() => setViewingSecret(k)}>
+                              {copy.viewKeyAction}
+                            </DropdownMenuItem>
+                          )}
                           <DropdownMenuItem onSelect={() => setReplacing(k)}>{copy.replaceAction}</DropdownMenuItem>
                           {isActive ? (
                             isCurrent ? (
@@ -325,17 +347,13 @@ export function APIKeysPanel() {
         </div>
       )}
 
-      {isCreating && <APIKeyFormDialog entry="apikeys" open onOpenChange={setIsCreating} />}
-      {editing && (
-        <APIKeyFormDialog
-          key={editing.id}
-          entry="apikeys"
-          apiKey={editing}
-          open
-          onOpenChange={(open) => !open && setEditing(undefined)}
-        />
-      )}
       <ReplaceKeyDialog apiKey={replacing} onClose={() => setReplacing(undefined)} />
+      <SecretDialog
+        title={viewingSecret?.name || copy.viewKeyTitle}
+        description={copy.viewKeyDesc}
+        secret={viewingSecret?.key}
+        onClose={() => setViewingSecret(undefined)}
+      />
     </div>
   );
 }

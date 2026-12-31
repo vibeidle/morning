@@ -18,7 +18,6 @@ import { chooseLocale } from "@/locales/locale-state";
 import { shellText } from "@/locales/workspace";
 import ChannelDetailPage from "@/pages/channel-detail";
 import ChannelInfoPage from "@/pages/channel-info";
-import ChannelToolsPage from "@/pages/channel-tools";
 import ChatPage from "@/pages/chat";
 import { mockRequest as rawMockRequest, replyTo, unexpectedRequest } from "@/test/api-fixture";
 
@@ -84,12 +83,6 @@ function mountWorkspace(initialPath: string, admin = true, readOnlyChannelIDs: s
     component: ChannelDetailPage,
   });
   const info = createRoute({ getParentRoute: () => ws, path: "/channels/$channelID/info", component: ChannelInfoPage });
-  const tools = createRoute({
-    getParentRoute: () => ws,
-    path: "/channels/$channelID/tools",
-    staticData: { channelSubnav: "tools" as const },
-    component: ChannelToolsPage,
-  });
   const session = createRoute({
     getParentRoute: () => ws,
     path: "/chat/$channelID/$sessionID",
@@ -99,7 +92,7 @@ function mountWorkspace(initialPath: string, admin = true, readOnlyChannelIDs: s
   });
   const history = createMemoryHistory({ initialEntries: [initialPath] });
   const router = createRouter({
-    routeTree: root.addChildren([ws.addChildren([overview, info, tools, session])]),
+    routeTree: root.addChildren([ws.addChildren([overview, info, session])]),
     history,
   });
   render(
@@ -642,7 +635,7 @@ it("M1: skips SessionSidebar and /sessions for an online tool-only Channel even 
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("preserves session filters across platform subpages (/channels/x -> /channels/x/tools -> /channels/x)", async () => {
+it("preserves session filters across platform subpages (/channels/x -> /channels/x/info -> /channels/x)", async () => {
   const ch: Channel = { id: "ch_codex", type: "codex", name: "Codex", online: true, morningID: "mo_1" };
   const tools: Schemas["http.ChannelToolSpecsResp"] = {
     online: true,
@@ -668,6 +661,7 @@ it("preserves session filters across platform subpages (/channels/x -> /channels
     if (path === "/api/v1/channels/ch_codex") return ok(ch);
     if (path === "/api/v1/channels/ch_codex/tools") return ok(tools);
     if (path === "/api/v1/channels/ch_codex/tasks") return ok({ items: [] });
+    if (path === "/api/v1/channels/ch_codex/access") return ok({ items: [] });
     if (path === "/api/v1/local-agents") return ok({ items: [] });
     if (path === "/api/v1/channels/ch_codex/sessions") {
       const hasFilter = typeof query.filter === "string" && query.filter.includes("/repo");
@@ -686,15 +680,15 @@ it("preserves session filters across platform subpages (/channels/x -> /channels
   fireEvent.click(screen.getByRole("button", { name: chatText.apply }));
   await within(sidebar).findByText("Filtered Repo");
 
-  history.push("/channels/ch_codex/tools");
-  await screen.findByRole("complementary", { name: channelsText.tools });
+  history.push("/channels/ch_codex/info");
+  await screen.findByText(channelsText.noTasks);
 
   history.push("/channels/ch_codex");
   const restoredSidebar = await screen.findByRole("complementary", { name: chatText.conversations });
   await within(restoredSidebar).findByText("Filtered Repo");
 });
 
-it("AC-2: hands full canvas below 44px topbar to custom ui.manifest.ui Channel with zero host 2nd-level sidebar, ignores ?tab=directory, and keeps /tools sidebar", async () => {
+it("AC-2: hands full canvas below 44px topbar to custom ui.manifest.ui Channel with zero host 2nd-level sidebar and ignores ?tab=directory", async () => {
   const ch: Channel = {
     id: "ch_dc",
     type: "discord",
@@ -742,15 +736,9 @@ it("AC-2: hands full canvas below 44px topbar to custom ui.manifest.ui Channel w
     staticData: { channelSubnav: "view" as const },
     component: ChannelDetailPage,
   });
-  const toolsRoute = createRoute({
-    getParentRoute: () => ws,
-    path: "/channels/$channelID/tools",
-    staticData: { channelSubnav: "tools" as const },
-    component: ChannelToolsPage,
-  });
   const history = createMemoryHistory({ initialEntries: ["/channels/ch_dc"] });
   const router = createRouter({
-    routeTree: root.addChildren([ws.addChildren([overview, toolsRoute])]),
+    routeTree: root.addChildren([ws.addChildren([overview])]),
     history,
   });
 
@@ -779,14 +767,9 @@ it("AC-2: hands full canvas below 44px topbar to custom ui.manifest.ui Channel w
   expect(screen.queryByRole("complementary")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(registered).toBeUndefined();
-
-  history.push("/channels/ch_dc/tools");
-  const toolsSidebar = await screen.findByRole("complementary", { name: channelsText.tools });
-  expect(await within(toolsSidebar).findByText("discord.finder.specs")).toBeTruthy();
-  await waitFor(() => expect(registered?.label()).toBe(channelsText.toggleTools));
 });
 
-it("disables writable tools and hides account names form for a read-only scoped API key", async () => {
+it("hides account names form for a read-only scoped API key", async () => {
   const ch: Channel = { id: "ch_ro", type: "rpa", name: "Scoped RPA", online: true, morningID: "mo_1" };
   mockRequest("GET", (path) => {
     if (path === "/api/v1/channels") return ok({ items: [ch], pagination: {} });
@@ -798,14 +781,9 @@ it("disables writable tools and hides account names form for a read-only scoped 
     return unexpectedRequest("GET", path);
   });
 
-  const { history } = mountWorkspace("/channels/ch_ro/info", false, ["ch_ro"]);
+  mountWorkspace("/channels/ch_ro/info", false, ["ch_ro"]);
   await screen.findByText(channelsText.noTasks);
-  expect(screen.queryByText(channelsText.accountNames)).toBeNull();
-
-  history.push("/channels/ch_ro/tools?tool=rpa.click");
-  await screen.findByText(channelsText.writeToolRequiresWritePermission);
-  const runBtn = screen.getByRole<HTMLButtonElement>("button", { name: channelsText.run });
-  expect(runBtn.disabled).toBe(true);
+  expect(screen.queryByText(channelsText.basicInfoSection)).toBeNull();
 });
 
 it("PR-4 AC-12/13/14: remembers last session across Chats <-> Contacts, applies contact filter on View sessions, and supports admin People archiving", async () => {
@@ -959,56 +937,4 @@ it("PR-4 AC-18: keeps narrow drawer open when switching modes and closes drawer 
   fireEvent.click(await within(dirDrawer).findByRole("link", { name: /Eng Group/ }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: channelsText.directory })).toBeNull());
   expect(await screen.findByText("Ship PR-4")).toBeTruthy();
-});
-
-it("shows docked tools sidebar for an offline Channel with persisted snapshot tools, lets users open tool details, and disables Run", async () => {
-  const offlineChannel: Channel = { id: "ch_off_snap", type: "calendar", name: "Work Calendar", online: false, morningID: "mo_1" };
-  mockRequest("GET", (path) => {
-    if (path === "/api/v1/channels") return ok({ items: [offlineChannel], pagination: {} });
-    if (path === "/api/v1/channels/ch_off_snap") return ok(offlineChannel);
-    if (path === "/api/v1/channels/ch_off_snap/tools") {
-      return ok({
-        online: false,
-        items: [
-          {
-            name: "calendar.create_event",
-            description: "Create calendar event",
-            readOnly: true,
-            inputSchema: jsonObject({ type: "object", properties: { title: { type: "string" } } }),
-          },
-          { name: "message.send", description: "Send message", readOnly: false },
-        ],
-      });
-    }
-    return unexpectedRequest("GET", path);
-  });
-
-  const { history } = mountWorkspace("/channels/ch_off_snap/tools");
-  const toolsSidebar = await screen.findByRole("complementary", { name: channelsText.tools });
-  expect(within(toolsSidebar).getByText(channelsText.channelOffline)).toBeTruthy();
-  const toolLink = await within(toolsSidebar).findByRole("link", { name: /calendar\.create_event/ });
-  expect(within(toolsSidebar).getByRole("link", { name: /message\.send/ })).toBeTruthy();
-
-  fireEvent.click(toolLink);
-  await waitFor(() => expect(history.location.href).toBe("/channels/ch_off_snap/tools?tool=calendar.create_event"));
-  expect(await screen.findByRole("heading", { level: 2, name: "calendar.create_event" })).toBeTruthy();
-  expect(screen.getByText(channelsText.offlineSnapshotHint)).toBeTruthy();
-  const runBtn = screen.getByRole<HTMLButtonElement>("button", { name: channelsText.run });
-  expect(runBtn.disabled).toBe(true);
-});
-
-it("omits docked tools sidebar and shows offline empty state when an offline Channel has no snapshot", async () => {
-  const offlineEmpty: Channel = { id: "ch_off_empty", type: "slack", name: "Offline Slack", online: false, morningID: "mo_1" };
-  mockRequest("GET", (path) => {
-    if (path === "/api/v1/channels") return ok({ items: [offlineEmpty], pagination: {} });
-    if (path === "/api/v1/channels/ch_off_empty") return ok(offlineEmpty);
-    if (path === "/api/v1/channels/ch_off_empty/tools") {
-      return ok({ online: false, items: [] });
-    }
-    return unexpectedRequest("GET", path);
-  });
-
-  mountWorkspace("/channels/ch_off_empty/tools");
-  expect(await screen.findByText(channelsText.toolsShowWhileTheAccountIsOnline)).toBeTruthy();
-  expect(screen.queryByRole("complementary", { name: channelsText.tools })).toBeNull();
 });

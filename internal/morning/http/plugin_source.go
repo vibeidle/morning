@@ -11,6 +11,7 @@ import (
 
 	basehttp "github.com/vibeidle/morning/internal/base/http"
 	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/internal/plugin/scan"
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
@@ -150,20 +151,68 @@ type PluginPreviewSourceResp struct {
 	ResolvedFrom string `json:"resolvedFrom,omitempty" enums:"release_asset,source_archive,source_archive_fallback"`
 }
 
+// PluginScanFindingLocationResp represents one file/line occurrence of an aggregated security scan finding.
+type PluginScanFindingLocationResp struct {
+	// File is the package-relative path of the occurrence.
+	File string `json:"file" binding:"required"`
+	// Line is the 1-indexed line number when applicable.
+	Line int `json:"line,omitempty"`
+	// Snippet is a bounded excerpt of the matched line.
+	Snippet string `json:"snippet,omitempty"`
+}
+
 // PluginScanFindingResp represents one deterministic static security scan finding.
 type PluginScanFindingResp struct {
 	// Severity is warn or note.
 	Severity string `json:"severity" binding:"required" enums:"warn,note"`
 	// Category classifies the static finding type.
 	Category string `json:"category" binding:"required"`
-	// File is the package-relative path of the finding.
+	// File is the package-relative path of the first occurrence.
 	File string `json:"file" binding:"required"`
-	// Line is the 1-indexed line number when applicable.
+	// Line is the 1-indexed line number of the first occurrence when applicable.
 	Line int `json:"line,omitempty"`
-	// Snippet is a bounded excerpt of the matched line.
+	// Snippet is a bounded excerpt of the first matched line.
 	Snippet string `json:"snippet,omitempty"`
 	// Message describes the finding.
 	Message string `json:"message" binding:"required"`
+	// Count is the total deduplicated occurrence count for this finding.
+	Count int `json:"count,omitempty"`
+	// Target is the normalized aggregation key (for example an external hostname or binary path).
+	Target string `json:"target,omitempty"`
+	// Locations lists sorted, deduplicated file/line occurrences.
+	Locations []PluginScanFindingLocationResp `json:"locations,omitempty"`
+}
+
+func pluginScanFindingsResp(src []scan.Finding) []PluginScanFindingResp {
+	if src == nil {
+		return nil
+	}
+	out := make([]PluginScanFindingResp, 0, len(src))
+	for _, f := range src {
+		var locs []PluginScanFindingLocationResp
+		if len(f.Locations) > 0 {
+			locs = make([]PluginScanFindingLocationResp, 0, len(f.Locations))
+			for _, loc := range f.Locations {
+				locs = append(locs, PluginScanFindingLocationResp{
+					File:    loc.File,
+					Line:    loc.Line,
+					Snippet: loc.Snippet,
+				})
+			}
+		}
+		out = append(out, PluginScanFindingResp{
+			Severity:  f.Severity,
+			Category:  f.Category,
+			File:      f.File,
+			Line:      f.Line,
+			Snippet:   f.Snippet,
+			Message:   f.Message,
+			Count:     f.Count,
+			Target:    f.Target,
+			Locations: locs,
+		})
+	}
+	return out
 }
 
 // PluginPreviewResp describes the validated metadata and declared capabilities of a plugin package prior to installation.
@@ -404,16 +453,7 @@ func pluginPreviewResp(v model.PluginPreview) PluginPreviewResp {
 	for _, t := range v.Tools {
 		resp.Tools = append(resp.Tools, PluginPreviewToolResp{Name: t.Name, ReadOnly: t.ReadOnly, AgentVisible: t.AgentVisible})
 	}
-	for _, f := range v.Findings {
-		resp.Findings = append(resp.Findings, PluginScanFindingResp{
-			Severity: f.Severity,
-			Category: f.Category,
-			File:     f.File,
-			Line:     f.Line,
-			Snippet:  f.Snippet,
-			Message:  f.Message,
-		})
-	}
+	resp.Findings = pluginScanFindingsResp(v.Findings)
 	return resp
 }
 
@@ -792,16 +832,7 @@ func pluginApprovalResp(v model.PluginApprovalResult) PluginApprovalResp {
 		ExecWarning:      v.ExecWarning,
 		Capabilities:     pluginApprovedCapabilitiesResp(v.Capabilities),
 	}
-	for _, f := range v.Findings {
-		resp.Findings = append(resp.Findings, PluginScanFindingResp{
-			Severity: f.Severity,
-			Category: f.Category,
-			File:     f.File,
-			Line:     f.Line,
-			Snippet:  f.Snippet,
-			Message:  f.Message,
-		})
-	}
+	resp.Findings = pluginScanFindingsResp(v.Findings)
 	return resp
 }
 

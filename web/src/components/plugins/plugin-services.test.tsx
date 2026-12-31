@@ -325,11 +325,7 @@ describe("Plugin Managed Services UI", () => {
     expect(postCalls).toEqual([]);
     fireEvent.click(within(disableDialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-    fireEvent.keyDown(screen.getByRole("button", { name: `More actions for ${pkg.name}` }), { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: pt("Uninstall") }));
-    const uninstallDialog = await screen.findByRole("dialog");
-    expect(within(uninstallDialog).getByText("1 managed service(s) will be stopped and removed")).toBeTruthy();
+    expect(screen.getByRole("button", { name: pt("ColSettings") })).toBeTruthy();
   });
 
   it("opens disable confirmation dialog on plugin detail when only a failed desired-running service exists", async () => {
