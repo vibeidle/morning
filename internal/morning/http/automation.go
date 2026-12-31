@@ -232,7 +232,7 @@ func (s *Service) handleAutomation(c *gin.Context) {
 // handleCreateAutomation creates an Automation.
 //
 //	@Summary		Create an Automation
-//	@Description	Administrator only. Create with a script, agent, or installed function action; no package is automatically installed. Workspace targets freeze stable IDs and follow moves. Sources, sender filters, schedules, debounceSeconds, dedupKey and permissionMode retain their independent contracts. Unknown fields and top-level null are rejected.
+//	@Description	Administrator only. Create with a script, agent, or installed function action; no package is automatically installed. Library targets freeze stable IDs and follow moves. Sources, sender filters, schedules, debounceSeconds, dedupKey and permissionMode retain their independent contracts. Unknown fields and top-level null are rejected.
 //	@ID				createAutomation
 //	@Tags			Automation
 //	@Produce		json
@@ -425,7 +425,7 @@ func (s *Service) handleAutomationSessions(c *gin.Context) {
 //	@Failure		403				{object}	basehttp.Response					"Operation not permitted"
 //	@Failure		404				{object}	FailureResp[AutomationFailureResp]	"Reference not found"
 //	@Failure		default			{object}	basehttp.Response					"Storage, source, or execution admission failure"
-//	@Failure		409				{object}	FailureResp[WorkspaceErrorResp]		"Installed function or source conflict; a missing or incompatible bound field returns schema_changed and its fieldID"
+//	@Failure		409				{object}	FailureResp[LibraryErrorResp]		"Installed function or source conflict; a missing or incompatible bound field returns schema_changed and its fieldID"
 //	@Failure		503				{object}	basehttp.Response					"Required function or source unavailable"
 //	@Security		BearerAuth
 //	@Security		CookieAuth
@@ -540,8 +540,8 @@ func failAutomation(c *gin.Context, err error) {
 		basehttp.FailData(c, err, AutomationFailureResp{Reason: "target_missing"})
 		return
 	}
-	if field, ok := errors.AsType[*model.WorkspaceError](err); ok && field.Code == "schema_changed" {
-		workspaceError(c, field)
+	if field, ok := errors.AsType[*model.LibraryError](err); ok && field.Code == "schema_changed" {
+		libraryError(c, field)
 		return
 	}
 	basehttp.Fail(c, err)

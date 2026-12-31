@@ -126,10 +126,10 @@ func (s *Service) requireAdmin(c *gin.Context) {
 	c.Next()
 }
 
-// requireWorkspaceRead requires administrator authority or an API key with WorkspaceRead; instance links are denied.
-func (s *Service) requireWorkspaceRead(c *gin.Context) {
+// requireLibraryRead requires administrator authority or an API key with LibraryRead; instance links are denied.
+func (s *Service) requireLibraryRead(c *gin.Context) {
 	p := auth.FromContext(c.Request.Context())
-	if !p.CanReadWorkspace() {
+	if !p.CanReadLibrary() {
 		basehttp.Fail(c, errors.ErrPermissionDenied)
 		return
 	}
@@ -155,5 +155,5 @@ func (s *Service) handleMe(c *gin.Context) {
 }
 
 func principalResp(p *auth.Principal) PrincipalResp {
-	return PrincipalResp{Kind: p.Kind, APIKeyID: p.APIKeyID, AllChannels: p.AllChannels, ChannelPermissions: p.ChannelPermissions, AllChannelsReadOnly: p.AllChannelsReadOnly, ChannelAccess: p.ChannelAccess, MorningAccess: p.MorningAccess, WorkspaceRead: p.WorkspaceRead, Admin: p.IsAdmin()}
+	return PrincipalResp{Kind: p.Kind, APIKeyID: p.APIKeyID, AllChannels: p.AllChannels, ChannelPermissions: p.ChannelPermissions, AllChannelsReadOnly: p.AllChannelsReadOnly, ChannelAccess: p.ChannelAccess, MorningAccess: p.MorningAccess, LibraryRead: p.LibraryRead, Admin: p.IsAdmin()}
 }

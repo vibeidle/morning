@@ -84,7 +84,7 @@ func TestBotAskReadOnlyPromptAssemblyAndDisabledRejection(t *testing.T) {
 		if err := store.CreateBot(ctx, &reviewer); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if err := w.EnsureParentDirectories(reviewer.SoulPath); err != nil {
 				return err
 			}

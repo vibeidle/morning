@@ -126,8 +126,9 @@ func scanPromptMentions(text string, fn func(start, end int, label, rawURI strin
 	}
 }
 
-func isWorkspaceMentionURI(raw string) bool {
-	return len(raw) > len("workspace://") && strings.EqualFold(raw[:len("workspace://")], "workspace://")
+func isLibraryMentionURI(raw string) bool {
+	return (len(raw) > len("library://") && strings.EqualFold(raw[:len("library://")], "library://")) ||
+		(len(raw) > len("workspace://") && strings.EqualFold(raw[:len("workspace://")], "workspace://"))
 }
 
 func isBotMentionURI(raw string) bool {
@@ -187,7 +188,7 @@ func PluginNames(text string) []string {
 	return out
 }
 
-// FormatPlainText replaces canonical @[Label](uri) mentions (workspace://, morning://bots/,
+// FormatPlainText replaces canonical @[Label](uri) mentions (library://, legacy workspace://, morning://bots/,
 // morning://plugins/, and morning://channels/ identity/session/message URIs) with @Label while leaving ordinary
 // text and non-mention Markdown links untouched.
 func FormatPlainText(text string) string {
@@ -197,7 +198,7 @@ func FormatPlainText(text string) string {
 	var b strings.Builder
 	cursor := 0
 	scanPromptMentions(text, func(start, end int, label, rawURI string) {
-		if !isWorkspaceMentionURI(rawURI) && !isBotMentionURI(rawURI) {
+		if !isLibraryMentionURI(rawURI) && !isBotMentionURI(rawURI) {
 			if _, isPlugin := parsePluginMentionName(rawURI); !isPlugin {
 				if _, _, ok := NormalizeTargetURI(rawURI); !ok {
 					return

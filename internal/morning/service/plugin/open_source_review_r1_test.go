@@ -332,7 +332,7 @@ func TestReviewR1M2SilentRevisionAdvanceAtomicSnapshot(t *testing.T) {
 			}
 
 			var matched bool
-			if err := f.store.WorkspaceWrite(f.ctx, func(tx *db.WorkspaceTx) error {
+			if err := f.store.LibraryWrite(f.ctx, func(tx *db.LibraryTx) error {
 				var txErr error
 				matched, txErr = tx.UpdatePluginSourceRevisionIfMatch("branch-sub", "wrong-epoch", wantSpec, sha1, row.Digest, sha2)
 				return txErr

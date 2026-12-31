@@ -28,7 +28,7 @@ func (s *Store) APIKey(ctx context.Context, id base.APIKeyID) (*model.APIKey, er
 	return readAPIKey(s.readDB(ctx), id)
 }
 
-func (w *WorkspaceTx) APIKey(ctx context.Context, id base.APIKeyID) (*model.APIKey, error) {
+func (w *LibraryTx) APIKey(ctx context.Context, id base.APIKeyID) (*model.APIKey, error) {
 	return readAPIKey(w.tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}), id)
 }
 

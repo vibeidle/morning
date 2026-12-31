@@ -258,7 +258,7 @@ func TestChatPermissionReadOnlyBlocksWritesAndAvoidsSelfLockout(t *testing.T) {
 				return llm.Response{Status: "completed", Message: llm.TextMessage(llm.RoleAssistant, "Handled read_only denials.")}, nil
 			}
 		}, scriptSubModel)
-		chatWorkspacePatch(t, env.f.library, "*** Add File: /data/readme\n+hello")
+		chatLibraryPatch(t, env.f.library, "*** Add File: /data/readme\n+hello")
 		mode := model.ChatPermissionReadOnly
 		if _, err := env.f.service.UpdateConfig(t.Context(), env.f.subject, model.ChatChanges{PermissionMode: &mode}); err != nil {
 			t.Fatal(err)
@@ -482,7 +482,7 @@ func TestChatPermissionLiveSwitchMidTurnAndAntiSelfEscalation(t *testing.T) {
 		if err := env.f.service.Wait(t.Context(), run.AgentSessionID, d1.ResumeEntryID); err != nil {
 			t.Fatal(err)
 		}
-		written, err := env.f.library.Read(chatWorkspaceContext(t), model.WorkspaceTarget{Path: "/notes/live"})
+		written, err := env.f.library.Read(chatLibraryContext(t), model.LibraryTarget{Path: "/notes/live"})
 		if err != nil || written.Node.Content != "v1" {
 			t.Fatalf("step2-write did not persist expected content under standard mode: content=%q err=%v", written.Node.Content, err)
 		}

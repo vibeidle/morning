@@ -114,7 +114,7 @@ func (lookup apiKeyAccounts) Get(ctx context.Context, subject string) (*auth.Pri
 		AllChannelsReadOnly: key.AllChannelsReadOnly,
 		ChannelAccess:       key.ChannelAccess,
 		MorningAccess:       key.MorningAccess,
-		WorkspaceRead:       key.WorkspaceRead,
+		LibraryRead:         key.LibraryRead,
 		ChannelPermissions:  grants,
 	}), nil
 }

@@ -479,10 +479,10 @@ func TestWaveB2Probe6KVOverwriteCrossPluginUninstallAndViewerScope(t *testing.T)
 		}
 
 		viewerPrincipal := &auth.Principal{
-			Subject:       "fixture-workspace-viewer-key",
-			Kind:          auth.APIKey,
-			APIKeyID:      "fixture-workspace-viewer-key",
-			WorkspaceRead: true,
+			Subject:     "fixture-library-viewer-key",
+			Kind:        auth.APIKey,
+			APIKeyID:    "fixture-library-viewer-key",
+			LibraryRead: true,
 		}
 		viewerCtx := auth.WithPrincipal(context.Background(), viewerPrincipal)
 		viewOut, err := f.service.CallView(viewerCtx, "foo", "viewerKV", "", jsontext.Value(`{}`))
@@ -974,10 +974,10 @@ func TestWaveB2EventsListChannelFilterHasMore(t *testing.T) {
 		}
 
 		viewerPrincipal := &auth.Principal{
-			Subject:       "fixture-workspace-viewer-key",
-			Kind:          auth.APIKey,
-			APIKeyID:      "fixture-workspace-viewer-key",
-			WorkspaceRead: true,
+			Subject:     "fixture-library-viewer-key",
+			Kind:        auth.APIKey,
+			APIKeyID:    "fixture-library-viewer-key",
+			LibraryRead: true,
 		}
 		viewerCtx := auth.WithPrincipal(context.Background(), viewerPrincipal)
 

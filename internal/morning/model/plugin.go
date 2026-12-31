@@ -738,24 +738,24 @@ type PluginResolveSourceResult struct {
 func PluginPoolPath(name string) string { return "/Plugins/" + name }
 
 type PluginPoolBinding struct {
-	Package    string               `json:"package" gorm:"column:package;type:text;not null;primaryKey"`
-	PoolNodeID base.WorkspaceNodeID `json:"poolNodeID" gorm:"column:pool_node_id;type:text;not null"`
+	Package    string             `json:"package" gorm:"column:package;type:text;not null;primaryKey"`
+	PoolNodeID base.LibraryNodeID `json:"poolNodeID" gorm:"column:pool_node_id;type:text;not null"`
 }
 
 func (PluginPoolBinding) TableName() string { return "plugin_pool_bindings" }
 
 type PluginTemplateBinding struct {
-	Package     string               `json:"package"`
-	PoolNodeID  base.WorkspaceNodeID `json:"poolNodeID"`
-	Template    string               `json:"template"`
-	TableNodeID base.WorkspaceNodeID `json:"tableNodeID"`
+	Package     string             `json:"package"`
+	PoolNodeID  base.LibraryNodeID `json:"poolNodeID"`
+	Template    string             `json:"template"`
+	TableNodeID base.LibraryNodeID `json:"tableNodeID"`
 }
 
 type PluginTemplateRecord struct {
-	Package     string               `json:"package" gorm:"column:package;type:text;not null;primaryKey"`
-	PoolNodeID  base.WorkspaceNodeID `json:"poolNodeID" gorm:"column:pool_node_id;type:text;not null;primaryKey"`
-	Template    string               `json:"template" gorm:"column:template;type:text;not null;primaryKey"`
-	TableNodeID base.WorkspaceNodeID `json:"tableNodeID" gorm:"column:table_node_id;type:text;not null"`
+	Package     string             `json:"package" gorm:"column:package;type:text;not null;primaryKey"`
+	PoolNodeID  base.LibraryNodeID `json:"poolNodeID" gorm:"column:pool_node_id;type:text;not null;primaryKey"`
+	Template    string             `json:"template" gorm:"column:template;type:text;not null;primaryKey"`
+	TableNodeID base.LibraryNodeID `json:"tableNodeID" gorm:"column:table_node_id;type:text;not null"`
 }
 
 func (PluginTemplateRecord) TableName() string { return "plugin_template_bindings" }
@@ -899,9 +899,9 @@ type PluginUIAction struct {
 }
 
 type PluginViewReference struct {
-	PageID     string               `json:"pageID,omitempty"`
-	PoolNodeID base.WorkspaceNodeID `json:"poolNodeID"`
-	Segments   []string             `json:"segments"`
+	PageID     string             `json:"pageID,omitempty"`
+	PoolNodeID base.LibraryNodeID `json:"poolNodeID"`
+	Segments   []string           `json:"segments"`
 }
 
 // PluginBundle is the complete immutable installation input; file bytes use JSON base64.
@@ -989,27 +989,27 @@ type PluginAcceptedMounts struct {
 
 // PluginPackage persists metadata; package files belong to the installation directory.
 type PluginPackage struct {
-	Builtin                  bool                 `json:"-" gorm:"-"`
-	Name                     string               `json:"name" gorm:"column:name;type:text;primaryKey"`
-	Epoch                    string               `json:"epoch" gorm:"column:epoch;type:text;not null"`
-	Enabled                  bool                 `json:"enabled" gorm:"column:enabled;type:boolean;not null"`
-	Origin                   string               `json:"origin" gorm:"column:origin;type:text;not null;default:''"`
-	ApprovedBy               string               `json:"approvedBy,omitempty" gorm:"column:approved_by;type:text;not null;default:''"`
-	AutoUpdatePolicy         string               `json:"autoUpdatePolicy,omitempty" gorm:"column:auto_update_policy;type:text;not null;default:''"`
-	VisibilityOverride       string               `json:"visibilityOverride,omitempty" gorm:"column:visibility_override;type:text;not null;default:''"`
-	Manifest                 sqltype.JSON         `json:"manifest" gorm:"column:manifest;type:json;not null"`
-	UserConfig               sqltype.JSON         `json:"-" gorm:"column:user_config;type:json"`
-	ForkedFromJSON           sqltype.JSON         `json:"-" gorm:"column:forked_from_json;type:json"`
-	ApprovedCapabilitiesJSON sqltype.JSON         `json:"-" gorm:"column:approved_capabilities_json;type:json"`
-	AcceptedMountsJSON       sqltype.JSON         `json:"-" gorm:"column:accepted_mounts_json;type:json"`
-	PinnedPagesJSON          sqltype.JSON         `json:"-" gorm:"column:pinned_pages_json;type:json"`
-	SecretKeysJSON           sqltype.JSON         `json:"-" gorm:"column:secret_keys_json;type:json"`
-	Digest                   string               `json:"digest" gorm:"column:digest;type:text;not null"`
-	PoolNodeID               base.WorkspaceNodeID `json:"poolNodeID,omitempty" gorm:"column:pool_node_id;type:text;not null"`
-	DevDirectory             string               `json:"devDirectory" gorm:"column:dev_directory;type:text;not null"`
-	Source                   PluginSource         `json:"source,omitzero" gorm:"embedded;embeddedPrefix:source_"`
-	CreatedAt                time.Time            `json:"createdAt" gorm:"column:created_at;type:time;not null"`
-	UpdatedAt                time.Time            `json:"updatedAt" gorm:"column:updated_at;type:time;not null"`
+	Builtin                  bool               `json:"-" gorm:"-"`
+	Name                     string             `json:"name" gorm:"column:name;type:text;primaryKey"`
+	Epoch                    string             `json:"epoch" gorm:"column:epoch;type:text;not null"`
+	Enabled                  bool               `json:"enabled" gorm:"column:enabled;type:boolean;not null"`
+	Origin                   string             `json:"origin" gorm:"column:origin;type:text;not null;default:''"`
+	ApprovedBy               string             `json:"approvedBy,omitempty" gorm:"column:approved_by;type:text;not null;default:''"`
+	AutoUpdatePolicy         string             `json:"autoUpdatePolicy,omitempty" gorm:"column:auto_update_policy;type:text;not null;default:''"`
+	VisibilityOverride       string             `json:"visibilityOverride,omitempty" gorm:"column:visibility_override;type:text;not null;default:''"`
+	Manifest                 sqltype.JSON       `json:"manifest" gorm:"column:manifest;type:json;not null"`
+	UserConfig               sqltype.JSON       `json:"-" gorm:"column:user_config;type:json"`
+	ForkedFromJSON           sqltype.JSON       `json:"-" gorm:"column:forked_from_json;type:json"`
+	ApprovedCapabilitiesJSON sqltype.JSON       `json:"-" gorm:"column:approved_capabilities_json;type:json"`
+	AcceptedMountsJSON       sqltype.JSON       `json:"-" gorm:"column:accepted_mounts_json;type:json"`
+	PinnedPagesJSON          sqltype.JSON       `json:"-" gorm:"column:pinned_pages_json;type:json"`
+	SecretKeysJSON           sqltype.JSON       `json:"-" gorm:"column:secret_keys_json;type:json"`
+	Digest                   string             `json:"digest" gorm:"column:digest;type:text;not null"`
+	PoolNodeID               base.LibraryNodeID `json:"poolNodeID,omitempty" gorm:"column:pool_node_id;type:text;not null"`
+	DevDirectory             string             `json:"devDirectory" gorm:"column:dev_directory;type:text;not null"`
+	Source                   PluginSource       `json:"source,omitzero" gorm:"embedded;embeddedPrefix:source_"`
+	CreatedAt                time.Time          `json:"createdAt" gorm:"column:created_at;type:time;not null"`
+	UpdatedAt                time.Time          `json:"updatedAt" gorm:"column:updated_at;type:time;not null"`
 }
 
 // EffectiveOrigin resolves the authoritative host-managed origin.
@@ -1098,22 +1098,22 @@ type PluginPreferencesInput struct {
 
 // PluginSnapshot identifies accepted work; executable declarations are reloaded at start.
 type PluginSnapshot struct {
-	Bindings         map[string]WorkspaceBinding `json:"bindings,omitempty"`
-	CallerSelectors  map[string]jsontext.Value   `json:"callerSelectors,omitempty"`
-	Pool             WorkspaceBinding            `json:"pool"`
-	View             *PluginViewReference        `json:"-"`
-	Surface          string                      `json:"surface"`
-	AcceptedAt       time.Time                   `json:"acceptedAt"`
-	RequestID        string                      `json:"requestID"`
-	Package          string                      `json:"package"`
-	PackageVersion   string                      `json:"packageVersion,omitempty"`
-	Epoch            string                      `json:"epoch"`
-	BundleDigest     string                      `json:"bundleDigest,omitempty"`
-	UserConfigDigest string                      `json:"userConfigDigest,omitempty"`
-	Name             string                      `json:"name"`
-	ServerHandler    string                      `json:"serverHandler,omitempty"`
-	RuleKey          string                      `json:"ruleKey,omitempty"`
-	Tool             PluginTool                  `json:"tool"`
+	Bindings         map[string]LibraryBinding `json:"bindings,omitempty"`
+	CallerSelectors  map[string]jsontext.Value `json:"callerSelectors,omitempty"`
+	Pool             LibraryBinding            `json:"pool"`
+	View             *PluginViewReference      `json:"-"`
+	Surface          string                    `json:"surface"`
+	AcceptedAt       time.Time                 `json:"acceptedAt"`
+	RequestID        string                    `json:"requestID"`
+	Package          string                    `json:"package"`
+	PackageVersion   string                    `json:"packageVersion,omitempty"`
+	Epoch            string                    `json:"epoch"`
+	BundleDigest     string                    `json:"bundleDigest,omitempty"`
+	UserConfigDigest string                    `json:"userConfigDigest,omitempty"`
+	Name             string                    `json:"name"`
+	ServerHandler    string                    `json:"serverHandler,omitempty"`
+	RuleKey          string                    `json:"ruleKey,omitempty"`
+	Tool             PluginTool                `json:"tool"`
 	// Code is loaded for execution only and never serialized into accepted work.
 	Code      string                           `json:"-"`
 	Config    jsontext.Value                   `json:"config"`
@@ -1122,7 +1122,7 @@ type PluginSnapshot struct {
 	Digest    string                           `json:"digest"`
 }
 
-// ActionBindings returns the accepted workspace bindings carried by this snapshot.
+// ActionBindings returns the accepted library bindings carried by this snapshot.
 func (s PluginSnapshot) ActionBindings() PluginActionBindings {
 	return PluginActionBindings{
 		Bindings:        s.Bindings,
@@ -1132,23 +1132,23 @@ func (s PluginSnapshot) ActionBindings() PluginActionBindings {
 }
 
 type BoundAutomationAction struct {
-	Tool            string                      `json:"tool,omitempty"`
-	Input           jsontext.Value              `json:"input,omitempty"`
-	Kind            string                      `json:"kind"`
-	Arguments       AutomationArguments         `json:"arguments,omitzero"`
-	Code            string                      `json:"code,omitempty"`
-	ScriptPath      string                      `json:"scriptPath,omitempty"`
-	Coalesce        string                      `json:"coalesce,omitempty"`
-	Prompt          string                      `json:"prompt,omitempty"`
-	Model           string                      `json:"model,omitempty"`
-	Reasoning       string                      `json:"reasoning,omitempty"`
-	MaxSteps        int64                       `json:"maxSteps,omitempty"`
-	Bindings        map[string]WorkspaceBinding `json:"bindings,omitempty"`
-	CallerSelectors map[string]jsontext.Value   `json:"callerSelectors,omitempty"`
-	Pool            WorkspaceBinding            `json:"pool,omitzero"`
+	Tool            string                    `json:"tool,omitempty"`
+	Input           jsontext.Value            `json:"input,omitempty"`
+	Kind            string                    `json:"kind"`
+	Arguments       AutomationArguments       `json:"arguments,omitzero"`
+	Code            string                    `json:"code,omitempty"`
+	ScriptPath      string                    `json:"scriptPath,omitempty"`
+	Coalesce        string                    `json:"coalesce,omitempty"`
+	Prompt          string                    `json:"prompt,omitempty"`
+	Model           string                    `json:"model,omitempty"`
+	Reasoning       string                    `json:"reasoning,omitempty"`
+	MaxSteps        int64                     `json:"maxSteps,omitempty"`
+	Bindings        map[string]LibraryBinding `json:"bindings,omitempty"`
+	CallerSelectors map[string]jsontext.Value `json:"callerSelectors,omitempty"`
+	Pool            LibraryBinding            `json:"pool,omitzero"`
 }
 
-// Action returns the user-configured automation action fields without bound workspace metadata.
+// Action returns the user-configured automation action fields without bound library metadata.
 func (a BoundAutomationAction) Action() AutomationAction {
 	return AutomationAction{
 		Tool:       a.Tool,
@@ -1165,7 +1165,7 @@ func (a BoundAutomationAction) Action() AutomationAction {
 	}
 }
 
-// ActionBindings returns the accepted workspace bindings persisted alongside this action.
+// ActionBindings returns the accepted library bindings persisted alongside this action.
 func (a BoundAutomationAction) ActionBindings() PluginActionBindings {
 	return PluginActionBindings{
 		Bindings:        a.Bindings,
@@ -1175,9 +1175,9 @@ func (a BoundAutomationAction) ActionBindings() PluginActionBindings {
 }
 
 type PluginActionBindings struct {
-	Bindings        map[string]WorkspaceBinding `json:"bindings,omitempty"`
-	CallerSelectors map[string]jsontext.Value   `json:"callerSelectors,omitempty"`
-	Pool            WorkspaceBinding            `json:"pool"`
+	Bindings        map[string]LibraryBinding `json:"bindings,omitempty"`
+	CallerSelectors map[string]jsontext.Value `json:"callerSelectors,omitempty"`
+	Pool            LibraryBinding            `json:"pool"`
 }
 
 // PluginDocument is an authorized package-store projection for content search and docs preview.
@@ -1371,7 +1371,7 @@ type PluginConfigPatch struct {
 	IfMatchConfigVersion string         `json:"ifMatchConfigVersion,omitempty"`
 }
 
-// PluginUninstallOptions controls optional workspace data cleanup during uninstall.
+// PluginUninstallOptions controls optional library data cleanup during uninstall.
 type PluginUninstallOptions struct {
 	DeleteData bool
 }
@@ -1389,7 +1389,7 @@ type PluginViewPackage struct {
 	Row              PluginPackage
 	Manifest         PluginManifest
 	Permissions      PluginPermissionSet
-	TemplateTableIDs map[base.WorkspaceNodeID]bool
+	TemplateTableIDs map[base.LibraryNodeID]bool
 }
 
 // PluginViewCatalogItem exposes minimal UI metadata for a visible enabled plugin package.
@@ -1565,7 +1565,7 @@ type PluginBoardConvertResult struct {
 	UIDigest  string `json:"uiDigest,omitempty"`
 }
 
-// PluginMigrateDashboardResult summarizes migrating a legacy workspace dashboard node into a local board plugin.
+// PluginMigrateDashboardResult summarizes migrating a legacy library dashboard node into a local board plugin.
 type PluginMigrateDashboardResult struct {
 	Name         string `json:"name"`
 	PageID       string `json:"pageID"`
@@ -1625,7 +1625,7 @@ type PluginInspectSlots struct {
 	ReplacesTargets  []string `json:"replacesTargets"`
 }
 
-// PluginInspectTableField summarizes one column of a readable workspace table.
+// PluginInspectTableField summarizes one column of a readable library table.
 type PluginInspectTableField struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -1633,7 +1633,7 @@ type PluginInspectTableField struct {
 	Primary bool   `json:"primary,omitempty"`
 }
 
-// PluginInspectTable summarizes one workspace table readable by the caller.
+// PluginInspectTable summarizes one library table readable by the caller.
 type PluginInspectTable struct {
 	ID     string                    `json:"id"`
 	Path   string                    `json:"path"`
@@ -2018,7 +2018,7 @@ func (b PluginBundle) boardSearchObjectsWithPrefix(prefix string) ([]SearchObjec
 	return out, nil
 }
 
-// PluginPageReference identifies a standalone plugin page route for workspace search navigation.
+// PluginPageReference identifies a standalone plugin page route for library search navigation.
 func PluginPageReference(pkg, pageID string) string {
 	return "/plugins/" + url.PathEscape(pkg) + "/" + url.PathEscape(pageID)
 }

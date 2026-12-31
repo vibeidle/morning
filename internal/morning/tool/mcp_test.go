@@ -1922,7 +1922,7 @@ func TestMCPManageM5BatchBudgetAndOversizedHeaders(t *testing.T) {
 		ID:               kbID,
 		Slug:             "kb",
 		Name:             "KB",
-		URL:              "https://kb.example.com/mcp?workspace=" + strings.Repeat("a", 3000),
+		URL:              "https://kb.example.com/mcp?library=" + strings.Repeat("a", 3000),
 		Mode:             model.MCPServerModeOnDemand,
 		LastError:        strings.Repeat("Initialization failed. ", 200),
 		SyncError:        strings.Repeat("Initialization failed. ", 200),

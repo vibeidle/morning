@@ -24,7 +24,7 @@ func TestAPIKeyAccountsProjection(t *testing.T) {
 		ChannelPermissions: grants,
 		ChannelAccess:      true,
 		MorningAccess:      true,
-		WorkspaceRead:      true,
+		LibraryRead:        true,
 	}
 	accounts := APIKeyAccounts(func(_ context.Context, id base.APIKeyID) (*model.APIKey, error) {
 		if id == keyID {
@@ -38,7 +38,7 @@ func TestAPIKeyAccountsProjection(t *testing.T) {
 		t.Fatalf("local_admin lookup = %+v, %v", local, err)
 	}
 	p, err := accounts.Get(t.Context(), string(keyID))
-	if err != nil || p.Kind != auth.APIKey || !p.ChannelAccess || !p.MorningAccess || !p.WorkspaceRead || !p.CanReadWorkspace() || !p.CanReadChannel("ch_1") || p.CanWriteChannel("ch_1") {
+	if err != nil || p.Kind != auth.APIKey || !p.ChannelAccess || !p.MorningAccess || !p.LibraryRead || !p.CanReadLibrary() || !p.CanReadChannel("ch_1") || p.CanWriteChannel("ch_1") {
 		t.Fatalf("api key lookup = %+v, %v", p, err)
 	}
 	if _, err := accounts.Get(t.Context(), "invalid"); !errors.Is(err, errors.ErrUnauthenticated) {

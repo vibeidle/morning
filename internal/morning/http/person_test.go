@@ -20,7 +20,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	entityservice "github.com/vibeidle/morning/internal/morning/service/entity"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	workflowmodel "github.com/vibeidle/morning/internal/workflow/model"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/database/sqltype"
@@ -130,15 +130,15 @@ func TestPersonsLinkUnlinkSuggestionsReferencesAndAutomationAdvisories(t *testin
 		bob1 := uri.FormatIdentityURI(string(ch1.ID), model.IdentityKindContact, "bob_dc")
 		bob2 := uri.FormatIdentityURI(string(ch2.ID), model.IdentityKindContact, "bob_tg")
 
-		ws := workspace.New(store, nil)
-		if r, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{
+		ws := library.New(store, nil)
+		if r, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{
 			Path:        "/data/ch1-doc.md",
 			Content:     "Met [Alice DC](" + alice1 + ").\n",
 			IfNoneMatch: "*",
 		}); err != nil || r.Status != "committed" {
 			t.Fatalf("write ch1-doc: %+v %v", r, err)
 		}
-		if r, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{
+		if r, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{
 			Path:        "/data/ch2-doc.md",
 			Content:     "Followed up with [Alice TG](" + alice2 + ").\n",
 			IfNoneMatch: "*",
@@ -171,7 +171,7 @@ func TestPersonsLinkUnlinkSuggestionsReferencesAndAutomationAdvisories(t *testin
 				Subject:            "key_ch1",
 				Kind:               auth.APIKey,
 				APIKeyID:           "key_ch1",
-				WorkspaceRead:      true,
+				LibraryRead:        true,
 				ChannelPermissions: []base.ChannelPermission{{ChannelID: string(ch1.ID), ReadOnly: true}},
 			},
 		}
@@ -192,7 +192,7 @@ func TestPersonsLinkUnlinkSuggestionsReferencesAndAutomationAdvisories(t *testin
 			keys:        entityRefKeysStub{},
 			jwt:         entityRefJWTStub{},
 			entities:    entityservice.New(store),
-			workspace:   ws,
+			library:     ws,
 			automations: autoStub,
 		}
 		s.engine = gin.New()

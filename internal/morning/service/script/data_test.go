@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 )
 
 func TestMarkdownLinksOnlyUsesSuppliedText(t *testing.T) {
@@ -40,7 +40,7 @@ func TestMarkdownLinksOnlyUsesSuppliedText(t *testing.T) {
 }
 
 func TestMethodDataValidationAndUnicode(t *testing.T) {
-	s := &Service{tables: workspace.New(nil, nil)}
+	s := &Service{tables: library.New(nil, nil)}
 	op, err := s.dataOperation("schema.validate", jsontext.Value(`{"schema":{"type":"array","maxItems":2,"items":{"type":"string","minLength":1}},"values":[["Go","SQL"],["Go",3],["a","b","c"]]}`))
 	if err != nil {
 		t.Fatal(err)

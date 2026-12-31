@@ -19,7 +19,7 @@ import (
 
 const rawPatch = "*** Begin Patch\n*** Request ID: 019abcde-1234-7000-8000-000000000001\n*** Add File: /中文.md\n+引号\"和反斜杠\\保持原样\n*** End Patch"
 
-// rawFixture registers a controlled parser and executor, not the workspace patch implementation.
+// rawFixture registers a controlled parser and executor, not the library patch implementation.
 func rawFixture(t *testing.T, execute func(string) (string, error)) (tool.ResolvedTool, agent.Tools) {
 	t.Helper()
 	registry, err := tool.NewRegistry([]tool.Entry{{

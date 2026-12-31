@@ -88,7 +88,7 @@ func (s *Service) handleSearchTools(c *gin.Context) {
 //	@ID				callFunction
 //	@Tags			Tool
 //	@Param			X-Call-ID	header	string			false	"Optional call_ UUIDv7 TypeID; invalid returns 400; response headers return the actual value"
-//	@Param			body		body	CallFunctionReq	true	"Function name and args (object for JSON functions, string for raw tools); workspace writes use target-specific transport budgets"
+//	@Param			body		body	CallFunctionReq	true	"Function name and args (object for JSON functions, string for raw tools); library writes use target-specific transport budgets"
 //	@Accept			json
 //	@Produce		json
 //	@Success		200		{object}	SuccessResp[CallFunctionResp]

@@ -114,7 +114,7 @@ func TestParsePromptMentionsGoldenParity(t *testing.T) {
 
 	t.Run("invalid URIs and non-channel URIs ignored", func(t *testing.T) {
 		text := "@[Bad](morning://channels/not-a-valid-channel/contacts/u1) " +
-			"@[Doc](workspace:///notes/a.md) " +
+			"@[Doc](library:///notes/a.md) " +
 			"@[Space](morning://channels/" + string(ch1) + "/contacts/u 1)"
 		if got := ParsePromptMentions(text); len(got) != 0 {
 			t.Fatalf("expected 0 prompt mentions, got %+v", got)
@@ -136,13 +136,18 @@ func TestFormatPlainText(t *testing.T) {
 		want string
 	}{
 		{
-			name: "workspace bot and channel mentions",
-			in:   "参考 @[客户手册](workspace://topic/客户手册) 并咨询 @[客服华东](morning://bots/bot_east) 与 @[Alice](" + contactURI + ")",
+			name: "library bot and channel mentions",
+			in:   "参考 @[客户手册](library://topic/客户手册) 并咨询 @[客服华东](morning://bots/bot_east) 与 @[Alice](" + contactURI + ")",
 			want: "参考 @客户手册 并咨询 @客服华东 与 @Alice",
 		},
 		{
-			name: "balanced parens in workspace uri",
-			in:   "读取 @[产品规格](workspace://docs/产品(二期).md) 后回复",
+			name: "legacy workspace mention fallback",
+			in:   "参考 @[旧手册](workspace://topic/旧手册)",
+			want: "参考 @旧手册",
+		},
+		{
+			name: "balanced parens in library uri",
+			in:   "读取 @[产品规格](library://docs/产品(二期).md) 后回复",
 			want: "读取 @产品规格 后回复",
 		},
 		{
@@ -152,7 +157,7 @@ func TestFormatPlainText(t *testing.T) {
 		},
 		{
 			name: "nested opener recovers following mention",
-			in:   "@[残缺 @[客户手册](workspace://topic/客户手册)",
+			in:   "@[残缺 @[客户手册](library://topic/客户手册)",
 			want: "@[残缺 @客户手册",
 		},
 	}

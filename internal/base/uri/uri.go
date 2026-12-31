@@ -19,8 +19,8 @@ var ErrInvalidURI = errors.New("invalid morning URI")
 
 // RowRef holds the decoded table node and row identifiers of a row resource URI.
 type RowRef struct {
-	NodeID base.WorkspaceNodeID
-	RowID  base.WorkspaceRowID
+	NodeID base.LibraryNodeID
+	RowID  base.LibraryRowID
 }
 
 // IdentityRef holds the decoded Channel, kind ("contact" or "group"), and source identifiers of an identity resource URI.
@@ -44,12 +44,12 @@ type MessageRef struct {
 }
 
 // FormatFileURI builds the canonical morning://files/{nodeId} URI.
-func FormatFileURI(nodeID base.WorkspaceNodeID) string {
+func FormatFileURI(nodeID base.LibraryNodeID) string {
 	return "morning://files/" + escapeURIComponent(string(nodeID))
 }
 
 // FormatRowURI builds the canonical morning://tables/{nodeId}/rows/{rowId} URI.
-func FormatRowURI(nodeID base.WorkspaceNodeID, rowID base.WorkspaceRowID) string {
+func FormatRowURI(nodeID base.LibraryNodeID, rowID base.LibraryRowID) string {
 	return "morning://tables/" + escapeURIComponent(string(nodeID)) +
 		"/rows/" + escapeURIComponent(string(rowID))
 }
@@ -84,7 +84,7 @@ func FormatMessageURI(channelID, sessionID, messageID string) string {
 }
 
 // ParseFileURI strictly validates a morning://files/{nodeId} URI.
-func ParseFileURI(raw string) (base.WorkspaceNodeID, error) {
+func ParseFileURI(raw string) (base.LibraryNodeID, error) {
 	parts, err := parseMorningParts(raw, "files", "URI must use morning://files/{nodeId}")
 	if err != nil {
 		return "", err
@@ -93,10 +93,10 @@ func ParseFileURI(raw string) (base.WorkspaceNodeID, error) {
 		return "", fmt.Errorf("%w: URI must have the exact form morning://files/{nodeId}", ErrInvalidURI)
 	}
 	id, ok := decodeResourceSegment(parts[0], false)
-	if !ok || base.WorkspaceNodeID(id).Validate() != nil {
+	if !ok || base.LibraryNodeID(id).Validate() != nil {
 		return "", fmt.Errorf("%w: invalid nodeId segment in file URI", ErrInvalidURI)
 	}
-	return base.WorkspaceNodeID(id), nil
+	return base.LibraryNodeID(id), nil
 }
 
 // ParseRowURI strictly validates a morning://tables/{nodeId}/rows/{rowId} URI.
@@ -109,14 +109,14 @@ func ParseRowURI(raw string) (RowRef, error) {
 		return RowRef{}, fmt.Errorf("%w: URI must have the exact form morning://tables/{nodeId}/rows/{rowId}", ErrInvalidURI)
 	}
 	nodeID, ok := decodeResourceSegment(parts[0], false)
-	if !ok || base.WorkspaceNodeID(nodeID).Validate() != nil {
+	if !ok || base.LibraryNodeID(nodeID).Validate() != nil {
 		return RowRef{}, fmt.Errorf("%w: invalid nodeId segment in row URI", ErrInvalidURI)
 	}
 	rowID, ok := decodeResourceSegment(parts[2], false)
-	if !ok || base.WorkspaceRowID(rowID).Validate() != nil {
+	if !ok || base.LibraryRowID(rowID).Validate() != nil {
 		return RowRef{}, fmt.Errorf("%w: invalid rowId segment in row URI", ErrInvalidURI)
 	}
-	return RowRef{NodeID: base.WorkspaceNodeID(nodeID), RowID: base.WorkspaceRowID(rowID)}, nil
+	return RowRef{NodeID: base.LibraryNodeID(nodeID), RowID: base.LibraryRowID(rowID)}, nil
 }
 
 // ParseIdentityURI strictly validates a morning://channels/{channelId}/(contacts|groups)/{sourceId} URI.

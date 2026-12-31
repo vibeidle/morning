@@ -11,8 +11,8 @@ import (
 func TestRoundTripAllCanonicalURIs(t *testing.T) {
 	t.Parallel()
 
-	nodeID := base.NewWorkspaceNodeID()
-	rowID := base.NewWorkspaceRowID()
+	nodeID := base.NewLibraryNodeID()
+	rowID := base.NewLibraryRowID()
 	channelID := string(base.NewChannelID())
 
 	fileURI := uri.FormatFileURI(nodeID)
@@ -104,7 +104,7 @@ func TestRoundTripAllCanonicalURIs(t *testing.T) {
 func TestInvalidURIsRejected(t *testing.T) {
 	t.Parallel()
 
-	nodeID := string(base.NewWorkspaceNodeID())
+	nodeID := string(base.NewLibraryNodeID())
 	channelID := string(base.NewChannelID())
 
 	cases := []struct {
@@ -116,7 +116,7 @@ func TestInvalidURIsRejected(t *testing.T) {
 		{"file-ref", "morning://files/" + nodeID + "/extra"},
 		{"file-ref", "morning://files/" + nodeID + "?q=1"},
 		{"row-ref", "morning://tables/" + nodeID + "/rows/bad"},
-		{"row-ref", "morning://tables/" + nodeID + "/cols/" + string(base.NewWorkspaceRowID())},
+		{"row-ref", "morning://tables/" + nodeID + "/cols/" + string(base.NewLibraryRowID())},
 		{"identity-ref", ""},
 		{"identity-ref", "morning://entities/ent_01234567890123456789012345"},
 		{"identity-ref", "morning://channels/" + channelID + "/contact/u1"},

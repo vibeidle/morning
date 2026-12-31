@@ -58,7 +58,7 @@ type PluginService interface {
 	SetAcceptedMounts(context.Context, string, model.PluginAcceptedMounts) (model.PluginMountsResult, error)
 	PutBoard(context.Context, string, string, model.PluginBoardWriteInput) (model.PluginBoardWriteResult, error)
 	ConvertBoardToCode(context.Context, string, string) (model.PluginBoardConvertResult, error)
-	MigrateLegacyDashboard(context.Context, base.WorkspaceNodeID, string) (model.PluginMigrateDashboardResult, error)
+	MigrateLegacyDashboard(context.Context, base.LibraryNodeID, string) (model.PluginMigrateDashboardResult, error)
 	ExportPackage(context.Context, string, string) (model.PluginExportResult, error)
 	InUse(context.Context, string) (model.PluginInUse, error)
 	ListCommunityCatalog(context.Context) (model.PluginCatalog, error)
@@ -300,7 +300,7 @@ type PluginToolResp struct {
 	Description string         `json:"description" binding:"required"`
 	Script      string         `json:"script,omitempty"`
 	InputSchema jsontext.Value `json:"inputSchema" binding:"required" swaggertype:"object" extensions:"x-json-value"`
-	// Parameters names the tool input properties that bind workspace nodes.
+	// Parameters names the tool input properties that bind library nodes.
 	Parameters   map[string]string `json:"parameters,omitempty"`
 	ReadOnly     bool              `json:"readOnly,omitempty"`
 	AgentVisible bool              `json:"agentVisible"`

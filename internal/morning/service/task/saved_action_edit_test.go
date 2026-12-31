@@ -10,7 +10,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 )
 
@@ -60,14 +60,14 @@ func TestReviewer828EditPathOnlyArgument(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got struct {
-			Table model.WorkspaceTarget `json:"table"`
-			Note  string                `json:"note"`
+			Table model.LibraryTarget `json:"table"`
+			Note  string              `json:"note"`
 		}
 		if err := json.Unmarshal(cfg.Plugin.Arguments, &got); err != nil || got.Note != "after" || got.Table.Ref == nil || cfg.Plugin.Bindings["table"].NodeID != got.Table.Ref.NodeID {
 			t.Fatal(got, err)
 		}
 		admin := auth.WithPrincipal(ctx, &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin})
-		library := workspace.New(store, nil)
+		library := library.New(store, nil)
 		created, err := library.CreateTable(admin, jsontext.Value(`{"path":"/data/other.data","fields":[{"name":"note","kind":"text"}]}`), "")
 		if err != nil || created.Status != "committed" {
 			t.Fatal(created, err)
@@ -84,7 +84,7 @@ func TestReviewer828EditPathOnlyArgument(t *testing.T) {
 		}
 		bound, err := actionValue(reselected)
 		var changed struct {
-			Table model.WorkspaceTarget `json:"table"`
+			Table model.LibraryTarget `json:"table"`
 		}
 		if err != nil || json.Unmarshal(bound.Input, &changed) != nil || changed.Table.Ref == nil || changed.Table.Ref.NodeID != selected.ID || selected.ID == got.Table.Ref.NodeID {
 			t.Fatalf("explicit table edit kept the previous selection: %s, %v", bound.Input, err)

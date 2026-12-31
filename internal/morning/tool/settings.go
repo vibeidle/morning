@@ -53,13 +53,13 @@ type ScriptReceipts interface {
 
 // SystemServices groups the owners behind the system domain; LAN may be nil when not configured.
 type SystemServices struct {
-	Settings  Settings
-	Defaults  Defaults
-	LAN       LANSharing
-	Instance  Instance
-	Audits    Audits
-	Workspace interface {
-		Receipt(context.Context, string) (model.WorkspaceWriteResult, error)
+	Settings Settings
+	Defaults Defaults
+	LAN      LANSharing
+	Instance Instance
+	Audits   Audits
+	Library  interface {
+		Receipt(context.Context, string) (model.LibraryWriteResult, error)
 	}
 	Scripts *Late[ScriptReceipts]
 }
@@ -152,7 +152,7 @@ func SystemEntries(accounts Accounts, s SystemServices) []agenttool.Entry {
 		entry(accounts, builtin("system.info", "Read instance status", "Return the morning version, server time and timezone, instance ID and name, default model, LAN sharing state, public URL and reachable LAN addresses, whether a signing key is configured and whether a restart is pending. Never returns keys or environment variables.", true, true, 15, object(``), "version", "time", "timezone", "settings", "status", "lan"), func(ctx context.Context, _ Access, _ struct{}) (any, error) {
 			return info(ctx)
 		}),
-		entry(accounts, builtin("system.audit", "Read diagnostics and receipts", "kind receipt reads a workspace write receipt by its requestID and kind script_receipt a script receipt with nested calls by receiptID: after a timeout or uncertain write, check the receipt before any retry. In the management chat, kind tool_calls pages Channel tool call records (filter by channelID, tool, status), agent_sessions pages agent execution sessions and event_gaps lists event retention gaps.", true, false, 15, object(`"kind":`+enum("receipt", "script_receipt", "tool_calls", "agent_sessions", "event_gaps")+`,"id":{"type":"string"},"channelID":{"type":"string"},"tool":{"type":"string"},"status":{"type":"string"},`+page, "kind"), "receipt", "logs", "history", "calls", "diagnostics", "outcome"), func(ctx context.Context, a Access, in systemInput) (any, error) {
+		entry(accounts, builtin("system.audit", "Read diagnostics and receipts", "kind receipt reads a library write receipt by its requestID and kind script_receipt a script receipt with nested calls by receiptID: after a timeout or uncertain write, check the receipt before any retry. In the management chat, kind tool_calls pages Channel tool call records (filter by channelID, tool, status), agent_sessions pages agent execution sessions and event_gaps lists event retention gaps.", true, false, 15, object(`"kind":`+enum("receipt", "script_receipt", "tool_calls", "agent_sessions", "event_gaps")+`,"id":{"type":"string"},"channelID":{"type":"string"},"tool":{"type":"string"},"status":{"type":"string"},`+page, "kind"), "receipt", "logs", "history", "calls", "diagnostics", "outcome"), func(ctx context.Context, a Access, in systemInput) (any, error) {
 			if (in.Kind == "receipt" || in.Kind == "script_receipt") != (in.ID != "") {
 				return nil, agenttool.ArgumentFailure("id is required for receipt kinds only")
 			}
@@ -164,8 +164,8 @@ func SystemEntries(accounts Accounts, s SystemServices) []agenttool.Entry {
 				if !a.principal.IsAdmin() {
 					return nil, errors.ErrPermissionDenied
 				}
-				r, err := s.Workspace.Receipt(workspaceContext(ctx, a), in.ID)
-				return r, workspaceToolError(err, false)
+				r, err := s.Library.Receipt(libraryContext(ctx, a), in.ID)
+				return r, libraryToolError(err, false)
 			case "script_receipt":
 				scripts, ok := s.Scripts.Get()
 				if !ok {

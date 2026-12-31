@@ -15,8 +15,8 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-// WorkspaceContentReader queries authorized Library documents and table rows for /identities/content.
-type WorkspaceContentReader interface {
+// LibraryContentReader queries authorized Library documents and table rows for /identities/content.
+type LibraryContentReader interface {
 	QueryIdentityContent(ctx context.Context, principal *auth.Principal, targetURIs []string, targetToAccounts map[string][]string, keyword string) ([]model.IdentityContentItem, error)
 }
 
@@ -144,7 +144,7 @@ func (s *Service) ListIdentityContent(ctx context.Context, principal *auth.Princ
 	canonical := subj.canonical
 	scope := subj.scope
 	isAdmin := subj.isAdmin
-	canWorkspace := principal.CanReadWorkspace()
+	canLibrary := principal.CanReadLibrary()
 	canRead := subj.canRead
 	allVisibleURIs := subj.allVisibleURIs
 	scopeVisibleURIs := subj.scopeVisibleURIs
@@ -152,7 +152,7 @@ func (s *Service) ListIdentityContent(ctx context.Context, principal *auth.Princ
 
 	var afterAnchor *model.IdentityContentCursor
 	if q.After != "" {
-		dec, decErr := model.DecodeIdentityContentCursor(s.cursorSecret, q.After, canonical, scope, kind, q.Keyword, memberHash, isAdmin, canWorkspace)
+		dec, decErr := model.DecodeIdentityContentCursor(s.cursorSecret, q.After, canonical, scope, kind, q.Keyword, memberHash, isAdmin, canLibrary)
 		if decErr != nil {
 			return model.IdentityContentResult{}, decErr
 		}
@@ -215,8 +215,8 @@ func (s *Service) ListIdentityContent(ctx context.Context, principal *auth.Princ
 	kwLower := strings.ToLower(strings.TrimSpace(q.Keyword))
 	var collected []model.IdentityContentItem
 
-	if canWorkspace && s.workspaceContent != nil {
-		wsItems, wsErr := s.workspaceContent.QueryIdentityContent(ctx, principal, targetURIs, targetToAccounts, q.Keyword)
+	if canLibrary && s.libraryContent != nil {
+		wsItems, wsErr := s.libraryContent.QueryIdentityContent(ctx, principal, targetURIs, targetToAccounts, q.Keyword)
 		if wsErr != nil {
 			return model.IdentityContentResult{}, wsErr
 		}
@@ -358,7 +358,7 @@ func (s *Service) ListIdentityContent(ctx context.Context, principal *auth.Princ
 	if hasMore && len(pageItems) > 0 {
 		last := pageItems[len(pageItems)-1]
 		res.AfterCursor = model.EncodeIdentityContentCursor(
-			s.cursorSecret, canonical, scope, kind, q.Keyword, memberHash, isAdmin, canWorkspace,
+			s.cursorSecret, canonical, scope, kind, q.Keyword, memberHash, isAdmin, canLibrary,
 			last.UpdatedAt, last.Kind, last.ResourceKey,
 		)
 	}

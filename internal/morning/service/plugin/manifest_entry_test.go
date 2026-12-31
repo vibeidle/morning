@@ -196,11 +196,11 @@ func TestRound2ActionOnlyMissingPool(t *testing.T) {
 			t.Fatalf("valid action: %v", err)
 		}
 		admin := fixtureAdmin(t)
-		pool, err := fixture.workspace.Read(admin, model.WorkspaceTarget{Path: "/Plugins/local-todo"})
+		pool, err := fixture.library.Read(admin, model.LibraryTarget{Path: "/Plugins/local-todo"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		removed, err := fixture.workspace.ApplyPatch(admin, "*** Begin Patch\n*** Request ID: "+uuid.NewV7().String()+"\n*** Delete Directory: /Plugins/local-todo\n*** If Match: "+pool.ETag+"\n*** End Patch")
+		removed, err := fixture.library.ApplyPatch(admin, "*** Begin Patch\n*** Request ID: "+uuid.NewV7().String()+"\n*** Delete Directory: /Plugins/local-todo\n*** If Match: "+pool.ETag+"\n*** End Patch")
 		if err != nil || removed.Status != "committed" {
 			t.Fatal(removed, err)
 		}
@@ -215,7 +215,7 @@ func TestRound2ActionOnlyMissingPool(t *testing.T) {
 			}
 		}
 		var pools, tables, runs int
-		if err := dbtest.ReadConnection(t, handle).QueryRowContext(fixture.ctx, `SELECT (SELECT COUNT(*) FROM workspace_nodes WHERE name='local-todo'),(SELECT COUNT(*) FROM workspace_nodes WHERE name='new.data'),(SELECT COUNT(*) FROM run_assignments)`).Scan(&pools, &tables, &runs); err != nil {
+		if err := dbtest.ReadConnection(t, handle).QueryRowContext(fixture.ctx, `SELECT (SELECT COUNT(*) FROM library_nodes WHERE name='local-todo'),(SELECT COUNT(*) FROM library_nodes WHERE name='new.data'),(SELECT COUNT(*) FROM run_assignments)`).Scan(&pools, &tables, &runs); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("binding: %v; committed pools/templates/assignments=%d/%d/%d", admissionErr, pools, tables, runs)

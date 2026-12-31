@@ -109,32 +109,32 @@ func TestChannelScopePersistence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		key, err := s.Create(t.Context(), &model.APIKey{ChannelPermissions: permissionJSON(t, false, string(channel.ID)), ChannelAccess: true, MorningAccess: true, WorkspaceRead: true})
+		key, err := s.Create(t.Context(), &model.APIKey{ChannelPermissions: permissionJSON(t, false, string(channel.ID)), ChannelAccess: true, MorningAccess: true, LibraryRead: true})
 		if err != nil {
 			t.Fatal(err)
 		}
 		current, err := s.Verify(t.Context(), key.Key)
-		if err != nil || string(current.ChannelPermissions.Bytes()) != string(permissionJSON(t, false, string(channel.ID)).Bytes()) || !current.ChannelAccess || !current.MorningAccess || !current.WorkspaceRead {
+		if err != nil || string(current.ChannelPermissions.Bytes()) != string(permissionJSON(t, false, string(channel.ID)).Bytes()) || !current.ChannelAccess || !current.MorningAccess || !current.LibraryRead {
 			t.Fatalf("scope did not persist: %+v %v", current, err)
 		}
 		key.ChannelPermissions = permissionJSON(t, false)
 		key.ChannelAccess = false
 		key.MorningAccess = false
-		key.WorkspaceRead = false
+		key.LibraryRead = false
 		key.AllChannels = true
 		if _, err := s.Update(t.Context(), key); err != nil {
 			t.Fatal(err)
 		}
 		current, err = s.Verify(t.Context(), key.Key)
-		if err != nil || string(current.ChannelPermissions.Bytes()) != "[]" || current.AllChannelsReadOnly || current.ChannelAccess || current.MorningAccess || current.WorkspaceRead || !current.AllChannels {
+		if err != nil || string(current.ChannelPermissions.Bytes()) != "[]" || current.AllChannelsReadOnly || current.ChannelAccess || current.MorningAccess || current.LibraryRead || !current.AllChannels {
 			t.Fatalf("false/empty grants not saved: %+v %v", current, err)
 		}
-		workspaceOnly, err := s.Create(t.Context(), &model.APIKey{Name: "workspace-only", WorkspaceRead: true})
-		if err != nil || !workspaceOnly.WorkspaceRead || workspaceOnly.AllChannels || string(workspaceOnly.ChannelPermissions.Bytes()) != "[]" {
-			t.Fatalf("workspace-only key without channel grants failed: %+v %v", workspaceOnly, err)
+		libraryOnly, err := s.Create(t.Context(), &model.APIKey{Name: "library-only", LibraryRead: true})
+		if err != nil || !libraryOnly.LibraryRead || libraryOnly.AllChannels || string(libraryOnly.ChannelPermissions.Bytes()) != "[]" {
+			t.Fatalf("library-only key without channel grants failed: %+v %v", libraryOnly, err)
 		}
-		if _, err := s.Create(t.Context(), &model.APIKey{Admin: true, WorkspaceRead: true}); !errors.Is(err, errors.ErrInvalidArgument) {
-			t.Fatalf("admin key with WorkspaceRead accepted: %v", err)
+		if _, err := s.Create(t.Context(), &model.APIKey{Admin: true, LibraryRead: true}); !errors.Is(err, errors.ErrInvalidArgument) {
+			t.Fatalf("admin key with LibraryRead accepted: %v", err)
 		}
 		if _, err := s.Create(t.Context(), &model.APIKey{AllChannels: true, ChannelPermissions: permissionJSON(t, false, string(channel.ID))}); !errors.Is(err, errors.ErrInvalidArgument) {
 			t.Fatalf("contradictory scope accepted: %v", err)
@@ -142,17 +142,17 @@ func TestChannelScopePersistence(t *testing.T) {
 		if _, err := s.Create(t.Context(), &model.APIKey{ChannelPermissions: permissionJSON(t, false, string(base.NewChannelID()))}); !errors.Is(err, errors.ErrNotFound) {
 			t.Fatalf("nonexistent Channel accepted: %v", err)
 		}
-		for _, column := range []string{"channel_permissions", "all_channels", "all_channels_read_only", "channel_access", "morning_access", "workspace_read"} {
+		for _, column := range []string{"channel_permissions", "all_channels", "all_channels_read_only", "channel_access", "morning_access", "library_read"} {
 			if !handle.Read().Migrator().HasColumn(&model.APIKey{}, column) {
 				t.Errorf("missing physical column %s", column)
 			}
 		}
-		if _, created, err := s.Initialize(t.Context(), workspaceOnly.Key); err != nil || created {
+		if _, created, err := s.Initialize(t.Context(), libraryOnly.Key); err != nil || created {
 			t.Fatalf("MORNING_ADMIN_KEY reclaim failed: created=%v err=%v", created, err)
 		}
-		reclaimed, err := s.Get(t.Context(), workspaceOnly.ID)
-		if err != nil || !reclaimed.Admin || !reclaimed.ReadOnly || reclaimed.WorkspaceRead {
-			t.Fatalf("MORNING_ADMIN_KEY reclaim did not clear WorkspaceRead: %+v %v", reclaimed, err)
+		reclaimed, err := s.Get(t.Context(), libraryOnly.ID)
+		if err != nil || !reclaimed.Admin || !reclaimed.ReadOnly || reclaimed.LibraryRead {
+			t.Fatalf("MORNING_ADMIN_KEY reclaim did not clear LibraryRead: %+v %v", reclaimed, err)
 		}
 	})
 }

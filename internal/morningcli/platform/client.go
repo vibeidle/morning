@@ -104,7 +104,7 @@ type CreateAPIKeyRequest struct {
 	AllChannelsReadOnly bool                     `json:"allChannelsReadOnly,omitzero"`
 	ChannelAccess       bool                     `json:"channelAccess,omitzero"`
 	MorningAccess       bool                     `json:"morningAccess,omitzero"`
-	WorkspaceRead       bool                     `json:"workspaceRead,omitzero"`
+	LibraryRead         bool                     `json:"libraryRead,omitzero"`
 }
 
 // CreateAPIKey creates a credential through the administrator API, including local recovery.

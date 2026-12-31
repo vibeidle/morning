@@ -16,9 +16,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/ai"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/plugin"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	"github.com/vibeidle/morning/pkg/database"
@@ -27,8 +27,8 @@ import (
 func installedFixture(t *testing.T, h *database.Handle, store *db.Store, channels Channels, entry agenttool.Entry) (*Service, *plugin.Service, context.Context) {
 	t.Helper()
 	s := windowFixture(t, h, store, channels, nil, &recordingPublisher{})
-	w := workspace.New(store, nil)
-	registry, err := agenttool.NewRegistry(append(morningtool.WorkspaceEntries(s.accounts, w), entry))
+	w := library.New(store, nil)
+	registry, err := agenttool.NewRegistry(append(morningtool.LibraryEntries(s.accounts, w), entry))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestInstalledActionFIFOAndLatest(t *testing.T) {
 					middleStatus = "coalesced"
 				}
 				results := []model.EventExecution{delivery.waitOutcome(t, first, "canceled"), delivery.waitOutcome(t, second, middleStatus), delivery.waitOutcome(t, third, "succeeded")}
-				q, err := workspace.New(store, nil).Rows(auth.WithPrincipal(ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}), jsontext.Value(`"/Plugins/local-todo/items.data"`), jsontext.Value(`{"fields":["text"]}`))
+				q, err := library.New(store, nil).Rows(auth.WithPrincipal(ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}), jsontext.Value(`"/Plugins/local-todo/items.data"`), jsontext.Value(`{"fields":["text"]}`))
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -253,7 +253,7 @@ func TestCatalogRecall100Intents(t *testing.T) {
 
 		intents := []struct{ q, want, domain, kind, channel string }{
 			{q: "read the notes document", want: "doc.read"},
-			{q: "save a markdown file in the workspace", want: "doc.write"},
+			{q: "save a markdown file in the library", want: "doc.write"},
 			{q: "replace a sentence in a document", want: "doc.edit"},
 			{q: "list documents in a folder", want: "doc.list"},
 			{q: "move a document to another folder", want: "doc.manage"},

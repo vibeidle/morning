@@ -102,7 +102,7 @@ func (s *Service) handleEvents(c *gin.Context) {
 		}
 		principal = p
 	}
-	if !principal.IsAdmin() && !principal.CanReadWorkspace() && !principal.AllChannels && len(principal.ChannelPermissions) == 0 {
+	if !principal.IsAdmin() && !principal.CanReadLibrary() && !principal.AllChannels && len(principal.ChannelPermissions) == 0 {
 		basehttp.Fail(c, errors.ErrPermissionDenied)
 		return
 	}
@@ -155,7 +155,7 @@ func (s *Service) handleEvents(c *gin.Context) {
 		if channelID != "" && !p.IsAdmin() && !p.CanReadChannel(channelID) {
 			return errors.ErrPermissionDenied
 		}
-		if !p.IsAdmin() && !p.CanReadWorkspace() && !p.AllChannels && len(p.ChannelPermissions) == 0 {
+		if !p.IsAdmin() && !p.CanReadLibrary() && !p.AllChannels && len(p.ChannelPermissions) == 0 {
 			return errors.ErrPermissionDenied
 		}
 		return nil

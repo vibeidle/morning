@@ -403,11 +403,11 @@ type AutomationAction struct {
 	MaxSteps   int64               `json:"maxSteps,omitempty" minimum:"0"`
 }
 
-// AutomationArguments selects existing workspace nodes; paths bind identity when saved.
+// AutomationArguments selects existing library nodes; paths bind identity when saved.
 type AutomationArguments struct {
-	File      *WorkspaceTargetReq `json:"file,omitempty"`
-	OutputDir *WorkspaceTargetReq `json:"outputDir,omitempty"`
-	Table     *WorkspaceTargetReq `json:"table,omitempty"`
+	File      *LibraryTargetReq `json:"file,omitempty"`
+	OutputDir *LibraryTargetReq `json:"outputDir,omitempty"`
+	Table     *LibraryTargetReq `json:"table,omitempty"`
 }
 
 // AutomationSenders filters trigger identities only. Deny wins; unresolved identities never pass.
@@ -456,10 +456,10 @@ func (r *AutomationAction) value() *model.AutomationAction {
 	return v
 }
 
-func automationTarget(v WorkspaceTargetReq) model.WorkspaceTarget {
-	out := model.WorkspaceTarget{Path: v.Path}
+func automationTarget(v LibraryTargetReq) model.LibraryTarget {
+	out := model.LibraryTarget{Path: v.Path}
 	if v.Ref != nil {
-		out.Ref = new(workspaceinWorkspaceBinding(*v.Ref))
+		out.Ref = new(libraryinLibraryBinding(*v.Ref))
 	}
 	return out
 }
@@ -471,7 +471,7 @@ type AutomationArgumentPaths struct {
 	Table     string `json:"table,omitempty"`
 }
 
-// AutomationFailureResp identifies a rejected accepted workspace target.
+// AutomationFailureResp identifies a rejected accepted library target.
 type AutomationFailureResp struct {
 	Reason string `json:"reason" enums:"target_missing"`
 }

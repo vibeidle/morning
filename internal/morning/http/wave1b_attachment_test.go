@@ -126,7 +126,7 @@ func TestWave1bAttachmentFieldAndThumbnails(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		badCfg := portDecode[model.WorkspaceWriteResult](t, f.resource(t, "POST", "/tables", tableWire{
+		badCfg := portDecode[model.LibraryWriteResult](t, f.resource(t, "POST", "/tables", tableWire{
 			"path": "/data/w1b-att-bad.data",
 			"fields": []tableWire{
 				{"name": "Name", "kind": "text", "primary": true},
@@ -168,7 +168,7 @@ func TestWave1bAttachmentFieldAndThumbnails(t *testing.T) {
 		for i := range tooMany {
 			tooMany[i] = string(pngFile.ID)
 		}
-		overRes := portDecode[model.WorkspaceWriteResult](t, f.resource(t, "POST", tblPath+"/rows", tableWire{
+		overRes := portDecode[model.LibraryWriteResult](t, f.resource(t, "POST", tblPath+"/rows", tableWire{
 			"rows": []tableWire{{"Name": "Over", "Files": tooMany}},
 		}))
 		if overRes.Error == nil || overRes.Error.Code != "limit_exceeded" {
@@ -176,23 +176,23 @@ func TestWave1bAttachmentFieldAndThumbnails(t *testing.T) {
 		}
 
 		missingID := base.NewFileID()
-		notFoundRes := portDecode[model.WorkspaceWriteResult](t, f.resource(t, "POST", tblPath+"/rows", tableWire{
+		notFoundRes := portDecode[model.LibraryWriteResult](t, f.resource(t, "POST", tblPath+"/rows", tableWire{
 			"rows": []tableWire{{"Name": "Ghost", "Files": []string{string(missingID)}}},
 		}))
 		if notFoundRes.Error == nil || notFoundRes.Error.Code != "not_found" {
 			t.Fatalf("expected not_found for missing file ID, got %+v", notFoundRes)
 		}
 
-		// Verify workspace_relations has 0 rows for this table (attachment must NOT write workspace_relations!)
+		// Verify library_relations has 0 rows for this table (attachment must NOT write library_relations!)
 		var relCount int64
-		if err := h.Read().Model(&model.WorkspaceRelation{}).Where("source_table_id = ?", tblID).Count(&relCount).Error; err != nil {
+		if err := h.Read().Model(&model.LibraryRelation{}).Where("source_table_id = ?", tblID).Count(&relCount).Error; err != nil {
 			t.Fatal(err)
 		}
 		if relCount != 0 {
-			t.Fatalf("attachment wrote %d rows to workspace_relations; want 0", relCount)
+			t.Fatalf("attachment wrote %d rows to library_relations; want 0", relCount)
 		}
 
-		qRaw := f.envelope(t, http.MethodPost, "/workspace"+tblPath+"/rows/query", tableWire{
+		qRaw := f.envelope(t, http.MethodPost, "/library"+tblPath+"/rows/query", tableWire{
 			"filter": tableWire{"field": "Files", "op": "hasAll", "values": []string{string(pngFile.ID), "media://" + string(pdfFile.ID)}},
 			"keys":   "name",
 		}, "", "synthetic", http.StatusOK)
@@ -225,7 +225,7 @@ func TestWave1bAttachmentFieldAndThumbnails(t *testing.T) {
 			t.Fatalf("unexpected pdf attachment ref: %+v", pdfRef)
 		}
 
-		hasAnyRaw := f.envelope(t, http.MethodPost, "/workspace"+tblPath+"/rows/query", tableWire{
+		hasAnyRaw := f.envelope(t, http.MethodPost, "/library"+tblPath+"/rows/query", tableWire{
 			"filter": tableWire{"field": "Files", "op": "hasAny", "values": []string{string(jpgFile.ID)}},
 		}, "", "synthetic", http.StatusOK)
 		var hasAnyEnv struct {
@@ -235,7 +235,7 @@ func TestWave1bAttachmentFieldAndThumbnails(t *testing.T) {
 			t.Fatalf("hasAny expected 1 row, got %+v err=%v", hasAnyEnv.Data.Items, err)
 		}
 
-		emptyRaw := f.envelope(t, http.MethodPost, "/workspace"+tblPath+"/rows/query", tableWire{
+		emptyRaw := f.envelope(t, http.MethodPost, "/library"+tblPath+"/rows/query", tableWire{
 			"filter": tableWire{"field": "Files", "op": "isEmpty"},
 		}, "", "synthetic", http.StatusOK)
 		var emptyEnv struct {
@@ -257,7 +257,7 @@ func TestWave1bAttachmentFieldAndThumbnails(t *testing.T) {
 		if err := filesSvc.Delete(t.Context(), jpgFile.ID); err != nil {
 			t.Fatalf("deleting referenced attachment file must not be blocked: %v", err)
 		}
-		afterDelRaw := f.envelope(t, http.MethodPost, "/workspace"+tblPath+"/rows/window", tableWire{
+		afterDelRaw := f.envelope(t, http.MethodPost, "/library"+tblPath+"/rows/window", tableWire{
 			"filter": tableWire{"field": "Files", "op": "isNotEmpty"},
 			"keys":   "name",
 		}, "", "synthetic", http.StatusOK)
@@ -275,7 +275,7 @@ func TestWave1bAttachmentFieldAndThumbnails(t *testing.T) {
 			t.Fatalf("expected graceful missing degradation for deleted file, got %+v (ok=%v)", missingRef, ok)
 		}
 
-		compactRaw := f.envelope(t, http.MethodPost, "/workspace"+tblPath+"/rows/query", tableWire{
+		compactRaw := f.envelope(t, http.MethodPost, "/library"+tblPath+"/rows/query", tableWire{
 			"filter":  tableWire{"field": "Files", "op": "isNotEmpty"},
 			"keys":    "name",
 			"compact": true,

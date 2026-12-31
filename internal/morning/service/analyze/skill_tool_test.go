@@ -13,7 +13,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	aiservice "github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 )
@@ -26,7 +26,7 @@ func TestAnalyzeSummarySkillTableQueryCursorPaginationAndReportConflict(t *testi
 			Management: true,
 		})
 		ai := aiservice.New(store, nil, nil, nil)
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		svc := analyze.New(nil, nil, nil, ws, nil, ai)
 		if err := svc.EnsureDefaultSkills(ctx); err != nil {
 			t.Fatalf("EnsureDefaultSkills: %v", err)
@@ -40,7 +40,7 @@ func TestAnalyzeSummarySkillTableQueryCursorPaginationAndReportConflict(t *testi
 		}
 
 		entries := map[string]agenttool.Entry{}
-		for _, e := range morningtool.WorkspaceEntries(morningtool.APIKeyAccounts(nil), ws) {
+		for _, e := range morningtool.LibraryEntries(morningtool.APIKeyAccounts(nil), ws) {
 			entries[e.Definition.ID] = e
 		}
 		invoke := func(id string, args any) (string, error) {

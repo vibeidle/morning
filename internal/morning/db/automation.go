@@ -227,8 +227,8 @@ func (s *Store) AutomationsByOwnerPlugin(ctx context.Context, ownerPlugin string
 	return rows, err
 }
 
-// PluginAutomations reads all Automations owned by ownerPlugin inside an active workspace transaction.
-func (w *WorkspaceTx) PluginAutomations(ownerPlugin string) ([]model.Automation, error) {
+// PluginAutomations reads all Automations owned by ownerPlugin inside an active library transaction.
+func (w *LibraryTx) PluginAutomations(ownerPlugin string) ([]model.Automation, error) {
 	if ownerPlugin == "" {
 		return []model.Automation{}, nil
 	}
@@ -237,8 +237,8 @@ func (w *WorkspaceTx) PluginAutomations(ownerPlugin string) ([]model.Automation,
 	return rows, err
 }
 
-// BotAutomationsTx reads all Automations bound to botID inside an active workspace transaction.
-func (w *WorkspaceTx) BotAutomationsTx(botID base.BotID) ([]model.Automation, error) {
+// BotAutomationsTx reads all Automations bound to botID inside an active library transaction.
+func (w *LibraryTx) BotAutomationsTx(botID base.BotID) ([]model.Automation, error) {
 	if botID == "" {
 		return []model.Automation{}, nil
 	}
@@ -247,15 +247,15 @@ func (w *WorkspaceTx) BotAutomationsTx(botID base.BotID) ([]model.Automation, er
 	return rows, err
 }
 
-// AutomationTx reads one Automation row by ID inside an active workspace transaction.
-func (w *WorkspaceTx) AutomationTx(id base.TaskID) (model.Automation, error) {
+// AutomationTx reads one Automation row by ID inside an active library transaction.
+func (w *LibraryTx) AutomationTx(id base.TaskID) (model.Automation, error) {
 	var row model.Automation
 	err := w.tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&row).Error
 	return row, lookupError(err)
 }
 
-// CreateAutomationTx inserts a user or detached Automation inside an active workspace transaction.
-func (w *WorkspaceTx) CreateAutomationTx(row *model.Automation) error {
+// CreateAutomationTx inserts a user or detached Automation inside an active library transaction.
+func (w *LibraryTx) CreateAutomationTx(row *model.Automation) error {
 	if row.PermissionMode == "" {
 		row.PermissionMode = model.ChatPermissionStandard
 	}
@@ -275,7 +275,7 @@ func (w *WorkspaceTx) CreateAutomationTx(row *model.Automation) error {
 }
 
 // SuspendPluginAutomationsTx marks all Automations owned by ownerPlugin as suspended=true and cancels their lanes.
-func (w *WorkspaceTx) SuspendPluginAutomationsTx(ownerPlugin string, now time.Time) error {
+func (w *LibraryTx) SuspendPluginAutomationsTx(ownerPlugin string, now time.Time) error {
 	if ownerPlugin == "" {
 		return nil
 	}
@@ -300,8 +300,8 @@ func (w *WorkspaceTx) SuspendPluginAutomationsTx(ownerPlugin string, now time.Ti
 	return nil
 }
 
-// CreatePluginAutomation inserts a plugin-managed Automation inside the active workspace transaction.
-func (w *WorkspaceTx) CreatePluginAutomation(row *model.Automation) error {
+// CreatePluginAutomation inserts a plugin-managed Automation inside the active library transaction.
+func (w *LibraryTx) CreatePluginAutomation(row *model.Automation) error {
 	if row.PermissionMode == "" {
 		row.PermissionMode = model.ChatPermissionStandard
 	}
@@ -315,13 +315,13 @@ func (w *WorkspaceTx) CreatePluginAutomation(row *model.Automation) error {
 	return err
 }
 
-// UpdatePluginAutomation updates supplied columns of a plugin-managed Automation inside the active workspace transaction.
-func (w *WorkspaceTx) UpdatePluginAutomation(id base.TaskID, fields map[string]any) error {
+// UpdatePluginAutomation updates supplied columns of a plugin-managed Automation inside the active library transaction.
+func (w *LibraryTx) UpdatePluginAutomation(id base.TaskID, fields map[string]any) error {
 	return updateAutomationTx(w.tx, id, fields)
 }
 
 // DeletePluginAutomation deletes one plugin-managed Automation, cancels its queued lane, and removes its session states.
-func (w *WorkspaceTx) DeletePluginAutomation(id base.TaskID) error {
+func (w *LibraryTx) DeletePluginAutomation(id base.TaskID) error {
 	if err := w.tx.Where("id = ?", id).Delete(&model.Automation{}).Error; err != nil {
 		return err
 	}
@@ -331,8 +331,8 @@ func (w *WorkspaceTx) DeletePluginAutomation(id base.TaskID) error {
 	return w.tx.Where("automation_id = ?", id).Delete(&model.AutomationSessionState{}).Error
 }
 
-// DeletePluginAutomations cascade-deletes every Automation owned by ownerPlugin inside the active workspace transaction.
-func (w *WorkspaceTx) DeletePluginAutomations(ownerPlugin string) error {
+// DeletePluginAutomations cascade-deletes every Automation owned by ownerPlugin inside the active library transaction.
+func (w *LibraryTx) DeletePluginAutomations(ownerPlugin string) error {
 	if ownerPlugin == "" {
 		return nil
 	}
@@ -349,7 +349,7 @@ func (w *WorkspaceTx) DeletePluginAutomations(ownerPlugin string) error {
 }
 
 // CancelPluginAutomationLanes cancels queued lane assignments for all Automations owned by ownerPlugin when the plugin is disabled.
-func (w *WorkspaceTx) CancelPluginAutomationLanes(ownerPlugin string) error {
+func (w *LibraryTx) CancelPluginAutomationLanes(ownerPlugin string) error {
 	if ownerPlugin == "" {
 		return nil
 	}

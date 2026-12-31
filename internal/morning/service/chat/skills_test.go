@@ -86,7 +86,7 @@ func TestBotChatSoulSkillsFrozenDedupAndShortenedBodyReinjected(t *testing.T) {
 		if err := store.CreateBot(ctx, &bot); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if err := w.EnsureParentDirectories(bot.SoulPath); err != nil {
 				return err
 			}
@@ -134,8 +134,8 @@ func TestBotChatSoulSkillsFrozenDedupAndShortenedBodyReinjected(t *testing.T) {
 			t.Fatalf("turn 1 must deduplicate already-frozen soul-skill:\n%s", turn1Msg)
 		}
 
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
-			node, err := w.Node(model.WorkspaceTarget{Path: bot.SoulPath})
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
+			node, err := w.Node(model.LibraryTarget{Path: bot.SoulPath})
 			if err != nil {
 				return err
 			}
@@ -322,7 +322,7 @@ func TestBotChatSameNameSameBodyDifferentSkillIDNotDeduplicated(t *testing.T) {
 		if err := store.CreateBot(ctx, &bot); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if err := w.EnsureParentDirectories(bot.SoulPath); err != nil {
 				return err
 			}

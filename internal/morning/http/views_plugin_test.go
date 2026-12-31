@@ -18,8 +18,8 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	aiservice "github.com/vibeidle/morning/internal/morning/service/ai"
 	channelservice "github.com/vibeidle/morning/internal/morning/service/channel"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	pluginservice "github.com/vibeidle/morning/internal/morning/service/plugin"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	management "github.com/vibeidle/morning/internal/morning/tool"
 	runtime "github.com/vibeidle/morning/internal/script"
 	"github.com/vibeidle/morning/pkg/database"
@@ -53,11 +53,11 @@ func TestPluginViewCallRunsOnlyDeclaredFunctions(t *testing.T) {
 			t.Fatal(err)
 		}
 		catalog := management.NewCatalog(accounts, aiservice.New(store, nil, registry, nil), registry, channels)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		plugins := pluginservice.New(store, catalog, declaredRuntime{}, ws, t.TempDir())
 		plugins.SetAutoApprove(true)
 		catalog.SetInstalledFunctions(plugins)
-		if err := registry.Register(append(plugins.Entries(), management.WorkspaceEntries(accounts, ws)...)...); err != nil {
+		if err := registry.Register(append(plugins.Entries(), management.LibraryEntries(accounts, ws)...)...); err != nil {
 			t.Fatal(err)
 		}
 		manager := management.WithAccess(t.Context(), management.Access{Subject: "view-admin", Management: true})
@@ -148,7 +148,7 @@ func TestMorningViewHeaderPluginEnabledRecheck(t *testing.T) {
 			t.Fatal(err)
 		}
 		catalog := management.NewCatalog(accounts, aiservice.New(store, nil, registry, nil), registry, channels)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		plugins := pluginservice.New(store, catalog, declaredRuntime{}, ws, t.TempDir())
 		plugins.SetAutoApprove(true)
 		catalog.SetInstalledFunctions(plugins)

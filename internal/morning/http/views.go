@@ -266,7 +266,7 @@ func (s *Service) handlePluginViewCall(c *gin.Context) {
 	out, err := s.pluginViews.CallView(ctx, uri.Name, in.Name, in.Reference, in.Args)
 	_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	if err != nil {
-		workspaceError(c, s.publicWorkspaceError(err))
+		libraryError(c, s.publicLibraryError(err))
 		return
 	}
 	basehttp.Success(c, CallFunctionResp{Output: out})
@@ -339,7 +339,7 @@ type PluginViewCatalogResp struct {
 // handleListPluginViews lists minimal UI metadata for enabled plugin views visible to the caller.
 //
 //	@Summary		List visible plugin views
-//	@Description	Return minimal UI metadata (pages, panels, actions, permissions, and UI digest) plus host sidebarOrder for enabled plugin packages visible to the current caller. Non-administrators with workspaceRead or Channel read access receive only workspace-visible packages without admin configuration or writeOnly metadata.
+//	@Description	Return minimal UI metadata (pages, panels, actions, permissions, and UI digest) plus host sidebarOrder for enabled plugin packages visible to the current caller. Non-administrators with libraryRead or Channel read access receive only workspace-visible packages without admin configuration or writeOnly metadata.
 //	@ID				listPluginViews
 //	@Tags			Tool
 //	@Produce		json

@@ -174,7 +174,7 @@ data: {"type":"message_stop"}`,
 					}
 					return llm.Response{Status: "completed", Message: llm.TextMessage(llm.RoleAssistant, "Read the document.")}, nil
 				})
-				chatWorkspacePatch(t, fixture.library, "*** Add File: /data/source.md\n+fixture-content-687")
+				chatLibraryPatch(t, fixture.library, "*** Add File: /data/source.md\n+fixture-content-687")
 				fixture.service.settings = turnSettings{`{"maxSteps":3}`}
 				execution := fixture.send(t, "Read /data/source.md")
 				fixture.wait(t, execution)

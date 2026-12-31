@@ -120,9 +120,9 @@ func TestM2ViewScopeIsolatesCrossChannelAndControlPlaneContent(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		allowedTableID := base.WorkspaceNodeID("nd_01960000000070008000000000000011")
-		secretTableID := base.WorkspaceNodeID("nd_01960000000070008000000000000022")
-		docNodeID := base.WorkspaceNodeID("nd_01960000000070008000000000000033")
+		allowedTableID := base.LibraryNodeID("nd_01960000000070008000000000000011")
+		secretTableID := base.LibraryNodeID("nd_01960000000070008000000000000022")
+		docNodeID := base.LibraryNodeID("nd_01960000000070008000000000000033")
 
 		reader := &fakeIdentityChannelReader{
 			online: map[base.ChannelID]bool{chA.ID: true, chB.ID: true},
@@ -158,7 +158,7 @@ func TestM2ViewScopeIsolatesCrossChannelAndControlPlaneContent(t *testing.T) {
 				runID: {ID: runID, Title: "Secret Run", Summary: "Secret Run Summary", Status: "succeeded", StartedAt: now},
 			},
 		})
-		svc.SetWorkspaceContentReader(fakeWorkspaceContentReader{
+		svc.SetLibraryContentReader(fakeLibraryContentReader{
 			fn: func(_ context.Context, _ *auth.Principal, _ []string, _ map[string][]string, _ string) ([]model.IdentityContentItem, error) {
 				return []model.IdentityContentItem{
 					{Kind: model.IdentityContentKindDocument, ResourceKey: string(docNodeID), NodeID: docNodeID, Title: "Secret Doc", UpdatedAt: now, ViaAccountURIs: []string{uriA}},
@@ -233,7 +233,7 @@ func TestM2ViewScopeIsolatesCrossChannelAndControlPlaneContent(t *testing.T) {
 			ID:               "local-crm",
 			Principal:        admin,
 			Permissions:      model.PluginPermissionSet{model.PluginPermPeopleRead: true, model.PluginPermChannelsRead: true},
-			TemplateTableIDs: map[base.WorkspaceNodeID]bool{allowedTableID: true},
+			TemplateTableIDs: map[base.LibraryNodeID]bool{allowedTableID: true},
 		})
 		contentPlugin, err := svc.ListIdentityContent(pluginViewCtx, admin, model.IdentityContentQuery{URI: uriA, Scope: "all", Limit: 50})
 		if err != nil {

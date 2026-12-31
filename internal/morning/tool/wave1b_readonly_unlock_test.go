@@ -13,12 +13,12 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-func TestWave1bNonAdminReadOnlyWorkspaceTools(t *testing.T) {
+func TestWave1bNonAdminReadOnlyLibraryTools(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
 		ch1 := base.NewChannelID()
@@ -33,8 +33,8 @@ func TestWave1bNonAdminReadOnlyWorkspaceTools(t *testing.T) {
 
 		adminPrincipal := auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}
 		accounts := &testAccounts{user: adminPrincipal}
-		ws := workspace.New(store, nil)
-		registry, err := agenttool.NewRegistry(WorkspaceEntries(accounts, ws))
+		ws := library.New(store, nil)
+		registry, err := agenttool.NewRegistry(LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +62,7 @@ func TestWave1bNonAdminReadOnlyWorkspaceTools(t *testing.T) {
 		reader := auth.NewAPIKeyPrincipal(auth.APIKeyGrant{
 			ID:                 "key_w1b_reader",
 			Admin:              false,
-			WorkspaceRead:      true,
+			LibraryRead:        true,
 			ChannelPermissions: []base.ChannelPermission{{ChannelID: string(ch1), ReadOnly: true}},
 		})
 		accounts.user = *reader
@@ -124,10 +124,10 @@ func TestWave1bNonAdminReadOnlyWorkspaceTools(t *testing.T) {
 		}
 
 		noWS := auth.NewAPIKeyPrincipal(auth.APIKeyGrant{
-			ID:            "key_w1b_nows",
-			Admin:         false,
-			WorkspaceRead: false,
-			AllChannels:   true,
+			ID:          "key_w1b_nows",
+			Admin:       false,
+			LibraryRead: false,
+			AllChannels: true,
 		})
 		accounts.user = *noWS
 		for _, tc := range []struct {
@@ -142,7 +142,7 @@ func TestWave1bNonAdminReadOnlyWorkspaceTools(t *testing.T) {
 			{"doc.search", `{"q":"Deal1","kinds":["row"]}`},
 		} {
 			if _, err := execTool(t, tc.name, tc.args); !stderrors.Is(err, errors.ErrPermissionDenied) {
-				t.Fatalf("non-workspaceRead principal %s expected ErrPermissionDenied, got %v", tc.name, err)
+				t.Fatalf("non-libraryRead principal %s expected ErrPermissionDenied, got %v", tc.name, err)
 			}
 		}
 	})

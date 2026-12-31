@@ -112,8 +112,8 @@ func TestBeforeToolOrderingChainingStatsAndBoundParameterProtection(t *testing.T
 			Config:       snapshotConfig,
 			InputSchema:  jsontext.Value(`{"type":"object"}`),
 		}
-		if _, err := f.service.AgentHooks(false).BeforeTool(f.ctx, boundTool, jsontext.Value(`{"source":{"path":"/data/good.md"},"text":"ok"}`)); err == nil || !strings.Contains(err.Error(), "cannot modify bound workspace parameter: source") {
-			t.Fatalf("bound workspace parameter mutation must be rejected: %v", err)
+		if _, err := f.service.AgentHooks(false).BeforeTool(f.ctx, boundTool, jsontext.Value(`{"source":{"path":"/data/good.md"},"text":"ok"}`)); err == nil || !strings.Contains(err.Error(), "cannot modify bound library parameter: source") {
+			t.Fatalf("bound library parameter mutation must be rejected: %v", err)
 		}
 	})
 }

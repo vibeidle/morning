@@ -76,13 +76,13 @@ func createBotTx(tx *gorm.DB, row *model.Bot) error {
 	return err
 }
 
-// CreateBotTx inserts a new Bot row inside an active workspace transaction.
-func (w *WorkspaceTx) CreateBotTx(row *model.Bot) error {
+// CreateBotTx inserts a new Bot row inside an active library transaction.
+func (w *LibraryTx) CreateBotTx(row *model.Bot) error {
 	return createBotTx(w.tx, row)
 }
 
-// BotSlugExistsTx reports whether a Bot with the given slug already exists inside an active workspace transaction.
-func (w *WorkspaceTx) BotSlugExistsTx(slug string) (bool, error) {
+// BotSlugExistsTx reports whether a Bot with the given slug already exists inside an active library transaction.
+func (w *LibraryTx) BotSlugExistsTx(slug string) (bool, error) {
 	var count int64
 	if err := w.tx.Model(&model.Bot{}).Where("slug = ?", slug).Count(&count).Error; err != nil {
 		return false, err
@@ -105,8 +105,8 @@ func (s *Store) PluginBots(ctx context.Context, ownerPlugin string) ([]model.Bot
 	return rows, nil
 }
 
-// PluginBotsTx reads all raw Bot rows owned by ownerPlugin inside an active workspace transaction.
-func (w *WorkspaceTx) PluginBotsTx(ownerPlugin string) ([]model.Bot, error) {
+// PluginBotsTx reads all raw Bot rows owned by ownerPlugin inside an active library transaction.
+func (w *LibraryTx) PluginBotsTx(ownerPlugin string) ([]model.Bot, error) {
 	if ownerPlugin == "" {
 		return []model.Bot{}, nil
 	}
@@ -115,8 +115,8 @@ func (w *WorkspaceTx) PluginBotsTx(ownerPlugin string) ([]model.Bot, error) {
 	return rows, err
 }
 
-// UpdatePluginBotTx updates supplied columns of a plugin-owned Bot inside an active workspace transaction.
-func (w *WorkspaceTx) UpdatePluginBotTx(id base.BotID, fields map[string]any) error {
+// UpdatePluginBotTx updates supplied columns of a plugin-owned Bot inside an active library transaction.
+func (w *LibraryTx) UpdatePluginBotTx(id base.BotID, fields map[string]any) error {
 	writeFields := fields
 	if bindings, encoded, hasBindings, err := extractMCPBindingsField(fields); err != nil {
 		return err
@@ -130,7 +130,7 @@ func (w *WorkspaceTx) UpdatePluginBotTx(id base.BotID, fields map[string]any) er
 }
 
 // BotRaw reads a single Bot by ID without applying !Suspended onto Enabled (for plugin sync / detach checks).
-func (w *WorkspaceTx) BotRaw(id base.BotID) (model.Bot, error) {
+func (w *LibraryTx) BotRaw(id base.BotID) (model.Bot, error) {
 	var row model.Bot
 	err := w.tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&row).Error
 	return row, lookupError(err)
@@ -212,8 +212,8 @@ func (s *Store) BotSoul(ctx context.Context, bot model.Bot) string {
 		return ""
 	}
 	var content string
-	_ = s.WorkspaceRead(ctx, func(w *WorkspaceTx) error {
-		node, err := w.Node(model.WorkspaceTarget{Path: soulPath})
+	_ = s.LibraryRead(ctx, func(w *LibraryTx) error {
+		node, err := w.Node(model.LibraryTarget{Path: soulPath})
 		if err != nil || node.Kind != "document" {
 			return err
 		}
@@ -415,19 +415,19 @@ func (s *Store) DisableBot(ctx context.Context, id base.BotID, now time.Time) (B
 	return out, err
 }
 
-// DisableBotTx disables a Bot and cancels its pending DB work inside an existing WorkspaceTx (used by Detach).
-func (w *WorkspaceTx) DisableBotTx(id base.BotID, now time.Time) (BotDisableTxResult, error) {
+// DisableBotTx disables a Bot and cancels its pending DB work inside an existing LibraryTx (used by Detach).
+func (w *LibraryTx) DisableBotTx(id base.BotID, now time.Time) (BotDisableTxResult, error) {
 	return disableBotTx(w.tx, id, now)
 }
 
 // SuspendBotTx marks a plugin-owned Bot suspended=true (never modifying user enabled) and runs the DB stop cascade.
-func (w *WorkspaceTx) SuspendBotTx(id base.BotID, now time.Time) (BotDisableTxResult, error) {
+func (w *LibraryTx) SuspendBotTx(id base.BotID, now time.Time) (BotDisableTxResult, error) {
 	return stopBotTx(w.tx, id, false, true, now)
 }
 
 // SuspendPluginBotsTx marks every Bot owned by ownerPlugin as suspended=true and cancels pending DB work,
 // returning post-commit cancellation targets without altering user-controlled enabled flags.
-func (w *WorkspaceTx) SuspendPluginBotsTx(ownerPlugin string, now time.Time) ([]BotDisableTxResult, error) {
+func (w *LibraryTx) SuspendPluginBotsTx(ownerPlugin string, now time.Time) ([]BotDisableTxResult, error) {
 	if ownerPlugin == "" {
 		return nil, nil
 	}
@@ -448,8 +448,8 @@ func (w *WorkspaceTx) SuspendPluginBotsTx(ownerPlugin string, now time.Time) ([]
 
 // UninstallPluginBotsTx stops all work for every Bot owned by ownerPlugin, disables referencing user-owned
 // automations with a clear reason, unbinds referencing Chat sessions (preserving their frozen personas),
-// and deletes the plugin-owned Bot rows inside the caller's WorkspaceTx.
-func (w *WorkspaceTx) UninstallPluginBotsTx(ownerPlugin string, now time.Time) ([]BotDisableTxResult, error) {
+// and deletes the plugin-owned Bot rows inside the caller's LibraryTx.
+func (w *LibraryTx) UninstallPluginBotsTx(ownerPlugin string, now time.Time) ([]BotDisableTxResult, error) {
 	if ownerPlugin == "" {
 		return nil, nil
 	}

@@ -1116,7 +1116,7 @@ func (s *Service) ApproveWithOptions(ctx context.Context, name string, opts mode
 			stopped = s.cancelPackageWork(row.Name, errors.ErrUnavailable.New("Plugin was disabled or uninstalled"))
 		}
 		var botStops []db.BotDisableTxResult
-		writeTx := func(tx *db.WorkspaceTx) error {
+		writeTx := func(tx *db.LibraryTx) error {
 			persisted, pErr := tx.PluginPackage(row.Name)
 			if pErr != nil {
 				return pErr
@@ -1175,12 +1175,12 @@ func (s *Service) ApproveWithOptions(ctx context.Context, name string, opts mode
 			return err
 		}
 		if enable && len(b.Manifest.Templates) > 0 {
-			err = s.publishTemplates(ctx, b, row.PoolNodeID, false, func(tx *db.WorkspaceTx, pool base.WorkspaceNodeID) error {
+			err = s.publishTemplates(ctx, b, row.PoolNodeID, false, func(tx *db.LibraryTx, pool base.LibraryNodeID) error {
 				row.PoolNodeID = pool
 				return writeTx(tx)
 			})
 		} else {
-			err = s.store.WorkspaceWrite(ctx, writeTx)
+			err = s.store.LibraryWrite(ctx, writeTx)
 		}
 		if err != nil {
 			return model.PluginApprovalResult{}, err

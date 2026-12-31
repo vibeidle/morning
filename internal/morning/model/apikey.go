@@ -51,8 +51,8 @@ type APIKey struct {
 	ChannelAccess bool `json:"channelAccess" gorm:"column:channel_access;type:boolean;not null;default:false"`
 	// MorningAccess permits sharing local Channels into this instance over a link.
 	MorningAccess bool `json:"morningAccess" gorm:"column:morning_access;type:boolean;not null;default:false"`
-	// WorkspaceRead grants read-only access to the shared instance Library independently of Channel permissions.
-	WorkspaceRead bool `json:"workspaceRead" gorm:"column:workspace_read;type:boolean;not null;default:false"`
+	// LibraryRead grants read-only access to the shared instance Library independently of Channel permissions.
+	LibraryRead bool `json:"libraryRead" gorm:"column:library_read;type:boolean;not null;default:false"`
 
 	// LastUsedAt is the latest successful validation time; coalesced writes may lag by up to 30 seconds.
 	LastUsedAt *time.Time `json:"lastUsedAt" gorm:"type:time;column:last_used_at"`

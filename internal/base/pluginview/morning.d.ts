@@ -491,7 +491,7 @@ interface MorningViewBridge {
   onVisibility(fn: (visibility: MorningViewVisibility) => void): () => void;
 }
 
-interface MorningWorkspaceBinding {
+interface MorningLibraryBinding {
   nodeID: string;
   admissionPath?: string;
 }
@@ -518,7 +518,7 @@ interface MorningScriptContext {
   readonly config?: Record<string, unknown>;
   readonly invocation?: Record<string, unknown>;
   readonly paths?: Record<string, string>;
-  readonly pool?: MorningWorkspaceBinding;
+  readonly pool?: MorningLibraryBinding;
   readonly templates?: Record<string, MorningPluginTemplateBinding>;
   readonly view?: MorningPluginViewReference;
   readonly os?: "darwin" | "windows" | "linux" | (string & {});

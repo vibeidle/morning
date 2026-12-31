@@ -155,7 +155,7 @@ type fieldStatAccum struct {
 }
 
 type sampleRowEntry struct {
-	rowID    base.WorkspaceRowID
+	rowID    base.LibraryRowID
 	row      map[string]jsontext.Value
 	contacts map[string]contactProfile
 }
@@ -169,10 +169,10 @@ type rowSelectStageAState struct {
 type tableWriteState struct {
 	tbl                    *resolvedTableInfo
 	matchFields            []string
-	matchFieldIDs          []base.WorkspaceFieldID
+	matchFieldIDs          []base.LibraryFieldID
 	participantCountFields map[string]bool
 	updateOnly             bool
-	existingByURI          map[string]base.WorkspaceRowID
+	existingByURI          map[string]base.LibraryRowID
 	insertedRows           int
 	updatedRows            int
 	skippedUnmatched       int
@@ -181,30 +181,30 @@ type tableWriteState struct {
 	sampleItems            []jsontext.Value
 	sampleEntries          []sampleRowEntry
 	fieldStats             map[string]*fieldStatAccum
-	pendingRawLabels       map[base.WorkspaceRowID]map[string][]string
-	pendingRowOrder        []base.WorkspaceRowID
-	pendingRowSeen         map[base.WorkspaceRowID]bool
-	stageASelectValues     map[base.WorkspaceRowID]map[string][]string
-	stageASelectUnmatched  map[base.WorkspaceRowID]map[string]int
-	stageASelectMeta       map[base.WorkspaceRowID]map[string]rowSelectStageAState
+	pendingRawLabels       map[base.LibraryRowID]map[string][]string
+	pendingRowOrder        []base.LibraryRowID
+	pendingRowSeen         map[base.LibraryRowID]bool
+	stageASelectValues     map[base.LibraryRowID]map[string][]string
+	stageASelectUnmatched  map[base.LibraryRowID]map[string]int
+	stageASelectMeta       map[base.LibraryRowID]map[string]rowSelectStageAState
 	consolidationApplied   bool
 	consolidationDegraded  bool
 	endTime                time.Time
 }
 
-func newTableWriteState(tbl *resolvedTableInfo, matchFields []string, matchFieldIDs []base.WorkspaceFieldID, updateOnly bool, endTime time.Time) *tableWriteState {
+func newTableWriteState(tbl *resolvedTableInfo, matchFields []string, matchFieldIDs []base.LibraryFieldID, updateOnly bool, endTime time.Time) *tableWriteState {
 	return &tableWriteState{
 		tbl:                   tbl,
 		matchFields:           matchFields,
 		matchFieldIDs:         matchFieldIDs,
 		updateOnly:            updateOnly,
-		existingByURI:         map[string]base.WorkspaceRowID{},
+		existingByURI:         map[string]base.LibraryRowID{},
 		fieldStats:            map[string]*fieldStatAccum{},
-		pendingRawLabels:      map[base.WorkspaceRowID]map[string][]string{},
-		pendingRowSeen:        map[base.WorkspaceRowID]bool{},
-		stageASelectValues:    map[base.WorkspaceRowID]map[string][]string{},
-		stageASelectUnmatched: map[base.WorkspaceRowID]map[string]int{},
-		stageASelectMeta:      map[base.WorkspaceRowID]map[string]rowSelectStageAState{},
+		pendingRawLabels:      map[base.LibraryRowID]map[string][]string{},
+		pendingRowSeen:        map[base.LibraryRowID]bool{},
+		stageASelectValues:    map[base.LibraryRowID]map[string][]string{},
+		stageASelectUnmatched: map[base.LibraryRowID]map[string]int{},
+		stageASelectMeta:      map[base.LibraryRowID]map[string]rowSelectStageAState{},
 		endTime:               endTime,
 	}
 }
@@ -287,7 +287,7 @@ func isNonEmptyTableValue(val jsontext.Value) bool {
 	return len(val) > 0 && val.Kind() != 'n' && string(val) != `""` && string(val) != `[]`
 }
 
-func (st *tableWriteState) clearRowFieldPending(rowID base.WorkspaceRowID, field string) {
+func (st *tableWriteState) clearRowFieldPending(rowID base.LibraryRowID, field string) {
 	if rowID == "" {
 		return
 	}
@@ -846,7 +846,7 @@ func (s *Service) commitTableItemsWithFallback(
 		return nil
 	}
 
-	recordCommittedSample := func(rowID base.WorkspaceRowID, row map[string]jsontext.Value, selMeta projectedSelectMeta) {
+	recordCommittedSample := func(rowID base.LibraryRowID, row map[string]jsontext.Value, selMeta projectedSelectMeta) {
 		st.totalItems++
 		st.recordRowStats(row)
 		if rowID == "" {
@@ -955,7 +955,7 @@ func (s *Service) commitTableItemsWithFallback(
 	}
 
 	type rowUpdate struct {
-		Row base.WorkspaceRowID       `json:"row"`
+		Row base.LibraryRowID         `json:"row"`
 		Set map[string]jsontext.Value `json:"set"`
 	}
 
@@ -986,7 +986,7 @@ func (s *Service) commitTableItemsWithFallback(
 				if err != nil {
 					return err
 				}
-				receipt, err := s.workspace.Insert(commitCtx, st.tbl.target, body, "")
+				receipt, err := s.library.Insert(commitCtx, st.tbl.target, body, "")
 				if err != nil {
 					return err
 				}
@@ -1025,7 +1025,7 @@ func (s *Service) commitTableItemsWithFallback(
 				if err != nil {
 					return err
 				}
-				receipt, err := s.workspace.Insert(commitCtx, st.tbl.target, body, "")
+				receipt, err := s.library.Insert(commitCtx, st.tbl.target, body, "")
 				if err != nil {
 					return err
 				}
@@ -1045,7 +1045,7 @@ func (s *Service) commitTableItemsWithFallback(
 					}
 				}
 				for i, pr := range batch {
-					var rowID base.WorkspaceRowID
+					var rowID base.LibraryRowID
 					if i < len(receipt.Items) {
 						rowID = receipt.Items[i].RowID
 					}
@@ -1091,7 +1091,7 @@ func (s *Service) commitTableItemsWithFallback(
 				if err != nil {
 					return err
 				}
-				receipt, err := s.workspace.Insert(commitCtx, st.tbl.target, body, "")
+				receipt, err := s.library.Insert(commitCtx, st.tbl.target, body, "")
 				if err != nil {
 					return err
 				}
@@ -1141,8 +1141,8 @@ func (s *Service) commitTableItemsWithFallback(
 	}
 	var inserts []projectedRow
 	pendingInsertIdx := map[string]int{}
-	updatesByRow := map[base.WorkspaceRowID]*projectedRow{}
-	var updateOrder []base.WorkspaceRowID
+	updatesByRow := map[base.LibraryRowID]*projectedRow{}
+	var updateOrder []base.LibraryRowID
 
 	for _, pr := range projected {
 		if pr.msgURI != "" {
@@ -1205,7 +1205,7 @@ func (s *Service) commitTableItemsWithFallback(
 			if err != nil {
 				return err
 			}
-			receipt, err := s.workspace.Insert(commitCtx, st.tbl.target, body, "")
+			receipt, err := s.library.Insert(commitCtx, st.tbl.target, body, "")
 			if err != nil {
 				return err
 			}
@@ -1221,7 +1221,7 @@ func (s *Service) commitTableItemsWithFallback(
 				}
 			}
 			for i, pr := range batch {
-				var rowID base.WorkspaceRowID
+				var rowID base.LibraryRowID
 				if i < len(receipt.Items) {
 					rowID = receipt.Items[i].RowID
 				}
@@ -1251,7 +1251,7 @@ func (s *Service) execUpdateBatchesWithOptions(commitCtx context.Context, st *ta
 		if err != nil {
 			return err
 		}
-		receipt, err := s.workspace.Update(commitCtx, st.tbl.target, body, "")
+		receipt, err := s.library.Update(commitCtx, st.tbl.target, body, "")
 		if err != nil {
 			return err
 		}
@@ -1288,7 +1288,7 @@ func (s *Service) lookupExistingSessionRowHint(
 	tbl *resolvedTableInfo,
 	matchFields []string,
 	resolvedSet map[string]any,
-	setFieldIDs map[base.WorkspaceFieldID]bool,
+	setFieldIDs map[base.LibraryFieldID]bool,
 ) []OpenRowHint {
 	if tbl == nil || len(matchFields) == 0 || len(resolvedSet) == 0 {
 		return nil
@@ -1324,7 +1324,7 @@ func (s *Service) lookupExistingSessionRowHint(
 	if err != nil {
 		return nil
 	}
-	page, err := s.workspace.Rows(ctx, tbl.target, queryBody)
+	page, err := s.library.Rows(ctx, tbl.target, queryBody)
 	if err != nil || len(page.Items) != 1 {
 		return nil
 	}

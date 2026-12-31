@@ -29,8 +29,8 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/channel"
 	"github.com/vibeidle/morning/internal/morning/service/events"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	"github.com/vibeidle/morning/internal/testutil"
@@ -73,7 +73,7 @@ type turnFixture struct {
 	ref      model.SessionRef
 	subject  string
 	catalog  *morningtool.Catalog
-	library  *workspace.Service
+	library  *library.Service
 	engine   *scriptservice.Service
 	created  []channelclient.MessageResp
 	updated  []channelclient.MessageResp
@@ -137,14 +137,14 @@ func newTurnFixture(t *testing.T, store *db.Store, h *database.Handle, generate 
 	f := &turnFixture{store: store, agents: agents, subject: auth.LocalAdmin, changed: make(chan struct{}, 1)}
 	f.service = New(store, turnSettings{string(raw)}, &compactionAccounts{active: true}, turnResources{registry}, channels, generate, registry, agents, hub)
 	f.catalog = morningtool.NewCatalog(f.service.accounts, ai.New(store, nil, registry, nil), registry, channels)
-	f.library = workspace.New(store, f.catalog)
+	f.library = library.New(store, f.catalog)
 	f.engine = scriptservice.New(f.catalog, fixtureModels{f}, opts.scriptModel, agents, opts.scriptRecords)
 	t.Cleanup(f.engine.Close)
 	f.engine.SetTables(f.library)
 	receipts := &morningtool.Late[morningtool.ScriptReceipts]{}
 	receipts.Set(f.engine)
-	system := morningtool.SystemEntries(f.service.accounts, morningtool.SystemServices{Workspace: f.library, Scripts: receipts})
-	for _, entries := range [][]tool.Entry{opts.chatEntries(f.service), morningtool.WorkspaceEntries(f.service.accounts, f.library), f.catalog.Entries(), f.engine.Entries(), system} {
+	system := morningtool.SystemEntries(f.service.accounts, morningtool.SystemServices{Library: f.library, Scripts: receipts})
+	for _, entries := range [][]tool.Entry{opts.chatEntries(f.service), morningtool.LibraryEntries(f.service.accounts, f.library), f.catalog.Entries(), f.engine.Entries(), system} {
 		if err := registry.Register(entries...); err != nil {
 			t.Fatal(err)
 		}

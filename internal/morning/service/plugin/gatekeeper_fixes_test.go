@@ -27,7 +27,7 @@ func TestGatekeeperM1SamePackageReentryPreservesCrossPluginIntersection(t *testi
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		f := setup(t, h)
 
-		if _, err := f.workspace.WriteFile(fixtureAdmin(t), model.WorkspaceFileWrite{
+		if _, err := f.library.WriteFile(fixtureAdmin(t), model.LibraryFileWrite{
 			Path:        "/notes/m1-secret.md",
 			Content:     "TOP_SECRET_M1_CONTENT",
 			IfNoneMatch: "*",

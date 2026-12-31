@@ -124,7 +124,7 @@ func TestDeleteSkillsByPrefixExactMatchNoWildcard(t *testing.T) {
 		}
 
 		seed("c_d.t", "c_d.other", "cxd.t", "c-d.t")
-		if err := s.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := s.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			_, err := w.RemovePlugin("c_d")
 			return err
 		}); err != nil {

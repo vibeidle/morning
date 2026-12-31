@@ -517,7 +517,7 @@ func normalizeSlugBase(raw string) string {
 	return s
 }
 
-func allocateUniqueBotSlugTx(tx *db.WorkspaceTx, desiredBase string) (string, error) {
+func allocateUniqueBotSlugTx(tx *db.LibraryTx, desiredBase string) (string, error) {
 	baseSlug := normalizeSlugBase(desiredBase)
 	for i := range 1000 {
 		candidate := baseSlug
@@ -537,7 +537,7 @@ func allocateUniqueBotSlugTx(tx *db.WorkspaceTx, desiredBase string) (string, er
 		if exists {
 			continue
 		}
-		if _, nodeErr := tx.Node(model.WorkspaceTarget{Path: "/bots/" + candidate}); nodeErr == nil {
+		if _, nodeErr := tx.Node(model.LibraryTarget{Path: "/bots/" + candidate}); nodeErr == nil {
 			continue
 		}
 		return candidate, nil
@@ -545,12 +545,12 @@ func allocateUniqueBotSlugTx(tx *db.WorkspaceTx, desiredBase string) (string, er
 	return "", errors.ErrConflict.New("Unable to allocate unique bot slug")
 }
 
-// syncPluginAutomationBundleTx synchronizes manifest.Automation.{Bots, Rules} inside the caller's WorkspaceTx.
+// syncPluginAutomationBundleTx synchronizes manifest.Automation.{Bots, Rules} inside the caller's LibraryTx.
 // - Never overwrites user-controlled bots.model, bots.enabled, or automations.enabled.
 // - When pkgActive is false (plugin disabled or awaiting approval), synced bots/rules are kept suspended=true.
 // - Disappeared bots/rules during upgrade or rollback are marked suspended=true (never deleted, so re-upgrade restores user state).
 // - Returns BotDisableTxResults for any newly suspended bots so the caller runs finishBotStopCascade after commit.
-func syncPluginAutomationBundleTx(tx *db.WorkspaceTx, pkgName string, b model.PluginBundle, now time.Time, pkgActive bool, reconcileReenable bool) ([]db.BotDisableTxResult, error) {
+func syncPluginAutomationBundleTx(tx *db.LibraryTx, pkgName string, b model.PluginBundle, now time.Time, pkgActive bool, reconcileReenable bool) ([]db.BotDisableTxResult, error) {
 	now = sqltype.NormalizeTime(now)
 	var botStops []db.BotDisableTxResult
 
@@ -926,7 +926,7 @@ func (s *Service) ResolvePluginAutomation(ctx context.Context, ownerPlugin strin
 }
 
 // ResolvePluginAutomationReadOnly resolves symbolic references strictly from persisted DB/builtin state
-// without triggering live dev-directory reloads, disk reads, or any database/workspace writes.
+// without triggering live dev-directory reloads, disk reads, or any database/library writes.
 func (s *Service) ResolvePluginAutomationReadOnly(ctx context.Context, ownerPlugin string, automationID base.TaskID, spec model.AutomationTemplateSpec) (model.ResolvedPluginAutomation, error) {
 	return s.resolvePluginAutomation(ctx, ownerPlugin, automationID, spec, false, true)
 }
@@ -1044,14 +1044,14 @@ func (s *Service) resolvePluginAutomation(ctx context.Context, ownerPlugin strin
 	var templateBindings map[string]model.PluginTemplateBinding
 	templatePaths := map[string]string{}
 	if len(manifest.Templates) > 0 || row.PoolNodeID != "" {
-		err = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+		err = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 			var tErr error
 			templateBindings, tErr = installedTemplates(tx, ownerPlugin, row.PoolNodeID)
 			if tErr != nil {
 				return tErr
 			}
 			for tplName, binding := range templateBindings {
-				node, nErr := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: binding.TableNodeID}})
+				node, nErr := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: binding.TableNodeID}})
 				if nErr != nil || node.Kind != "table" {
 					continue
 				}
@@ -1337,8 +1337,8 @@ func (r symbolicValueResolver) resolveTemplateRef(tplName, paramKind string) (js
 		return nil, model.ErrPluginAutomationSkipped.Newf("Template table %q for plugin %q no longer exists", tplName, r.ownerPlugin)
 	}
 	if paramKind == "table" {
-		target := model.WorkspaceTarget{
-			Ref: &model.WorkspaceBinding{
+		target := model.LibraryTarget{
+			Ref: &model.LibraryBinding{
 				NodeID:        binding.TableNodeID,
 				AdmissionPath: admissionPath,
 			},
@@ -1366,10 +1366,10 @@ func (r symbolicValueResolver) resolveConfigRef(key, paramKind string) (jsontext
 			return nil, model.ErrPluginAutomationSkipped.Newf("Config resource %q for plugin %q is missing or invalid", key, r.ownerPlugin)
 		}
 		if paramKind == "table" && bSpec.Kind == bindingFormatTable {
-			nodeID := base.WorkspaceNodeID(eval.bindings[0].ResourceID)
+			nodeID := base.LibraryNodeID(eval.bindings[0].ResourceID)
 			var tablePath string
-			err := r.service.store.WorkspaceRead(r.ctx, func(tx *db.WorkspaceTx) error {
-				node, err := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: nodeID}})
+			err := r.service.store.LibraryRead(r.ctx, func(tx *db.LibraryTx) error {
+				node, err := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: nodeID}})
 				if err != nil {
 					return missingTarget(err)
 				}
@@ -1382,8 +1382,8 @@ func (r symbolicValueResolver) resolveConfigRef(key, paramKind string) (jsontext
 			if err != nil {
 				return nil, model.ErrPluginAutomationSkipped.Newf("Configured table for config %q no longer exists", key)
 			}
-			encoded, err := json.Marshal(model.WorkspaceTarget{
-				Ref: &model.WorkspaceBinding{NodeID: nodeID, AdmissionPath: tablePath},
+			encoded, err := json.Marshal(model.LibraryTarget{
+				Ref: &model.LibraryBinding{NodeID: nodeID, AdmissionPath: tablePath},
 			}, json.Deterministic(true))
 			if err != nil {
 				return nil, err

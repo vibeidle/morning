@@ -9,48 +9,48 @@ import (
 	channelmodel "github.com/vibeidle/morning/pkg/channel/model"
 )
 
-// WorkspaceSearchOptions holds plain lexical search parameters for POST /api/v1/workspace/search.
-type WorkspaceSearchOptions struct {
+// LibrarySearchOptions holds plain lexical search parameters for POST /api/v1/library/search.
+type LibrarySearchOptions struct {
 	PageOptions
 	// Query is plain lexical text (1..32 analyzed terms, max 4096 characters).
 	Query string
 	// Kinds restricts object categories (document, row, table, catalog, setting, plugin).
 	Kinds []string
-	// Path limits workspace nodes to this node or its descendants.
+	// Path limits library nodes to this node or its descendants.
 	Path string
 }
 
-// WorkspaceSearchHit locates one matching field or indexed fragment in a workspace search item.
-type WorkspaceSearchHit struct {
+// LibrarySearchHit locates one matching field or indexed fragment in a library search item.
+type LibrarySearchHit struct {
 	Field   string   `json:"field"`
 	FieldID string   `json:"fieldID,omitempty"`
 	Terms   []string `json:"terms"`
 	Snippet string   `json:"snippet"`
 }
 
-// WorkspaceSearchItem previews one matched workspace, catalog, setting, or plugin object.
-type WorkspaceSearchItem struct {
-	Kind      string               `json:"kind"`
-	Title     string               `json:"title"`
-	Path      string               `json:"path,omitempty"`
-	RowID     string               `json:"rowID,omitempty"`
-	Reference string               `json:"reference"`
-	Hits      []WorkspaceSearchHit `json:"hits"`
+// LibrarySearchItem previews one matched library, catalog, setting, or plugin object.
+type LibrarySearchItem struct {
+	Kind      string             `json:"kind"`
+	Title     string             `json:"title"`
+	Path      string             `json:"path,omitempty"`
+	RowID     string             `json:"rowID,omitempty"`
+	Reference string             `json:"reference"`
+	Hits      []LibrarySearchHit `json:"hits"`
 }
 
-// WorkspaceSearchPage is one paginated response from POST /api/v1/workspace/search.
-type WorkspaceSearchPage struct {
-	Items      []WorkspaceSearchItem   `json:"items"`
+// LibrarySearchPage is one paginated response from POST /api/v1/library/search.
+type LibrarySearchPage struct {
+	Items      []LibrarySearchItem     `json:"items"`
 	Pagination channelmodel.Pagination `json:"pagination"`
 }
 
-// WorkspaceSearch queries Morning's full-text lexical index at POST /api/v1/workspace/search.
-func (c *Client) WorkspaceSearch(ctx context.Context, opts WorkspaceSearchOptions) (WorkspaceSearchPage, error) {
+// LibrarySearch queries Morning's full-text lexical index at POST /api/v1/library/search.
+func (c *Client) LibrarySearch(ctx context.Context, opts LibrarySearchOptions) (LibrarySearchPage, error) {
 	if opts.Query == "" {
-		return WorkspaceSearchPage{}, ErrInvalid.New("A search query is required")
+		return LibrarySearchPage{}, ErrInvalid.New("A search query is required")
 	}
 	if _, err := pageQuery(opts.PageOptions); err != nil {
-		return WorkspaceSearchPage{}, err
+		return LibrarySearchPage{}, err
 	}
 	payload, err := json.Marshal(struct {
 		Query  string   `json:"query"`
@@ -68,22 +68,22 @@ func (c *Client) WorkspaceSearch(ctx context.Context, opts WorkspaceSearchOption
 		Limit:  opts.Limit,
 	})
 	if err != nil {
-		return WorkspaceSearchPage{}, err
+		return LibrarySearchPage{}, err
 	}
-	data, _, err := c.request(ctx, http.MethodPost, "/api/v1/workspace/search", nil, bytes.NewReader(payload))
+	data, _, err := c.request(ctx, http.MethodPost, "/api/v1/library/search", nil, bytes.NewReader(payload))
 	if err != nil {
-		return WorkspaceSearchPage{}, err
+		return LibrarySearchPage{}, err
 	}
-	result := WorkspaceSearchPage{Items: []WorkspaceSearchItem{}}
+	result := LibrarySearchPage{Items: []LibrarySearchItem{}}
 	if err := decodeData(data, &result); err != nil {
-		return WorkspaceSearchPage{}, err
+		return LibrarySearchPage{}, err
 	}
 	if result.Items == nil {
-		result.Items = []WorkspaceSearchItem{}
+		result.Items = []LibrarySearchItem{}
 	}
 	for i := range result.Items {
 		if result.Items[i].Hits == nil {
-			result.Items[i].Hits = []WorkspaceSearchHit{}
+			result.Items[i].Hits = []LibrarySearchHit{}
 		}
 		for j := range result.Items[i].Hits {
 			if result.Items[i].Hits[j].Terms == nil {
@@ -92,7 +92,7 @@ func (c *Client) WorkspaceSearch(ctx context.Context, opts WorkspaceSearchOption
 		}
 	}
 	if err := validatePage(data, result.Pagination, nil, len(result.Items), opts.PageOptions, true); err != nil {
-		return WorkspaceSearchPage{}, err
+		return LibrarySearchPage{}, err
 	}
 	return result, nil
 }

@@ -26,9 +26,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/admin"
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/outbox"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	"github.com/vibeidle/morning/pkg/database"
@@ -61,12 +61,12 @@ func TestAutoReplyP0HighOutputModelAndPermissionModes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		obSvc := outbox.New(store, nil, time.Second, nil)
-		reg, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		reg, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -608,12 +608,12 @@ func TestWaveAFixM4TrialPermissionTierSimulation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		obSvc := outbox.New(store, nil, time.Second, nil)
-		reg, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		reg, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}

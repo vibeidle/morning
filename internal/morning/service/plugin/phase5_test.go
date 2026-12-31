@@ -31,7 +31,7 @@ func TestPhase5BoardCRUDImmutabilityConvertAndMigrate(t *testing.T) {
 		chatCtx := interactiveChatCtx(fixture.ctx, "chat_phase5_board")
 
 		wsCtx := auth.WithPrincipal(fixture.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin, Admin: true})
-		tblRes, err := fixture.workspace.CreateTable(wsCtx, jsontext.Value(`{
+		tblRes, err := fixture.library.CreateTable(wsCtx, jsontext.Value(`{
 			"path": "/data/projects.data",
 			"fields": [
 				{"name": "Title", "kind": "text", "primary": true},
@@ -218,8 +218,8 @@ func TestPhase5BoardCRUDImmutabilityConvertAndMigrate(t *testing.T) {
 			t.Fatalf("expected converted HTML to use morningKit.chart and mk-table")
 		}
 
-		var legacyNodeID base.WorkspaceNodeID
-		if err := fixture.store.WorkspaceWrite(fixture.ctx, func(tx *db.WorkspaceTx) error {
+		var legacyNodeID base.LibraryNodeID
+		if err := fixture.store.LibraryWrite(fixture.ctx, func(tx *db.LibraryTx) error {
 			n, cErr := tx.CreateNode("/Legacy Ops", "dashboard", `{"version":1,"description":"Legacy","widgets":[{"id":"w1","type":"kpi","title":"Count","span":6,"op":"count","tableID":"`+projectsTableID+`"}]}`)
 			if cErr != nil {
 				return cErr
@@ -244,8 +244,8 @@ func TestPhase5BoardCRUDImmutabilityConvertAndMigrate(t *testing.T) {
 		if migBoard.BindingRequired || !strings.Contains(string(migBoard.Board), `"$config"`) || !strings.Contains(string(migBoard.ResolvedBoard), projectsTableID) {
 			t.Fatalf("expected migrated board to generalize to $config and resolve tableID, got %+v", migBoard)
 		}
-		if err := fixture.store.WorkspaceRead(fixture.ctx, func(tx *db.WorkspaceTx) error {
-			n, nErr := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: legacyNodeID}})
+		if err := fixture.store.LibraryRead(fixture.ctx, func(tx *db.LibraryTx) error {
+			n, nErr := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: legacyNodeID}})
 			if nErr != nil || n.Kind != "dashboard" {
 				t.Fatalf("legacy dashboard node must remain intact, got %+v err=%v", n, nErr)
 			}
@@ -263,7 +263,7 @@ func TestPhase5ExportSanitizationLiveTemplateAndCrossInstanceInstall(t *testing.
 		chatCtx := interactiveChatCtx(f1.ctx, "chat_export")
 
 		wsCtx1 := auth.WithPrincipal(f1.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin, Admin: true})
-		boundTblRes, err := f1.workspace.CreateTable(wsCtx1, jsontext.Value(`{
+		boundTblRes, err := f1.library.CreateTable(wsCtx1, jsontext.Value(`{
 			"path": "/data/crm.data",
 			"fields": [
 				{"name": "Account", "kind": "text", "primary": true},
@@ -275,7 +275,7 @@ func TestPhase5ExportSanitizationLiveTemplateAndCrossInstanceInstall(t *testing.
 		}
 		boundTableID := string(boundTblRes.Items[0].NodeID)
 
-		unboundTblRes, err := f1.workspace.CreateTable(wsCtx1, jsontext.Value(`{
+		unboundTblRes, err := f1.library.CreateTable(wsCtx1, jsontext.Value(`{
 			"path": "/data/unbound.data",
 			"fields": [{"name": "Note", "kind": "text", "primary": true}]
 		}`), "")
@@ -322,8 +322,8 @@ func TestPhase5ExportSanitizationLiveTemplateAndCrossInstanceInstall(t *testing.
 			t.Fatalf("CreateLocal crm-tracker: %v", err)
 		}
 
-		var tplTableID base.WorkspaceNodeID
-		if err := f1.store.WorkspaceRead(f1.ctx, func(tx *db.WorkspaceTx) error {
+		var tplTableID base.LibraryNodeID
+		if err := f1.store.LibraryRead(f1.ctx, func(tx *db.LibraryTx) error {
 			bindings, bErr := tx.PluginTemplates(created.Package, "")
 			if bErr != nil || len(bindings) != 1 {
 				t.Fatalf("expected 1 template binding, got %+v err=%v", bindings, bErr)
@@ -334,8 +334,8 @@ func TestPhase5ExportSanitizationLiveTemplateAndCrossInstanceInstall(t *testing.
 			t.Fatal(err)
 		}
 
-		var updatedDefRow model.WorkspaceDefinition
-		if err := f1.store.WorkspaceRead(f1.ctx, func(tx *db.WorkspaceTx) error {
+		var updatedDefRow model.LibraryDefinition
+		if err := f1.store.LibraryRead(f1.ctx, func(tx *db.LibraryTx) error {
 			defRow, dErr := tx.Definition(tplTableID)
 			if dErr != nil {
 				return dErr
@@ -345,7 +345,7 @@ func TestPhase5ExportSanitizationLiveTemplateAndCrossInstanceInstall(t *testing.
 				return decErr
 			}
 			def.Fields = append(def.Fields, model.TableField{
-				ID:   base.NewWorkspaceFieldID(),
+				ID:   base.NewLibraryFieldID(),
 				Name: "Revenue",
 				Kind: "number",
 				Config: model.TableFieldConfig{
@@ -359,12 +359,12 @@ func TestPhase5ExportSanitizationLiveTemplateAndCrossInstanceInstall(t *testing.
 		}); err != nil {
 			t.Fatalf("read live table definition: %v", err)
 		}
-		if err := handle.Write().Model(&model.WorkspaceDefinition{}).Where("node_id = ?", tplTableID).Update("definition", updatedDefRow.Definition).Error; err != nil {
+		if err := handle.Write().Model(&model.LibraryDefinition{}).Where("node_id = ?", tplTableID).Update("definition", updatedDefRow.Definition).Error; err != nil {
 			t.Fatalf("update live table definition: %v", err)
 		}
-		if err := f1.store.WorkspaceWrite(f1.ctx, func(tx *db.WorkspaceTx) error {
-			return tx.InsertRowsBatch([]model.WorkspaceRow{{
-				ID:       base.NewWorkspaceRowID(),
+		if err := f1.store.LibraryWrite(f1.ctx, func(tx *db.LibraryTx) error {
+			return tx.InsertRowsBatch([]model.LibraryRow{{
+				ID:       base.NewLibraryRowID(),
 				TableID:  tplTableID,
 				Values:   mustSQLJSON(t, []byte(`{"Period":"SECRET_BUSINESS_ROW_2026"}`)),
 				Revision: 1,
@@ -449,7 +449,7 @@ func TestPhase5ExportSanitizationLiveTemplateAndCrossInstanceInstall(t *testing.
 				t.Fatalf("install exported bundle on isolated instance: %v", err)
 			}
 			wsCtx2 := auth.WithPrincipal(f2.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin, Admin: true})
-			newTblRes, err := f2.workspace.CreateTable(wsCtx2, jsontext.Value(`{
+			newTblRes, err := f2.library.CreateTable(wsCtx2, jsontext.Value(`{
 				"path": "/data/new-crm.data",
 				"fields": [{"name": "Account", "kind": "text", "primary": true}]
 			}`), "")
@@ -544,7 +544,7 @@ func TestPhase5InUseCatalogAndInspectVisibility(t *testing.T) {
 				Name:        "team-board",
 				Version:     "0.2.0",
 				Visibility:  model.PluginVisibilityWorkspace,
-				Description: "Workspace visible board",
+				Description: "Library visible board",
 				UI: &model.PluginUI{
 					Pages: []model.PluginUIPage{{ID: "main", Title: "Team Board", Board: "board.json"}},
 				},
@@ -568,7 +568,7 @@ func TestPhase5InUseCatalogAndInspectVisibility(t *testing.T) {
 		fixture.service.RecordViewLog("team-board", "main", "error", "board.json:1", "Widget query failed")
 
 		wsCtx := auth.WithPrincipal(fixture.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin, Admin: true})
-		if _, err := fixture.workspace.CreateTable(wsCtx, jsontext.Value(`{
+		if _, err := fixture.library.CreateTable(wsCtx, jsontext.Value(`{
 			"path": "/data/shared.data",
 			"fields": [{"name": "Item", "kind": "text", "primary": true}]
 		}`), ""); err != nil {
@@ -590,10 +590,10 @@ func TestPhase5InUseCatalogAndInspectVisibility(t *testing.T) {
 		}
 
 		viewerCtx := auth.WithPrincipal(context.Background(), &auth.Principal{
-			Subject:       "viewer-key",
-			Kind:          auth.APIKey,
-			APIKeyID:      "viewer-key",
-			WorkspaceRead: true,
+			Subject:     "viewer-key",
+			Kind:        auth.APIKey,
+			APIKeyID:    "viewer-key",
+			LibraryRead: true,
 		})
 		viewerInspect, err := fixture.service.InspectRuntime(viewerCtx)
 		if err != nil {

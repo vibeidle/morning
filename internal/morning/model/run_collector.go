@@ -13,24 +13,24 @@ import (
 	"github.com/vibeidle/morning/internal/llm"
 )
 
-// RunOutput records a workspace document or table created or modified by committed writes during a Run.
+// RunOutput records a library document or table created or modified by committed writes during a Run.
 type RunOutput struct {
-	NodeID   base.WorkspaceNodeID `json:"nodeID"`
-	Kind     string               `json:"kind"`
-	Path     string               `json:"path"`
-	Inserted int                  `json:"inserted,omitzero"`
-	Updated  int                  `json:"updated,omitzero"`
+	NodeID   base.LibraryNodeID `json:"nodeID"`
+	Kind     string             `json:"kind"`
+	Path     string             `json:"path"`
+	Inserted int                `json:"inserted,omitzero"`
+	Updated  int                `json:"updated,omitzero"`
 }
 
 // MarshalJSONTo always emits "inserted" for table outputs (including 0) so callers and UI can distinguish 0-row table writes from documents.
 func (o RunOutput) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if o.Kind == "table" {
 		type tableRunOutput struct {
-			NodeID   base.WorkspaceNodeID `json:"nodeID"`
-			Kind     string               `json:"kind"`
-			Path     string               `json:"path"`
-			Inserted int                  `json:"inserted"`
-			Updated  int                  `json:"updated,omitzero"`
+			NodeID   base.LibraryNodeID `json:"nodeID"`
+			Kind     string             `json:"kind"`
+			Path     string             `json:"path"`
+			Inserted int                `json:"inserted"`
+			Updated  int                `json:"updated,omitzero"`
 		}
 		return json.MarshalEncode(enc, tableRunOutput(o))
 	}
@@ -92,14 +92,14 @@ type RunFacts struct {
 	AgentLoopSessionID string             `json:"agentLoopSessionID,omitempty"`
 }
 
-// RunWriteObservation captures one committed workspace write item resolved against its node inside the write transaction.
+// RunWriteObservation captures one committed library write item resolved against its node inside the write transaction.
 type RunWriteObservation struct {
-	NodeID  base.WorkspaceNodeID
+	NodeID  base.LibraryNodeID
 	Kind    string
 	Path    string
 	Action  string
 	Status  string
-	RowID   base.WorkspaceRowID
+	RowID   base.LibraryRowID
 	Deleted bool
 }
 
@@ -125,11 +125,11 @@ func newRunSessionCoverage() *runSessionCoverage {
 	}
 }
 
-// RunCollector aggregates committed workspace outputs, unique inserted rows, deduplicated analysis coverage, and cumulative LLM usage for a single Run.
+// RunCollector aggregates committed library outputs, unique inserted rows, deduplicated analysis coverage, and cumulative LLM usage for a single Run.
 type RunCollector struct {
 	mu                 sync.Mutex
-	order              []base.WorkspaceNodeID
-	outputs            map[base.WorkspaceNodeID]*RunOutput
+	order              []base.LibraryNodeID
+	outputs            map[base.LibraryNodeID]*RunOutput
 	seenInserted       map[[2]string]struct{}
 	usage              *llm.Usage
 	windowGaps         []RunGap
@@ -141,7 +141,7 @@ type RunCollector struct {
 // NewRunCollector constructs an empty RunCollector.
 func NewRunCollector() *RunCollector {
 	return &RunCollector{
-		outputs:         make(map[base.WorkspaceNodeID]*RunOutput),
+		outputs:         make(map[base.LibraryNodeID]*RunOutput),
 		seenInserted:    make(map[[2]string]struct{}),
 		sessionCoverage: make(map[SessionRef]*runSessionCoverage),
 	}
@@ -171,7 +171,7 @@ func (c *RunCollector) Record(observations []RunWriteObservation) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	ensure := func(nodeID base.WorkspaceNodeID, kind, path string, bumpRecency bool) *RunOutput {
+	ensure := func(nodeID base.LibraryNodeID, kind, path string, bumpRecency bool) *RunOutput {
 		entry, ok := c.outputs[nodeID]
 		if !ok {
 			entry = &RunOutput{NodeID: nodeID, Kind: kind, Path: path}
@@ -186,16 +186,16 @@ func (c *RunCollector) Record(observations []RunWriteObservation) {
 			entry.Path = path
 		}
 		if bumpRecency && len(c.order) > 0 && c.order[len(c.order)-1] != nodeID {
-			c.order = slices.DeleteFunc(c.order, func(id base.WorkspaceNodeID) bool { return id == nodeID })
+			c.order = slices.DeleteFunc(c.order, func(id base.LibraryNodeID) bool { return id == nodeID })
 			c.order = append(c.order, nodeID)
 		}
 		return entry
 	}
 
-	removeNode := func(nodeID base.WorkspaceNodeID) {
+	removeNode := func(nodeID base.LibraryNodeID) {
 		if _, ok := c.outputs[nodeID]; ok {
 			delete(c.outputs, nodeID)
-			c.order = slices.DeleteFunc(c.order, func(id base.WorkspaceNodeID) bool { return id == nodeID })
+			c.order = slices.DeleteFunc(c.order, func(id base.LibraryNodeID) bool { return id == nodeID })
 		}
 	}
 
@@ -209,7 +209,7 @@ func (c *RunCollector) Record(observations []RunWriteObservation) {
 				if obs.Action == "deleteSubtree" && obs.Path != "" {
 					dir := strings.TrimSuffix(obs.Path, "/")
 					prefix := dir + "/"
-					var doomed []base.WorkspaceNodeID
+					var doomed []base.LibraryNodeID
 					for id, entry := range c.outputs {
 						if entry.Path == dir || strings.HasPrefix(entry.Path, prefix) {
 							doomed = append(doomed, id)
@@ -290,7 +290,7 @@ func (c *RunCollector) Record(observations []RunWriteObservation) {
 }
 
 // RecordTableTarget ensures a targeted Library table appears in Outputs with explicit inserted: 0 even if 0 rows were written.
-func (c *RunCollector) RecordTableTarget(nodeID base.WorkspaceNodeID, path string) {
+func (c *RunCollector) RecordTableTarget(nodeID base.LibraryNodeID, path string) {
 	if c == nil || nodeID == "" {
 		return
 	}
@@ -591,7 +591,7 @@ func (c *RunCollector) Usage() *llm.Usage {
 	return &cp
 }
 
-// InsertedRows returns the count of unique newly inserted workspace rows across all tables.
+// InsertedRows returns the count of unique newly inserted library rows across all tables.
 func (c *RunCollector) InsertedRows() int64 {
 	if c == nil {
 		return 0

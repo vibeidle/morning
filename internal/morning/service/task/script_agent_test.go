@@ -32,9 +32,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
 	"github.com/vibeidle/morning/internal/morning/service/events"
 	"github.com/vibeidle/morning/internal/morning/service/execution"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/outbox"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/internal/morningcli/integration/testsource"
 	runtime "github.com/vibeidle/morning/internal/script"
@@ -78,9 +78,9 @@ func TestScriptAutomationRunOwnedEndToEndAndTrialParity(t *testing.T) {
 
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -255,11 +255,11 @@ func TestAgentAutomationWithSkillAndRunIDAccounting(t *testing.T) {
 		}
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -335,7 +335,7 @@ func TestAgentAutomationWithSkillAndRunIDAccounting(t *testing.T) {
 		if !strings.Contains(capturedInstructions, "Always tag reports with #daily-brief.") {
 			t.Fatalf("Skill content missing from agent instructions: %s", capturedInstructions)
 		}
-		readRes, err := ws.Read(auth.WithPrincipal(ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}), model.WorkspaceTarget{Path: "/reports/daily"})
+		readRes, err := ws.Read(auth.WithPrincipal(ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}), model.LibraryTarget{Path: "/reports/daily"})
 		if err != nil || !strings.Contains(readRes.Node.Content, "#daily-brief") {
 			t.Fatalf("expected /reports/daily document written by agent, got %+v %v", readRes, err)
 		}
@@ -492,12 +492,12 @@ func TestScriptAgentDefaultToolsAndAnalyzeSummarizeTrace(t *testing.T) {
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
 
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -637,7 +637,7 @@ func TestScriptAgentDefaultToolsAndAnalyzeSummarizeTrace(t *testing.T) {
 		if slices.Contains(toolIDsSeen[0], "ask_user") {
 			t.Fatalf("default agent tools unexpectedly included ask_user: %v", toolIDsSeen[0])
 		}
-		doc, err := ws.Read(auth.WithPrincipal(ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}), model.WorkspaceTarget{Path: "/reports/default-tools"})
+		doc, err := ws.Read(auth.WithPrincipal(ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}), model.LibraryTarget{Path: "/reports/default-tools"})
 		if err != nil || !strings.Contains(doc.Node.Content, "Default Tools Verified") {
 			t.Fatalf("expected /reports/default-tools written by default-tools agent, got %+v %v", doc, err)
 		}
@@ -822,7 +822,7 @@ func TestAgentRunCollectorInsertedRowsCumulativeUsageAndAnalyzeProvenance(t *tes
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
 
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -910,7 +910,7 @@ func TestAgentRunCollectorInsertedRowsCumulativeUsageAndAnalyzeProvenance(t *tes
 			}, nil
 		})
 
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -975,7 +975,7 @@ func TestAgentRunCollectorInsertedRowsCumulativeUsageAndAnalyzeProvenance(t *tes
 		if len(parsed.Outputs) != 3 {
 			t.Fatalf("runs.result.outputs len = %d, want 3: %+v", len(parsed.Outputs), parsed.Outputs)
 		}
-		byID := map[base.WorkspaceNodeID]model.RunOutput{}
+		byID := map[base.LibraryNodeID]model.RunOutput{}
 		for _, o := range parsed.Outputs {
 			byID[o.NodeID] = o
 		}
@@ -986,10 +986,10 @@ func TestAgentRunCollectorInsertedRowsCumulativeUsageAndAnalyzeProvenance(t *tes
 			t.Fatalf("unexpected log output: %+v", byID[logTblID])
 		}
 
-		var provRows []model.WorkspaceRow
-		if err := store.WorkspaceRead(adminCtx, func(w *db.WorkspaceTx) error {
+		var provRows []model.LibraryRow
+		if err := store.LibraryRead(adminCtx, func(w *db.LibraryTx) error {
 			var rErr error
-			provRows, rErr = w.QueryWorkspaceRows("r.table_id = ?", []any{itemsTblID}, "r.id ASC", 10)
+			provRows, rErr = w.QueryLibraryRows("r.table_id = ?", []any{itemsTblID}, "r.id ASC", 10)
 			return rErr
 		}); err != nil {
 			t.Fatal(err)
@@ -1000,17 +1000,17 @@ func TestAgentRunCollectorInsertedRowsCumulativeUsageAndAnalyzeProvenance(t *tes
 	})
 }
 
-type countingTraceWorkspace struct {
-	morninghttp.WorkspaceService
+type countingTraceLibrary struct {
+	morninghttp.LibraryService
 	reads atomic.Int64
 }
 
-func (c *countingTraceWorkspace) Read(ctx context.Context, target model.WorkspaceTarget) (model.WorkspaceNodeView, error) {
+func (c *countingTraceLibrary) Read(ctx context.Context, target model.LibraryTarget) (model.LibraryNodeView, error) {
 	c.reads.Add(1)
-	return c.WorkspaceService.Read(ctx, target)
+	return c.LibraryService.Read(ctx, target)
 }
 
-func newFullRunHTTPHandler(t *testing.T, accounts *admin.Service, keys *apikey.Service, execSvc *execution.Service, tasks *Service, ws morninghttp.WorkspaceService) http.Handler {
+func newFullRunHTTPHandler(t *testing.T, accounts *admin.Service, keys *apikey.Service, execSvc *execution.Service, tasks *Service, ws morninghttp.LibraryService) http.Handler {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	logs, err := xlog.Open(xlog.LogConfig{Level: "disabled"})
@@ -1023,7 +1023,7 @@ func newFullRunHTTPHandler(t *testing.T, accounts *admin.Service, keys *apikey.S
 			execSvc.SetActiveRunOutputs(tasks.ActiveRunOutputs)
 		}
 		if ws != nil {
-			execSvc.SetWorkspaceReader(ws)
+			execSvc.SetLibraryReader(ws)
 		}
 	}
 	httpSvc, err := morninghttp.New(morninghttp.Deps{
@@ -1045,7 +1045,7 @@ func newFullRunHTTPHandler(t *testing.T, accounts *admin.Service, keys *apikey.S
 		Executions:    execSvc,
 		AgentSessions: execSvc,
 		Automations:   tasks,
-		Workspace:     ws,
+		Library:       ws,
 	})
 	if err != nil {
 		t.Fatalf("http.New: %v", err)
@@ -1094,7 +1094,7 @@ func TestScriptRunFactsAuthoritativeAndNonColliding(t *testing.T) {
 		}
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -1104,7 +1104,7 @@ func TestScriptRunFactsAuthoritativeAndNonColliding(t *testing.T) {
 		}
 		tblID := tblRes.Items[0].NodeID
 
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1246,7 +1246,7 @@ func TestActiveRunTraceLiveOutputsAndZeroRead(t *testing.T) {
 		}
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -1302,7 +1302,7 @@ func TestActiveRunTraceLiveOutputsAndZeroRead(t *testing.T) {
 			ForwardID: "fixture",
 			Info:      llm.ModelInfo{Kind: llm.KindLLM, ContextWindow: 32000, ToolCalling: true},
 		}
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1314,7 +1314,7 @@ func TestActiveRunTraceLiveOutputsAndZeroRead(t *testing.T) {
 		service.SetSkills(aiSvc)
 		service.SetAgentRuntime(catalog, fixedResources{model: fixedModel}, modelFn, agents, nil)
 
-		spyWS := &countingTraceWorkspace{WorkspaceService: ws}
+		spyWS := &countingTraceLibrary{LibraryService: ws}
 		execSvc := execution.New(store, service.records, service.engine, agents)
 		handler := newFullRunHTTPHandler(t, accounts, keys, execSvc, service, spyWS)
 
@@ -1347,7 +1347,7 @@ func TestActiveRunTraceLiveOutputsAndZeroRead(t *testing.T) {
 			t.Fatalf("expected active running status, got %q", liveTrace.Run.Status)
 		}
 		if got := spyWS.reads.Load(); got != 0 {
-			t.Fatalf("active /trace called workspace.Read %d times, want 0", got)
+			t.Fatalf("active /trace called library.Read %d times, want 0", got)
 		}
 		if len(liveTrace.Artifacts) != 2 {
 			t.Fatalf("expected 2 live committed artifacts while running, got %+v", liveTrace.Artifacts)
@@ -1380,7 +1380,7 @@ func TestActiveRunTraceLiveOutputsAndZeroRead(t *testing.T) {
 			t.Fatalf("expected succeeded status, got %q", doneTrace.Run.Status)
 		}
 		if got := spyWS.reads.Load(); got != 1 {
-			t.Fatalf("terminal /trace called workspace.Read %d times, want 1", got)
+			t.Fatalf("terminal /trace called library.Read %d times, want 1", got)
 		}
 		var primary *morninghttp.TraceArtifactResp
 		for i := range doneTrace.Artifacts {
@@ -1419,11 +1419,11 @@ func TestExecuteAgentStableInstructionsAndCacheKey(t *testing.T) {
 		}
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1635,7 +1635,7 @@ func TestScriptAutomationCanCallAnalyzeMapButNestedExecuteCannot(t *testing.T) {
 		}
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
 		fixedModel := llm.ResolvedModel{
 			ModelID:   "fixture",
@@ -1656,7 +1656,7 @@ func TestScriptAutomationCanCallAnalyzeMapButNestedExecuteCannot(t *testing.T) {
 		})
 
 		analyzeSvc := analyze.New(chFixture, fixedResources{model: fixedModel}, modelFn, ws, service, nil)
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}

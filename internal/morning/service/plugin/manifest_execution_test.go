@@ -131,7 +131,7 @@ func TestManifestExecutionAndVisibilityRules(t *testing.T) {
 				b.Files["s.md"] = []byte("# Skill")
 			}, model.PluginRiskSandboxed},
 			{"replaces", func(b *model.PluginBundle) {
-				b.Manifest.UI.Pages[0].Replaces = "workspace"
+				b.Manifest.UI.Pages[0].Replaces = "library"
 			}, model.PluginRiskElevated},
 		} {
 			t.Run(tc.name, func(t *testing.T) {

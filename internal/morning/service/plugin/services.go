@@ -376,7 +376,7 @@ func (s *Service) startService(ctx context.Context, scope execScope, in execStar
 		return model.PluginServiceStatus{}, err
 	}
 	now := sqltype.NormalizeTime(s.nowTime().UTC())
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		persisted, pErr := tx.PluginPackage(scope.name)
 		if pErr != nil {
 			return pErr
@@ -619,7 +619,7 @@ func (s *Service) verifyServiceRunnable(ctx context.Context, svc *managedService
 		}
 	} else if diskDigest != "" && approvedDigest != diskDigest {
 		now := sqltype.NormalizeTime(s.nowTime().UTC())
-		if err := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+		if err := s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 			return tx.RefreshRunningPluginServicesDigest(svc.pkg, diskDigest, now)
 		}); err != nil {
 			return false, false, ""
@@ -787,7 +787,7 @@ func (s *Service) stopService(ctx context.Context, pkg, name string) (model.Plug
 		return model.PluginServiceStatus{}, err
 	}
 	now := sqltype.NormalizeTime(s.nowTime().UTC())
-	if err := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	if err := s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		_, err := tx.SetPluginServiceDesiredState(pkg, name, model.PluginServiceDesiredStopped, "", now)
 		return err
 	}); err != nil {
@@ -948,7 +948,7 @@ func (s *Service) RestartService(ctx context.Context, pkg, name string) (model.P
 	var latestSvc model.PluginService
 	var argv []string
 	var env map[string]string
-	if err := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	if err := s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		persisted, pErr := tx.PluginPackage(pkg)
 		if pErr != nil {
 			return pErr
@@ -1229,7 +1229,7 @@ func (s *Service) startManagedServicesForPackage(ctx context.Context, pkg string
 			}
 		}
 		if needsRefresh {
-			if err := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+			if err := s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 				return tx.RefreshRunningPluginServicesDigest(pkg, diskDigest, now)
 			}); err != nil {
 				xlog.WithError(zerolog.Ctx(ctx).Warn().Str("plugin", pkg), err).Msg("Failed to refresh approved digest for managed services")

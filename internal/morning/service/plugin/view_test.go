@@ -60,7 +60,7 @@ func TestViewReferenceFreezesDecodedSegments(t *testing.T) {
 		}
 		bundle := viewBundle()
 		install(t, fixture, bundle)
-		pool, err := fixture.workspace.Read(fixtureAdmin(t), model.WorkspaceTarget{Path: model.PluginPoolPath(bundle.Manifest.Name)})
+		pool, err := fixture.library.Read(fixtureAdmin(t), model.LibraryTarget{Path: model.PluginPoolPath(bundle.Manifest.Name)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +113,7 @@ func TestViewReferenceFreezesDecodedSegments(t *testing.T) {
 		other := viewBundle()
 		other.Manifest.Name = "local-other"
 		install(t, fixture, other)
-		foreign, err := fixture.workspace.Read(fixtureAdmin(t), model.WorkspaceTarget{Path: model.PluginPoolPath(other.Manifest.Name)})
+		foreign, err := fixture.library.Read(fixtureAdmin(t), model.LibraryTarget{Path: model.PluginPoolPath(other.Manifest.Name)})
 		if err != nil {
 			t.Fatal(err)
 		}

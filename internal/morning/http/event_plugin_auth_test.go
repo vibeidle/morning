@@ -81,11 +81,11 @@ func TestWebSocketNonAdminThreeGatesAndViewerKeyIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wsKeyA, err := f.keys.Create(t.Context(), &model.APIKey{Name: "sse-ws-a", WorkspaceRead: true})
+		wsKeyA, err := f.keys.Create(t.Context(), &model.APIKey{Name: "sse-ws-a", LibraryRead: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		wsKeyB, err := f.keys.Create(t.Context(), &model.APIKey{Name: "sse-ws-b", WorkspaceRead: true})
+		wsKeyB, err := f.keys.Create(t.Context(), &model.APIKey{Name: "sse-ws-b", LibraryRead: true})
 		if err != nil {
 			t.Fatal(err)
 		}

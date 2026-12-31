@@ -18,7 +18,7 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-// readSnapshot executes fn inside a consistent read-only transaction (matching WorkspaceSnapshot).
+// readSnapshot executes fn inside a consistent read-only transaction (matching LibrarySnapshot).
 func (s *Store) readSnapshot(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	return s.handle.Read().WithContext(ctx).Transaction(fn, &sql.TxOptions{
 		Isolation: sql.LevelRepeatableRead,

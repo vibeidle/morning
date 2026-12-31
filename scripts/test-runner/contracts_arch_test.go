@@ -25,14 +25,14 @@ func TestCheckServicePeerImports(t *testing.T) {
 	root := t.TempDir()
 	writeArchFiles(t, root, map[string]string{
 		"go.mod": "module github.com/vibeidle/morning\n",
-		"internal/morning/service/workspace/service.go": `package workspace
+		"internal/morning/service/library/service.go": `package library
 
 import (
 	_ "github.com/vibeidle/morning/internal/morning/model"
-	_ "github.com/vibeidle/morning/internal/morning/service/workspace/table"
+	_ "github.com/vibeidle/morning/internal/morning/service/library/table"
 )
 `,
-		"internal/morning/service/workspace/table/kind.go": `package table
+		"internal/morning/service/library/table/kind.go": `package table
 
 import _ "github.com/vibeidle/morning/internal/morning/service/admin"
 `,
@@ -54,7 +54,7 @@ import _ "github.com/vibeidle/morning/internal/morning/service/admin"
 		t.Fatal("expected peer service import violations")
 	}
 	for _, want := range []string{
-		"internal/morning/service/workspace/table/kind.go:3:",
+		"internal/morning/service/library/table/kind.go:3:",
 		"internal/morning/service/chat/execute.go:3:",
 		"internal/morning/service/web/routing.go:3:",
 	} {
@@ -71,11 +71,11 @@ import _ "github.com/vibeidle/morning/internal/morning/service/admin"
 	cleanRoot := t.TempDir()
 	writeArchFiles(t, cleanRoot, map[string]string{
 		"go.mod": "module github.com/vibeidle/morning\n",
-		"internal/morning/service/workspace/service.go": `package workspace
+		"internal/morning/service/library/service.go": `package library
 
-import _ "github.com/vibeidle/morning/internal/morning/service/workspace/table"
+import _ "github.com/vibeidle/morning/internal/morning/service/library/table"
 `,
-		"internal/morning/service/workspace/table/kind.go": "package table\n",
+		"internal/morning/service/library/table/kind.go": "package table\n",
 		"internal/morning/service/chat/execute_test.go": `package chat
 
 import _ "github.com/vibeidle/morning/internal/morning/service/plugin"
@@ -329,12 +329,12 @@ func TestCheckNoDialectInServices(t *testing.T) {
 	root := t.TempDir()
 	writeArchFiles(t, root, map[string]string{
 		"go.mod": "module github.com/vibeidle/morning\n",
-		"internal/morning/service/workspace/bad.go": `package workspace
+		"internal/morning/service/library/bad.go": `package library
 
 func query(dialect string, x any) bool {
 	if dialect == "postgres" || dialect == "sqlite" {
-		_ = WorkspaceDialect()
-		_ = WorkspaceDDL()
+		_ = LibraryDialect()
+		_ = LibraryDDL()
 		_ = Dialector
 		return true
 	}
@@ -345,7 +345,7 @@ func query(dialect string, x any) bool {
 
 const backend = "postgres"
 `,
-		"internal/morning/service/workspace/bad_test.go": `package workspace
+		"internal/morning/service/library/bad_test.go": `package library
 
 const testDialect = "postgres"
 `,
@@ -363,9 +363,9 @@ const dialect = "postgres"
 		`"postgres"`,
 		`"sqlite"`,
 		"bad.go:5:",
-		"WorkspaceDialect",
+		"LibraryDialect",
 		"bad.go:6:",
-		"WorkspaceDDL",
+		"LibraryDDL",
 		"bad.go:7:",
 		"Dialector",
 		"internal/morning/service/web/routing.go:3:",

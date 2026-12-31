@@ -22,9 +22,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
 	"github.com/vibeidle/morning/internal/morning/service/execution"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/outbox"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	workflowmodel "github.com/vibeidle/morning/internal/workflow/model"
@@ -74,13 +74,13 @@ func TestScenarioADebouncedScriptEndToEnd(t *testing.T) {
 		service := windowFixture(t, h, store, delivery.channels, nil, &recordingPublisher{})
 		service.accounts = accounts
 
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		adminCtx := auth.WithPrincipal(ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
 
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}

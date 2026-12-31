@@ -253,7 +253,7 @@ func TestNewAPIKeyPrincipalAndPermissions(t *testing.T) {
 	}
 }
 
-func TestCanReadWorkspacePrincipalMatrix(t *testing.T) {
+func TestCanReadLibraryPrincipalMatrix(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
@@ -263,14 +263,14 @@ func TestCanReadWorkspacePrincipalMatrix(t *testing.T) {
 		{name: "nil"},
 		{name: "local_admin", p: &Principal{Kind: LocalAdmin, Subject: LocalAdmin}, want: true},
 		{name: "admin_apikey", p: NewAPIKeyPrincipal(APIKeyGrant{ID: "ak_admin", Admin: true}), want: true},
-		{name: "apikey_workspace_read_true", p: NewAPIKeyPrincipal(APIKeyGrant{ID: "ak_ws", WorkspaceRead: true}), want: true},
-		{name: "apikey_workspace_read_false", p: NewAPIKeyPrincipal(APIKeyGrant{ID: "ak_no", AllChannels: true, MorningAccess: true})},
-		{name: "apikey_empty_id", p: &Principal{Kind: APIKey, Subject: "ak_empty", WorkspaceRead: true}},
-		{name: "instance_link_denied", p: &Principal{Kind: InstanceLink, Subject: "link_1", Admin: true, WorkspaceRead: true, AllChannels: true}},
+		{name: "apikey_library_read_true", p: NewAPIKeyPrincipal(APIKeyGrant{ID: "ak_ws", LibraryRead: true}), want: true},
+		{name: "apikey_library_read_false", p: NewAPIKeyPrincipal(APIKeyGrant{ID: "ak_no", AllChannels: true, MorningAccess: true})},
+		{name: "apikey_empty_id", p: &Principal{Kind: APIKey, Subject: "ak_empty", LibraryRead: true}},
+		{name: "instance_link_denied", p: &Principal{Kind: InstanceLink, Subject: "link_1", Admin: true, LibraryRead: true, AllChannels: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.p.CanReadWorkspace(); got != tc.want {
-				t.Fatalf("CanReadWorkspace() = %v, want %v (principal=%+v)", got, tc.want, tc.p)
+			if got := tc.p.CanReadLibrary(); got != tc.want {
+				t.Fatalf("CanReadLibrary() = %v, want %v (principal=%+v)", got, tc.want, tc.p)
 			}
 		})
 	}

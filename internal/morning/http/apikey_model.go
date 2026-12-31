@@ -22,8 +22,8 @@ type APIKeyResp struct {
 	ChannelAccess bool `json:"channelAccess" binding:"required"`
 	// MorningAccess permits sharing local Channels into this instance over a link.
 	MorningAccess bool `json:"morningAccess" binding:"required"`
-	// WorkspaceRead grants read-only access to the shared instance Library (documents, tables, and rows), independent of Channel permissions; it does not grant access to raw messages in unauthorized Channels, and identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders.
-	WorkspaceRead bool `json:"workspaceRead" binding:"required"`
+	// LibraryRead grants read-only access to the shared instance Library (documents, tables, and rows), independent of Channel permissions; it does not grant access to raw messages in unauthorized Channels, and identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders.
+	LibraryRead bool `json:"libraryRead" binding:"required"`
 
 	// ID is the local resource identity.
 	ID string `json:"id"`
@@ -91,8 +91,8 @@ type CreateAPIKeyReq struct {
 	ChannelAccess bool `json:"channelAccess"`
 	// MorningAccess permits sharing local Channels into this instance over a link.
 	MorningAccess bool `json:"morningAccess"`
-	// WorkspaceRead grants read-only access to the shared instance Library (documents, tables, and rows), independent of Channel permissions; it does not grant access to raw messages in unauthorized Channels, and identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders.
-	WorkspaceRead bool `json:"workspaceRead"`
+	// LibraryRead grants read-only access to the shared instance Library (documents, tables, and rows), independent of Channel permissions; it does not grant access to raw messages in unauthorized Channels, and identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders.
+	LibraryRead bool `json:"libraryRead"`
 
 	// Name is the resource's display name.
 	Name string `json:"name" binding:"max=100"`
@@ -115,8 +115,8 @@ type UpdateAPIKeyReq struct {
 	ChannelAccess *bool `json:"channelAccess" extensions:"x-nullable"`
 	// MorningAccess permits sharing local Channels into this instance over a link.
 	MorningAccess *bool `json:"morningAccess" extensions:"x-nullable"`
-	// WorkspaceRead grants read-only access to the shared instance Library (documents, tables, and rows), independent of Channel permissions; it does not grant access to raw messages in unauthorized Channels, and identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders.
-	WorkspaceRead *bool `json:"workspaceRead" extensions:"x-nullable"`
+	// LibraryRead grants read-only access to the shared instance Library (documents, tables, and rows), independent of Channel permissions; it does not grant access to raw messages in unauthorized Channels, and identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders.
+	LibraryRead *bool `json:"libraryRead" extensions:"x-nullable"`
 
 	// Name is the resource's display name.
 	Name *string `json:"name" extensions:"x-nullable"`

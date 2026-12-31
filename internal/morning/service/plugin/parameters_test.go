@@ -21,7 +21,7 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-func TestFunctionWorkspaceBindingAdmission(t *testing.T) {
+func TestFunctionLibraryBindingAdmission(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		f := setup(t, h)
@@ -29,9 +29,9 @@ func TestFunctionWorkspaceBindingAdmission(t *testing.T) {
 			name   string
 			target any
 		}{
-			{"relative", model.WorkspaceTarget{Path: "relative.md"}},
-			{"malformed", model.WorkspaceTarget{Path: "/data/../input.md"}},
-			{"missing_ref", model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: base.NewWorkspaceNodeID(), AdmissionPath: "/data/missing.md"}}},
+			{"relative", model.LibraryTarget{Path: "relative.md"}},
+			{"malformed", model.LibraryTarget{Path: "/data/../input.md"}},
+			{"missing_ref", model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: base.NewLibraryNodeID(), AdmissionPath: "/data/missing.md"}}},
 			{"invalid_ref", map[string]any{"ref": map[string]string{"nodeID": "invalid"}}},
 			{"target_shape", "invalid"},
 		} {
@@ -51,13 +51,13 @@ func TestFunctionWorkspaceBindingAdmission(t *testing.T) {
 	})
 }
 
-func TestFunctionWorkspaceStorageFaultIsFatal(t *testing.T) {
+func TestFunctionLibraryStorageFaultIsFatal(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		f := setup(t, h)
 		installDirectoryFunction(t, f)
 		if err := h.Read().Callback().Query().Before("gorm:query").Register("test:binding-storage", func(tx *gorm.DB) {
-			if tx.Statement.Table == "workspace_nodes" {
+			if tx.Statement.Table == "library_nodes" {
 				_ = tx.AddError(stderrors.New("injected storage fault"))
 			}
 		}); err != nil {
@@ -111,11 +111,11 @@ func TestFailedFunctionRecoversOnlyOriginalReceipt(t *testing.T) {
 				}
 				continue
 			}
-			var recovered model.WorkspaceWriteResult
+			var recovered model.LibraryWriteResult
 			if err := json.Unmarshal([]byte(out), &recovered); err != nil || recovered.Status != "committed" || len(recovered.Items) != 1 || recovered.Items[0].NodeID == "" {
 				t.Fatal(out, err)
 			}
-			original, err := fixture.workspace.Receipt(fixtureAdmin(t), recovered.RequestID)
+			original, err := fixture.library.Receipt(fixtureAdmin(t), recovered.RequestID)
 			if err != nil || original.Items[0].NodeID != recovered.Items[0].NodeID {
 				t.Fatal(original, err)
 			}
@@ -123,7 +123,7 @@ func TestFailedFunctionRecoversOnlyOriginalReceipt(t *testing.T) {
 	})
 }
 
-func TestFunctionWorkspaceErrorAfterWriteKeepsReceipt(t *testing.T) {
+func TestFunctionLibraryErrorAfterWriteKeepsReceipt(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		f := setup(t, h)
@@ -157,7 +157,7 @@ func TestFunctionWorkspaceErrorAfterWriteKeepsReceipt(t *testing.T) {
 	})
 }
 
-func TestWorkspaceToolWriteThenMissingKeepsReceipt(t *testing.T) {
+func TestLibraryToolWriteThenMissingKeepsReceipt(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
 		f := setup(t, handle)
@@ -187,7 +187,7 @@ func TestWorkspaceToolWriteThenMissingKeepsReceipt(t *testing.T) {
 	})
 }
 
-func TestWorkspaceToolPreExecutionConflict(t *testing.T) {
+func TestLibraryToolPreExecutionConflict(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
 		f := setup(t, handle)
@@ -209,20 +209,20 @@ func TestWorkspaceToolPreExecutionConflict(t *testing.T) {
 		if err := handle.Read().Where("root_id = ? AND name = ?", result.ReceiptID, "doc.write").First(&child).Error; err != nil {
 			t.Fatal(err)
 		}
-		var output model.WorkspaceWriteResult
+		var output model.LibraryWriteResult
 		if err := json.Unmarshal([]byte(child.Output), &output); err != nil || child.WriteAttempted || output.RequestID != id || output.Status != "in_progress" || len(output.Items) != 1 || output.Items[0].Status != "not_executed" {
 			t.Fatalf("conflict output: %+v %v", child, err)
 		}
 	})
 }
 
-func TestWorkspaceToolUnknownWriteOutcome(t *testing.T) {
+func TestLibraryToolUnknownWriteOutcome(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
 		f := setup(t, handle)
 		creates := handle.Write().Callback().Create()
 		if err := creates.Before("gorm:create").Register("test:receipt-failure", func(tx *gorm.DB) {
-			if tx.Statement.Table == (model.WorkspaceReceipt{}).TableName() {
+			if tx.Statement.Table == (model.LibraryReceipt{}).TableName() {
 				tx.AddError(stderrors.New("synthetic receipt failure"))
 			}
 		}); err != nil {

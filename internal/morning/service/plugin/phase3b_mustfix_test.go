@@ -537,10 +537,10 @@ func TestPhase3BMustFixM7InitialReadTablesNeverReusesWriteBinding(t *testing.T) 
 	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
 		fixture := setup(t, handle)
 		admin := fixtureAdmin(t)
-		if _, err := fixture.workspace.CreateTable(admin, jsontext.Value(`{"path":"/Finance Ledger","fields":[{"name":"Title","kind":"text","primary":true}]}`), ""); err != nil {
+		if _, err := fixture.library.CreateTable(admin, jsontext.Value(`{"path":"/Finance Ledger","fields":[{"name":"Title","kind":"text","primary":true}]}`), ""); err != nil {
 			t.Fatalf("create table: %v", err)
 		}
-		node, err := fixture.workspace.Read(admin, model.WorkspaceTarget{Path: "/Finance Ledger"})
+		node, err := fixture.library.Read(admin, model.LibraryTarget{Path: "/Finance Ledger"})
 		if err != nil {
 			t.Fatalf("read table: %v", err)
 		}

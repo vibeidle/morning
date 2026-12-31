@@ -277,7 +277,7 @@ Array.from(main.querySelectorAll('[role="alert"]')).some(alert => alert.textCont
 				NodeID string `json:"nodeID"`
 			} `json:"items"`
 		}
-		if err := socketJSON(test.Context(), client, http.MethodPut, "/api/v1/workspace/files", map[string]any{
+		if err := socketJSON(test.Context(), client, http.MethodPut, "/api/v1/library/files", map[string]any{
 			"requestID":   uuid.NewV7().String(),
 			"path":        "/ProbeTarget.md",
 			"content":     "Probe target body\n",
@@ -286,16 +286,16 @@ Array.from(main.querySelectorAll('[role="alert"]')).some(alert => alert.textCont
 			test.Fatalf("seed target doc: %v %+v", err, targetResp)
 		}
 		targetID := targetResp.Items[0].NodeID
-		if err := socketJSON(test.Context(), client, http.MethodPut, "/api/v1/workspace/files", map[string]any{
+		if err := socketJSON(test.Context(), client, http.MethodPut, "/api/v1/library/files", map[string]any{
 			"requestID":   uuid.NewV7().String(),
 			"path":        "/ProbeLinks.md",
-			"content":     fmt.Sprintf("[External loopback](%s) and [App doc](%s/workspace?nodeID=%s)\n", externalURL, webPreviewOrigin, targetID),
+			"content":     fmt.Sprintf("[External loopback](%s) and [App doc](%s/library?nodeID=%s)\n", externalURL, webPreviewOrigin, targetID),
 			"ifNoneMatch": "*",
 		}, &docResp); err != nil || docResp.Status != "committed" || len(docResp.Items) == 0 {
 			test.Fatalf("seed links doc: %v %+v", err, docResp)
 		}
 		docID := docResp.Items[0].NodeID
-		docURL := webPreviewOrigin + "/workspace?nodeID=" + docID
+		docURL := webPreviewOrigin + "/library?nodeID=" + docID
 		if err := window.Page().LoadURL(docURL); err != nil {
 			test.Fatal(err)
 		}
@@ -308,7 +308,7 @@ Array.from(main.querySelectorAll('[role="alert"]')).some(alert => alert.textCont
 			test.Fatalf("app window navigated away to %q, want %q", got, docURL)
 		}
 		probe.eval(`const link = [...document.querySelectorAll('.ProseMirror a')].find(a => a.textContent === 'App doc'); link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, metaKey: true })); return true`)
-		probe.wait("app link navigated in-app", fmt.Sprintf(`location.href === %q`, webPreviewOrigin+"/workspace?nodeID="+targetID))
+		probe.wait("app link navigated in-app", fmt.Sprintf(`location.href === %q`, webPreviewOrigin+"/library?nodeID="+targetID))
 		if len(actionsFixture.openedBrowser) != 0 {
 			test.Fatalf("in-app link unexpectedly called external opener: %q", <-actionsFixture.openedBrowser)
 		}

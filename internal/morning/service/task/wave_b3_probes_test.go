@@ -20,10 +20,10 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	botservice "github.com/vibeidle/morning/internal/morning/service/bot"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/plugin"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
 	"github.com/vibeidle/morning/internal/morning/service/setting"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	workflowdb "github.com/vibeidle/morning/internal/workflow/db"
@@ -49,13 +49,13 @@ func TestWaveB3Probe1AgentScriptRulesAndHookIsolation(t *testing.T) {
 		t.Cleanup(agents.Close)
 
 		tasks := windowFixture(t, h, store, nil, nil, &recordingPublisher{})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 
 		var messageReadCount atomic.Int32
-		entries := append([]agenttool.Entry{}, morningtool.WorkspaceEntries(tasks.accounts, ws)...)
+		entries := append([]agenttool.Entry{}, morningtool.LibraryEntries(tasks.accounts, ws)...)
 		entries = append(entries, morningtool.AutomationEntries(tasks.accounts, tasks, nil)...)
 		entries = append(entries,
 			agenttool.Entry{
@@ -262,7 +262,7 @@ func TestWaveB3Probe1AgentScriptRulesAndHookIsolation(t *testing.T) {
 		if messageReadCount.Load() < 1 || !sawDocWriteDeny {
 			t.Fatalf("agent rule assertions failed: messageRead=%d sawDocWriteDeny=%v", messageReadCount.Load(), sawDocWriteDeny)
 		}
-		if _, err := ws.Read(adminCtx, model.WorkspaceTarget{Path: "/notes/forbidden.md"}); err == nil {
+		if _, err := ws.Read(adminCtx, model.LibraryTarget{Path: "/notes/forbidden.md"}); err == nil {
 			t.Fatal("denied doc.write must not have created /notes/forbidden.md")
 		}
 
@@ -335,7 +335,7 @@ func TestWaveB3Probe3DisableAndUninstallCascade(t *testing.T) {
 		f.tasks.SetAgentRuntime(f.catalog, fixedResources{model: fixedModel}, blockingModel, agents, nil)
 
 		bots := botservice.New(store, f.tasks.engine, f.tasks, ReconcileBotSchedule)
-		bots.SetWorkspace(f.ws)
+		bots.SetLibrary(f.ws)
 		f.tasks.SetBotStopCascade(bots.FinishDisableCascade)
 		f.plugins.SetBotStopCascade(bots.FinishDisableCascades)
 

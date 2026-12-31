@@ -21,10 +21,10 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
 	"github.com/vibeidle/morning/internal/morning/service/execution"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/outbox"
 	"github.com/vibeidle/morning/internal/morning/service/pendingaction"
 	scriptsvc "github.com/vibeidle/morning/internal/morning/service/script"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	"github.com/vibeidle/morning/pkg/database"
@@ -255,7 +255,7 @@ func TestW1ThreeTierBackgroundE2E(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -264,7 +264,7 @@ func TestW1ThreeTierBackgroundE2E(t *testing.T) {
 		svc := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		svc.accounts = accounts
 
-		reg, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		reg, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}

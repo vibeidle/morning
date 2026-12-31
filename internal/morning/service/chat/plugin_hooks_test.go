@@ -21,14 +21,14 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/plugin"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-func hookFixture(t *testing.T, store *db.Store, h *database.Handle, generate compactionModel, extra ...tool.Entry) (*turnFixture, *plugin.Service, *morningtool.Catalog, *workspace.Service, context.Context) {
+func hookFixture(t *testing.T, store *db.Store, h *database.Handle, generate compactionModel, extra ...tool.Entry) (*turnFixture, *plugin.Service, *morningtool.Catalog, *library.Service, context.Context) {
 	t.Helper()
 	f := newTurnFixture(t, store, h, generate, withScriptModel(generate))
 	if len(extra) > 0 {
@@ -134,15 +134,15 @@ func installHookAgent(t *testing.T, ctx context.Context, packages *plugin.Servic
 	putHookBundle(t, ctx, packages, bundle)
 }
 
-func assertGuardedTools(t *testing.T, ctx context.Context, f *turnFixture, w *workspace.Service, entries []agentmodel.Entry, archive llm.Message, digits llm.Message, requestID string) {
+func assertGuardedTools(t *testing.T, ctx context.Context, f *turnFixture, w *library.Service, entries []agentmodel.Entry, archive llm.Message, digits llm.Message, requestID string) {
 	t.Helper()
 	if !archive.IsError || !strings.Contains(archive.Text(), "denied by local-glossary: archive is locked") || digits.IsError || strings.Contains(digits.Text(), "1234") || !strings.Contains(digits.Text(), "phone ****") {
 		t.Fatalf("model saw archive=%+v digits=%+v", archive, digits)
 	}
-	if receipt, err := w.Receipt(ctx, requestID); !workspaceMissing(err) {
+	if receipt, err := w.Receipt(ctx, requestID); !libraryMissing(err) {
 		t.Fatalf("expected no receipt for denied write: %+v %v", receipt, err)
 	}
-	if node, err := w.Read(ctx, model.WorkspaceTarget{Path: "/data/archive/a.md"}); !workspaceMissing(err) {
+	if node, err := w.Read(ctx, model.LibraryTarget{Path: "/data/archive/a.md"}); !libraryMissing(err) {
 		t.Fatalf("expected no file for denied write: %+v %v", node, err)
 	}
 	var denied, replaced bool

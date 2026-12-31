@@ -43,7 +43,7 @@ func TestReworkCrashDuringMetadataWrite(t *testing.T) {
 				if err := writePackageFile(filepath.Join(stage, "metadata.json"), []byte(partial)); err != nil {
 					t.Fatal(err)
 				}
-				restarted := New(f.store, f.catalog, f.runtime, f.workspace, f.service.directory)
+				restarted := New(f.store, f.catalog, f.runtime, f.library, f.service.directory)
 				restarted.SetAutoApprove(true)
 				if err := restarted.Initialize(auth.WithPrincipal(f.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})); err != nil {
 					t.Fatalf("interrupted metadata write blocks startup: %v", err)
@@ -74,7 +74,7 @@ func TestReworkCrashBeforeRejectedCommit(t *testing.T) {
 				old := searchBundle()
 				install(t, f, old)
 				ctx := searchContext(f)
-				if err := f.store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+				if err := f.store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 					_, err := w.CreateNode("/Plugins/local-todo/items.data", "document", "user document retained")
 					return err
 				}); err != nil {
@@ -127,7 +127,7 @@ func TestReworkCrashBeforeRejectedCommit(t *testing.T) {
 				if err := f.service.publishFiles(stage, row.Name); err != nil {
 					t.Fatal(err)
 				}
-				restarted := New(f.store, f.catalog, f.runtime, f.workspace, f.service.directory)
+				restarted := New(f.store, f.catalog, f.runtime, f.library, f.service.directory)
 				restarted.SetAutoApprove(true)
 				reject.Store(true)
 				if err := restarted.Initialize(ctx); err != nil {
@@ -142,10 +142,10 @@ func TestReworkCrashBeforeRejectedCommit(t *testing.T) {
 				if err != nil || bundleDigest(content) != bundleDigest(old) {
 					t.Fatalf("complete old package not restored: %v", err)
 				}
-				var document model.WorkspaceNode
-				if err := f.store.WorkspaceRead(ctx, func(w *db.WorkspaceTx) error {
+				var document model.LibraryNode
+				if err := f.store.LibraryRead(ctx, func(w *db.LibraryTx) error {
 					var err error
-					document, err = w.Node(model.WorkspaceTarget{Path: "/Plugins/local-todo/items.data"})
+					document, err = w.Node(model.LibraryTarget{Path: "/Plugins/local-todo/items.data"})
 					return err
 				}); err != nil || document.Kind != "document" || document.Content != "user document retained" {
 					t.Fatalf("business document altered: %+v %v", document, err)
@@ -255,8 +255,8 @@ func TestReworkPathOnlyBindingSchema(t *testing.T) {
 					install(t, f, b)
 				}
 				ctx := auth.WithPrincipal(f.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-				if err := f.store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
-					node, err := w.Node(model.WorkspaceTarget{Path: "/Plugins/local-todo/items.data"})
+				if err := f.store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
+					node, err := w.Node(model.LibraryTarget{Path: "/Plugins/local-todo/items.data"})
 					if err != nil {
 						return err
 					}

@@ -18,7 +18,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 )
 
@@ -138,7 +138,7 @@ func TestTaxonomySameAnchorMergeClearsStalePending(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "tax-merge-skip")
 			if err != nil {
 				t.Fatal(err)
@@ -229,7 +229,7 @@ func TestTaxonomySameAnchorMergeClearsStalePending(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "tax-merge-sibling")
 			if err != nil {
 				t.Fatal(err)
@@ -333,7 +333,7 @@ func TestTaxonomyCrossBatchSameRowUpdateClearsStalePending(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "tax-batch-uri")
 			if err != nil {
 				t.Fatal(err)
@@ -433,7 +433,7 @@ func TestTaxonomyCrossBatchSameRowUpdateClearsStalePending(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "tax-batch-match")
 			if err != nil {
 				t.Fatal(err)
@@ -472,7 +472,7 @@ func TestTaxonomyCrossBatchSameRowUpdateClearsStalePending(t *testing.T) {
 			if !ok {
 				t.Fatalf("resolve 键 field failed")
 			}
-			st := newTableWriteState(tbl, []string{"键"}, []base.WorkspaceFieldID{keyField.ID}, false, time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC))
+			st := newTableWriteState(tbl, []string{"键"}, []base.LibraryFieldID{keyField.ID}, false, time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC))
 
 			batch1 := []map[string]jsontext.Value{
 				{"键": jsontext.Value(`"kA"`), "主题": jsontext.Value(`"A-v1"`), "类别": jsontext.Value(`"旧发散A"`)},
@@ -532,7 +532,7 @@ func TestTaxonomyCrossBatchSameRowUpdateClearsStalePending(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "discord", "tax-batch-skip")
 			if err != nil {
 				t.Fatal(err)

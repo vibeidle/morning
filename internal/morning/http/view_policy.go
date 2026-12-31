@@ -66,14 +66,14 @@ var viewPolicyRules = []viewPolicyRule{
 	{Method: http.MethodDelete, Path: "/api/v1/views/kv", ScopeChecker: checkViewKVQueryScope(true)},
 	{Method: http.MethodPost, Path: "/api/v1/fileaction/upload", ScopeChecker: checkViewUpload},
 
-	{Method: http.MethodGet, Path: "/api/v1/workspace/tables/:id", ScopeChecker: checkViewTableParamRead},
-	{Method: http.MethodPost, Path: "/api/v1/workspace/tables/:id/rows/query", ScopeChecker: checkViewTableParamRead},
-	{Method: http.MethodPost, Path: "/api/v1/workspace/tables/:id/rows/window", ScopeChecker: checkViewTableParamRead},
-	{Method: http.MethodPost, Path: "/api/v1/workspace/tables/:id/rows", ScopeChecker: checkViewTableParamWrite},
-	{Method: http.MethodPatch, Path: "/api/v1/workspace/tables/:id/rows", ScopeChecker: checkViewTableParamWrite},
-	{Method: http.MethodPost, Path: "/api/v1/workspace/tables/:id/rows/delete", ScopeChecker: checkViewTableParamWrite},
-	{Method: http.MethodGet, Path: "/api/v1/workspace/files", ScopeChecker: checkViewWorkspaceFileRead},
-	{Method: http.MethodPost, Path: "/api/v1/workspace/search", ScopeChecker: checkViewWorkspaceSearch},
+	{Method: http.MethodGet, Path: "/api/v1/library/tables/:id", ScopeChecker: checkViewTableParamRead},
+	{Method: http.MethodPost, Path: "/api/v1/library/tables/:id/rows/query", ScopeChecker: checkViewTableParamRead},
+	{Method: http.MethodPost, Path: "/api/v1/library/tables/:id/rows/window", ScopeChecker: checkViewTableParamRead},
+	{Method: http.MethodPost, Path: "/api/v1/library/tables/:id/rows", ScopeChecker: checkViewTableParamWrite},
+	{Method: http.MethodPatch, Path: "/api/v1/library/tables/:id/rows", ScopeChecker: checkViewTableParamWrite},
+	{Method: http.MethodPost, Path: "/api/v1/library/tables/:id/rows/delete", ScopeChecker: checkViewTableParamWrite},
+	{Method: http.MethodGet, Path: "/api/v1/library/files", ScopeChecker: checkViewLibraryFileRead},
+	{Method: http.MethodPost, Path: "/api/v1/library/search", ScopeChecker: checkViewLibrarySearch},
 	{Method: http.MethodGet, Path: "/api/v1/directory", ScopeChecker: checkViewDirectory},
 	{Method: http.MethodGet, Path: "/api/v1/directory/summary", ScopeChecker: checkViewDirectory},
 	{Method: http.MethodGet, Path: "/api/v1/identities/references", ScopeChecker: checkViewIdentityURI},
@@ -133,7 +133,7 @@ func parseMorningViewScopeHeader(raw string) (model.ViewSlotScope, error) {
 			if scope.HasTable {
 				return model.ViewSlotScope{}, errors.ErrInvalidArgument.New("Duplicate table constraint in X-Morning-View-Scope")
 			}
-			nodeID := base.WorkspaceNodeID(val)
+			nodeID := base.LibraryNodeID(val)
 			if nodeID.Validate() != nil {
 				return model.ViewSlotScope{}, errors.ErrInvalidArgument.New("Invalid table ID in X-Morning-View-Scope")
 			}
@@ -240,8 +240,8 @@ func (s *Service) enforceViewPolicy(c *gin.Context) {
 		return
 	}
 	if err := rule.ScopeChecker(c, scope); err != nil {
-		if _, isWorkspace := err.(*model.WorkspaceError); isWorkspace {
-			workspaceError(c, err)
+		if _, isLibrary := err.(*model.LibraryError); isLibrary {
+			libraryError(c, err)
 			return
 		}
 		basehttp.Fail(c, err)
@@ -359,7 +359,7 @@ func checkViewUpload(_ *gin.Context, scope *model.ViewScope) error {
 }
 
 func checkViewTableParamRead(c *gin.Context, scope *model.ViewScope) error {
-	nodeID := base.WorkspaceNodeID(c.Param("id"))
+	nodeID := base.LibraryNodeID(c.Param("id"))
 	if nodeID.Validate() != nil {
 		return nil
 	}
@@ -370,7 +370,7 @@ func checkViewTableParamRead(c *gin.Context, scope *model.ViewScope) error {
 }
 
 func checkViewTableParamWrite(c *gin.Context, scope *model.ViewScope) error {
-	nodeID := base.WorkspaceNodeID(c.Param("id"))
+	nodeID := base.LibraryNodeID(c.Param("id"))
 	if nodeID.Validate() != nil {
 		return nil
 	}
@@ -383,9 +383,9 @@ func checkViewTableParamWrite(c *gin.Context, scope *model.ViewScope) error {
 	return nil
 }
 
-func checkViewWorkspaceFileRead(c *gin.Context, scope *model.ViewScope) error {
+func checkViewLibraryFileRead(c *gin.Context, scope *model.ViewScope) error {
 	if rawID := c.Query("nodeID"); rawID != "" {
-		nodeID := base.WorkspaceNodeID(rawID)
+		nodeID := base.LibraryNodeID(rawID)
 		if nodeID.Validate() == nil && !scope.CanReadTable(nodeID) {
 			return model.BindingRequiredError(nodeID)
 		}
@@ -393,9 +393,9 @@ func checkViewWorkspaceFileRead(c *gin.Context, scope *model.ViewScope) error {
 	return nil
 }
 
-func checkViewWorkspaceSearch(_ *gin.Context, scope *model.ViewScope) error {
-	if !scope.Principal.CanReadWorkspace() {
-		return errors.ErrPermissionDenied.New("Workspace read permission is required")
+func checkViewLibrarySearch(_ *gin.Context, scope *model.ViewScope) error {
+	if !scope.Principal.CanReadLibrary() {
+		return errors.ErrPermissionDenied.New("Library read permission is required")
 	}
 	return nil
 }

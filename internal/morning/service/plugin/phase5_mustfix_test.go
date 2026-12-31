@@ -139,7 +139,7 @@ func TestPhase5MustFixM1M2M3BoardConvertSafetyAndRuntimeSymbols(t *testing.T) {
 			t.Fatalf("M3: expected ViewConfig.Templates to expose template table node ID, got %+v", viewCfg)
 		}
 
-		hardcodedID := string(base.NewWorkspaceNodeID())
+		hardcodedID := string(base.NewLibraryNodeID())
 		if err := os.WriteFile(filepath.Join(createdM2.DirPath, "index.html"), []byte(`<!doctype html><html><body>`+hardcodedID+`</body></html>`), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -213,7 +213,7 @@ func TestPhase5MustFixM4M5M6ExportRelationsColumnsAndDefaultScrub(t *testing.T) 
 			}
 		})
 
-		tbl1Res, err := f1.workspace.CreateTable(wsCtx1, jsontext.Value(`{
+		tbl1Res, err := f1.library.CreateTable(wsCtx1, jsontext.Value(`{
 			"path": "/data/scores.data",
 			"fields": [
 				{"name": "Item", "kind": "text", "primary": true},
@@ -226,7 +226,7 @@ func TestPhase5MustFixM4M5M6ExportRelationsColumnsAndDefaultScrub(t *testing.T) 
 		}
 		tbl1ID := tbl1Res.Items[0].NodeID
 		var scoreFldID, stageFldID string
-		if err := f1.store.WorkspaceRead(f1.ctx, func(tx *db.WorkspaceTx) error {
+		if err := f1.store.LibraryRead(f1.ctx, func(tx *db.LibraryTx) error {
 			defRow, dErr := tx.Definition(tbl1ID)
 			if dErr != nil {
 				return dErr
@@ -248,8 +248,8 @@ func TestPhase5MustFixM4M5M6ExportRelationsColumnsAndDefaultScrub(t *testing.T) 
 			t.Fatal(err)
 		}
 
-		var legacyID base.WorkspaceNodeID
-		if err := f1.store.WorkspaceWrite(f1.ctx, func(tx *db.WorkspaceTx) error {
+		var legacyID base.LibraryNodeID
+		if err := f1.store.LibraryWrite(f1.ctx, func(tx *db.LibraryTx) error {
 			content := `{
 				"version": 1,
 				"widgets": [
@@ -309,7 +309,7 @@ func TestPhase5MustFixM4M5M6ExportRelationsColumnsAndDefaultScrub(t *testing.T) 
 			if _, err := f2.service.Install(f2.ctx, expMig.Bundle, ""); err != nil {
 				t.Fatalf("M5 install migrated export on instance 2: %v", err)
 			}
-			tbl2Res, err := f2.workspace.CreateTable(wsCtx2, jsontext.Value(`{
+			tbl2Res, err := f2.library.CreateTable(wsCtx2, jsontext.Value(`{
 				"path": "/data/scores-v2.data",
 				"fields": [
 					{"name": "Item", "kind": "text", "primary": true},
@@ -322,7 +322,7 @@ func TestPhase5MustFixM4M5M6ExportRelationsColumnsAndDefaultScrub(t *testing.T) 
 			}
 			tbl2ID := tbl2Res.Items[0].NodeID
 			var score2ID, stage2ID string
-			_ = f2.store.WorkspaceRead(f2.ctx, func(tx *db.WorkspaceTx) error {
+			_ = f2.store.LibraryRead(f2.ctx, func(tx *db.LibraryTx) error {
 				defRow, _ := tx.Definition(tbl2ID)
 				def, _ := defRow.Definition.Decode[model.TableDefinition]()
 				for _, fld := range def.Fields {
@@ -365,7 +365,7 @@ func TestPhase5MustFixM8M9M11BindingEscalationBoardSearchAndInUse(t *testing.T) 
 		wsCtx := auth.WithPrincipal(fixture.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin, Admin: true})
 		chatCtx := interactiveChatCtx(fixture.ctx, "chat_m8m9m11")
 
-		tblRes, err := fixture.workspace.CreateTable(wsCtx, jsontext.Value(`{
+		tblRes, err := fixture.library.CreateTable(wsCtx, jsontext.Value(`{
 			"path": "/data/m8.data",
 			"fields": [{"name": "Name", "kind": "text", "primary": true}]
 		}`), "")
@@ -395,7 +395,7 @@ func TestPhase5MustFixM8M9M11BindingEscalationBoardSearchAndInUse(t *testing.T) 
 				}
 			}`),
 			Files: map[string]string{
-				"board.json": `{"version":1,"description":"Shared workspace KPI board","widgets":[{"id":"w1","type":"kpi","title":"Weekly Rollup","span":6,"op":"count","tableID":{"$config":"t"}}]}`,
+				"board.json": `{"version":1,"description":"Shared library KPI board","widgets":[{"id":"w1","type":"kpi","title":"Weekly Rollup","span":6,"op":"count","tableID":{"$config":"t"}}]}`,
 			},
 		})
 		if err != nil {
@@ -455,24 +455,24 @@ func TestPhase5MustFixM8M9M11BindingEscalationBoardSearchAndInUse(t *testing.T) 
 		}
 
 		viewerCtx := auth.WithPrincipal(context.Background(), &auth.Principal{
-			Subject:       "viewer-key",
-			Kind:          auth.APIKey,
-			APIKeyID:      "viewer-key",
-			WorkspaceRead: true,
+			Subject:     "viewer-key",
+			Kind:        auth.APIKey,
+			APIKeyID:    "viewer-key",
+			LibraryRead: true,
 		})
-		searchVisible, err := fixture.workspace.Search(viewerCtx, model.ContentSearch{Query: "Weekly Rollup"})
+		searchVisible, err := fixture.library.Search(viewerCtx, model.ContentSearch{Query: "Weekly Rollup"})
 		if err != nil {
-			t.Fatalf("M9 viewer workspace search: %v", err)
+			t.Fatalf("M9 viewer library search: %v", err)
 		}
 		if len(searchVisible.Items) != 1 || searchVisible.Items[0].Reference != "/plugins/m8-board/main" || searchVisible.Items[0].Kind != "dashboard" {
-			t.Fatalf("M9: expected workspace board search hit /plugins/m8-board/main, got %+v", searchVisible.Items)
+			t.Fatalf("M9: expected library board search hit /plugins/m8-board/main, got %+v", searchVisible.Items)
 		}
-		searchHidden, err := fixture.workspace.Search(viewerCtx, model.ContentSearch{Query: "Confidential Revenue"})
+		searchHidden, err := fixture.library.Search(viewerCtx, model.ContentSearch{Query: "Confidential Revenue"})
 		if err != nil {
 			t.Fatalf("M9 viewer hidden search: %v", err)
 		}
 		if len(searchHidden.Items) != 0 {
-			t.Fatalf("M9: non-admin must not see admin-only board in workspace search, got %+v", searchHidden.Items)
+			t.Fatalf("M9: non-admin must not see admin-only board in library search, got %+v", searchHidden.Items)
 		}
 
 		autoBundle := model.PluginBundle{

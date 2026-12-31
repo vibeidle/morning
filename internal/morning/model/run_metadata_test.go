@@ -109,9 +109,9 @@ func TestRunAssignmentRunSessionFallback(t *testing.T) {
 func TestPrimaryReportIndexAndHasPrimaryReport(t *testing.T) {
 	t.Parallel()
 
-	node1 := base.NewWorkspaceNodeID()
-	node2 := base.NewWorkspaceNodeID()
-	node3 := base.NewWorkspaceNodeID()
+	node1 := base.NewLibraryNodeID()
+	node2 := base.NewLibraryNodeID()
+	node3 := base.NewLibraryNodeID()
 
 	cases := []struct {
 		name      string

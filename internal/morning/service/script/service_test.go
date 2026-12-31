@@ -900,7 +900,7 @@ func TestDecisionAndAnalysisUsageBelongToActualRun(t *testing.T) {
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		s, _, _, _, ctx := fixture(t, h)
 		id := base.NewRunID()
-		ctx = model.WithWorkspaceExecution(ctx, model.WorkspaceExecution{RunID: id})
+		ctx = model.WithLibraryExecution(ctx, model.LibraryExecution{RunID: id})
 		s.models = decisionModels{decide: func(_ context.Context, _ llm.ResolvedModel, instructions string, state map[string]string) (llm.Decision, error) {
 			if !strings.Contains(instructions, "Assess fictional changes") || state["messages"] != "No changes" {
 				t.Fatalf("decision material changed: %q %v", instructions, state)

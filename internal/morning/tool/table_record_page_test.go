@@ -8,23 +8,23 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 )
 
-type captureEditFieldWorkspace struct {
-	Workspace
+type captureEditFieldLibrary struct {
+	Library
 	gotAction string
 	gotArgs   map[string]jsontext.Value
 }
 
-func (c *captureEditFieldWorkspace) EditField(_ context.Context, _ jsontext.Value, action string, args map[string]jsontext.Value, _ map[string]jsontext.Value, _ string) (*model.TableImpact, *model.WorkspaceWriteResult, error) {
+func (c *captureEditFieldLibrary) EditField(_ context.Context, _ jsontext.Value, action string, args map[string]jsontext.Value, _ map[string]jsontext.Value, _ string) (*model.TableImpact, *model.LibraryWriteResult, error) {
 	c.gotAction = action
 	c.gotArgs = args
-	return nil, &model.WorkspaceWriteResult{Status: "committed"}, nil
+	return nil, &model.LibraryWriteResult{Status: "committed"}, nil
 }
 
 func TestTableCreateSettingsRecordPagePassthrough(t *testing.T) {
 	t.Parallel()
 	catalog, accounts, _, ctx := newCatalogFixture(t)
-	stub := &captureEditFieldWorkspace{}
-	if err := catalog.registry.Register(WorkspaceEntries(accounts, stub)...); err != nil {
+	stub := &captureEditFieldLibrary{}
+	if err := catalog.registry.Register(LibraryEntries(accounts, stub)...); err != nil {
 		t.Fatal(err)
 	}
 	_, err := catalog.Call(ctx, "table.create", "", jsontext.Value(`{"op":"settings","table":"/CRM/Deals","ifDefinitionETag":"etag_1","recordPage":{"mode":"side_peek","showPluginPanels":true}}`))

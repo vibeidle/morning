@@ -408,11 +408,11 @@ func (s *Service) consolidateTableTaxonomy(
 	}
 
 	type rowUpdate struct {
-		Row base.WorkspaceRowID       `json:"row"`
+		Row base.LibraryRowID         `json:"row"`
 		Set map[string]jsontext.Value `json:"set"`
 	}
 	type statTransition struct {
-		rowID     base.WorkspaceRowID
+		rowID     base.LibraryRowID
 		fieldName string
 		oldVals   []string
 		newVals   []string
@@ -494,7 +494,7 @@ func (s *Service) consolidateTableTaxonomy(
 		}
 	}
 
-	updatedSamples := map[base.WorkspaceRowID]map[string]jsontext.Value{}
+	updatedSamples := map[base.LibraryRowID]map[string]jsontext.Value{}
 	for _, tr := range transitions {
 		acc := st.ensureStat(tr.fieldName)
 		if len(tr.oldVals) == 0 && len(tr.newVals) > 0 {

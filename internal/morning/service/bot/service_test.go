@@ -16,8 +16,8 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	botservice "github.com/vibeidle/morning/internal/morning/service/bot"
 	"github.com/vibeidle/morning/internal/morning/service/events"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	taskservice "github.com/vibeidle/morning/internal/morning/service/task"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	"github.com/vibeidle/morning/internal/workflow"
 	workflowdb "github.com/vibeidle/morning/internal/workflow/db"
 	execution "github.com/vibeidle/morning/internal/workflow/model"
@@ -295,12 +295,12 @@ func TestBotCreateWithSoulWritesSuffixlessNodeAndRenameKeepsDir(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		ctx := auth.WithPrincipal(t.Context(), &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		svc := botservice.New(store, nil, nil, nil)
-		svc.SetWorkspace(ws)
+		svc.SetLibrary(ws)
 
 		name := "客户支持"
 		soul := "# 客户支持\n\n保持耐心与准确。"
@@ -312,10 +312,10 @@ func TestBotCreateWithSoulWritesSuffixlessNodeAndRenameKeepsDir(t *testing.T) {
 			t.Fatalf("created = %+v, want slug=客户支持 soulPath=/bots/客户支持/SOUL", created)
 		}
 
-		var gotNode model.WorkspaceNode
-		if err := store.WorkspaceRead(ctx, func(w *db.WorkspaceTx) error {
+		var gotNode model.LibraryNode
+		if err := store.LibraryRead(ctx, func(w *db.LibraryTx) error {
 			var err error
-			gotNode, err = w.Node(model.WorkspaceTarget{Path: "/bots/客户支持/SOUL"})
+			gotNode, err = w.Node(model.LibraryTarget{Path: "/bots/客户支持/SOUL"})
 			return err
 		}); err != nil {
 			t.Fatalf("read suffixless SOUL node: %v", err)
@@ -332,21 +332,21 @@ func TestBotCreateWithSoulWritesSuffixlessNodeAndRenameKeepsDir(t *testing.T) {
 		if updated.Name != renamedName || updated.Slug != "客户支持" || updated.SoulPath != "/bots/客户支持/SOUL" {
 			t.Fatalf("rename drifted dir/soulPath: %+v", updated)
 		}
-		existsOld, err := store.WorkspacePathExists(ctx, "/bots/客户支持/SOUL")
+		existsOld, err := store.LibraryPathExists(ctx, "/bots/客户支持/SOUL")
 		if err != nil || !existsOld {
 			t.Fatalf("original SOUL node missing after rename: exists=%v err=%v", existsOld, err)
 		}
 	})
 }
 
-type gatedWorkspaceWriter struct {
-	inner   botservice.WorkspaceWriter
+type gatedLibraryWriter struct {
+	inner   botservice.LibraryWriter
 	once    sync.Once
 	entered chan struct{}
 	release chan struct{}
 }
 
-func (g *gatedWorkspaceWriter) WriteFile(ctx context.Context, in model.WorkspaceFileWrite) (model.WorkspaceWriteResult, error) {
+func (g *gatedLibraryWriter) WriteFile(ctx context.Context, in model.LibraryFileWrite) (model.LibraryWriteResult, error) {
 	g.once.Do(func() {
 		close(g.entered)
 		<-g.release
@@ -358,17 +358,17 @@ func TestBotCreateConcurrentCollisionDoesNotLeakSoul(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		ctx := auth.WithPrincipal(t.Context(), &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
-		gated := &gatedWorkspaceWriter{
+		gated := &gatedLibraryWriter{
 			inner:   ws,
 			entered: make(chan struct{}),
 			release: make(chan struct{}),
 		}
 		svc := botservice.New(store, nil, nil, nil)
-		svc.SetWorkspace(gated)
+		svc.SetLibrary(gated)
 
 		const prefix = "华东区域客户服务团队企业级业务支持专员一组"
 		nameA := prefix + "-A1"
@@ -405,10 +405,10 @@ func TestBotCreateConcurrentCollisionDoesNotLeakSoul(t *testing.T) {
 			t.Fatalf("concurrent Bots collided: A=%+v B=%+v", resA.bot, botB)
 		}
 
-		var nodeA model.WorkspaceNode
-		if err := store.WorkspaceRead(ctx, func(w *db.WorkspaceTx) error {
+		var nodeA model.LibraryNode
+		if err := store.LibraryRead(ctx, func(w *db.LibraryTx) error {
 			var err error
-			nodeA, err = w.Node(model.WorkspaceTarget{Path: resA.bot.SoulPath})
+			nodeA, err = w.Node(model.LibraryTarget{Path: resA.bot.SoulPath})
 			return err
 		}); err != nil {
 			t.Fatalf("expected Bot A SOUL at %q: %v", resA.bot.SoulPath, err)
@@ -417,9 +417,9 @@ func TestBotCreateConcurrentCollisionDoesNotLeakSoul(t *testing.T) {
 			t.Fatalf("Bot A SOUL content = %q, want %q", nodeA.Content, soulA)
 		}
 
-		existsB, err := store.WorkspacePathExists(ctx, botB.SoulPath)
+		existsB, err := store.LibraryPathExists(ctx, botB.SoulPath)
 		if err != nil {
-			t.Fatalf("WorkspacePathExists(%q): %v", botB.SoulPath, err)
+			t.Fatalf("LibraryPathExists(%q): %v", botB.SoulPath, err)
 		}
 		if existsB {
 			t.Fatalf("Bot B without soul unexpectedly has SOUL node at %q", botB.SoulPath)
@@ -431,18 +431,18 @@ func TestBotCreateHidesUncommittedBotDuringSoulWriteAndCustomConflict(t *testing
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		ctx := auth.WithPrincipal(t.Context(), &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 
-		gated1 := &gatedWorkspaceWriter{
+		gated1 := &gatedLibraryWriter{
 			inner:   ws,
 			entered: make(chan struct{}),
 			release: make(chan struct{}),
 		}
 		svc := botservice.New(store, nil, nil, nil)
-		svc.SetWorkspace(gated1)
+		svc.SetLibrary(gated1)
 
 		const prefix = "华南区域客户服务团队企业级业务支持专员一组"
 		nameA := prefix + "-A1"
@@ -489,7 +489,7 @@ func TestBotCreateHidesUncommittedBotDuringSoulWriteAndCustomConflict(t *testing
 			<-doneA
 			t.Fatalf("Bot B slug = %q, want %q", botB.Slug, wantSlugB)
 		}
-		existsB, err := store.WorkspacePathExists(ctx, botB.SoulPath)
+		existsB, err := store.LibraryPathExists(ctx, botB.SoulPath)
 		if err != nil || existsB {
 			close(gated1.release)
 			<-doneA
@@ -504,22 +504,22 @@ func TestBotCreateHidesUncommittedBotDuringSoulWriteAndCustomConflict(t *testing
 		if resA.bot.Slug != prefix || resA.bot.SoulPath != "/bots/"+prefix+"/SOUL" {
 			t.Fatalf("Bot A = %+v, want slug=%q", resA.bot, prefix)
 		}
-		var nodeA model.WorkspaceNode
-		if err := store.WorkspaceRead(ctx, func(w *db.WorkspaceTx) error {
+		var nodeA model.LibraryNode
+		if err := store.LibraryRead(ctx, func(w *db.LibraryTx) error {
 			var err error
-			nodeA, err = w.Node(model.WorkspaceTarget{Path: resA.bot.SoulPath})
+			nodeA, err = w.Node(model.LibraryTarget{Path: resA.bot.SoulPath})
 			return err
 		}); err != nil || nodeA.Content != soulA {
 			t.Fatalf("Bot A SOUL read = %q err=%v, want %q", nodeA.Content, err, soulA)
 		}
-		existsBAfter, err := store.WorkspacePathExists(ctx, botB.SoulPath)
+		existsBAfter, err := store.LibraryPathExists(ctx, botB.SoulPath)
 		if err != nil || existsBAfter {
 			t.Fatalf("Bot B soulPath %q exists after A completed: exists=%v err=%v", botB.SoulPath, existsBAfter, err)
 		}
 
 		const customPath = "/custom/vault/support-soul.md"
 		const originalContent = "original"
-		seedRes, err := ws.WriteFile(ctx, model.WorkspaceFileWrite{
+		seedRes, err := ws.WriteFile(ctx, model.LibraryFileWrite{
 			Path:        customPath,
 			Kind:        "document",
 			Content:     originalContent,
@@ -529,12 +529,12 @@ func TestBotCreateHidesUncommittedBotDuringSoulWriteAndCustomConflict(t *testing
 			t.Fatalf("seed custom SOUL failed: res=%+v err=%v", seedRes, err)
 		}
 
-		gated2 := &gatedWorkspaceWriter{
+		gated2 := &gatedLibraryWriter{
 			inner:   ws,
 			entered: make(chan struct{}),
 			release: make(chan struct{}),
 		}
-		svc.SetWorkspace(gated2)
+		svc.SetLibrary(gated2)
 		customName := "Custom Path Bot"
 		newSoul := "overwrite attempt"
 		customPathVal := customPath
@@ -579,10 +579,10 @@ func TestBotCreateHidesUncommittedBotDuringSoulWriteAndCustomConflict(t *testing
 				t.Fatalf("failed custom-path Bot remained in List: %+v", row)
 			}
 		}
-		var keptNode model.WorkspaceNode
-		if err := store.WorkspaceRead(ctx, func(w *db.WorkspaceTx) error {
+		var keptNode model.LibraryNode
+		if err := store.LibraryRead(ctx, func(w *db.LibraryTx) error {
 			var err error
-			keptNode, err = w.Node(model.WorkspaceTarget{Path: customPath})
+			keptNode, err = w.Node(model.LibraryTarget{Path: customPath})
 			return err
 		}); err != nil || keptNode.Content != originalContent {
 			t.Fatalf("custom SOUL node = %q err=%v, want preserved %q", keptNode.Content, err, originalContent)
@@ -596,12 +596,12 @@ func TestBotCreateQueryInterleaveDoesNotLeakSoul(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		ctx := auth.WithPrincipal(t.Context(), &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		svc := botservice.New(store, nil, nil, nil)
-		svc.SetWorkspace(ws)
+		svc.SetLibrary(ws)
 
 		var once sync.Once
 		entered := make(chan struct{})
@@ -659,18 +659,18 @@ func TestBotCreateQueryInterleaveDoesNotLeakSoul(t *testing.T) {
 			t.Fatalf("concurrent Bots collided: A=%+v B=%+v", resA.bot, botB)
 		}
 
-		existsB, err := store.WorkspacePathExists(ctx, botB.SoulPath)
+		existsB, err := store.LibraryPathExists(ctx, botB.SoulPath)
 		if err != nil {
-			t.Fatalf("WorkspacePathExists(%q): %v", botB.SoulPath, err)
+			t.Fatalf("LibraryPathExists(%q): %v", botB.SoulPath, err)
 		}
 		if existsB {
 			t.Fatalf("Bot B without soul unexpectedly has SOUL node at %q", botB.SoulPath)
 		}
 
-		var nodeA model.WorkspaceNode
-		if err := store.WorkspaceRead(ctx, func(w *db.WorkspaceTx) error {
+		var nodeA model.LibraryNode
+		if err := store.LibraryRead(ctx, func(w *db.LibraryTx) error {
 			var err error
-			nodeA, err = w.Node(model.WorkspaceTarget{Path: resA.bot.SoulPath})
+			nodeA, err = w.Node(model.LibraryTarget{Path: resA.bot.SoulPath})
 			return err
 		}); err != nil || nodeA.Content != soulA {
 			t.Fatalf("Bot A SOUL at %q = %q err=%v, want %q", resA.bot.SoulPath, nodeA.Content, err, soulA)

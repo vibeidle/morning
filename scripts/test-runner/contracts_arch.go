@@ -466,7 +466,7 @@ func checkNoDialectInServices(root string) error {
 					}
 				case *ast.Ident:
 					switch n.Name {
-					case "Dialector", "WorkspaceDialect", "WorkspaceDDL":
+					case "Dialector", "LibraryDialect", "LibraryDDL":
 						problems = append(problems, fmt.Errorf("%s:%d: service layer must not reference SQL dialect symbol %s", rel, fset.Position(n.Pos()).Line, n.Name))
 					}
 				}

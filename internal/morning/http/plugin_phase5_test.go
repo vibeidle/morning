@@ -22,7 +22,7 @@ func TestPhase5HTTPBoardExportInUseAndCatalog(t *testing.T) {
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		svc, accounts, plugins, ws, _, managerCtx := newViewPolicyTestEnv(t, store, h)
 		adminPrincipal := &auth.Principal{Subject: "policy-admin", Kind: auth.APIKey, APIKeyID: "policy-admin", Admin: true}
-		viewerPrincipal := &auth.Principal{Subject: "ws-viewer", Kind: auth.APIKey, APIKeyID: "ws-viewer", WorkspaceRead: true}
+		viewerPrincipal := &auth.Principal{Subject: "ws-viewer", Kind: auth.APIKey, APIKeyID: "ws-viewer", LibraryRead: true}
 		adminWsCtx := auth.WithPrincipal(t.Context(), adminPrincipal)
 
 		tblRes, err := ws.CreateTable(adminWsCtx, jsontext.Value(`{
@@ -132,7 +132,7 @@ func TestPhase5HTTPBoardExportInUseAndCatalog(t *testing.T) {
 		}
 
 		var legacyID string
-		if err := store.WorkspaceWrite(t.Context(), func(tx *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(t.Context(), func(tx *db.LibraryTx) error {
 			n, cErr := tx.CreateNode("/Old Board", "dashboard", `{"version":1,"widgets":[]}`)
 			if cErr != nil {
 				return cErr

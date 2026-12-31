@@ -431,7 +431,7 @@ func TestScriptAndAgentActionValidation(t *testing.T) {
 			t.Fatal("missing automation ID")
 		}
 
-		err = store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		err = store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if err := w.EnsureParentDirectories("/scripts/冷场跟进"); err != nil {
 				return err
 			}

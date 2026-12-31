@@ -68,7 +68,7 @@ func TestWebWindowExternalLinks(t *testing.T) {
 
 func TestWebWindowKeepsAppNavigation(t *testing.T) {
 	for _, target := range []string{
-		webPreviewOrigin + "/workspace?nodeID=example",
+		webPreviewOrigin + "/library?nodeID=example",
 		webPreviewOrigin + "/assistant/session.1",
 		webPreviewOrigin + "/bots",
 		webPreviewOrigin + "/attention",
@@ -133,7 +133,7 @@ func TestWebWindowAppPopups(t *testing.T) {
 		{webPreviewOrigin + "/files/example.txt", true},
 		{webPreviewOrigin + "/docs", false},
 		{webPreviewOrigin + "/docs/", false},
-		{webPreviewOrigin + "/workspace", false},
+		{webPreviewOrigin + "/library", false},
 		{webPreviewOrigin + "/docs/openapi.json", false},
 		{webPreviewOrigin + "/files/", false},
 		{webPreviewOrigin + "/files/%2fexample.txt", false},
@@ -210,7 +210,7 @@ func TestWebWindowOpenHandler(t *testing.T) {
 }
 
 func TestWebWindowTitleFollowsPage(t *testing.T) {
-	if got := webWindowTitle("morning — Workspace"); got != "morning — Workspace" {
+	if got := webWindowTitle("morning — Library"); got != "morning — Library" {
 		t.Fatalf("page title = %q", got)
 	}
 	if got := webWindowTitle(""); got != "morning" {
@@ -232,7 +232,7 @@ func TestWebDocsTitleAndURLDetection(t *testing.T) {
 		{webPreviewOrigin + "/docs", true},
 		{webPreviewOrigin + "/docs/", true},
 		{webPreviewOrigin + "/docs/openapi.json", false},
-		{webPreviewOrigin + "/workspace", false},
+		{webPreviewOrigin + "/library", false},
 		{"https://example.com/docs", false},
 	} {
 		if got := isWebDocsURL(sample.raw); got != sample.want {

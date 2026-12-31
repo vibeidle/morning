@@ -175,7 +175,7 @@ func TestWaveB1M2AutoDiscoveredLocalFirstEnableAndRepair(t *testing.T) {
 		if err != nil || !tmplRow.Enabled || tmplRow.PoolNodeID == "" {
 			t.Fatalf("m2-tmpl after Approve: row=%+v err=%v", tmplRow, err)
 		}
-		if _, err := f.workspace.Read(fixtureAdmin(t), model.WorkspaceTarget{Path: "/Plugins/m2-tmpl/items.data"}); err != nil {
+		if _, err := f.library.Read(fixtureAdmin(t), model.LibraryTarget{Path: "/Plugins/m2-tmpl/items.data"}); err != nil {
 			t.Fatalf("expected materialized template table /Plugins/m2-tmpl/items.data: %v", err)
 		}
 		if out, err := f.catalog.Call(f.ctx, "m2-tmpl.count", "", jsontext.Value(`{}`)); err != nil || !strings.Contains(out, `"ok":true`) {
@@ -586,7 +586,7 @@ func TestWaveB1EnterPluginGuardCrossPluginHookAndIsolation(t *testing.T) {
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		f := setup(t, h)
 
-		if _, err := f.workspace.WriteFile(fixtureAdmin(t), model.WorkspaceFileWrite{
+		if _, err := f.library.WriteFile(fixtureAdmin(t), model.LibraryFileWrite{
 			Path:        "/notes/hello.md",
 			Content:     "Hello plugin world",
 			IfNoneMatch: "*",
@@ -676,7 +676,7 @@ func TestWaveB1EnterPluginGuardCrossPluginHookAndIsolation(t *testing.T) {
 			ID:        "ch_isolated",
 			Principal: auth.FromContext(fixtureAdmin(t)),
 		})
-		if _, err := f.workspace.Read(chScope, model.WorkspaceTarget{Path: "/notes/hello.md"}); !errors.Is(err, errors.ErrPermissionDenied) {
+		if _, err := f.library.Read(chScope, model.LibraryTarget{Path: "/notes/hello.md"}); !errors.Is(err, errors.ErrPermissionDenied) {
 			t.Fatalf("ViewScopeKindChannel reading arbitrary doc = %v, want ErrPermissionDenied", err)
 		}
 	})
@@ -842,7 +842,7 @@ func TestWaveB1SettingsPreferencesAndViewCatalog(t *testing.T) {
 			"pinNewPagesDefault": false,
 			"sidebarOrder": ["ws-ui:main"],
 			"replacementOrder": {
-				"workspace": ["pkg-a", "pkg-b"],
+				"library": ["pkg-a", "pkg-b"],
 				"channel:telegram": ["pkg-c"]
 			}
 		}`))
@@ -861,7 +861,7 @@ func TestWaveB1SettingsPreferencesAndViewCatalog(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PatchPluginSettings null delete: %v", err)
 		}
-		if len(st2.ReplacementOrder) != 1 || !slices.Equal(st2.ReplacementOrder["workspace"], []string{"pkg-a", "pkg-b"}) {
+		if len(st2.ReplacementOrder) != 1 || !slices.Equal(st2.ReplacementOrder["library"], []string{"pkg-a", "pkg-b"}) {
 			t.Fatalf("replacementOrder per-key merge/delete failed: %+v", st2.ReplacementOrder)
 		}
 
@@ -873,7 +873,7 @@ func TestWaveB1SettingsPreferencesAndViewCatalog(t *testing.T) {
 			Manifest: model.PluginManifest{
 				Name:        "ws-ui",
 				Version:     "1.0.0",
-				Description: "Workspace UI",
+				Description: "Library UI",
 				Permissions: []string{model.PluginPermLibraryRead},
 				Visibility:  model.PluginVisibilityWorkspace,
 				UI:          &model.PluginUI{Pages: []model.PluginUIPage{{ID: "main", Title: "Main", Entry: "index.html"}}},

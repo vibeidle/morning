@@ -18,7 +18,7 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-type BindDestinations func(context.Context, *WorkspaceTx, *model.RunConfig) error
+type BindDestinations func(context.Context, *LibraryTx, *model.RunConfig) error
 
 // ImmediateTx exposes atomic state mutations that must commit or roll back with an immediate Run claim.
 type ImmediateTx struct{ tx *gorm.DB }
@@ -172,7 +172,7 @@ func (s *Store) insertAssignment(ctx context.Context, row model.RunAssignment, b
 			}
 		}
 		if bind != nil {
-			if err := bind(ctx, &WorkspaceTx{tx: tx}, &cfg); err != nil {
+			if err := bind(ctx, &LibraryTx{tx: tx}, &cfg); err != nil {
 				return err
 			}
 			row.Config, err = sqltype.EncodeJSON(cfg)
@@ -255,8 +255,8 @@ func (s *Store) insertAssignment(ctx context.Context, row model.RunAssignment, b
 	if row.RequestKey == "" && bind == nil && !immediate {
 		err = s.handle.Write().WithContext(ctx).Transaction(admit)
 	} else {
-		err = s.WorkspaceWrite(ctx, func(workspace *WorkspaceTx) error {
-			return admit(workspace.tx)
+		err = s.LibraryWrite(ctx, func(library *LibraryTx) error {
+			return admit(library.tx)
 		})
 	}
 	return row, err
@@ -314,8 +314,8 @@ func (s *Store) EnqueueScheduledRun(ctx context.Context, id base.TaskID, expecte
 		row.PriorityClass = model.PriorityBackground
 	}
 	enqueued := false
-	err := s.WorkspaceWrite(ctx, func(workspace *WorkspaceTx) error {
-		tx := workspace.tx
+	err := s.LibraryWrite(ctx, func(library *LibraryTx) error {
+		tx := library.tx
 		if row.BotID != "" {
 			// Acquire Bot SHARE lock before Automation UPDATE lock to preserve global lock order (bots -> automations -> run_assignments).
 			var lockedBot model.Bot
@@ -388,7 +388,7 @@ func (s *Store) EnqueueScheduledRun(ctx context.Context, id base.TaskID, expecte
 			decoded = true
 		}
 		if bind != nil && decoded {
-			if err := bind(ctx, workspace, &cfg); err != nil {
+			if err := bind(ctx, library, &cfg); err != nil {
 				return err
 			}
 			var encErr error
@@ -508,8 +508,8 @@ func (s *Store) MaterializeDeferredAssignment(ctx context.Context, id base.RunID
 		return false, nil
 	}
 	materialized := false
-	err := s.WorkspaceWrite(ctx, func(workspace *WorkspaceTx) error {
-		tx := workspace.tx
+	err := s.LibraryWrite(ctx, func(library *LibraryTx) error {
+		tx := library.tx
 		var meta model.RunAssignment
 		if err := tx.Select("id", "lane", "bot_id", "automation_id", "origin_kind", "status", "deferred_scan", "admitted_at").Where("id = ?", id).First(&meta).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -544,7 +544,7 @@ func (s *Store) MaterializeDeferredAssignment(ctx context.Context, id base.RunID
 			return err
 		}
 		if bind != nil {
-			if err := bind(ctx, workspace, &cfg); err != nil {
+			if err := bind(ctx, library, &cfg); err != nil {
 				return err
 			}
 			cfgRaw, err = sqltype.EncodeJSON(cfg)

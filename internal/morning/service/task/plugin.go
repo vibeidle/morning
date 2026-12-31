@@ -47,7 +47,7 @@ type PluginAgentEnterer interface {
 type InstalledFunctions interface {
 	BindAction(context.Context, string, jsontext.Value, ...*model.BoundAutomationAction) (model.PluginSnapshot, error)
 	AcceptAction(context.Context, string, jsontext.Value, ...model.PluginActionBindings) (model.PluginSnapshot, error)
-	BindDestinations(context.Context, *db.WorkspaceTx, *model.RunConfig) error
+	BindDestinations(context.Context, *db.LibraryTx, *model.RunConfig) error
 	Check(context.Context, model.PluginSnapshot) error
 	RunAccepted(context.Context, *model.PluginSnapshot, *model.InvocationInput) (runtime.Result, error)
 }

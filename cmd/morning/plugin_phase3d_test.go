@@ -111,8 +111,8 @@ func TestPluginShotReadOnlyProxyBlocksWritesAndPreservesData(t *testing.T) {
 		lastScopeHeader = r.Header.Get("X-Morning-View-Scope")
 		mu.Unlock()
 		if r.Method == http.MethodGet ||
-			r.URL.Path == "/api/v1/workspace/tables/nd_tbl1/rows/query" ||
-			r.URL.Path == "/api/v1/workspace/tables/nd_tbl1/rows/window" ||
+			r.URL.Path == "/api/v1/library/tables/nd_tbl1/rows/query" ||
+			r.URL.Path == "/api/v1/library/tables/nd_tbl1/rows/window" ||
 			r.URL.Path == "/api/v1/views/plugin/ro-demo/call" {
 			upstreamReads.Add(1)
 			w.Header().Set("Content-Type", "application/json")
@@ -159,10 +159,10 @@ func TestPluginShotReadOnlyProxyBlocksWritesAndPreservesData(t *testing.T) {
 		path   string
 		body   string
 	}{
-		{"post table row", http.MethodPost, "/api/v1/workspace/tables/nd_tbl1/rows", `{"cells":{}}`},
-		{"patch table row", http.MethodPatch, "/api/v1/workspace/tables/nd_tbl1/rows", `{"rowID":"r1"}`},
-		{"delete table row", http.MethodDelete, "/api/v1/workspace/tables/nd_tbl1/rows/r1", ``},
-		{"post delete table rows", http.MethodPost, "/api/v1/workspace/tables/nd_tbl1/rows/delete", `{"rowIDs":["r1"]}`},
+		{"post table row", http.MethodPost, "/api/v1/library/tables/nd_tbl1/rows", `{"cells":{}}`},
+		{"patch table row", http.MethodPatch, "/api/v1/library/tables/nd_tbl1/rows", `{"rowID":"r1"}`},
+		{"delete table row", http.MethodDelete, "/api/v1/library/tables/nd_tbl1/rows/r1", ``},
+		{"post delete table rows", http.MethodPost, "/api/v1/library/tables/nd_tbl1/rows/delete", `{"rowIDs":["r1"]}`},
 		{"send channel message", http.MethodPost, "/api/v1/channels/ch_1/messages", `{"text":"hi"}`},
 		{"kv put", http.MethodPut, "/api/v1/views/kv", `{"scope":"plugin:ro-demo:u:admin","key":"k","value":"v"}`},
 		{"kv delete", http.MethodDelete, "/api/v1/views/kv?scope=plugin:ro-demo:u:admin&key=k", ``},
@@ -196,9 +196,9 @@ func TestPluginShotReadOnlyProxyBlocksWritesAndPreservesData(t *testing.T) {
 		path   string
 		body   string
 	}{
-		{"table schema get", http.MethodGet, "/api/v1/workspace/tables/nd_tbl1", ``},
-		{"table rows query", http.MethodPost, "/api/v1/workspace/tables/nd_tbl1/rows/query", `{}`},
-		{"table rows window", http.MethodPost, "/api/v1/workspace/tables/nd_tbl1/rows/window", `{}`},
+		{"table schema get", http.MethodGet, "/api/v1/library/tables/nd_tbl1", ``},
+		{"table rows query", http.MethodPost, "/api/v1/library/tables/nd_tbl1/rows/query", `{}`},
+		{"table rows window", http.MethodPost, "/api/v1/library/tables/nd_tbl1/rows/window", `{}`},
 		{"readonly plugin fn", http.MethodPost, "/api/v1/views/plugin/ro-demo/call", `{"name":"readStats","args":{}}`},
 	}
 	for _, tc := range allowedCases {

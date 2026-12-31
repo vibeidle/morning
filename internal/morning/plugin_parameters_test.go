@@ -17,12 +17,12 @@ import (
 	"github.com/vibeidle/morning/pkg/database/databasetest"
 )
 
-func TestPluginWorkspaceParametersHTTP(t *testing.T) {
+func TestPluginLibraryParametersHTTP(t *testing.T) {
 	t.Parallel()
 	databasetest.RunConfig(t, func(t *testing.T, connection database.Config) {
 		app := startAssembledApp(t, connection)
 		store := db.New(app.database)
-		if err := store.WorkspaceWrite(t.Context(), func(w *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(t.Context(), func(w *db.LibraryTx) error {
 			_, err := w.CreateNode("/parameter.md", "document", "Existing document")
 			return err
 		}); err != nil {
@@ -59,7 +59,7 @@ func TestPluginWorkspaceParametersHTTP(t *testing.T) {
 				t.Fatal(err)
 			}
 			result := []int64{int64(len(runs))}
-			for _, row := range []any{&model.WorkspaceRow{}, &model.WorkspaceNode{}} {
+			for _, row := range []any{&model.LibraryRow{}, &model.LibraryNode{}} {
 				var count int64
 				if err := app.database.Read().Model(row).Count(&count).Error; err != nil {
 					t.Fatal(err)
@@ -70,12 +70,12 @@ func TestPluginWorkspaceParametersHTTP(t *testing.T) {
 		}
 		before := counts()
 		if before[2] == 0 {
-			t.Fatal("workspace observer missed seeded nodes")
+			t.Fatal("library observer missed seeded nodes")
 		}
 		for _, path := range []string{"reports/x", "/reports/x", "/parameter.md", "/data"} {
 			response := call("local-parameter.read", map[string]any{"outputDir": map[string]string{"path": path}}, 400)
 			if !strings.Contains(response, "outputDir") {
-				t.Fatalf("workspace argument error for %q: %s", path, response)
+				t.Fatalf("library argument error for %q: %s", path, response)
 			}
 			if after := counts(); !slices.Equal(before, after) {
 				t.Fatalf("invalid parameter created business data: before=%v after=%v", before, after)
@@ -113,7 +113,7 @@ func TestRunInsertedRowsTrustBoundaryHTTP(t *testing.T) {
 			}
 			return rec.Body.Bytes()
 		}
-		createTable := doJSON("POST", "/api/v1/workspace/tables", map[string]any{
+		createTable := doJSON("POST", "/api/v1/library/tables", map[string]any{
 			"path":   "/m6_trust.data",
 			"name":   "Trust",
 			"fields": []map[string]any{{"name": "Name", "kind": "text", "primary": true}},

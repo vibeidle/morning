@@ -45,7 +45,7 @@ func TestPluginInstallUXAutoManagedDevGuardAndApprovedDigest(t *testing.T) {
 		svc, accounts, plugins, _, _, managerCtx := newViewPolicyTestEnv(t, store, h)
 		plugins.SetAutoApprove(false)
 		adminPrincipal := &auth.Principal{Subject: "ux-admin", Kind: auth.APIKey, APIKeyID: "ux-admin", Admin: true}
-		viewerPrincipal := &auth.Principal{Subject: "ux-viewer", Kind: auth.APIKey, APIKeyID: "ux-viewer", WorkspaceRead: true}
+		viewerPrincipal := &auth.Principal{Subject: "ux-viewer", Kind: auth.APIKey, APIKeyID: "ux-viewer", LibraryRead: true}
 
 		doAs := func(p *auth.Principal, method, path, body string) *httptest.ResponseRecorder {
 			t.Helper()

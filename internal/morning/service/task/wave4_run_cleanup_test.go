@@ -21,7 +21,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
 	"github.com/vibeidle/morning/internal/morning/service/execution"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	executionmodel "github.com/vibeidle/morning/internal/workflow/model"
 	"github.com/vibeidle/morning/pkg/database"
@@ -51,11 +51,11 @@ func TestDeleteRunZeroRefAgentSessionCleanup(t *testing.T) {
 		}
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -234,11 +234,11 @@ func TestMorningPassThroughMetadataAndPrimaryReport(t *testing.T) {
 		}
 		service := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
 		service.accounts = accounts
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
-		registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -174,7 +174,7 @@ func TestAssembledPluginCreationLoop(t *testing.T) {
 		generated["op"] = "install"
 		call("plugin.install", generated, 200)
 		out := call("local-todo.add", map[string]string{"text": "created through the shared host"}, 200)
-		var receipt model.WorkspaceWriteResult
+		var receipt model.LibraryWriteResult
 		if err := json.Unmarshal([]byte(out), &receipt); err != nil || receipt.Status != "committed" || len(receipt.Items) != 1 {
 			t.Fatalf("installed call receipt: %s %v", out, err)
 		}
@@ -318,10 +318,10 @@ func TestPluginAdministratorBoundary(t *testing.T) {
 		call(key.Key, "plugin.list", map[string]string{"kind": "docs", "name": "local-authority"}, 403)
 		call(key.Key, "automation.once", map[string]any{}, 403)
 		search := `{"query":"authorityneedle","kinds":["plugin"]}`
-		if out := apiCall(t, server.URL, admin, "POST", "/api/v1/workspace/search", search, 200); !strings.Contains(string(out), "authorityneedle") {
+		if out := apiCall(t, server.URL, admin, "POST", "/api/v1/library/search", search, 200); !strings.Contains(string(out), "authorityneedle") {
 			t.Fatalf("missing indexed control: %s", out)
 		}
-		apiCall(t, server.URL, key.Key, "POST", "/api/v1/workspace/search", search, 403)
+		apiCall(t, server.URL, key.Key, "POST", "/api/v1/library/search", search, 403)
 		apiCall(t, server.URL, key.Key, "GET", "/api/v1/views/plugin/local-authority/main/"+strings.Repeat("0", 64), "", 403)
 		apiCall(t, server.URL, key.Key, "POST", "/api/v1/views/plugin/local-authority/call", `{"name":"plugin.list","args":{"kind":"docs","name":"local-authority"}}`, 403)
 		base := "/api/v1/channels/" + channel

@@ -398,7 +398,7 @@ func TestRestoreDBRowPreservesDisabledAutomationState(t *testing.T) {
 			t.Fatalf("ReadDirectory: %v", err)
 		}
 
-		if err := f.store.WorkspaceWrite(f.ctx, func(tx *db.WorkspaceTx) error {
+		if err := f.store.LibraryWrite(f.ctx, func(tx *db.LibraryTx) error {
 			return tx.DeletePluginAutomation(autoID)
 		}); err != nil {
 			t.Fatalf("simulate edit deleting automation: %v", err)

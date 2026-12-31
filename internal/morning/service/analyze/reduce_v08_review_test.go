@@ -21,7 +21,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/workflow"
 	workflowdb "github.com/vibeidle/morning/internal/workflow/db"
 	execution "github.com/vibeidle/morning/internal/workflow/model"
@@ -37,7 +37,7 @@ func TestAnalyzeReduceV08_ReviewM1_UnseenRowRefsAndZeroValidEventsFallback(t *te
 		t.Parallel()
 		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			chID := base.NewChannelID()
 			tablePath := "/collections/Test/ReviewM1"
 			body := fmt.Sprintf(`{
@@ -133,7 +133,7 @@ func TestAnalyzeReduceV08_ReviewM1_UnseenRowRefsAndZeroValidEventsFallback(t *te
 		t.Parallel()
 		dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			tablePath := "/collections/Test/ReviewM1_R9999"
 			body := fmt.Sprintf(`{"path":%q,"fields":[{"name":"Topic","kind":"text","primary":true}]}`, tablePath)
 			if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
@@ -187,7 +187,7 @@ func TestAnalyzeReduceV08_ReviewM2_ScrubMorningMessageURIsPreserveHTTPAndEvidenc
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		chID := base.NewChannelID()
 		tablePath := "/collections/Test/ReviewM2"
 		body := fmt.Sprintf(`{
@@ -295,12 +295,12 @@ func TestAnalyzeReduceV08_ReviewM2_ScrubMorningMessageURIsPreserveHTTPAndEvidenc
 	})
 }
 
-type manyPageSchemaWorkspace struct {
+type manyPageSchemaLibrary struct {
 	pages         int
 	neverComplete bool
 }
 
-func (w *manyPageSchemaWorkspace) TableSchema(_ context.Context, _ jsontext.Value, raw jsontext.Value) (model.SchemaPage, error) {
+func (w *manyPageSchemaLibrary) TableSchema(_ context.Context, _ jsontext.Value, raw jsontext.Value) (model.SchemaPage, error) {
 	var req struct {
 		Cursor string `json:"cursor"`
 	}
@@ -309,9 +309,9 @@ func (w *manyPageSchemaWorkspace) TableSchema(_ context.Context, _ jsontext.Valu
 	if req.Cursor != "" {
 		_, _ = fmt.Sscanf(req.Cursor, "p:%d", &pageIdx)
 	}
-	tableID := base.WorkspaceNodeID("wn_01j90000000000000000000077")
+	tableID := base.LibraryNodeID("wn_01j90000000000000000000077")
 	f := model.TableFieldInfo{
-		ID:       base.WorkspaceFieldID(fmt.Sprintf("fld_%03d", pageIdx)),
+		ID:       base.LibraryFieldID(fmt.Sprintf("fld_%03d", pageIdx)),
 		Name:     fmt.Sprintf("F%d", pageIdx),
 		Kind:     "text",
 		Primary:  pageIdx == 0,
@@ -330,7 +330,7 @@ func (w *manyPageSchemaWorkspace) TableSchema(_ context.Context, _ jsontext.Valu
 	}, nil
 }
 
-func (w *manyPageSchemaWorkspace) Rows(_ context.Context, _ jsontext.Value, _ jsontext.Value) (model.RowsPage, error) {
+func (w *manyPageSchemaLibrary) Rows(_ context.Context, _ jsontext.Value, _ jsontext.Value) (model.RowsPage, error) {
 	lastKey := fmt.Sprintf("fld_%03d", w.pages-1)
 	return model.RowsPage{
 		Items: []model.TableRowValue{{
@@ -343,12 +343,12 @@ func (w *manyPageSchemaWorkspace) Rows(_ context.Context, _ jsontext.Value, _ js
 	}, nil
 }
 
-func (w *manyPageSchemaWorkspace) Insert(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error) {
-	return model.WorkspaceWriteResult{}, errors.ErrPermissionDenied
+func (w *manyPageSchemaLibrary) Insert(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error) {
+	return model.LibraryWriteResult{}, errors.ErrPermissionDenied
 }
 
-func (w *manyPageSchemaWorkspace) Update(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error) {
-	return model.WorkspaceWriteResult{}, errors.ErrPermissionDenied
+func (w *manyPageSchemaLibrary) Update(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error) {
+	return model.LibraryWriteResult{}, errors.ErrPermissionDenied
 }
 
 func TestAnalyzeReduceV08_ReviewM3_WideSchemaBeyond64PagesAndIncompleteError(t *testing.T) {
@@ -356,7 +356,7 @@ func TestAnalyzeReduceV08_ReviewM3_WideSchemaBeyond64PagesAndIncompleteError(t *
 
 	t.Run("reads_75_schema_pages_and_renders_last_column", func(t *testing.T) {
 		t.Parallel()
-		wsStub := &manyPageSchemaWorkspace{pages: 75}
+		wsStub := &manyPageSchemaLibrary{pages: 75}
 		var seenPrompt string
 		llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
 			seenPrompt = req.Messages[0].Text()
@@ -394,7 +394,7 @@ func TestAnalyzeReduceV08_ReviewM3_WideSchemaBeyond64PagesAndIncompleteError(t *
 
 	t.Run("exceeding_schema_page_bound_returns_error", func(t *testing.T) {
 		t.Parallel()
-		wsStub := &manyPageSchemaWorkspace{pages: 600, neverComplete: true}
+		wsStub := &manyPageSchemaLibrary{pages: 600, neverComplete: true}
 		svc := analyze.New(nil, fixedModels{resolved: llm.ResolvedModel{
 			ModelID: "big", Protocol: llm.ProtocolCompletions,
 			Info: llm.ModelInfo{Kind: llm.KindLLM, ContextWindow: 128000},
@@ -417,7 +417,7 @@ func TestAnalyzeReduceV08_ReviewM4_EmptyStringGroupAndReadableNonMessageHeader(t
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
 		emptyTable := "/collections/Test/ReviewM4_EmptyGroup"
 		body := fmt.Sprintf(`{
@@ -518,7 +518,7 @@ func TestAnalyzeReduceV08_ReviewM5_NegativeWeightsOrderingAndMax(t *testing.T) {
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		tablePath := "/collections/Test/ReviewM5"
 		body := fmt.Sprintf(`{
 			"path": %q,
@@ -585,7 +585,7 @@ func TestAnalyzeReduceV08_ReviewM6_LongPrimaryTitleAndAuditRespectInputBudget(t 
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
 		for _, tc := range []struct {
 			name     string
@@ -661,7 +661,7 @@ func TestAnalyzeReduceV08_ReviewM7_WorkUnitBudgetCap200OnRetries(t *testing.T) {
 
 	t.Run("199_batches_plus_consolidate_length_never_exceeds_200", func(t *testing.T) {
 		t.Parallel()
-		wsStub := &sizedRowsWorkspace{rowCount: 199, bodyText: strings.Repeat("X", 600)}
+		wsStub := &sizedRowsLibrary{rowCount: 199, bodyText: strings.Repeat("X", 600)}
 		var totalCalls atomic.Int32
 		llmStub := funcLLM(func(_ context.Context, req llm.Request) (llm.Response, error) {
 			totalCalls.Add(1)
@@ -705,7 +705,7 @@ func TestAnalyzeReduceV08_ReviewM7_WorkUnitBudgetCap200OnRetries(t *testing.T) {
 
 	t.Run("199_empty_batches_never_exceeds_200", func(t *testing.T) {
 		t.Parallel()
-		wsStub := &sizedRowsWorkspace{rowCount: 199, bodyText: strings.Repeat("X", 600)}
+		wsStub := &sizedRowsLibrary{rowCount: 199, bodyText: strings.Repeat("X", 600)}
 		var totalCalls atomic.Int32
 		llmStub := funcLLM(func(_ context.Context, _ llm.Request) (llm.Response, error) {
 			totalCalls.Add(1)
@@ -737,7 +737,7 @@ func TestAnalyzeReduceV08_ReviewM7_WorkUnitBudgetCap200OnRetries(t *testing.T) {
 func TestAnalyzeReduceV08_ReviewM8_SoftDeadlineRecheckedAfterSemaphore(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		wsStub := &sizedRowsWorkspace{rowCount: 100, bodyText: strings.Repeat("W", 20)}
+		wsStub := &sizedRowsLibrary{rowCount: 100, bodyText: strings.Repeat("W", 20)}
 		var stage1Sent atomic.Int32
 		var lateSent atomic.Int32
 		var mu sync.Mutex
@@ -809,14 +809,14 @@ func TestAnalyzeReduceV08_ReviewM8_SoftDeadlineRecheckedAfterSemaphore(t *testin
 	})
 }
 
-type sizedRowsWorkspace struct {
+type sizedRowsLibrary struct {
 	rowCount int
 	bodyText string
 }
 
-func (w *sizedRowsWorkspace) TableSchema(_ context.Context, _ jsontext.Value, _ jsontext.Value) (model.SchemaPage, error) {
+func (w *sizedRowsLibrary) TableSchema(_ context.Context, _ jsontext.Value, _ jsontext.Value) (model.SchemaPage, error) {
 	return model.SchemaPage{
-		Table: model.SchemaTable{ID: base.NewWorkspaceNodeID(), Path: "/collections/Test/Sized", Name: "Sized"},
+		Table: model.SchemaTable{ID: base.NewLibraryNodeID(), Path: "/collections/Test/Sized", Name: "Sized"},
 		Fields: []model.TableFieldInfo{
 			{ID: "fld_title", Name: "Topic", Kind: "text", Primary: true, Writable: true},
 			{ID: "fld_body", Name: "Body", Kind: "text", Writable: true},
@@ -825,7 +825,7 @@ func (w *sizedRowsWorkspace) TableSchema(_ context.Context, _ jsontext.Value, _ 
 	}, nil
 }
 
-func (w *sizedRowsWorkspace) Rows(_ context.Context, _ jsontext.Value, raw jsontext.Value) (model.RowsPage, error) {
+func (w *sizedRowsLibrary) Rows(_ context.Context, _ jsontext.Value, raw jsontext.Value) (model.RowsPage, error) {
 	var req struct {
 		After string `json:"after"`
 		Limit int    `json:"limit"`
@@ -844,7 +844,7 @@ func (w *sizedRowsWorkspace) Rows(_ context.Context, _ jsontext.Value, raw jsont
 	bodyJSON, _ := json.Marshal(w.bodyText)
 	for i := offset; i < end; i++ {
 		items = append(items, model.TableRowValue{
-			RowID: base.WorkspaceRowID(fmt.Sprintf("row_%04d", i+1)),
+			RowID: base.LibraryRowID(fmt.Sprintf("row_%04d", i+1)),
 			Values: map[string]jsontext.Value{
 				"fld_title": jsontext.Value(fmt.Sprintf(`"Row %d"`, i+1)),
 				"fld_body":  bodyJSON,
@@ -859,19 +859,19 @@ func (w *sizedRowsWorkspace) Rows(_ context.Context, _ jsontext.Value, raw jsont
 	return page, nil
 }
 
-func (w *sizedRowsWorkspace) Insert(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error) {
-	return model.WorkspaceWriteResult{}, errors.ErrPermissionDenied
+func (w *sizedRowsLibrary) Insert(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error) {
+	return model.LibraryWriteResult{}, errors.ErrPermissionDenied
 }
 
-func (w *sizedRowsWorkspace) Update(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error) {
-	return model.WorkspaceWriteResult{}, errors.ErrPermissionDenied
+func (w *sizedRowsLibrary) Update(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error) {
+	return model.LibraryWriteResult{}, errors.ErrPermissionDenied
 }
 
 func TestAnalyzeReduceV08_ReviewM2_ChineseTextAndHTTPSPreservedAfterMessageURI(t *testing.T) {
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		chID := base.NewChannelID()
 		tablePath := "/collections/Test/ReviewM2_Chinese"
 		body := fmt.Sprintf(`{
@@ -964,7 +964,7 @@ func TestAnalyzeReduceV08_ReviewM4_IdentityGroupByRendersSourceIDNotRawURI(t *te
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "telegram", "v08-m4-identity")
 		if err != nil {
 			t.Fatalf("EnsureChannel: %v", err)
@@ -1033,7 +1033,7 @@ func TestAnalyzeReduceV08_ReviewM5_DegenerateSingleRowClustersDoNotTriggerAudit(
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
 		for _, tc := range []struct {
 			name string
@@ -1102,7 +1102,7 @@ func TestAnalyzeReduceV08_ReviewM6_EscapedTitleBudgetAndStage1NoAuditReserve(t *
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
 		escapedTable := "/collections/Test/ReviewM6_Escaped"
 		bodyEsc := fmt.Sprintf(`{
@@ -1250,7 +1250,7 @@ func TestAnalyzeReduceV08_ReviewR2_ColonAtSessionIDsInM2AndM4(t *testing.T) {
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v08-r2-colon-at")
 		if err != nil {
 			t.Fatalf("EnsureChannel: %v", err)
@@ -1375,7 +1375,7 @@ func TestAnalyzeReduceV08_FinalGateM1_WorkflowBatchPanicCountsFailure(t *testing
 	t.Parallel()
 	dbtest.RunSQLite(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		tablePath := "/collections/Test/FinalGateM1_FlowPanic"
 		body := fmt.Sprintf(`{
 			"path": %q,

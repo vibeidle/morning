@@ -65,7 +65,7 @@ func (s *Service) outputSchemaOperation(args jsontext.Value) (runtime.Operation,
 		}
 		result, err := s.tables.OutputSchema(ctx, target, schema.Fields, schema.Tag, schema.Create)
 		if err != nil {
-			if reason, ok := model.WorkspacePublicError(err).(*model.WorkspaceError); ok {
+			if reason, ok := model.LibraryPublicError(err).(*model.LibraryError); ok {
 				return nil, agenttool.Correctable(reason.ToolError())
 			}
 			return nil, err

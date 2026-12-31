@@ -23,8 +23,8 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
 	botsvc "github.com/vibeidle/morning/internal/morning/service/bot"
 	execsvc "github.com/vibeidle/morning/internal/morning/service/execution"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/outbox"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/internal/workflow"
 	workflowdb "github.com/vibeidle/morning/internal/workflow/db"
@@ -72,17 +72,17 @@ func TestM5MessageAndEventPermissionPolicyAndGovernanceErrorAborts(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		adminCtx := auth.WithPrincipal(ctx, &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin})
-		writeRes, err := ws.WriteFile(adminCtx, model.WorkspaceFileWrite{Path: "/data/m5.md", Content: "hello from m5", IfNoneMatch: "*"})
+		writeRes, err := ws.WriteFile(adminCtx, model.LibraryFileWrite{Path: "/data/m5.md", Content: "hello from m5", IfNoneMatch: "*"})
 		if err != nil || len(writeRes.Items) == 0 || writeRes.Items[0].Status != "applied" {
 			t.Fatalf("WriteFile(/data/m5.md) res=%+v err=%v", writeRes, err)
 		}
 
-		reg, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		reg, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}

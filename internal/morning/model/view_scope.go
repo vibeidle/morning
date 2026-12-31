@@ -17,7 +17,7 @@ const (
 // ViewSlotScope carries optional host-bound slot restrictions from X-Morning-View-Scope.
 type ViewSlotScope struct {
 	HasTable bool
-	TableID  base.WorkspaceNodeID
+	TableID  base.LibraryNodeID
 	HasWrite bool
 	Writable bool
 }
@@ -32,7 +32,7 @@ type ViewScope struct {
 	PackageRow       *PluginPackage
 	Manifest         *PluginManifest
 	Permissions      PluginPermissionSet
-	TemplateTableIDs map[base.WorkspaceNodeID]bool
+	TemplateTableIDs map[base.LibraryNodeID]bool
 }
 
 type viewScopeContextKey struct{}
@@ -132,9 +132,9 @@ func (s *ViewScope) HasAnyChannelAccess() bool {
 }
 
 // CanReadTable reports whether tableID is within this view's effective table scope.
-// Own plugin template tables are always readable; library.read unlocks all workspace tables.
-func (s *ViewScope) CanReadTable(tableID base.WorkspaceNodeID) bool {
-	if s == nil || tableID == "" || s.Principal == nil || !s.Principal.CanReadWorkspace() {
+// Own plugin template tables are always readable; library.read unlocks all library tables.
+func (s *ViewScope) CanReadTable(tableID base.LibraryNodeID) bool {
+	if s == nil || tableID == "" || s.Principal == nil || !s.Principal.CanReadLibrary() {
 		return false
 	}
 	if s.SlotScope.HasTable && s.SlotScope.TableID == tableID {
@@ -147,8 +147,8 @@ func (s *ViewScope) CanReadTable(tableID base.WorkspaceNodeID) bool {
 }
 
 // CanWriteTable reports whether tableID may be written by this view scope.
-// Own plugin template tables are always writable in writable slots by admins; library.write unlocks all workspace tables.
-func (s *ViewScope) CanWriteTable(tableID base.WorkspaceNodeID) bool {
+// Own plugin template tables are always writable in writable slots by admins; library.write unlocks all library tables.
+func (s *ViewScope) CanWriteTable(tableID base.LibraryNodeID) bool {
 	if s == nil || tableID == "" || !s.SlotWritable() || s.Principal == nil || !s.Principal.IsAdmin() {
 		return false
 	}
@@ -163,14 +163,14 @@ func (s *ViewScope) CanWriteTable(tableID base.WorkspaceNodeID) bool {
 
 // CanReadDocuments reports whether this view scope may search and read Markdown documents in Library.
 func (s *ViewScope) CanReadDocuments() bool {
-	if s == nil || s.Principal == nil || !s.Principal.CanReadWorkspace() {
+	if s == nil || s.Principal == nil || !s.Principal.CanReadLibrary() {
 		return false
 	}
 	return s.Kind == ViewScopeKindPlugin && s.HasPermission(PluginPermLibraryRead)
 }
 
-// CanWriteWorkspace reports whether this view scope may create or edit arbitrary Library tables/documents.
-func (s *ViewScope) CanWriteWorkspace() bool {
+// CanWriteLibrary reports whether this view scope may create or edit arbitrary Library tables/documents.
+func (s *ViewScope) CanWriteLibrary() bool {
 	if s == nil || !s.SlotWritable() || s.Principal == nil || !s.Principal.IsAdmin() {
 		return false
 	}
@@ -200,9 +200,9 @@ func (s *ViewScope) CanWritePeople() bool {
 	return s.Kind == ViewScopeKindPlugin && s.HasPermission(PluginPermPeopleWrite)
 }
 
-// BindingRequiredError returns the dedicated workspace scope error carrying code "binding_required" and the table ID.
-func BindingRequiredError(tableID base.WorkspaceNodeID) *WorkspaceError {
-	return &WorkspaceError{
+// BindingRequiredError returns the dedicated library scope error carrying code "binding_required" and the table ID.
+func BindingRequiredError(tableID base.LibraryNodeID) *LibraryError {
+	return &LibraryError{
 		Code:    "binding_required",
 		Message: fmt.Sprintf("Table %s is outside the view's authorized scope", tableID),
 		TableID: tableID,

@@ -334,7 +334,7 @@ func (s *Service) handleChatSession(c *gin.Context) {
 // handleDeleteChatSession deletes a morning chat session and its messages while retaining Agent execution records.
 //
 //	@Summary		Delete a morning chat session
-//	@Description	Administrator only, including local socket clients. Cancels any active turn or pending questionnaire, then deletes the chat session, its messages, and its reply blocks in one transaction while preserving Agent session audit records and workspace files.
+//	@Description	Administrator only, including local socket clients. Cancels any active turn or pending questionnaire, then deletes the chat session, its messages, and its reply blocks in one transaction while preserving Agent session audit records and library files.
 //	@ID				deleteChatSession
 //	@Tags			Morning chat
 //	@Produce		json

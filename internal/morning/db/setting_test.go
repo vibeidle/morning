@@ -65,7 +65,7 @@ func TestMigrateCleansLegacySummaryLanguageAndSettingSearch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			return w.PutSearchObject(model.SearchObject{
 				Key:       "setting:summaryLanguage",
 				Kind:      "setting",

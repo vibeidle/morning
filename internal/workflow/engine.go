@@ -27,7 +27,7 @@ type Outcome struct {
 	Result jsontext.Value
 	// Summary optionally overrides the single-line summary persisted on the terminal Run.
 	Summary string
-	// InsertedRows records unique workspace rows inserted by committed writes during this Run.
+	// InsertedRows records unique library rows inserted by committed writes during this Run.
 	InsertedRows int64
 	// Usage records cumulative token usage across model calls during this Run.
 	Usage *llm.Usage

@@ -20,9 +20,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/ai"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/plugin"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	execution "github.com/vibeidle/morning/internal/workflow/model"
@@ -168,7 +168,7 @@ func buildWeeklyFollowupBundle(t *testing.T, pkgName, marker string) model.Plugi
 type phase3cFixture struct {
 	tasks   *Service
 	plugins *plugin.Service
-	ws      *workspace.Service
+	ws      *library.Service
 	catalog *morningtool.Catalog
 	store   *db.Store
 	ctx     context.Context
@@ -178,8 +178,8 @@ type phase3cFixture struct {
 func newPhase3CFixture(t *testing.T, h *database.Handle, store *db.Store, channels Channels, extraEntries ...agenttool.Entry) *phase3cFixture {
 	t.Helper()
 	tasks := windowFixture(t, h, store, channels, nil, &recordingPublisher{})
-	ws := workspace.New(store, nil)
-	entries := append([]agenttool.Entry{}, morningtool.WorkspaceEntries(tasks.accounts, ws)...)
+	ws := library.New(store, nil)
+	entries := append([]agenttool.Entry{}, morningtool.LibraryEntries(tasks.accounts, ws)...)
 	entries = append(entries, morningtool.AutomationEntries(tasks.accounts, tasks, nil)...)
 	entries = append(entries, extraEntries...)
 	registry, err := agenttool.NewRegistry(entries)
@@ -200,7 +200,7 @@ func newPhase3CFixture(t *testing.T, h *database.Handle, store *db.Store, channe
 	return &phase3cFixture{tasks: tasks, plugins: plugins, ws: ws, catalog: catalog, store: store, ctx: ctx, admin: admin}
 }
 
-func createProjectsTable(t *testing.T, f *phase3cFixture, tablePath string) (base.WorkspaceNodeID, string) {
+func createProjectsTable(t *testing.T, f *phase3cFixture, tablePath string) (base.LibraryNodeID, string) {
 	t.Helper()
 	raw := fmt.Sprintf(`{"path":%q,"fields":[{"name":"title","kind":"text","primary":true},{"name":"status","kind":"select","config":{"options":[{"name":"todo"},{"name":"done"}]}}]}`, tablePath)
 	created, err := f.ws.CreateTable(f.admin, jsontext.Value(raw), "")
@@ -227,14 +227,14 @@ func createProjectsTable(t *testing.T, f *phase3cFixture, tablePath string) (bas
 func queryTemplateRows(t *testing.T, f *phase3cFixture, pkgName, tplName string, fields string) model.RowsPage {
 	t.Helper()
 	var tablePath string
-	err := f.store.WorkspaceRead(f.admin, func(tx *db.WorkspaceTx) error {
+	err := f.store.LibraryRead(f.admin, func(tx *db.LibraryTx) error {
 		bindings, err := tx.PluginTemplates(pkgName, "")
 		if err != nil {
 			return err
 		}
 		for _, b := range bindings {
 			if b.Template == tplName {
-				node, err := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: b.TableNodeID}})
+				node, err := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: b.TableNodeID}})
 				if err != nil {
 					return err
 				}

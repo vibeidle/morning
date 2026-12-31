@@ -230,7 +230,7 @@ func (s *Service) reconcileDiskPackages(ctx context.Context, tryLock bool) error
 			UpdatedAt:       now,
 		}
 		var inserted bool
-		if insertErr := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+		if insertErr := s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 			var err error
 			inserted, err = tx.InsertDiscoveredLocalPlugin(row)
 			return err
@@ -264,7 +264,7 @@ func (s *Service) refreshDisabledLocalMetadata(ctx context.Context, row *model.P
 	var nextSecretKeys sqltype.JSON
 	var latestUserConfig sqltype.JSON
 	var applied bool
-	if err := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	if err := s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		persisted, pErr := tx.PluginPackage(row.Name)
 		if pErr != nil {
 			return pErr

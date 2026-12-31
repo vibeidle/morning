@@ -18,26 +18,26 @@ import (
 )
 
 type tableResources interface {
-	CreateTable(context.Context, jsontext.Value, string) (model.WorkspaceWriteResult, error)
+	CreateTable(context.Context, jsontext.Value, string) (model.LibraryWriteResult, error)
 	ReadTable(context.Context, jsontext.Value) (model.TableRead, error)
-	EditField(context.Context, jsontext.Value, string, map[string]jsontext.Value, map[string]jsontext.Value, string) (*model.TableImpact, *model.WorkspaceWriteResult, error)
+	EditField(context.Context, jsontext.Value, string, map[string]jsontext.Value, map[string]jsontext.Value, string) (*model.TableImpact, *model.LibraryWriteResult, error)
 	ListViews(context.Context, jsontext.Value) ([]model.QView, error)
-	ReadView(context.Context, jsontext.Value, base.WorkspaceViewID) (model.ViewRead, error)
-	CreateView(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error)
-	UpdateView(context.Context, jsontext.Value, base.WorkspaceViewID, jsontext.Value, string) (model.WorkspaceWriteResult, error)
-	DeleteView(context.Context, jsontext.Value, base.WorkspaceViewID, string, string) (model.WorkspaceWriteResult, error)
+	ReadView(context.Context, jsontext.Value, base.LibraryViewID) (model.ViewRead, error)
+	CreateView(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error)
+	UpdateView(context.Context, jsontext.Value, base.LibraryViewID, jsontext.Value, string) (model.LibraryWriteResult, error)
+	DeleteView(context.Context, jsontext.Value, base.LibraryViewID, string, string) (model.LibraryWriteResult, error)
 	Rows(context.Context, jsontext.Value, jsontext.Value) (model.RowsPage, error)
 	Window(context.Context, jsontext.Value, jsontext.Value) (model.RowsWindow, error)
 	Exact(context.Context, jsontext.Value, jsontext.Value) (model.ExactResult, error)
 	Stats(context.Context, jsontext.Value, jsontext.Value) (model.StatsPage, error)
-	Insert(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error)
-	Update(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error)
-	Delete(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error)
-	ApplyBatch(context.Context, jsontext.Value, string) (model.WorkspaceWriteResult, error)
+	Insert(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error)
+	Update(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error)
+	Delete(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error)
+	ApplyBatch(context.Context, jsontext.Value, string) (model.LibraryWriteResult, error)
 }
 
 func tableFailure(c *gin.Context, code, message string) {
-	workspaceError(c, model.WorkspaceFailure(code, message))
+	libraryError(c, model.LibraryFailure(code, message))
 }
 
 func tableBody(c *gin.Context, operation string) (jsontext.Value, bool) {
@@ -46,14 +46,14 @@ func tableBody(c *gin.Context, operation string) (jsontext.Value, bool) {
 		tableFailure(c, "invalid_json", "Expected application/json")
 		return nil, false
 	}
-	limit := model.WorkspaceEnvelopeLimit(operation)
+	limit := model.LibraryEnvelopeLimit(operation)
 	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, limit+1))
 	if err != nil {
 		tableFailure(c, "invalid_json", "Cannot read request body")
 		return nil, false
 	}
 	if int64(len(raw)) > limit {
-		workspaceError(c, model.WorkspaceLimit("transport", "bytes", int(max(int64(len(raw)), c.Request.ContentLength)), int(limit)))
+		libraryError(c, model.LibraryLimit("transport", "bytes", int(max(int64(len(raw)), c.Request.ContentLength)), int(limit)))
 		return nil, false
 	}
 	value := jsontext.Value(raw)
@@ -65,7 +65,7 @@ func tableBody(c *gin.Context, operation string) (jsontext.Value, bool) {
 }
 
 func tableID(c *gin.Context) (jsontext.Value, bool) {
-	id := base.WorkspaceNodeID(c.Param("id"))
+	id := base.LibraryNodeID(c.Param("id"))
 	if id.Validate() != nil {
 		tableFailure(c, "not_found", "Table not found")
 		return nil, false
@@ -175,19 +175,19 @@ func (s *Service) fieldResource(c *gin.Context, action, accepted, conditions str
 			return
 		}
 	}
-	impact, receipt, err := s.workspace.EditField(c.Request.Context(), id, action, op, edit, key)
+	impact, receipt, err := s.library.EditField(c.Request.Context(), id, action, op, edit, key)
 	if receipt != nil {
-		s.workspaceWriteResponse(c, *receipt, err)
+		s.libraryWriteResponse(c, *receipt, err)
 		return
 	}
 	if err != nil {
-		workspaceError(c, s.publicWorkspaceError(err))
+		libraryError(c, s.publicLibraryError(err))
 		return
 	}
 	basehttp.Success(c, tableImpactResponse(*impact))
 }
 
-func (s *Service) rowVerb(c *gin.Context, kind string, write func(context.Context, jsontext.Value, jsontext.Value, string) (model.WorkspaceWriteResult, error)) {
+func (s *Service) rowVerb(c *gin.Context, kind string, write func(context.Context, jsontext.Value, jsontext.Value, string) (model.LibraryWriteResult, error)) {
 	id, ok := tableID(c)
 	if !ok {
 		return
@@ -201,5 +201,5 @@ func (s *Service) rowVerb(c *gin.Context, kind string, write func(context.Contex
 		return
 	}
 	r, err := write(c.Request.Context(), id, raw, key)
-	s.workspaceWriteResponse(c, r, err)
+	s.libraryWriteResponse(c, r, err)
 }

@@ -534,7 +534,7 @@ func (s *Service) approvalExecContext(ctx context.Context, subject string, row m
 		AutomationID: row.AutomationID,
 		BotID:        row.BotID,
 	})
-	return model.WithWorkspaceExecution(execCtx, model.WorkspaceExecution{RunID: row.RunID}), nil
+	return model.WithLibraryExecution(execCtx, model.LibraryExecution{RunID: row.RunID}), nil
 }
 
 func (s *Service) publish(ctx context.Context, row model.PendingAction, origin string) {

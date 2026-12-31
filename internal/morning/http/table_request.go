@@ -577,7 +577,7 @@ type TableApplyItem struct {
 	Patch        TableApplyPatch        `json:"patch" extensions:"x-one-of"`
 }
 
-type WorkspaceApplyReq struct {
+type LibraryApplyReq struct {
 	Items     []TableApplyItem `json:"items" binding:"required,min=1,max=100" extensions:"x-closed-parent"`
 	RequestID string           `json:"requestID,omitempty"`
 }

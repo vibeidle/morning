@@ -20,12 +20,12 @@ func TestLinkPrincipalPreservesChannelAndMorningAccess(t *testing.T) {
 		ChannelPermissions: grants,
 		ChannelAccess:      true,
 		MorningAccess:      true,
-		WorkspaceRead:      true,
+		LibraryRead:        true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !principal.ChannelAccess || !principal.MorningAccess || !principal.WorkspaceRead || !principal.CanReadChannel("ch_1") || principal.CanWriteChannel("ch_1") {
+	if !principal.ChannelAccess || !principal.MorningAccess || !principal.LibraryRead || !principal.CanReadChannel("ch_1") || principal.CanWriteChannel("ch_1") {
 		t.Fatalf("unexpected principal projection: %+v", principal)
 	}
 }

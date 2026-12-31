@@ -52,7 +52,7 @@ func runContracts(args []string, stdout, stderr io.Writer) int {
 		{"pagination envelopes", applicationSpec, checkPaginationEnvelopeSpecification},
 		{"host resource routes and fields", applicationSpec, checkHostResourceContract},
 		{"Channel standard tool parity", channelSpec, checkChannelStandardToolsParity},
-		{"workspace and package policy ownership", "production Go", checkPackagePolicy},
+		{"library and package policy ownership", "production Go", checkPackagePolicy},
 		{"service peer isolation (C-DEP-05)", "internal/morning/service", checkServicePeerImports},
 		{"foundation package reachability", "pkg / internal/base", checkNoOrphanFoundationPackages},
 		{"package-level error constructors (C-ERR-04/13)", "internal / pkg", checkNoPackageLevelErrorConstructors},

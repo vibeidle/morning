@@ -18,7 +18,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/errors"
 )
@@ -28,7 +28,7 @@ func TestAnalyzeMapV09WaveA_ACA1_ParticipantCountValidation(t *testing.T) {
 
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-pc-validate")
 		if err != nil {
 			t.Fatal(err)
@@ -146,7 +146,7 @@ func TestAnalyzeMapV09WaveA_ACA1_ParticipantCountFreeSingleMultiAndCustomSchema(
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-pc-single")
 			if err != nil {
 				t.Fatal(err)
@@ -313,7 +313,7 @@ func TestAnalyzeMapV09WaveA_ACA1_ParticipantCountFreeSingleMultiAndCustomSchema(
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-pc-multi")
 			if err != nil {
 				t.Fatal(err)
@@ -394,7 +394,7 @@ func TestAnalyzeMapV09WaveA_ACA1_BucketedAndUnitReduceParticipantCount(t *testin
 
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-pc-bucket")
 		if err != nil {
 			t.Fatal(err)
@@ -537,7 +537,7 @@ func TestAnalyzeMapV09WaveA_ACA1_BackfillAndSameAnchorProtection(t *testing.T) {
 
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-pc-protect")
 		if err != nil {
 			t.Fatal(err)
@@ -769,7 +769,7 @@ func TestAnalyzeMapV09WaveA_ACA1_AnchorDateFallbackChain(t *testing.T) {
 
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-anchor-date")
 		if err != nil {
 			t.Fatal(err)
@@ -857,7 +857,7 @@ func TestAnalyzeMapV09WaveA_ReviewM3_CustomSchemaStripsSetFieldsAndRequired(t *t
 
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m3-schema")
 		if err != nil {
 			t.Fatal(err)
@@ -1042,7 +1042,7 @@ func TestAnalyzeMapV09WaveA_ReviewM1M4_ExplicitMatchAndUpdateOnlySampleStats(t *
 
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m1-m4")
 		if err != nil {
 			t.Fatal(err)
@@ -1228,7 +1228,7 @@ func TestAnalyzeMapV09WaveA_ReviewM2_MultiChunkUnitReduceAnchorDate(t *testing.T
 
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-m2-reduce-date")
 		if err != nil {
 			t.Fatal(err)
@@ -1381,7 +1381,7 @@ func TestAnalyzeMapV09WaveA_ReviewR2_MatchTrailingSpaceAndCheckbox(t *testing.T)
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-r2-space")
 			if err != nil {
 				t.Fatal(err)
@@ -1509,7 +1509,7 @@ func TestAnalyzeMapV09WaveA_ReviewR2_MatchTrailingSpaceAndCheckbox(t *testing.T)
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			ch, err := store.EnsureChannel(t.Context(), "wechat", "v09-r2-checkbox")
 			if err != nil {
 				t.Fatal(err)

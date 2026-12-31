@@ -22,8 +22,8 @@ type PrincipalResp struct {
 	ChannelAccess bool `json:"channelAccess" binding:"required"`
 	// MorningAccess permits sharing local Channels into this instance over a link.
 	MorningAccess bool `json:"morningAccess" binding:"required"`
-	// WorkspaceRead grants read-only access to the shared instance Library independently of Channel permissions.
-	WorkspaceRead bool `json:"workspaceRead" binding:"required"`
+	// LibraryRead grants read-only access to the shared instance Library independently of Channel permissions.
+	LibraryRead bool `json:"libraryRead" binding:"required"`
 
 	// Kind identifies local_admin or apikey.
 	Kind string `json:"kind" binding:"required" enums:"local_admin,apikey"`

@@ -116,9 +116,9 @@ Declare configurable tables, channels, and secrets in ` + "`configSchema`" + ` (
 - Mark sensitive top-level string fields with ` + "`\"writeOnly\": true`" + ` so they are masked in admin UI and never exposed to browser views.
 
 ## 6. Declarative ` + "`board.json`" + ` Pages
-Declare a page with ` + "`\"board\": \"board.json\"`" + ` (along with ` + "`\"permissions\": [\"library.read\"]`" + ` when querying Library tables) **only** when every widget queries a real morning Library table (via workspace node ID, ` + "`{\"$config\": \"<key>\"}`" + `, or ` + "`{\"$template\": \"<tpl>\"}`" + `).
+Declare a page with ` + "`\"board\": \"board.json\"`" + ` (along with ` + "`\"permissions\": [\"library.read\"]`" + ` when querying Library tables) **only** when every widget queries a real morning Library table (via library node ID, ` + "`{\"$config\": \"<key>\"}`" + `, or ` + "`{\"$template\": \"<tpl>\"}`" + `).
 - **Static or synthetic data**: ` + "`board.json`" + ` cannot render inline static numbers or mock datasets — use an HTML/TSX ` + "`entry`" + ` page instead.
-- **Schema**: ` + "`version`" + ` must be ` + "`1`" + `; every widget needs a unique non-empty ` + "`id`" + `, a string ` + "`title`" + `, and ` + "`type`" + ` in ` + "`\"kpi\" | \"bar\" | \"line\" | \"table\" | \"plugin\"`" + `. Optional ` + "`op`" + ` must be one of ` + "`\"count\" | \"countDistinct\" | \"sum\" | \"avg\" | \"min\" | \"max\"`" + `; optional ` + "`tableID`" + ` must be a valid workspace node ID string or ` + "`$config`/`$template`" + ` object.
+- **Schema**: ` + "`version`" + ` must be ` + "`1`" + `; every widget needs a unique non-empty ` + "`id`" + `, a string ` + "`title`" + `, and ` + "`type`" + ` in ` + "`\"kpi\" | \"bar\" | \"line\" | \"table\" | \"plugin\"`" + `. Optional ` + "`op`" + ` must be one of ` + "`\"count\" | \"countDistinct\" | \"sum\" | \"avg\" | \"min\" | \"max\"`" + `; optional ` + "`tableID`" + ` must be a valid library node ID string or ` + "`$config`/`$template`" + ` object.
 ` + "```json" + `
 {
   "version": 1,

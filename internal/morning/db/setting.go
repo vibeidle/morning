@@ -70,7 +70,7 @@ func (s *Store) DeleteSetting(ctx context.Context, key string) error {
 		if err := tx.Where("key = ?", key).Delete(&model.Setting{}).Error; err != nil {
 			return err
 		}
-		return (&WorkspaceTx{tx: tx}).DeleteSearchObjects("key = ?", "setting:"+key)
+		return (&LibraryTx{tx: tx}).DeleteSearchObjects("key = ?", "setting:"+key)
 	})
 }
 

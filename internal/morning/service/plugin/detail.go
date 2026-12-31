@@ -71,7 +71,7 @@ func (s *Service) SkillPluginReferenceCounts(ctx context.Context) map[base.Skill
 			}
 		}
 	}
-	_ = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+	_ = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 		for pkgName := range enabledPkgs {
 			if bots, err := tx.PluginBotsTx(pkgName); err == nil {
 				for _, bot := range bots {
@@ -160,7 +160,7 @@ func (s *Service) GetPluginDetail(ctx context.Context, name string) (model.Plugi
 	var pluginBots []model.Bot
 	var pluginAutos []model.Automation
 	userRuleCountByBot := map[base.BotID]int{}
-	err = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 		var tErr error
 		templates, tErr = tx.PluginTemplates(name, "")
 		if tErr != nil {

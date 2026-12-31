@@ -102,7 +102,7 @@ func TestBotChatRecoversFromWritePreValidationError(t *testing.T) {
 		if err != nil || msg.Status != model.MessageStatusSucceeded {
 			t.Fatalf("bot chat turn failed: msg=%+v err=%v", msg, err)
 		}
-		note, err := f.library.Read(chatWorkspaceContext(t), model.WorkspaceTarget{Path: "/notes/bot.md"})
+		note, err := f.library.Read(chatLibraryContext(t), model.LibraryTarget{Path: "/notes/bot.md"})
 		if err != nil || note.Node.Content != "recovered" {
 			t.Fatalf("expected bot recovery write to persist /notes/bot.md, got %+v err=%v", note, err)
 		}

@@ -12,7 +12,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 )
@@ -23,7 +23,7 @@ import (
 func TestGatekeeperM1RunStartBlockedDuringRestrictedCrossPluginCall(t *testing.T) {
 	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
 		fixture := newPluginFixture(t, store, handle)
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 
 		pkgB := model.PluginBundle{
 			Manifest: model.PluginManifest{
@@ -127,9 +127,9 @@ func TestGatekeeperM1RunStartBlockedDuringRestrictedCrossPluginCall(t *testing.T
 		}
 
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		if _, err := ws.Read(adminCtx, model.WorkspaceTarget{Path: "/notes/m1-escalated.md"}); err == nil {
+		if _, err := ws.Read(adminCtx, model.LibraryTarget{Path: "/notes/m1-escalated.md"}); err == nil {
 			t.Fatalf("escalated doc must not be written")
-		} else if wsErr, ok := stderrors.AsType[*model.WorkspaceError](err); !ok || wsErr.Code != "not_found" {
+		} else if wsErr, ok := stderrors.AsType[*model.LibraryError](err); !ok || wsErr.Code != "not_found" {
 			t.Fatalf("escalated doc must be not_found, got err=%v", err)
 		}
 
@@ -145,7 +145,7 @@ func TestGatekeeperM1RunStartBlockedDuringRestrictedCrossPluginCall(t *testing.T
 			t.Fatalf("direct m1-writer-b.create = %q, err=%v", directOut, err)
 		}
 		waitAssignment(t, store, directRes.Receipt.RunID, "succeeded")
-		doc, err := ws.Read(adminCtx, model.WorkspaceTarget{Path: "/notes/m1-direct.md"})
+		doc, err := ws.Read(adminCtx, model.LibraryTarget{Path: "/notes/m1-direct.md"})
 		if err != nil || doc.Node.Content != "DIRECT_OK" {
 			t.Fatalf("direct run.start doc read = %+v, err=%v", doc, err)
 		}

@@ -16,8 +16,8 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	botservice "github.com/vibeidle/morning/internal/morning/service/bot"
 	chatservice "github.com/vibeidle/morning/internal/morning/service/chat"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	taskservice "github.com/vibeidle/morning/internal/morning/service/task"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/database/sqltype"
 )
@@ -32,12 +32,12 @@ func TestBotHTTPCrudLifecycleAndDisabledChatReject(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		ctx := t.Context()
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		bots := botservice.New(store, nil, nil, taskservice.ReconcileBotSchedule)
-		bots.SetWorkspace(ws)
+		bots.SetLibrary(ws)
 		chats := chatservice.New(store, nil, botTestAccounts{}, nil, nil, nil, nil, nil, nil)
 		svc := &Service{bots: bots, chat: chats, accounts: &stubAccountService{}, callTimeout: 5 * time.Second}
 		authentication, err := auth.New(baseconf.AuthConfig{CookieName: "test_session"}, "", auth.Verifiers{Bearer: func(context.Context, string) (*auth.Principal, error) {

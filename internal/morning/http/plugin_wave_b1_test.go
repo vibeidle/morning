@@ -26,10 +26,10 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	aiservice "github.com/vibeidle/morning/internal/morning/service/ai"
 	botservice "github.com/vibeidle/morning/internal/morning/service/bot"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	pluginservice "github.com/vibeidle/morning/internal/morning/service/plugin"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
 	taskservice "github.com/vibeidle/morning/internal/morning/service/task"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	management "github.com/vibeidle/morning/internal/morning/tool"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
 	"github.com/vibeidle/morning/pkg/database"
@@ -40,7 +40,7 @@ type waveB1HTTPEnv struct {
 	store      *db.Store
 	accounts   *catalogAccounts
 	plugins    *pluginservice.Service
-	ws         *workspace.Service
+	ws         *library.Service
 	ai         *aiservice.Service
 	tasks      *taskservice.Service
 	router     *gin.Engine
@@ -59,7 +59,7 @@ func newWaveB1HTTPEnv(t *testing.T, store *db.Store, h *database.Handle) *waveB1
 	}
 	aiSvc := aiservice.New(store, nil, registry, nil)
 	catalog := management.NewCatalog(accounts, aiSvc, registry, nil)
-	ws := workspace.New(store, catalog)
+	ws := library.New(store, catalog)
 	scriptEngine := scriptservice.New(catalog, nil, nil, nil, scriptdb.New(h))
 	t.Cleanup(scriptEngine.Close)
 
@@ -71,7 +71,7 @@ func newWaveB1HTTPEnv(t *testing.T, store *db.Store, h *database.Handle) *waveB1
 	aiSvc.SetAllPluginSkills(plugins.AllPluginSkills)
 
 	bots := botservice.New(store, nil, nil, taskservice.ReconcileBotSchedule)
-	bots.SetWorkspace(ws)
+	bots.SetLibrary(ws)
 
 	tasks := taskservice.New(store, accounts, nil, nil, nil, nil, 0)
 	tasks.SetInstalledFunctions(plugins)
@@ -92,7 +92,7 @@ func newWaveB1HTTPEnv(t *testing.T, store *db.Store, h *database.Handle) *waveB1
 		ai:          aiSvc,
 		bots:        bots,
 		automations: tasks,
-		workspace:   ws,
+		library:     ws,
 		callTimeout: 5 * time.Second,
 	}
 	router := gin.New()
@@ -154,7 +154,7 @@ func TestWaveB1HTTPDetailDocsFilesSettingsAndViews(t *testing.T) {
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		env := newWaveB1HTTPEnv(t, store, h)
 		adminP := &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin, Admin: true}
-		viewerP := &auth.Principal{Subject: "viewer", Kind: auth.APIKey, APIKeyID: "viewer", WorkspaceRead: true}
+		viewerP := &auth.Principal{Subject: "viewer", Kind: auth.APIKey, APIKeyID: "viewer", LibraryRead: true}
 
 		largeBytes := bytes.Repeat([]byte("a"), 260*1024)
 		binaryBytes := []byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02}
@@ -235,7 +235,7 @@ func TestWaveB1HTTPDetailDocsFilesSettingsAndViews(t *testing.T) {
 			t.Fatalf("corrupt plugin /files must still be readable: status=%d body=%s", corruptFileRec.Code, corruptFileRec.Body.String())
 		}
 
-		patchRec := env.do(t, adminP, http.MethodPatch, "/api/v1/plugin-settings", `{"sidebarOrder":["http-b1-inspect:main"],"replacementOrder":{"workspace":["http-b1-inspect"]}}`, "")
+		patchRec := env.do(t, adminP, http.MethodPatch, "/api/v1/plugin-settings", `{"sidebarOrder":["http-b1-inspect:main"],"replacementOrder":{"library":["http-b1-inspect"]}}`, "")
 		if patchRec.Code != http.StatusOK || !strings.Contains(patchRec.Body.String(), `"http-b1-inspect:main"`) {
 			t.Fatalf("PATCH plugin-settings status=%d body=%s", patchRec.Code, patchRec.Body.String())
 		}
@@ -425,7 +425,7 @@ func TestWaveB1HTTPDetachBotGroupStandaloneRuleAndSkill(t *testing.T) {
 		if rawBot, err := store.Bot(t.Context(), writerBot.ID); err != nil || rawBot.Enabled {
 			t.Fatalf("original plugin bot must be disabled after detach: bot=%+v err=%v", rawBot, err)
 		}
-		soulDoc, err := env.ws.Read(env.managerCtx, model.WorkspaceTarget{Path: copiedBot.SoulPath})
+		soulDoc, err := env.ws.Read(env.managerCtx, model.LibraryTarget{Path: copiedBot.SoulPath})
 		if err != nil || !strings.Contains(soulDoc.Node.Content, "Writer Persona") {
 			t.Fatalf("detached SOUL file content = %q err=%v", soulDoc.Node.Content, err)
 		}
@@ -729,7 +729,7 @@ func TestWaveB1ReviewHTTPM4M6M9(t *testing.T) {
 
 // TestWaveB1ReviewR2M10MorningViewExampleCallableByNonAdminViewer verifies viewer-callable ui.server handlers:
 // the manifest example in the morning-view built-in skill declares viewerCallable=true on getStatus
-// and succeeds when invoked over POST /api/v1/views/plugin/:name/call by a non-admin workspace viewer.
+// and succeeds when invoked over POST /api/v1/views/plugin/:name/call by a non-admin library viewer.
 func TestWaveB1ReviewR2M10MorningViewExampleCallableByNonAdminViewer(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
@@ -766,7 +766,7 @@ func TestWaveB1ReviewR2M10MorningViewExampleCallableByNonAdminViewer(t *testing.
 			t.Fatalf("Install metrics-view: %v", err)
 		}
 
-		viewerP := &auth.Principal{Subject: "apikey:key_viewer_1", Kind: auth.APIKey, APIKeyID: "key_viewer_1", Admin: false, WorkspaceRead: true}
+		viewerP := &auth.Principal{Subject: "apikey:key_viewer_1", Kind: auth.APIKey, APIKeyID: "key_viewer_1", Admin: false, LibraryRead: true}
 		rec := env.do(t, viewerP, http.MethodPost, "/api/v1/views/plugin/metrics-view/call", `{"name":"getStatus","args":{}}`, "plugin:metrics-view")
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `\"ok\":true`) {
 			t.Fatalf("non-admin viewer POST /views/plugin/metrics-view/call status=%d body=%s", rec.Code, rec.Body.String())

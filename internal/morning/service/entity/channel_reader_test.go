@@ -96,11 +96,11 @@ func (f *fakeIdentityChannelReader) IdentityMessageCount30d(ctx context.Context,
 	return model.IdentityMessageCount30dResult{}, nil
 }
 
-type fakeWorkspaceContentReader struct {
+type fakeLibraryContentReader struct {
 	fn func(ctx context.Context, principal *auth.Principal, targetURIs []string, targetToAccounts map[string][]string, keyword string) ([]model.IdentityContentItem, error)
 }
 
-func (f fakeWorkspaceContentReader) QueryIdentityContent(ctx context.Context, principal *auth.Principal, targetURIs []string, targetToAccounts map[string][]string, keyword string) ([]model.IdentityContentItem, error) {
+func (f fakeLibraryContentReader) QueryIdentityContent(ctx context.Context, principal *auth.Principal, targetURIs []string, targetToAccounts map[string][]string, keyword string) ([]model.IdentityContentItem, error) {
 	return f.fn(ctx, principal, targetURIs, targetToAccounts, keyword)
 }
 
@@ -570,7 +570,7 @@ func TestListIdentityContentAndExpandAuthorizedSessionURIsWithFakeChannelReader(
 			},
 		})
 
-		svc.SetWorkspaceContentReader(fakeWorkspaceContentReader{
+		svc.SetLibraryContentReader(fakeLibraryContentReader{
 			fn: func(_ context.Context, _ *auth.Principal, targetURIs []string, targetToAccounts map[string][]string, _ string) ([]model.IdentityContentItem, error) {
 				if !slices.Contains(targetURIs, sess2URI) {
 					return nil, nil
@@ -712,7 +712,7 @@ func TestListIdentityContentAndExpandAuthorizedSessionURIsWithFakeChannelReader(
 			t.Fatalf("non-admin ListIdentityContent: %v", err)
 		}
 		if nonAdminContent.Counts.Chat != 0 || nonAdminContent.Counts.Run != 0 || nonAdminContent.Counts.Document != 0 || nonAdminContent.Counts.File != 1 {
-			t.Fatalf("non-admin without workspace must see only authorized ch1 file, got counts=%+v", nonAdminContent.Counts)
+			t.Fatalf("non-admin without library must see only authorized ch1 file, got counts=%+v", nonAdminContent.Counts)
 		}
 	})
 }

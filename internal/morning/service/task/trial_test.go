@@ -19,8 +19,8 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
 	"github.com/vibeidle/morning/internal/morning/service/execution"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/outbox"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	runtime "github.com/vibeidle/morning/internal/script"
 	workflowmodel "github.com/vibeidle/morning/internal/workflow/model"
@@ -54,12 +54,12 @@ func TestStartBlocksMessageAndEventAndTrialDryRunZeroSideEffects(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		if err := ws.Initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
 		obSvc := outbox.New(store, nil, time.Second, nil)
-		reg, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, ws))
+		reg, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, ws))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,8 +189,8 @@ func TestStartBlocksMessageAndEventAndTrialDryRunZeroSideEffects(t *testing.T) {
 			t.Fatalf("trial leaked %d outbox tasks (%v)", total, err)
 		}
 		var docCount int64
-		if err := h.Read().Model(&model.WorkspaceNode{}).Where("name = ?", "should-not-exist.md").Count(&docCount).Error; err != nil || docCount != 0 {
-			t.Fatalf("trial leaked workspace doc: count=%d err=%v", docCount, err)
+		if err := h.Read().Model(&model.LibraryNode{}).Where("name = ?", "should-not-exist.md").Count(&docCount).Error; err != nil || docCount != 0 {
+			t.Fatalf("trial leaked library doc: count=%d err=%v", docCount, err)
 		}
 		sessState, err := store.AutomationSessionState(ctx, msgRule.ID, chID, "room-1")
 		if err != nil || sessState.LastProcessedAt != nil {

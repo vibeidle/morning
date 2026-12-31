@@ -44,7 +44,7 @@ func (s *Service) InUse(ctx context.Context, name string) (model.PluginInUse, er
 	}
 	if s.store != nil {
 		var bots []model.Bot
-		err = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+		err = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 			if row.Enabled {
 				autos, aErr := tx.PluginAutomations(row.Name)
 				if aErr != nil {
@@ -91,7 +91,7 @@ func (s *Service) botUserRuleCount(ctx context.Context, botID base.BotID) (int, 
 		return 0, nil
 	}
 	var count int
-	err := s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+	err := s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 		autos, err := tx.BotAutomationsTx(botID)
 		if err != nil {
 			return err
@@ -123,7 +123,7 @@ func (s *Service) inUseByPackages(
 	refChats := map[string]int{}
 	if s.store != nil {
 		botsByPkg := map[string][]model.Bot{}
-		_ = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+		_ = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 			for _, row := range rows {
 				if row.Enabled {
 					if autos, err := tx.PluginAutomations(row.Name); err == nil {

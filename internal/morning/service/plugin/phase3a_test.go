@@ -362,7 +362,7 @@ func TestPhase3ALocalSafeUninstallNoOverwriteAdoptAndDeleteData(t *testing.T) {
 		if _, err := os.Stat(localDir); !os.IsNotExist(err) {
 			t.Fatalf("Uninstall did not delete managed local dir: %v", err)
 		}
-		if _, err := f.workspace.Read(fixtureAdmin(t), model.WorkspaceTarget{Path: model.PluginPoolPath(localName)}); !errors.Is(missingTarget(err), ErrTargetMissing) {
+		if _, err := f.library.Read(fixtureAdmin(t), model.LibraryTarget{Path: model.PluginPoolPath(localName)}); !errors.Is(missingTarget(err), ErrTargetMissing) {
 			t.Fatalf("DeleteData=true left pool node behind: %v", err)
 		}
 		f.service.SetAutoApprove(true)
@@ -414,7 +414,7 @@ func TestPhase3APoolParentConflictAndPreviewFindings(t *testing.T) {
 	t.Parallel()
 	databasetest.RunBackends(t, func(t *testing.T, h *database.Handle) {
 		f := setup(t, h)
-		if err := f.store.WorkspaceWrite(f.ctx, func(tx *db.WorkspaceTx) error {
+		if err := f.store.LibraryWrite(f.ctx, func(tx *db.LibraryTx) error {
 			_, err := tx.CreateNode("/Plugins", "document", "blocking doc")
 			return err
 		}); err != nil {
@@ -479,7 +479,7 @@ func TestPhase3AConfigToolForbidsBindingKeys(t *testing.T) {
 		if _, err := f.service.Install(f.ctx, b, ""); err != nil {
 			t.Fatal(err)
 		}
-		nodeID := base.NewWorkspaceNodeID()
+		nodeID := base.NewLibraryNodeID()
 		_, err := f.catalog.Call(f.ctx, "plugin.configure", "", raw(t, map[string]any{
 			"name": "local-bound-cfg",
 			"config": map[string]any{

@@ -21,9 +21,9 @@ import (
 	aiservice "github.com/vibeidle/morning/internal/morning/service/ai"
 	channelservice "github.com/vibeidle/morning/internal/morning/service/channel"
 	entityservice "github.com/vibeidle/morning/internal/morning/service/entity"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	pluginservice "github.com/vibeidle/morning/internal/morning/service/plugin"
 	viewservice "github.com/vibeidle/morning/internal/morning/service/view"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	management "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/xlog"
@@ -70,7 +70,7 @@ func TestM1ChannelViewCallWriteToolEnforcesViewScopeForAdmin(t *testing.T) {
 			t.Fatal(err)
 		}
 		catalog := management.NewCatalog(accounts, aiservice.New(store, nil, registry, nil), registry, nil)
-		ws := workspace.New(store, catalog)
+		ws := library.New(store, catalog)
 		plugins := pluginservice.New(store, catalog, declaredRuntime{}, ws, t.TempDir())
 		plugins.SetAutoApprove(true)
 		views := viewservice.New(store, fakeCh, "")
@@ -100,7 +100,7 @@ func TestM1ChannelViewCallWriteToolEnforcesViewScopeForAdmin(t *testing.T) {
 			CallTimeout: 5 * time.Second,
 			Channels:    fakeCh,
 			Files:       stubViewFiles{},
-			Workspace:   ws,
+			Library:     ws,
 			Catalog:     catalog,
 			Plugins:     plugins,
 			PluginViews: plugins,
@@ -204,7 +204,7 @@ func TestM1ChannelViewCallWriteToolEnforcesViewScopeForAdmin(t *testing.T) {
 	})
 }
 
-func TestM5ApprovedPrivilegedWorkspacePluginAccessibleToNonAdmin(t *testing.T) {
+func TestM5ApprovedPrivilegedLibraryPluginAccessibleToNonAdmin(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		svc, accounts, plugins, _, _, managerCtx := newViewPolicyTestEnv(t, store, h)
@@ -219,10 +219,10 @@ func TestM5ApprovedPrivilegedWorkspacePluginAccessibleToNonAdmin(t *testing.T) {
 			Admin:    true,
 		}
 		viewerPrincipal := &auth.Principal{
-			Subject:       "m5-viewer",
-			Kind:          auth.APIKey,
-			APIKeyID:      "key_m5viewer",
-			WorkspaceRead: true,
+			Subject:     "m5-viewer",
+			Kind:        auth.APIKey,
+			APIKeyID:    "key_m5viewer",
+			LibraryRead: true,
 		}
 
 		bundle := model.PluginBundle{
@@ -298,7 +298,7 @@ func TestM5ApprovedPrivilegedWorkspacePluginAccessibleToNonAdmin(t *testing.T) {
 			t.Fatalf("admin put :shared KV with view header = %d %s, want 200", w.Code, w.Body.String())
 		}
 		if len(sink.events) != 1 || sink.events[0].Visibility != model.PluginVisibilityWorkspace {
-			t.Fatalf("expected :shared KV event to have workspace visibility for approved privileged plugin, got %+v", sink.events)
+			t.Fatalf("expected :shared KV event to have library visibility for approved privileged plugin, got %+v", sink.events)
 		}
 		if w := doAs(viewerPrincipal, http.MethodGet, "/api/v1/views/kv?scope=plugin:m5-priv-ws:shared&key=banner", "", "plugin:m5-priv-ws"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"hello"`) {
 			t.Fatalf("approved viewer get :shared KV with view header = %d %s, want 200", w.Code, w.Body.String())
@@ -345,7 +345,7 @@ func TestM2IdentityDetailAndContentHTTPViewScopeIsolation(t *testing.T) {
 		}
 
 		entSvc := svc.entities.(*entityservice.Service)
-		entSvc.SetWorkspaceContentReader(ws)
+		entSvc.SetLibraryContentReader(ws)
 
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/identities/detail?uri="+uriA+"&scope=all", nil)
 		req.Header.Set("Authorization", "Bearer synthetic")

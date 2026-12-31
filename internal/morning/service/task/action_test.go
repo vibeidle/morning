@@ -26,8 +26,8 @@ func TestAutomationAcceptedTargetIdentity(t *testing.T) {
 				if tc.kind == "directory" {
 					originalPath, movedPath = "/data/reports", "/data/moved-reports"
 				}
-				var original model.WorkspaceNode
-				if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+				var original model.LibraryNode
+				if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 					var err error
 					original, err = w.CreateNode(originalPath, tc.kind, "original")
 					return err
@@ -36,7 +36,7 @@ func TestAutomationAcceptedTargetIdentity(t *testing.T) {
 				}
 				service, _ := originFixture(t, handle, store)
 				args := model.AutomationArguments{}
-				target := &model.WorkspaceTarget{Path: originalPath}
+				target := &model.LibraryTarget{Path: originalPath}
 				switch tc.name {
 				case "file":
 					args.File = target
@@ -45,7 +45,7 @@ func TestAutomationAcceptedTargetIdentity(t *testing.T) {
 				case "table":
 					args.Table = target
 				}
-				bound := func(args model.AutomationArguments) *model.WorkspaceTarget {
+				bound := func(args model.AutomationArguments) *model.LibraryTarget {
 					switch tc.name {
 					case "file":
 						return args.File
@@ -73,7 +73,7 @@ func TestAutomationAcceptedTargetIdentity(t *testing.T) {
 				if err != nil || bound(action.Arguments).Ref == nil || bound(action.Arguments).Ref.NodeID != original.ID {
 					t.Fatalf("accepted binding = %+v, %v", action, err)
 				}
-				if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+				if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 					_, err := w.SaveNode(original, original.Content, movedPath)
 					return err
 				}); err != nil {
@@ -83,7 +83,7 @@ func TestAutomationAcceptedTargetIdentity(t *testing.T) {
 				if err != nil || bound(input.Arguments).Ref.NodeID != original.ID || pathOf(input.Paths) != movedPath {
 					t.Fatalf("moved invocation = %+v, %v", input, err)
 				}
-				if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+				if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 					node, err := w.Node(*bound(action.Arguments))
 					if err != nil {
 						return err
@@ -99,8 +99,8 @@ func TestAutomationAcceptedTargetIdentity(t *testing.T) {
 				if _, err := service.Start(ctx, auth.LocalAdmin, row.ID); !errors.Is(err, ErrTargetMissing) {
 					t.Fatalf("deleted binding start = %v", err)
 				}
-				if err := store.WorkspaceRead(ctx, func(w *db.WorkspaceTx) error {
-					node, err := w.Node(model.WorkspaceTarget{Path: originalPath})
+				if err := store.LibraryRead(ctx, func(w *db.LibraryTx) error {
+					node, err := w.Node(model.LibraryTarget{Path: originalPath})
 					if err == nil && (node.ID == original.ID || node.Content != "replacement") {
 						t.Fatalf("replacement changed: %+v", node)
 					}

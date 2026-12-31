@@ -197,7 +197,7 @@ func TestBuiltinLifecycleRestartUpgradeAndProtection(t *testing.T) {
 			t.Fatalf("business table rows lost after disable: %+v", tableRows)
 		}
 
-		restarted := New(f.store, f.catalog, f.runtime, f.workspace, t.TempDir())
+		restarted := New(f.store, f.catalog, f.runtime, f.library, t.TempDir())
 		t.Cleanup(restarted.Close)
 		restarted.SetBuiltinFS(v1FS)
 		if err := restarted.Initialize(f.ctx); err != nil {
@@ -220,7 +220,7 @@ func TestBuiltinLifecycleRestartUpgradeAndProtection(t *testing.T) {
 		}
 
 		v2FS := builtinTestFS(t, "2.0.0", "beta v2 upgraded builtin guide", "v2", true)
-		upgraded := New(f.store, f.catalog, f.runtime, f.workspace, t.TempDir())
+		upgraded := New(f.store, f.catalog, f.runtime, f.library, t.TempDir())
 		t.Cleanup(upgraded.Close)
 		upgraded.SetBuiltinFS(v2FS)
 		f.catalog.SetInstalledFunctions(upgraded)
@@ -352,7 +352,7 @@ func TestBuiltinDiscoveryFaultIsolation(t *testing.T) {
 			"dup/plugin.json":     {Data: raw(t, validBuiltin.Manifest)},
 			"dup/add.js":          {Data: validBuiltin.Files["add.js"]},
 		}
-		dottedSvc := New(f.store, f.catalog, f.runtime, f.workspace, t.TempDir())
+		dottedSvc := New(f.store, f.catalog, f.runtime, f.library, t.TempDir())
 		t.Cleanup(dottedSvc.Close)
 		dottedSvc.SetBuiltinFS(dottedFS)
 		if err := dottedSvc.Initialize(f.ctx); err != nil {
@@ -367,7 +367,7 @@ func TestBuiltinDiscoveryFaultIsolation(t *testing.T) {
 			"wrong-dir/add.js":      {Data: healthy.Files["add.js"]},
 			"wrong-dir/README.md":   {Data: healthy.Files["README.md"]},
 		}
-		mismatchSvc := New(f.store, f.catalog, f.runtime, f.workspace, t.TempDir())
+		mismatchSvc := New(f.store, f.catalog, f.runtime, f.library, t.TempDir())
 		t.Cleanup(mismatchSvc.Close)
 		mismatchSvc.SetBuiltinFS(mismatchFS)
 		if err := mismatchSvc.Initialize(f.ctx); !errors.Is(err, errors.ErrConflict) {
@@ -447,7 +447,7 @@ func TestBuiltinCorruptReservedNameProtection(t *testing.T) {
 			"builtin-healthy/plugin.json": {Data: raw(t, healthy.Manifest)},
 			"builtin-healthy/add.js":      {Data: healthy.Files["add.js"]},
 		}
-		restarted := New(f.store, f.catalog, f.runtime, f.workspace, t.TempDir())
+		restarted := New(f.store, f.catalog, f.runtime, f.library, t.TempDir())
 		t.Cleanup(restarted.Close)
 		restarted.SetBuiltinFS(corruptWithRowFS)
 		f.catalog.SetInstalledFunctions(restarted)
@@ -497,7 +497,7 @@ func TestBuiltinDisabledUpgradePreservesStateAndRefreshesManifest(t *testing.T) 
 			t.Fatal(err)
 		}
 
-		upgraded := New(f.store, f.catalog, f.runtime, f.workspace, t.TempDir())
+		upgraded := New(f.store, f.catalog, f.runtime, f.library, t.TempDir())
 		t.Cleanup(upgraded.Close)
 		upgraded.SetBuiltinFS(makeBuiltin("2.0.0", "write"))
 		f.catalog.SetInstalledFunctions(upgraded)
@@ -551,8 +551,8 @@ func TestBuiltinBrokenTemplateIsolatedOnInitialize(t *testing.T) {
 		if managed, err := f.service.ManagementList(f.ctx); err != nil || slices.ContainsFunc(managed, func(item model.PluginSummary) bool { return item.Name == "a-broken" }) {
 			t.Fatalf("broken template builtin appeared in ManagementList: %+v %v", managed, err)
 		}
-		if _, err := f.workspace.Read(searchContext(f), model.WorkspaceTarget{Path: "/Plugins/a-broken"}); err == nil {
-			t.Fatal("broken template builtin left half-published workspace directory /Plugins/a-broken")
+		if _, err := f.library.Read(searchContext(f), model.LibraryTarget{Path: "/Plugins/a-broken"}); err == nil {
+			t.Fatal("broken template builtin left half-published library directory /Plugins/a-broken")
 		}
 		if err := f.service.Uninstall(f.ctx, "a-broken"); !errors.Is(err, errors.ErrPermissionDenied) {
 			t.Fatalf("quarantined template builtin lost Uninstall protection: %v", err)
@@ -572,7 +572,7 @@ func TestBuiltinBrokenTemplateIsolatedOnInitialize(t *testing.T) {
 
 		canceledCtx, cancel := context.WithCancel(f.ctx)
 		cancel()
-		canceledSvc := New(f.store, f.catalog, f.runtime, f.workspace, t.TempDir())
+		canceledSvc := New(f.store, f.catalog, f.runtime, f.library, t.TempDir())
 		t.Cleanup(canceledSvc.Close)
 		canceledSvc.SetBuiltinFS(mixedFS)
 		if err := canceledSvc.Initialize(canceledCtx); !errors.Is(err, context.Canceled) {
@@ -620,7 +620,7 @@ func TestBuiltinWithoutTemplatesSkipsRootPoolAndExecutes(t *testing.T) {
 		}
 
 		admin := searchContext(f)
-		if _, err := f.workspace.Read(admin, model.WorkspaceTarget{Path: "/Plugins/builtin-notpl"}); err == nil {
+		if _, err := f.library.Read(admin, model.LibraryTarget{Path: "/Plugins/builtin-notpl"}); err == nil {
 			t.Fatal("template-less builtin polluted root with /builtin-notpl directory")
 		}
 		row, err := f.service.packageRow(f.ctx, "builtin-notpl")
@@ -669,7 +669,7 @@ func TestBuiltinWithoutTemplatesSkipsRootPoolAndExecutes(t *testing.T) {
 		if err := f.service.SetEnabled(f.ctx, "builtin-notpl", true); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.workspace.Read(admin, model.WorkspaceTarget{Path: "/Plugins/builtin-notpl"}); err == nil {
+		if _, err := f.library.Read(admin, model.LibraryTarget{Path: "/Plugins/builtin-notpl"}); err == nil {
 			t.Fatal("re-enabling template-less builtin polluted root with /builtin-notpl directory")
 		}
 		outAfter, err := f.catalog.Call(f.ctx, "builtin-notpl.add", "", jsontext.Value(`{"text":"after-reenable"}`))
@@ -677,26 +677,26 @@ func TestBuiltinWithoutTemplatesSkipsRootPoolAndExecutes(t *testing.T) {
 			t.Fatalf("catalog call after re-enable failed: %s %v", outAfter, err)
 		}
 
-		poolNode, err := f.workspace.Read(admin, model.WorkspaceTarget{Path: "/Plugins/builtin-withtpl"})
+		poolNode, err := f.library.Read(admin, model.LibraryTarget{Path: "/Plugins/builtin-withtpl"})
 		if err != nil {
 			t.Fatalf("builtin with templates missing pool directory: %v", err)
 		}
-		tableNode, err := f.workspace.Read(admin, model.WorkspaceTarget{Path: "/Plugins/builtin-withtpl/items.data"})
+		tableNode, err := f.library.Read(admin, model.LibraryTarget{Path: "/Plugins/builtin-withtpl/items.data"})
 		if err != nil {
 			t.Fatalf("builtin with templates missing template table: %v", err)
 		}
-		if _, _, err := f.workspace.EditField(admin, raw(t, "/Plugins/builtin-withtpl/items.data"), "dropTable", map[string]jsontext.Value{}, map[string]jsontext.Value{
+		if _, _, err := f.library.EditField(admin, raw(t, "/Plugins/builtin-withtpl/items.data"), "dropTable", map[string]jsontext.Value{}, map[string]jsontext.Value{
 			"ifDefinitionETag": raw(t, tableNode.Definition.DefinitionETag),
 			"ifTableMatch":     raw(t, tableNode.ETag),
 			"force":            jsontext.Value("true"),
 		}, uuid.NewV7().String()); err != nil {
 			t.Fatalf("drop template table: %v", err)
 		}
-		poolNode, err = f.workspace.Read(admin, model.WorkspaceTarget{Path: "/Plugins/builtin-withtpl"})
+		poolNode, err = f.library.Read(admin, model.LibraryTarget{Path: "/Plugins/builtin-withtpl"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res, err := f.workspace.ApplyPatch(admin, "*** Begin Patch\n*** Request ID: "+uuid.NewV7().String()+"\n*** Delete Directory: /Plugins/builtin-withtpl\n*** If Match: "+poolNode.ETag+"\n*** End Patch"); err != nil || res.Status != "committed" {
+		if res, err := f.library.ApplyPatch(admin, "*** Begin Patch\n*** Request ID: "+uuid.NewV7().String()+"\n*** Delete Directory: /Plugins/builtin-withtpl\n*** If Match: "+poolNode.ETag+"\n*** End Patch"); err != nil || res.Status != "committed" {
 			t.Fatalf("delete pool dir: %+v %v", res, err)
 		}
 		if _, err := f.service.Accept(f.ctx, "builtin-withtpl.add", raw(t, map[string]string{"text": "x", "requestID": uuid.NewV7().String()})); !errors.Is(err, ErrTargetMissing) {

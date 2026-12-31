@@ -273,7 +273,7 @@ type PluginPreviewResp struct {
 	Actions []PluginPreviewActionResp `json:"actions,omitempty"`
 	// Tools lists declared tools.
 	Tools []PluginPreviewToolResp `json:"tools,omitempty"`
-	// Templates lists declared workspace table template files.
+	// Templates lists declared library table template files.
 	Templates []string `json:"templates,omitempty"`
 	// Source contains resolved source metadata when validated from a source specifier.
 	Source *PluginPreviewSourceResp `json:"source,omitempty"`
@@ -897,14 +897,14 @@ type PluginUninstalledResp struct {
 	Uninstalled bool   `json:"uninstalled" binding:"required"`
 }
 
-// handleUninstallPlugin removes a plugin package with optional workspace pool cleanup.
+// handleUninstallPlugin removes a plugin package with optional library pool cleanup.
 //
 //	@Summary		Delete a plugin package
 //	@Description	Administrator host UI only. Unregisters a plugin package and removes managed files under $MORNING_HOME/plugins/{name}/ (dev directories are never deleted). Pass deleteData=true to remove the plugin's /Plugins/{name} pool data and template bindings in the same DB transaction so reinstall succeeds cleanly. Cookie writes require same origin.
 //	@ID				deletePlugin
 //	@Tags			Tool
 //	@Param			name		path	string	true	"Package name"	maxlength(64)
-//	@Param			deleteData	query	bool	false	"Delete workspace pool data and template bindings in same tx"
+//	@Param			deleteData	query	bool	false	"Delete library pool data and template bindings in same tx"
 //	@Produce		json
 //	@Success		200		{object}	SuccessResp[PluginUninstalledResp]
 //	@Failure		400		{object}	basehttp.Response	"Invalid package name or query"

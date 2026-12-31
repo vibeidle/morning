@@ -189,7 +189,7 @@ func (s *Service) UpdatePluginPreferences(ctx context.Context, name string, in m
 	}
 
 	now := sqltype.NormalizeTime(time.Now())
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		if embedded != nil {
 			if _, lookupErr := tx.PluginPackage(name); errors.Is(lookupErr, errors.ErrNotFound) {
 				merged, mErr := mergeBuiltinTx(tx, embedded.row)

@@ -37,7 +37,7 @@ func TestBotBoundChatFreezesSoulAcrossTurnsAndBlocksDisabledBot(t *testing.T) {
 		if err := store.CreateBot(ctx, &bot); err != nil {
 			t.Fatalf("CreateBot: %v", err)
 		}
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if err := w.EnsureParentDirectories("/bots/customer-support/SOUL"); err != nil {
 				return err
 			}
@@ -71,8 +71,8 @@ func TestBotBoundChatFreezesSoulAcrossTurnsAndBlocksDisabledBot(t *testing.T) {
 			}
 		}
 
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
-			node, err := w.Node(model.WorkspaceTarget{Path: "/bots/customer-support/SOUL"})
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
+			node, err := w.Node(model.LibraryTarget{Path: "/bots/customer-support/SOUL"})
 			if err != nil {
 				return err
 			}
@@ -164,7 +164,7 @@ func TestBotBoundChatReadsLegacyDotMDSoulPathFromSuffixlessNode(t *testing.T) {
 		if err := store.CreateBot(ctx, &bot); err != nil {
 			t.Fatalf("CreateBot: %v", err)
 		}
-		if err := store.WorkspaceWrite(ctx, func(w *db.WorkspaceTx) error {
+		if err := store.LibraryWrite(ctx, func(w *db.LibraryTx) error {
 			if err := w.EnsureParentDirectories("/bots/legacy-x/SOUL"); err != nil {
 				return err
 			}

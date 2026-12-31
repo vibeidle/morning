@@ -291,7 +291,7 @@ func TestPackagePublicationRecovery(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				restarted := New(f.store, f.catalog, f.runtime, f.workspace, f.service.directory)
+				restarted := New(f.store, f.catalog, f.runtime, f.library, f.service.directory)
 				restarted.SetAutoApprove(true)
 				if err := restarted.Initialize(auth.WithPrincipal(f.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})); err != nil {
 					t.Fatal(err)
@@ -453,7 +453,7 @@ func TestMissingPackageStaysManageable(t *testing.T) {
 		if err := os.RemoveAll(filepath.Join(f.service.directory, b.Manifest.Name)); err != nil {
 			t.Fatal(err)
 		}
-		restarted := New(f.store, f.catalog, f.runtime, f.workspace, f.service.directory)
+		restarted := New(f.store, f.catalog, f.runtime, f.library, f.service.directory)
 		restarted.SetAutoApprove(true)
 		if err := restarted.Initialize(auth.WithPrincipal(f.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})); err != nil {
 			t.Fatal(err)

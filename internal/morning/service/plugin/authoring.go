@@ -511,25 +511,25 @@ func (s *Service) resolveInitialReadTables(ctx context.Context, rawTables []stri
 		return baseSchema, nil, nil
 	}
 	type resolvedTable struct {
-		nodeID base.WorkspaceNodeID
+		nodeID base.LibraryNodeID
 		title  string
 	}
 	resolved := make([]resolvedTable, 0, len(rawTables))
-	err := s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+	err := s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 		for _, item := range rawTables {
 			trimmed := strings.TrimSpace(item)
 			if trimmed == "" {
 				return errors.ErrInvalidArgument.New("initialReadTables entry must be non-empty")
 			}
-			var target model.WorkspaceTarget
+			var target model.LibraryTarget
 			if strings.HasPrefix(trimmed, "/") {
-				target = model.WorkspaceTarget{Path: trimmed}
+				target = model.LibraryTarget{Path: trimmed}
 			} else {
-				nodeID := base.WorkspaceNodeID(trimmed)
+				nodeID := base.LibraryNodeID(trimmed)
 				if nodeID.Validate() != nil {
 					return errors.ErrInvalidArgument.New("Invalid initialReadTables entry: " + trimmed)
 				}
-				target = model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: nodeID}}
+				target = model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: nodeID}}
 			}
 			node, err := tx.Node(target)
 			if err != nil {
@@ -1314,7 +1314,7 @@ func (s *Service) restoreDBRow(origRow model.PluginPackage, oldBundle model.Plug
 func (s *Service) restoreDBRowWithServices(origRow model.PluginPackage, oldBundle model.PluginBundle, restoreApproval bool, reserved map[string]struct{}, prevAutomationEnabled map[string]bool, prevServices []model.PluginService) error {
 	rbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return s.store.WorkspaceWrite(rbCtx, func(tx *db.WorkspaceTx) error {
+	return s.store.LibraryWrite(rbCtx, func(tx *db.LibraryTx) error {
 		if err := tx.SavePlugin(origRow, oldBundle, reserved); err != nil {
 			return err
 		}
@@ -1361,7 +1361,7 @@ func (s *Service) detectTableSchemaDrift(ctx context.Context, pkgName string, b 
 		return nil
 	}
 	var drift []model.PluginTableSchemaDrift
-	_ = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+	_ = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 		bindings, err := tx.PluginTemplates(pkgName, "")
 		if err != nil {
 			return err
@@ -1572,7 +1572,7 @@ func (s *Service) EditLocal(ctx context.Context, in PluginEditInput) (PluginEdit
 	var prevServices []model.PluginService
 	var botStops []db.BotDisableTxResult
 
-	writeDB := func(tx *db.WorkspaceTx) error {
+	writeDB := func(tx *db.LibraryTx) error {
 		persisted, pErr := tx.PluginPackage(origRow.Name)
 		if pErr != nil {
 			return pErr
@@ -1649,12 +1649,12 @@ func (s *Service) EditLocal(ctx context.Context, in PluginEditInput) (PluginEdit
 		return nil
 	}
 	if len(candidate.Manifest.Templates) > 0 {
-		err = s.publishTemplates(ctx, candidate, origRow.PoolNodeID, false, func(tx *db.WorkspaceTx, pool base.WorkspaceNodeID) error {
+		err = s.publishTemplates(ctx, candidate, origRow.PoolNodeID, false, func(tx *db.LibraryTx, pool base.LibraryNodeID) error {
 			row.PoolNodeID = pool
 			return writeDB(tx)
 		})
 	} else {
-		err = s.store.WorkspaceWrite(ctx, writeDB)
+		err = s.store.LibraryWrite(ctx, writeDB)
 	}
 	if err != nil {
 		restoreDiskErr := restoreBundleOnDisk(targetDir, oldBundle, candidate)
@@ -2111,7 +2111,7 @@ func (s *Service) UndoLocal(ctx context.Context, name string) (model.PluginUndoR
 	now := sqltype.NormalizeTime(time.Now())
 	var savedRow model.PluginPackage
 	var botStops []db.BotDisableTxResult
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		persisted, pErr := tx.PluginPackage(origRow.Name)
 		if pErr != nil {
 			return pErr
@@ -2358,7 +2358,7 @@ func (s *Service) SetPinnedPages(ctx context.Context, name string, pages []strin
 	if err != nil {
 		return model.PluginPinResult{}, err
 	}
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		if embedded != nil {
 			if _, lookupErr := tx.PluginPackage(name); errors.Is(lookupErr, errors.ErrNotFound) {
 				merged, mErr := mergeBuiltinTx(tx, embedded.row)
@@ -2459,7 +2459,7 @@ func (s *Service) SetAcceptedMounts(ctx context.Context, name string, mounts mod
 			return model.PluginMountsResult{}, err
 		}
 	}
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		if embedded != nil {
 			if _, lookupErr := tx.PluginPackage(name); errors.Is(lookupErr, errors.ErrNotFound) {
 				merged, mErr := mergeBuiltinTx(tx, embedded.row)

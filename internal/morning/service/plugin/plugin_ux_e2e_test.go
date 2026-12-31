@@ -111,7 +111,7 @@ func TestOptionAPrimeZeroPrivilegeAuthoringMatrix(t *testing.T) {
 
 		wsCreateArgs := raw(t, map[string]any{
 			"name":       "ws-vis-ui",
-			"title":      "Workspace Vis UI",
+			"title":      "Library Vis UI",
 			"visibility": model.PluginVisibilityWorkspace,
 			"ui": map[string]any{
 				"pages": []map[string]any{{"id": "main", "title": "Main", "entry": "index.html"}},
@@ -123,10 +123,10 @@ func TestOptionAPrimeZeroPrivilegeAuthoringMatrix(t *testing.T) {
 			t.Fatal(err)
 		}
 		if wsAssess.ZeroPrivilegeAuthoring {
-			t.Fatalf("explicit workspace visibility must NOT be ZeroPrivilegeAuthoring")
+			t.Fatalf("explicit library visibility must NOT be ZeroPrivilegeAuthoring")
 		}
 		if _, err := fixture.catalog.Call(standardChatCtx, "plugin.create", "", wsCreateArgs); !isApprovalDeferred(err) {
-			t.Fatalf("explicit workspace visibility create must require approval, got %v", err)
+			t.Fatalf("explicit library visibility create must require approval, got %v", err)
 		}
 
 		domainCreateArgs := raw(t, map[string]any{
@@ -207,7 +207,7 @@ func TestOptionAPrimeZeroPrivilegeAuthoringMatrix(t *testing.T) {
 		}
 
 		wsCtx := auth.WithPrincipal(fixture.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin, Admin: true})
-		tblRes, err := fixture.workspace.CreateTable(wsCtx, jsontext.Value(`{"path":"/BoundSrc.data","fields":[{"name":"Title","kind":"text","primary":true}]}`), "")
+		tblRes, err := fixture.library.CreateTable(wsCtx, jsontext.Value(`{"path":"/BoundSrc.data","fields":[{"name":"Title","kind":"text","primary":true}]}`), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -300,10 +300,10 @@ func TestFunctionlessDocsBoardValidationSelfHealAndPluginListPolish(t *testing.T
 		}
 		nonAdminCtx := morningtool.WithAccess(
 			auth.WithPrincipal(context.Background(), &auth.Principal{
-				Subject:       "viewer",
-				Kind:          auth.APIKey,
-				APIKeyID:      "viewer",
-				WorkspaceRead: true,
+				Subject:     "viewer",
+				Kind:        auth.APIKey,
+				APIKeyID:    "viewer",
+				LibraryRead: true,
 			}),
 			morningtool.Access{Subject: "viewer", Management: false},
 		)
@@ -343,7 +343,7 @@ func TestFunctionlessDocsBoardValidationSelfHealAndPluginListPolish(t *testing.T
 			{"duplicate id", `{"version":1,"widgets":[{"id":"w1","type":"kpi","title":"A"},{"id":"w1","type":"kpi","title":"B"}]}`, "duplicate id"},
 			{"non-string title", `{"version":1,"widgets":[{"id":"w1","type":"kpi","title":{"bad":1}}]}`, "title must be a string"},
 			{"bad op", `{"version":1,"widgets":[{"id":"w1","type":"kpi","title":"A","op":"median"}]}`, "count, countDistinct, sum, avg, min, max"},
-			{"path tableID", `{"version":1,"widgets":[{"id":"w1","type":"kpi","title":"A","tableID":"/Tasks.data"}]}`, "not a valid workspace node ID"},
+			{"path tableID", `{"version":1,"widgets":[{"id":"w1","type":"kpi","title":"A","tableID":"/Tasks.data"}]}`, "not a valid library node ID"},
 		}
 		for _, tc := range badBoards {
 			_, err := fixture.service.CreateLocal(chatCtx, PluginCreateInput{
@@ -671,7 +671,7 @@ func TestM3ZeroPrivilegeEditReverifiesBindingsUnderLock(t *testing.T) {
 		standardChatCtx = morningtool.WithCallGuard(standardChatCtx, morningtool.ChatPermissionGuard(func(context.Context) string { return model.ChatPermissionStandard }))
 
 		wsCtx := auth.WithPrincipal(fixture.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin, Admin: true})
-		tblRes, err := fixture.workspace.CreateTable(wsCtx, jsontext.Value(`{"path":"/M3BoundSrc.data","fields":[{"name":"Title","kind":"text","primary":true}]}`), "")
+		tblRes, err := fixture.library.CreateTable(wsCtx, jsontext.Value(`{"path":"/M3BoundSrc.data","fields":[{"name":"Title","kind":"text","primary":true}]}`), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -924,7 +924,7 @@ func TestF1BoardCountDistinctAndSkillDoc(t *testing.T) {
 		wsCtx := auth.WithPrincipal(fixture.ctx, &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin, Admin: true})
 		chatCtx := interactiveChatCtx(fixture.ctx, "chat_f1_distinct")
 
-		tblRes, err := fixture.workspace.CreateTable(wsCtx, jsontext.Value(`{
+		tblRes, err := fixture.library.CreateTable(wsCtx, jsontext.Value(`{
 			"path": "/data/f1-events.data",
 			"fields": [
 				{"name": "Name", "kind": "text", "primary": true},
@@ -936,7 +936,7 @@ func TestF1BoardCountDistinctAndSkillDoc(t *testing.T) {
 		}
 		tableID := tblRes.Items[0].NodeID
 		var ownerFieldID string
-		if err := fixture.store.WorkspaceRead(fixture.ctx, func(tx *db.WorkspaceTx) error {
+		if err := fixture.store.LibraryRead(fixture.ctx, func(tx *db.LibraryTx) error {
 			defRow, dErr := tx.Definition(tableID)
 			if dErr != nil {
 				return dErr
@@ -998,8 +998,8 @@ func TestF1BoardCountDistinctAndSkillDoc(t *testing.T) {
 			t.Fatalf("F1: PutBoard with op=median must fail with error listing countDistinct, got %v", err)
 		}
 
-		var legacyOKID, legacyBadID base.WorkspaceNodeID
-		if err := fixture.store.WorkspaceWrite(fixture.ctx, func(tx *db.WorkspaceTx) error {
+		var legacyOKID, legacyBadID base.LibraryNodeID
+		if err := fixture.store.LibraryWrite(fixture.ctx, func(tx *db.LibraryTx) error {
 			okNode, nErr := tx.CreateNode("/F1 Distinct Legacy", "dashboard", `{
 				"version": 1,
 				"widgets": [{"id":"w1","type":"kpi","title":"Distinct Owners","op":"countDistinct","tableID":"`+string(tableID)+`","fieldID":"`+ownerFieldID+`"}]
@@ -1089,7 +1089,7 @@ func TestF2BoardLenientReadAndStrictWrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := fixture.store.WorkspaceWrite(fixture.ctx, func(tx *db.WorkspaceTx) error {
+			if err := fixture.store.LibraryWrite(fixture.ctx, func(tx *db.LibraryTx) error {
 				return tx.SavePluginApproval(tc.name, auth.LocalAdmin, capsJSON, manifestJSON, diskDigest, row.Epoch, true)
 			}); err != nil {
 				t.Fatal(err)

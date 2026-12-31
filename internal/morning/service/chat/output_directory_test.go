@@ -55,7 +55,7 @@ func TestChatPluginDirectoryBindings(t *testing.T) {
 			}
 		}
 		delete(bundle.Manifest.Tools, "conflict")
-		if _, err := library.Read(chatWorkspaceContext(t), model.WorkspaceTarget{Path: "/Plugins/local-place"}); !workspaceMissing(err) {
+		if _, err := library.Read(chatLibraryContext(t), model.LibraryTarget{Path: "/Plugins/local-place"}); !libraryMissing(err) {
 			t.Fatalf("invalid manifest created pool: %v", err)
 		}
 		if _, err := packages.Install(ctx, bundle, ""); err != nil {
@@ -68,7 +68,7 @@ func TestChatPluginDirectoryBindings(t *testing.T) {
 		state := func() [2]int {
 			t.Helper()
 			var count [2]int
-			if err := dbtest.ReadConnection(t, handle).QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM workspace_nodes),(SELECT COUNT(*) FROM run_assignments)`).Scan(&count[0], &count[1]); err != nil {
+			if err := dbtest.ReadConnection(t, handle).QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM library_nodes),(SELECT COUNT(*) FROM run_assignments)`).Scan(&count[0], &count[1]); err != nil {
 				t.Fatal(err)
 			}
 			return count
@@ -80,7 +80,7 @@ func TestChatPluginDirectoryBindings(t *testing.T) {
 			t.Fatalf("Chat schema: %s %v", display, err)
 		}
 		for _, field := range []string{"archive", "destination"} {
-			_, err := catalog.Call(ctx, name, "", rawWorkspaceInput(t, map[string]any{"subject": "test", field: nil}))
+			_, err := catalog.Call(ctx, name, "", rawLibraryInput(t, map[string]any{"subject": "test", field: nil}))
 			if !tool.IsCorrectable(err) || !strings.Contains(err.Error(), field) {
 				t.Fatalf("explicit %s on an open schema: %v", field, err)
 			}
@@ -104,8 +104,8 @@ func TestChatPluginDirectoryBindings(t *testing.T) {
 		}
 		removePool := func() {
 			t.Helper()
-			if err := store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
-				node, err := tx.Node(model.WorkspaceTarget{Path: "/Plugins/local-place"})
+			if err := store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
+				node, err := tx.Node(model.LibraryTarget{Path: "/Plugins/local-place"})
 				if err != nil {
 					return err
 				}
@@ -126,7 +126,7 @@ func TestChatPluginDirectoryBindings(t *testing.T) {
 			}
 		}
 		missingPool()
-		chatWorkspacePatch(t, library, "*** Add Directory: /Plugins/local-place")
+		chatLibraryPatch(t, library, "*** Add Directory: /Plugins/local-place")
 		missingPool()
 		if _, err := packages.Install(manager, bundle, ""); !errors.Is(err, errors.ErrConflict) {
 			t.Fatalf("reinstall selected a namesake: %v", err)
@@ -140,9 +140,9 @@ func TestChatPluginDirectoryBindings(t *testing.T) {
 		}
 		output, err := catalog.Call(ctx, name, "", jsontext.Value(`{"subject":"test"}`))
 		var bound struct {
-			Destination model.WorkspaceTarget `json:"destination"`
-			Archive     model.WorkspaceTarget `json:"archive"`
-			Subject     string                `json:"subject"`
+			Destination model.LibraryTarget `json:"destination"`
+			Archive     model.LibraryTarget `json:"archive"`
+			Subject     string              `json:"subject"`
 		}
 		if err != nil || json.Unmarshal([]byte(output), &bound) != nil || bound.Destination.Ref == nil || bound.Destination.Ref.NodeID == prior.Pool.NodeID || bound.Destination.Ref.AdmissionPath != "/Plugins/local-place" || bound.Archive.Ref == nil || bound.Archive.Ref.NodeID != bound.Destination.Ref.NodeID || bound.Subject != "test" {
 			t.Fatalf("plugin received %s, error %v", output, err)
@@ -167,8 +167,8 @@ func TestChatPluginDirectoryBindings(t *testing.T) {
 			args := jsontext.Value(`{"subject":"test"}`)
 			out, err := catalog.Call(ctx, name, "", args)
 			var received struct {
-				X       model.WorkspaceTarget `json:"x"`
-				Subject string                `json:"subject"`
+				X       model.LibraryTarget `json:"x"`
+				Subject string              `json:"subject"`
 			}
 			if err != nil || json.Unmarshal([]byte(out), &received) != nil || received.Subject != "test" || received.X.Ref == nil || received.X.Ref.NodeID != bound.Destination.Ref.NodeID {
 				t.Fatalf("expected subject and baseline pool: %s, %v", out, err)
@@ -232,7 +232,7 @@ func TestChatPluginDirectoryBindings(t *testing.T) {
 		if _, err := catalog.Call(ctx, name, "", jsontext.Value(`{"subject":"write"}`)); err == nil {
 			t.Fatal("read-only script received write capability")
 		}
-		if _, err := library.Read(chatWorkspaceContext(t), model.WorkspaceTarget{Path: "/Plugins/local-place/attempt.md"}); !workspaceMissing(err) {
+		if _, err := library.Read(chatLibraryContext(t), model.LibraryTarget{Path: "/Plugins/local-place/attempt.md"}); !libraryMissing(err) {
 			t.Fatalf("read-only script wrote document: %v", err)
 		}
 	})

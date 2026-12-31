@@ -129,7 +129,7 @@ Package-relative `.data` table schema JSON files initialized automatically under
 
 ### 3.6 `ui` (`pages`, `panels`, `actions`, `server`)
 
-- `pages[]`: Standalone views at `/plugins/<pkg>/<id>`. Declare exactly one of `entry` (`.html`/`.ts`/`.tsx`) or `board` (`.json`), plus `id`, `title`, optional `titles`, `icon`, `assets`, `keepAlive`, `replaces` (`channel:<type>`, `entities`, or `workspace`), and `reference` (JSON Schema).
+- `pages[]`: Standalone views at `/plugins/<pkg>/<id>`. Declare exactly one of `entry` (`.html`/`.ts`/`.tsx`) or `board` (`.json`), plus `id`, `title`, optional `titles`, `icon`, `assets`, `keepAlive`, `replaces` (`channel:<type>`, `entities`, or `library`), and `reference` (JSON Schema).
 - `panels[]`: Embedded views with `id`, `slot`, `entry`, `title`, optional `titles`, `icon`, `assets`, `channelTypes`, `keepAlive`. Allowed `slot` values:
   - `channel.aside`, `entity.detail`, `table.view`, `dashboard.widget`, `record.detail`.
 - `actions[]`: Host menu/header actions with `id`, `placement`, `title`, optional `titles`, `icon`, `channelTypes`, and exactly one of `open` (a declared page or panel ID) or `run` (a `ui.server` handler name).

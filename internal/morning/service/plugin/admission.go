@@ -15,7 +15,7 @@ import (
 )
 
 type actionInputEdit struct {
-	targets map[string]model.WorkspaceBinding
+	targets map[string]model.LibraryBinding
 }
 
 func retainActionInput(snapshot *model.PluginSnapshot, input map[string]jsontext.Value, previous *model.BoundAutomationAction) (actionInputEdit, error) {
@@ -30,7 +30,7 @@ func retainActionInput(snapshot *model.PluginSnapshot, input map[string]jsontext
 	unchanged := func(name string) bool { return bytes.Equal(input[name], old[name]) }
 	snapshot.CallerSelectors = maps.Clone(previous.CallerSelectors)
 	maps.DeleteFunc(snapshot.CallerSelectors, func(name string, _ jsontext.Value) bool { return !unchanged(name) })
-	edit.targets = map[string]model.WorkspaceBinding{}
+	edit.targets = map[string]model.LibraryBinding{}
 	for name := range snapshot.Tool.Parameters {
 		if binding, ok := previous.Bindings[name]; ok && unchanged(name) {
 			edit.targets[name] = binding
@@ -42,7 +42,7 @@ func retainActionInput(snapshot *model.PluginSnapshot, input map[string]jsontext
 	return edit, nil
 }
 
-func (s *Service) checkLifecycle(ctx context.Context, tx *db.WorkspaceTx, snapshot model.PluginSnapshot) (model.PluginTool, bool, error) {
+func (s *Service) checkLifecycle(ctx context.Context, tx *db.LibraryTx, snapshot model.PluginSnapshot) (model.PluginTool, bool, error) {
 	var tool model.PluginTool
 	if _, err := morningtool.Administrator(ctx, morningtool.APIKeyAccounts(tx.APIKey)); err != nil {
 		return tool, false, err
@@ -82,11 +82,11 @@ func (s *Service) checkLifecycle(ctx context.Context, tx *db.WorkspaceTx, snapsh
 	return tool, packageRequiresPool(row, manifest), err
 }
 
-func boundNode(tx *db.WorkspaceTx, binding model.WorkspaceBinding, kind string) error {
+func boundNode(tx *db.LibraryTx, binding model.LibraryBinding, kind string) error {
 	if binding.NodeID == "" {
 		return ErrTargetMissing
 	}
-	node, err := tx.Node(model.WorkspaceTarget{Ref: &binding})
+	node, err := tx.Node(model.LibraryTarget{Ref: &binding})
 	if err != nil {
 		return missingTarget(err)
 	}
@@ -96,7 +96,7 @@ func boundNode(tx *db.WorkspaceTx, binding model.WorkspaceBinding, kind string) 
 	return nil
 }
 
-func checkBindings(tx *db.WorkspaceTx, snapshot *model.PluginSnapshot, tool model.PluginTool, requiresPool bool) error {
+func checkBindings(tx *db.LibraryTx, snapshot *model.PluginSnapshot, tool model.PluginTool, requiresPool bool) error {
 	if requiresPool || snapshot.Pool.NodeID != "" {
 		if err := boundNode(tx, snapshot.Pool, "directory"); err != nil {
 			return err
@@ -117,7 +117,7 @@ func checkBindings(tx *db.WorkspaceTx, snapshot *model.PluginSnapshot, tool mode
 		if err := boundNode(tx, binding, map[string]string{"file": "document", "table": "table", "outputDir": "directory"}[kind]); err != nil {
 			return err
 		}
-		raw, err := json.Marshal(model.WorkspaceTarget{Ref: &binding})
+		raw, err := json.Marshal(model.LibraryTarget{Ref: &binding})
 		if err != nil {
 			return err
 		}
@@ -147,7 +147,7 @@ func validateInputs(tool model.PluginTool, caller map[string]jsontext.Value) err
 	return agenttool.ValidateJSON(schema, raw)
 }
 
-func (s *Service) BindDestinations(ctx context.Context, tx *db.WorkspaceTx, cfg *model.RunConfig) error {
+func (s *Service) BindDestinations(ctx context.Context, tx *db.LibraryTx, cfg *model.RunConfig) error {
 	snapshot := cfg.Plugin
 	if snapshot == nil {
 		return errors.ErrInvalidArgument.New("Missing accepted function")
@@ -162,7 +162,7 @@ func (s *Service) BindDestinations(ctx context.Context, tx *db.WorkspaceTx, cfg 
 	if cfg.Invocation != nil {
 		args := cfg.Invocation.Arguments
 		for _, field := range []struct {
-			target *model.WorkspaceTarget
+			target *model.LibraryTarget
 			kind   string
 		}{{args.File, "document"}, {args.Table, "table"}, {args.OutputDir, "directory"}} {
 			if field.target == nil {

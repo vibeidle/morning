@@ -106,7 +106,7 @@ func TestKVPluginViewerKeyAndSharedVisibilityEvents(t *testing.T) {
 		})
 
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin, Admin: true})
-		keyACtx := auth.WithPrincipal(t.Context(), &auth.Principal{Kind: auth.APIKey, Subject: "key_a", APIKeyID: "key_a", WorkspaceRead: true})
+		keyACtx := auth.WithPrincipal(t.Context(), &auth.Principal{Kind: auth.APIKey, Subject: "key_a", APIKeyID: "key_a", LibraryRead: true})
 
 		if _, err := svc.PutKV(keyACtx, "plugin:team-board:u:key_a", "k1", "v1", 0); err != nil {
 			t.Fatal(err)
@@ -156,7 +156,7 @@ func TestKVPatchPartialSuccessCoalescedEventAndViewerKeyIsolation(t *testing.T) 
 			return model.PluginVisibilityAdmin, nil
 		})
 
-		keyACtx := auth.WithPrincipal(t.Context(), &auth.Principal{Kind: auth.APIKey, Subject: "key_a", APIKeyID: "key_a", WorkspaceRead: true})
+		keyACtx := auth.WithPrincipal(t.Context(), &auth.Principal{Kind: auth.APIKey, Subject: "key_a", APIKeyID: "key_a", LibraryRead: true})
 		scopeA := "plugin:team-board:u:key_a"
 
 		if _, err := svc.PutKV(keyACtx, scopeA, "k1", "v1", 0); err != nil {

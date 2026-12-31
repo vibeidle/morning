@@ -17,9 +17,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/service/ai"
 	"github.com/vibeidle/morning/internal/morning/service/apikey"
 	channelservice "github.com/vibeidle/morning/internal/morning/service/channel"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/morning/service/plugin"
 	scriptservice "github.com/vibeidle/morning/internal/morning/service/script"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/internal/morningcli/integration/testsource"
 	scriptdb "github.com/vibeidle/morning/internal/script/db"
@@ -92,8 +92,8 @@ func pluginServices(t *testing.T, store *db.Store, h *database.Handle, wrap func
 	}
 	f.s = windowFixture(t, h, store, manager, nil, &recordingPublisher{})
 	f.s.accounts = accounts
-	w := workspace.New(store, nil)
-	registry, err := agenttool.NewRegistry(morningtool.WorkspaceEntries(accounts, w))
+	w := library.New(store, nil)
+	registry, err := agenttool.NewRegistry(morningtool.LibraryEntries(accounts, w))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func pluginServices(t *testing.T, store *db.Store, h *database.Handle, wrap func
 	}
 	receipts := &morningtool.Late[morningtool.ScriptReceipts]{}
 	receipts.Set(runtime)
-	if err := registry.Register(morningtool.SystemEntries(accounts, morningtool.SystemServices{Workspace: w, Scripts: receipts})...); err != nil {
+	if err := registry.Register(morningtool.SystemEntries(accounts, morningtool.SystemServices{Library: w, Scripts: receipts})...); err != nil {
 		t.Fatal(err)
 	}
 	f.ctx = morningtool.WithAccess(t.Context(), morningtool.Access{Subject: auth.LocalAdmin, Management: true})

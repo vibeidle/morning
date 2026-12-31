@@ -26,19 +26,19 @@ func TestRunTraceAnalyzeOnlyIsNeverPrimary(t *testing.T) {
 		svc, wfStore, agentStore, _ := setupExecutionFixture(t, store, h)
 		now := sqltype.NormalizeTime(time.Now().Add(-5 * time.Second))
 
-		spyWS := &spyWorkspaceReader{
-			fn: func(_ context.Context, target model.WorkspaceTarget) (model.WorkspaceNodeView, error) {
-				var nodeID base.WorkspaceNodeID
+		spyWS := &spyLibraryReader{
+			fn: func(_ context.Context, target model.LibraryTarget) (model.LibraryNodeView, error) {
+				var nodeID base.LibraryNodeID
 				if target.Ref != nil {
 					nodeID = target.Ref.NodeID
 				}
-				return model.WorkspaceNodeView{
-					Node: model.WorkspaceNode{ID: nodeID, Kind: "document", Content: "# Preview Content"},
+				return model.LibraryNodeView{
+					Node: model.LibraryNode{ID: nodeID, Kind: "document", Content: "# Preview Content"},
 					Path: target.Path,
 				}, nil
 			},
 		}
-		svc.SetWorkspaceReader(spyWS)
+		svc.SetLibraryReader(spyWS)
 
 		cfgJSON, err := sqltype.EncodeJSON(model.RunConfig{
 			Name:   "Analyze Only Run",
@@ -51,7 +51,7 @@ func TestRunTraceAnalyzeOnlyIsNeverPrimary(t *testing.T) {
 		t.Run("run_facts_analyze_only_failed_run", func(t *testing.T) {
 			spyWS.reads.Store(0)
 			runID := base.NewRunID()
-			analyzeNodeID := base.NewWorkspaceNodeID()
+			analyzeNodeID := base.NewLibraryNodeID()
 			if err := wfStore.CreateRun(ctx, workflowmodel.Run{
 				ID: runID, OriginKind: model.RunOriginAPI, RunKind: model.RunKindAnalysis, Status: "running", Config: cfgJSON, StartedAt: now,
 			}); err != nil {
@@ -80,7 +80,7 @@ func TestRunTraceAnalyzeOnlyIsNeverPrimary(t *testing.T) {
 				t.Fatalf("ANALYZE must not be marked IsPrimary=true: %+v", tr.Artifacts[0])
 			}
 			if got := spyWS.reads.Load(); got != 0 {
-				t.Fatalf("ANALYZE-only trace performed %d workspace reads, want 0", got)
+				t.Fatalf("ANALYZE-only trace performed %d library reads, want 0", got)
 			}
 		})
 
@@ -91,7 +91,7 @@ func TestRunTraceAnalyzeOnlyIsNeverPrimary(t *testing.T) {
 			} {
 				spyWS.reads.Store(0)
 				runID := base.NewRunID()
-				analyzeNodeID := base.NewWorkspaceNodeID()
+				analyzeNodeID := base.NewLibraryNodeID()
 				if err := wfStore.CreateRun(ctx, workflowmodel.Run{
 					ID: runID, OriginKind: model.RunOriginAPI, RunKind: model.RunKindAnalysis, Status: "running", Config: cfgJSON, StartedAt: now,
 				}); err != nil {
@@ -120,7 +120,7 @@ func TestRunTraceAnalyzeOnlyIsNeverPrimary(t *testing.T) {
 					t.Fatalf("%s must not be marked IsPrimary=true: %+v", analyzePath, tr.Artifacts[0])
 				}
 				if got := spyWS.reads.Load(); got != 0 {
-					t.Fatalf("%s-only trace performed %d workspace reads, want 0", analyzePath, got)
+					t.Fatalf("%s-only trace performed %d library reads, want 0", analyzePath, got)
 				}
 			}
 		})
@@ -133,7 +133,7 @@ func TestRunTraceAnalyzeOnlyIsNeverPrimary(t *testing.T) {
 			} {
 				spyWS.reads.Store(0)
 				runID := base.NewRunID()
-				analyzeNodeID := base.NewWorkspaceNodeID()
+				analyzeNodeID := base.NewLibraryNodeID()
 				if err := wfStore.CreateRun(ctx, workflowmodel.Run{
 					ID: runID, OriginKind: model.RunOriginAPI, RunKind: model.RunKindAnalysis, Status: "running", Config: cfgJSON, StartedAt: now,
 				}); err != nil {
@@ -177,7 +177,7 @@ func TestRunTraceAnalyzeOnlyIsNeverPrimary(t *testing.T) {
 					t.Fatalf("legacy %s artifact must not be marked IsPrimary=true: %+v", analyzePath, tr.Artifacts[0])
 				}
 				if got := spyWS.reads.Load(); got != 0 {
-					t.Fatalf("legacy %s-only trace performed %d workspace reads, want 0", analyzePath, got)
+					t.Fatalf("legacy %s-only trace performed %d library reads, want 0", analyzePath, got)
 				}
 			}
 		})
@@ -185,8 +185,8 @@ func TestRunTraceAnalyzeOnlyIsNeverPrimary(t *testing.T) {
 		t.Run("legacy_doc_write_formal_report_not_shadowed_by_later_analyze_md", func(t *testing.T) {
 			spyWS.reads.Store(0)
 			runID := base.NewRunID()
-			reportNodeID := base.NewWorkspaceNodeID()
-			analyzeNodeID := base.NewWorkspaceNodeID()
+			reportNodeID := base.NewLibraryNodeID()
+			analyzeNodeID := base.NewLibraryNodeID()
 			const reportPath = "/collections/Telegram/LongGroup/reports/2026-12-29_weekly"
 			const analyzePath = "/collections/Telegram/LongGroup/ANALYZE.MD"
 

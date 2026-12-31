@@ -369,9 +369,9 @@ func (s *Service) ResolveViewPackage(ctx context.Context, name string) (model.Pl
 	if row.IsLiveDirectory() {
 		s.renewWatch(name)
 	}
-	tableIDs := map[base.WorkspaceNodeID]bool{}
+	tableIDs := map[base.LibraryNodeID]bool{}
 	if s.store != nil {
-		err = s.store.WorkspaceRead(admitted.ctx, func(tx *db.WorkspaceTx) error {
+		err = s.store.LibraryRead(admitted.ctx, func(tx *db.LibraryTx) error {
 			bindings, err := tx.PluginTemplates(name, "")
 			if err != nil {
 				return err
@@ -705,7 +705,7 @@ func parseViewReference(name, expectedPageID, reference string, ui *model.Plugin
 			return nil, errors.ErrInvalidArgument.New("Invalid plugin view path segment")
 		}
 	}
-	if len(parts) < 4 || parts[0] != name || parts[1] != "pages" || !uiIDPattern.MatchString(parts[2]) || base.WorkspaceNodeID(parts[3]).Validate() != nil {
+	if len(parts) < 4 || parts[0] != name || parts[1] != "pages" || !uiIDPattern.MatchString(parts[2]) || base.LibraryNodeID(parts[3]).Validate() != nil {
 		return nil, errors.ErrInvalidArgument.New("Invalid plugin, page or pool in view reference")
 	}
 	pageID := parts[2]
@@ -732,15 +732,15 @@ func parseViewReference(name, expectedPageID, reference string, ui *model.Plugin
 	} else if len(segments) != 0 {
 		return nil, errors.ErrInvalidArgument.New("Package page does not declare a parameterized view reference")
 	}
-	return &model.PluginViewReference{PageID: pageID, PoolNodeID: base.WorkspaceNodeID(parts[3]), Segments: segments}, nil
+	return &model.PluginViewReference{PageID: pageID, PoolNodeID: base.LibraryNodeID(parts[3]), Segments: segments}, nil
 }
 
 func (s *Service) checkViewPool(ctx context.Context, row model.PluginPackage, reference *model.PluginViewReference) error {
-	return s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+	return s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 		if row.PoolNodeID == "" {
 			return ErrTargetMissing
 		}
-		node, err := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: row.PoolNodeID}})
+		node, err := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: row.PoolNodeID}})
 		if err != nil {
 			return missingTarget(err)
 		}

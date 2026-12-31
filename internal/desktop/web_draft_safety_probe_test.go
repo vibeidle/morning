@@ -249,8 +249,8 @@ func TestWebDraftSafetyProbe(t *testing.T) {
 	defer client.CloseIdleConnections()
 
 	reqID := func(int) string { return uuid.Must(uuid.NewV7()).String() }
-	probeAPIRequest(t, client, http.MethodPost, "workspace/files/apply-patch", fmt.Sprintf("*** Begin Patch\n*** Request ID: %s\n*** Add Directory: /Probe1040\n*** End Patch\n", reqID(1)))
-	created := probeAPIRequest(t, client, http.MethodPost, "workspace/tables", map[string]any{
+	probeAPIRequest(t, client, http.MethodPost, "library/files/apply-patch", fmt.Sprintf("*** Begin Patch\n*** Request ID: %s\n*** Add Directory: /Probe1040\n*** End Patch\n", reqID(1)))
+	created := probeAPIRequest(t, client, http.MethodPost, "library/tables", map[string]any{
 		"requestID": reqID(2),
 		"path":      "/Probe1040/Customers.data",
 		"name":      "Customers",
@@ -260,7 +260,7 @@ func TestWebDraftSafetyProbe(t *testing.T) {
 		},
 	})
 	tableID := created["items"].([]any)[0].(map[string]any)["nodeID"].(string)
-	table := probeAPIRequest(t, client, http.MethodGet, "workspace/tables/"+tableID, nil)
+	table := probeAPIRequest(t, client, http.MethodGet, "library/tables/"+tableID, nil)
 	var nameFieldID, amountFieldID string
 	for _, rawField := range table["fields"].([]any) {
 		field := rawField.(map[string]any)
@@ -275,7 +275,7 @@ func TestWebDraftSafetyProbe(t *testing.T) {
 	for i := range 6 {
 		rowsBody[i] = map[string]any{nameFieldID: fmt.Sprintf("Customer %d", i+1), amountFieldID: (i + 1) * 100}
 	}
-	inserted := probeAPIRequest(t, client, http.MethodPost, "workspace/tables/"+tableID+"/rows", map[string]any{
+	inserted := probeAPIRequest(t, client, http.MethodPost, "library/tables/"+tableID+"/rows", map[string]any{
 		"requestID":        reqID(3),
 		"ifDefinitionETag": table["definitionETag"],
 		"rows":             rowsBody,
@@ -283,7 +283,7 @@ func TestWebDraftSafetyProbe(t *testing.T) {
 	row5ID := inserted["items"].([]any)[4].(map[string]any)["rowID"].(string)
 	row6ID := inserted["items"].([]any)[5].(map[string]any)["rowID"].(string)
 
-	if err := window.Page().LoadURL(webPreviewOrigin + "/workspace?nodeID=" + tableID); err != nil {
+	if err := window.Page().LoadURL(webPreviewOrigin + "/library?nodeID=" + tableID); err != nil {
 		t.Fatal(err)
 	}
 	cellSel := fmt.Sprintf(`[role=gridcell][data-row=%q][data-field=%q]`, row5ID, nameFieldID)
@@ -373,7 +373,7 @@ func TestWebDraftSafetyProbe(t *testing.T) {
 
 	freshClient := socketClient(home)
 	defer freshClient.CloseIdleConnections()
-	stored := probeAPIRequest(t, freshClient, http.MethodPost, "workspace/tables/"+tableID+"/rows/query", map[string]any{
+	stored := probeAPIRequest(t, freshClient, http.MethodPost, "library/tables/"+tableID+"/rows/query", map[string]any{
 		"rows":   []string{row5ID},
 		"fields": []string{nameFieldID},
 	})

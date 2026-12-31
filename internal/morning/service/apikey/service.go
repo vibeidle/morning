@@ -131,7 +131,7 @@ func (s *Service) Update(ctx context.Context, key *model.APIKey) (*model.APIKey,
 	if existing.ReadOnly {
 		return nil, errors.ErrConflict.New("Environment-managed keys are read-only.")
 	}
-	if err := s.db.UpdateAPIKeyFields(ctx, key.ID, map[string]any{"admin": key.Admin, "name": key.Name, "status": key.Status, "channel_permissions": key.ChannelPermissions, "all_channels": key.AllChannels, "all_channels_read_only": key.AllChannelsReadOnly, "channel_access": key.ChannelAccess, "morning_access": key.MorningAccess, "workspace_read": key.WorkspaceRead}); err != nil {
+	if err := s.db.UpdateAPIKeyFields(ctx, key.ID, map[string]any{"admin": key.Admin, "name": key.Name, "status": key.Status, "channel_permissions": key.ChannelPermissions, "all_channels": key.AllChannels, "all_channels_read_only": key.AllChannelsReadOnly, "channel_access": key.ChannelAccess, "morning_access": key.MorningAccess, "library_read": key.LibraryRead}); err != nil {
 		return nil, err
 	}
 	s.notifyChanges()
@@ -288,7 +288,7 @@ func (s *Service) validateScope(ctx context.Context, key *model.APIKey) error {
 			return err
 		}
 	}
-	if key.Admin && (key.AllChannels || len(grants) > 0 || key.AllChannelsReadOnly || key.ChannelAccess || key.MorningAccess || key.WorkspaceRead) {
+	if key.Admin && (key.AllChannels || len(grants) > 0 || key.AllChannelsReadOnly || key.ChannelAccess || key.MorningAccess || key.LibraryRead) {
 		return errors.ErrInvalidArgument.New("Admin keys imply all permissions; Channel scope and grants must be unset.")
 	}
 	if key.AllChannels && len(grants) != 0 {
@@ -345,7 +345,7 @@ func (s *Service) Initialize(ctx context.Context, override string) (base.APIKeyI
 			case err == nil:
 				err = s.db.UpdateAPIKeyFields(ctx, key.ID, map[string]any{
 					"admin": true, "read_only": true, "status": model.APIKeyStatusActive,
-					"channel_permissions": "[]", "all_channels": false, "all_channels_read_only": false, "channel_access": false, "morning_access": false, "workspace_read": false,
+					"channel_permissions": "[]", "all_channels": false, "all_channels_read_only": false, "channel_access": false, "morning_access": false, "library_read": false,
 				})
 			}
 			if err != nil {

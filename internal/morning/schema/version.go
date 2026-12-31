@@ -17,7 +17,10 @@ import (
 // Revision 5 adds icon_json on channels and peer_channel_offers and incoming_icon_json on channel_ownership_claims.
 // Revision 6 adds description and tags on workspace_nodes, origin_kind and origin_channel_id on files,
 // backfills workspace_nodes.updated_at for tables, and introduces TableFieldConfig.Display.
-const CurrentVersion int64 = 6
+// Revision 7 renames workspace_* tables/indexes and apikeys.workspace_read to library_* / library_read,
+// migrates kv_store people_groups_workspace_refs_v1 to people_groups_library_refs_v1,
+// rewrites stored workspace:// links to library://, and migrates plugin replacementOrder["workspace"] to "library".
+const CurrentVersion int64 = 7
 
 // Revision records the registered schema fingerprint for a numbered schema version.
 type Revision struct {
@@ -58,6 +61,11 @@ var revisions = []Revision{
 		Version:  6,
 		SQLite:   "2de56d163b4657ec9d88e8fbaa12b3e73851505184d95f8b0850ab8527a36ae4",
 		Postgres: "f4691105cc68562b532f7958fc9da549ab4e10479865f939ed6d8f7bf008924f",
+	},
+	{
+		Version:  7,
+		SQLite:   "c5d9a9a55ae1115119f9ba6672b355bbe2a218511f5a87af4ce3b556180f8d27",
+		Postgres: "a6b0f81f6d912902e730b32a4066ea142b2846bb7a68f8d4e8f244889181bc5f",
 	},
 }
 

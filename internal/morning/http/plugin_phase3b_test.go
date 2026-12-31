@@ -93,7 +93,7 @@ func TestPhase3BHTTPAuthoringForkUndoPinMountsAndBindingRequired(t *testing.T) {
 			t.Fatalf("PATCH config: %d %s", w.Code, w.Body.String())
 		}
 
-		if w := do(http.MethodPost, "/api/v1/workspace/tables/"+tableID+"/rows/query", `{"limit":10}`, "plugin:sales-board"); w.Code != http.StatusOK {
+		if w := do(http.MethodPost, "/api/v1/library/tables/"+tableID+"/rows/query", `{"limit":10}`, "plugin:sales-board"); w.Code != http.StatusOK {
 			t.Fatalf("expected 200 with library.read permission, got %d %s", w.Code, w.Body.String())
 		}
 

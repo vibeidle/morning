@@ -44,7 +44,7 @@ func TestScanDetectsAllSevenCategoriesAndDomains(t *testing.T) {
 		Manifest: ManifestSummary{
 			Permissions: []string{"exec"},
 			Hooks:       []string{"tool.before"},
-			Replaces:    []string{"workspace"},
+			Replaces:    []string{"library"},
 			Skills:      []string{"helper"},
 		},
 		Files: map[string][]byte{

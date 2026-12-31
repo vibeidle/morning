@@ -167,15 +167,15 @@ func TestIdentityLastNameSnapshotSyncAndKindFreeze(t *testing.T) {
 		}
 
 		var projected map[string]model.IdentityDetails
-		if err := s.WorkspaceRead(ctx, func(w *db.WorkspaceTx) error {
+		if err := s.LibraryRead(ctx, func(w *db.LibraryTx) error {
 			var err error
-			projected, err = w.WorkspaceIdentitiesByURI([]string{contactURI, groupURI})
+			projected, err = w.LibraryIdentitiesByURI([]string{contactURI, groupURI})
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if projected[contactURI].Name != "张三-新名" || projected[groupURI].Name != "VIP核心群" {
-			t.Fatalf("WorkspaceIdentitiesByURI fallback failed: %+v", projected)
+			t.Fatalf("LibraryIdentitiesByURI fallback failed: %+v", projected)
 		}
 
 		oppositeKindURI := uri.FormatIdentityURI(string(ch.ID), model.IdentityKindGroup, "dc_zhangsan")

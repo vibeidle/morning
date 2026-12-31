@@ -63,8 +63,8 @@ func TestAssembledAppViewerCallablePrivilegedPlugin(t *testing.T) {
 		}
 
 		keyRec := doRequest(http.MethodPost, "/api/v1/apikeys", map[string]any{
-			"name":          "viewer-m5",
-			"workspaceRead": true,
+			"name":        "viewer-m5",
+			"libraryRead": true,
 		}, "", "")
 		if keyRec.Code != http.StatusCreated {
 			t.Fatalf("create viewer api key: %d %s", keyRec.Code, keyRec.Body.String())

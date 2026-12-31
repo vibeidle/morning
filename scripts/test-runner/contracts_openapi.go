@@ -382,7 +382,7 @@ func checkOpenAPINamingAndCategories(root string) error {
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		return err
 	}
-	want := []string{"General", "Authentication", "APIKey", "Morning chat", "Channel", "Channel access", "Outbox", "Webhook", "File", "Workspace", "Entity", "Automation", "Run", "Agent session", "Skill", "Tool", "Model", "System"}
+	want := []string{"General", "Authentication", "APIKey", "Morning chat", "Channel", "Channel access", "Outbox", "Webhook", "File", "Library", "Entity", "Automation", "Run", "Agent session", "Skill", "Tool", "Model", "System"}
 	names := make([]string, 0, len(spec.Tags))
 	for _, tag := range spec.Tags {
 		names = append(names, tag.Name)
@@ -606,7 +606,7 @@ func checkHostResourceContract(root string) error {
 		}
 	}
 	for path := range spec.Paths {
-		if strings.HasPrefix(path, "/api/v1/workspace/progress/") || strings.HasPrefix(path, "/api/v1/analysis/") {
+		if strings.HasPrefix(path, "/api/v1/library/progress/") || strings.HasPrefix(path, "/api/v1/analysis/") {
 			return fmt.Errorf("removed analysis endpoint: %s", path)
 		}
 	}
@@ -619,12 +619,12 @@ func checkHostResourceContract(root string) error {
 			} `json:"content"`
 		} `json:"requestBody"`
 	}
-	if err := json.Unmarshal(spec.Paths["/api/v1/workspace/batches"]["post"], &batch); err != nil {
-		return fmt.Errorf("workspace batch request: %w", err)
+	if err := json.Unmarshal(spec.Paths["/api/v1/library/batches"]["post"], &batch); err != nil {
+		return fmt.Errorf("library batch request: %w", err)
 	}
 	body := spec.Components.Schemas[strings.TrimPrefix(batch.RequestBody.Content["application/json"].Schema.Ref, "#/components/schemas/")]
 	if body.Properties["items"] == nil || body.Properties["progress"] != nil || string(body.AdditionalProperties) != "false" {
-		return fmt.Errorf("neutral workspace batch must accept items and reject progress")
+		return fmt.Errorf("neutral library batch must accept items and reject progress")
 	}
 	for name, fields := range map[string][]string{
 		"IdentityDetailResp":         {"identityURI", "name", "kind", "channelID", "sourceID", "refCount"},

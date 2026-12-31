@@ -431,7 +431,7 @@ func (s *Service) syncWatchedPackage(ctx context.Context, name string, sig dirSi
 		}
 		var botStops []db.BotDisableTxResult
 		autoRefresh := s.autoApproveEnabled() && b.Manifest.HasPermission(model.PluginPermExec)
-		reloadDB := func(tx *db.WorkspaceTx) error {
+		reloadDB := func(tx *db.LibraryTx) error {
 			persisted, pErr := tx.PluginPackage(row.Name)
 			if pErr != nil {
 				return pErr
@@ -463,14 +463,14 @@ func (s *Service) syncWatchedPackage(ctx context.Context, name string, sig dirSi
 		}
 		var writeErr error
 		if len(b.Manifest.Templates) == 0 {
-			writeErr = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+			writeErr = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 				if _, err := installedPool(tx, row, false); err != nil {
 					return err
 				}
 				return reloadDB(tx)
 			})
 		} else {
-			writeErr = s.publishTemplates(ctx, b, row.PoolNodeID, false, func(tx *db.WorkspaceTx, pool base.WorkspaceNodeID) error {
+			writeErr = s.publishTemplates(ctx, b, row.PoolNodeID, false, func(tx *db.LibraryTx, pool base.LibraryNodeID) error {
 				row.PoolNodeID = pool
 				return reloadDB(tx)
 			})

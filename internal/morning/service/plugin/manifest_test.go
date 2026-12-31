@@ -503,11 +503,18 @@ func TestValidatePhase2UIAndReplaces(t *testing.T) {
 			valid: true,
 		},
 		{
-			name: "valid replaces workspace",
+			name: "valid replaces library",
+			ui: &model.PluginUI{
+				Pages: []model.PluginUIPage{{ID: "main", Entry: "index.html", Title: "Main", Replaces: "library"}},
+			},
+			valid: true,
+		},
+		{
+			name: "reject replaces workspace",
 			ui: &model.PluginUI{
 				Pages: []model.PluginUIPage{{ID: "main", Entry: "index.html", Title: "Main", Replaces: "workspace"}},
 			},
-			valid: true,
+			valid: false,
 		},
 		{
 			name: "reject replaces /assistant",

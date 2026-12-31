@@ -139,11 +139,11 @@ func TestDevValidationErrorVisibility(t *testing.T) {
 			{"doc.search/default", false, func(ctx context.Context) (any, error) {
 				return f.catalog.Call(ctx, "doc.search", "", jsontext.Value(`{"q":"南京 API"}`))
 			}},
-			{"Workspace/plugin", false, func(ctx context.Context) (any, error) {
-				return f.workspace.Search(ctx, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}})
+			{"Library/plugin", false, func(ctx context.Context) (any, error) {
+				return f.library.Search(ctx, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}})
 			}},
-			{"Workspace/default", false, func(ctx context.Context) (any, error) {
-				return f.workspace.Search(ctx, model.ContentSearch{Query: "南京 API"})
+			{"Library/default", false, func(ctx context.Context) (any, error) {
+				return f.library.Search(ctx, model.ContentSearch{Query: "南京 API"})
 			}},
 		}
 		baseline := map[string]any{}

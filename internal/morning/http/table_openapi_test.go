@@ -17,7 +17,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/docs"
 	"github.com/vibeidle/morning/internal/morning/model"
-	"github.com/vibeidle/morning/internal/morning/service/workspace/table"
+	"github.com/vibeidle/morning/internal/morning/service/library/table"
 	"github.com/vibeidle/morning/pkg/database"
 )
 
@@ -41,7 +41,7 @@ func TestTableOpenAPIFieldInputs(t *testing.T) {
 	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
 		fixture := newTablePortFixture(t, store, handle)
 		create := tableWire{"path": "/data/bad.data", "fields": []tableWire{{"name": "Amount", "kind": "number", "config": tableWire{"roundDigits": 2}}}}
-		rejected := portDecode[model.WorkspaceWriteResult](t, fixture.resource(t, "POST", "/tables", create))
+		rejected := portDecode[model.LibraryWriteResult](t, fixture.resource(t, "POST", "/tables", create))
 		if rejected.Error == nil || rejected.Error.Code != "invalid_config" {
 			t.Fatal(rejected)
 		}
@@ -51,7 +51,7 @@ func TestTableOpenAPIFieldInputs(t *testing.T) {
 			return tableWire{"ifDefinitionETag": table.DefinitionETag, "optionOps": []tableWire{op}}
 		}
 		add := patch(tableWire{"op": "add", "name": "New", "before": nil})
-		fixture.http(t, "PATCH", "/workspace"+path+"/fields/Stage", add, "", "synthetic", 400)
+		fixture.http(t, "PATCH", "/library"+path+"/fields/Stage", add, "", "synthetic", 400)
 		check(t, "TablePatchFieldReq", add, false)
 		add = patch(tableWire{"op": "add", "name": "New"})
 		check(t, "TablePatchFieldReq", add, true)
@@ -85,7 +85,7 @@ func TestTableOpenAPIResponses(t *testing.T) {
 	}](t, raw)
 	validate := func(t *testing.T, route, verb string, wire jsontext.Value) {
 		t.Helper()
-		properties := doc.Paths["/api/v1/workspace"+route][verb].Responses["200"].Content["application/json"].Schema
+		properties := doc.Paths["/api/v1/library"+route][verb].Responses["200"].Content["application/json"].Schema
 		schema := make(map[string]jsontext.Value, len(properties)+1)
 		maps.Copy(schema, properties)
 		schema["components"] = doc.Components
@@ -100,9 +100,9 @@ func TestTableOpenAPIResponses(t *testing.T) {
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		f := newTablePortFixture(t, store, h)
 		path, create := f.create(t, tableWire{"path": "/data/generated.data"})
-		view := "/workspace" + path
+		view := "/library" + path
 		validate(t, "/tables/{id}", "get", f.envelope(t, "GET", view, nil, "", "synthetic", 200))
-		for _, input := range []tableWire{{"fields": []string{}, "view": create.DefaultViewID}, {"rows": []any{base.NewWorkspaceRowID()}}, {"aggregate": []tableWire{{"op": "count", "name": "n"}}}} {
+		for _, input := range []tableWire{{"fields": []string{}, "view": create.DefaultViewID}, {"rows": []any{base.NewLibraryRowID()}}, {"aggregate": []tableWire{{"op": "count", "name": "n"}}}} {
 			validate(t, "/tables/{id}/rows/query", "post", f.envelope(t, "POST", view+"/rows/query", input, "", "synthetic", 200))
 		}
 		validate(t, "/tables/{id}/rows/window", "post", f.envelope(t, "POST", view+"/rows/window", tableWire{"view": create.DefaultViewID, "offset": 0, "limit": 10}, "", "synthetic", 200))

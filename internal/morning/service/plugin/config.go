@@ -412,7 +412,7 @@ func (s *Service) ViewConfig(ctx context.Context, name string) (model.PluginView
 	}
 	var templates map[string]string
 	if s.store != nil && len(manifest.Templates) > 0 {
-		_ = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+		_ = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 			bindings, bErr := tx.PluginTemplates(row.Name, "")
 			if bErr != nil || len(bindings) == 0 {
 				return bErr
@@ -583,7 +583,7 @@ func (s *Service) setConfig(ctx context.Context, name string, rawConfig jsontext
 			return model.PluginConfig{}, err
 		}
 	}
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		if embedded != nil {
 			current, err := tx.PluginPackage(name)
 			if errors.Is(err, errors.ErrNotFound) {

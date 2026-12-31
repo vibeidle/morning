@@ -346,7 +346,7 @@ var permissionExemptOperations = map[string]bool{
 }
 
 // standardWriteAllowlist is the explicit default-deny allowlist of non-read-only operations
-// permitted in standard mode (internal Library workspace, entity annotations, skills, chat
+// permitted in standard mode (internal Library library, entity annotations, skills, chat
 // session housekeeping, outbound drafting, local text file upload, and bounded analysis).
 // Everything else (outbound sending/approving, automations, background run control, exec,
 // HTTP tools, webhooks, system/model/admin config, secret questions, non-read-only Channel

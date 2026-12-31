@@ -1,4 +1,4 @@
-// Package lexical owns the pinned host analyzer shared by workspace and catalog search.
+// Package lexical owns the pinned host analyzer shared by library and catalog search.
 package lexical
 
 import (

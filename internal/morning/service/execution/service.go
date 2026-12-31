@@ -40,7 +40,7 @@ type Service struct {
 	scripts          *scriptdb.Store
 	publisher        Publisher
 	activeRunOutputs func(base.RunID) []model.RunOutput
-	workspace        WorkspaceReader
+	library          LibraryReader
 }
 
 // New injects initialized execution resources and the temporary execution acceptor.

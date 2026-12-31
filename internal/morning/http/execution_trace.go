@@ -336,12 +336,12 @@ func traceArtifactsResp(items []model.RunArtifact) []TraceArtifactResp {
 			IsPrimary:    item.IsPrimary,
 			Deleted:      item.Deleted,
 			Content:      item.Content,
-			Refs:         workspaceRefsResponse(item.Refs),
+			Refs:         libraryRefsResponse(item.Refs),
 		}
 		if len(item.Links) > 0 {
-			art.Links = make([]WorkspaceLinkResp, 0, len(item.Links))
+			art.Links = make([]LibraryLinkResp, 0, len(item.Links))
 			for _, link := range item.Links {
-				art.Links = append(art.Links, workspaceoutWorkspaceLink(link))
+				art.Links = append(art.Links, libraryoutLibraryLink(link))
 			}
 		}
 		out = append(out, art)

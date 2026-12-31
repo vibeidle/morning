@@ -212,7 +212,7 @@ func (s *Service) StartRun(ctx context.Context, raw jsontext.Value) (jsontext.Va
 	if err != nil {
 		return nil, err
 	}
-	row, err := s.admissions.AdmitOneOff(ctx, model.RunAssignment{ID: runID, AutomationID: automationID, BotID: string(botID), BotStopEpoch: botStopEpoch, Lane: string(runID), Subject: access.Subject, RequestKey: id.key, InputDigest: id.digest, Config: config, OriginKind: origin.Kind}, func(ctx context.Context, tx *db.WorkspaceTx, cfg *model.RunConfig) error {
+	row, err := s.admissions.AdmitOneOff(ctx, model.RunAssignment{ID: runID, AutomationID: automationID, BotID: string(botID), BotStopEpoch: botStopEpoch, Lane: string(runID), Subject: access.Subject, RequestKey: id.key, InputDigest: id.digest, Config: config, OriginKind: origin.Kind}, func(ctx context.Context, tx *db.LibraryTx, cfg *model.RunConfig) error {
 		if creator.ServerHandler == "" {
 			t, requiresPool, err := s.checkLifecycle(ctx, tx, creator)
 			if err != nil {
@@ -240,7 +240,7 @@ func (s *Service) Check(ctx context.Context, snapshot model.PluginSnapshot) erro
 	if err != nil {
 		return err
 	}
-	return s.store.WorkspaceSnapshot(ctx, func(tx *db.WorkspaceTx) error {
+	return s.store.LibrarySnapshot(ctx, func(tx *db.LibraryTx) error {
 		return checkBindings(tx, &snapshot, snapshot.Tool, packageRequiresPool(row, manifest))
 	})
 }

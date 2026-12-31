@@ -19,7 +19,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/analyze"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/workflow"
 	workflowdb "github.com/vibeidle/morning/internal/workflow/db"
 	execution "github.com/vibeidle/morning/internal/workflow/model"
@@ -34,7 +34,7 @@ func TestAnalyzeReduceV09WaveA_ACA2_FlatWeightAuditAndCleanup(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			chID := base.NewChannelID()
 			const sessID = "grp_flat_reduce"
 			tablePath := "/collections/WeChat/V09/FlatReduce"
@@ -171,7 +171,7 @@ func TestAnalyzeReduceV09WaveA_ACA2_FlatWeightAuditAndCleanup(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 
 			for _, tc := range []struct {
 				name    string
@@ -239,7 +239,7 @@ func TestAnalyzeReduceV09WaveA_ACA3_WeightFieldNameEverywhere(t *testing.T) {
 
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		chID := base.NewChannelID()
 		const sessID = "grp_wname"
 		tablePath := "/collections/WeChat/V09/WeightName"
@@ -417,7 +417,7 @@ func TestAnalyzeReduceV09WaveA_ACA3_ProgressIncludesConsolidateAndMerge(t *testi
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			tablePath := "/collections/Test/V09ProgFast"
 			body := fmt.Sprintf(`{"path":%q,"fields":[{"name":"Topic","kind":"text","primary":true}]}`, tablePath)
 			if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
@@ -483,7 +483,7 @@ func TestAnalyzeReduceV09WaveA_ACA3_ProgressIncludesConsolidateAndMerge(t *testi
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			tablePath := "/collections/Test/V09ProgMerge"
 			body := fmt.Sprintf(`{"path":%q,"fields":[{"name":"Topic","kind":"text","primary":true},{"name":"Body","kind":"text"}]}`, tablePath)
 			if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
@@ -601,7 +601,7 @@ func TestAnalyzeReduceV09WaveA_ACA3_ProgressIncludesConsolidateAndMerge(t *testi
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			tablePath := "/collections/Test/V09ProgEmptyValid"
 			body := fmt.Sprintf(`{"path":%q,"fields":[{"name":"Topic","kind":"text","primary":true},{"name":"Body","kind":"text"}]}`, tablePath)
 			if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
@@ -674,7 +674,7 @@ func TestAnalyzeReduceV09WaveA_ACA3_EvidenceRoundRobinFirstMidLast(t *testing.T)
 
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-		ws := workspace.New(store, nil)
+		ws := library.New(store, nil)
 		chID := base.NewChannelID()
 		const sessID = "grp_ev"
 		tablePath := "/collections/WeChat/V09/EvidenceRR"
@@ -764,7 +764,7 @@ func TestAnalyzeReduceV09WaveA_ACA3_CandidatesCondensedVsDropped(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			tablePath := "/collections/Test/V09MergeCondense"
 			body := fmt.Sprintf(`{"path":%q,"fields":[{"name":"Topic","kind":"text","primary":true},{"name":"Body","kind":"text"}]}`, tablePath)
 			if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {
@@ -860,7 +860,7 @@ func TestAnalyzeReduceV09WaveA_ACA3_CandidatesCondensedVsDropped(t *testing.T) {
 		t.Parallel()
 		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 			adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin})
-			ws := workspace.New(store, nil)
+			ws := library.New(store, nil)
 			tablePath := "/collections/Test/V09MergeTruncate"
 			body := fmt.Sprintf(`{"path":%q,"fields":[{"name":"Topic","kind":"text","primary":true},{"name":"Body","kind":"text"}]}`, tablePath)
 			if res, err := ws.CreateTable(adminCtx, jsontext.Value(body), ""); err != nil || res.Status != "committed" {

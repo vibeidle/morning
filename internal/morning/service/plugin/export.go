@@ -64,11 +64,11 @@ type exportTableDefinition struct {
 
 func serializeLiveTableTemplate(
 	def model.TableDefinition,
-	templatePathByNode map[base.WorkspaceNodeID]string,
+	templatePathByNode map[base.LibraryNodeID]string,
 	tplPath string,
 ) ([]byte, []string, error) {
 	var warnings []string
-	fieldNameByID := make(map[base.WorkspaceFieldID]string, len(def.Fields))
+	fieldNameByID := make(map[base.LibraryFieldID]string, len(def.Fields))
 	for _, f := range def.Fields {
 		fieldNameByID[f.ID] = f.Name
 	}
@@ -228,7 +228,7 @@ func boardSymbolicTargetKey(ref boardSymbolicRef) string {
 func generalizeBoardForExport(
 	pageID string,
 	rawBoard []byte,
-	targetsByNode map[base.WorkspaceNodeID]tableGeneralizationTarget,
+	targetsByNode map[base.LibraryNodeID]tableGeneralizationTarget,
 	targetsBySymbol map[string]tableGeneralizationTarget,
 ) ([]byte, []string, error) {
 	doc, err := parseBoardDocument(rawBoard)
@@ -256,7 +256,7 @@ func generalizeBoardForExport(
 					matchedTarget = &tCopy
 				}
 			} else if idStr, isStr := decodeJSONString(rawTable); isStr && strings.TrimSpace(idStr) != "" {
-				tid := base.WorkspaceNodeID(idStr)
+				tid := base.LibraryNodeID(idStr)
 				if target, found := targetsByNode[tid]; found {
 					refBytes, _ := json.Marshal(target.ref)
 					cloned["tableID"] = jsontext.Value(refBytes)
@@ -290,7 +290,7 @@ func generalizeBoardForExport(
 					return jsontext.Value(refBytes)
 				}
 			}
-			if base.WorkspaceFieldID(fid).Validate() == nil {
+			if base.LibraryFieldID(fid).Validate() == nil {
 				warnings = append(warnings, fmt.Sprintf("board %s widget %q %s references hardcoded local field %s which could not be generalized", pageID, widgetTitle, role, fid))
 			}
 			return rawField
@@ -458,7 +458,7 @@ func (s *Service) ExportPackage(ctx context.Context, name, format string) (model
 
 	var warnings []string
 	var regenerated []string
-	targetsByNode := map[base.WorkspaceNodeID]tableGeneralizationTarget{}
+	targetsByNode := map[base.LibraryNodeID]tableGeneralizationTarget{}
 	targetsBySymbol := map[string]tableGeneralizationTarget{}
 
 	if s.store != nil {
@@ -477,13 +477,13 @@ func (s *Service) ExportPackage(ctx context.Context, name, format string) (model
 			effectiveTableGrants[key] = evalRes.bindings[0]
 		}
 
-		err = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+		err = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 			bindings, bErr := tx.PluginTemplates(row.Name, "")
 			if bErr != nil {
 				return bErr
 			}
-			tplByNode := make(map[base.WorkspaceNodeID]string, len(bindings))
-			nodeByTpl := make(map[string]base.WorkspaceNodeID, len(bindings))
+			tplByNode := make(map[base.LibraryNodeID]string, len(bindings))
+			nodeByTpl := make(map[string]base.LibraryNodeID, len(bindings))
 			for _, tb := range bindings {
 				if tb.TableNodeID != "" {
 					tplByNode[tb.TableNodeID] = tb.Template
@@ -526,7 +526,7 @@ func (s *Service) ExportPackage(ctx context.Context, name, format string) (model
 
 			for _, key := range slices.Sorted(maps.Keys(effectiveTableGrants)) {
 				grant := effectiveTableGrants[key]
-				tid := base.WorkspaceNodeID(grant.ResourceID)
+				tid := base.LibraryNodeID(grant.ResourceID)
 				fieldAliases := map[string]string{}
 				for alias, fid := range grant.Fields {
 					if fid != "" {

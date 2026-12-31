@@ -47,10 +47,10 @@ type Runtime interface {
 	Run(context.Context, runtime.Request) (runtime.Result, error)
 }
 
-// Workspace owns template publication and persisted write receipts.
-type Workspace interface {
-	Receipt(context.Context, string) (model.WorkspaceWriteResult, error)
-	InstallTemplates(context.Context, model.WorkspaceTarget, map[string]jsontext.Value, bool, func(*db.WorkspaceTx, base.WorkspaceNodeID) (map[string]base.WorkspaceNodeID, error), func(*db.WorkspaceTx, base.WorkspaceNodeID, map[string]model.WorkspaceNode) error) error
+// Library owns template publication and persisted write receipts.
+type Library interface {
+	Receipt(context.Context, string) (model.LibraryWriteResult, error)
+	InstallTemplates(context.Context, model.LibraryTarget, map[string]jsontext.Value, bool, func(*db.LibraryTx, base.LibraryNodeID) (map[string]base.LibraryNodeID, error), func(*db.LibraryTx, base.LibraryNodeID, map[string]model.LibraryNode) error) error
 }
 
 // Publisher publishes persisted plugin lifecycle notifications; without injection, no events are emitted.
@@ -66,7 +66,7 @@ type Service struct {
 	store               *db.Store
 	catalog             Catalog
 	runtime             Runtime
-	workspace           Workspace
+	library             Library
 	mu                  sync.Mutex
 	active              map[string]map[string]*activeCall
 	jobs                map[string]map[string]*execJob
@@ -138,12 +138,12 @@ type Service struct {
 	discoveryWarns      map[string]string
 }
 
-func New(store *db.Store, c Catalog, r Runtime, w Workspace, directory string) *Service {
+func New(store *db.Store, c Catalog, r Runtime, w Library, directory string) *Service {
 	return &Service{
 		store:           store,
 		catalog:         c,
 		runtime:         r,
-		workspace:       w,
+		library:         w,
 		directory:       directory,
 		bundles:         map[string]*cachedBundle{},
 		compiled:        map[string]compiledPackage{},
@@ -223,7 +223,7 @@ func (s *Service) publishConfigChanged(ctx context.Context, name, visibility str
 var ErrTargetMissing = model.ErrTargetMissing
 
 func missingTarget(err error) error {
-	if failure, ok := stderrors.AsType[*model.WorkspaceError](err); ok && failure.Code == "not_found" && failure.FieldPath == "" {
+	if failure, ok := stderrors.AsType[*model.LibraryError](err); ok && failure.Code == "not_found" && failure.FieldPath == "" {
 		return ErrTargetMissing
 	}
 	return err
@@ -441,7 +441,7 @@ func acceptedTool(manifest model.PluginManifest, snapshot model.PluginSnapshot) 
 	if snapshot.RuleKey != "" {
 		return tool, nil
 	}
-	return workspaceTool(tool)
+	return libraryTool(tool)
 }
 
 func callableTool(manifest model.PluginManifest, snapshot model.PluginSnapshot) (model.PluginTool, error) {
@@ -831,7 +831,7 @@ func skillsFromBundle(pkgName string, b model.PluginBundle) []model.Skill {
 }
 
 func invalidDeclaration(err error) bool {
-	if failure, ok := model.WorkspacePublicError(err).(*model.WorkspaceError); ok {
+	if failure, ok := model.LibraryPublicError(err).(*model.LibraryError); ok {
 		err = failure.ToolError()
 		if errors.Is(err, errors.ErrNotFound) {
 			return true
@@ -940,7 +940,7 @@ func (s *Service) ManagementList(ctx context.Context) ([]model.PluginSummary, er
 	}
 	if len(names) > 0 {
 		var templatesByPkg map[string][]model.PluginTemplateBinding
-		err = s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+		err = s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 			var err error
 			templatesByPkg, err = tx.PluginTemplatesByPackages(names)
 			return err
@@ -1132,7 +1132,7 @@ func (s *Service) buildPluginSummary(ctx context.Context, row model.PluginPackag
 		item.UI = summary
 	}
 	for _, toolKey := range slices.Sorted(maps.Keys(b.Manifest.Tools)) {
-		t, tErr := workspaceTool(b.Manifest.Tools[toolKey])
+		t, tErr := libraryTool(b.Manifest.Tools[toolKey])
 		if tErr != nil {
 			t = b.Manifest.Tools[toolKey]
 		}
@@ -1385,7 +1385,7 @@ func (s *Service) SearchDocuments(ctx context.Context) ([]model.SearchObject, er
 }
 
 // SearchBoardKeys returns indexed search_objects keys for enabled declarative plugin board pages
-// visible to the caller's principal (all enabled boards for admins; workspace-visible boards for WorkspaceRead callers).
+// visible to the caller's principal (all enabled boards for admins; workspace-visible boards for LibraryRead callers).
 func (s *Service) SearchBoardKeys(ctx context.Context) ([]string, error) {
 	principal := auth.FromContext(ctx)
 	isAdmin := false
@@ -1403,7 +1403,7 @@ func (s *Service) SearchBoardKeys(ctx context.Context) ([]string, error) {
 		} else {
 			return nil, nil
 		}
-	} else if !principal.CanReadWorkspace() {
+	} else if !principal.CanReadLibrary() {
 		return nil, nil
 	}
 	rows, err := s.packages(ctx)

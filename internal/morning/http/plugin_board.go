@@ -54,7 +54,7 @@ type PluginBoardConvertResp struct {
 	UIDigest  string `json:"uiDigest,omitempty"`
 }
 
-// PluginMigrateDashboardReq selects a legacy workspace dashboard node to migrate into a local board plugin.
+// PluginMigrateDashboardReq selects a legacy library dashboard node to migrate into a local board plugin.
 type PluginMigrateDashboardReq struct {
 	NodeID string `json:"nodeID" binding:"required"`
 	Name   string `json:"name,omitempty" maxLength:"64"`
@@ -242,10 +242,10 @@ func (s *Service) handleConvertPluginBoardToCode(c *gin.Context) {
 	})
 }
 
-// handleMigrateLegacyDashboard creates a local board plugin from an existing workspace dashboard node.
+// handleMigrateLegacyDashboard creates a local board plugin from an existing library dashboard node.
 //
 //	@Summary		Migrate legacy dashboard to local plugin
-//	@Description	Administrator host UI only. Creates a new origin=local declarative board plugin from an existing workspace_nodes(kind=dashboard) node while keeping the legacy dashboard node and morning://files/{id} links intact. Cookie writes require same origin.
+//	@Description	Administrator host UI only. Creates a new origin=local declarative board plugin from an existing library_nodes(kind=dashboard) node while keeping the legacy dashboard node and morning://files/{id} links intact. Cookie writes require same origin.
 //	@ID				migrateLegacyDashboard
 //	@Tags			Tool
 //	@Param			request	body	PluginMigrateDashboardReq	true	"Legacy dashboard node ID and optional target plugin name"
@@ -274,7 +274,7 @@ func (s *Service) handleMigrateLegacyDashboard(c *gin.Context) {
 	if !readJSON(c, &req) {
 		return
 	}
-	nodeID := base.WorkspaceNodeID(strings.TrimSpace(req.NodeID))
+	nodeID := base.LibraryNodeID(strings.TrimSpace(req.NodeID))
 	res, err := s.plugins.MigrateLegacyDashboard(ctx, nodeID, req.Name)
 	if err != nil {
 		basehttp.Fail(c, err)

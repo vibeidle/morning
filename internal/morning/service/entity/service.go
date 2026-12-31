@@ -18,14 +18,14 @@ import (
 
 // Service shares the application's source directory and deterministic identity boundary.
 type Service struct {
-	store            *db.Store
-	labels           *Labels
-	channels         IdentityChannelReader
-	workspaceContent WorkspaceContentReader
-	runLiveness      RunLivenessReader
-	cursorSecret     []byte
-	mu               sync.RWMutex
-	labelObservers   []func()
+	store          *db.Store
+	labels         *Labels
+	channels       IdentityChannelReader
+	libraryContent LibraryContentReader
+	runLiveness    RunLivenessReader
+	cursorSecret   []byte
+	mu             sync.RWMutex
+	labelObservers []func()
 }
 
 // SetChannelReader injects read-only channel history, session, file, and 30-day stats access.
@@ -35,10 +35,10 @@ func (s *Service) SetChannelReader(r IdentityChannelReader) {
 	}
 }
 
-// SetWorkspaceContentReader injects read-only workspace backlink projection for /identities/content.
-func (s *Service) SetWorkspaceContentReader(r WorkspaceContentReader) {
+// SetLibraryContentReader injects read-only library backlink projection for /identities/content.
+func (s *Service) SetLibraryContentReader(r LibraryContentReader) {
 	if s != nil {
-		s.workspaceContent = r
+		s.libraryContent = r
 	}
 }
 

@@ -200,7 +200,7 @@ func (s *Service) toolResource(c *gin.Context, name string) (model.Channel, bool
 
 // readCallJSON bounds the whole envelope before decoding, then applies the target's limit; the name can follow args.
 func readCallJSON(c *gin.Context, in *CallFunctionReq) bool {
-	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, model.WorkspaceEnvelopeLimit("plugin.install")))
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, model.LibraryEnvelopeLimit("plugin.install")))
 	if err != nil {
 		basehttp.Fail(c, errors.ErrBadRequest.New("Function envelope exceeds the transport budget"))
 		return false
@@ -209,9 +209,9 @@ func readCallJSON(c *gin.Context, in *CallFunctionReq) bool {
 	if !readJSONLimit(c, in, int64(len(raw))+1) {
 		return false
 	}
-	if limit := model.WorkspaceEnvelopeLimit(in.Name); int64(len(raw)) > limit {
+	if limit := model.LibraryEnvelopeLimit(in.Name); int64(len(raw)) > limit {
 		if domain, _, _ := strings.Cut(in.Name, "."); domain == "table" || in.Name == "doc.edit" {
-			workspaceError(c, model.WorkspaceLimit("transport", "bytes", len(raw), int(limit)))
+			libraryError(c, model.LibraryLimit("transport", "bytes", len(raw), int(limit)))
 			return false
 		}
 		basehttp.Fail(c, errors.ErrBadRequest.New("Function envelope exceeds the target transport budget"))

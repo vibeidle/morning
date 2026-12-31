@@ -41,8 +41,8 @@ type Principal struct {
 	ChannelAccess bool `json:"-"`
 	// MorningAccess permits sharing local Channels into this instance over a link.
 	MorningAccess bool `json:"-"`
-	// WorkspaceRead grants read-only access to the shared instance Library independently of Channel permissions.
-	WorkspaceRead bool `json:"-"`
+	// LibraryRead grants read-only access to the shared instance Library independently of Channel permissions.
+	LibraryRead bool `json:"-"`
 	// Session is populated by a Cookie verifier for sliding renewal and stripped from context principals.
 	Session *Session `json:"-"`
 }
@@ -55,7 +55,7 @@ type APIKeyGrant struct {
 	AllChannelsReadOnly bool
 	ChannelAccess       bool
 	MorningAccess       bool
-	WorkspaceRead       bool
+	LibraryRead         bool
 	ChannelPermissions  []base.ChannelPermission
 }
 
@@ -71,7 +71,7 @@ func NewAPIKeyPrincipal(grant APIKeyGrant) *Principal {
 		AllChannelsReadOnly: grant.AllChannelsReadOnly,
 		ChannelAccess:       grant.ChannelAccess,
 		MorningAccess:       grant.MorningAccess,
-		WorkspaceRead:       grant.WorkspaceRead,
+		LibraryRead:         grant.LibraryRead,
 	}
 }
 
@@ -323,17 +323,17 @@ func (p *Principal) CanCallTool(id string, readOnly bool) bool {
 	return p.CanWriteChannel(id)
 }
 
-// CanReadWorkspace reports whether the principal may read the shared instance Library.
+// CanReadLibrary reports whether the principal may read the shared instance Library.
 // Instance links are always denied.
-func (p *Principal) CanReadWorkspace() bool {
+func (p *Principal) CanReadLibrary() bool {
 	if p.IsAdmin() {
 		return true
 	}
-	return p != nil && p.Kind == APIKey && p.APIKeyID != "" && p.WorkspaceRead
+	return p != nil && p.Kind == APIKey && p.APIKeyID != "" && p.LibraryRead
 }
 
 // CanViewWorkspacePlugins reports whether the principal is eligible to open workspace-visible
-// plugin views and receive their events (administrators, or API keys with workspaceRead or
+// plugin views and receive their events (administrators, or API keys with libraryRead or
 // any Channel read grant; instance links are always denied).
 func (p *Principal) CanViewWorkspacePlugins() bool {
 	if p.IsAdmin() {
@@ -342,7 +342,7 @@ func (p *Principal) CanViewWorkspacePlugins() bool {
 	if p == nil || p.Kind != APIKey || p.APIKeyID == "" {
 		return false
 	}
-	return p.WorkspaceRead || p.AllChannels || len(p.ChannelPermissions) > 0
+	return p.LibraryRead || p.AllChannels || len(p.ChannelPermissions) > 0
 }
 
 // ViewerKey returns the canonical per-viewer partition key for private plugin KV state and

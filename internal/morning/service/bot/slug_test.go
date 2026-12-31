@@ -62,25 +62,25 @@ func TestSlugBaseAndDescriptionExtraction(t *testing.T) {
 		t.Fatalf("ExtractDescriptionFromSoul rune len = %d, want 120", len([]rune(got)))
 	}
 
-	mentionSoul := "# 客服\n\n依据 @[客户手册](workspace://topic/客户手册) 答疑，复杂单转 @[客服华东](morning://bots/bot_east)。"
+	mentionSoul := "# 客服\n\n依据 @[客户手册](library://topic/客户手册) 答疑，复杂单转 @[客服华东](morning://bots/bot_east)。"
 	wantMentionDesc := "依据 @客户手册 答疑，复杂单转 @客服华东。"
 	if got := botservice.ExtractDescriptionFromSoul(mentionSoul); got != wantMentionDesc {
 		t.Fatalf("ExtractDescriptionFromSoul(mentions) = %q, want %q", got, wantMentionDesc)
 	}
 
 	prefix110 := strings.Repeat("规", 110)
-	nearBoundarySoul := "# 客服\n" + prefix110 + "@[客户手册](workspace://topic/客户手册)完"
+	nearBoundarySoul := "# 客服\n" + prefix110 + "@[客户手册](library://topic/客户手册)完"
 	gotNearBoundary := botservice.ExtractDescriptionFromSoul(nearBoundarySoul)
 	wantNearBoundary := prefix110 + "@客户手册完"
 	if gotNearBoundary != wantNearBoundary {
 		t.Fatalf("ExtractDescriptionFromSoul(near boundary) = %q, want %q", gotNearBoundary, wantNearBoundary)
 	}
-	if strings.Contains(gotNearBoundary, "workspace://") {
-		t.Fatalf("ExtractDescriptionFromSoul leaked raw workspace URI: %q", gotNearBoundary)
+	if strings.Contains(gotNearBoundary, "library://") {
+		t.Fatalf("ExtractDescriptionFromSoul leaked raw library URI: %q", gotNearBoundary)
 	}
 
 	prefix118 := strings.Repeat("规", 118)
-	overBoundarySoul := "# 客服\n" + prefix118 + "@[客户手册](workspace://topic/客户手册)"
+	overBoundarySoul := "# 客服\n" + prefix118 + "@[客户手册](library://topic/客户手册)"
 	gotOverBoundary := botservice.ExtractDescriptionFromSoul(overBoundarySoul)
 	wantOverBoundary := prefix118 + "@客"
 	if gotOverBoundary != wantOverBoundary || len([]rune(gotOverBoundary)) != 120 {
@@ -176,11 +176,11 @@ func TestNextSlugCandidateCollisionsAndLongNames(t *testing.T) {
 	}
 }
 
-type stubWorkspaceWriter struct {
-	fn func(ctx context.Context, in model.WorkspaceFileWrite) (model.WorkspaceWriteResult, error)
+type stubLibraryWriter struct {
+	fn func(ctx context.Context, in model.LibraryFileWrite) (model.LibraryWriteResult, error)
 }
 
-func (s stubWorkspaceWriter) WriteFile(ctx context.Context, in model.WorkspaceFileWrite) (model.WorkspaceWriteResult, error) {
+func (s stubLibraryWriter) WriteFile(ctx context.Context, in model.LibraryFileWrite) (model.LibraryWriteResult, error) {
 	return s.fn(ctx, in)
 }
 
@@ -190,39 +190,39 @@ func TestBotCreateSlugAllocationAndSoulCommittedChecks(t *testing.T) {
 		ctx := t.Context()
 		svc := botservice.New(store, nil, nil, nil)
 
-		svc.SetWorkspace(stubWorkspaceWriter{fn: func(_ context.Context, in model.WorkspaceFileWrite) (model.WorkspaceWriteResult, error) {
+		svc.SetLibrary(stubLibraryWriter{fn: func(_ context.Context, in model.LibraryFileWrite) (model.LibraryWriteResult, error) {
 			if in.IfNoneMatch != "*" {
 				t.Errorf("expected ifNoneMatch=*, got %q", in.IfNoneMatch)
 			}
 			committed := false
-			return model.WorkspaceWriteResult{
+			return model.LibraryWriteResult{
 				Status:    "failed",
 				Committed: &committed,
-				Error:     model.WorkspaceFailure("invalid_field", "synthetic workspace business error"),
+				Error:     model.LibraryFailure("invalid_field", "synthetic library business error"),
 			}, nil
 		}})
 		name := "Ops"
 		soul := "# Ops\n\nHandles alerts"
 		if _, err := svc.Create(ctx, model.BotChanges{Name: &name, Soul: &soul}); err == nil {
-			t.Fatal("expected error when workspace Committed=false")
+			t.Fatal("expected error when library Committed=false")
 		}
 		if rows, err := svc.List(ctx, nil); err != nil || len(rows) != 0 {
 			t.Fatalf("Bot row created despite Committed=false: rows=%+v err=%v", rows, err)
 		}
 
 		var triedPaths []string
-		svc.SetWorkspace(stubWorkspaceWriter{fn: func(_ context.Context, in model.WorkspaceFileWrite) (model.WorkspaceWriteResult, error) {
+		svc.SetLibrary(stubLibraryWriter{fn: func(_ context.Context, in model.LibraryFileWrite) (model.LibraryWriteResult, error) {
 			triedPaths = append(triedPaths, in.Path)
 			if len(triedPaths) == 1 {
 				committed := false
-				return model.WorkspaceWriteResult{
+				return model.LibraryWriteResult{
 					Status:    "failed",
 					Committed: &committed,
-					Error:     model.WorkspaceFailure("key_conflict", "Destination already exists"),
+					Error:     model.LibraryFailure("key_conflict", "Destination already exists"),
 				}, nil
 			}
 			committed := true
-			return model.WorkspaceWriteResult{Status: "committed", Committed: &committed}, nil
+			return model.LibraryWriteResult{Status: "committed", Committed: &committed}, nil
 		}})
 		bot1, err := svc.Create(ctx, model.BotChanges{Name: &name, Soul: &soul})
 		if err != nil {
@@ -235,9 +235,9 @@ func TestBotCreateSlugAllocationAndSoulCommittedChecks(t *testing.T) {
 			t.Fatalf("triedPaths = %v", triedPaths)
 		}
 
-		svc.SetWorkspace(stubWorkspaceWriter{fn: func(_ context.Context, _ model.WorkspaceFileWrite) (model.WorkspaceWriteResult, error) {
+		svc.SetLibrary(stubLibraryWriter{fn: func(_ context.Context, _ model.LibraryFileWrite) (model.LibraryWriteResult, error) {
 			committed := true
-			return model.WorkspaceWriteResult{Status: "committed", Committed: &committed}, nil
+			return model.LibraryWriteResult{Status: "committed", Committed: &committed}, nil
 		}})
 		bot2, err := svc.Create(ctx, model.BotChanges{Name: &name})
 		if err != nil {

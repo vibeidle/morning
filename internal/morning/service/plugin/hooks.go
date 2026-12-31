@@ -176,7 +176,7 @@ func (s *Service) AgentHooks(readOnly bool) agent.Hooks {
 					return nil, err
 				}
 			}
-			boundParams := protectedWorkspaceParameters(tool)
+			boundParams := protectedLibraryParameters(tool)
 			var origParams map[string]jsontext.Value
 			if len(boundParams) > 0 && len(args) > 0 {
 				_ = json.Unmarshal(args, &origParams)
@@ -208,7 +208,7 @@ func (s *Service) AgentHooks(readOnly bool) agent.Hooks {
 					if len(raw) == 0 || !raw.IsValid() || raw.Kind() != '{' {
 						return "", errors.ErrInvalidArgument.New("tool.before replaceArgs must be a JSON object")
 					}
-					if err := checkProtectedWorkspaceParams(boundParams, origParams, raw); err != nil {
+					if err := checkProtectedLibraryParams(boundParams, origParams, raw); err != nil {
 						return "", err
 					}
 					if selectedSchema != nil {
@@ -348,7 +348,7 @@ func (s *Service) BeforeSend(ctx context.Context, input model.BeforeSendInput) (
 	}, nil
 }
 
-func protectedWorkspaceParameters(selected agenttool.ResolvedTool) map[string]struct{} {
+func protectedLibraryParameters(selected agenttool.ResolvedTool) map[string]struct{} {
 	if selected.DefinitionID != "plugin" {
 		return nil
 	}
@@ -369,7 +369,7 @@ func protectedWorkspaceParameters(selected agenttool.ResolvedTool) map[string]st
 	return protected
 }
 
-func checkProtectedWorkspaceParams(protected map[string]struct{}, orig map[string]jsontext.Value, raw jsontext.Value) error {
+func checkProtectedLibraryParams(protected map[string]struct{}, orig map[string]jsontext.Value, raw jsontext.Value) error {
 	if len(protected) == 0 {
 		return nil
 	}
@@ -381,7 +381,7 @@ func checkProtectedWorkspaceParams(protected map[string]struct{}, orig map[strin
 		origVal, hadOrig := orig[name]
 		newVal, hasNew := updated[name]
 		if hadOrig != hasNew || (hadOrig && !canonicalJSONEqual(origVal, newVal)) {
-			return errors.ErrInvalidArgument.New("tool.before hook cannot modify bound workspace parameter: " + name)
+			return errors.ErrInvalidArgument.New("tool.before hook cannot modify bound library parameter: " + name)
 		}
 	}
 	return nil
@@ -883,7 +883,7 @@ func (w *hookWrites) Save(ctx context.Context, row runtimemodel.Record) error {
 	if index == -1 {
 		w.record.Writes = append(w.record.Writes, ref)
 	} else {
-		var output model.WorkspaceWriteResult
+		var output model.LibraryWriteResult
 		if json.Unmarshal([]byte(row.Output), &output) == nil && output.RequestID != "" {
 			ref.RequestID = output.RequestID
 			for _, item := range output.Items {

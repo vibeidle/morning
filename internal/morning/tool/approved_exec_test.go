@@ -468,8 +468,8 @@ type (
 		Entities
 		*lockStubBase
 	}
-	lockedWorkspace struct {
-		Workspace
+	lockedLibrary struct {
+		Library
 		*lockStubBase
 	}
 	lockedAPIKeys struct {
@@ -496,7 +496,7 @@ func TestRegistryAtomicMetadataCompleteMatrix(t *testing.T) {
 	entries = append(entries, HTTPToolEntries(nil, &lockedToolResources{lockStubBase: base("resources")})...)
 	entries = append(entries, ModelEntries(nil, &lockedModels{lockStubBase: base("models")})...)
 	entries = append(entries, EntityEntries(nil, &lockedEntities{lockStubBase: base("entities")})...)
-	entries = append(entries, WorkspaceEntries(nil, &lockedWorkspace{lockStubBase: base("workspace")})...)
+	entries = append(entries, LibraryEntries(nil, &lockedLibrary{lockStubBase: base("library")})...)
 	entries = append(entries, APIKeyEntries(nil, &lockedAPIKeys{lockStubBase: base("apikeys")})...)
 	entries = append(entries, BotEntries(nil, &lockedBots{lockStubBase: base("bots")})...)
 
@@ -524,15 +524,15 @@ func TestRegistryAtomicMetadataCompleteMatrix(t *testing.T) {
 		{toolID: "model.provider", atomicOps: []string{"create", "update", "delete"}, nonAtomicOps: []string{"", "other"}, expectedLock: "lock:models"},
 		{toolID: "chat.config", allOpsAtomic: true, expectedLock: "lock:chat"},
 		{toolID: "identity.annotate", allOpsAtomic: true, expectedLock: "lock:entities"},
-		{toolID: "doc.write", allOpsAtomic: true, expectedLock: "lock:workspace"},
-		{toolID: "doc.edit", allOpsAtomic: true, expectedLock: "lock:workspace"},
-		{toolID: "doc.manage", allOpsAtomic: true, expectedLock: "lock:workspace"},
-		{toolID: "table.upsert", allOpsAtomic: true, expectedLock: "lock:workspace"},
-		{toolID: "table.delete", allOpsAtomic: true, expectedLock: "lock:workspace"},
-		{toolID: "table.create", allOpsAtomic: true, expectedLock: "lock:workspace"},
-		{toolID: "table.column", allOpsAtomic: true, expectedLock: "lock:workspace"},
-		{toolID: "table.view", allOpsAtomic: true, expectedLock: "lock:workspace"},
-		{toolID: "table.batch", allOpsAtomic: true, expectedLock: "lock:workspace"},
+		{toolID: "doc.write", allOpsAtomic: true, expectedLock: "lock:library"},
+		{toolID: "doc.edit", allOpsAtomic: true, expectedLock: "lock:library"},
+		{toolID: "doc.manage", allOpsAtomic: true, expectedLock: "lock:library"},
+		{toolID: "table.upsert", allOpsAtomic: true, expectedLock: "lock:library"},
+		{toolID: "table.delete", allOpsAtomic: true, expectedLock: "lock:library"},
+		{toolID: "table.create", allOpsAtomic: true, expectedLock: "lock:library"},
+		{toolID: "table.column", allOpsAtomic: true, expectedLock: "lock:library"},
+		{toolID: "table.view", allOpsAtomic: true, expectedLock: "lock:library"},
+		{toolID: "table.batch", allOpsAtomic: true, expectedLock: "lock:library"},
 		{toolID: "apikey.manage", atomicOps: []string{"create", "update", "rotate", "delete"}, nonAtomicOps: []string{"", "other"}, expectedLock: ""},
 		{toolID: "identity.relations.mutate", atomicOps: []string{"add", "remove"}, nonAtomicOps: []string{"", "other"}, expectedLock: ""},
 		{toolID: "person.mutate", atomicOps: []string{"link", "unlink", "dismiss", "undo_dismiss", "update"}, nonAtomicOps: []string{"", "other"}, expectedLock: ""},

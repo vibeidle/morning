@@ -17,7 +17,7 @@ import (
 
 	"github.com/vibeidle/morning/internal/base/auth"
 	"github.com/vibeidle/morning/internal/morning/model"
-	"github.com/vibeidle/morning/internal/morning/service/workspace"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/database/databasetest"
@@ -26,7 +26,7 @@ import (
 
 func pluginSearch(t *testing.T, f fixture, ctx context.Context, query string, limit int) model.ContentSearchResult {
 	t.Helper()
-	result, err := f.workspace.Search(ctx, model.ContentSearch{Query: query, Kinds: []string{"plugin"}, Limit: limit})
+	result, err := f.library.Search(ctx, model.ContentSearch{Query: query, Kinds: []string{"plugin"}, Limit: limit})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,12 +110,12 @@ func TestPluginDocumentSearchAuthorityAndLifecycle(t *testing.T) {
 		if !page.Pagination.HasMoreAfter || page.Pagination.AfterCursor == "" {
 			t.Fatalf("cursor setup: %+v", page)
 		}
-		if _, err := f.workspace.Search(denied, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}, After: page.Pagination.AfterCursor}); err == nil {
+		if _, err := f.library.Search(denied, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}, After: page.Pagination.AfterCursor}); err == nil {
 			t.Fatal("authority changed but cursor survived")
 		}
 		stale := func(cursor string) {
 			t.Helper()
-			if _, err := f.workspace.Search(ctx, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}, After: cursor}); err == nil {
+			if _, err := f.library.Search(ctx, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}, After: cursor}); err == nil {
 				t.Fatal("corpus changed but cursor survived")
 			}
 		}
@@ -192,7 +192,7 @@ func TestPluginDocumentSearchDevReload(t *testing.T) {
 		if page.Pagination.AfterCursor == "" {
 			t.Fatalf("dev cursor setup: %+v", page)
 		}
-		if _, err := f.workspace.Search(ctx, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}, After: page.Pagination.AfterCursor}); err != nil {
+		if _, err := f.library.Search(ctx, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}, After: page.Pagination.AfterCursor}); err != nil {
 			t.Fatalf("unchanged dev cursor: %v", err)
 		}
 		write("README.md", []byte("南京 API devreplacementword"))
@@ -202,7 +202,7 @@ func TestPluginDocumentSearchDevReload(t *testing.T) {
 		if got := pluginSearch(t, f, ctx, "oldword", 100); len(got.Items) != 0 {
 			t.Fatalf("dev reload retained old document: %+v", got)
 		}
-		if _, err := f.workspace.Search(ctx, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}, After: page.Pagination.AfterCursor}); err == nil {
+		if _, err := f.library.Search(ctx, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}, After: page.Pagination.AfterCursor}); err == nil {
 			t.Fatal("dev reload accepted stale cursor")
 		}
 		if err := f.service.Uninstall(f.ctx, "local-todo"); err != nil {
@@ -247,7 +247,7 @@ func TestPluginDocumentSearchTransactionRollback(t *testing.T) {
 		if err != nil || !strings.Contains(docs[1].Content, "oldword") {
 			t.Fatalf("source/index rollback mismatch: %+v %v", docs, err)
 		}
-		if _, err := f.workspace.Search(ctx, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}, After: page.Pagination.AfterCursor}); err != nil {
+		if _, err := f.library.Search(ctx, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}, After: page.Pagination.AfterCursor}); err != nil {
 			t.Fatalf("rolled-back corpus invalidated cursor: %v", err)
 		}
 		var failDelete atomic.Bool
@@ -284,14 +284,14 @@ func TestPluginDocumentSearchConcurrentReplacement(t *testing.T) {
 		reached, release := make(chan struct{}), make(chan struct{})
 		unblock := sync.OnceFunc(func() { close(release) })
 		defer unblock()
-		f.workspace = workspace.New(f.store, searchBarrierCatalog{Catalog: f.catalog, reached: reached, release: release})
+		f.library = library.New(f.store, searchBarrierCatalog{Catalog: f.catalog, reached: reached, release: release})
 		type result struct {
 			out model.ContentSearchResult
 			err error
 		}
 		done := make(chan result, 1)
 		go func() {
-			out, err := f.workspace.Search(ctx, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}})
+			out, err := f.library.Search(ctx, model.ContentSearch{Query: "南京 API", Kinds: []string{"plugin"}})
 			done <- result{out, err}
 		}()
 		select {
@@ -311,7 +311,7 @@ func TestPluginDocumentSearchConcurrentReplacement(t *testing.T) {
 				t.Fatalf("old authorization projected new bundle: %+v", got.out)
 			}
 		}
-		f.workspace = workspace.New(f.store, f.catalog)
+		f.library = library.New(f.store, f.catalog)
 		if current := pluginSearch(t, f, ctx, "replacementword", 100); len(current.Items) != 1 {
 			t.Fatalf("fresh authority missed replacement: %+v", current)
 		}

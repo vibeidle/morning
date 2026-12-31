@@ -225,7 +225,7 @@ func extractBindingsFromValue(key string, spec configBindingSpec, raw jsontext.V
 		if err := json.Unmarshal(trimmed, &v, json.RejectUnknownMembers(true)); err != nil {
 			return nil, errors.ErrInvalidArgument.Newf("Binding %s must be an object {\"table\":\"<nodeID>\",\"fields\":{...}}", key)
 		}
-		if base.WorkspaceNodeID(v.Table).Validate() != nil {
+		if base.LibraryNodeID(v.Table).Validate() != nil {
 			return nil, errors.ErrInvalidArgument.Newf("Binding %s has invalid table nodeID: %q", key, v.Table)
 		}
 		return []parsedConfigBinding{{
@@ -239,7 +239,7 @@ func extractBindingsFromValue(key string, spec configBindingSpec, raw jsontext.V
 		if err := json.Unmarshal(trimmed, &v, json.RejectUnknownMembers(true)); err != nil {
 			return nil, errors.ErrInvalidArgument.Newf("Binding %s must be an object {\"table\":\"<nodeID>\",\"field\":\"<fieldID>\"}", key)
 		}
-		if base.WorkspaceNodeID(v.Table).Validate() != nil || v.Field == "" {
+		if base.LibraryNodeID(v.Table).Validate() != nil || v.Field == "" {
 			return nil, errors.ErrInvalidArgument.Newf("Binding %s has invalid table or field reference", key)
 		}
 		return []parsedConfigBinding{{
@@ -381,18 +381,18 @@ func (s *Service) validateBindingResources(ctx context.Context, bindings []parse
 			}
 		}
 	}
-	return s.store.WorkspaceRead(ctx, func(tx *db.WorkspaceTx) error {
+	return s.store.LibraryRead(ctx, func(tx *db.LibraryTx) error {
 		for _, b := range bindings {
 			spec := specs[b.Key]
 			switch b.Kind {
 			case bindingFormatTable:
-				nodeID := base.WorkspaceNodeID(b.ResourceID)
-				node, err := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: nodeID}})
+				nodeID := base.LibraryNodeID(b.ResourceID)
+				node, err := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: nodeID}})
 				if err != nil {
 					return errors.ErrInvalidArgument.Wrap(missingTarget(err), "Configured table does not exist: "+b.ResourceID)
 				}
 				if node.Kind != "table" {
-					return errors.ErrInvalidArgument.New("Configured workspace node is not a table: " + b.ResourceID)
+					return errors.ErrInvalidArgument.New("Configured library node is not a table: " + b.ResourceID)
 				}
 				if len(spec.Fields) > 0 || len(b.Fields) > 0 {
 					defRow, err := tx.Definition(nodeID)
@@ -433,8 +433,8 @@ func (s *Service) validateBindingResources(ctx context.Context, bindings []parse
 					}
 				}
 			case bindingFormatField:
-				nodeID := base.WorkspaceNodeID(b.ResourceID)
-				node, err := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: nodeID}})
+				nodeID := base.LibraryNodeID(b.ResourceID)
+				node, err := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: nodeID}})
 				if err != nil {
 					return errors.ErrInvalidArgument.Wrap(missingTarget(err), "Configured field table does not exist: "+b.ResourceID)
 				}
@@ -634,7 +634,7 @@ func (s *Service) PatchConfig(ctx context.Context, name string, patch model.Plug
 		return model.PluginConfig{}, err
 	}
 
-	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
 		if embedded != nil {
 			current, err := tx.PluginPackage(name)
 			if errors.Is(err, errors.ErrNotFound) {
