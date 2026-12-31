@@ -386,14 +386,15 @@ test("renders the document typography and keeps the first selection toolbar clea
   await page.getByRole("menuitem", { name: labels.DeleteEllipsis }).press("Enter");
   const cancel = page.getByRole("button", { name: labels.Cancel, exact: true });
   await expect(cancel).toBeFocused();
-  const focusIndicator = await cancel.evaluate(el => {
-    const style = getComputedStyle(el);
-    return { boxShadow: style.boxShadow, outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
-  });
-  expect(
-    focusIndicator.boxShadow.includes("rgb(112, 112, 121)") ||
-    (focusIndicator.outlineStyle !== "none" && focusIndicator.outlineWidth !== "0px"),
-  ).toBe(true);
+  await expect.poll(async () => {
+    const style = await cancel.evaluate(el => {
+      const computed = getComputedStyle(el);
+      return { boxShadow: computed.boxShadow, outlineStyle: computed.outlineStyle, outlineWidth: computed.outlineWidth };
+    });
+    const hasVisibleRing = style.boxShadow.includes("rgb(112, 112, 121)") && style.boxShadow.includes("2px");
+    const hasVisibleOutline = style.outlineStyle !== "none" && style.outlineWidth !== "0px";
+    return hasVisibleRing || hasVisibleOutline;
+  }).toBe(true);
 });
 
 for (const [theme, sidebarFg, muted, foreground] of [

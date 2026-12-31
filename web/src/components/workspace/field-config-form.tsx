@@ -74,13 +74,45 @@ function optionColorIndex(color: string | undefined, option?: FieldOption): numb
   return resolveOptionColorIndex(option);
 }
 
+function stripConfigOptions(raw: FieldInfo["config"] | undefined): Config {
+  if (!raw) return {};
+  const { options: _opts, ...rest } = raw;
+  return {
+    ...(rest.format !== undefined ? { format: rest.format } : {}),
+    ...(rest.decimals !== undefined ? { decimals: rest.decimals } : {}),
+    ...(rest.currency !== undefined ? { currency: rest.currency } : {}),
+    ...(rest.withTime !== undefined ? { withTime: rest.withTime } : {}),
+    ...(rest.timezone !== undefined ? { timezone: rest.timezone } : {}),
+    ...(rest.multiple !== undefined ? { multiple: rest.multiple } : {}),
+    ...(typeof rest.table === "string" ? { table: rest.table } : {}),
+  };
+}
+
+function mergeConfigProp(
+  baseTable: Table,
+  fieldID: string,
+  prop: "decimals" | "currency" | "timezone",
+  value: Config[typeof prop],
+): Config {
+  const latestField = baseTable.fields.find((entry) => entry.id === fieldID);
+  const merged = stripConfigOptions(latestField?.config);
+  if (value === undefined) {
+    delete merged[prop];
+  } else {
+    (merged as Record<string, unknown>)[prop] = value;
+  }
+  return merged;
+}
+
 export type FieldConfigFormProps = {
   table: Table;
   field: FieldInfo;
   tools: Tools;
   rowsKey: string | number;
   inline?: boolean;
+  showPrimaryToggle?: boolean;
   saveQueue?: TableSettingsSaveQueue;
+  onShowUndo?: (undoAction: () => void) => void;
   onCancel?: () => void;
   onSaved?: () => void;
   onDeleted?: () => void;
@@ -106,7 +138,9 @@ export function FieldConfigForm({
   tools,
   rowsKey,
   inline = false,
+  showPrimaryToggle,
   saveQueue,
+  onShowUndo,
   onCancel,
   onSaved,
   onDeleted,
@@ -116,18 +150,26 @@ export function FieldConfigForm({
   const [name, setName] = useState(field.name);
   const [kind, setKind] = useState<Kind>(field.kind as Kind);
   const [description, setDescription] = useState(field.description);
-  const [config, setConfig] = useState<Config>(() => {
-    const { options: _options, ...rest } = field.config;
-    return rest;
-  });
+  const [config, setConfig] = useState<Config>(() => stripConfigOptions(field.config));
   const [dirty, setDirty] = useState<DirtyProps>(CLEAN_DIRTY);
+
+  const tableRef = useRef(table);
+  tableRef.current = table;
   const dirtyRef = useRef<DirtyProps>(CLEAN_DIRTY);
   dirtyRef.current = dirty;
+  const nameRef = useRef(name);
+  nameRef.current = name;
+  const descriptionRef = useRef(description);
+  descriptionRef.current = description;
+  const configRef = useRef(config);
+  configRef.current = config;
 
   const [replacement, setReplacement] = useState("");
   const [newOptionName, setNewOptionName] = useState("");
   const [newOptionColor, setNewOptionColor] = useState<string>("blue");
   const [optionNameDrafts, setOptionNameDrafts] = useState<Record<string, string>>({});
+  const optionNameDraftsRef = useRef<Record<string, string>>({});
+  optionNameDraftsRef.current = optionNameDrafts;
   const [openColorOptionID, setOpenColorOptionID] = useState<string>();
   const [draggingOptionID, setDraggingOptionID] = useState<string>();
 
@@ -157,8 +199,7 @@ export function FieldConfigForm({
       setName(field.name);
       setKind(field.kind as Kind);
       setDescription(field.description);
-      const { options: _options, ...rest } = field.config;
-      setConfig(rest);
+      setConfig(stripConfigOptions(field.config));
       setDirty(CLEAN_DIRTY);
       setOptionNameDrafts({});
       setMergeSource(undefined);
@@ -175,8 +216,7 @@ export function FieldConfigForm({
     if (!dirtyRef.current.description) setDescription(field.description);
     if (!dirtyRef.current.config) {
       setKind(field.kind as Kind);
-      const { options: _options, ...rest } = field.config;
-      setConfig(rest);
+      setConfig(stripConfigOptions(field.config));
     }
     setReview(undefined);
     setError(undefined);
@@ -287,7 +327,11 @@ export function FieldConfigForm({
     setError(undefined);
   }
 
-  function showUndoToast(undoAction: () => void) {
+  function showUndoControl(undoAction: () => void) {
+    if (onShowUndo) {
+      onShowUndo(undoAction);
+      return;
+    }
     toast(wt("SettingsSavedUndo"), {
       duration: 4500,
       action: {
@@ -301,13 +345,16 @@ export function FieldConfigForm({
     propKey: string;
     baseline: TValue;
     nextValue: TValue;
-    patch: FieldPatch;
-    undoPatch?: FieldPatch;
+    buildPatch: (latestTable?: Table) => FieldPatch;
+    buildUndoPatch?: (latestTable?: Table) => FieldPatch;
     readServerValue: (latest: Table) => TValue;
     onSuccess?: () => void;
   }) {
     if (!saveQueue) {
-      tools.patchField(field, params.patch, { keepPanel: inline, onCommitted: params.onSuccess });
+      tools.patchField(field, params.buildPatch(tableRef.current), {
+        keepPanel: inline,
+        onCommitted: params.onSuccess,
+      });
       return;
     }
     setConflictMessage(undefined);
@@ -316,29 +363,29 @@ export function FieldConfigForm({
       key: `field:${field.id}:${params.propKey}`,
       baseline: params.baseline,
       readServerValue: params.readServerValue,
-      execute: (etag, reqID) =>
+      execute: (etag, reqID, latestTable) =>
         unwrapWorkspace<Receipt>(
           client.PATCH("/api/v1/workspace/tables/{id}/fields/{fid}", {
             ...rawResponse,
             params: { path: { id: table.id, fid: field.id } },
-            body: { ...params.patch, ifDefinitionETag: etag, requestID: reqID },
+            body: { ...params.buildPatch(latestTable), ifDefinitionETag: etag, requestID: reqID },
           }),
         ),
       onCommitted: () => {
         params.onSuccess?.();
-        if (params.undoPatch) {
-          const undoPatch = params.undoPatch;
-          showUndoToast(() => {
+        if (params.buildUndoPatch) {
+          const buildUndoPatch = params.buildUndoPatch;
+          showUndoControl(() => {
             saveQueue.enqueueUndo<TValue>({
               key: `field:${field.id}:${params.propKey}:undo`,
               expectedCurrentValue: params.nextValue,
               readServerValue: params.readServerValue,
-              execute: (etag, reqID) =>
+              execute: (etag, reqID, latestTable) =>
                 unwrapWorkspace<Receipt>(
                   client.PATCH("/api/v1/workspace/tables/{id}/fields/{fid}", {
                     ...rawResponse,
                     params: { path: { id: table.id, fid: field.id } },
-                    body: { ...undoPatch, ifDefinitionETag: etag, requestID: reqID },
+                    body: { ...buildUndoPatch(latestTable), ifDefinitionETag: etag, requestID: reqID },
                   }),
                 ),
               onConflict: (_latest, message) => setConflictMessage(message || ""),
@@ -355,46 +402,61 @@ export function FieldConfigForm({
   function commitNameInstant() {
     if (!saveQueue || destructive || duplicateName || !normalizedName || normalizedName === field.name) return;
     const prevName = field.name;
+    const submitted = normalizedName;
     enqueueInstantFieldPatch({
       propKey: "name",
       baseline: prevName,
-      nextValue: normalizedName,
-      patch: { name: normalizedName },
-      undoPatch: { name: prevName },
+      nextValue: submitted,
+      buildPatch: () => ({ name: submitted }),
+      buildUndoPatch: () => ({ name: prevName }),
       readServerValue: (latest) => latest.fields.find((f) => f.id === field.id)?.name ?? "",
-      onSuccess: () => setDirty((prev) => ({ ...prev, name: false })),
+      onSuccess: () => {
+        if (normalizeSchemaName(nameRef.current) === submitted) {
+          setDirty((prev) => ({ ...prev, name: false }));
+        }
+      },
     });
   }
 
   function commitDescriptionInstant() {
     if (!saveQueue || destructive || description === field.description) return;
     const prevDesc = field.description;
+    const submitted = description;
     enqueueInstantFieldPatch({
       propKey: "description",
       baseline: prevDesc,
-      nextValue: description,
-      patch: { description },
-      undoPatch: { description: prevDesc },
+      nextValue: submitted,
+      buildPatch: () => ({ description: submitted }),
+      buildUndoPatch: () => ({ description: prevDesc }),
       readServerValue: (latest) => latest.fields.find((f) => f.id === field.id)?.description ?? "",
-      onSuccess: () => setDirty((prev) => ({ ...prev, description: false })),
+      onSuccess: () => {
+        if (descriptionRef.current === submitted) {
+          setDirty((prev) => ({ ...prev, description: false }));
+        }
+      },
     });
   }
 
   function commitNumberFormatGrouped(nextConfig: Config) {
     if (!saveQueue || kind !== field.kind) return;
-    const { options: _oldOpts, ...prevConfig } = field.config;
-    const prevConfigInput: Config = {
-      format: prevConfig.format,
-      decimals: prevConfig.decimals,
-      currency: prevConfig.currency,
+    const prevConfigInput = stripConfigOptions(field.config);
+    const nextSnapshot: Config = {
+      format: nextConfig.format,
+      decimals: nextConfig.decimals,
+      currency: nextConfig.currency,
     };
-    if (sameCell(prevConfigInput, nextConfig)) return;
+    const prevSnapshot: Config = {
+      format: prevConfigInput.format,
+      decimals: prevConfigInput.decimals,
+      currency: prevConfigInput.currency,
+    };
+    if (sameCell(prevSnapshot, nextSnapshot)) return;
     enqueueInstantFieldPatch<Config>({
       propKey: "config:numberFormat",
-      baseline: prevConfigInput,
-      nextValue: nextConfig,
-      patch: { config: nextConfig },
-      undoPatch: { config: prevConfigInput },
+      baseline: prevSnapshot,
+      nextValue: nextSnapshot,
+      buildPatch: () => ({ config: nextSnapshot }),
+      buildUndoPatch: () => ({ config: prevSnapshot }),
       readServerValue: (latest) => {
         const found = latest.fields.find((f) => f.id === field.id);
         if (!found) return {};
@@ -404,29 +466,48 @@ export function FieldConfigForm({
           currency: found.config.currency,
         };
       },
-      onSuccess: () => setDirty((prev) => ({ ...prev, config: false })),
+      onSuccess: () => {
+        const current = configRef.current;
+        if (
+          sameCell(
+            { format: current.format, decimals: current.decimals, currency: current.currency },
+            nextSnapshot,
+          )
+        ) {
+          setDirty((prev) => ({ ...prev, config: false }));
+        }
+      },
     });
   }
 
   function commitConfigDetailInstant(prop: "decimals" | "currency" | "timezone", nextConfig: Config) {
     if (!saveQueue || destructive) return;
-    const { options: _oldOpts, ...prevConfig } = field.config;
-    if (sameCell(prevConfig[prop], nextConfig[prop])) return;
+    const prevVal = field.config[prop];
+    const submittedVal = nextConfig[prop];
+    if (sameCell(prevVal, submittedVal)) return;
     enqueueInstantFieldPatch({
       propKey: `config:${prop}`,
-      baseline: prevConfig[prop],
-      nextValue: nextConfig[prop],
-      patch: { config: nextConfig },
-      undoPatch: { config: prevConfig },
+      baseline: prevVal,
+      nextValue: submittedVal,
+      buildPatch: (latestTable) => ({
+        config: mergeConfigProp(latestTable ?? tableRef.current, field.id, prop, submittedVal),
+      }),
+      buildUndoPatch: (latestTable) => ({
+        config: mergeConfigProp(latestTable ?? tableRef.current, field.id, prop, prevVal),
+      }),
       readServerValue: (latest) => latest.fields.find((f) => f.id === field.id)?.config[prop],
-      onSuccess: () => setDirty((prev) => ({ ...prev, config: false })),
+      onSuccess: () => {
+        if (sameCell(configRef.current[prop], submittedVal)) {
+          setDirty((prev) => ({ ...prev, config: false }));
+        }
+      },
     });
   }
 
   function handleConfigChange(next: Config) {
     discardPreview();
     setConfig(next);
-    const { options: _opts, ...serverRest } = field.config;
+    const serverRest = stripConfigOptions(field.config);
     setDirty((prev) => ({ ...prev, config: !sameCell(next, serverRest) }));
   }
 
@@ -434,8 +515,7 @@ export function FieldConfigForm({
     discardPreview();
     setKind(nextKind);
     if (nextKind === field.kind) {
-      const { options: _options, ...rest } = field.config;
-      setConfig(rest);
+      setConfig(stripConfigOptions(field.config));
       setDirty((prev) => ({ ...prev, config: false }));
     } else if (nextKind === "number") {
       setConfig({ format: "plain" });
@@ -465,13 +545,13 @@ export function FieldConfigForm({
           setError(err);
         }
       },
-      flags?.ifTableMatch ? () => void runPreview(false, reviewedIntent) : undefined,
+      flags?.ifTableMatch ? () => void runPreview(reviewedIntent) : undefined,
       undefined,
       inline,
     );
   }
 
-  async function runPreview(applyLossless = false, reviewedIntent = convertIntent) {
+  async function runPreview(reviewedIntent = convertIntent) {
     const generation = ++epoch.current;
     setReview(undefined);
     setLoading(true);
@@ -479,11 +559,7 @@ export function FieldConfigForm({
     try {
       const impact = await previewField(table, field, reviewedIntent);
       if (epoch.current !== generation) return;
-      if (applyLossless && !impact.requiresClear && !impact.blockers.length) {
-        sendConversion(reviewedIntent);
-      } else {
-        setReview({ impact, intent: reviewedIntent, generation: rowsKey });
-      }
+      setReview({ impact, intent: reviewedIntent, generation: rowsKey });
     } catch (err) {
       if (epoch.current === generation) setError(err);
     } finally {
@@ -499,7 +575,7 @@ export function FieldConfigForm({
     }
     if (destructive) {
       if (!displayed) {
-        void runPreview(true);
+        void runPreview();
         return;
       }
       if (displayed.impact.blockers.length) return;
@@ -523,16 +599,39 @@ export function FieldConfigForm({
     }
   }
 
-  function runOptionOps(ops: OptionOp[], undoMeta?: { propKey: string; baseline: unknown; nextValue: unknown; undoOps?: OptionOp[]; readServerValue: (latest: Table) => unknown }) {
+  function runOptionOps(
+    ops: OptionOp[],
+    queueMeta?: {
+      propKey: string;
+      baseline: unknown;
+      nextValue: unknown;
+      undoOps?: OptionOp[];
+      readServerValue: (latest: Table) => unknown;
+      onSuccess?: () => void;
+    },
+  ) {
     if (ops.length === 0) return;
-    if (saveQueue && undoMeta) {
+    if (saveQueue && queueMeta) {
       enqueueInstantFieldPatch({
-        propKey: undoMeta.propKey,
-        baseline: undoMeta.baseline,
-        nextValue: undoMeta.nextValue,
-        patch: { optionOps: ops },
-        undoPatch: undoMeta.undoOps ? { optionOps: undoMeta.undoOps } : undefined,
-        readServerValue: undoMeta.readServerValue,
+        propKey: queueMeta.propKey,
+        baseline: queueMeta.baseline,
+        nextValue: queueMeta.nextValue,
+        buildPatch: () => ({ optionOps: ops }),
+        buildUndoPatch: queueMeta.undoOps ? () => ({ optionOps: queueMeta.undoOps }) : undefined,
+        readServerValue: queueMeta.readServerValue,
+        onSuccess: queueMeta.onSuccess,
+      });
+      return;
+    }
+    if (saveQueue) {
+      const baselineOptions = field.config.options?.map((opt) => opt.id) ?? [];
+      enqueueInstantFieldPatch({
+        propKey: `options:${ops[0]?.op ?? "edit"}`,
+        baseline: baselineOptions,
+        nextValue: baselineOptions,
+        buildPatch: () => ({ optionOps: ops }),
+        readServerValue: (latest) =>
+          latest.fields.find((f) => f.id === field.id)?.config.options?.map((opt) => opt.id) ?? [],
       });
       return;
     }
@@ -684,7 +783,10 @@ export function FieldConfigForm({
     !!normalizedName &&
     (destructive || hasNonDestructiveChanges);
 
-  const loss = displayed?.intent.action === "convertField" && displayed.impact.requiresClear ? displayed : undefined;
+  const convertPreview = displayed?.intent.action === "convertField" ? displayed : undefined;
+  const loss = convertPreview?.impact.requiresClear ? convertPreview : undefined;
+  const losslessPreview = convertPreview && !convertPreview.impact.requiresClear ? convertPreview : undefined;
+  const primaryToggleVisible = showPrimaryToggle ?? !inline;
 
   return (
     <div
@@ -760,7 +862,7 @@ export function FieldConfigForm({
         )}
       </Field>
 
-      {!destructive && primaryEligible(field.kind, field.config) && !inline && (
+      {!destructive && primaryEligible(field.kind, field.config) && primaryToggleVisible && (
         <div className="flex items-center justify-between rounded-control border border-border-subtle bg-background px-3 py-2 text-sm">
           <span>{tableText("Primary")}</span>
           <Button
@@ -904,6 +1006,15 @@ export function FieldConfigForm({
                             latest.fields
                               .find((f) => f.id === field.id)
                               ?.config.options?.find((o) => o.id === option.id)?.name ?? "",
+                          onSuccess: () => {
+                            if (normalizeSchemaName(optionNameDraftsRef.current[option.id] ?? "") === clean) {
+                              setOptionNameDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[option.id];
+                                return next;
+                              });
+                            }
+                          },
                         });
                       }}
                       onKeyDown={(event) => {
@@ -1146,7 +1257,7 @@ export function FieldConfigForm({
       )}
 
       {loss && (
-        <div className="grid gap-1.5 rounded-control border border-destructive/40 bg-destructive/5 p-3 text-xs">
+        <div data-convert-preview="lossy" className="grid gap-1.5 rounded-control border border-destructive/40 bg-destructive/5 p-3 text-xs">
           <p className="font-medium text-destructive">
             {formatMessage(tableText(field.kind === "text" && kind === "number" ? "TextToNumberLoss" : "LossyChange"), {
               count: loss.impact.counts.clearCount,
@@ -1158,6 +1269,34 @@ export function FieldConfigForm({
           {loss.impact.views.length > 0 && (
             <ul aria-label={tableText("Views")} className="list-disc space-y-0.5 pl-4 text-muted-foreground">
               {loss.impact.views.map((v) => (
+                <li key={v.id}>
+                  {v.name}
+                  {v.effect === "needsRepair" ? ` · ${tableText("RepairView")}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {losslessPreview && (
+        <div data-convert-preview="lossless" className="grid gap-1.5 rounded-control border border-warning/40 bg-warning-soft/50 p-3 text-xs">
+          <p className="font-medium text-foreground">
+            {formatMessage(tableText("ChangeFieldType"), {
+              name: field.name,
+              type: tableFieldTerm(kind),
+            })}
+          </p>
+          <p className="text-muted-foreground">
+            {formatMessage(tableText("LossyChange"), {
+              count: losslessPreview.impact.counts.clearCount,
+              rows: losslessPreview.impact.counts.rows,
+              type: tableFieldTerm(kind),
+            })}
+          </p>
+          {losslessPreview.impact.views.length > 0 && (
+            <ul aria-label={tableText("Views")} className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+              {losslessPreview.impact.views.map((v) => (
                 <li key={v.id}>
                   {v.name}
                   {v.effect === "needsRepair" ? ` · ${tableText("RepairView")}` : ""}
@@ -1204,8 +1343,7 @@ export function FieldConfigForm({
               onClick={() => {
                 discardPreview();
                 setKind(field.kind as Kind);
-                const { options: _opts, ...rest } = field.config;
-                setConfig(rest);
+                setConfig(stripConfigOptions(field.config));
                 setDirty((prev) => ({ ...prev, config: false }));
               }}
             >
@@ -1226,7 +1364,9 @@ export function FieldConfigForm({
           >
             {loss
               ? formatMessage(tableText("ClearAndChange"), { n: loss.impact.counts.clearCount })
-              : tableText(destructive ? "Convert" : "Save")}
+              : losslessPreview
+                ? tableText("Convert")
+                : tableText(destructive ? "PreviewImpact" : "Save")}
           </Button>
         </div>
       )}

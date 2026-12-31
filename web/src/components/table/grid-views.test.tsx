@@ -459,7 +459,7 @@ it("renders singular 1 row count, preserves duplicate relation chip name width, 
   await user.keyboard(" ");
   const peek = await screen.findByRole("region", { name: wt("Details") });
   expect(peek.className).toContain("sm:absolute");
-  expect(peek.className).toContain("w-[min(var(--peek-width),100%)]");
+  expect(peek.className).toContain("w-[min(var(--peek-width),100vw)]");
   expect(peek.className).toContain("@max-[1000px]/row-peek:shadow-peek");
   expect(within(peek).getByText("Alpha")).toBeTruthy();
   expect(within(peek).getByText("Beta")).toBeTruthy();

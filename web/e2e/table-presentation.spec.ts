@@ -273,15 +273,28 @@ for (const width of [1440, 1024]) for (const entry of ["pointer", "keyboard"] as
       await title.click({ position: { x: 24, y: 16 } });
       await page.keyboard.press("Space");
     }
-    const peek = page.getByRole("region", { name: labels.Details });
+    const peek = page.getByRole("region", { name: labels.Details, exact: true });
     await expect(peek.getByRole("button", { name: labels.CustomizeRecordPage })).toBeVisible();
-    const value = peek.getByRole("button", { name: /Follow up 季度回访/ });
-    await expect(value).toHaveText(notes, { useInnerText: true });
-    await expect(value).toHaveCSS("padding-top", "7px");
-    await expect(value).toHaveCSS("line-height", "21.7px");
-    const notesLabel = peek.getByText("Notes", { exact: true });
-    const nextLabel = peek.getByText("Next contact", { exact: true });
-    expect(Math.abs((await location(nextLabel)).y - (await location(notesLabel)).y - (4 * 21.7 + 7 + 4))).toBeLessThanOrEqual(2);
+    const propsSection = peek.locator('[data-record-section="properties"]');
+    await expect(propsSection.getByText("Next contact", { exact: true })).toBeVisible();
+    await expect(propsSection.getByRole("button", { name: "Northwind Studio" })).toBeVisible();
+
+    const longSection = peek.locator('[data-record-section="long-text"]');
+    await expect(longSection.getByText("Notes", { exact: true })).toBeVisible();
+    const value = longSection.locator('[data-prose-markdown="true"]');
+    await expect(value).toBeVisible();
+    await expect(value).toContainText("Follow up 季度回访");
+    await expect(value).toContainText("Send a summary.");
+    await expect(value).toContainText("Review the schedule.");
+    const propsBox = await location(propsSection);
+    const longBox = await location(longSection);
+    expect(longBox.y).toBeGreaterThanOrEqual(propsBox.y + propsBox.height - 2);
+    await value.click();
+    const proseEditor = longSection.locator('textarea[data-prose-editor="true"]');
+    await expect(proseEditor).toBeVisible();
+    await expect(proseEditor).toHaveValue(notes);
+    await proseEditor.press("Escape");
+    await expect(proseEditor).toHaveCount(0);
   });
 }
 

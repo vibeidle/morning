@@ -146,8 +146,9 @@ async function addSelectFilter(page: Page, property: string, value: string): Pro
 
   await dialog.getByLabel("Value", { exact: true }).click();
   await page.getByRole("listbox", { name: property }).getByRole("option", { name: value, exact: true }).click();
-  await expect(page.getByRole("button", { name: `${property}: ${value}`, exact: true })).toBeVisible();
+  await expect(dialog.locator("[data-filter-rule-row]")).toContainText(value);
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Filter", exact: true }).locator("[data-filter-active-count]")).toHaveText("1");
 }
 
 test("manages Library items with create, list rename, drag-move, relation delete block, and delete 404", async ({ page, request }) => {
@@ -371,7 +372,7 @@ test("supports multi-view table row CRUD, duplicate, peek-to-full-page, select f
 
   await page.getByRole("button", { name: `${labels.RowMenu} ${duplicatedRowID}`, exact: true }).click();
   await page.getByRole("menuitem", { name: "Row details", exact: true }).click();
-  const peek = page.getByRole("region", { name: "Details" });
+  const peek = page.getByRole("region", { name: labels.Details, exact: true });
   await expect(peek).toBeVisible();
   await peek.getByRole("button", { name: labels.FullPage, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`[?&]row=${duplicatedRowID}(?:&|$)`));
@@ -399,7 +400,8 @@ test("supports multi-view table row CRUD, duplicate, peek-to-full-page, select f
 
   await page.getByRole("button", { name: "Sort", exact: true }).click();
   const sortPicker = page.getByRole("combobox", { name: "Add sort" });
-  await sortPicker.selectOption({ label: "Estimate" });
+  await sortPicker.click();
+  await page.getByRole("option", { name: "Estimate", exact: true }).click();
   await page.getByRole("button", { name: "Descending", exact: true }).click();
   await page.keyboard.press("Escape");
 

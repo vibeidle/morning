@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, Copy, EyeOff, ListFilter, Pin, PinOff, SquarePen, Trash2, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, FormRow, Input, Switch } from "@/components/ui/form";
@@ -34,6 +34,7 @@ import { shared } from "@/locales/shared";
 import { ProblemView, useWorkspaceWrite, WriteView } from "./write";
 import { LayoutEditor } from "./view-controls";
 import { TableSettings } from "./table-settings";
+import { TableSettingsSaveQueue } from "./table-settings-queue";
 import { FieldConfigForm } from "./field-config-form";
 import { CommandMenu } from "./command-menu";
 import { TablePickerCombobox } from "./table-picker-combobox";
@@ -611,21 +612,13 @@ export function TableTools({
         </ToolDialog>
       )}
       {panel?.mode === "FieldSettings" && field && (
-        <ToolDialog
-          key={`${field.id}:${table.definitionETag}:FieldSettings`}
-          title={`${tableText("EditProperty")}: ${field.name}`}
-          close={tools.close}
-          className="w-[calc(100%-2rem)] max-w-[520px]"
-        >
-          <FieldConfigForm
-            table={table}
-            field={field}
-            tools={tools}
-            rowsKey={rowsKey}
-            onCancel={tools.close}
-            onSaved={tools.close}
-          />
-        </ToolDialog>
+        <FieldSettingsDialog
+          key={`${field.id}:FieldSettings`}
+          table={table}
+          field={field}
+          tools={tools}
+          rowsKey={rowsKey}
+        />
       )}
       {panel &&
         field &&
@@ -966,11 +959,138 @@ function FieldEditor({
     </ToolDialog>
   );
 }
+function FieldSettingsDialog({
+  table,
+  field,
+  tools,
+  rowsKey,
+}: {
+  table: Table;
+  field: FieldInfo;
+  tools: Tools;
+  rowsKey: string | number;
+}) {
+  const [pendingCount, setPendingCount] = useState(0);
+  const [hasInlineConfirm, setHasInlineConfirm] = useState(false);
+  const [escapeSignal, setEscapeSignal] = useState(0);
+  const [undoAction, setUndoAction] = useState<(() => void) | undefined>();
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const tableRef = useRef(table);
+  tableRef.current = table;
+  const toolsRef = useRef(tools);
+  toolsRef.current = tools;
+
+  const saveQueue = useMemo(
+    () =>
+      new TableSettingsSaveQueue({
+        getDefinitionETag: () => tableRef.current.definitionETag,
+        readLatestTable: () => readTable(tableRef.current.id),
+        onAfterCommit: async (receipt) => {
+          const applied = receipt.items?.find((item) => item.status === "applied");
+          await toolsRef.current.refresh(applied);
+        },
+        onStateChange: (count) => setPendingCount(count),
+      }),
+    [table.id],
+  );
+
+  useEffect(() => {
+    saveQueue.syncETag(table.definitionETag);
+  }, [saveQueue, table.definitionETag]);
+
+  useEffect(
+    () => () => {
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    },
+    [],
+  );
+
+  const showUndo = useCallback((action: () => void) => {
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setUndoAction(() => action);
+    undoTimerRef.current = setTimeout(() => setUndoAction(undefined), 7000);
+  }, []);
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) tools.close();
+      }}
+    >
+      <DialogContent
+        closeLabel={wt("Close")}
+        onEscapeKeyDown={(event) => {
+          if (hasInlineConfirm) {
+            event.preventDefault();
+            setEscapeSignal((n) => n + 1);
+          }
+        }}
+        className="flex max-h-[82vh] w-[calc(100%-2rem)] max-w-[540px] flex-col gap-0 overflow-hidden p-0"
+      >
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-5 pr-12">
+          <DialogHeader title={`${tableText("EditProperty")}: ${field.name}`} />
+          <div className="flex shrink-0 items-center gap-2">
+            {pendingCount > 0 && (
+              <span role="status" className="text-xs text-muted-foreground">
+                {wt("Sending")}
+              </span>
+            )}
+            {undoAction && pendingCount === 0 && (
+              <div
+                role="status"
+                data-settings-inline-undo=""
+                className="inline-flex items-center gap-1.5 rounded-control border border-border-subtle bg-muted/60 px-2 py-1 text-xs"
+              >
+                <span className="text-muted-foreground">{wt("SettingsSavedUndo")}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fn = undoAction;
+                    setUndoAction(undefined);
+                    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+                    fn();
+                  }}
+                  className="font-medium text-primary hover:underline"
+                >
+                  {wt("SettingsUndo")}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          <FieldConfigForm
+            table={table}
+            field={field}
+            tools={tools}
+            rowsKey={rowsKey}
+            inline
+            showPrimaryToggle
+            saveQueue={saveQueue}
+            onShowUndo={showUndo}
+            onInlineConfirmChange={setHasInlineConfirm}
+            escapeSignal={escapeSignal}
+            onDeleted={tools.close}
+          />
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
 export function LossyChangeSamples({ impact }: { impact: Impact }) {
   const count = impact.counts.clearCount;
+  const clearedSamples = impact.samples.filter(
+    (sample) =>
+      sample.afterMissing ||
+      sample.after === undefined ||
+      sample.after === null ||
+      Boolean(sample.reason),
+  );
+  const shown = clearedSamples.slice(0, 3);
   return <div className="pt-1 pb-2.5">
-    {impact.samples.length > 0 && <div className="rounded-control bg-sidebar px-2.5 py-2 text-sm leading-[1.45]">{impact.samples.slice(0, 3).map(sample => <div key={sample.rowID} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 py-0.5"><span className="truncate">“{typeof sample.before === "string" ? sample.before : JSON.stringify(sample.before)}”</span><span className="text-faint">→ {tableText("EmptyAfterChange")}</span></div>)}
-      {count > Math.min(3, impact.samples.length) && <p className="py-0.5 text-faint">{formatMessage(tableText("MoreSamples"), { n: count - Math.min(3, impact.samples.length) })}</p>}
+    {shown.length > 0 && <div className="rounded-control bg-sidebar px-2.5 py-2 text-sm leading-[1.45]">{shown.map(sample => <div key={sample.rowID} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 py-0.5"><span className="truncate">“{typeof sample.before === "string" ? sample.before : JSON.stringify(sample.before)}”</span><span className="text-faint">→ {tableText("EmptyAfterChange")}</span></div>)}
+      {count > shown.length && <p className="py-0.5 text-faint">{formatMessage(tableText("MoreSamples"), { n: count - shown.length })}</p>}
     </div>}
   </div>;
 }

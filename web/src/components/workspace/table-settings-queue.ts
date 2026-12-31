@@ -6,10 +6,14 @@ export type QueuedTableSettingOp<TValue = unknown> = {
   key: string;
   baseline: TValue;
   readServerValue: (table: Table) => TValue;
-  execute: (definitionETag: string, reqID: string) => Promise<Receipt>;
+  execute: (definitionETag: string, reqID: string, latestTable?: Table) => Promise<Receipt>;
   onCommitted?: (receipt: Receipt, nextETag: string) => void;
   onConflict?: (latest: Table, message: string) => void;
   onError?: (message: string) => void;
+};
+
+type InternalQueuedOp = QueuedTableSettingOp & {
+  enqueuedEpoch: number;
 };
 
 type QueueDeps = {
@@ -44,14 +48,18 @@ function isETagConflict(err: unknown, receipt?: Receipt): boolean {
  * TableSettingsSaveQueue enforces single-flight serial writes per table:
  * - Pending ops with the same (targetID:propKey) coalesce while preserving original baseline.
  * - Chains the latest definitionETag returned by each committed receipt.
- * - On 409 etag_conflict / schema_changed, reloads the table once and safely retries once
- *   only if the target property's server value still equals the pre-edit baseline;
- *   otherwise reports an inline conflict without closing the dialog or clearing drafts.
+ * - On 409 etag_conflict / schema_changed, reloads the table once and records an external
+ *   conflict snapshot so EVERY queued item from before that reload validates its own pre-edit
+ *   baseline against the latest server table before writing.
+ * - Safe retries and undos receive the latest server Table so single-property patches merge
+ *   onto current sibling config rather than replaying stale snapshots.
  */
 export class TableSettingsSaveQueue {
-  private queue: QueuedTableSettingOp[] = [];
+  private queue: InternalQueuedOp[] = [];
   private inFlight = false;
   private latestETag: string;
+  private externalConflictEpoch = 0;
+  private lastExternalTable?: Table;
   private deps: QueueDeps;
 
   constructor(deps: QueueDeps) {
@@ -76,9 +84,13 @@ export class TableSettingsSaveQueue {
       this.queue[existingIndex] = {
         ...(op as QueuedTableSettingOp),
         baseline: existing.baseline,
+        enqueuedEpoch: existing.enqueuedEpoch,
       };
     } else {
-      this.queue.push(op as QueuedTableSettingOp);
+      this.queue.push({
+        ...(op as QueuedTableSettingOp),
+        enqueuedEpoch: this.externalConflictEpoch,
+      });
     }
     this.deps.onStateChange?.(this.pendingCount);
     if (!this.inFlight) {
@@ -100,7 +112,7 @@ export class TableSettingsSaveQueue {
             error: { code: "etag_conflict", message: "Value changed before undo" },
           } as Receipt;
         }
-        return rest.execute(latest.definitionETag || etag, reqID);
+        return rest.execute(latest.definitionETag || etag, reqID, latest);
       },
     });
   }
@@ -121,18 +133,28 @@ export class TableSettingsSaveQueue {
     }
   }
 
-  private async runSingle(op: QueuedTableSettingOp): Promise<void> {
+  private async runSingle(op: InternalQueuedOp): Promise<void> {
+    let preCheckedTable: Table | undefined;
+    if (op.enqueuedEpoch < this.externalConflictEpoch && this.lastExternalTable) {
+      const serverValue = op.readServerValue(this.lastExternalTable);
+      if (!sameCell(serverValue, op.baseline)) {
+        op.onConflict?.(this.lastExternalTable, "");
+        return;
+      }
+      preCheckedTable = this.lastExternalTable;
+    }
+
     const currentETag = this.latestETag || this.deps.getDefinitionETag();
-    const attempt = async (etag: string): Promise<{ receipt?: Receipt; err?: unknown }> => {
+    const attempt = async (etag: string, latestTable?: Table): Promise<{ receipt?: Receipt; err?: unknown }> => {
       try {
-        const receipt = await op.execute(etag, requestID());
+        const receipt = await op.execute(etag, requestID(), latestTable);
         return { receipt };
       } catch (err) {
         return { err };
       }
     };
 
-    const first = await attempt(currentETag);
+    const first = await attempt(currentETag, preCheckedTable);
     if (first.receipt?.status === "committed") {
       const nextETag = receiptDefinitionETag(first.receipt) ?? currentETag;
       this.latestETag = nextETag;
@@ -146,10 +168,12 @@ export class TableSettingsSaveQueue {
       try {
         const latest = await this.deps.readLatestTable();
         this.latestETag = latest.definitionETag;
+        this.lastExternalTable = latest;
+        this.externalConflictEpoch++;
         this.deps.setDefinitionETag?.(latest.definitionETag);
         const serverValue = op.readServerValue(latest);
         if (sameCell(serverValue, op.baseline)) {
-          const retry = await attempt(latest.definitionETag);
+          const retry = await attempt(latest.definitionETag, latest);
           if (retry.receipt?.status === "committed") {
             const nextETag = receiptDefinitionETag(retry.receipt) ?? latest.definitionETag;
             this.latestETag = nextETag;

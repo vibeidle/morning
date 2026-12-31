@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
 import { readAllWorkspaceDirectories } from "@/lib/workspace-listing";
+import { RefsProvider } from "@/lib/workspace-refs";
 import type { Row, Table } from "@/lib/workspace-rows";
 import { wt } from "@/locales/workspace";
 import { rowField, tableFixture } from "@/test/row-fixtures";
@@ -187,6 +188,7 @@ describe("Wave 1B polish: selection aggregation, horizontal filter toolbar, boar
       });
     });
 
+    const onTotalCountChange = vi.fn();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
@@ -196,15 +198,91 @@ describe("Wave 1B polish: selection aggregation, horizontal filter toolbar, boar
           readOnly={false}
           onOpenRow={() => {}}
           onCreateInLane={onCreateInLane}
+          onTotalCountChange={onTotalCountChange}
         />
       </QueryClientProvider>,
     );
 
     const todoLane = await screen.findByRole("region", { name: "Todo" });
     expect(await within(todoLane).findByText("Concise card summary for kanban preview")).toBeTruthy();
+    await waitFor(() => expect(onTotalCountChange).toHaveBeenCalledWith(1));
 
     await user.click(within(todoLane).getByRole("button", { name: `${wt("BoardAddCard")} · Todo` }));
     expect(onCreateInLane).toHaveBeenCalledWith({ fld_status: "opt_todo" });
+  });
+
+  it("M7 + M8: resolves saved relation filter titles from refs.rows[rowID] and flushes pending filter edits on immediate Close", async () => {
+    const user = userEvent.setup();
+    const patched: Array<Record<string, unknown>> = [];
+    const managerField = {
+      ...rowField("fld_manager", "Manager", "relation"),
+      operators: ["eq"],
+      config: { table: "tbl_people" },
+    };
+    const amountField = {
+      ...rowField("fld_amount", "Amount", "number"),
+      operators: ["gte", "eq"],
+    };
+    const table: Table = {
+      ...tableFixture,
+      id: "tbl_teams",
+      fields: [managerField, amountField],
+      defaultView: {
+        ...tableFixture.defaultView,
+        view: {
+          ...tableFixture.defaultView.view,
+          fieldOrder: ["fld_manager", "fld_amount"],
+          filter: {
+            op: "and",
+            args: [
+              { field: "fld_manager", op: "eq", value: "row_tom" },
+              { field: "fld_amount", op: "gte", value: 6 },
+            ],
+          },
+        },
+      },
+    };
+
+    function RelationFlushHarness() {
+      const tools = useTableTools(table, table.defaultView, false, async () => table, () => {});
+      return (
+        <RefsProvider refs={{ rows: { row_tom: { tableID: "tbl_people", title: "Tom" } } }}>
+          <FilterToolbar
+            table={table}
+            view={table.defaultView}
+            tools={{
+              ...tools,
+              patchView: (patch) => {
+                patched.push(patch as Record<string, unknown>);
+              },
+            }}
+            totalCount={2}
+          />
+        </RefsProvider>
+      );
+    }
+
+    render(<RelationFlushHarness />);
+    await user.click(screen.getByRole("button", { name: wt("Filter") }));
+    const popover = await screen.findByRole("dialog", { name: wt("Filter") });
+    expect(within(popover).getByRole("button", { name: wt("Value") }).textContent).toContain("Tom");
+    expect(popover.textContent).not.toContain("row_tom");
+
+    const numInput = within(popover).getByDisplayValue("6");
+    await user.clear(numInput);
+    await user.type(numInput, "9");
+    await user.click(within(popover).getByRole("button", { name: wt("Close") }));
+
+    expect(patched).toHaveLength(1);
+    expect(patched[0]).toEqual({
+      filter: {
+        op: "and",
+        args: [
+          { field: "fld_manager", op: "eq", value: "row_tom" },
+          { field: "fld_amount", op: "gte", value: 9 },
+        ],
+      },
+    });
   });
 
   it("paginates readAllWorkspaceDirectories past 200 directories without dropping top-level folders", async () => {

@@ -105,6 +105,7 @@ export function CalendarView({
   initialAnchorDay,
   toolbarPortalContainer,
   onOpenRow,
+  onTotalCountChange,
   onPersistPresentation,
 }: {
   table: Table;
@@ -114,6 +115,7 @@ export function CalendarView({
   initialAnchorDay?: string;
   toolbarPortalContainer?: HTMLElement | null;
   onOpenRow: (rowID: string) => void;
+  onTotalCountChange?: (count: number | undefined) => void;
   onPatchView?: (patch: LayoutPatch) => void;
   onPersistPresentation?: (patch: ViewPresentationPatch) => void;
 }) {
@@ -282,6 +284,17 @@ export function CalendarView({
     () => mergeWorkspaceRefs(...(undatedQuery.data?.pages.map(page => page.refs) ?? [])),
     [undatedQuery.data?.pages],
   );
+
+  const calendarTotalCount = useMemo(() => {
+    if (!eventsQuery.data && !undatedQuery.data) return undefined;
+    const scheduledTotal = eventsQuery.data?.pages[0]?.total ?? scheduledRows.length;
+    const undatedTotal = undatedQuery.data?.pages[0]?.total ?? undatedRows.length;
+    return scheduledTotal + undatedTotal;
+  }, [eventsQuery.data, scheduledRows.length, undatedQuery.data, undatedRows.length]);
+
+  useEffect(() => {
+    onTotalCountChange?.(calendarTotalCount);
+  }, [calendarTotalCount, onTotalCountChange]);
 
   const scheduledRowsByID = useMemo(() => {
     const map = new Map<string, Row>();

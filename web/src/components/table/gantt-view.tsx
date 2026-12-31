@@ -96,6 +96,7 @@ export function GanttView({
   initialAnchorDay,
   toolbarPortalContainer,
   onOpenRow,
+  onTotalCountChange,
   onPersistPresentation,
 }: {
   table: Table;
@@ -105,6 +106,7 @@ export function GanttView({
   initialAnchorDay?: string;
   toolbarPortalContainer?: HTMLElement | null;
   onOpenRow: (rowID: string) => void;
+  onTotalCountChange?: (count: number | undefined) => void;
   onPatchView?: (patch: LayoutPatch) => void;
   onPersistPresentation?: (patch: ViewPresentationPatch) => void;
 }) {
@@ -354,6 +356,10 @@ export function GanttView({
     [rowsQuery.data?.pages],
   );
   const totalRowCount = rowsQuery.data?.pages[0]?.total ?? rows.length;
+  const ganttReportedCount = rowsQuery.data ? totalRowCount : undefined;
+  useEffect(() => {
+    onTotalCountChange?.(ganttReportedCount);
+  }, [ganttReportedCount, onTotalCountChange]);
 
   const entries = useMemo<VirtualEntry[]>(() => {
     if (!groupField) {

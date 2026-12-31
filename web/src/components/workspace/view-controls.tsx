@@ -21,7 +21,7 @@ import { Input, Switch } from "@/components/ui/form";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { type Schemas } from "@/lib/api";
 import { moveBefore, normalizeSchemaName, optionKind, type Kind } from "@/lib/workspace-fields";
-import { useWorkspaceRefs, type WorkspaceRefs } from "@/lib/workspace-refs";
+import { resolveWorkspaceRefs, useWorkspaceRefs, type WorkspaceRefs } from "@/lib/workspace-refs";
 import { parseInput, sameCell, type FieldInfo, type Table, type View } from "@/lib/workspace-rows";
 import { cellText } from "@/lib/workspace-values";
 import { formatMessage } from "@/locales/format-message";
@@ -68,13 +68,9 @@ export function buildFieldTypeSelectOptions(): TableSelectOption[] {
 function resolveRefLabel(field: FieldInfo, id: string, refs?: WorkspaceRefs): string {
   if (!refs) return id;
   if (field.kind === "relation") {
+    if (refs.rows?.[id]?.title) return refs.rows[id].title;
     const tableID = field.config.table;
     if (tableID && refs.rows?.[`${tableID}:${id}`]?.title) return refs.rows[`${tableID}:${id}`].title;
-    for (const entry of Object.values(refs.rows ?? {})) {
-      if (entry && typeof entry === "object" && "rowID" in entry && (entry as { rowID?: string }).rowID === id && entry.title) {
-        return entry.title;
-      }
-    }
     return id;
   }
   if (field.kind === "identity") {
@@ -88,6 +84,47 @@ function resolveRefLabel(field: FieldInfo, id: string, refs?: WorkspaceRefs): st
     return id;
   }
   return id;
+}
+
+function collectUnresolvedRefURIs(
+  drafts: readonly Draft[],
+  table: Table,
+  refs: WorkspaceRefs | undefined,
+  resolvedLabels: Record<string, string>,
+): Array<{ id: string; uri: string; kind: "relation" | "identity" | "file" }> {
+  const out: Array<{ id: string; uri: string; kind: "relation" | "identity" | "file" }> = [];
+  const seen = new Set<string>();
+  const visit = (node: Draft) => {
+    if (node.args) {
+      for (const child of node.args) visit(child);
+      return;
+    }
+    const field = table.fields.find((f) => f.id === node.field);
+    if (!field || !["relation", "identity", "file"].includes(field.kind)) return;
+    const values = [node.value, ...(node.values ?? [])];
+    for (const raw of values) {
+      if (typeof raw !== "string" || !raw || seen.has(raw) || resolvedLabels[raw]) continue;
+      if (resolveRefLabel(field, raw, refs) !== raw) continue;
+      seen.add(raw);
+      if (field.kind === "relation" && field.config.table) {
+        out.push({
+          id: raw,
+          kind: "relation",
+          uri: `morning://tables/${encodeURIComponent(field.config.table)}/rows/${encodeURIComponent(raw)}`,
+        });
+      } else if (field.kind === "file") {
+        out.push({
+          id: raw,
+          kind: "file",
+          uri: `morning://files/${encodeURIComponent(raw)}`,
+        });
+      } else if (field.kind === "identity" && raw.startsWith("morning://")) {
+        out.push({ id: raw, kind: "identity", uri: raw });
+      }
+    }
+  };
+  for (const draft of drafts) visit(draft);
+  return out;
 }
 
 function displayValue(field: FieldInfo | undefined, value: unknown, refs?: WorkspaceRefs): string {
@@ -710,8 +747,14 @@ export function FilterToolbar({
   const [anchor, setAnchor] = useState<HTMLElement>();
   const currentFilter = useRef(view.view.filter);
   const apply = useRef(tools.patchView);
+  const rowsRef = useRef(rows);
+  const joinOpRef = useRef(joinOp);
+  const busyRef = useRef(tools.busy);
   currentFilter.current = view.view.filter;
   apply.current = tools.patchView;
+  rowsRef.current = rows;
+  joinOpRef.current = joinOp;
+  busyRef.current = tools.busy;
 
   const initFromView = (extraField?: string) => {
     const parsed = filterToDraftList(view.view.filter);
@@ -734,6 +777,45 @@ export function FilterToolbar({
     setOpen(true);
     onRequestHandled?.();
   }, [request]);
+
+  useEffect(() => {
+    if (!open || rows.length === 0) return;
+    const missing = collectUnresolvedRefURIs(rows, table, refs, resolvedLabels);
+    if (missing.length === 0) return;
+    const controller = new AbortController();
+    void resolveWorkspaceRefs(missing.map((item) => item.uri), controller.signal)
+      .then((fetched) => {
+        if (controller.signal.aborted) return;
+        const updates: Record<string, string> = {};
+        for (const item of missing) {
+          if (item.kind === "relation" && fetched.rows?.[item.id]?.title) {
+            updates[item.id] = fetched.rows[item.id].title;
+          } else if (item.kind === "file" && fetched.files?.[item.id]?.path) {
+            const p = fetched.files[item.id].path;
+            updates[item.id] = p.split("/").at(-1) || p;
+          } else if (item.kind === "identity" && fetched.identities?.[item.id]?.name) {
+            updates[item.id] = fetched.identities[item.id].name;
+          }
+        }
+        if (Object.keys(updates).length > 0) {
+          setResolvedLabels((prev) => ({ ...prev, ...updates }));
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [open, refs, resolvedLabels, rows, table]);
+
+  const flushPendingDraft = () => {
+    if (busyRef.current || rowsRef.current.length === 0) return;
+    const currentRows = rowsRef.current;
+    const combined: Draft = currentRows.length === 1 ? currentRows[0] : { op: joinOpRef.current, args: currentRows };
+    const nextFilter = compactValidFilter(combined, table);
+    if (!nextFilter && !currentFilter.current) return;
+    if (sameCell(nextFilter ?? undefined, currentFilter.current)) return;
+    const hasAnyIncomplete = currentRows.some((r) => !validFilter(r, table));
+    if (hasAnyIncomplete && !nextFilter) return;
+    apply.current({ filter: nextFilter });
+  };
 
   const commitRows = (nextRows: Draft[], nextJoinOp: "and" | "or") => {
     if (tools.busy) return;
@@ -762,6 +844,7 @@ export function FilterToolbar({
 
   return <div className="inline-flex items-center">
     <Popover open={open} onOpenChange={value => {
+      if (!value) flushPendingDraft();
       setOpen(value);
       if (value) {
         if (rows.length === 0) initFromView();
@@ -900,7 +983,7 @@ export function FilterToolbar({
               variant="ghost"
               size="sm"
               className="h-7 px-2 text-xs text-muted-foreground"
-              onClick={() => { setOpen(false); setRows([]); }}
+              onClick={() => { flushPendingDraft(); setOpen(false); setRows([]); }}
             >
               {viewText("Close")}
             </Button>

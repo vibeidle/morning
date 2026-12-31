@@ -1108,7 +1108,7 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
         ...table.defaultView.view,
         layout: "board" as const,
         groupByFieldID: "fld_status",
-        hidden: [],
+        hidden: ["fld_body"],
       },
     };
     const surface = makeSurface(table);
@@ -1135,6 +1135,7 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
     });
     expect(container.querySelector('[data-record-long-field="fld_owner"]')).toBeNull();
     expect(container.querySelector('[data-record-long-field="fld_body"] h3')?.textContent).toBe("摘要");
+    expect(screen.queryByRole("button", { name: formatMessage(wt("HiddenProperty"), { count: 1 }) })).toBeNull();
     expect(screen.queryByText(/MORNING_ADMIN_KEY|local_admin/)).toBeNull();
     unmount();
 

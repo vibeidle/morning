@@ -220,11 +220,6 @@ export function RecordOpenPage({
     return () => controller.abort();
   }, [autoTextFieldKey, autoTextFields, layout.hasCustomLayout, sampleCacheKey, table]);
 
-  const visibleOther = layout.otherFields.filter(field => field.id === fieldPath || !view.view.hidden.includes(field.id));
-  const hiddenOther = layout.followViewHidden
-    ? []
-    : layout.otherFields.filter(field => field.id !== fieldPath && view.view.hidden.includes(field.id));
-
   const classifyFieldForDefaultLayout = (field: FieldInfo): "long" | "short" => {
     if (field.kind !== "text") return "short";
     const sampled = sampledTextDisplay?.get(field.id);
@@ -239,10 +234,23 @@ export function RecordOpenPage({
 
   const defaultLongTextFields = layout.hasCustomLayout
     ? []
-    : visibleOther.filter((field) => classifyFieldForDefaultLayout(field) === "long");
-  const defaultShortFields = layout.hasCustomLayout
+    : layout.otherFields.filter((field) => {
+        if (layout.followViewHidden && field.id !== fieldPath && view.view.hidden.includes(field.id)) {
+          return false;
+        }
+        return classifyFieldForDefaultLayout(field) === "long";
+      });
+  const defaultLongIDs = new Set(defaultLongTextFields.map((field) => field.id));
+  const nonLongCandidates = layout.hasCustomLayout
+    ? layout.otherFields
+    : layout.otherFields.filter((field) => !defaultLongIDs.has(field.id));
+
+  const visibleOther = nonLongCandidates.filter(field => field.id === fieldPath || !view.view.hidden.includes(field.id));
+  const hiddenOther = layout.followViewHidden
     ? []
-    : visibleOther.filter((field) => classifyFieldForDefaultLayout(field) !== "long");
+    : nonLongCandidates.filter(field => field.id !== fieldPath && view.view.hidden.includes(field.id));
+
+  const defaultShortFields = layout.hasCustomLayout ? [] : visibleOther;
 
   const isFieldPopulatedOrActive = (field: FieldInfo): boolean => {
     if (!row) return true;
@@ -725,7 +733,7 @@ export function RecordOpenPage({
         className={
           activeMode === "full_page"
             ? "mx-auto flex min-h-0 w-full flex-col outline-none"
-            : "max-sm:fixed max-sm:inset-0 max-sm:z-50 max-sm:w-screen max-sm:max-w-none max-sm:border-0 sm:absolute sm:inset-y-0 sm:right-0 z-40 flex w-[min(var(--peek-width),100%)] flex-col border-l bg-background @min-[1000px]/row-peek:shadow-none @max-[1000px]/row-peek:shadow-peek outline-none"
+            : "max-sm:fixed max-sm:inset-0 max-sm:z-50 max-sm:w-screen max-sm:max-w-none max-sm:border-0 sm:absolute sm:inset-y-0 sm:right-0 z-40 flex w-[min(var(--peek-width),100vw)] flex-col border-l bg-background @min-[1000px]/row-peek:shadow-none @max-[1000px]/row-peek:shadow-peek outline-none"
         }
         onKeyDown={handleKeyDown}
       >

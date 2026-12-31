@@ -543,6 +543,7 @@ export function BoardView({
   readOnly,
   onOpenRow,
   onCreateInLane,
+  onTotalCountChange,
 }: {
   table: Table;
   view: View;
@@ -550,6 +551,7 @@ export function BoardView({
   readOnly: boolean;
   onOpenRow: (rowID: string) => void;
   onCreateInLane?: (initialValues: Record<string, unknown>) => void;
+  onTotalCountChange?: (count: number | undefined) => void;
   onPersistPresentation?: (patch: ViewPresentationPatch) => void;
 }) {
   useLocale();
@@ -695,6 +697,24 @@ export function BoardView({
     }
     return map;
   }, [countsQuery.data, groupField]);
+
+  const boardTotalCount = useMemo(() => {
+    if (countsQuery.data) {
+      let sum = 0;
+      for (const value of countsByLane.values()) sum += value;
+      return sum;
+    }
+    if (batchQuery.data) {
+      return typeof batchQuery.data.total === "number"
+        ? batchQuery.data.total
+        : batchQuery.data.items.length;
+    }
+    return undefined;
+  }, [batchQuery.data, countsByLane, countsQuery.data]);
+
+  useEffect(() => {
+    onTotalCountChange?.(boardTotalCount);
+  }, [boardTotalCount, onTotalCountChange]);
 
   const bucketedByLane = useMemo(() => {
     const map = new Map<string, Row[]>();

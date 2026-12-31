@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -19,13 +21,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
 import { Field, Input, Switch } from "@/components/ui/form";
 import { client, errorMessage } from "@/lib/api";
 import { cn, formatRelative } from "@/lib/utils";
-import { requestID, type Receipt } from "@/lib/workspace";
+import { parentPath, requestID, type Receipt } from "@/lib/workspace";
+import { workspaceKeys } from "@/lib/workspace-listing";
 import {
   normalizeSchemaName,
   primaryEligible,
@@ -121,6 +123,8 @@ export function TableSettings({
   rowsKey?: string | number;
   initialTab?: string;
 }) {
+  const router = useRouter({ warn: false });
+  const queryClient = useContext(QueryClientContext);
   const initial = useMemo(() => parseInitialSelection(initialTab), [initialTab]);
   const [tab, setTab] = useState<TableSettingsTab>(initial.tab);
 
@@ -130,9 +134,22 @@ export function TableSettings({
   const [fullText, setFullText] = useState(table.fullText);
   const [dirty, setDirty] = useState<DirtyFlags>(CLEAN_DIRTY_FLAGS);
 
+  const nameRef = useRef(name);
+  nameRef.current = name;
+  const primaryRef = useRef(primary);
+  primaryRef.current = primary;
+  const indexesRef = useRef(indexes);
+  indexesRef.current = indexes;
+  const fullTextRef = useRef(fullText);
+  fullTextRef.current = fullText;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+
   const [pendingQueueCount, setPendingQueueCount] = useState(0);
   const [inlineConflict, setInlineConflict] = useState<string>();
   const [inlineError, setInlineError] = useState<string>();
+  const [undoAction, setUndoAction] = useState<(() => void) | undefined>();
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -155,6 +172,19 @@ export function TableSettings({
   tableRef.current = table;
   const toolsRef = useRef(tools);
   toolsRef.current = tools;
+
+  const showUndoControl = useCallback((action: () => void) => {
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setUndoAction(() => action);
+    undoTimerRef.current = setTimeout(() => setUndoAction(undefined), 7000);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    },
+    [],
+  );
 
   const saveQueue = useMemo(
     () =>
@@ -179,19 +209,19 @@ export function TableSettings({
     if (syncedDefinitionETagRef.current === table.definitionETag) return;
     syncedDefinitionETagRef.current = table.definitionETag;
     const liveIDs = new Set(table.fields.map((field) => field.id));
-    if (!dirty.name) setName(table.name);
-    if (!dirty.primary) {
+    if (!dirtyRef.current.name) setName(table.name);
+    if (!dirtyRef.current.primary) {
       setPrimary(table.primary);
-    } else if (primary && !liveIDs.has(primary)) {
+    } else if (primaryRef.current && !liveIDs.has(primaryRef.current)) {
       setPrimary(table.primary);
       setDirty((prev) => ({ ...prev, primary: false }));
     }
-    if (!dirty.indexes) {
+    if (!dirtyRef.current.indexes) {
       setIndexes(table.indexes);
     } else {
       setIndexes((prev) => sanitizeIndexesDraft(prev, table.fields));
     }
-    if (!dirty.fullText) {
+    if (!dirtyRef.current.fullText) {
       setFullText(table.fullText);
     } else {
       setFullText((prev) => sanitizeFullTextDraft(prev, table.fields, table.fullText));
@@ -200,7 +230,7 @@ export function TableSettings({
       setSelectedFieldID(table.fields[0]?.id);
       setMobileFieldDetailOpen(false);
     }
-  }, [dirty.fullText, dirty.indexes, dirty.name, dirty.primary, primary, selectedFieldID, table]);
+  }, [selectedFieldID, table]);
 
   const liveFieldIDs = useMemo(() => new Set(table.fields.map((field) => field.id)), [table.fields]);
   const effectiveName = dirty.name ? name : table.name;
@@ -260,23 +290,19 @@ export function TableSettings({
       execute: (etag, reqID) =>
         unwrapWorkspace<Receipt>(tableSettingsRequest(table.id, etag, { name: clean }, reqID)),
       onCommitted: () => {
-        setDirty((prev) => ({ ...prev, name: false }));
-        toast(wt("SettingsSavedUndo"), {
-          duration: 4500,
-          action: {
-            label: wt("SettingsUndo"),
-            onClick: () => {
-              saveQueue.enqueueUndo<string>({
-                key: "table:name:undo",
-                expectedCurrentValue: clean,
-                readServerValue: (latest) => latest.name,
-                execute: (etag, reqID) =>
-                  unwrapWorkspace<Receipt>(tableSettingsRequest(table.id, etag, { name: previousName }, reqID)),
-                onConflict: (_latest, message) => setInlineConflict(message || ""),
-                onError: (message) => setInlineError(message),
-              });
-            },
-          },
+        if (normalizeSchemaName(nameRef.current) === clean) {
+          setDirty((prev) => ({ ...prev, name: false }));
+        }
+        showUndoControl(() => {
+          saveQueue.enqueueUndo<string>({
+            key: "table:name:undo",
+            expectedCurrentValue: clean,
+            readServerValue: (latest) => latest.name,
+            execute: (etag, reqID) =>
+              unwrapWorkspace<Receipt>(tableSettingsRequest(table.id, etag, { name: previousName }, reqID)),
+            onConflict: (_latest, message) => setInlineConflict(message || ""),
+            onError: (message) => setInlineError(message),
+          });
         });
       },
       onConflict: (_latest, message) => setInlineConflict(message || ""),
@@ -307,9 +333,9 @@ export function TableSettings({
       onCommitted: () => {
         setDirty((prev) => ({
           ...prev,
-          primary: false,
-          indexes: false,
-          fullText: false,
+          primary: patch.primary !== undefined && sameCell(primaryRef.current, patch.primary) ? false : prev.primary,
+          indexes: patch.indexes !== undefined && sameCell(indexesRef.current, patch.indexes) ? false : prev.indexes,
+          fullText: patch.fullText !== undefined && sameCell(fullTextRef.current, patch.fullText) ? false : prev.fullText,
         }));
       },
       onConflict: (_latest, message) => setInlineConflict(message || ""),
@@ -347,6 +373,19 @@ export function TableSettings({
       );
       setDeleteConfirmOpen(false);
       tools.close();
+      if (queryClient) {
+        void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
+        void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+        void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
+        void queryClient.invalidateQueries({ queryKey: workspaceKeys.quickOpenPrefix() });
+      }
+      if (router) {
+        const folder = parentPath(table.path);
+        const targetHref = folder && folder !== "/"
+          ? `/workspace?path=${encodeURIComponent(folder)}`
+          : "/workspace";
+        void router.navigate({ href: targetHref });
+      }
     } catch (err) {
       setDeleteError(errorMessage(err));
     } finally {
@@ -449,11 +488,34 @@ export function TableSettings({
             <DialogHeader title={wt("TableSettings")} />
             <span className="truncate text-xs text-muted-foreground">{table.name}</span>
           </div>
-          {pendingQueueCount > 0 && (
-            <span role="status" className="shrink-0 text-xs text-muted-foreground">
-              {wt("Sending")}
-            </span>
-          )}
+          <div className="flex shrink-0 items-center gap-2">
+            {pendingQueueCount > 0 && (
+              <span role="status" className="text-xs text-muted-foreground">
+                {wt("Sending")}
+              </span>
+            )}
+            {undoAction && pendingQueueCount === 0 && (
+              <div
+                role="status"
+                data-settings-inline-undo=""
+                className="inline-flex items-center gap-1.5 rounded-control border border-border-subtle bg-muted/60 px-2 py-1 text-xs"
+              >
+                <span className="text-muted-foreground">{wt("SettingsSavedUndo")}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fn = undoAction;
+                    setUndoAction(undefined);
+                    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+                    fn();
+                  }}
+                  className="font-medium text-primary hover:underline"
+                >
+                  {wt("SettingsUndo")}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden @min-[640px]/settings:flex-row">
@@ -521,15 +583,15 @@ export function TableSettings({
               </div>
             )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className={cn("@container/settings-main min-h-0 flex-1", tab === "fields" ? "overflow-hidden" : "overflow-y-auto")}>
               {tab === "general" && (
                 <div
                   role="tabpanel"
                   id="table-settings-panel-general"
                   aria-labelledby="table-settings-tab-general"
-                  className="@container/settings-general p-5"
+                  className="p-5"
                 >
-                  <div className="grid items-start gap-6 @min-[600px]/settings-general:grid-cols-[minmax(0,1fr)_220px]">
+                  <div className="grid items-start gap-6 @min-[580px]/settings-main:grid-cols-[minmax(0,1fr)_220px]">
                     <div className="grid gap-4">
                       <Field label={wt("Name")}>
                         {({ id }) => (
@@ -622,15 +684,15 @@ export function TableSettings({
                   role="tabpanel"
                   id="table-settings-panel-fields"
                   aria-labelledby="table-settings-tab-fields"
-                  className="@container/settings-fields flex h-full min-h-[380px] flex-col @min-[560px]/settings-fields:flex-row"
+                  className="grid h-full min-h-0 grid-cols-1 overflow-hidden @min-[540px]/settings-main:grid-cols-[240px_minmax(0,1fr)]"
                 >
                   <div
                     className={cn(
-                      "flex min-h-0 flex-col border-border-subtle @min-[560px]/settings-fields:w-[236px] @min-[560px]/settings-fields:shrink-0 @min-[560px]/settings-fields:border-r",
-                      mobileFieldDetailOpen && "hidden @min-[560px]/settings-fields:flex",
+                      "flex min-h-0 flex-col overflow-hidden border-border-subtle @min-[540px]/settings-main:border-r",
+                      mobileFieldDetailOpen && "hidden @min-[540px]/settings-main:flex",
                     )}
                   >
-                    <div className="flex items-center gap-1.5 border-b border-border-subtle p-2.5">
+                    <div className="flex shrink-0 items-center gap-1.5 border-b border-border-subtle p-2.5">
                       <div className="relative min-w-0 flex-1">
                         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                         <Input
@@ -719,8 +781,8 @@ export function TableSettings({
 
                   <div
                     className={cn(
-                      "min-h-0 min-w-0 flex-1 overflow-y-auto p-5",
-                      !mobileFieldDetailOpen && "hidden @min-[560px]/settings-fields:block",
+                      "min-h-0 min-w-0 overflow-y-auto p-5",
+                      !mobileFieldDetailOpen && "hidden @min-[540px]/settings-main:block",
                     )}
                   >
                     {mobileFieldDetailOpen && (
@@ -728,7 +790,7 @@ export function TableSettings({
                         type="button"
                         size="sm"
                         variant="ghost"
-                        className="mb-3 -ml-2 @min-[560px]/settings-fields:hidden"
+                        className="mb-3 -ml-2 @min-[540px]/settings-main:hidden"
                         onClick={() => setMobileFieldDetailOpen(false)}
                       >
                         <ArrowLeft className="size-3.5" />
@@ -744,6 +806,7 @@ export function TableSettings({
                         rowsKey={rowsKey}
                         inline
                         saveQueue={saveQueue}
+                        onShowUndo={showUndoControl}
                         onInlineConfirmChange={setFieldInlineConfirmOpen}
                         escapeSignal={escapeSignal}
                         onDeleted={() => {

@@ -8,7 +8,7 @@ import type { Table } from "@/lib/workspace-rows";
 import type { Receipt } from "@/lib/workspace";
 import { wt } from "@/locales/workspace";
 import { rowField, tableFixture } from "@/test/row-fixtures";
-import { TableTools, useTableTools } from "./definition";
+import { LossyChangeSamples, TableTools, useTableTools } from "./definition";
 import { clearOptionUsageCache } from "./field-config-form";
 import { TableSettings } from "./table-settings";
 import { TableSettingsSaveQueue } from "./table-settings-queue";
@@ -496,7 +496,7 @@ describe("TableSettingsSaveQueue", () => {
       },
     });
 
-    let conflictReported = "";
+    let conflictReported = false;
     queue.enqueue<string>({
       key: "table:name:conflict",
       baseline: "StaleName",
@@ -509,8 +509,8 @@ describe("TableSettingsSaveQueue", () => {
           error: { code: "etag_conflict", message: "Changed elsewhere" },
         } as Receipt;
       },
-      onConflict: (_latest, message) => {
-        conflictReported = message;
+      onConflict: () => {
+        conflictReported = true;
       },
     });
 
@@ -518,12 +518,467 @@ describe("TableSettingsSaveQueue", () => {
 
     await waitFor(() => expect(queue.pendingCount).toBe(0));
     expect(safeRetryCommitted).toBe(true);
-    expect(conflictReported).toBe("Changed elsewhere");
+    expect(conflictReported).toBe(true);
     expect(sent).toEqual([
       { etag: "d1", value: "First" },
       { etag: "d2", value: "FinalDesc" },
       { etag: "d3", value: "FinalDesc" },
-      { etag: "d4", value: "WillConflict" },
     ]);
+  });
+
+  it("M1: validates every queued item independently after an external 409 reload without overwriting concurrent edits, while safely retrying untouched sibling props", async () => {
+    const base = makeSettingsTable();
+    let serverTable: Table = { ...base, definitionETag: "d1" };
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const writes: Array<{ key: string; etag: string }> = [];
+
+    const queue = new TableSettingsSaveQueue({
+      getDefinitionETag: () => serverTable.definitionETag,
+      readLatestTable: async () => serverTable,
+    });
+
+    let conflictName = false;
+    let conflictDesc = false;
+    let committedUntouched = false;
+
+    queue.enqueue<string>({
+      key: "field:fld_status:name",
+      baseline: "Status",
+      readServerValue: (t) => t.fields.find((f) => f.id === "fld_status")?.name ?? "",
+      execute: async (etag, reqID) => {
+        writes.push({ key: "name", etag });
+        await firstGate;
+        return {
+          requestID: reqID,
+          status: "failed",
+          error: { code: "etag_conflict", message: "Changed elsewhere" },
+        } as Receipt;
+      },
+      onConflict: () => {
+        conflictName = true;
+      },
+    });
+
+    queue.enqueue<string>({
+      key: "field:fld_status:description",
+      baseline: "",
+      readServerValue: (t) => t.fields.find((f) => f.id === "fld_status")?.description ?? "",
+      execute: async (etag, reqID) => {
+        writes.push({ key: "desc", etag });
+        return {
+          requestID: reqID,
+          atomicity: "atomic",
+          status: "committed",
+          committed: true,
+          items: [{ nodeID: base.id, action: "configure", status: "applied", definitionETag: "d3" }],
+        } as Receipt;
+      },
+      onConflict: () => {
+        conflictDesc = true;
+      },
+    });
+
+    queue.enqueue<string>({
+      key: "field:fld_notes:description",
+      baseline: "",
+      readServerValue: (t) => t.fields.find((f) => f.id === "fld_notes")?.description ?? "",
+      execute: async (etag, reqID) => {
+        writes.push({ key: "notes_desc", etag });
+        return {
+          requestID: reqID,
+          atomicity: "atomic",
+          status: "committed",
+          committed: true,
+          items: [{ nodeID: base.id, action: "configure", status: "applied", definitionETag: "d3" }],
+        } as Receipt;
+      },
+      onCommitted: () => {
+        committedUntouched = true;
+      },
+    });
+
+    serverTable = {
+      ...serverTable,
+      definitionETag: "d2",
+      fields: serverTable.fields.map((f) =>
+        f.id === "fld_status" ? { ...f, name: "Concurrent", description: "Concurrency retained?" } : f,
+      ),
+    };
+    releaseFirst();
+
+    await waitFor(() => expect(queue.pendingCount).toBe(0));
+    expect(conflictName).toBe(true);
+    expect(conflictDesc).toBe(true);
+    expect(committedUntouched).toBe(true);
+    expect(writes).toEqual([
+      { key: "name", etag: "d1" },
+      { key: "notes_desc", etag: "d2" },
+    ]);
+  });
+
+  it("M2: merges decimals retry and inline Undo onto latest server currency (EUR) without reverting to stale USD", async () => {
+    const user = userEvent.setup();
+    const base = makeSettingsTable();
+    const initialTable: Table = {
+      ...base,
+      fields: base.fields.map((f) =>
+        f.id === "fld_amount"
+          ? { ...f, config: { format: "currency", currency: "USD", decimals: 2 } }
+          : f,
+      ),
+    };
+    let serverTable: Table = {
+      ...initialTable,
+      definitionETag: "d2",
+      fields: initialTable.fields.map((f) =>
+        f.id === "fld_amount"
+          ? { ...f, config: { format: "currency", currency: "EUR", decimals: 2 } }
+          : f,
+      ),
+    };
+    const sentConfigs: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(client, "GET").mockImplementation(async () => ok(structuredClone(serverTable)));
+    vi.spyOn(client, "PATCH").mockImplementation(async (_path, options) => {
+      const body = (options as { body: { ifDefinitionETag?: string; config?: Record<string, unknown>; requestID?: string } }).body;
+      if (body.ifDefinitionETag !== serverTable.definitionETag) {
+        return ok({
+          requestID: String(body.requestID ?? "req_c"),
+          status: "failed",
+          error: { code: "etag_conflict", message: "etag_conflict" },
+        });
+      }
+      sentConfigs.push(body.config ?? {});
+      const nextETag = serverTable.definitionETag === "d2" ? "d3" : "d4";
+      serverTable = {
+        ...serverTable,
+        definitionETag: nextETag,
+        fields: serverTable.fields.map((f) =>
+          f.id === "fld_amount" ? { ...f, config: { ...f.config, ...(body.config ?? {}) } } : f,
+        ),
+      };
+      return ok({
+        requestID: String(body.requestID ?? "req_ok"),
+        status: "committed",
+        committed: true,
+        items: [{ nodeID: base.id, fieldID: "fld_amount", action: "configure", status: "applied", definitionETag: nextETag }],
+      });
+    });
+
+    function CurrencyHarness() {
+      const [table, setTable] = useState(initialTable);
+      const tools = useTableTools(
+        table,
+        table.defaultView,
+        false,
+        async () => {
+          const copy = structuredClone(serverTable);
+          setTable(copy);
+          return copy;
+        },
+        () => {},
+      );
+      return <TableSettings table={table} view={table.defaultView} tools={tools} initialTab="fields:fld_amount" />;
+    }
+
+    render(<CurrencyHarness />);
+    const dialog = within(await screen.findByRole("dialog"));
+    const decimalsInput = dialog.getByLabelText(wt("Decimals")) as HTMLInputElement;
+    await user.clear(decimalsInput);
+    await user.type(decimalsInput, "3");
+    await user.tab();
+
+    await waitFor(() => expect(sentConfigs).toHaveLength(1));
+    expect(sentConfigs[0]).toEqual({ format: "currency", currency: "EUR", decimals: 3 });
+
+    const undoBar = await dialog.findByRole("status");
+    await user.click(within(undoBar).getByRole("button", { name: wt("SettingsUndo") }));
+
+    await waitFor(() => expect(sentConfigs).toHaveLength(2));
+    expect(sentConfigs[1]).toEqual({ format: "currency", currency: "EUR", decimals: 2 });
+  });
+
+  it("M3: keeps newer in-flight name and fullText drafts dirty when an earlier PATCH receipt arrives", async () => {
+    const user = userEvent.setup();
+    const initialTable = makeSettingsTable();
+    let releaseNamePatch!: () => void;
+    const nameGate = new Promise<void>((resolve) => {
+      releaseNamePatch = resolve;
+    });
+    let releaseFullTextPatch!: () => void;
+    const fullTextGate = new Promise<void>((resolve) => {
+      releaseFullTextPatch = resolve;
+    });
+    const patchBodies: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(client, "PATCH").mockImplementation(async (_path, options) => {
+      const body = (options as { body: Record<string, unknown> }).body;
+      patchBodies.push(body);
+      if (body.name === "First.data") {
+        await nameGate;
+        return ok({
+          requestID: String(body.requestID),
+          status: "committed",
+          committed: true,
+          items: [{ nodeID: initialTable.id, action: "tableSettings", status: "applied", definitionETag: "d2" }],
+        });
+      }
+      if (Array.isArray(body.fullText)) {
+        await fullTextGate;
+        return ok({
+          requestID: String(body.requestID),
+          status: "committed",
+          committed: true,
+          items: [{ nodeID: initialTable.id, action: "tableSettings", status: "applied", definitionETag: "d3" }],
+        });
+      }
+      return ok({
+        requestID: String(body.requestID),
+        status: "committed",
+        committed: true,
+        items: [{ nodeID: initialTable.id, action: "tableSettings", status: "applied", definitionETag: "d4" }],
+      });
+    });
+
+    function DraftRaceHarness() {
+      const [table, setTable] = useState(initialTable);
+      const tools = useTableTools(
+        table,
+        table.defaultView,
+        false,
+        async (item) => {
+          const last = patchBodies[patchBodies.length - 1] ?? {};
+          const next: Table = {
+            ...table,
+            definitionETag: item?.definitionETag ?? table.definitionETag,
+            ...(typeof last.name === "string" ? { name: last.name } : {}),
+            ...(Array.isArray(last.fullText) ? { fullText: last.fullText as string[] } : {}),
+          };
+          setTable(next);
+          return next;
+        },
+        () => {},
+      );
+      return <TableSettings table={table} view={table.defaultView} tools={tools} />;
+    }
+
+    render(<DraftRaceHarness />);
+    const dialog = within(await screen.findByRole("dialog"));
+    const nameInput = dialog.getByRole("textbox", { name: wt("Name") }) as HTMLInputElement;
+    await user.clear(nameInput);
+    await user.type(nameInput, "First.data{Enter}");
+    await waitFor(() => expect(patchBodies).toHaveLength(1));
+
+    await user.clear(nameInput);
+    await user.type(nameInput, "Second.data");
+    releaseNamePatch();
+
+    await waitFor(() => expect(nameInput.value).toBe("Second.data"));
+    await user.click(dialog.getByRole("tab", { name: new RegExp(wt("SettingsTabSearchIndex")) }));
+    await user.click(dialog.getByRole("switch", { name: `${wt("FullText")} Notes` }));
+    await user.click(dialog.getByRole("button", { name: wt("SettingsApplyChanges") }));
+    await waitFor(() => expect(patchBodies.some((b) => Array.isArray(b.fullText))).toBe(true));
+
+    const nameSwitch = dialog.getByRole("switch", { name: `${wt("FullText")} Name` });
+    await user.click(nameSwitch);
+    releaseFullTextPatch();
+
+    await waitFor(() => expect(nameSwitch.getAttribute("data-state")).toBe("unchecked"));
+    expect(dialog.getByRole("button", { name: wt("SettingsApplyChanges") })).toBeTruthy();
+  });
+
+  it("M4: column header Edit property shares TableSettingsSaveQueue and keeps inspector open across name, description, and option rename", async () => {
+    const user = userEvent.setup();
+    const initialTable = makeSettingsTable();
+    const patchCalls: Array<Record<string, unknown>> = [];
+    let etagSeq = 1;
+
+    vi.spyOn(client, "PATCH").mockImplementation(async (_path, options) => {
+      const body = (options as { body: Record<string, unknown> }).body;
+      patchCalls.push(body);
+      etagSeq++;
+      return ok({
+        requestID: String(body.requestID ?? "req_hdr"),
+        status: "committed",
+        committed: true,
+        items: [{ nodeID: initialTable.id, fieldID: "fld_status", action: "configure", status: "applied", definitionETag: `d${etagSeq}` }],
+      });
+    });
+
+    function HeaderInspectorHarness() {
+      const [table, setTable] = useState(initialTable);
+      const tools = useTableTools(
+        table,
+        table.defaultView,
+        false,
+        async (item) => {
+          const last = patchCalls[patchCalls.length - 1] ?? {};
+          const next: Table = {
+            ...table,
+            definitionETag: item?.definitionETag ?? table.definitionETag,
+            fields: table.fields.map((f) => {
+              if (f.id !== "fld_status") return f;
+              let opts = f.config.options ?? [];
+              const ops = last.optionOps as Array<{ op: string; id?: string; name?: string }> | undefined;
+              if (ops) {
+                for (const op of ops) {
+                  if (op.op === "patch" && op.id && op.name) {
+                    opts = opts.map((o) => (o.id === op.id ? { ...o, name: op.name! } : o));
+                  }
+                }
+              }
+              return {
+                ...f,
+                ...(typeof last.name === "string" ? { name: last.name } : {}),
+                ...(typeof last.description === "string" ? { description: last.description } : {}),
+                config: { ...f.config, options: opts },
+              };
+            }),
+          };
+          setTable(next);
+          return next;
+        },
+        () => {},
+      );
+      return (
+        <>
+          <button type="button" onClick={() => tools.open("FieldSettings", "fld_status")}>
+            OpenHeaderEdit
+          </button>
+          <TableTools table={table} view={table.defaultView} tools={tools} rowsKey={table.definitionETag} />
+        </>
+      );
+    }
+
+    render(<HeaderInspectorHarness />);
+    await user.click(screen.getByRole("button", { name: "OpenHeaderEdit" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const form = within(dialog.getByTestId("field-config-form-fld_status"));
+
+    const propName = form.getByRole("textbox", { name: wt("PropertyName") });
+    await user.clear(propName);
+    await user.type(propName, "RenamedHeader");
+    await user.tab();
+
+    const desc = form.getByRole("textbox", { name: wt("Description") });
+    await user.type(desc, "Header note");
+    await user.tab();
+
+    const openOpt = form.getByDisplayValue("Open");
+    await user.clear(openOpt);
+    await user.type(openOpt, "Urgent");
+    await user.tab();
+
+    await waitFor(() => expect(patchCalls).toHaveLength(3));
+    expect(patchCalls[0]).toMatchObject({ name: "RenamedHeader", ifDefinitionETag: "d1" });
+    expect(patchCalls[1]).toMatchObject({ description: "Header note", ifDefinitionETag: "d2" });
+    expect(patchCalls[2]).toMatchObject({ optionOps: [{ op: "patch", id: "opt_open", name: "Urgent" }], ifDefinitionETag: "d3" });
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(dialog.getByRole("button", { name: wt("SettingsUndo") })).toBeTruthy();
+  });
+
+  it("M9: requires inline preview before committing lossless withTime toggle and excludes convertible samples from LossyChangeSamples", async () => {
+    const user = userEvent.setup();
+    const base = makeSettingsTable();
+    const dateField = { ...rowField("fld_due", "Due", "date"), config: {} };
+    const initialTable: Table = { ...base, fields: [...base.fields, dateField] };
+    const convertCalls: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
+      if (String(path).includes("/convert")) {
+        const body = (options as { body: Record<string, unknown> }).body;
+        convertCalls.push(body);
+        if (body.preview) {
+          return ok({
+            kind: "preview",
+            action: "convertField",
+            tableID: initialTable.id,
+            path: initialTable.path,
+            definitionETag: initialTable.definitionETag,
+            fieldID: "fld_due",
+            tableETag: initialTable.tableETag,
+            requiresClear: false,
+            counts: { rows: 0, missing: 0, null: 0, stored: 0, nonEmpty: 0, convertible: 0, unconvertible: 0, clearCount: 0, takeoverCount: 0, affectedRows: 0 },
+            blockers: [],
+            views: [],
+            samples: [],
+            indexes: [],
+            fullText: [],
+            newOptions: [],
+            dependents: [],
+          });
+        }
+        return ok({
+          requestID: String(body.requestID),
+          status: "committed",
+          committed: true,
+          items: [{ nodeID: initialTable.id, fieldID: "fld_due", action: "convertField", status: "applied", definitionETag: "d2" }],
+        });
+      }
+      return ok({ kind: "aggregate", items: [], pagination: { has_more_before: false, has_more_after: false } });
+    });
+
+    function DateConvertHarness() {
+      const [table, setTable] = useState(initialTable);
+      const tools = useTableTools(
+        table,
+        table.defaultView,
+        false,
+        async (item) => {
+          const next = { ...table, definitionETag: item?.definitionETag ?? table.definitionETag };
+          setTable(next);
+          return next;
+        },
+        () => {},
+      );
+      return <TableSettings table={table} view={table.defaultView} tools={tools} initialTab="fields:fld_due" />;
+    }
+
+    render(<DateConvertHarness />);
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("switch", { name: wt("WithTime") }));
+    await user.click(dialog.getByRole("button", { name: wt("PreviewImpact") }));
+
+    await waitFor(() => expect(convertCalls).toHaveLength(1));
+    expect(convertCalls[0]).toMatchObject({ preview: true });
+    expect(dialog.getByRole("button", { name: wt("Convert") })).toBeTruthy();
+
+    await user.click(dialog.getByRole("button", { name: wt("Convert") }));
+    await waitFor(() => expect(convertCalls).toHaveLength(2));
+    expect(convertCalls[1]).not.toHaveProperty("preview");
+
+    cleanup();
+    const { container } = render(
+      <LossyChangeSamples
+        impact={{
+          kind: "preview",
+          action: "convertField",
+          tableID: "t1",
+          path: "/t1.data",
+          definitionETag: "d1",
+          fieldID: "f1",
+          tableETag: "te1",
+          requiresClear: true,
+          counts: { rows: 3, missing: 0, null: 0, stored: 3, nonEmpty: 3, convertible: 2, unconvertible: 1, clearCount: 1, takeoverCount: 0, affectedRows: 1 },
+          blockers: [],
+          views: [],
+          samples: [
+            { rowID: "r1", before: "1", after: 1, afterMissing: false, reason: "" },
+            { rowID: "r2", before: "2", after: 2, afterMissing: false, reason: "" },
+            { rowID: "r3", before: "not-a-num", afterMissing: true, reason: "invalid_number" },
+          ],
+          indexes: [],
+          fullText: [],
+          newOptions: [],
+          dependents: [],
+        }}
+      />,
+    );
+    expect(container.textContent).toContain("not-a-num");
+    expect(container.textContent).not.toContain("“1”");
+    expect(container.textContent).not.toContain("“2”");
   });
 });

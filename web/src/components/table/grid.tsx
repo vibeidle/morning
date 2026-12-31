@@ -565,6 +565,10 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
   const [createDrawerInitialValues, setCreateDrawerInitialValues] = useState<Record<string, unknown> | undefined>(undefined);
   const [viewToolbarRightSlot, setViewToolbarRightSlot] = useState<HTMLDivElement | null>(null);
+  const [nonTableTotalCount, setNonTableTotalCount] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    setNonTableTotalCount(undefined);
+  }, [view.view.layout, view.view.id, view.queryRev]);
   const addRecordButtonRef = useRef<HTMLButtonElement>(null);
   const [search, setSearch] = useState("");
   const [searchQueryState, setSearchQueryState] = useState<{ query: string; revision: number }>({ query: "", revision: 0 });
@@ -3324,7 +3328,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   const proxyHeight = activeCellLocalRect ? Math.max(32, activeCellLocalRect.height) : currentRowHeight;
 
   const inlineValidation = !activePeekID && !!state.editing && !!selectedField && canEdit(selectedField) && !(selectedField.kind === "text" && (longDraft || /[\r\n]/.test(state.editing.value))) && !!validationText;
-  return <RefsProvider refs={refs}><section ref={setSectionContainer} data-table-grid="" className={`@container/row-peek relative flex min-h-0 min-w-0 flex-1 [--peek-width:min(520px,calc(100cqw-48px))] @min-[1080px]/row-peek:[--peek-width:clamp(420px,46cqw,560px)] ${preview ? `${fullHeight ? "" : "max-h-72 "}flex-col` : ""}`} aria-label={table.name}>
+  return <RefsProvider refs={refs}><section ref={setSectionContainer} data-table-grid="" className={`@container/row-peek relative flex min-h-0 min-w-0 flex-1 [--peek-width:min(600px,calc(100cqw-48px))] @min-[1080px]/row-peek:[--peek-width:min(600px,50cqw)] ${preview ? `${fullHeight ? "" : "max-h-72 "}flex-col` : ""}`} aria-label={table.name}>
     {blocker}
     {!initialRow && <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${activePeekID && activePeekMode === "side_peek" ? "@min-[1080px]/row-peek:mr-(--peek-width)" : ""}`} onBlur={event => {
       if (!leave && selectedField && canEdit(selectedField) && event.target === draftInput() && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) void commit(undefined, false);
@@ -3391,7 +3395,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
               tools={tools}
               request={filterRequest}
               onRequestHandled={() => setFilterRequest(undefined)}
-              totalCount={count}
+              totalCount={layout === "table" ? count : nonTableTotalCount}
             />
           )}
           {!preview && <SortPopover table={table} view={view} tools={tools} />}
@@ -3556,6 +3560,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
               setCreateDrawerInitialValues(initialValues);
               setCreateDrawerOpen(true);
             }}
+            onTotalCountChange={setNonTableTotalCount}
             onPersistPresentation={viewSession.persistViewPresentation}
           />
         ) : layout === "timeline" ? (
@@ -3564,6 +3569,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             view={view}
             filter={effectiveFullFilter}
             onOpenRow={showPeek}
+            onTotalCountChange={setNonTableTotalCount}
           />
         ) : layout === "calendar" ? (
           <CalendarView
@@ -3573,6 +3579,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             readOnly={readOnly(table.path)}
             toolbarPortalContainer={viewToolbarRightSlot}
             onOpenRow={showPeek}
+            onTotalCountChange={setNonTableTotalCount}
             onPatchView={patch => tools.patchView(patch)}
             onPersistPresentation={viewSession.persistViewPresentation}
           />
@@ -3584,6 +3591,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             readOnly={readOnly(table.path)}
             toolbarPortalContainer={viewToolbarRightSlot}
             onOpenRow={showPeek}
+            onTotalCountChange={setNonTableTotalCount}
             onPatchView={patch => tools.patchView(patch)}
             onPersistPresentation={viewSession.persistViewPresentation}
           />
