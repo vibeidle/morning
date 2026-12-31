@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Check, GripVertical, Merge, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, GripVertical, Merge, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Field, FormRow, Input } from "@/components/ui/form";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
+import { Field, Input, Switch, Textarea } from "@/components/ui/form";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/menu";
 import { ApiError, client, errorMessage } from "@/lib/api";
 import {
   admitFieldImpact,
@@ -22,7 +31,7 @@ import {
   type Kind,
   type OptionOp,
 } from "@/lib/workspace-fields";
-import { readRowsWindow, readStats, sameCell, type FieldInfo, type Table } from "@/lib/workspace-rows";
+import { readRowsWindow, readStats, sameCell, type FieldInfo, type Table, type View } from "@/lib/workspace-rows";
 import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
 import type { Problem, Receipt } from "@/lib/workspace";
 import { formatMessage } from "@/locales/format-message";
@@ -117,12 +126,14 @@ function mergeConfigProp(
 export type FieldConfigFormProps = {
   table: Table;
   field: FieldInfo;
+  view?: View;
   tools: Tools;
   rowsKey: string | number;
   inline?: boolean;
   showPrimaryToggle?: boolean;
   saveQueue?: TableSettingsSaveQueue;
   onShowUndo?: (undoAction: () => void) => void;
+  onNavigateToSearchIndex?: () => void;
   onCancel?: () => void;
   onSaved?: () => void;
   onDeleted?: () => void;
@@ -160,12 +171,14 @@ const CLEAN_DIRTY: DirtyProps = {
 export function FieldConfigForm({
   table,
   field,
+  view,
   tools,
   rowsKey,
   inline = false,
   showPrimaryToggle,
   saveQueue,
   onShowUndo,
+  onNavigateToSearchIndex,
   onCancel,
   onSaved,
   onDeleted,
@@ -863,6 +876,15 @@ export function FieldConfigForm({
     );
   }
 
+  const lastDeleteRowsKeyRef = useRef(rowsKey);
+  useEffect(() => {
+    if (lastDeleteRowsKeyRef.current === rowsKey) return;
+    lastDeleteRowsKeyRef.current = rowsKey;
+    if (deleteFieldOpen) {
+      void startInlineDeleteField(deleteFieldReplacement);
+    }
+  }, [deleteFieldOpen, deleteFieldReplacement, rowsKey]);
+
   const hasNonDestructiveChanges =
     normalizedName !== field.name ||
     description !== field.description ||
@@ -893,51 +915,37 @@ export function FieldConfigForm({
         </div>
       )}
 
-      <FormRow cols={2}>
-        <Field label={tableText("PropertyName")} error={duplicateName ? tableText("DuplicateProperty") : undefined}>
-          {({ id, "aria-describedby": describedBy, "aria-invalid": invalid }) => (
-            <Input
-              id={id}
-              aria-label={tableText("PropertyName")}
-              aria-describedby={describedBy}
-              aria-invalid={invalid}
-              value={name}
-              disabled={tools.busy}
-              onChange={(event) => {
-                setName(event.target.value);
-                setDirty((prev) => ({ ...prev, name: normalizeSchemaName(event.target.value) !== field.name }));
-              }}
-              onBlur={commitNameInstant}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing && saveQueue) {
-                  event.preventDefault();
-                  commitNameInstant();
-                }
-              }}
-            />
-          )}
-        </Field>
-        <Field label={tableText("FieldType")}>
-          {({ id }) => (
-            <TableSelect
-              id={id}
-              aria-label={tableText("FieldType")}
-              value={kind}
-              disabled={tools.busy}
-              searchable
-              searchPlaceholder={wt("SearchFieldTypes")}
-              options={fieldTypeOptions}
-              onChange={(nextValue) => handleKindChange(nextValue as Kind)}
-            />
-          )}
-        </Field>
-      </FormRow>
-
-      <Field label={tableText("Description")}>
-        {({ id }) => (
+      <Field label={tableText("PropertyName")} error={duplicateName ? tableText("DuplicateProperty") : undefined}>
+        {({ id, "aria-describedby": describedBy, "aria-invalid": invalid }) => (
           <Input
             id={id}
+            aria-label={tableText("PropertyName")}
+            aria-describedby={describedBy}
+            aria-invalid={invalid}
+            value={name}
+            disabled={tools.busy}
+            onChange={(event) => {
+              setName(event.target.value);
+              setDirty((prev) => ({ ...prev, name: normalizeSchemaName(event.target.value) !== field.name }));
+            }}
+            onBlur={commitNameInstant}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing && saveQueue) {
+                event.preventDefault();
+                commitNameInstant();
+              }
+            }}
+          />
+        )}
+      </Field>
+
+      <Field label={tableText("Description")} hint={wt("FieldDescriptionGuide")}>
+        {({ id }) => (
+          <Textarea
+            id={id}
+            rows={3}
             aria-label={tableText("Description")}
+            placeholder={wt("FieldDescriptionPlaceholder")}
             value={description}
             disabled={tools.busy}
             onChange={(event) => {
@@ -946,11 +954,26 @@ export function FieldConfigForm({
             }}
             onBlur={commitDescriptionInstant}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing && saveQueue) {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.nativeEvent.isComposing && saveQueue) {
                 event.preventDefault();
                 commitDescriptionInstant();
               }
             }}
+          />
+        )}
+      </Field>
+
+      <Field label={tableText("FieldType")}>
+        {({ id }) => (
+          <TableSelect
+            id={id}
+            aria-label={tableText("FieldType")}
+            value={kind}
+            disabled={tools.busy}
+            searchable
+            searchPlaceholder={wt("SearchFieldTypes")}
+            options={fieldTypeOptions}
+            onChange={(nextValue) => handleKindChange(nextValue as Kind)}
           />
         )}
       </Field>
@@ -987,7 +1010,7 @@ export function FieldConfigForm({
       {canEditOptions && (
         <div className="grid gap-2.5 rounded-card border border-border-subtle bg-background p-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted-foreground">{tableText("OptionColors")}</span>
+            <span className="text-xs font-medium text-muted-foreground">{wt("FieldOptionsHeading")}</span>
             <span className="font-mono text-[11px] tabular-nums text-faint">{options.length}</span>
           </div>
           <div className="grid gap-1">
@@ -1000,6 +1023,7 @@ export function FieldConfigForm({
               return (
                 <div
                   key={option.id}
+                  data-option-row={option.id}
                   draggable={!tools.busy}
                   onDragStart={(event) => {
                     setDraggingOptionID(option.id);
@@ -1033,9 +1057,9 @@ export function FieldConfigForm({
                           type="button"
                           aria-label={`${tableText("OptionColors")} ${option.name}`}
                           disabled={tools.busy}
-                          className={`inline-flex size-6 shrink-0 items-center justify-center rounded-control ring-1 ring-inset ring-black/10 transition-transform hover:scale-105 ${optionClasses[colorIdx]}`}
+                          className={`inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] ring-1 ring-inset ring-black/10 transition-transform hover:scale-105 ${optionClasses[colorIdx]}`}
                         >
-                          <span className="size-2 rounded-full bg-current opacity-80" />
+                          <span className="size-1.5 rounded-full bg-current opacity-80" />
                         </button>
                       </PopoverTrigger>
                       <PopoverContent align="start" sideOffset={4} className="w-[188px] p-2">
@@ -1131,53 +1155,61 @@ export function FieldConfigForm({
                         {formatMessage(wt("SettingsOptionUsage"), { count: usageCount })}
                       </span>
                     )}
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={`${tableText("Up")} ${option.name}`}
-                      disabled={tools.busy || idx === 0}
-                      onClick={() => moveOption(option.id, options[idx - 1].id)}
-                    >
-                      <ArrowUp className="size-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={`${tableText("Down")} ${option.name}`}
-                      disabled={tools.busy || idx === options.length - 1}
-                      onClick={() => moveOption(option.id, options[idx + 2]?.id ?? null)}
-                    >
-                      <ArrowDown className="size-3.5" />
-                    </Button>
-                    {options.length > 1 && (
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant={isMerging ? "secondary" : "ghost"}
-                        aria-label={`${tableText("MergeOptionInto")} ${option.name}`}
-                        disabled={tools.busy}
-                        onClick={() => {
-                          setDeleteOptionTarget(undefined);
-                          setMergeSource(isMerging ? undefined : option.id);
-                          const fallback = options.find((o) => o.id !== option.id)?.id ?? "";
-                          setMergeTarget(fallback);
-                        }}
-                      >
-                        <Merge className="size-3.5" />
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant={isDeleting ? "secondary" : "ghost"}
-                      aria-label={`${tableText("DeleteOption")} ${option.name}`}
-                      disabled={tools.busy}
-                      onClick={() => void startInlineDeleteOption(option)}
-                    >
-                      <Trash2 className="size-3.5 text-destructive" />
-                    </Button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          data-option-more-trigger={option.id}
+                          aria-label={`${tableText("OptionActions")} ${option.name}`}
+                          title={tableText("OptionActions")}
+                          disabled={tools.busy}
+                          className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+                        >
+                          <MoreHorizontal className="size-3.5" aria-hidden />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-40 p-1">
+                        <DropdownMenuItem
+                          disabled={tools.busy || idx === 0}
+                          onSelect={() => moveOption(option.id, options[idx - 1].id)}
+                        >
+                          <ArrowUp className="size-3.5" />
+                          {tableText("Up")}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          disabled={tools.busy || idx === options.length - 1}
+                          onSelect={() => moveOption(option.id, options[idx + 2]?.id ?? null)}
+                        >
+                          <ArrowDown className="size-3.5" />
+                          {tableText("Down")}
+                        </DropdownMenuItem>
+                        {options.length > 1 && (
+                          <DropdownMenuItem
+                            disabled={tools.busy}
+                            onSelect={() => {
+                              setDeleteOptionTarget(undefined);
+                              setMergeSource(isMerging ? undefined : option.id);
+                              const fallback = options.find((o) => o.id !== option.id)?.id ?? "";
+                              setMergeTarget(fallback);
+                            }}
+                          >
+                            <Merge className="size-3.5" />
+                            {tableText("MergeOptionInto")}
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          destructive
+                          disabled={tools.busy}
+                          onSelect={() => void startInlineDeleteOption(option)}
+                        >
+                          <Trash2 className="size-3.5" />
+                          {tableText("DeleteOption")}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
 
                   {isMerging && (
@@ -1466,6 +1498,50 @@ export function FieldConfigForm({
         </div>
       )}
 
+      {!destructive && ((view && field.id !== table.primary) || field.fullTextEligible) && (
+        <div className="grid gap-2 border-t border-border-subtle pt-3 text-xs">
+          {view && field.id !== table.primary && (
+            <div className="flex items-center justify-between gap-2 py-0.5">
+              <span className="text-foreground">{wt("FieldShowInCurrentView")}</span>
+              <Switch
+                aria-label={wt("FieldShowInCurrentView")}
+                checked={!view.view.hidden.includes(field.id)}
+                disabled={tools.busy}
+                onCheckedChange={(checked) => {
+                  const nextHidden =
+                    checked === true
+                      ? view.view.hidden.filter((id) => id !== field.id)
+                      : view.view.hidden.includes(field.id)
+                        ? view.view.hidden
+                        : [...view.view.hidden, field.id];
+                  tools.patchView({ hidden: nextHidden }, view, { keepPanel: true });
+                }}
+              />
+            </div>
+          )}
+          {field.fullTextEligible && (
+            <div className="flex items-center justify-between gap-2 py-0.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="text-foreground">{wt("FieldFullTextReadOnly")}</span>
+                <span className="rounded-pill bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  {wt(table.fullText.includes(field.id) ? "FieldFullTextEnabled" : "FieldFullTextDisabled")}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (onNavigateToSearchIndex) onNavigateToSearchIndex();
+                  else tools.open("TableSettings", "advanced");
+                }}
+                className="shrink-0 text-xs font-medium text-primary hover:underline"
+              >
+                {wt("FieldFullTextConfigure")}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {inline && (
         <div className="mt-2 border-t border-border-subtle pt-4">
           {!deleteFieldOpen ? (
@@ -1485,6 +1561,32 @@ export function FieldConfigForm({
               <p className="font-semibold text-destructive">
                 {formatMessage(tableText("DeleteFieldTitle"), { name: field.name })}
               </p>
+              {table.primary === field.id && (
+                <Field label={tableText("Replacement")}>
+                  {({ id }) => (
+                    <TableSelect
+                      id={id}
+                      aria-label={tableText("Replacement")}
+                      size="sm"
+                      value={deleteFieldReplacement}
+                      options={[
+                        { value: "", label: tableText("NoPrimary") },
+                        ...table.fields
+                          .filter((entry) => entry.id !== field.id && primaryEligible(entry.kind, entry.config))
+                          .map((entry) => ({
+                            value: entry.id,
+                            label: entry.name,
+                            icon: <FieldIcon kind={entry.kind} className="size-3.5" />,
+                          })),
+                      ]}
+                      onChange={(nextValue) => {
+                        setDeleteFieldReplacement(nextValue);
+                        void startInlineDeleteField(nextValue);
+                      }}
+                    />
+                  )}
+                </Field>
+              )}
               {deleteFieldLoading ? (
                 <p role="status" className="text-muted-foreground">{tableText("Loading")}</p>
               ) : (
@@ -1496,38 +1598,26 @@ export function FieldConfigForm({
                       })}
                     </p>
                   )}
-                  {table.primary === field.id && (
-                    <Field label={tableText("Replacement")}>
-                      {({ id }) => (
-                        <TableSelect
-                          id={id}
-                          aria-label={tableText("Replacement")}
-                          size="sm"
-                          value={deleteFieldReplacement}
-                          options={[
-                            { value: "", label: tableText("NoPrimary") },
-                            ...table.fields
-                              .filter((entry) => entry.id !== field.id && primaryEligible(entry.kind, entry.config))
-                              .map((entry) => ({
-                                value: entry.id,
-                                label: entry.name,
-                                icon: <FieldIcon kind={entry.kind} className="size-3.5" />,
-                              })),
-                          ]}
-                          onChange={(nextValue) => {
-                            setDeleteFieldReplacement(nextValue);
-                            void startInlineDeleteField(nextValue);
-                          }}
-                        />
-                      )}
-                    </Field>
-                  )}
                   {deleteFieldReview && deleteFieldReview.impact.views.length > 0 && (
                     <ul aria-label={tableText("Views")} className="list-disc space-y-0.5 pl-4 text-muted-foreground">
-                      {deleteFieldReview.impact.views.map((v) => (
-                        <li key={v.id}>
-                          {v.name}
-                          {v.effect === "needsRepair" ? ` · ${tableText("RepairView")}` : ""}
+                      {[
+                        ...new Map(
+                          deleteFieldReview.impact.views.map((v) => [
+                            v.id,
+                            {
+                              name: v.name,
+                              needsRepair:
+                                v.effect === "needsRepair" ||
+                                deleteFieldReview.impact.views.some(
+                                  (other) => other.id === v.id && other.effect === "needsRepair",
+                                ),
+                            },
+                          ]),
+                        ),
+                      ].map(([id, info]) => (
+                        <li key={id}>
+                          {info.name}
+                          {info.needsRepair ? ` · ${tableText("RepairView")}` : ""}
                         </li>
                       ))}
                     </ul>

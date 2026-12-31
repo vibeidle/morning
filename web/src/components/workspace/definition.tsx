@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, Copy, EyeOff, ListFilter, Pin, PinOff, SquarePen, Trash2, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronRight, Copy, EyeOff, ListFilter, Pin, PinOff, SquarePen, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, FormRow, Input, Switch } from "@/components/ui/form";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
@@ -544,6 +544,8 @@ export function TableTools({
   frozenCount = 0,
   onFreezeUpTo,
   onUnfreezeAll,
+  fieldPanelHandledExternally = false,
+  totalCount,
 }: {
   table: Table;
   view: View;
@@ -554,6 +556,8 @@ export function TableTools({
   frozenCount?: number;
   onFreezeUpTo?: (fieldID: string) => void;
   onUnfreezeAll?: () => void;
+  fieldPanelHandledExternally?: boolean;
+  totalCount?: number;
 }) {
   const panel = tools.panel,
     field = table.fields.find((item) => item.id === panel?.id),
@@ -586,11 +590,8 @@ export function TableTools({
             if (table.fields.some(entry => entry.id !== field.id && entry.name === name)) tools.fail({ key: "DuplicateProperty" });
             else tools.patchField(field, { name });
           }} /></div>
-          <button role="menuitem" disabled={tools.busy} onClick={() => tools.open("FieldSettings", field.id)}><SquarePen aria-hidden="true" className="size-3.5 text-muted-foreground" />{tableText("EditProperty")}</button>
-          <button role="menuitem" ref={typeButtonRef} aria-haspopup="menu" aria-expanded={!!typeMenu} disabled={tools.busy} className={typeMenu ? "bg-hover" : undefined} onClick={() => setTypeMenu(current => current ? undefined : fieldMenuRef.current ?? undefined)} onKeyDown={event => {
-            if (event.key === "ArrowRight") { event.preventDefault(); setTypeMenu(fieldMenuRef.current ?? undefined); }
-          }}><FieldIcon kind={field.kind} className="size-3.5 text-muted-foreground" />{tableText("Type")}<span className="ml-auto inline-flex items-center gap-1 text-sm text-faint">{tableFieldTerm(field.kind)}<ChevronRight aria-hidden="true" className="size-3.5" /></span></button>
-          <hr />
+          <button role="menuitem" disabled={tools.busy} onClick={() => tools.open("FieldSettings", field.id, panel.anchor)}><SquarePen aria-hidden="true" className="size-3.5 text-muted-foreground" />{tableText("EditProperty")}</button>
+          {enableFilterField && onFilterField && fieldCommand("Filter", () => onFilterField(field.id), !field.operators.length, ListFilter)}
           {fieldCommand(
             "Ascending",
             () => tools.patchView({ sort: firstSort(view, field.id, false) }),
@@ -603,16 +604,17 @@ export function TableTools({
             !field.sortable,
             ArrowDown,
           )}
-          {enableFilterField && onFilterField && fieldCommand("Filter", () => onFilterField(field.id), !field.operators.length, ListFilter)}
-          {fieldCommand("HideFieldMenu", () => tools.patchView({ hidden: [...view.view.hidden, field.id] }), table.primary === field.id, EyeOff)}
-          {onFreezeUpTo && fieldCommand("FreezeUpToColumn", () => onFreezeUpTo(field.id), false, Pin)}
-          {onUnfreezeAll && frozenCount > 0 && fieldCommand("UnfreezeColumns", () => onUnfreezeAll(), false, PinOff)}
+          <button role="menuitem" ref={typeButtonRef} aria-haspopup="menu" aria-expanded={!!typeMenu} disabled={tools.busy} className={typeMenu ? "bg-hover" : undefined} onClick={() => setTypeMenu(current => current ? undefined : fieldMenuRef.current ?? undefined)} onKeyDown={event => {
+            if (event.key === "ArrowRight") { event.preventDefault(); setTypeMenu(fieldMenuRef.current ?? undefined); }
+          }}><FieldIcon kind={field.kind} className="size-3.5 text-muted-foreground" />{tableText("Type")}<span className="ml-auto inline-flex items-center gap-1 text-sm text-faint">{tableFieldTerm(field.kind)}<ChevronRight aria-hidden="true" className="size-3.5" /></span></button>
           <hr />
+          {fieldCommand("DuplicatePropertyMenu", () => tools.add({ after: field.id }, field), false, Copy)}
           {fieldCommand("InsertLeft", () => tools.add({ before: field.id }), false, ArrowLeft)}
           {fieldCommand("InsertRight", () => tools.add({ after: field.id }), false, ArrowRight)}
-          {fieldCommand("DuplicatePropertyMenu", () => tools.add({ after: field.id }, field), false, Copy)}
           <hr />
-          <button role="menuitem" className="text-destructive" disabled={tools.busy} onClick={() => tools.open("DeleteField", field.id)}><Trash2 aria-hidden="true" className="size-3.5" />{tableText("DeletePropertyMenu")}</button>
+          {onFreezeUpTo && fieldCommand("FreezeUpToColumn", () => onFreezeUpTo(field.id), false, Pin)}
+          {onUnfreezeAll && frozenCount > 0 && fieldCommand("UnfreezeColumns", () => onUnfreezeAll(), false, PinOff)}
+          {fieldCommand("HideFieldMenu", () => tools.patchView({ hidden: [...view.view.hidden, field.id] }), table.primary === field.id, EyeOff)}
           {typeMenu && <CommandMenu anchor={typeMenu} label={tableText("Type")} side="right" neutralFocus className="w-[220px] min-w-[220px]" close={() => { setTypeMenu(undefined); typeButtonRef.current?.focus({ preventScroll: true }); }}>
             <div role="heading" aria-level={2} className="px-2 pt-1.5 pb-1 text-xs font-medium text-faint">{tableText("Type")}</div>
             {kinds.map(kind => <button key={kind} role="menuitemradio" aria-checked={kind === field.kind} onClick={() => {
@@ -627,13 +629,16 @@ export function TableTools({
           <FieldName field={field} table={table} tools={tools} />
         </ToolDialog>
       )}
-      {panel?.mode === "FieldSettings" && field && (
-        <FieldSettingsDialog
-          key={`${field.id}:FieldSettings`}
+      {panel?.mode === "FieldSettings" && field && !fieldPanelHandledExternally && (
+        <FieldSidePanel
+          key={table.id}
           table={table}
+          view={view}
           field={field}
           tools={tools}
           rowsKey={rowsKey}
+          returnFocusEl={panel.anchor}
+          onNavigateToSearchIndex={() => tools.open("TableSettings", "advanced")}
         />
       )}
       {panel &&
@@ -670,6 +675,7 @@ export function TableTools({
           tools={tools}
           rowsKey={rowsKey}
           initialTab={panel.id}
+          totalCount={totalCount}
         />
       )}
     </>
@@ -975,26 +981,35 @@ function FieldEditor({
     </ToolDialog>
   );
 }
-function FieldSettingsDialog({
+export function FieldSidePanel({
   table,
+  view,
   field,
   tools,
   rowsKey,
+  returnFocusEl,
+  onNavigateToSearchIndex,
 }: {
   table: Table;
+  view?: View;
   field: FieldInfo;
   tools: Tools;
   rowsKey: string | number;
+  returnFocusEl?: HTMLElement;
+  onNavigateToSearchIndex?: () => void;
 }) {
   const [pendingCount, setPendingCount] = useState(0);
   const [hasInlineConfirm, setHasInlineConfirm] = useState(false);
   const [escapeSignal, setEscapeSignal] = useState(0);
   const [undoAction, setUndoAction] = useState<(() => void) | undefined>();
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const panelRef = useRef<HTMLElement>(null);
   const tableRef = useRef(table);
   tableRef.current = table;
   const toolsRef = useRef(tools);
   toolsRef.current = tools;
+  const hasInlineConfirmRef = useRef(hasInlineConfirm);
+  hasInlineConfirmRef.current = hasInlineConfirm;
 
   const saveQueue = useMemo(
     () =>
@@ -1021,6 +1036,40 @@ function FieldSettingsDialog({
     [],
   );
 
+  useEffect(() => {
+    setHasInlineConfirm(false);
+    panelRef.current?.focus({ preventScroll: true });
+  }, [field.id]);
+
+  const closeAndRestoreFocus = useCallback(() => {
+    const target = returnFocusEl;
+    toolsRef.current.close();
+    if (target?.isConnected) {
+      target.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        if (target.isConnected) target.focus({ preventScroll: true });
+      });
+    }
+  }, [returnFocusEl]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== "Escape") return;
+      if (document.querySelector('[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"]')) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (hasInlineConfirmRef.current) {
+        setEscapeSignal((n) => n + 1);
+        return;
+      }
+      closeAndRestoreFocus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [closeAndRestoreFocus]);
+
   const showUndo = useCallback((action: () => void) => {
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     setUndoAction(() => action);
@@ -1028,70 +1077,79 @@ function FieldSettingsDialog({
   }, []);
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) tools.close();
-      }}
+    <aside
+      ref={panelRef}
+      tabIndex={-1}
+      data-field-side-panel=""
+      aria-label={`${tableText("EditProperty")}: ${field.name}`}
+      className="flex h-full min-h-0 w-[340px] shrink-0 flex-col border-l border-border-subtle bg-background outline-none max-sm:w-full"
     >
-      <DialogContent
-        closeLabel={wt("Close")}
-        onEscapeKeyDown={(event) => {
-          if (hasInlineConfirm) {
-            event.preventDefault();
-            setEscapeSignal((n) => n + 1);
-          }
-        }}
-        className="flex max-h-[82vh] w-[calc(100%-2rem)] max-w-[540px] flex-col gap-0 overflow-hidden p-0"
-      >
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-5 pr-12">
-          <DialogHeader title={`${tableText("EditProperty")}: ${field.name}`} />
-          <div className="flex shrink-0 items-center gap-2">
-            {pendingCount > 0 && (
-              <span role="status" className="text-xs text-muted-foreground">
-                {wt("Sending")}
-              </span>
-            )}
-            {undoAction && pendingCount === 0 && (
-              <div
-                role="status"
-                data-settings-inline-undo=""
-                className="inline-flex items-center gap-1.5 rounded-control border border-border-subtle bg-muted/60 px-2 py-1 text-xs"
-              >
-                <span className="text-muted-foreground">{wt("SettingsSavedUndo")}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const fn = undoAction;
-                    setUndoAction(undefined);
-                    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-                    fn();
-                  }}
-                  className="font-medium text-primary hover:underline"
-                >
-                  {wt("SettingsUndo")}
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <FieldConfigForm
-            table={table}
-            field={field}
-            tools={tools}
-            rowsKey={rowsKey}
-            inline
-            showPrimaryToggle
-            saveQueue={saveQueue}
-            onShowUndo={showUndo}
-            onInlineConfirmChange={setHasInlineConfirm}
-            escapeSignal={escapeSignal}
-            onDeleted={tools.close}
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <FieldIcon
+            kind={field.kind}
+            primary={field.id === table.primary}
+            className="size-4 shrink-0 text-muted-foreground"
           />
+          <h2 className="min-w-0 truncate text-sm font-semibold text-foreground">{field.name}</h2>
         </div>
-      </DialogContent>
-    </Dialog>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {pendingCount > 0 && (
+            <span role="status" className="text-xs text-muted-foreground">
+              {wt("Sending")}
+            </span>
+          )}
+          {undoAction && pendingCount === 0 && (
+            <div
+              role="status"
+              data-settings-inline-undo=""
+              className="inline-flex items-center gap-1 rounded-control border border-border-subtle bg-muted/60 px-1.5 py-0.5 text-[11px]"
+            >
+              <span className="text-muted-foreground">{wt("SettingsSavedUndo")}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = undoAction;
+                  setUndoAction(undefined);
+                  if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+                  fn();
+                }}
+                className="font-medium text-primary hover:underline"
+              >
+                {wt("SettingsUndo")}
+              </button>
+            </div>
+          )}
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={wt("Close")}
+            onClick={closeAndRestoreFocus}
+          >
+            <X className="size-4" />
+          </Button>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+        <FieldConfigForm
+          key={field.id}
+          table={table}
+          view={view}
+          field={field}
+          tools={tools}
+          rowsKey={rowsKey}
+          inline
+          showPrimaryToggle
+          saveQueue={saveQueue}
+          onShowUndo={showUndo}
+          onInlineConfirmChange={setHasInlineConfirm}
+          escapeSignal={escapeSignal}
+          onNavigateToSearchIndex={onNavigateToSearchIndex}
+          onDeleted={closeAndRestoreFocus}
+        />
+      </div>
+    </aside>
   );
 }
 export function LossyChangeSamples({ impact }: { impact: Impact }) {
@@ -1137,29 +1195,71 @@ export function ConfigInputs({
           current: tableText(autoDisplayHint === "long" ? "TextDisplayLongBadge" : "TextDisplayShortBadge"),
         })
       : tableText("TextDisplayAuto");
+    const currentDisplay = config.display === "long" || config.display === "short" ? config.display : "auto";
+    const displayChoices: Array<{ value: "auto" | "long" | "short"; label: string; description: string }> = [
+      { value: "auto", label: autoLabel, description: tableText("TextDisplayAutoDesc") },
+      { value: "long", label: tableText("TextDisplayLong"), description: tableText("TextDisplayLongDesc") },
+      { value: "short", label: tableText("TextDisplayShort"), description: tableText("TextDisplayShortDesc") },
+    ];
+    const chooseDisplay = (nextDisplay: "auto" | "long" | "short") => {
+      if (disabled || nextDisplay === currentDisplay) return;
+      const nextConfig: Config = { ...config, display: nextDisplay };
+      set(nextConfig);
+      onDisplayCommit?.(nextConfig);
+    };
     return (
-      <div className="grid gap-3">
-        <Field label={tableText("TextDisplayMode")}>
-          {({ id }) => (
-            <TableSelect
-              id={id}
-              aria-label={tableText("TextDisplayMode")}
-              value={config.display || "auto"}
-              disabled={disabled}
-              options={[
-                { value: "auto", label: autoLabel },
-                { value: "long", label: tableText("TextDisplayLong") },
-                { value: "short", label: tableText("TextDisplayShort") },
-              ]}
-              onChange={(nextDisplay) => {
-                const normalized = nextDisplay === "long" || nextDisplay === "short" ? nextDisplay : "auto";
-                const nextConfig: Config = { ...config, display: normalized };
-                set(nextConfig);
-                onDisplayCommit?.(nextConfig);
-              }}
-            />
-          )}
-        </Field>
+      <div className="grid gap-1.5">
+        <span className="text-xs font-medium text-foreground">{tableText("TextDisplayMode")}</span>
+        <div
+          role="radiogroup"
+          aria-label={tableText("TextDisplayMode")}
+          className="grid gap-1.5"
+        >
+          {displayChoices.map((choice, index) => {
+            const checked = currentDisplay === choice.value;
+            return (
+              <button
+                key={choice.value}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                disabled={disabled}
+                onClick={() => chooseDisplay(choice.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+                    event.preventDefault();
+                    chooseDisplay(displayChoices[(index + 1) % displayChoices.length].value);
+                  } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+                    event.preventDefault();
+                    chooseDisplay(
+                      displayChoices[(index - 1 + displayChoices.length) % displayChoices.length].value,
+                    );
+                  }
+                }}
+                className={`flex w-full items-start gap-2.5 rounded-control border px-3 py-2 text-left transition-colors disabled:opacity-50 ${
+                  checked
+                    ? "border-primary/50 bg-primary/5"
+                    : "border-border-subtle bg-background hover:bg-hover/60"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border ${
+                    checked ? "border-primary" : "border-input"
+                  }`}
+                >
+                  {checked && <span className="size-2 rounded-full bg-primary" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-medium text-foreground">{choice.label}</span>
+                  <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">
+                    {choice.description}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     );
   }

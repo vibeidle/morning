@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/form";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
-import { RelationTarget, TableTools, ToolDialog } from "@/components/workspace/definition";
+import { FieldSidePanel, RelationTarget, TableTools, ToolDialog } from "@/components/workspace/definition";
 import { FieldConfigPopover, FilterToolbar, SortPopover } from "@/components/workspace/view-controls";
 import { ApiError, client, errorMessage, type Schemas } from "@/lib/api";
 import { useOptionalAdmin } from "@/lib/auth";
@@ -895,9 +895,15 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
     return () => onRowTitleChange?.("");
   }, [initialRow, onRowTitleChange, peekRow, peekQuery.error, readFailed, refs, table]);
   const showPeek = (rowID: string) => {
+    if (tools.panel?.mode === "FieldSettings") tools.close();
     const origin = state.cell?.rowID === rowID ? state.cell : titleID && { rowID, fieldID: titleID };
     if (origin) dispatch({ type: "openPeek", cell: origin });
   };
+  useEffect(() => {
+    if (tools.panel?.mode === "FieldSettings" && activePeekID && !initialRow) {
+      dispatch({ type: "closePeek" });
+    }
+  }, [activePeekID, initialRow, tools.panel?.mode]);
   const prevPeekID = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const opened = !prevPeekID.current && !!activePeekID;
@@ -2950,7 +2956,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
       window.removeEventListener("resize", onResize);
       observer?.disconnect();
     };
-  }, [layout, blockingReadError, rowControls, activePeekID]);
+  }, [layout, blockingReadError, rowControls, activePeekID, tools.panel?.mode]);
 
   const activeCoord = useMemo<CanvasCellCoord | null>(() => {
     if (!visibleCell) return null;
@@ -3358,6 +3364,12 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   const proxyWidth = activeCellLocalRect ? Math.max(80, activeCellLocalRect.width) : 120;
   const proxyHeight = activeCellLocalRect ? Math.max(32, activeCellLocalRect.height) : currentRowHeight;
 
+  const sidePanelField = !preview && tools.panel?.mode === "FieldSettings"
+    ? table.fields.find((item) => item.id === tools.panel?.id)
+    : undefined;
+  const resolvedTotalCount = layout === "table"
+    ? (count > 0 ? count : unfilteredTableTotal)
+    : (nonTableTotalCount ?? unfilteredTableTotal);
   const inlineValidation = !activePeekID && !!state.editing && !!selectedField && canEdit(selectedField) && !(selectedField.kind === "text" && (longDraft || /[\r\n]/.test(state.editing.value))) && !!validationText;
   return <RefsProvider refs={refs}><section ref={setSectionContainer} data-table-grid="" className={`@container/row-peek relative flex min-h-0 min-w-0 flex-1 [--peek-width:min(600px,calc(100cqw-48px))] @min-[1080px]/row-peek:[--peek-width:min(600px,50cqw)] ${preview ? `${fullHeight ? "" : "max-h-72 "}flex-col` : ""}`} aria-label={table.name}>
     {blocker}
@@ -3569,6 +3581,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
           )}
         </div>
       </div>
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div id={`${tabsID}-panel`} role="tabpanel" aria-labelledby={`${tabsID}-${view.view.id}`} className="flex min-h-0 min-w-0 flex-1 flex-col">
         {layout === "board" ? (
           <BoardView
@@ -4047,6 +4060,19 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
         {!activePeekID && rowOperation}
         {!activePeekID && draftRecovery}
       </div>
+      {sidePanelField && (
+        <FieldSidePanel
+          key={table.id}
+          table={table}
+          view={view}
+          field={sidePanelField}
+          tools={tools}
+          rowsKey={skeleton.dataUpdatedAt}
+          returnFocusEl={tools.panel?.anchor}
+          onNavigateToSearchIndex={() => tools.open("TableSettings", "advanced")}
+        />
+      )}
+      </div>
     </div>}
     {deleteConfirm && <Dialog open onOpenChange={open => { if (!open && !deleteConfirm.busy) setDeleteConfirm(undefined); }}><DialogContent closeLabel={false} onCloseAutoFocus={restoreProxy}>
       <DialogHeader title={deletionTitle(deleteConfirm.targets)} description={wt("DeleteRowsEffect")} />
@@ -4144,6 +4170,8 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
         frozenCount={viewSession.frozenCount}
         onFreezeUpTo={viewSession.freezeUpTo}
         onUnfreezeAll={viewSession.unfreezeAll}
+        fieldPanelHandledExternally
+        totalCount={resolvedTotalCount}
       />
     )}
   </section></RefsProvider>;

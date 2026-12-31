@@ -419,10 +419,12 @@ it("previews deleted cells when the confirmation opens", async () => {
   });
   await screen.findByRole("gridcell", { name: "Name · r1" });
   await user.click(screen.getByRole("button", { name: /Score/ }));
-  await user.click(screen.getByRole("menuitem", { name: wt("DeletePropertyMenu") }));
-  expect(calls).toEqual([expect.objectContaining({ preview: true })]);
-  expect(screen.getByRole("dialog").textContent).toContain("13 cells will be deleted");
-  const confirm = screen.getByRole("button", { name: "Delete property" });
+  await user.click(screen.getByRole("menuitem", { name: wt("EditProperty") }));
+  const sidePanel = within(await screen.findByRole("complementary", { name: `${wt("EditProperty")}: Score` }));
+  await user.click(sidePanel.getByRole("button", { name: wt("DeleteFieldConfirm") }));
+  await waitFor(() => expect(calls).toEqual([expect.objectContaining({ preview: true })]));
+  expect(sidePanel.getByText(/13 cells will be deleted/)).toBeTruthy();
+  const confirm = sidePanel.getByRole("button", { name: wt("DeleteFieldConfirm") });
   await user.click(confirm);
   await waitFor(() => expect(calls).toHaveLength(2));
   expect(calls[1]).not.toHaveProperty("preview");
@@ -452,10 +454,11 @@ it.each(["amount", ""])('replaces a stale primary deletion preview on row refres
   });
   await screen.findByRole("gridcell", { name: "Name · r1" });
   await user.click(screen.getByRole("button", { name: `Name · ${wt("FieldSettings")}` }));
-  await user.click(await screen.findByRole("menuitem", { name: wt("DeletePropertyMenu") }));
-  const dialog = within(await screen.findByRole("dialog"));
-  await dialog.findByText(/3 cells will be deleted/);
-  const primary = dialog.getByRole("combobox", { name: wt("Replacement") });
+  await user.click(await screen.findByRole("menuitem", { name: wt("EditProperty") }));
+  const panel = within(await screen.findByRole("complementary", { name: `${wt("EditProperty")}: Name` }));
+  await user.click(panel.getByRole("button", { name: wt("DeleteFieldConfirm") }));
+  await panel.findByText(/3 cells will be deleted/);
+  const primary = panel.getByRole("combobox", { name: wt("Replacement") });
   expect(primary.textContent).toContain(wt("NoPrimary"));
   await user.click(primary);
   await user.click(await screen.findByRole("option", { name: "Amount" }));
@@ -463,7 +466,7 @@ it.each(["amount", ""])('replaces a stale primary deletion preview on row refres
   if (!replacement) {
     await user.click(primary);
     await user.click(await screen.findByRole("option", { name: wt("NoPrimary") }));
-    await dialog.findByText(/4 cells will be deleted/);
+    await panel.findByText(/4 cells will be deleted/);
   }
   const requestsBeforeRefresh = requests.length;
   table.tableETag = "t2";
@@ -471,13 +474,13 @@ it.each(["amount", ""])('replaces a stale primary deletion preview on row refres
   await act(async () => { await cache.refetchQueries({ queryKey: ["table-core"] }); });
   await waitFor(() => expect(requests).toHaveLength(requestsBeforeRefresh + 1));
   await act(async () => finishStale(ok({ ...changeImpact(table, 99, "name", "removeField"), tableETag: "t1", views: [{ id: "gone", name: "Stale view", part: "filter", effect: "needsRepair" }] })));
-  expect(dialog.queryByText(/99 cells will be deleted/)).toBeNull();
-  expect(dialog.getByText(/4 cells will be deleted/)).toBeTruthy();
-  expect(within(dialog.getByRole("list", { name: wt("Views") })).getByText(`Follow-up · ${wt("RepairView")}`)).toBeTruthy();
-  expect(dialog.queryByText(/Stale view/)).toBeNull();
+  expect(panel.queryByText(/99 cells will be deleted/)).toBeNull();
+  expect(panel.getByText(/4 cells will be deleted/)).toBeTruthy();
+  expect(within(panel.getByRole("list", { name: wt("Views") })).getByText(`Follow-up · ${wt("RepairView")}`)).toBeTruthy();
+  expect(panel.queryByText(/Stale view/)).toBeNull();
   expect(vi.mocked(client.PATCH)).not.toHaveBeenCalled();
-  await user.click(dialog.getByRole("button", { name: "Delete property" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await user.click(panel.getByRole("button", { name: wt("DeleteFieldConfirm") }));
+  await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
   const wire = replacement ? { replacementPrimary: replacement } : {};
   expect(requests.at(-2)).toEqual({ ifDefinitionETag: "d1", preview: true, ...wire });
   expect(requests.at(-1)).toEqual({ ifDefinitionETag: "d1", force: true, ifTableMatch: "t2", ...wire });

@@ -67,7 +67,7 @@ function makeSettingsTable(): Table {
 }
 
 describe("Dual-Pane TableSettings, Unified FieldInspector & SaveQueue", () => {
-  it("switches across all 5 sections: General instant rename + explicit Primary, Fields master-detail + option usage + sync order + create field, Views, Search & indexes, and inline Danger Zone delete using UUIDv7", async () => {
+  it("switches across all 4 sections + fixed bottom Delete Table: General instant rename + explicit Primary, Fields master-detail + option usage + create field, Views sync order, Search & indexes, and inline Delete Table using UUIDv7", async () => {
     const user = userEvent.setup();
     const initialTable = makeSettingsTable();
     const patchCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
@@ -108,6 +108,9 @@ describe("Dual-Pane TableSettings, Unified FieldInspector & SaveQueue", () => {
 
     vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
       const body = (options as { body: Record<string, unknown> }).body;
+      if (String(path).includes("/api/v1/call")) {
+        return ok({ output: JSON.stringify({ table: { id: initialTable.id, path: initialTable.path, name: initialTable.name, rowCount: 17 }, text: `${initialTable.path} (${initialTable.id}) primary=Name\nName (text)` }) });
+      }
       if (String(path).includes("/rows/window")) {
         return ok({
           kind: "rows",
@@ -184,7 +187,7 @@ describe("Dual-Pane TableSettings, Unified FieldInspector & SaveQueue", () => {
     render(<Harness />);
 
     const dialog = within(await screen.findByRole("dialog"));
-    expect(dialog.getAllByRole("tab")).toHaveLength(5);
+    expect(dialog.getAllByRole("tab")).toHaveLength(4);
 
     const nameInput = dialog.getByRole("textbox", { name: wt("Name") });
     await user.clear(nameInput);
@@ -219,7 +222,8 @@ describe("Dual-Pane TableSettings, Unified FieldInspector & SaveQueue", () => {
 
     await user.click(dialog.getByRole("button", { name: `${wt("EditProperty")} Notes` }));
     const fieldForm = within(dialog.getByTestId("field-config-form-fld_notes"));
-    await user.type(fieldForm.getByRole("textbox", { name: wt("Description") }), "Long meeting notes{Enter}");
+    await user.type(fieldForm.getByRole("textbox", { name: wt("Description") }), "Long meeting notes");
+    await user.tab();
     await waitFor(() => expect(patchCalls.some((c) => c.path === "/api/v1/workspace/tables/{id}/fields/{fid}")).toBe(true));
     expect(patchCalls.find((c) => c.path === "/api/v1/workspace/tables/{id}/fields/{fid}")!.body).toMatchObject({
       description: "Long meeting notes",
@@ -231,12 +235,6 @@ describe("Dual-Pane TableSettings, Unified FieldInspector & SaveQueue", () => {
     expect(statusForm.getByDisplayValue("Open")).toBeTruthy();
     expect(statusForm.getByDisplayValue("Done")).toBeTruthy();
 
-    await user.click(dialog.getByRole("button", { name: wt("SyncFieldOrderToView") }));
-    await waitFor(() => expect(patchCalls.some((c) => c.path === "/api/v1/workspace/tables/{id}/views/{vid}")).toBe(true));
-    expect(patchCalls.find((c) => c.path === "/api/v1/workspace/tables/{id}/views/{vid}")!.body).toMatchObject({
-      fieldOrder: ["fld_name", "fld_notes", "fld_status", "fld_amount"],
-    });
-
     await user.click(dialog.getByRole("button", { name: wt("NewField") }));
     const newFieldPop = await screen.findByRole("dialog", { name: wt("NewField") });
     await user.type(within(newFieldPop).getByRole("textbox", { name: wt("PropertyName") }), "Region");
@@ -246,7 +244,13 @@ describe("Dual-Pane TableSettings, Unified FieldInspector & SaveQueue", () => {
       field: { name: "Region", kind: "text" },
     });
 
-    await user.click(dialog.getByRole("tab", { name: new RegExp(wt("SettingsTabDanger")) }));
+    await user.click(dialog.getByRole("tab", { name: new RegExp(wt("SettingsTabViews")) }));
+    await user.click(dialog.getByRole("button", { name: wt("SyncFieldOrderToView") }));
+    await waitFor(() => expect(patchCalls.some((c) => c.path === "/api/v1/workspace/tables/{id}/views/{vid}")).toBe(true));
+    expect(patchCalls.find((c) => c.path === "/api/v1/workspace/tables/{id}/views/{vid}")!.body).toMatchObject({
+      fieldOrder: ["fld_name", "fld_notes", "fld_status", "fld_amount", "fld_created"],
+    });
+
     await user.click(dialog.getByRole("button", { name: wt("DeleteTable") }));
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     const confirmDeleteBtns = dialog.getAllByRole("button", { name: wt("DeleteTable") });
@@ -423,7 +427,7 @@ describe("Dual-Pane TableSettings, Unified FieldInspector & SaveQueue", () => {
 
     function EscapeHarness() {
       const tools = useTableTools(initialTable, initialTable.defaultView, false, async () => initialTable, () => {});
-      return <TableSettings table={initialTable} view={initialTable.defaultView} tools={{ ...tools, close: onCloseSpy }} initialTab="danger" />;
+      return <TableSettings table={initialTable} view={initialTable.defaultView} tools={{ ...tools, close: onCloseSpy }} />;
     }
 
     render(<EscapeHarness />);
@@ -868,8 +872,9 @@ describe("TableSettingsSaveQueue", () => {
 
     render(<HeaderInspectorHarness />);
     await user.click(screen.getByRole("button", { name: "OpenHeaderEdit" }));
-    const dialog = within(await screen.findByRole("dialog"));
-    const form = within(dialog.getByTestId("field-config-form-fld_status"));
+    const sidePanel = within(await screen.findByRole("complementary", { name: `${wt("EditProperty")}: Status` }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const form = within(sidePanel.getByTestId("field-config-form-fld_status"));
 
     const propName = form.getByRole("textbox", { name: wt("PropertyName") });
     await user.clear(propName);
@@ -889,8 +894,8 @@ describe("TableSettingsSaveQueue", () => {
     expect(patchCalls[0]).toMatchObject({ name: "RenamedHeader", ifDefinitionETag: "d1" });
     expect(patchCalls[1]).toMatchObject({ description: "Header note", ifDefinitionETag: "d2" });
     expect(patchCalls[2]).toMatchObject({ optionOps: [{ op: "patch", id: "opt_open", name: "Urgent" }], ifDefinitionETag: "d3" });
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(dialog.getByRole("button", { name: wt("SettingsUndo") })).toBeTruthy();
+    expect(screen.getByRole("complementary")).toBeTruthy();
+    expect(sidePanel.getByRole("button", { name: wt("SettingsUndo") })).toBeTruthy();
   });
 
   it("M9: requires inline preview before committing lossless withTime toggle and excludes convertible samples from LossyChangeSamples", async () => {
@@ -1290,6 +1295,20 @@ describe("TableSettingsSaveQueue", () => {
     vi.spyOn(client, "GET").mockImplementation(async () => ok(structuredClone(serverTable)));
     vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
       const body = (options as { body: Record<string, unknown> }).body;
+      if (String(path).includes("/api/v1/call")) {
+        return ok({
+          output: JSON.stringify({
+            table: {
+              id: serverTable.id,
+              path: serverTable.path,
+              name: serverTable.name,
+              description: serverTable.description,
+              rowCount: 1,
+            },
+            text: `${serverTable.path} (${serverTable.id}) primary=Name\n${serverTable.description ?? ""}\nName (text)`,
+          }),
+        });
+      }
       if (String(path).includes("/rows/window")) {
         const reqFields = (body.fields as string[] | undefined) ?? ["fld_notes"];
         return ok({
@@ -1383,11 +1402,10 @@ describe("TableSettingsSaveQueue", () => {
     await user.click(dialog.getByRole("button", { name: `${wt("EditProperty")} Notes` }));
     const notesForm = within(dialog.getByTestId("field-config-form-fld_notes"));
 
-    const displayCombo = await notesForm.findByRole("combobox", { name: wt("TextDisplayMode") });
-    await waitFor(() => expect(displayCombo.textContent).toContain(wt("TextDisplayLongBadge")));
+    const displayGroup = await notesForm.findByRole("radiogroup", { name: wt("TextDisplayMode") });
+    await waitFor(() => expect(displayGroup.textContent).toContain(wt("TextDisplayLongBadge")));
 
-    await user.click(displayCombo);
-    await user.click(await screen.findByRole("option", { name: wt("TextDisplayShort") }));
+    await user.click(within(displayGroup).getByRole("radio", { name: new RegExp(wt("TextDisplayShort")) }));
     await waitFor(() =>
       expect(
         patchCalls.some(
@@ -1411,6 +1429,20 @@ describe("TableSettingsSaveQueue", () => {
     vi.spyOn(client, "GET").mockImplementation(async () => ok(structuredClone(serverTable)));
     vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
       const body = (options as { body: Record<string, unknown> }).body;
+      if (String(path).includes("/api/v1/call")) {
+        return ok({
+          output: JSON.stringify({
+            table: {
+              id: serverTable.id,
+              path: serverTable.path,
+              name: serverTable.name,
+              description: serverTable.description,
+              rowCount: 1,
+            },
+            text: `${serverTable.path} (${serverTable.id}) primary=Name\n${serverTable.description ?? ""}\nName (text)`,
+          }),
+        });
+      }
       if (String(path).includes("/rows/window")) {
         const reqFields = (body.fields as string[] | undefined) ?? ["fld_notes"];
         return ok({
@@ -1477,11 +1509,10 @@ describe("TableSettingsSaveQueue", () => {
     render(<UndoDisplayHarness />);
     const dialog = within(await screen.findByRole("dialog"));
     const notesForm = within(dialog.getByTestId("field-config-form-fld_notes"));
-    const displayCombo = await notesForm.findByRole("combobox", { name: wt("TextDisplayMode") });
-    await waitFor(() => expect(displayCombo.textContent).toContain(wt("TextDisplayShortBadge")));
+    const displayGroup = await notesForm.findByRole("radiogroup", { name: wt("TextDisplayMode") });
+    await waitFor(() => expect(displayGroup.textContent).toContain(wt("TextDisplayShortBadge")));
 
-    await user.click(displayCombo);
-    await user.click(await screen.findByRole("option", { name: wt("TextDisplayLong") }));
+    await user.click(within(displayGroup).getByRole("radio", { name: new RegExp(wt("TextDisplayLong")) }));
     await waitFor(() => expect(sentConfigs).toHaveLength(1));
     expect(sentConfigs[0]).toEqual({ display: "long" });
     expect(serverTable.fields.find((f) => f.id === "fld_notes")?.config.display).toBe("long");
@@ -1491,6 +1522,6 @@ describe("TableSettingsSaveQueue", () => {
     await waitFor(() => expect(sentConfigs).toHaveLength(2));
     expect(sentConfigs[1]).toEqual({ display: "" });
     expect(serverTable.fields.find((f) => f.id === "fld_notes")?.config.display).toBeUndefined();
-    await waitFor(() => expect(displayCombo.textContent).toContain(wt("TextDisplayShortBadge")));
+    await waitFor(() => expect(displayGroup.textContent).toContain(wt("TextDisplayShortBadge")));
   });
 });
