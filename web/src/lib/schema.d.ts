@@ -339,7 +339,7 @@ export interface paths {
         put: operations["upsertAutomation"];
         /**
          * Create an Automation
-         * @description Administrator only. Create with a script, agent, or installed function action; no package is automatically installed. Workspace targets freeze stable IDs and follow moves. Sources, sender filters, schedules, debounceSeconds, dedupKey and permissionMode retain their independent contracts. Unknown fields and top-level null are rejected.
+         * @description Administrator only. Create with a script, agent, or installed function action; no package is automatically installed. Library targets freeze stable IDs and follow moves. Sources, sender filters, schedules, debounceSeconds, dedupKey and permissionMode retain their independent contracts. Unknown fields and top-level null are rejected.
          */
         post: operations["createAutomation"];
         delete?: never;
@@ -1378,7 +1378,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a morning chat session
-         * @description Administrator only, including local socket clients. Cancels any active turn or pending questionnaire, then deletes the chat session, its messages, and its reply blocks in one transaction while preserving Agent session audit records and workspace files.
+         * @description Administrator only, including local socket clients. Cancels any active turn or pending questionnaire, then deletes the chat session, its messages, and its reply blocks in one transaction while preserving Agent session audit records and library files.
          */
         delete: operations["deleteChatSession"];
         options?: never;
@@ -1960,7 +1960,7 @@ export interface paths {
         };
         /**
          * List identity related content
-         * @description Requires administrator authority or an API key with read access to the URI's Channel (instance links are rejected with 403; unauthorized channels return 404). Aggregates deduplicated related content across documents, table rows (requires workspaceRead), built-in chats (admin only), live runs (admin only), automations (admin only), and backed-up files. Authorization and redaction projections run before keyword filtering and pagination. Never writes on read.
+         * @description Requires administrator authority or an API key with read access to the URI's Channel (instance links are rejected with 403; unauthorized channels return 404). Aggregates deduplicated related content across documents, table rows (requires libraryRead), built-in chats (admin only), live runs (admin only), automations (admin only), and backed-up files. Authorization and redaction projections run before keyword filtering and pagination. Never writes on read.
          */
         get: operations["listIdentityContent"];
         put?: never;
@@ -2080,7 +2080,7 @@ export interface paths {
         };
         /**
          * List identity references
-         * @description Requires administrator authority or an API key with workspaceRead and read access to the URI's Channel (instance links are denied). Unauthorized Channels return 404 to avoid disclosing existence. Authorizes directly from the parsed identity URI without requiring a persisted identities row. List Library documents and table rows referencing this identity, paginated stably by (nodeID, fieldID, rowID). When includePerson=true and the identity belongs to a Person, aggregates references across all caller-authorized linked accounts of that Person.
+         * @description Requires administrator authority or an API key with libraryRead and read access to the URI's Channel (instance links are denied). Unauthorized Channels return 404 to avoid disclosing existence. Authorizes directly from the parsed identity URI without requiring a persisted identities row. List Library documents and table rows referencing this identity, paginated stably by (nodeID, fieldID, rowID). When includePerson=true and the identity belongs to a Person, aggregates references across all caller-authorized linked accounts of that Person.
          */
         get: operations["listIdentityReferences"];
         put?: never;
@@ -2192,6 +2192,498 @@ export interface paths {
          * @description Administrator only; Cookie writes require same-origin protection. Accepts any non-empty combination of enabled (local vs LAN), httpEnabled (desktop mode only), and port (1 to 65535), rebinding or stopping TCP without restarting while draining existing requests. Repeated values are no-ops. MORNING_HTTP_ADDR makes gateway settings read-only (409), and disabling HTTP in server mode returns 409. Failed binds preserve the prior listener and settings. MORNING_PUBLIC_URL wins; otherwise enabling LAN listens on all interfaces and lists currently reachable LAN addresses in lanURLs.
          */
         put: operations["updateLANSharing"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/backlinks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List library backlinks
+         * @description Return stably paginated Library-internal incoming references for a document/table node, specific table row, or managed file. Requires administrator authority or an API key with libraryRead.
+         */
+        get: operations["listLibraryBacklinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply library batch
+         * @description Atomically apply ordered document patches, row verbs and checks with one receipt and request ID.
+         */
+        post: operations["libraryBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get library node
+         * @description Read displayed Markdown or bounded table metadata. Requires administrator authority or an API key with libraryRead (instance links are denied); missing paths do not create nodes or start execution.
+         */
+        get: operations["readLibraryNode"];
+        /**
+         * Update complete library document
+         * @description Guarded UTF-8 save; ifMatch updates and ifNoneMatch:* creates without overwriting. Cookie writes require same origin.
+         */
+        put: operations["libraryWriteFile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/files/apply-patch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply raw library patch
+         * @description Accept one UTF-8 patch, at most 1 MiB. Request ID is required; Atomic:file defaults to independent complete sections, Atomic:patch commits all sections together. Partial is a normal business receipt and never means every write failed. Cookie writes require same origin.
+         */
+        post: operations["applyLibraryPatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/files/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List library directory
+         * @description List at most 100 direct children in name order under administrator authority or an API key with libraryRead (instance links are denied). Reading never creates folders or tables.
+         */
+        get: operations["listLibraryNodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/files/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update library node metadata
+         * @description Update description and/or tags on a document, directory, or table without changing revision or updatedAt. Refreshes lexical search index in the same transaction. Administrator only.
+         */
+        patch: operations["updateLibraryNodeMeta"];
+        trace?: never;
+    };
+    "/api/v1/library/files/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move library node
+         * @description Move to an absent destination while retaining stable identity. For a confirmed location send ref, ifMatch, expectedPath and destinationParentID together, without path. A moved source or replaced destination fails with path_conflict; select again rather than substituting new guards. Cookie writes require same origin.
+         */
+        post: operations["libraryMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/files/subtree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a library folder and its descendants
+         * @description Obtain the complete count (including the folder), up to five descendant names, and the first outside structured referrer with preview=true. To delete, pass the preview's root ETag as ifMatch; the guard covers nested changes. A write returns a durable receipt with one deleteSubtree item and the number of nodes deleted. Stale guards and outside references fail the whole receipt without deleting any nodes. Cookie writes require same origin.
+         */
+        delete: operations["deleteLibrarySubtree"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List library nodes or name matches
+         * @description List Library nodes with optional case-insensitive substring filter, kind filter, tag filter (repeatable AND), sort order, and nodeID cursor without reading document bodies. Requires administrator authority or an API key with libraryRead (instance links are denied).
+         */
+        get: operations["listLibraryNodeNameMatches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search library content
+         * @description Requires administrator authority or an API key with libraryRead (instance links are denied). Plain lexical text matches all terms within one object, including across indexed fields or fragments. Administrators search documents, explicitly selected row text, table descriptions, dashboards, and authorized catalog and plugin documentation; non-administrators with libraryRead search only document, row, table, and dashboard categories (requesting catalog or plugin returns 403). Source messages and credentials are excluded. Restrictions precede native ranking and bidirectional object paging. Corpus or analyzer changes invalidate cursors. Reads have a five-second deadline and explicit budget errors; no candidate truncation is labeled complete. Offline sources without backups remain unreadable; a source without a search tool permits only an explicitly bounded scan.
+         */
+        post: operations["searchLibraryContent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get library summary
+         * @description Return document/table counts and sorted tag usage counts for Library navigation. Requires administrator authority or an API key with libraryRead.
+         */
+        get: operations["getLibrarySummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/tables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create library table
+         * @description Create a library table at an absent suffixless path (missing parent directories are created automatically); the receipt identifies the new table, definition and default view.
+         */
+        post: operations["createLibraryTable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/tables/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get library table
+         * @description Read the complete field dictionary and default view without scanning rows; other views are summaries. Requires administrator authority or an API key with libraryRead (instance links are denied).
+         */
+        get: operations["describeLibraryTable"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete library table
+         * @description Preview the current path and effects under both observed guards; the same guards commit deletion.
+         */
+        delete: operations["deleteLibraryTable"];
+        options?: never;
+        head?: never;
+        /**
+         * Update library table settings
+         * @description Change only supplied settings under the observed definition version; supplying name renames the table node within its current directory (returning a failed receipt with key_conflict on duplicate name), and clearing the primary does not move the file.
+         */
+        patch: operations["updateLibraryTableSettings"];
+        trace?: never;
+    };
+    "/api/v1/library/tables/{id}/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add library table field
+         * @description Add one typed column before or after an optional neighbor; use the field ID returned in the receipt. Optionally guard the edit with the observed whole-table version in ifTableMatch.
+         */
+        post: operations["addLibraryTableField"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/tables/{id}/fields/{fid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete library table field
+         * @description Remove a field with the observed definition version. Removing stored values requires force:true and the reviewed preview tableETag as ifTableMatch; preview is optional and read-only.
+         */
+        delete: operations["deleteLibraryTableField"];
+        options?: never;
+        head?: never;
+        /**
+         * Update library table field
+         * @description Rename or configure one column by ID or once-encoded name. Removing options in use returns force_required with impact unless force:true is supplied; include that preview's tableETag as ifTableMatch with the forced retry.
+         */
+        patch: operations["updateLibraryTableField"];
+        trace?: never;
+    };
+    "/api/v1/library/tables/{id}/fields/{fid}/convert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Convert library table field
+         * @description Apply conversion directly when it preserves all values. Otherwise the receipt reports force_required with the affected-row count and samples; retry with force:true and the reviewed preview tableETag as ifTableMatch to clear only incompatible values.
+         */
+        post: operations["convertLibraryTableField"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/tables/{id}/rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Insert library table rows
+         * @description Insert 1–1000 rows in input order. Each row receives a new host-assigned ID.
+         */
+        post: operations["insertLibraryTableRows"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update library table rows
+         * @description Set or unset only named cells; optional expectations compare canonical values and distinguish missing from null.
+         */
+        patch: operations["updateLibraryTableRows"];
+        trace?: never;
+    };
+    "/api/v1/library/tables/{id}/rows/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete library table rows
+         * @description Delete by exact guarded identities or a bounded predicate. A count mismatch or incoming relation prevents all deletions.
+         */
+        post: operations["deleteLibraryTableRows"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/tables/{id}/rows/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Query library table rows
+         * @description Select one variant: view-aware keyset rows, ordered exact locators, or numeric statistics. Pages default to 100 (maximum 500); one-field cellOnly reads may use 258 KiB. Requires administrator authority or an API key with libraryRead (instance links are denied); identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders in values and omitted from refs.
+         */
+        post: operations["queryLibraryRows"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/tables/{id}/rows/window": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read library table rows window
+         * @description Read an offset-based viewport window in a single request with UTF-8 safe text preview truncation (cellPreviewBytes default 512, 0 disables), linear byte-budget trimming (<= 256 KiB, never returning limit_exceeded), optional total count, and deduplicated refs. Requires administrator authority or an API key with libraryRead.
+         */
+        post: operations["windowLibraryRows"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/tables/{id}/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List library table views
+         * @description Return summaries, default first then normalized name and stable identity; use the view resource for layout. Requires administrator authority or an API key with libraryRead (instance links are denied).
+         */
+        get: operations["listLibraryTableViews"];
+        put?: never;
+        /**
+         * Create library table view
+         * @description Save a table layout and typed conditions without changing the definition version; use its returned ID and version.
+         */
+        post: operations["createLibraryTableView"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/tables/{id}/views/{vid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get library table view
+         * @description Return the complete layout with its actual version, retained expressions and repair diagnostics. Requires administrator authority or an API key with libraryRead (instance links are denied).
+         */
+        get: operations["getLibraryTableView"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete library table view
+         * @description Delete the guarded view, never the last one; identify the surviving default when it changes.
+         */
+        delete: operations["deleteLibraryTableView"];
+        options?: never;
+        head?: never;
+        /**
+         * Update library table view
+         * @description Replace supplied collections under the observed view ETag. Explicit null clears the filter; omitted members stay unchanged.
+         */
+        patch: operations["updateLibraryTableView"];
+        trace?: never;
+    };
+    "/api/v1/library/writes/{requestID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get library write receipt
+         * @description Read the original receipt under current authority, even if an admission path moved. ETags are commit-time facts. A missing receipt does not establish that an uncertain write failed.
+         */
+        get: operations["readLibraryReceipt"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3187,7 +3679,7 @@ export interface paths {
         put?: never;
         /**
          * Migrate legacy dashboard to local plugin
-         * @description Administrator host UI only. Creates a new origin=local declarative board plugin from an existing workspace_nodes(kind=dashboard) node while keeping the legacy dashboard node and morning://files/{id} links intact. Cookie writes require same origin.
+         * @description Administrator host UI only. Creates a new origin=local declarative board plugin from an existing library_nodes(kind=dashboard) node while keeping the legacy dashboard node and morning://files/{id} links intact. Cookie writes require same origin.
          */
         post: operations["migrateLegacyDashboard"];
         delete?: never;
@@ -3706,10 +4198,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Batch-resolve workspace and entity references
+         * Batch-resolve library and entity references
          * @description Resolve up to 200 canonical morning:// URIs (identities, sessions, messages, files, rows) under the caller's read scope. Unauthorized Channel URIs are silently omitted.
          */
-        post: operations["resolveWorkspaceRefs"];
+        post: operations["resolveLibraryRefs"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4087,7 +4579,7 @@ export interface paths {
         };
         /**
          * Get a session context bundle
-         * @description Read-only recent source messages and Automation session accounting under Channel read permission. No model calls, Run creation or workspace writes. Messages are chronological, default 20 and maximum 200; after returns messages after the specified anchor. Offline sources fail without partial results.
+         * @description Read-only recent source messages and Automation session accounting under Channel read permission. No model calls, Run creation or library writes. Messages are chronological, default 20 and maximum 200; after returns messages after the specified anchor. Offline sources fail without partial results.
          */
         get: operations["getSessionContext"];
         put?: never;
@@ -4730,7 +5222,7 @@ export interface paths {
         };
         /**
          * List visible plugin views
-         * @description Return minimal UI metadata (pages, panels, actions, permissions, and UI digest) plus host sidebarOrder for enabled plugin packages visible to the current caller. Non-administrators with workspaceRead or Channel read access receive only workspace-visible packages without admin configuration or writeOnly metadata.
+         * @description Return minimal UI metadata (pages, panels, actions, permissions, and UI digest) plus host sidebarOrder for enabled plugin packages visible to the current caller. Non-administrators with libraryRead or Channel read access receive only workspace-visible packages without admin configuration or writeOnly metadata.
          */
         get: operations["listPluginViews"];
         put?: never;
@@ -4913,498 +5405,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspace/backlinks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List workspace backlinks
-         * @description Return stably paginated Library-internal incoming references for a document/table node, specific table row, or managed file. Requires administrator authority or an API key with workspaceRead.
-         */
-        get: operations["listWorkspaceBacklinks"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/batches": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Apply workspace batch
-         * @description Atomically apply ordered document patches, row verbs and checks with one receipt and request ID.
-         */
-        post: operations["workspaceBatch"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get workspace node
-         * @description Read displayed Markdown or bounded table metadata. Requires administrator authority or an API key with workspaceRead (instance links are denied); missing paths do not create nodes or start execution.
-         */
-        get: operations["readWorkspaceNode"];
-        /**
-         * Update complete workspace document
-         * @description Guarded UTF-8 save; ifMatch updates and ifNoneMatch:* creates without overwriting. Cookie writes require same origin.
-         */
-        put: operations["workspaceWriteFile"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/files/apply-patch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Apply raw workspace patch
-         * @description Accept one UTF-8 patch, at most 1 MiB. Request ID is required; Atomic:file defaults to independent complete sections, Atomic:patch commits all sections together. Partial is a normal business receipt and never means every write failed. Cookie writes require same origin.
-         */
-        post: operations["applyWorkspacePatch"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/files/list": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List workspace directory
-         * @description List at most 100 direct children in name order under administrator authority or an API key with workspaceRead (instance links are denied). Reading never creates folders or tables.
-         */
-        get: operations["listWorkspaceNodes"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/files/meta": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Update workspace node metadata
-         * @description Update description and/or tags on a document, directory, or table without changing revision or updatedAt. Refreshes lexical search index in the same transaction. Administrator only.
-         */
-        patch: operations["updateWorkspaceNodeMeta"];
-        trace?: never;
-    };
-    "/api/v1/workspace/files/move": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Move workspace node
-         * @description Move to an absent destination while retaining stable identity. For a confirmed location send ref, ifMatch, expectedPath and destinationParentID together, without path. A moved source or replaced destination fails with path_conflict; select again rather than substituting new guards. Cookie writes require same origin.
-         */
-        post: operations["workspaceMove"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/files/subtree": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete a workspace folder and its descendants
-         * @description Obtain the complete count (including the folder), up to five descendant names, and the first outside structured referrer with preview=true. To delete, pass the preview's root ETag as ifMatch; the guard covers nested changes. A write returns a durable receipt with one deleteSubtree item and the number of nodes deleted. Stale guards and outside references fail the whole receipt without deleting any nodes. Cookie writes require same origin.
-         */
-        delete: operations["deleteWorkspaceSubtree"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/nodes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List workspace nodes or name matches
-         * @description List Library nodes with optional case-insensitive substring filter, kind filter, tag filter (repeatable AND), sort order, and nodeID cursor without reading document bodies. Requires administrator authority or an API key with workspaceRead (instance links are denied).
-         */
-        get: operations["listWorkspaceNodeNameMatches"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/search": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Search workspace content
-         * @description Requires administrator authority or an API key with workspaceRead (instance links are denied). Plain lexical text matches all terms within one object, including across indexed fields or fragments. Administrators search documents, explicitly selected row text, table descriptions, dashboards, and authorized catalog and plugin documentation; non-administrators with workspaceRead search only document, row, table, and dashboard categories (requesting catalog or plugin returns 403). Source messages and credentials are excluded. Restrictions precede native ranking and bidirectional object paging. Corpus or analyzer changes invalidate cursors. Reads have a five-second deadline and explicit budget errors; no candidate truncation is labeled complete. Offline sources without backups remain unreadable; a source without a search tool permits only an explicitly bounded scan.
-         */
-        post: operations["searchWorkspaceContent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get workspace summary
-         * @description Return document/table counts and sorted tag usage counts for Library navigation. Requires administrator authority or an API key with workspaceRead.
-         */
-        get: operations["getWorkspaceSummary"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/tables": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Create workspace table
-         * @description Create a workspace table at an absent suffixless path (missing parent directories are created automatically); the receipt identifies the new table, definition and default view.
-         */
-        post: operations["createWorkspaceTable"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/tables/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get workspace table
-         * @description Read the complete field dictionary and default view without scanning rows; other views are summaries. Requires administrator authority or an API key with workspaceRead (instance links are denied).
-         */
-        get: operations["describeWorkspaceTable"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete workspace table
-         * @description Preview the current path and effects under both observed guards; the same guards commit deletion.
-         */
-        delete: operations["deleteWorkspaceTable"];
-        options?: never;
-        head?: never;
-        /**
-         * Update workspace table settings
-         * @description Change only supplied settings under the observed definition version; supplying name renames the table node within its current directory (returning a failed receipt with key_conflict on duplicate name), and clearing the primary does not move the file.
-         */
-        patch: operations["updateWorkspaceTableSettings"];
-        trace?: never;
-    };
-    "/api/v1/workspace/tables/{id}/fields": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add workspace table field
-         * @description Add one typed column before or after an optional neighbor; use the field ID returned in the receipt. Optionally guard the edit with the observed whole-table version in ifTableMatch.
-         */
-        post: operations["addWorkspaceTableField"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/tables/{id}/fields/{fid}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete workspace table field
-         * @description Remove a field with the observed definition version. Removing stored values requires force:true and the reviewed preview tableETag as ifTableMatch; preview is optional and read-only.
-         */
-        delete: operations["deleteWorkspaceTableField"];
-        options?: never;
-        head?: never;
-        /**
-         * Update workspace table field
-         * @description Rename or configure one column by ID or once-encoded name. Removing options in use returns force_required with impact unless force:true is supplied; include that preview's tableETag as ifTableMatch with the forced retry.
-         */
-        patch: operations["updateWorkspaceTableField"];
-        trace?: never;
-    };
-    "/api/v1/workspace/tables/{id}/fields/{fid}/convert": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Convert workspace table field
-         * @description Apply conversion directly when it preserves all values. Otherwise the receipt reports force_required with the affected-row count and samples; retry with force:true and the reviewed preview tableETag as ifTableMatch to clear only incompatible values.
-         */
-        post: operations["convertWorkspaceTableField"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/tables/{id}/rows": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Insert workspace table rows
-         * @description Insert 1–1000 rows in input order. Each row receives a new host-assigned ID.
-         */
-        post: operations["insertWorkspaceTableRows"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Update workspace table rows
-         * @description Set or unset only named cells; optional expectations compare canonical values and distinguish missing from null.
-         */
-        patch: operations["updateWorkspaceTableRows"];
-        trace?: never;
-    };
-    "/api/v1/workspace/tables/{id}/rows/delete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Delete workspace table rows
-         * @description Delete by exact guarded identities or a bounded predicate. A count mismatch or incoming relation prevents all deletions.
-         */
-        post: operations["deleteWorkspaceTableRows"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/tables/{id}/rows/query": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Query workspace table rows
-         * @description Select one variant: view-aware keyset rows, ordered exact locators, or numeric statistics. Pages default to 100 (maximum 500); one-field cellOnly reads may use 258 KiB. Requires administrator authority or an API key with workspaceRead (instance links are denied); identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders in values and omitted from refs.
-         */
-        post: operations["queryWorkspaceRows"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/tables/{id}/rows/window": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Read workspace table rows window
-         * @description Read an offset-based viewport window in a single request with UTF-8 safe text preview truncation (cellPreviewBytes default 512, 0 disables), linear byte-budget trimming (<= 256 KiB, never returning limit_exceeded), optional total count, and deduplicated refs. Requires administrator authority or an API key with workspaceRead.
-         */
-        post: operations["windowWorkspaceRows"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/tables/{id}/views": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List workspace table views
-         * @description Return summaries, default first then normalized name and stable identity; use the view resource for layout. Requires administrator authority or an API key with workspaceRead (instance links are denied).
-         */
-        get: operations["listWorkspaceTableViews"];
-        put?: never;
-        /**
-         * Create workspace table view
-         * @description Save a table layout and typed conditions without changing the definition version; use its returned ID and version.
-         */
-        post: operations["createWorkspaceTableView"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspace/tables/{id}/views/{vid}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get workspace table view
-         * @description Return the complete layout with its actual version, retained expressions and repair diagnostics. Requires administrator authority or an API key with workspaceRead (instance links are denied).
-         */
-        get: operations["getWorkspaceTableView"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete workspace table view
-         * @description Delete the guarded view, never the last one; identify the surviving default when it changes.
-         */
-        delete: operations["deleteWorkspaceTableView"];
-        options?: never;
-        head?: never;
-        /**
-         * Update workspace table view
-         * @description Replace supplied collections under the observed view ETag. Explicit null clears the filter; omitted members stay unchanged.
-         */
-        patch: operations["updateWorkspaceTableView"];
-        trace?: never;
-    };
-    "/api/v1/workspace/writes/{requestID}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get workspace write receipt
-         * @description Read the original receipt under current authority, even if an admission path moved. ETags are commit-time facts. A missing receipt does not establish that an uncertain write failed.
-         */
-        get: operations["readWorkspaceReceipt"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/files": {
         parameters: {
             query?: never;
@@ -5514,6 +5514,8 @@ export interface components {
             key?: string;
             /** @description LastUsedAt is the latest credential use time, written in batches; omitted if never used. */
             lastUsedAt?: string;
+            /** @description LibraryRead grants read-only access to the shared instance Library (documents, tables, and rows), independent of Channel permissions; it does not grant access to raw messages in unauthorized Channels, and identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders. */
+            libraryRead: boolean;
             /** @description LinkedDevices lists directly linked remote devices currently using this API key. */
             linkedDevices?: components["schemas"]["http.APIKeyLinkedDeviceResp"][];
             /** @description MorningAccess permits sharing local Channels into this instance over a link. */
@@ -5531,8 +5533,6 @@ export interface components {
             status?: 1 | 2;
             /** @description UpdatedAt is the last modification time. */
             updatedAt?: string;
-            /** @description WorkspaceRead grants read-only access to the shared instance Library (documents, tables, and rows), independent of Channel permissions; it does not grant access to raw messages in unauthorized Channels, and identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders. */
-            workspaceRead: boolean;
         };
         "http.APIKeysResp": {
             /** @description Items is the resource list for this page or operation. */
@@ -5971,9 +5971,9 @@ export interface components {
             table?: string;
         };
         "http.AutomationArguments": {
-            file?: components["schemas"]["http.WorkspaceTargetReq"];
-            outputDir?: components["schemas"]["http.WorkspaceTargetReq"];
-            table?: components["schemas"]["http.WorkspaceTargetReq"];
+            file?: components["schemas"]["http.LibraryTargetReq"];
+            outputDir?: components["schemas"]["http.LibraryTargetReq"];
+            table?: components["schemas"]["http.LibraryTargetReq"];
         };
         "http.AutomationDetachResp": {
             automation: components["schemas"]["http.AutomationResp"];
@@ -7057,6 +7057,8 @@ export interface components {
             channelAccess?: boolean;
             /** @description ChannelPermissions grants access to each selected Channel; omitted readOnly means read-write. */
             channelPermissions?: components["schemas"]["model.ChannelPermission"][];
+            /** @description LibraryRead grants read-only access to the shared instance Library (documents, tables, and rows), independent of Channel permissions; it does not grant access to raw messages in unauthorized Channels, and identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders. */
+            libraryRead?: boolean;
             /** @description MorningAccess permits sharing local Channels into this instance over a link. */
             morningAccess?: boolean;
             /** @description Name is the resource's display name. */
@@ -7066,8 +7068,6 @@ export interface components {
              * @enum {integer}
              */
             status?: 1 | 2;
-            /** @description WorkspaceRead grants read-only access to the shared instance Library (documents, tables, and rows), independent of Channel permissions; it does not grant access to raw messages in unauthorized Channels, and identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders. */
-            workspaceRead?: boolean;
         };
         "http.CreateAutomationReq": {
             action?: components["schemas"]["http.AutomationAction"];
@@ -7809,7 +7809,7 @@ export interface components {
             events?: components["schemas"]["http.EventResp"][];
         };
         "http.ExactItemResp": {
-            error?: components["schemas"]["http.WorkspaceErrorResp"];
+            error?: components["schemas"]["http.LibraryErrorResp"];
             row?: components["schemas"]["http.TableRowValueResp"];
         } & (unknown | unknown);
         "http.ExactResultResp": {
@@ -7818,11 +7818,11 @@ export interface components {
             items: components["schemas"]["http.ExactItemResp"][];
             /** @enum {string} */
             kind: "exact";
-            refs?: components["schemas"]["http.WorkspaceRefsResp"];
+            refs?: components["schemas"]["http.LibraryRefsResp"];
             tableID: string;
         };
         "http.ExecutionTargetResp": {
-            ref: components["schemas"]["http.WorkspaceBindingDTO"];
+            ref: components["schemas"]["http.LibraryBindingDTO"];
             rowID?: string;
         };
         "http.FailureResp-http_AutomationFailureResp": {
@@ -7861,11 +7861,11 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        "http.FailureResp-http_MCPServerDeleteConflictResp": {
+        "http.FailureResp-http_LibraryErrorResp": {
             /** @description Code is a semantic dot-separated error identifier. */
             code: string;
             /** @description Data is supplementary information for this error, omitted when absent. */
-            data?: components["schemas"]["http.MCPServerDeleteConflictResp"];
+            data?: components["schemas"]["http.LibraryErrorResp"];
             /** @description Message is an optional safe English error description. */
             message?: string;
             /** @description MessageParams carries safe scalar parameters (string or finite number) for UI localization. */
@@ -7873,11 +7873,11 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        "http.FailureResp-http_WorkspaceErrorResp": {
+        "http.FailureResp-http_MCPServerDeleteConflictResp": {
             /** @description Code is a semantic dot-separated error identifier. */
             code: string;
             /** @description Data is supplementary information for this error, omitted when absent. */
-            data?: components["schemas"]["http.WorkspaceErrorResp"];
+            data?: components["schemas"]["http.MCPServerDeleteConflictResp"];
             /** @description Message is an optional safe English error description. */
             message?: string;
             /** @description MessageParams carries safe scalar parameters (string or finite number) for UI localization. */
@@ -8557,6 +8557,401 @@ export interface components {
             readOnly: boolean;
             /** @description Reason explains why the switch cannot be changed. */
             reason?: string;
+        };
+        "http.LibraryApplyReq": {
+            items: components["schemas"]["http.TableApplyItem"][];
+            requestID?: string;
+        };
+        "http.LibraryBacklinkItemResp": {
+            excerpt: string;
+            /** @enum {string} */
+            referenceKind: "link" | "relation" | "attachment";
+            sourceFieldName?: string;
+            sourceKind: string;
+            sourceNodeID: string;
+            sourcePath: string;
+            sourceRowID?: string;
+            sourceRowTitle?: string;
+            sourceTitle: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        "http.LibraryBacklinksResp": {
+            hasMore: boolean;
+            items: components["schemas"]["http.LibraryBacklinkItemResp"][];
+            nextAfter?: string;
+            total: number;
+        };
+        "http.LibraryBindingDTO": {
+            /** @description AdmissionPath records where it was accepted. */
+            admissionPath?: string;
+            /** @description NodeID is the accepted target identity. */
+            nodeID?: string;
+            /** @description RowID optionally binds a row within the table. */
+            rowID?: string;
+        };
+        "http.LibraryChangedRangeResp": {
+            /** @description NewCount counts resulting lines. */
+            newCount: number;
+            /** @description NewStart is the first resulting line, one-based. */
+            newStart: number;
+            /** @description OldCount counts consumed old lines. */
+            oldCount: number;
+            /** @description OldStart is the first old line, one-based. */
+            oldStart: number;
+        };
+        "http.LibraryCreatedOptionResp": {
+            color: string;
+            fieldID: string;
+            id: string;
+            name: string;
+        };
+        "http.LibraryErrorResp": {
+            actual?: number;
+            allowedOps?: string[];
+            /** @description Candidates locates at most three permitted current-document snippets. */
+            candidates?: components["schemas"]["http.LibraryPatchCandidateResp"][];
+            /** @description ChunkIndex identifies the failing chunk within its section. */
+            chunkIndex?: number;
+            /** @description Code identifies the failure without parsing prose. */
+            code: string;
+            /** @description Column is the one-based Unicode column. */
+            column?: number;
+            current?: {
+                [key: string]: unknown;
+            };
+            /** @description CurrentETag allows callers to refresh after conflicts. */
+            currentETag?: string;
+            currentMissing?: string[];
+            definitionETag?: string;
+            expected?: string;
+            fieldID?: string;
+            /** @description FieldPath is a JSON pointer within the input or values. */
+            fieldPath?: string;
+            hint?: string;
+            impact?: components["schemas"]["http.TableImpactResp"];
+            layer?: string;
+            limit?: number;
+            /** @description Message describes the required correction. */
+            message: string;
+            /** @description OperationIndex identifies a table operation. */
+            operationIndex?: number;
+            optionsPage?: components["schemas"]["http.TableOptionsPageResp"];
+            /** @description PatchLine is the one-based input line, zero outside patches. */
+            patchLine?: number;
+            rowID?: string;
+            subtreeReference?: components["schemas"]["http.LibrarySubtreeReferenceResp"];
+            tableID?: string;
+            unit?: string;
+            validOptions?: string[];
+        };
+        "http.LibraryFileWriteReq": {
+            /** @description Content is complete UTF-8 Markdown or DashboardSpec JSON. */
+            content?: string;
+            /** @description IfMatch is required for an existing document or dashboard. */
+            ifMatch?: string;
+            /** @description IfNoneMatch must be * for creation. */
+            ifNoneMatch?: string;
+            /**
+             * @description Kind optionally selects document (default) or dashboard.
+             * @enum {string}
+             */
+            kind?: "document" | "dashboard";
+            /** @description Path selects the destination when Ref is absent. */
+            path?: string;
+            /** @description Ref binds an accepted existing identity. */
+            ref?: components["schemas"]["http.LibraryBindingDTO"];
+            /** @description RequestID identifies the whole save. */
+            requestID?: string;
+        };
+        "http.LibraryLinkResp": {
+            /** @description Input is the href seen at this boundary. */
+            input: string;
+            /** @description Path is the current target path, absent when broken. */
+            path?: string;
+            /** @description Reference is the stable canonical URI, absent for unresolved paths. */
+            reference?: string;
+            /** @description State is resolved, unresolved or broken. */
+            state: string;
+        };
+        "http.LibraryMoveReq": {
+            /** @description Destination must be absent beneath an existing directory. */
+            destination?: string;
+            /** @description DestinationParentID is the selected existing directory at dirname(destination), not a directory version. */
+            destinationParentID?: string;
+            /** @description ExpectedPath is the canonical absolute source path shown at confirmation. Requires ref and destinationParentID. */
+            expectedPath?: string;
+            /** @description IfMatch guards the current node. */
+            ifMatch?: string;
+            /** @description Path selects the current node when Ref is absent. */
+            path?: string;
+            /** @description Ref binds an accepted identity. */
+            ref?: components["schemas"]["http.LibraryBindingDTO"];
+            /** @description RequestID identifies the move. */
+            requestID?: string;
+        };
+        "http.LibraryNodeMatchResp": {
+            description: string;
+            itemCount?: number;
+            kind: string;
+            name: string;
+            nodeID: string;
+            parentID?: string;
+            path: string;
+            sizeBytes?: number;
+            tags: string[];
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        "http.LibraryNodeMetaReq": {
+            description?: string;
+            nodeID?: string;
+            path?: string;
+            tags?: string[];
+        };
+        "http.LibraryNodeResp": {
+            /** @description Content contains displayed Markdown or DashboardSpec JSON, including an empty document. */
+            content?: string;
+            /**
+             * Format: date-time
+             * @description CreatedAt records host creation time.
+             */
+            createdAt?: string;
+            /** @description Definition is a bounded logical table description. */
+            definition?: components["schemas"]["http.TableReadResp"];
+            /** @description Description is an optional summary shared across all node kinds. */
+            description?: string;
+            /** @description ETag guards the displayed representation. Omitted for document and dashboard entries in directory listings; read the node first before writing. */
+            etag?: string;
+            /** @description ID is stable across moves. */
+            id?: string;
+            /** @description ItemCount is the direct child count for directories or row count for tables. */
+            itemCount?: number;
+            /** @description Kind is directory, document, table, or dashboard. */
+            kind?: string;
+            /** @description Links reports current formal targets and unresolved paths. */
+            links?: components["schemas"]["http.LibraryLinkResp"][];
+            /** @description Path is the current case-sensitive virtual path. */
+            path?: string;
+            /** @description Refs contains deduplicated reference summaries for links and channel URIs in this document. */
+            refs?: components["schemas"]["http.LibraryRefsResp"];
+            /** @description SizeBytes is the UTF-8 byte length of stored content for document and dashboard nodes. */
+            sizeBytes?: number;
+            /** @description Tags holds normalized tag labels for this node. */
+            tags?: string[];
+            /**
+             * Format: date-time
+             * @description UpdatedAt records last modification time.
+             */
+            updatedAt?: string;
+        };
+        "http.LibraryPatchCandidateResp": {
+            /** @description Kind is ambiguous_anchor or ambiguous_context. */
+            kind: string;
+            /** @description Line is the one-based current document line. */
+            line: number;
+            /** @description Snippet contains at most 20 lines and 2 KiB of UTF-8. */
+            snippet: string;
+        };
+        "http.LibraryRefsResp": {
+            attachments?: {
+                [key: string]: components["schemas"]["http.AttachmentRefSummaryResp"];
+            };
+            files?: {
+                [key: string]: components["schemas"]["http.FileRefSummaryResp"];
+            };
+            identities?: {
+                [key: string]: components["schemas"]["http.IdentityRefSummaryResp"];
+            };
+            options?: {
+                [key: string]: components["schemas"]["http.TableOptionResp"];
+            };
+            principals?: {
+                [key: string]: components["schemas"]["http.PrincipalRefSummaryResp"];
+            };
+            rows?: {
+                [key: string]: components["schemas"]["http.RowRefSummaryResp"];
+            };
+            sessions?: {
+                [key: string]: components["schemas"]["http.SessionRefSummaryResp"];
+            };
+        };
+        "http.LibraryRowMetaResp": {
+            /** @description CreatedAt is host-recorded creation time. */
+            createdAt: string;
+            /** @description CreatedBy is the original principal. */
+            createdBy: string;
+            /** @description UpdatedAt is the latest value-write time. */
+            updatedAt: string;
+            /** @description UpdatedBy is the latest principal. */
+            updatedBy: string;
+        };
+        "http.LibrarySearchHitDTO": {
+            /** @description Field is the current field name, or the indexed fragment name such as name or body. */
+            field: string;
+            /** @description FieldID locates a matched table column or indexed row value independently of its display name. */
+            fieldID?: string;
+            /** @description Snippet is bounded original text from a matching fragment. */
+            snippet: string;
+            /** @description Terms lists normalized query terms contributed by this fragment. */
+            terms: string[];
+        };
+        "http.LibrarySearchItemDTO": {
+            /** @description Hits identifies every contributing field and its matching snippets. */
+            hits: components["schemas"]["http.LibrarySearchHitDTO"][];
+            /** @description Kind is document, row, table, dashboard, catalog or plugin. */
+            kind: string;
+            /** @description Path is the current library path when the object belongs to the library. */
+            path?: string;
+            /** @description Reference is a library URI, catalog function name, owning HTTP route or morning://plugins/<package>/docs/<document>; package and the complete relative document path are each one percent-encoded segment, including document slashes. Plugin results omit Path and open on the Plugins page. */
+            reference: string;
+            /** @description RowID identifies a matched logical row, never a fabricated table-description row. */
+            rowID?: string;
+            /** @description Title is the current public display title. */
+            title: string;
+        };
+        "http.LibrarySearchReq": {
+            /** @description After continues forward under unchanged query and corpus semantics. */
+            after?: string;
+            /** @description Before continues backward; END starts from the last result. */
+            before?: string;
+            /** @description Filter applies the shared typed row predicate and requires table. */
+            filter?: components["schemas"]["http.TableFilterInput"];
+            /** @description Kinds limits categories; omission searches every currently supported category. */
+            kinds?: string[];
+            /** @description Limit defaults to 100, maximum 500, subject to the 256 KiB result budget. */
+            limit?: number;
+            /** @description Path limits library nodes to this node or its descendants. */
+            path?: string;
+            /** @description Query requires 1..32 analyzed terms; punctuation is data, never backend query syntax. */
+            query: string;
+            /** @description Table limits results to rows of one business table. */
+            table?: components["schemas"]["http.LibraryTargetReq"];
+        };
+        "http.LibrarySearchResp": {
+            /** @description Items contains bounded object previews, with [] for no matches. */
+            items: components["schemas"]["http.LibrarySearchItemDTO"][];
+            /** @description Pagination contains both strict-side availability flags and usable continuation positions. */
+            pagination: components["schemas"]["http.PaginationResp"];
+        };
+        "http.LibrarySubtreePreviewResp": {
+            blocker?: components["schemas"]["http.LibrarySubtreeReferenceResp"];
+            count: number;
+            etag: string;
+            /** @enum {string} */
+            kind: "preview";
+            nodeID: string;
+            path: string;
+            samples: components["schemas"]["http.LibrarySubtreeSampleResp"][];
+        };
+        "http.LibrarySubtreeReferenceResp": {
+            fieldName: string;
+            sourceNodeID: string;
+            sourcePath: string;
+            targetKind: string;
+            targetName: string;
+        };
+        "http.LibrarySubtreeSampleResp": {
+            kind: string;
+            name: string;
+        };
+        "http.LibrarySummaryCountsResp": {
+            all: number;
+            document: number;
+            table: number;
+        };
+        "http.LibrarySummaryResp": {
+            counts: components["schemas"]["http.LibrarySummaryCountsResp"];
+            tags: components["schemas"]["http.LibraryTagCountResp"][];
+        };
+        "http.LibraryTagCountResp": {
+            count: number;
+            name: string;
+        };
+        "http.LibraryTargetReq": {
+            /** @description Path selects a current virtual node. */
+            path?: string;
+            /** @description Ref uses stable identity and cannot retarget a recreated path. */
+            ref?: components["schemas"]["http.LibraryBindingDTO"];
+        };
+        "http.LibraryWriteItemResp": {
+            /** @description Action identifies the requested operation. */
+            action: string;
+            /** @description Added counts inserted lines. */
+            added?: number;
+            count?: number;
+            createdOptions?: components["schemas"]["http.LibraryCreatedOptionResp"][];
+            defaultViewETag?: string;
+            defaultViewID?: string;
+            definitionETag?: string;
+            /** @description Deleted counts deleted lines. */
+            deleted?: number;
+            /** @description Error locates the first failure in this atomic unit. */
+            error?: components["schemas"]["http.LibraryErrorResp"];
+            /** @description ETag is the guard at commit, not a statement about current state. */
+            etag?: string;
+            fieldID?: string;
+            /** @description ItemIndex identifies the outer item in a library batch. */
+            itemIndex?: number;
+            /** @description MatchLevel identifies contextual matching used. */
+            matchLevel?: string;
+            /** @description NodeID is the stable affected node. */
+            nodeID?: string;
+            /** @description NormalizedLinks reports canonicalized links and unresolved paths. */
+            normalizedLinks?: components["schemas"]["http.LibraryLinkResp"][];
+            old?: {
+                [key: string]: unknown;
+            };
+            oldMissing?: string[];
+            /** @description OperationIndex identifies the row or definition operation within its request or batch item. */
+            operationIndex?: number;
+            optionIDs?: string[];
+            /** @description Path is the admission path. */
+            path?: string;
+            /** @description Ranges locates changed lines. */
+            ranges?: components["schemas"]["http.LibraryChangedRangeResp"][];
+            /** @description RowID is the stable affected row when applicable. */
+            rowID?: string;
+            rowIDs?: string[];
+            /** @description SectionIndex identifies a patch section. */
+            sectionIndex?: number;
+            /** @description Status is applied, unchanged, failed, rolled_back, or not_executed. */
+            status: string;
+            /** @description Values contains returning fields; updates also include the touched fields that have values after the edit. */
+            values?: {
+                [key: string]: unknown;
+            };
+            viewETag?: string;
+            viewID?: string;
+        };
+        "http.LibraryWriteResp": {
+            /** @description Atomicity is file, patch, or batch. */
+            atomicity: string;
+            /** @description Committed is omitted for partial or unknown outcomes. */
+            committed?: boolean;
+            /** @description CurrentResourceMissing reports a deleted committed target without rewriting its original guard. */
+            currentResourceMissing?: boolean;
+            /** @description Error describes request-level failure. */
+            error?: components["schemas"]["http.LibraryErrorResp"];
+            /** @description Items preserves every ordered atomic unit status. */
+            items: components["schemas"]["http.LibraryWriteItemResp"][];
+            /** @description RequestID identifies the receipt lookup and replay key. */
+            requestID: string;
+            /**
+             * @description Status is committed, partial, failed, in_progress, or outcome_unknown.
+             * @enum {string}
+             */
+            status: "committed" | "failed" | "partial" | "in_progress" | "outcome_unknown";
+            /** @description Summary records bounded counts and first row IDs when persisted receipt lookup summarizes a large batch. */
+            summary?: components["schemas"]["http.LibraryWriteSummaryResp"];
+        };
+        "http.LibraryWriteSummaryResp": {
+            applied?: number;
+            failed?: number;
+            firstRowIDs?: string[];
+            operation?: string;
+            total?: number;
+            unchanged?: number;
         };
         "http.LocalAgentReq": {
             /** @description Enabled is required; false stops that agent's supervised process and retains its index data. */
@@ -10516,7 +10911,7 @@ export interface components {
             skills?: string[];
             /** @description Source contains resolved source metadata when validated from a source specifier. */
             source?: components["schemas"]["http.PluginPreviewSourceResp"];
-            /** @description Templates lists declared workspace table template files. */
+            /** @description Templates lists declared library table template files. */
             templates?: string[];
             /** @description Title is the optional human-readable plugin display title. */
             title?: string;
@@ -10822,7 +11217,7 @@ export interface components {
             description: string;
             inputSchema: unknown;
             name: string;
-            /** @description Parameters names the tool input properties that bind workspace nodes. */
+            /** @description Parameters names the tool input properties that bind library nodes. */
             parameters?: {
                 [key: string]: string;
             };
@@ -10998,10 +11393,10 @@ export interface components {
              * @enum {string}
              */
             kind: "local_admin" | "apikey";
+            /** @description LibraryRead grants read-only access to the shared instance Library independently of Channel permissions. */
+            libraryRead: boolean;
             /** @description MorningAccess permits sharing local Channels into this instance over a link. */
             morningAccess: boolean;
-            /** @description WorkspaceRead grants read-only access to the shared instance Library independently of Channel permissions. */
-            workspaceRead: boolean;
         };
         "http.ProbeMCPServerReq": {
             /** @description Headers optionally overrides static HTTP headers (follows the same mask-preservation and URL-change rules as PUT). */
@@ -11532,7 +11927,7 @@ export interface components {
             optionsRev?: number;
             pagination: components["schemas"]["http.PaginationResp"];
             queryRev?: string;
-            refs?: components["schemas"]["http.WorkspaceRefsResp"];
+            refs?: components["schemas"]["http.LibraryRefsResp"];
             tableID: string;
             total?: number;
             viewETag?: string;
@@ -11547,7 +11942,7 @@ export interface components {
             offset?: number;
             optionsRev?: number;
             queryRev?: string;
-            refs?: components["schemas"]["http.WorkspaceRefsResp"];
+            refs?: components["schemas"]["http.LibraryRefsResp"];
             refsOmitted?: boolean;
             tableID: string;
             total?: number;
@@ -11593,7 +11988,7 @@ export interface components {
             id: string;
             /** @description Input is this execution's business input. */
             input?: unknown;
-            /** @description InsertedRows is the number of unique workspace rows inserted by committed writes in this Run; omitted when zero. */
+            /** @description InsertedRows is the number of unique library rows inserted by committed writes in this Run; omitted when zero. */
             insertedRows?: number;
             /**
              * @description OriginKind is the launch source: api, chat, schedule, message, or event.
@@ -11609,7 +12004,7 @@ export interface components {
              * @enum {string}
              */
             runKind?: "analysis" | "bot" | "automation" | "manual" | "trial";
-            /** @description ScriptReceiptID identifies the actual installed invocation, not a workspace write. */
+            /** @description ScriptReceiptID identifies the actual installed invocation, not a library write. */
             scriptReceiptID?: string;
             /** @description SessionID is the source session, paired with ChannelID; empty for executions without a session. */
             sessionID: string;
@@ -11706,7 +12101,7 @@ export interface components {
             hasPrimaryReport?: boolean;
             /** @description ID is the execution ID. */
             id: string;
-            /** @description InsertedRows is the number of unique workspace rows inserted by committed writes in this Run; omitted when zero. */
+            /** @description InsertedRows is the number of unique library rows inserted by committed writes in this Run; omitted when zero. */
             insertedRows?: number;
             /**
              * @description OriginKind is the launch source: api, chat, schedule, message, or event.
@@ -12277,6 +12672,30 @@ export interface components {
             /** @description ReplyCount is the source subsession reply count, without local accumulation. */
             replyCount?: number;
         };
+        "http.SuccessResp-array_http_LibraryNodeMatchResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.LibraryNodeMatchResp"][];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-array_http_LibraryNodeResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.LibraryNodeResp"][];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
         "http.SuccessResp-array_http_QViewResp": {
             /**
              * @description Code is "ok" on success.
@@ -12286,30 +12705,6 @@ export interface components {
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.QViewResp"][];
-            /** @description Message is an optional result description. */
-            message?: string;
-        };
-        "http.SuccessResp-array_http_WorkspaceNodeMatchResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
-            code: "ok";
-            /** @description Data is this endpoint's response data, omitted when absent. */
-            data?: components["schemas"]["http.WorkspaceNodeMatchResp"][];
-            /** @description Message is an optional result description. */
-            message?: string;
-        };
-        "http.SuccessResp-array_http_WorkspaceNodeResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
-            code: "ok";
-            /** @description Data is this endpoint's response data, omitted when absent. */
-            data?: components["schemas"]["http.WorkspaceNodeResp"][];
             /** @description Message is an optional result description. */
             message?: string;
         };
@@ -13234,6 +13629,90 @@ export interface components {
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.LANSharingResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_LibraryBacklinksResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.LibraryBacklinksResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_LibraryNodeResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.LibraryNodeResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_LibraryRefsResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.LibraryRefsResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_LibrarySearchResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.LibrarySearchResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_LibrarySubtreePreviewResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.LibrarySubtreePreviewResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_LibrarySummaryResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.LibrarySummaryResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_LibraryWriteResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.LibraryWriteResp"];
             /** @description Message is an optional result description. */
             message?: string;
         };
@@ -14713,90 +15192,6 @@ export interface components {
             /** @description Message is an optional result description. */
             message?: string;
         };
-        "http.SuccessResp-http_WorkspaceBacklinksResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
-            code: "ok";
-            /** @description Data is this endpoint's response data, omitted when absent. */
-            data?: components["schemas"]["http.WorkspaceBacklinksResp"];
-            /** @description Message is an optional result description. */
-            message?: string;
-        };
-        "http.SuccessResp-http_WorkspaceNodeResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
-            code: "ok";
-            /** @description Data is this endpoint's response data, omitted when absent. */
-            data?: components["schemas"]["http.WorkspaceNodeResp"];
-            /** @description Message is an optional result description. */
-            message?: string;
-        };
-        "http.SuccessResp-http_WorkspaceRefsResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
-            code: "ok";
-            /** @description Data is this endpoint's response data, omitted when absent. */
-            data?: components["schemas"]["http.WorkspaceRefsResp"];
-            /** @description Message is an optional result description. */
-            message?: string;
-        };
-        "http.SuccessResp-http_WorkspaceSearchResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
-            code: "ok";
-            /** @description Data is this endpoint's response data, omitted when absent. */
-            data?: components["schemas"]["http.WorkspaceSearchResp"];
-            /** @description Message is an optional result description. */
-            message?: string;
-        };
-        "http.SuccessResp-http_WorkspaceSubtreePreviewResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
-            code: "ok";
-            /** @description Data is this endpoint's response data, omitted when absent. */
-            data?: components["schemas"]["http.WorkspaceSubtreePreviewResp"];
-            /** @description Message is an optional result description. */
-            message?: string;
-        };
-        "http.SuccessResp-http_WorkspaceSummaryResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
-            code: "ok";
-            /** @description Data is this endpoint's response data, omitted when absent. */
-            data?: components["schemas"]["http.WorkspaceSummaryResp"];
-            /** @description Message is an optional result description. */
-            message?: string;
-        };
-        "http.SuccessResp-http_WorkspaceWriteResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
-            code: "ok";
-            /** @description Data is this endpoint's response data, omitted when absent. */
-            data?: components["schemas"]["http.WorkspaceWriteResp"];
-            /** @description Message is an optional result description. */
-            message?: string;
-        };
         "http.SyncReq": {
             /** @description Refresh indicates whether the source is asked to refresh the full sync. */
             refresh?: boolean;
@@ -15158,7 +15553,7 @@ export interface components {
         "http.TableImpactResp": {
             action: string;
             actions?: components["schemas"]["http.ImpactActionResp"][];
-            blockers: components["schemas"]["http.WorkspaceErrorResp"][];
+            blockers: components["schemas"]["http.LibraryErrorResp"][];
             counts: components["schemas"]["http.ImpactCountsResp"];
             definitionETag: string;
             dependents: components["schemas"]["http.TableDependentResp"][];
@@ -15352,7 +15747,7 @@ export interface components {
             expanded?: {
                 [key: string]: unknown;
             };
-            meta?: components["schemas"]["http.WorkspaceRowMetaResp"];
+            meta?: components["schemas"]["http.LibraryRowMetaResp"];
             rowID: string;
             truncatedFields?: string[];
             values: {
@@ -15617,11 +16012,11 @@ export interface components {
             isPrimary?: boolean;
             /** @enum {string} */
             kind: "document" | "table" | "dashboard";
-            links?: components["schemas"]["http.WorkspaceLinkResp"][];
+            links?: components["schemas"]["http.LibraryLinkResp"][];
             name: string;
             nodeID?: string;
             path: string;
-            refs?: components["schemas"]["http.WorkspaceRefsResp"];
+            refs?: components["schemas"]["http.LibraryRefsResp"];
             rowCount?: number;
             updatedRows?: number;
         };
@@ -15664,14 +16059,14 @@ export interface components {
             channelAccess?: boolean | null;
             /** @description ChannelPermissions grants access to each selected Channel; omitted readOnly means read-write. */
             channelPermissions?: components["schemas"]["model.ChannelPermission"][] | null;
+            /** @description LibraryRead grants read-only access to the shared instance Library (documents, tables, and rows), independent of Channel permissions; it does not grant access to raw messages in unauthorized Channels, and identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders. */
+            libraryRead?: boolean | null;
             /** @description MorningAccess permits sharing local Channels into this instance over a link. */
             morningAccess?: boolean | null;
             /** @description Name is the resource's display name. */
             name?: string | null;
             /** @description Status is the resource's current status, using its declared status values. */
             status?: (1 | 2) | null;
-            /** @description WorkspaceRead grants read-only access to the shared instance Library (documents, tables, and rows), independent of Channel permissions; it does not grant access to raw messages in unauthorized Channels, and identity, message, and session cells from unauthorized Channels are redacted to deterministic morning://redacted/{hmac} placeholders. */
-            workspaceRead?: boolean | null;
         };
         "http.UpdateAPIKeyValueReq": {
             /** @description Key is the replacement; empty or omitted generates a new sk- key. */
@@ -16155,401 +16550,6 @@ export interface components {
         "http.WebhooksResp": {
             /** @description Items empty when none are configured. */
             items: components["schemas"]["http.WebhookResp"][];
-        };
-        "http.WorkspaceApplyReq": {
-            items: components["schemas"]["http.TableApplyItem"][];
-            requestID?: string;
-        };
-        "http.WorkspaceBacklinkItemResp": {
-            excerpt: string;
-            /** @enum {string} */
-            referenceKind: "link" | "relation" | "attachment";
-            sourceFieldName?: string;
-            sourceKind: string;
-            sourceNodeID: string;
-            sourcePath: string;
-            sourceRowID?: string;
-            sourceRowTitle?: string;
-            sourceTitle: string;
-            /** Format: date-time */
-            updatedAt: string;
-        };
-        "http.WorkspaceBacklinksResp": {
-            hasMore: boolean;
-            items: components["schemas"]["http.WorkspaceBacklinkItemResp"][];
-            nextAfter?: string;
-            total: number;
-        };
-        "http.WorkspaceBindingDTO": {
-            /** @description AdmissionPath records where it was accepted. */
-            admissionPath?: string;
-            /** @description NodeID is the accepted target identity. */
-            nodeID?: string;
-            /** @description RowID optionally binds a row within the table. */
-            rowID?: string;
-        };
-        "http.WorkspaceChangedRangeResp": {
-            /** @description NewCount counts resulting lines. */
-            newCount: number;
-            /** @description NewStart is the first resulting line, one-based. */
-            newStart: number;
-            /** @description OldCount counts consumed old lines. */
-            oldCount: number;
-            /** @description OldStart is the first old line, one-based. */
-            oldStart: number;
-        };
-        "http.WorkspaceCreatedOptionResp": {
-            color: string;
-            fieldID: string;
-            id: string;
-            name: string;
-        };
-        "http.WorkspaceErrorResp": {
-            actual?: number;
-            allowedOps?: string[];
-            /** @description Candidates locates at most three permitted current-document snippets. */
-            candidates?: components["schemas"]["http.WorkspacePatchCandidateResp"][];
-            /** @description ChunkIndex identifies the failing chunk within its section. */
-            chunkIndex?: number;
-            /** @description Code identifies the failure without parsing prose. */
-            code: string;
-            /** @description Column is the one-based Unicode column. */
-            column?: number;
-            current?: {
-                [key: string]: unknown;
-            };
-            /** @description CurrentETag allows callers to refresh after conflicts. */
-            currentETag?: string;
-            currentMissing?: string[];
-            definitionETag?: string;
-            expected?: string;
-            fieldID?: string;
-            /** @description FieldPath is a JSON pointer within the input or values. */
-            fieldPath?: string;
-            hint?: string;
-            impact?: components["schemas"]["http.TableImpactResp"];
-            layer?: string;
-            limit?: number;
-            /** @description Message describes the required correction. */
-            message: string;
-            /** @description OperationIndex identifies a table operation. */
-            operationIndex?: number;
-            optionsPage?: components["schemas"]["http.TableOptionsPageResp"];
-            /** @description PatchLine is the one-based input line, zero outside patches. */
-            patchLine?: number;
-            rowID?: string;
-            subtreeReference?: components["schemas"]["http.WorkspaceSubtreeReferenceResp"];
-            tableID?: string;
-            unit?: string;
-            validOptions?: string[];
-        };
-        "http.WorkspaceFileWriteReq": {
-            /** @description Content is complete UTF-8 Markdown or DashboardSpec JSON. */
-            content?: string;
-            /** @description IfMatch is required for an existing document or dashboard. */
-            ifMatch?: string;
-            /** @description IfNoneMatch must be * for creation. */
-            ifNoneMatch?: string;
-            /**
-             * @description Kind optionally selects document (default) or dashboard.
-             * @enum {string}
-             */
-            kind?: "document" | "dashboard";
-            /** @description Path selects the destination when Ref is absent. */
-            path?: string;
-            /** @description Ref binds an accepted existing identity. */
-            ref?: components["schemas"]["http.WorkspaceBindingDTO"];
-            /** @description RequestID identifies the whole save. */
-            requestID?: string;
-        };
-        "http.WorkspaceLinkResp": {
-            /** @description Input is the href seen at this boundary. */
-            input: string;
-            /** @description Path is the current target path, absent when broken. */
-            path?: string;
-            /** @description Reference is the stable canonical URI, absent for unresolved paths. */
-            reference?: string;
-            /** @description State is resolved, unresolved or broken. */
-            state: string;
-        };
-        "http.WorkspaceMoveReq": {
-            /** @description Destination must be absent beneath an existing directory. */
-            destination?: string;
-            /** @description DestinationParentID is the selected existing directory at dirname(destination), not a directory version. */
-            destinationParentID?: string;
-            /** @description ExpectedPath is the canonical absolute source path shown at confirmation. Requires ref and destinationParentID. */
-            expectedPath?: string;
-            /** @description IfMatch guards the current node. */
-            ifMatch?: string;
-            /** @description Path selects the current node when Ref is absent. */
-            path?: string;
-            /** @description Ref binds an accepted identity. */
-            ref?: components["schemas"]["http.WorkspaceBindingDTO"];
-            /** @description RequestID identifies the move. */
-            requestID?: string;
-        };
-        "http.WorkspaceNodeMatchResp": {
-            description: string;
-            itemCount?: number;
-            kind: string;
-            name: string;
-            nodeID: string;
-            parentID?: string;
-            path: string;
-            sizeBytes?: number;
-            tags: string[];
-            /** Format: date-time */
-            updatedAt?: string;
-        };
-        "http.WorkspaceNodeMetaReq": {
-            description?: string;
-            nodeID?: string;
-            path?: string;
-            tags?: string[];
-        };
-        "http.WorkspaceNodeResp": {
-            /** @description Content contains displayed Markdown or DashboardSpec JSON, including an empty document. */
-            content?: string;
-            /**
-             * Format: date-time
-             * @description CreatedAt records host creation time.
-             */
-            createdAt?: string;
-            /** @description Definition is a bounded logical table description. */
-            definition?: components["schemas"]["http.TableReadResp"];
-            /** @description Description is an optional summary shared across all node kinds. */
-            description?: string;
-            /** @description ETag guards the displayed representation. Omitted for document and dashboard entries in directory listings; read the node first before writing. */
-            etag?: string;
-            /** @description ID is stable across moves. */
-            id?: string;
-            /** @description ItemCount is the direct child count for directories or row count for tables. */
-            itemCount?: number;
-            /** @description Kind is directory, document, table, or dashboard. */
-            kind?: string;
-            /** @description Links reports current formal targets and unresolved paths. */
-            links?: components["schemas"]["http.WorkspaceLinkResp"][];
-            /** @description Path is the current case-sensitive virtual path. */
-            path?: string;
-            /** @description Refs contains deduplicated reference summaries for links and channel URIs in this document. */
-            refs?: components["schemas"]["http.WorkspaceRefsResp"];
-            /** @description SizeBytes is the UTF-8 byte length of stored content for document and dashboard nodes. */
-            sizeBytes?: number;
-            /** @description Tags holds normalized tag labels for this node. */
-            tags?: string[];
-            /**
-             * Format: date-time
-             * @description UpdatedAt records last modification time.
-             */
-            updatedAt?: string;
-        };
-        "http.WorkspacePatchCandidateResp": {
-            /** @description Kind is ambiguous_anchor or ambiguous_context. */
-            kind: string;
-            /** @description Line is the one-based current document line. */
-            line: number;
-            /** @description Snippet contains at most 20 lines and 2 KiB of UTF-8. */
-            snippet: string;
-        };
-        "http.WorkspaceRefsResp": {
-            attachments?: {
-                [key: string]: components["schemas"]["http.AttachmentRefSummaryResp"];
-            };
-            files?: {
-                [key: string]: components["schemas"]["http.FileRefSummaryResp"];
-            };
-            identities?: {
-                [key: string]: components["schemas"]["http.IdentityRefSummaryResp"];
-            };
-            options?: {
-                [key: string]: components["schemas"]["http.TableOptionResp"];
-            };
-            principals?: {
-                [key: string]: components["schemas"]["http.PrincipalRefSummaryResp"];
-            };
-            rows?: {
-                [key: string]: components["schemas"]["http.RowRefSummaryResp"];
-            };
-            sessions?: {
-                [key: string]: components["schemas"]["http.SessionRefSummaryResp"];
-            };
-        };
-        "http.WorkspaceRowMetaResp": {
-            /** @description CreatedAt is host-recorded creation time. */
-            createdAt: string;
-            /** @description CreatedBy is the original principal. */
-            createdBy: string;
-            /** @description UpdatedAt is the latest value-write time. */
-            updatedAt: string;
-            /** @description UpdatedBy is the latest principal. */
-            updatedBy: string;
-        };
-        "http.WorkspaceSearchHitDTO": {
-            /** @description Field is the current field name, or the indexed fragment name such as name or body. */
-            field: string;
-            /** @description FieldID locates a matched table column or indexed row value independently of its display name. */
-            fieldID?: string;
-            /** @description Snippet is bounded original text from a matching fragment. */
-            snippet: string;
-            /** @description Terms lists normalized query terms contributed by this fragment. */
-            terms: string[];
-        };
-        "http.WorkspaceSearchItemDTO": {
-            /** @description Hits identifies every contributing field and its matching snippets. */
-            hits: components["schemas"]["http.WorkspaceSearchHitDTO"][];
-            /** @description Kind is document, row, table, dashboard, catalog or plugin. */
-            kind: string;
-            /** @description Path is the current workspace path when the object belongs to the workspace. */
-            path?: string;
-            /** @description Reference is a workspace URI, catalog function name, owning HTTP route or morning://plugins/<package>/docs/<document>; package and the complete relative document path are each one percent-encoded segment, including document slashes. Plugin results omit Path and open on the Plugins page. */
-            reference: string;
-            /** @description RowID identifies a matched logical row, never a fabricated table-description row. */
-            rowID?: string;
-            /** @description Title is the current public display title. */
-            title: string;
-        };
-        "http.WorkspaceSearchReq": {
-            /** @description After continues forward under unchanged query and corpus semantics. */
-            after?: string;
-            /** @description Before continues backward; END starts from the last result. */
-            before?: string;
-            /** @description Filter applies the shared typed row predicate and requires table. */
-            filter?: components["schemas"]["http.TableFilterInput"];
-            /** @description Kinds limits categories; omission searches every currently supported category. */
-            kinds?: string[];
-            /** @description Limit defaults to 100, maximum 500, subject to the 256 KiB result budget. */
-            limit?: number;
-            /** @description Path limits workspace nodes to this node or its descendants. */
-            path?: string;
-            /** @description Query requires 1..32 analyzed terms; punctuation is data, never backend query syntax. */
-            query: string;
-            /** @description Table limits results to rows of one business table. */
-            table?: components["schemas"]["http.WorkspaceTargetReq"];
-        };
-        "http.WorkspaceSearchResp": {
-            /** @description Items contains bounded object previews, with [] for no matches. */
-            items: components["schemas"]["http.WorkspaceSearchItemDTO"][];
-            /** @description Pagination contains both strict-side availability flags and usable continuation positions. */
-            pagination: components["schemas"]["http.PaginationResp"];
-        };
-        "http.WorkspaceSubtreePreviewResp": {
-            blocker?: components["schemas"]["http.WorkspaceSubtreeReferenceResp"];
-            count: number;
-            etag: string;
-            /** @enum {string} */
-            kind: "preview";
-            nodeID: string;
-            path: string;
-            samples: components["schemas"]["http.WorkspaceSubtreeSampleResp"][];
-        };
-        "http.WorkspaceSubtreeReferenceResp": {
-            fieldName: string;
-            sourceNodeID: string;
-            sourcePath: string;
-            targetKind: string;
-            targetName: string;
-        };
-        "http.WorkspaceSubtreeSampleResp": {
-            kind: string;
-            name: string;
-        };
-        "http.WorkspaceSummaryCountsResp": {
-            all: number;
-            document: number;
-            table: number;
-        };
-        "http.WorkspaceSummaryResp": {
-            counts: components["schemas"]["http.WorkspaceSummaryCountsResp"];
-            tags: components["schemas"]["http.WorkspaceTagCountResp"][];
-        };
-        "http.WorkspaceTagCountResp": {
-            count: number;
-            name: string;
-        };
-        "http.WorkspaceTargetReq": {
-            /** @description Path selects a current virtual node. */
-            path?: string;
-            /** @description Ref uses stable identity and cannot retarget a recreated path. */
-            ref?: components["schemas"]["http.WorkspaceBindingDTO"];
-        };
-        "http.WorkspaceWriteItemResp": {
-            /** @description Action identifies the requested operation. */
-            action: string;
-            /** @description Added counts inserted lines. */
-            added?: number;
-            count?: number;
-            createdOptions?: components["schemas"]["http.WorkspaceCreatedOptionResp"][];
-            defaultViewETag?: string;
-            defaultViewID?: string;
-            definitionETag?: string;
-            /** @description Deleted counts deleted lines. */
-            deleted?: number;
-            /** @description Error locates the first failure in this atomic unit. */
-            error?: components["schemas"]["http.WorkspaceErrorResp"];
-            /** @description ETag is the guard at commit, not a statement about current state. */
-            etag?: string;
-            fieldID?: string;
-            /** @description ItemIndex identifies the outer item in a workspace batch. */
-            itemIndex?: number;
-            /** @description MatchLevel identifies contextual matching used. */
-            matchLevel?: string;
-            /** @description NodeID is the stable affected node. */
-            nodeID?: string;
-            /** @description NormalizedLinks reports canonicalized links and unresolved paths. */
-            normalizedLinks?: components["schemas"]["http.WorkspaceLinkResp"][];
-            old?: {
-                [key: string]: unknown;
-            };
-            oldMissing?: string[];
-            /** @description OperationIndex identifies the row or definition operation within its request or batch item. */
-            operationIndex?: number;
-            optionIDs?: string[];
-            /** @description Path is the admission path. */
-            path?: string;
-            /** @description Ranges locates changed lines. */
-            ranges?: components["schemas"]["http.WorkspaceChangedRangeResp"][];
-            /** @description RowID is the stable affected row when applicable. */
-            rowID?: string;
-            rowIDs?: string[];
-            /** @description SectionIndex identifies a patch section. */
-            sectionIndex?: number;
-            /** @description Status is applied, unchanged, failed, rolled_back, or not_executed. */
-            status: string;
-            /** @description Values contains returning fields; updates also include the touched fields that have values after the edit. */
-            values?: {
-                [key: string]: unknown;
-            };
-            viewETag?: string;
-            viewID?: string;
-        };
-        "http.WorkspaceWriteResp": {
-            /** @description Atomicity is file, patch, or batch. */
-            atomicity: string;
-            /** @description Committed is omitted for partial or unknown outcomes. */
-            committed?: boolean;
-            /** @description CurrentResourceMissing reports a deleted committed target without rewriting its original guard. */
-            currentResourceMissing?: boolean;
-            /** @description Error describes request-level failure. */
-            error?: components["schemas"]["http.WorkspaceErrorResp"];
-            /** @description Items preserves every ordered atomic unit status. */
-            items: components["schemas"]["http.WorkspaceWriteItemResp"][];
-            /** @description RequestID identifies the receipt lookup and replay key. */
-            requestID: string;
-            /**
-             * @description Status is committed, partial, failed, in_progress, or outcome_unknown.
-             * @enum {string}
-             */
-            status: "committed" | "failed" | "partial" | "in_progress" | "outcome_unknown";
-            /** @description Summary records bounded counts and first row IDs when persisted receipt lookup summarizes a large batch. */
-            summary?: components["schemas"]["http.WorkspaceWriteSummaryResp"];
-        };
-        "http.WorkspaceWriteSummaryResp": {
-            applied?: number;
-            failed?: number;
-            firstRowIDs?: string[];
-            operation?: string;
-            total?: number;
-            unchanged?: number;
         };
         "model.ChannelEvent": {
             /** @description AccountID is the source account ID, not a morning resource ID. */
@@ -18590,7 +18590,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
                 };
             };
             /** @description Required function or source unavailable */
@@ -19342,7 +19342,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        /** @description Function name and args (object for JSON functions, string for raw tools); workspace writes use target-specific transport budgets */
+        /** @description Function name and args (object for JSON functions, string for raw tools); library writes use target-specific transport budgets */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["http.CallFunctionReq"];
@@ -25961,6 +25961,2424 @@ export interface operations {
             };
         };
     };
+    listLibraryBacklinks: {
+        parameters: {
+            query: {
+                /** @description Target type */
+                targetKind: "node" | "row" | "file";
+                /** @description Target node ID (node_...) or managed file ID (file_...) */
+                targetID: string;
+                /** @description Target row ID (row_...), required when targetKind=row and forbidden otherwise */
+                targetRowID?: string;
+                /** @description Page size (1..100) */
+                limit?: number;
+                /** @description Opaque cursor from previous page nextAfter */
+                after?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryBacklinksResp"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    libraryBatch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description LibraryApply parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.LibraryApplyReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    readLibraryNode: {
+        parameters: {
+            query?: {
+                /** @description Absolute virtual path; mutually exclusive with nodeID */
+                path?: string;
+                /** @description Accepted stable node identity; mutually exclusive with path */
+                nodeID?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryNodeResp"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    libraryWriteFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Library operation parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.LibraryFileWriteReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    applyLibraryPatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Complete Begin Patch / Request ID / End Patch envelope */
+        requestBody: {
+            content: {
+                "text/plain": string;
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    listLibraryNodes: {
+        parameters: {
+            query: {
+                /** @description Absolute directory path */
+                path: string;
+                /** @description Exclusive last child name */
+                after?: string;
+                /** @description Page size, default 100 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-array_http_LibraryNodeResp"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    updateLibraryNodeMeta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Metadata update parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.LibraryNodeMetaReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryNodeResp"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    libraryMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Library operation parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.LibraryMoveReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    deleteLibrarySubtree: {
+        parameters: {
+            query: {
+                /** @description Observed folder node ID */
+                nodeID: string;
+                /** @description Observed absolute library path */
+                expectedPath: string;
+                /** @description Root ETag from the subtree preview, required for a write */
+                ifMatch?: string;
+                /** @description Read impact only, without writing a receipt */
+                preview?: boolean;
+            };
+            header?: {
+                /** @description Canonical UUIDv7 for write replay and receipt recovery */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibrarySubtreePreviewResp"] | components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required, or the Library root is protected */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Preview target not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Preview path or request identity conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    listLibraryNodeNameMatches: {
+        parameters: {
+            query?: {
+                /** @description Literal substring of the suffixless node name */
+                nameContains?: string;
+                /** @description Alias for nameContains */
+                q?: string;
+                /** @description Optional node kind filter */
+                kind?: "directory" | "document" | "table" | "dashboard";
+                /** @description Repeatable tag filter (AND semantics) */
+                tag?: string[];
+                /** @description Sort order (defaults to updated_desc when nameContains is empty) */
+                sort?: "updated_desc" | "name_asc";
+                /** @description Exclusive last returned nodeID cursor */
+                after?: string;
+                /** @description Maximum results (1..200) */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-array_http_LibraryNodeMatchResp"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    searchLibraryContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Plain search text, restrictions and continuation */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.LibrarySearchReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibrarySearchResp"];
+                };
+            };
+            /** @description Invalid search or stale cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Library access denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Search deadline, budget or storage error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    getLibrarySummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibrarySummaryResp"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    createLibraryTable: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description TableCreate parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.TableCreateReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    describeLibraryTable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Table node ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_TableReadResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    deleteLibraryTable: {
+        parameters: {
+            query: {
+                /** @description Observed definition version */
+                ifDefinitionETag: string;
+                /** @description Observed whole-table version */
+                ifTableMatch: string;
+                /** @description Observed current path */
+                expectedPath?: string;
+                /** @description Request an impact preview */
+                preview?: boolean;
+            };
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Table node ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_TableImpactResp"] | components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    updateLibraryTableSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Table node ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description TableSettings parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.TableSettingsReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    addLibraryTableField: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Table node ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description TableAddField parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.TableAddFieldReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    deleteLibraryTableField: {
+        parameters: {
+            query: {
+                /** @description Replacement primary field ID or name */
+                replacementPrimary?: string;
+                /** @description Observed definition version */
+                ifDefinitionETag: string;
+                /** @description Reviewed whole-table version; required when force:true */
+                ifTableMatch?: string;
+                /** @description Request an impact preview */
+                preview?: boolean;
+                /** @description Allow removal of stored values */
+                force?: boolean;
+            };
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Table node ID */
+                id: string;
+                /** @description Field ID or name encoded as one path segment */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_TableImpactResp"] | components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    updateLibraryTableField: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Table node ID */
+                id: string;
+                /** @description Field ID or name encoded as one path segment */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        /** @description TablePatchField parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.TablePatchFieldReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_TableImpactResp"] | components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    convertLibraryTableField: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Table node ID */
+                id: string;
+                /** @description Field ID or name encoded as one path segment */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        /** @description TableConvertField parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.TableConvertFieldReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_TableImpactResp"] | components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    insertLibraryTableRows: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Table node ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description TableInsert parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.TableInsertReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    updateLibraryTableRows: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Table node ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description TableUpdate parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.TableUpdateReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    deleteLibraryTableRows: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Table node ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description TableExactDelete parameters | TableFilterDelete parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.TableExactDeleteReq"] | components["schemas"]["http.TableFilterDeleteReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    queryLibraryRows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Table node ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description TableQuery parameters | TableExact parameters | TableStats parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.TableQueryReq"] | components["schemas"]["http.TableExactReq"] | components["schemas"]["http.TableStatsReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_RowsPageResp"] | components["schemas"]["http.SuccessResp-http_ExactResultResp"] | components["schemas"]["http.SuccessResp-http_StatsPageResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    windowLibraryRows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Table node ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description TableWindow parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.TableWindowReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_RowsWindowResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    listLibraryTableViews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Table node ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-array_http_QViewResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    createLibraryTableView: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Table node ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description TableCreateView parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.TableCreateViewReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    getLibraryTableView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Table node ID */
+                id: string;
+                /** @description View ID */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_ViewReadResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    deleteLibraryTableView: {
+        parameters: {
+            query: {
+                /** @description Observed view version */
+                ifViewETag: string;
+            };
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Table node ID */
+                id: string;
+                /** @description View ID */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    updateLibraryTableView: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Canonical UUIDv7; must match a supplied body requestID */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Table node ID */
+                id: string;
+                /** @description View ID */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        /** @description TablePatchView parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.TablePatchViewReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Version or effect conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Host limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.FailureResp-http_LibraryErrorResp"];
+                };
+            };
+            /** @description Read deadline or service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    readLibraryReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Original UUIDv7 request ID */
+                requestID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryWriteResp"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
     listLocalAgents: {
         parameters: {
             query?: never;
@@ -30420,7 +32838,7 @@ export interface operations {
     deletePlugin: {
         parameters: {
             query?: {
-                /** @description Delete workspace pool data and template bindings in same tx */
+                /** @description Delete library pool data and template bindings in same tx */
                 deleteData?: boolean;
             };
             header?: never;
@@ -32333,7 +34751,7 @@ export interface operations {
             };
         };
     };
-    resolveWorkspaceRefs: {
+    resolveLibraryRefs: {
         parameters: {
             query?: never;
             header?: never;
@@ -32353,7 +34771,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceRefsResp"];
+                    "application/json": components["schemas"]["http.SuccessResp-http_LibraryRefsResp"];
                 };
             };
             /** @description Invalid parameter */
@@ -37594,2424 +40012,6 @@ export interface operations {
                 };
             };
             /** @description Storage or component unavailable */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    listWorkspaceBacklinks: {
-        parameters: {
-            query: {
-                /** @description Target type */
-                targetKind: "node" | "row" | "file";
-                /** @description Target node ID (node_...) or managed file ID (file_...) */
-                targetID: string;
-                /** @description Target row ID (row_...), required when targetKind=row and forbidden otherwise */
-                targetRowID?: string;
-                /** @description Page size (1..100) */
-                limit?: number;
-                /** @description Opaque cursor from previous page nextAfter */
-                after?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceBacklinksResp"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    workspaceBatch: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        /** @description WorkspaceApply parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.WorkspaceApplyReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    readWorkspaceNode: {
-        parameters: {
-            query?: {
-                /** @description Absolute virtual path; mutually exclusive with nodeID */
-                path?: string;
-                /** @description Accepted stable node identity; mutually exclusive with path */
-                nodeID?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceNodeResp"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    workspaceWriteFile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Workspace operation parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.WorkspaceFileWriteReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    applyWorkspacePatch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Complete Begin Patch / Request ID / End Patch envelope */
-        requestBody: {
-            content: {
-                "text/plain": string;
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    listWorkspaceNodes: {
-        parameters: {
-            query: {
-                /** @description Absolute directory path */
-                path: string;
-                /** @description Exclusive last child name */
-                after?: string;
-                /** @description Page size, default 100 */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-array_http_WorkspaceNodeResp"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    updateWorkspaceNodeMeta: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Metadata update parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.WorkspaceNodeMetaReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceNodeResp"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    workspaceMove: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Workspace operation parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.WorkspaceMoveReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    deleteWorkspaceSubtree: {
-        parameters: {
-            query: {
-                /** @description Observed folder node ID */
-                nodeID: string;
-                /** @description Observed absolute workspace path */
-                expectedPath: string;
-                /** @description Root ETag from the subtree preview, required for a write */
-                ifMatch?: string;
-                /** @description Read impact only, without writing a receipt */
-                preview?: boolean;
-            };
-            header?: {
-                /** @description Canonical UUIDv7 for write replay and receipt recovery */
-                "Idempotency-Key"?: string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceSubtreePreviewResp"] | components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid input */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required, or the Library root is protected */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Preview target not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Preview path or request identity conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    listWorkspaceNodeNameMatches: {
-        parameters: {
-            query?: {
-                /** @description Literal substring of the suffixless node name */
-                nameContains?: string;
-                /** @description Alias for nameContains */
-                q?: string;
-                /** @description Optional node kind filter */
-                kind?: "directory" | "document" | "table" | "dashboard";
-                /** @description Repeatable tag filter (AND semantics) */
-                tag?: string[];
-                /** @description Sort order (defaults to updated_desc when nameContains is empty) */
-                sort?: "updated_desc" | "name_asc";
-                /** @description Exclusive last returned nodeID cursor */
-                after?: string;
-                /** @description Maximum results (1..200) */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-array_http_WorkspaceNodeMatchResp"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    searchWorkspaceContent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Plain search text, restrictions and continuation */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.WorkspaceSearchReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceSearchResp"];
-                };
-            };
-            /** @description Invalid search or stale cursor */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Workspace access denied */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Search deadline, budget or storage error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    getWorkspaceSummary: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceSummaryResp"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    createWorkspaceTable: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        /** @description TableCreate parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.TableCreateReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    describeWorkspaceTable: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Table node ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_TableReadResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    deleteWorkspaceTable: {
-        parameters: {
-            query: {
-                /** @description Observed definition version */
-                ifDefinitionETag: string;
-                /** @description Observed whole-table version */
-                ifTableMatch: string;
-                /** @description Observed current path */
-                expectedPath?: string;
-                /** @description Request an impact preview */
-                preview?: boolean;
-            };
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                /** @description Table node ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_TableImpactResp"] | components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    updateWorkspaceTableSettings: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                /** @description Table node ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        /** @description TableSettings parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.TableSettingsReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    addWorkspaceTableField: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                /** @description Table node ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        /** @description TableAddField parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.TableAddFieldReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    deleteWorkspaceTableField: {
-        parameters: {
-            query: {
-                /** @description Replacement primary field ID or name */
-                replacementPrimary?: string;
-                /** @description Observed definition version */
-                ifDefinitionETag: string;
-                /** @description Reviewed whole-table version; required when force:true */
-                ifTableMatch?: string;
-                /** @description Request an impact preview */
-                preview?: boolean;
-                /** @description Allow removal of stored values */
-                force?: boolean;
-            };
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                /** @description Table node ID */
-                id: string;
-                /** @description Field ID or name encoded as one path segment */
-                fid: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_TableImpactResp"] | components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    updateWorkspaceTableField: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                /** @description Table node ID */
-                id: string;
-                /** @description Field ID or name encoded as one path segment */
-                fid: string;
-            };
-            cookie?: never;
-        };
-        /** @description TablePatchField parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.TablePatchFieldReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_TableImpactResp"] | components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    convertWorkspaceTableField: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                /** @description Table node ID */
-                id: string;
-                /** @description Field ID or name encoded as one path segment */
-                fid: string;
-            };
-            cookie?: never;
-        };
-        /** @description TableConvertField parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.TableConvertFieldReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_TableImpactResp"] | components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    insertWorkspaceTableRows: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                /** @description Table node ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        /** @description TableInsert parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.TableInsertReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    updateWorkspaceTableRows: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                /** @description Table node ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        /** @description TableUpdate parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.TableUpdateReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    deleteWorkspaceTableRows: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                /** @description Table node ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        /** @description TableExactDelete parameters | TableFilterDelete parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.TableExactDeleteReq"] | components["schemas"]["http.TableFilterDeleteReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    queryWorkspaceRows: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Table node ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        /** @description TableQuery parameters | TableExact parameters | TableStats parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.TableQueryReq"] | components["schemas"]["http.TableExactReq"] | components["schemas"]["http.TableStatsReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_RowsPageResp"] | components["schemas"]["http.SuccessResp-http_ExactResultResp"] | components["schemas"]["http.SuccessResp-http_StatsPageResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    windowWorkspaceRows: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Table node ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        /** @description TableWindow parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.TableWindowReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_RowsWindowResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Permission denied */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    listWorkspaceTableViews: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Table node ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-array_http_QViewResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    createWorkspaceTableView: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                /** @description Table node ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        /** @description TableCreateView parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.TableCreateViewReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    getWorkspaceTableView: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Table node ID */
-                id: string;
-                /** @description View ID */
-                vid: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_ViewReadResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    deleteWorkspaceTableView: {
-        parameters: {
-            query: {
-                /** @description Observed view version */
-                ifViewETag: string;
-            };
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                /** @description Table node ID */
-                id: string;
-                /** @description View ID */
-                vid: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    updateWorkspaceTableView: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Canonical UUIDv7; must match a supplied body requestID */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                /** @description Table node ID */
-                id: string;
-                /** @description View ID */
-                vid: string;
-            };
-            cookie?: never;
-        };
-        /** @description TablePatchView parameters */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["http.TablePatchViewReq"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Version or effect conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Host limit exceeded */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.FailureResp-http_WorkspaceErrorResp"];
-                };
-            };
-            /** @description Read deadline or service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    readWorkspaceReceipt: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Original UUIDv7 request ID */
-                requestID: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceWriteResp"];
-                };
-            };
             default: {
                 headers: {
                     [name: string]: unknown;

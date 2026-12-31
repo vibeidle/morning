@@ -300,7 +300,7 @@ export default function PluginsGlobalSettingsPage() {
 
           {replacementGroups.map((group) => {
             const targetTitle =
-              group.target === "workspace"
+              group.target === "library"
                 ? pt("GlobalLibraryPageTitle")
                 : formatMessage(pt("GlobalReplacementTargetTitle"), {
                     target: hostPageLabel(group.target),

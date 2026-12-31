@@ -12,7 +12,7 @@ vi.hoisted(() => {
 
 import { EvidencePeekProvider } from "@/components/evidence-peek";
 import { client } from "@/lib/api";
-import type { Row } from "@/lib/workspace-rows";
+import type { Row } from "@/lib/library-rows";
 import { chooseLocale } from "@/locales/locale-state";
 import { fieldHeaders, gridNode, tableFixture } from "@/test/row-fixtures";
 import { TableCoreGrid } from "./grid";
@@ -128,7 +128,7 @@ describe("Canvas 2D repaint invalidation (Opus M1)", () => {
       if (body.aggregate) {
         return ok({ kind: "aggregate", items: [{ total: currentRows.length }], pagination: { has_more_before: false, has_more_after: false } });
       }
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,
@@ -215,7 +215,7 @@ describe("Canvas 2D repaint invalidation (Opus M1)", () => {
       if (body.aggregate) {
         return ok({ kind: "aggregate", items: [{ total: currentRows.length }], pagination: { has_more_before: false, has_more_after: false } });
       }
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: table.id,
           viewID: table.defaultView.view.id,

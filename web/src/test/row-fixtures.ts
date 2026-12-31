@@ -1,5 +1,5 @@
 import type { Schemas } from "@/lib/api";
-import type { FieldInfo, Table } from "@/lib/workspace-rows";
+import type { FieldInfo, Table } from "@/lib/library-rows";
 import { beforeAll, vi } from "vitest";
 
 export function fieldHeaders(table: Table, ids: string[] = []): Schemas["http.TableFieldHeaderResp"][] {

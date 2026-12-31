@@ -3,13 +3,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LibraryShell } from "@/components/workspace/library-shell";
-import { DocumentEditor } from "@/components/workspace/document";
-import WorkspacePage from "@/pages/workspace";
+import { LibraryShell } from "@/components/library/library-shell";
+import { DocumentEditor } from "@/components/library/document";
+import LibraryPage from "@/pages/library";
 import { client } from "@/lib/api";
-import { parseWorkspaceTagSearch } from "@/lib/workspace-listing";
+import { parseLibraryTagSearch } from "@/lib/library-listing";
 import { chooseLocale } from "@/locales/locale-state";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { filesText } from "@/locales/files";
 
 function ok(data: unknown) {
@@ -95,7 +95,7 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
       if (endpoint === "/api/v1/channels") {
         return ok({ items: [{ id: "ch_slack", name: "Slack Team", platform: "slack" }], pagination: {} });
       }
-      if (endpoint === "/api/v1/workspace/summary") {
+      if (endpoint === "/api/v1/library/summary") {
         return ok({
           counts: { all: 42, document: 30, table: 12 },
           tags: [
@@ -104,13 +104,13 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
           ],
         });
       }
-      if (endpoint === "/api/v1/workspace/files") {
+      if (endpoint === "/api/v1/library/files") {
         return ok({ id: "wsn_root", path: "/", kind: "directory", etag: "wsn_root-1" });
       }
-      if (endpoint === "/api/v1/workspace/files/list") {
+      if (endpoint === "/api/v1/library/files/list") {
         return ok({ items: [], pagination: { has_more_after: false } });
       }
-      if (endpoint === "/api/v1/workspace/nodes") {
+      if (endpoint === "/api/v1/library/nodes") {
         nodeQueries.push(query);
         const kind = query.kind as string | undefined;
         const rawTag = query.tag;
@@ -127,7 +127,7 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
     });
 
     vi.spyOn(client, "PATCH").mockImplementation(async (endpoint, options) => {
-      if (endpoint === "/api/v1/workspace/files/meta") {
+      if (endpoint === "/api/v1/library/files/meta") {
         const body = (options as { body: { nodeID?: string; description?: string; tags?: string[] } }).body;
         metaPatches.push(body);
         nodes = nodes.map((item) =>
@@ -157,10 +157,10 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
       id: "library",
       component: LibraryShell,
     });
-    const workspaceRoute = createRoute({
+    const libraryRoute = createRoute({
       getParentRoute: () => libraryLayout,
-      path: "/workspace",
-      component: WorkspacePage,
+      path: "/library",
+      component: LibraryPage,
     });
     const uploadsRoute = createRoute({
       getParentRoute: () => libraryLayout,
@@ -168,8 +168,8 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
       component: () => <div data-testid="uploads-placeholder">Uploads</div>,
     });
     const router = createRouter({
-      routeTree: rootRoute.addChildren([libraryLayout.addChildren([workspaceRoute, uploadsRoute])]),
-      history: createMemoryHistory({ initialEntries: ["/workspace"] }),
+      routeTree: rootRoute.addChildren([libraryLayout.addChildren([libraryRoute, uploadsRoute])]),
+      history: createMemoryHistory({ initialEntries: ["/library"] }),
     });
 
     const qc = makeQueryClient();
@@ -221,7 +221,7 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
     const postSpy = vi.spyOn(client, "POST").mockImplementation(async () => ok({}));
     const putSpy = vi.spyOn(client, "PUT").mockImplementation(async () => ok({}));
     vi.spyOn(client, "GET").mockImplementation(async (endpoint) => {
-      if (endpoint === "/api/v1/workspace/summary") {
+      if (endpoint === "/api/v1/library/summary") {
         return ok({ counts: { all: 1, document: 1, table: 0 }, tags: [{ name: "RFC", count: 1 }] });
       }
       return ok({});
@@ -229,7 +229,7 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
     vi.spyOn(client, "PATCH").mockImplementation(async (endpoint, options) => {
       const body = (options as { body?: unknown } | undefined)?.body;
       patchCalls.push({ path: String(endpoint), body });
-      if (endpoint === "/api/v1/workspace/files/meta") {
+      if (endpoint === "/api/v1/library/files/meta") {
         return ok({
           id: "wsn_doc_meta",
           path: "/Specs/RFC",
@@ -274,19 +274,19 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
       expect(
         patchCalls.some(
           (c) =>
-            c.path === "/api/v1/workspace/files/meta" &&
+            c.path === "/api/v1/library/files/meta" &&
             (c.body as { description?: string }).description === "Updated concise summary",
         ),
       ).toBe(true),
     );
-    expect(patchCalls.some((c) => c.path === "/api/v1/workspace/files")).toBe(false);
+    expect(patchCalls.some((c) => c.path === "/api/v1/library/files")).toBe(false);
     expect(postSpy).not.toHaveBeenCalled();
     expect(putSpy).not.toHaveBeenCalled();
   });
 
   it("M1: multi-selects tags through TanStack Router without collapsing to a JSON string, preserves across reload, and removes one cleanly", async () => {
-    expect(parseWorkspaceTagSearch("?tag=One&tag=two")).toEqual(["One", "two"]);
-    expect(parseWorkspaceTagSearch("?tag=%5B%22One%22%2C%22two%22%5D")).toEqual(["One", "two"]);
+    expect(parseLibraryTagSearch("?tag=One&tag=two")).toEqual(["One", "two"]);
+    expect(parseLibraryTagSearch("?tag=%5B%22One%22%2C%22two%22%5D")).toEqual(["One", "two"]);
 
     const nodeQueries: Array<{ tag?: unknown; kind?: unknown }> = [];
     const nodes = [
@@ -300,7 +300,7 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
       if (endpoint === "/api/v1/me") return ok({ kind: "apikey", apiKeyID: "admin", admin: true });
       if (endpoint === "/api/v1/plugins") return ok({ items: [] });
       if (endpoint === "/api/v1/channels") return ok({ items: [], pagination: {} });
-      if (endpoint === "/api/v1/workspace/summary") {
+      if (endpoint === "/api/v1/library/summary") {
         return ok({
           counts: { all: 3, document: 3, table: 0 },
           tags: [
@@ -309,13 +309,13 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
           ],
         });
       }
-      if (endpoint === "/api/v1/workspace/files") {
+      if (endpoint === "/api/v1/library/files") {
         return ok({ id: "wsn_root", path: "/", kind: "directory", etag: "wsn_root-1", description: "", tags: [] });
       }
-      if (endpoint === "/api/v1/workspace/files/list") {
+      if (endpoint === "/api/v1/library/files/list") {
         return ok({ items: [], pagination: { has_more_after: false } });
       }
-      if (endpoint === "/api/v1/workspace/nodes") {
+      if (endpoint === "/api/v1/library/nodes") {
         if (query.kind === "directory") return ok([]);
         nodeQueries.push({ tag: query.tag, kind: query.kind });
         const rawTag = query.tag;
@@ -329,9 +329,9 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
     const mountAt = (initialEntry: string) => {
       const rootRoute = createRootRoute({ component: Outlet });
       const libraryLayout = createRoute({ getParentRoute: () => rootRoute, id: "library", component: LibraryShell });
-      const workspaceRoute = createRoute({ getParentRoute: () => libraryLayout, path: "/workspace", component: WorkspacePage });
+      const libraryRoute = createRoute({ getParentRoute: () => libraryLayout, path: "/library", component: LibraryPage });
       const router = createRouter({
-        routeTree: rootRoute.addChildren([libraryLayout.addChildren([workspaceRoute])]),
+        routeTree: rootRoute.addChildren([libraryLayout.addChildren([libraryRoute])]),
         history: createMemoryHistory({ initialEntries: [initialEntry] }),
       });
       const qc = makeQueryClient();
@@ -343,7 +343,7 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
       return { router, ...view };
     };
 
-    const first = mountAt("/workspace");
+    const first = mountAt("/library");
     const rail = await screen.findByRole("complementary", { name: shellText("ShellLibrary") });
     await screen.findByText("Alpha");
     await screen.findByText("Beta");
@@ -403,13 +403,13 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
     let serverTags = ["two", "One", "Roadmap"];
 
     vi.spyOn(client, "GET").mockImplementation(async (endpoint) => {
-      if (endpoint === "/api/v1/workspace/summary") {
+      if (endpoint === "/api/v1/library/summary") {
         return ok({ counts: { all: 1, document: 1, table: 0 }, tags: [] });
       }
       return ok({});
     });
     vi.spyOn(client, "PATCH").mockImplementation(async (endpoint, options) => {
-      if (endpoint === "/api/v1/workspace/files/meta") {
+      if (endpoint === "/api/v1/library/files/meta") {
         const body = (options as { body: { tags?: string[] } }).body;
         const submitted = [...(body.tags ?? [])];
         sentPatches.push(submitted);

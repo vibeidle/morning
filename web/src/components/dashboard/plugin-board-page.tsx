@@ -12,7 +12,7 @@ import { exportPluginBundle, pluginBoardQuery, pluginKeys, type VisiblePluginEnt
 import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { PluginWidgetCard } from "./plugin-widget-card";
 import { parseDashboardSpec, type DashboardSpec, type DashboardWidget } from "./types";
 import { DashboardWidgetCard } from "./widget-card";

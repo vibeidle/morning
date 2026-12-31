@@ -107,9 +107,9 @@ function mountRunDetailPage(runID: string, queryClient: QueryClient) {
   const outbox = createRoute({ getParentRoute: () => app, path: "/outbox", component: () => <div /> });
   const outboxDetail = createRoute({ getParentRoute: () => app, path: "/outbox/$outboxID", component: () => <div /> });
   const botDetail = createRoute({ getParentRoute: () => app, path: "/bots/$botID", component: () => <div /> });
-  const workspace = createRoute({ getParentRoute: () => app, path: "/workspace", component: () => <div /> });
+  const library = createRoute({ getParentRoute: () => app, path: "/library", component: () => <div /> });
   const router = createRouter({
-    routeTree: root.addChildren([app.addChildren([run, assistant, attention, attentionDetail, outbox, outboxDetail, botDetail, workspace])]),
+    routeTree: root.addChildren([app.addChildren([run, assistant, attention, attentionDetail, outbox, outboxDetail, botDetail, library])]),
     history: createMemoryHistory({ initialEntries: [`/runs/${runID}`] }),
   });
   return render(

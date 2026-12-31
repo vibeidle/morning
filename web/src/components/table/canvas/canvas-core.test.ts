@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { avatarPalette } from "@/lib/utils";
-import { resolveOptionColorIndex } from "@/lib/workspace-fields";
+import { resolveOptionColorIndex } from "@/lib/library-fields";
 import {
   BitmapLRU,
   CoordinateManager,

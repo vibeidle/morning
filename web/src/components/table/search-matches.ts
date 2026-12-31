@@ -1,5 +1,5 @@
 import type { Schemas } from "@/lib/api";
-import type { FieldInfo, Row } from "@/lib/workspace-rows";
+import type { FieldInfo, Row } from "@/lib/library-rows";
 import { displayedValue, optionKind, optionValue } from "./cell-surface";
 import type { PendingCell } from "./writes";
 

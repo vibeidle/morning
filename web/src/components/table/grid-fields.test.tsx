@@ -2,9 +2,9 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
-import { tableText as wt, wt as workspaceText } from "@/locales/workspace";
+import { tableText as wt, wt as libraryText } from "@/locales/library";
 import { tableFixture } from "@/test/row-fixtures";
-import type { FieldInfo } from "@/lib/workspace-rows";
+import type { FieldInfo } from "@/lib/library-rows";
 import {
   changeImpact,
   handbook,
@@ -630,7 +630,7 @@ it("refreshes a partial option dictionary before offering creation and selects i
   expect(screen.queryByRole("option", { name: /Create.*Choice 101/ })).toBeNull();
   expect(writes).toEqual([]);
   const get = mockGet().getMockImplementation()!;
-  mockGet().mockImplementation(async (path, options) => path === "/api/v1/workspace/tables/{id}" ? ok({
+  mockGet().mockImplementation(async (path, options) => path === "/api/v1/library/tables/{id}" ? ok({
     ...table, fields: table.fields.map(field => field.id === "status" ? {
       ...field, config: { ...field.config, options: allOptions }, optionsPage: { offset: 0, total: 101, complete: true },
     } : field),
@@ -638,7 +638,7 @@ it("refreshes a partial option dictionary before offering creation and selects i
   await user.click(within(dictionaryStatus).getByRole("button", { name: wt("More") }));
   const list = screen.getByRole("listbox", { name: "Status" });
   await user.click(await within(list).findByRole("button", { name: "Choice 101" }));
-  expect(mockGet().mock.calls.filter(([path]) => path === "/api/v1/workspace/tables/{id}")).toHaveLength(2);
+  expect(mockGet().mock.calls.filter(([path]) => path === "/api/v1/library/tables/{id}")).toHaveLength(2);
   await waitFor(() => expect(rows[0].values.status).toBe("opt_101"));
   expect(writes).toHaveLength(1);
   expect(writes[0].updates?.[0].set).toEqual({ status: "opt_101" });
@@ -656,7 +656,7 @@ it("refuses to duplicate an incomplete field dictionary, then duplicates all 101
   const get = mockGet().getMockImplementation()!;
   let complete = false;
   mockGet().mockImplementation(async (path, options) => {
-    if (path !== "/api/v1/workspace/tables/{id}" || !complete) return get(path, options);
+    if (path !== "/api/v1/library/tables/{id}" || !complete) return get(path, options);
     return ok({ ...table, fields: table.fields.map(field => field.id === "status" ? {
       ...field, config: { ...field.config, options: all }, optionsPage: { offset: 0, total: 101, complete: true },
     } : field) });
@@ -666,7 +666,7 @@ it("refuses to duplicate an incomplete field dictionary, then duplicates all 101
     await user.click(await screen.findByRole("menuitem", { name: wt("DuplicatePropertyMenu") }));
   };
   await duplicate();
-  await screen.findByText(workspaceText("PartialOptions"));
+  await screen.findByText(libraryText("PartialOptions"));
   expect(fieldAdds).toEqual([]);
   complete = true;
   await act(async () => { await cache.invalidateQueries({ queryKey: ["table-core", "orders", "table"], exact: true }); });

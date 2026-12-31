@@ -6,14 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { client, errorMessage, type Schemas } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { requestID, type Receipt } from "@/lib/workspace";
-import { combineTableFilters, resolveOptionColorIndex, type LayoutPatch } from "@/lib/workspace-fields";
-import { mergeWorkspaceRefs } from "@/lib/workspace-refs";
-import { inlineWritable, readRowsWindow, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/workspace-rows";
-import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
+import { requestID, type Receipt } from "@/lib/library";
+import { combineTableFilters, resolveOptionColorIndex, type LayoutPatch } from "@/lib/library-fields";
+import { mergeLibraryRefs } from "@/lib/library-refs";
+import { inlineWritable, readRowsWindow, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/library-rows";
+import { rawResponse, unwrapLibrary } from "@/lib/library-values";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
-import { tableText as wt, workspaceLocale, workspaceNoticeText, type WorkspaceNotice } from "@/locales/workspace";
+import { tableText as wt, libraryLocale, libraryNoticeText, type LibraryNotice } from "@/locales/library";
 import {
   buildScheduledDateValue,
   computeCalendarWindow,
@@ -123,7 +123,7 @@ export function CalendarView({
 }) {
   useLocale();
   const queryClient = useQueryClient();
-  const locale = workspaceLocale();
+  const locale = libraryLocale();
   const [mode, setMode] = useState<CalendarMode>(
     (view.view.calendarMode as CalendarMode | undefined) ?? "month",
   );
@@ -134,7 +134,7 @@ export function CalendarView({
   const [dragging, setDragging] = useState<CalendarDragPayload>();
   const [mutatingRowID, setMutatingRowID] = useState<string>();
   const [creatingDay, setCreatingDay] = useState<string>();
-  const [notice, setNotice] = useState<WorkspaceNotice>();
+  const [notice, setNotice] = useState<LibraryNotice>();
 
   useEffect(() => {
     const next = (view.view.calendarMode as CalendarMode | undefined) ?? "month";
@@ -278,12 +278,12 @@ export function CalendarView({
 
   const scheduledRows = useMemo(() => dedupeRows(eventsQuery.data?.pages), [eventsQuery.data?.pages]);
   const scheduledRefs = useMemo(
-    () => mergeWorkspaceRefs(...(eventsQuery.data?.pages.map(page => page.refs) ?? [])),
+    () => mergeLibraryRefs(...(eventsQuery.data?.pages.map(page => page.refs) ?? [])),
     [eventsQuery.data?.pages],
   );
   const undatedRows = useMemo(() => dedupeRows(undatedQuery.data?.pages), [undatedQuery.data?.pages]);
   const undatedRefs = useMemo(
-    () => mergeWorkspaceRefs(...(undatedQuery.data?.pages.map(page => page.refs) ?? [])),
+    () => mergeLibraryRefs(...(undatedQuery.data?.pages.map(page => page.refs) ?? [])),
     [undatedQuery.data?.pages],
   );
 
@@ -454,8 +454,8 @@ export function CalendarView({
     };
 
     try {
-      const receipt = await unwrapWorkspace<Receipt>(
-        client.PATCH("/api/v1/workspace/tables/{id}/rows", {
+      const receipt = await unwrapLibrary<Receipt>(
+        client.PATCH("/api/v1/library/tables/{id}/rows", {
           ...rawResponse,
           params: { path: { id: table.id } },
           headers: { "Idempotency-Key": requestID() },
@@ -486,8 +486,8 @@ export function CalendarView({
       values[endField.id] = buildScheduledDateValue(dayKey, endField, "10:00:00");
     }
     try {
-      const receipt = await unwrapWorkspace<Receipt>(
-        client.POST("/api/v1/workspace/tables/{id}/rows", {
+      const receipt = await unwrapLibrary<Receipt>(
+        client.POST("/api/v1/library/tables/{id}/rows", {
           ...rawResponse,
           params: { path: { id: table.id } },
           headers: { "Idempotency-Key": requestID() },
@@ -652,7 +652,7 @@ export function CalendarView({
 
       {notice && (
         <div role="alert" className="shrink-0 border-b bg-destructive/5 px-4 py-1.5 text-xs text-destructive">
-          {workspaceNoticeText(notice)}
+          {libraryNoticeText(notice)}
         </div>
       )}
 

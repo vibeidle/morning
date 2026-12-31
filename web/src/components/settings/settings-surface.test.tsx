@@ -7,10 +7,10 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { Page, PageHeader } from "@/components/layout/page";
 import { ChannelsPanel } from "@/components/settings/channels-panel";
 import { SettingsShell } from "@/components/settings/settings-surface";
-import { LibraryShell } from "@/components/workspace/library-shell";
+import { LibraryShell } from "@/components/library/library-shell";
 import { client } from "@/lib/api";
 import { chooseLocale } from "@/locales/locale-state";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { toast } from "sonner";
 
 vi.hoisted(() => {
@@ -94,7 +94,7 @@ it("shows keyboard shortcuts and API documentation in the desktop More menu and 
   await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith("browser is unavailable"));
 });
 
-it("opens the Settings workspace via Cmd+, and navigates Channels + to Channel settings", async () => {
+it("opens the Settings library via Cmd+, and navigates Channels + to Channel settings", async () => {
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
     if (path === "/api/v1/me") return reply({ kind: "apikey", admin: true, channelPermissions: [] });
     if (path === "/api/v1/system-settings") return reply({ version: "0.1.0", restartRequired: false, jwtConfigured: true, lanSharing: { enabled: false, httpEnabled: true, canToggleHTTP: false, port: 5031, readOnly: false, publicURL: "" } });
@@ -177,7 +177,7 @@ it("opens the Settings workspace via Cmd+, and navigates Channels + to Channel s
   expect(screen.getByRole("menuitem", { name: new RegExp(`^${shellText("ShellLogout")}$`) })).toBeTruthy();
 });
 
-it("opens QuickOpen with zero /workspace/files network requests on empty query", async () => {
+it("opens QuickOpen with zero /library/files network requests on empty query", async () => {
   localStorage.setItem("morning-library-recent", JSON.stringify([
     { id: "node_doc", path: "/Notes/Spec.md", name: "Spec", kind: "document" },
   ]));
@@ -202,7 +202,7 @@ it("opens QuickOpen with zero /workspace/files network requests on empty query",
   fireEvent.keyDown(window, { key: "k", metaKey: true });
   const dialog = within(await screen.findByRole("dialog", { name: shellText("ShellQuickOpenTitle") }));
   expect(dialog.getByRole("option", { name: /Spec/ })).toBeTruthy();
-  expect(get.mock.calls.filter(call => String(call[0]).includes("/workspace/files"))).toHaveLength(0);
+  expect(get.mock.calls.filter(call => String(call[0]).includes("/library/files"))).toHaveLength(0);
 });
 
 it("anchors Files & attachments at the bottom of LibraryShell and collapses below 960px", async () => {
@@ -216,12 +216,12 @@ it("anchors Files & attachments at the bottom of LibraryShell and collapses belo
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   query.setQueryData(["me"], { kind: "apikey", admin: true, channelPermissions: [] });
   const root = createRootRoute({ component: AppLayout });
-  const library = createRoute({ getParentRoute: () => root, id: "library", component: LibraryShell });
-  const workspace = createRoute({ getParentRoute: () => library, path: "/workspace", component: () => <h1>Library</h1> });
-  const uploads = createRoute({ getParentRoute: () => library, path: "/uploads", component: () => <h1>Files & attachments</h1> });
+  const libraryLayout = createRoute({ getParentRoute: () => root, id: "library", component: LibraryShell });
+  const libraryPage = createRoute({ getParentRoute: () => libraryLayout, path: "/library", component: () => <h1>Library</h1> });
+  const uploads = createRoute({ getParentRoute: () => libraryLayout, path: "/uploads", component: () => <h1>Files & attachments</h1> });
   const router = createRouter({
-    routeTree: root.addChildren([library.addChildren([workspace, uploads])]),
-    history: createMemoryHistory({ initialEntries: ["/workspace"] }),
+    routeTree: root.addChildren([libraryLayout.addChildren([libraryPage, uploads])]),
+    history: createMemoryHistory({ initialEntries: ["/library"] }),
   });
 
   render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);

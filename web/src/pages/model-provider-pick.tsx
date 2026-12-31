@@ -8,7 +8,7 @@ import { LoadError, Skeleton } from "@/components/ui/display";
 import { modelPresetsQuery, modelProvidersQuery } from "@/lib/models";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 export default function ModelProviderPickPage() {
   useLocale();

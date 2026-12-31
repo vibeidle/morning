@@ -10,7 +10,7 @@ import { Field, Input } from "@/components/ui/form";
 import { ApiError, client, errorMessage, unwrap, type Schemas } from "@/lib/api";
 import { meKey, meQuery, useLoginReturn } from "@/lib/auth";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 // getRouteApi avoids importing router.tsx, which itself imports this page.
 const route = getRouteApi("/login");

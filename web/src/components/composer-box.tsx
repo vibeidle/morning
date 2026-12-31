@@ -71,7 +71,7 @@ import { assistantText } from "@/locales/assistant";
 import { formatMessage } from "@/locales/format-message";
 import { operationsControlsText } from "@/locales/operations-controls";
 import { useLocale } from "@/locales/runtime";
-import { shellText as t } from "@/locales/workspace";
+import { shellText as t } from "@/locales/library";
 
 type ChatConfig = Schemas["http.ChatConfigResp"];
 type ChatSession = Schemas["http.ChatSessionResp"];
@@ -975,7 +975,7 @@ function useAssistantComposerConfig(enabled: boolean, sessionID?: string) {
 
   const config = enabled ? (configQuery.data ?? queryClient.getQueryData<ChatConfig>(chatKeys.config())) : undefined;
   const session = enabled && sessionID
-    ? (sessionQuery.data ?? queryClient.getQueryData<ChatSession>(chatKeys.workspace(sessionID)))
+    ? (sessionQuery.data ?? queryClient.getQueryData<ChatSession>(chatKeys.library(sessionID)))
     : undefined;
   const permissionMode: PermissionMode | undefined = resolveConfigPermission(config);
   const configStatus: "loading" | "error" | "loaded" = permissionMode ? "loaded" : configQuery.isError ? "error" : "loading";
@@ -1091,7 +1091,7 @@ function useAssistantComposerConfig(enabled: boolean, sessionID?: string) {
     const tracksModel = "modelID" in patch;
     void patchQueue.enqueue<ChatSession>({
       resourceKey: targetKey,
-      queryKey: chatKeys.workspace(targetSessionID),
+      queryKey: chatKeys.library(targetSessionID),
       patch,
       defaultBase: { id: targetSessionID, content: "" },
       onStart: tracksModel ? () => adjustSavingModel(targetKey, 1) : undefined,

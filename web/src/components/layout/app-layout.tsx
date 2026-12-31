@@ -42,8 +42,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/menu";
-import { QuickOpen } from "@/components/workspace/quick-open";
-import { WorkspacePending, useWorkspacePending } from "@/components/workspace/write";
+import { QuickOpen } from "@/components/library/quick-open";
+import { LibraryPending, useLibraryPending } from "@/components/library/write";
 import { canReadAnyChannel, useSession } from "@/lib/auth";
 import { openAPIDocs } from "@/lib/bridge";
 import { errorMessage } from "@/lib/api";
@@ -60,14 +60,14 @@ import { pt } from "@/locales/plugins";
 import { RUN_LIVE_COALESCE_MS, useRunEvents } from "@/lib/runs";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import type { WorkspaceNode } from "@/lib/workspace";
+import type { LibraryNode } from "@/lib/library";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { toast } from "sonner";
 
 export { Page, PageHeader } from "./page";
 
-const TableBeside = lazy(() => import("@/components/workspace/table-beside"));
+const TableBeside = lazy(() => import("@/components/library/table-beside"));
 const dockedMediaQuery = "(min-width: 720px)";
 
 type PluginNavItem = {
@@ -132,7 +132,7 @@ export function AppLayout() {
   const [besidePending, setBesidePending] = useState(false);
   const [subnavToggle, setSubnavToggle] = useState<SubnavToggle | undefined>();
   const onBesidePending = useCallback((_unresolved: number, active: number) => setBesidePending(active > 0), []);
-  const libraryWrite = useWorkspacePending();
+  const libraryWrite = useLibraryPending();
   const libraryPending = libraryWrite.count > 0;
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const session = useSession();
@@ -341,12 +341,12 @@ export function AppLayout() {
     return () => window.removeEventListener("keydown", shortcut);
   }, [isAdmin, libraryPending, sidebarVisible, drawer, besidePending, quickOpen, shortcutHelpOpen, setMobileDrawer, toggleSettings]);
 
-  const openWorkspaceNode = async (entry: WorkspaceNode) => {
+  const openLibraryNode = async (entry: LibraryNode) => {
     if (libraryWrite.blocked()) return;
     const query = new URLSearchParams();
     if (entry.id) query.set("nodeID", entry.id);
     else if (entry.path && entry.path !== "/") query.set("path", entry.path);
-    await navigate({ href: query.size ? "/workspace?" + query : "/workspace" });
+    await navigate({ href: query.size ? "/library?" + query : "/library" });
     setDrawer(false);
   };
 
@@ -357,7 +357,7 @@ export function AppLayout() {
 
   const chatActive = pathname === "/assistant" || pathname.startsWith("/assistant/");
   const automationsActive = /^\/(attention|automations|bots|runs|outbox|events|agent-sessions)(?:\/|$)/.test(pathname);
-  const libraryActive = pathname === "/workspace" || pathname === "/uploads";
+  const libraryActive = pathname === "/library" || pathname === "/uploads";
   const peopleActive = pathname === "/entities" || pathname.startsWith("/entities/");
   const connection = useSyncExternalStore(subscribeConnection, () => events.state);
   const connectionLabel = connection === "open" ? shellText("ShellConnected") : connection === "connecting" ? shellText("ShellConnecting") : shellText("ShellDisconnected");
@@ -404,11 +404,11 @@ export function AppLayout() {
           </div>
         )}
 
-        {(isAdmin || Boolean(session.user?.workspaceRead) || canReadAnyChannel(session.user)) && (
+        {(isAdmin || Boolean(session.user?.libraryRead) || canReadAnyChannel(session.user)) && (
           <div role="group" aria-label={shellText("ShellLibraryGroup")} className="grid gap-0.5">
             <div className="px-2 pb-0.5 text-[11px] font-medium text-faint">{shellText("ShellLibraryGroup")}</div>
-            {(isAdmin || Boolean(session.user?.workspaceRead)) && (
-              <Link to="/workspace" onClick={onNavigate} aria-current={libraryActive ? "page" : undefined} className={navItemClass(libraryActive)}>
+            {(isAdmin || Boolean(session.user?.libraryRead)) && (
+              <Link to="/library" onClick={onNavigate} aria-current={libraryActive ? "page" : undefined} className={navItemClass(libraryActive)}>
                 <BookOpen aria-hidden className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{shellText("ShellLibrary")}</span>
               </Link>
@@ -646,7 +646,7 @@ export function AppLayout() {
   return (
     <EvidencePeekProvider>
       <SettingsModalContext.Provider value={settingsController}>
-      <WorkspacePending.Provider value={libraryWrite}>
+      <LibraryPending.Provider value={libraryWrite}>
         <SidebarControlContext.Provider value={sidebarControl}>
           <RegisterSubnavToggleContext.Provider value={setSubnavToggle}>
             <SubnavToggleContext.Provider value={subnavToggle}>
@@ -692,7 +692,7 @@ export function AppLayout() {
                           close={closeBeside}
                           pending={besidePending}
                           onPendingChange={onBesidePending}
-                          open={() => { closeBeside(); void openWorkspaceNode({ id: beside }); }}
+                          open={() => { closeBeside(); void openLibraryNode({ id: beside }); }}
                         />
                       </Suspense>
                     )}
@@ -705,10 +705,10 @@ export function AppLayout() {
                     restoreFocus={restoreQuickOpenFocus}
                     openNode={(id, openBeside) => {
                       if (openBeside) setBeside(id);
-                      else { setBeside(undefined); void openWorkspaceNode({ id }); }
+                      else { setBeside(undefined); void openLibraryNode({ id }); }
                     }}
                     openSearch={text => {
-                      if (!libraryWrite.blocked()) void navigate({ href: "/workspace?" + new URLSearchParams({ search: text }) });
+                      if (!libraryWrite.blocked()) void navigate({ href: "/library?" + new URLSearchParams({ search: text }) });
                     }}
                     navigateTo={href => {
                       if (!libraryWrite.blocked()) void navigate({ href });
@@ -719,13 +719,13 @@ export function AppLayout() {
                   open={shortcutHelpOpen}
                   onOpenChange={setShortcutHelpOpen}
                   isAdmin={isAdmin}
-                  canAccessWorkspace={isAdmin || Boolean(session.user?.workspaceRead)}
+                  canAccessLibrary={isAdmin || Boolean(session.user?.libraryRead)}
                 />
               </div>
             </SubnavToggleContext.Provider>
           </RegisterSubnavToggleContext.Provider>
         </SidebarControlContext.Provider>
-      </WorkspacePending.Provider>
+      </LibraryPending.Provider>
     </SettingsModalContext.Provider>
     </EvidencePeekProvider>
   );

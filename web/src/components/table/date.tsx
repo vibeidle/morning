@@ -2,8 +2,8 @@ import { useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
-import { parseInput, type FieldInfo } from "@/lib/workspace-rows";
-import { tableText as wt, workspaceLocale } from "@/locales/workspace";
+import { parseInput, type FieldInfo } from "@/lib/library-rows";
+import { tableText as wt, libraryLocale } from "@/locales/library";
 
 const utc = "UTC";
 const dayMillis = 86_400_000;
@@ -58,7 +58,7 @@ export function dateValue(field: FieldInfo, value: string, time: string, origina
   return parseInput(field, candidates[0].toISOString());
 }
 
-export function dateLabel(day: string, locale = workspaceLocale()) {
+export function dateLabel(day: string, locale = libraryLocale()) {
   const date = new Date(`${day}T00:00:00Z`);
   if (!Number.isFinite(date.getTime())) return "";
   if (locale === "zh-CN") return chineseDate.format(date);
@@ -76,8 +76,8 @@ export function DateEditor({ field, day, time, invalid, inputRef, changeDay, cha
   const calendar = useRef<HTMLDivElement>(null);
   const [month, setMonth] = useState<string>();
   const first = new Date(`${month ?? (/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(selected) ? selected : today).slice(0, 7)}-01T00:00:00Z`);
-  const monthName = new Intl.DateTimeFormat(workspaceLocale(), { year: "numeric", month: "long", timeZone: utc }).format(first);
-  const weekday = new Intl.DateTimeFormat(workspaceLocale(), { weekday: "short", timeZone: utc });
+  const monthName = new Intl.DateTimeFormat(libraryLocale(), { year: "numeric", month: "long", timeZone: utc }).format(first);
+  const weekday = new Intl.DateTimeFormat(libraryLocale(), { weekday: "short", timeZone: utc });
   const last = new Date(first);
   last.setUTCMonth(last.getUTCMonth() + 1, 0);
   const weeks = Math.ceil((last.getUTCDate() + first.getUTCDay()) / 7);

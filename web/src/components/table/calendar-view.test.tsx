@@ -3,11 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
-import type { Row, Table } from "@/lib/workspace-rows";
+import type { Row, Table } from "@/lib/library-rows";
 import { errorsChinese, errorsEnglish } from "@/locales/errors";
 import { chooseLocale } from "@/locales/locale-state";
 import { formatMessage } from "@/locales/format-message";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { fieldHeaders } from "@/test/row-fixtures";
 import {
   computeCalendarWindow,
@@ -165,7 +165,7 @@ it("CalendarView queries dateRange window, switches Month/Week/Day, schedules un
 
   vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
     const body = (options as { body: Record<string, unknown> }).body;
-    if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+    if (path === "/api/v1/library/tables/{id}/rows/window") {
       windowRequests.push(body);
       const isDateRange = Boolean(body.dateRange);
       const items = isDateRange ? scheduledRows : undatedRows;
@@ -180,7 +180,7 @@ it("CalendarView queries dateRange window, switches Month/Week/Day, schedules un
         hasMore: false,
       });
     }
-    if (path === "/api/v1/workspace/tables/{id}/rows") {
+    if (path === "/api/v1/library/tables/{id}/rows") {
       createdRows.push(body);
       return ok({
         status: "committed",
@@ -346,7 +346,7 @@ it("CalendarView consumes multi-page dateRange windows (>500 rows) and undated s
   const undatedOffsets: number[] = [];
 
   vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
-    if (path !== "/api/v1/workspace/tables/{id}/rows/window") {
+    if (path !== "/api/v1/library/tables/{id}/rows/window") {
       throw new Error(`Unexpected POST ${path}`);
     }
     const body = (options as { body: { fields?: string[]; dateRange?: unknown; offset?: number } }).body;
@@ -602,9 +602,9 @@ it("CalendarView invalidates cached rows after drag write conflict so stale data
   fireEvent.drop(targetDayCell, { dataTransfer: transfer });
   fireEvent.dragEnd(eventBtn, { dataTransfer: transfer });
 
-  expect(await screen.findByText(errorsChinese["workspace.cell_conflict"])).toBeTruthy();
+  expect(await screen.findByText(errorsChinese["library.cell_conflict"])).toBeTruthy();
   act(() => { chooseLocale("en"); });
-  expect(await screen.findByText(errorsEnglish["workspace.cell_conflict"])).toBeTruthy();
+  expect(await screen.findByText(errorsEnglish["library.cell_conflict"])).toBeTruthy();
   expect(await screen.findByText("Refreshed event")).toBeTruthy();
   expect(dateRangeCalls).toBeGreaterThanOrEqual(2);
 });

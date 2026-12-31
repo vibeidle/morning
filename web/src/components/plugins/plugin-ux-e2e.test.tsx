@@ -20,7 +20,7 @@ import PluginDetailPage from "@/pages/plugin-detail";
 import PluginsInstalledPage from "@/pages/plugins-installed";
 import PluginReviewPage from "@/pages/plugins-review";
 import { client, type Message, type Schemas } from "@/lib/api";
-import { originalCall } from "@/lib/chat-workspace-history";
+import { originalCall } from "@/lib/chat-library-history";
 import { events, type CloudEvent } from "@/lib/events";
 import type { Row } from "@/lib/turn";
 import { chooseLocale } from "@/locales/locale-state";
@@ -842,7 +842,7 @@ describe("Plugin Install UX & Chat Authoring E2E regressions", () => {
           items: [{ name: "alpha-app", description: "Alpha", version: "1.0.0", enabled: true, visibility: "workspace", builtin: false, documents: [], functions: [] }],
         });
       }
-      if (path === "/api/v1/workspace/nodes") {
+      if (path === "/api/v1/library/nodes") {
         return ok([
           { id: "nd_dir", name: "alpha-app", path: "/Plugins/alpha-app", kind: "directory" },
           { id: "nd_tbl", name: "items.data", path: "/Plugins/alpha-app/items.data", kind: "table" },

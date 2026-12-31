@@ -69,8 +69,8 @@ import {
   readNode,
   requestID as newRequestID,
   type Receipt,
-  type WorkspaceNode,
-} from "@/lib/workspace";
+  type LibraryNode,
+} from "@/lib/library";
 import { formatMessage } from "@/locales/format-message";
 import { mcpText } from "@/locales/mcp";
 import { liveCopy } from "@/locales/operations-copy";
@@ -185,10 +185,10 @@ function BotSoulCard({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [savedContent, setSavedContent] = useState("");
-  const [currentNode, setCurrentNode] = useState<WorkspaceNode | null>(null);
+  const [currentNode, setCurrentNode] = useState<LibraryNode | null>(null);
   const [isMissing, setIsMissing] = useState(false);
   const [etagConflict, setEtagConflict] = useState(false);
-  const [conflictRemoteNode, setConflictRemoteNode] = useState<WorkspaceNode | null>(null);
+  const [conflictRemoteNode, setConflictRemoteNode] = useState<LibraryNode | null>(null);
   const [saveError, setSaveError] = useState<SoulSaveError>(null);
   const [saving, setSaving] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
@@ -228,7 +228,7 @@ function BotSoulCard({
     onEditingChange?.(editing);
   }, [editing, onEditingChange]);
 
-  const fetchLatestRemoteNode = async (): Promise<WorkspaceNode | null> => {
+  const fetchLatestRemoteNode = async (): Promise<LibraryNode | null> => {
     try {
       const fresh = await readNode({ path: soulPath });
       setConflictRemoteNode(fresh);
@@ -247,7 +247,7 @@ function BotSoulCard({
     const initialContent = buildDefaultSoulContent(bot);
     try {
       const receipt = await unwrap<Receipt>(
-        client.PUT("/api/v1/workspace/files", {
+        client.PUT("/api/v1/library/files", {
           body: {
             requestID: newRequestID(),
             path: soulPath,
@@ -310,7 +310,7 @@ function BotSoulCard({
         }
       }
       const receipt = await unwrap<Receipt>(
-        client.PUT("/api/v1/workspace/files", {
+        client.PUT("/api/v1/library/files", {
           body: {
             requestID: newRequestID(),
             ref: binding(targetNode),
@@ -861,8 +861,8 @@ function BotLibrarySection({ bot }: { bot: Bot }) {
     refetchOnMount: false,
     queryFn: async () => {
       try {
-        return await unwrap<WorkspaceNode[]>(
-          client.GET("/api/v1/workspace/files/list", {
+        return await unwrap<LibraryNode[]>(
+          client.GET("/api/v1/library/files/list", {
             params: { query: { path: dirPath, limit: 50 } },
           }),
         );
@@ -884,7 +884,7 @@ function BotLibrarySection({ bot }: { bot: Bot }) {
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-xs font-semibold text-foreground">{workbenchText.botsLibraryTitle}</h2>
         <Link
-          to="/workspace"
+          to="/library"
           search={{ path: dirPath } as never}
           className="inline-flex items-center gap-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
         >
@@ -919,7 +919,7 @@ function BotLibrarySection({ bot }: { bot: Bot }) {
               return (
                 <Link
                   key={node.id || path}
-                  to="/workspace"
+                  to="/library"
                   search={(node.id ? { nodeID: node.id } : { path }) as never}
                   className="flex items-center gap-2 px-3 py-2 text-[12.5px] text-foreground transition-colors hover:bg-hover/65"
                 >

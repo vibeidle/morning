@@ -15,7 +15,7 @@ import { events } from "@/lib/events";
 import { channelsText } from "@/locales/channels";
 import { chatText } from "@/locales/chat";
 import { chooseLocale } from "@/locales/locale-state";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import ChannelDetailPage from "@/pages/channel-detail";
 import ChannelInfoPage from "@/pages/channel-info";
 import ChatPage from "@/pages/chat";

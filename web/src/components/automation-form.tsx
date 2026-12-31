@@ -92,7 +92,7 @@ type ScriptCoalesce = "latest" | "none";
 type IntervalUnit = "sec" | "min" | "hour";
 type CronPreset = "daily" | "workday" | "weekly" | "custom";
 type ReasoningEffort = "" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-type WorkspaceBindingKind = "file" | "outputDir" | "table";
+type LibraryBindingKind = "file" | "outputDir" | "table";
 
 /** The zero time clears a time field on PUT (the API rejects null). */
 const ZERO_TIME = "0001-01-01T00:00:00Z";
@@ -135,7 +135,7 @@ function parseCronAtom(raw: string, min: number, max: number, names?: Record<str
 }
 
 const MAX_DAYS_IN_MONTH = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
-const workspaceArguments = ["file", "outputDir", "table"] as const;
+const libraryArguments = ["file", "outputDir", "table"] as const;
 
 function parseCronFieldValues(
   field: string,
@@ -209,22 +209,22 @@ function isValidFiveFieldCron(spec: string): boolean {
   return false;
 }
 
-function isWorkspaceBindingKind(value: string): value is WorkspaceBindingKind {
+function isLibraryBindingKind(value: string): value is LibraryBindingKind {
   return value === "file" || value === "outputDir" || value === "table";
 }
 
 function declaredFunctionArgumentKinds(fn?: {
   parameters?: Record<string, string>;
-}): WorkspaceBindingKind[] {
+}): LibraryBindingKind[] {
   const params = fn?.parameters ?? {};
-  const kinds = new Set<WorkspaceBindingKind>();
+  const kinds = new Set<LibraryBindingKind>();
   for (const kind of Object.values(params)) {
-    if (isWorkspaceBindingKind(kind)) kinds.add(kind);
+    if (isLibraryBindingKind(kind)) kinds.add(kind);
   }
-  return workspaceArguments.filter((kind) => kinds.has(kind));
+  return libraryArguments.filter((kind) => kinds.has(kind));
 }
 
-function workspaceArgumentLabel(kind: WorkspaceBindingKind): string {
+function libraryArgumentLabel(kind: LibraryBindingKind): string {
   return {
     file: automationsText.fileArgument,
     outputDir: automationsText.outputFolderArgument,
@@ -367,7 +367,7 @@ type FormState = {
   sessionRules: SessionRule[];
   allow: string[];
   deny: string[];
-  functionArguments: Partial<Record<WorkspaceBindingKind, string>>;
+  functionArguments: Partial<Record<LibraryBindingKind, string>>;
   mentionSelf: boolean;
   debounceSeconds: string;
   dedupKey: string;
@@ -596,7 +596,7 @@ function buildAction(
   const sameSavedFunction = Boolean(savedAction && s.functionName === savedAction.tool);
   const declaredKinds = new Set(declaredFunctionArgumentKinds(selectedFn));
   const enteredArgs = Object.fromEntries(
-    workspaceArguments
+    libraryArguments
       .filter((kind) => declaredKinds.has(kind) && (s.functionArguments[kind] ?? "").trim().length > 0)
       .map((kind) => [kind, { path: (s.functionArguments[kind] ?? "").trim() }]),
   );
@@ -648,7 +648,7 @@ function actionChanged(
   }
   if (preserveAction) return false;
   const declaredKinds = new Set(declaredFunctionArgumentKinds(selectedFn));
-  const hasNewArgs = workspaceArguments.some(
+  const hasNewArgs = libraryArguments.some(
     (kind) => declaredKinds.has(kind) && (s.functionArguments[kind] ?? "").trim().length > 0,
   );
   return s.functionName !== (task.action.tool ?? "") || s.functionInput !== ini.functionInput || hasNewArgs;
@@ -1431,13 +1431,13 @@ export function AutomationForm({
   const isEditingSavedFunction = Boolean(savedAction && s.functionName === savedAction.tool);
   const declaredArgumentKinds = useMemo(() => declaredFunctionArgumentKinds(selected), [selected]);
   const displayedArgumentKinds = useMemo(() => {
-    const kinds = new Set<WorkspaceBindingKind>(declaredArgumentKinds);
+    const kinds = new Set<LibraryBindingKind>(declaredArgumentKinds);
     if (isEditingSavedFunction && savedAction?.arguments) {
-      for (const kind of workspaceArguments) {
+      for (const kind of libraryArguments) {
         if (savedAction.arguments[kind]) kinds.add(kind);
       }
     }
-    return workspaceArguments.filter((kind) => kinds.has(kind));
+    return libraryArguments.filter((kind) => kinds.has(kind));
   }, [declaredArgumentKinds, isEditingSavedFunction, savedAction]);
 
   function updateInvalidInput(path: string, error?: InputProblem) {
@@ -2597,7 +2597,7 @@ export function AutomationForm({
                       return (
                         <Field
                           key={kind}
-                          label={workspaceArgumentLabel(kind)}
+                          label={libraryArgumentLabel(kind)}
                           hint={target?.ref && !currentPath && automationsText.theOriginalTargetIsUnavailable}
                         >
                           {(p) =>

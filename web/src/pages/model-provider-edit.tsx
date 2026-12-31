@@ -46,7 +46,7 @@ import {
 } from "@/lib/provider-draft";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 function ProviderEditForm({
   provider,

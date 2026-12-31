@@ -10,7 +10,7 @@ const fix = "Remove the body comment. Express the behavior in code or a test, or
 
 it.each([
   "web/src/router.tsx", "plugins/sample/src/sample.ts", "plugins/sample/src/sample.js",
-  "web/src/body-comments.test.ts", "web/workspace-checks/sample.spec.ts", "web/e2e/helper.ts", "web/e2e/sample.spec.ts",
+  "web/src/body-comments.test.ts", "web/library-checks/sample.spec.ts", "web/e2e/helper.ts", "web/e2e/sample.spec.ts",
   "web/shell-checks/helper.ts", "web/plugin-checks/helper.ts", "web/perf-checks/helper.mjs",
   "plugins/sample/sample.test.js", "plugins/sample/__tests__/sample.spec.ts",
 ])("reports body comments at their line in %s", async (filePath) => {
@@ -131,7 +131,7 @@ it.each([
 
 it.each([
   "web/e2e/testdata/example.spec.ts", "web/e2e/testdata/incomplete.ts", "web/shell-checks/nested/testdata/helper.ts",
-  "web/workspace-checks/testdata/sample.spec.ts", "plugins/sample/testdata/sample.test.js",
+  "web/library-checks/testdata/sample.spec.ts", "plugins/sample/testdata/sample.test.js",
 ])("skips %s without parsing the fixture as source", async (filePath) => {
   expect(await lint.lintText("export const payload = ;", { filePath, warnIgnored: false })).toHaveLength(0);
 });

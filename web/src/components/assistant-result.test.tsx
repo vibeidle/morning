@@ -4,7 +4,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Router
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError, client, type Message, type RunDetail } from "@/lib/api";
 import { PlainMessage } from "./assistant-turn";
-import { ChatWorkspaceResult } from "./chat-workspace-result";
+import { ChatLibraryResult } from "./chat-library-result";
 import { AgentTranscript } from "./agent-transcript";
 
 const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response() }) as never;
@@ -47,7 +47,7 @@ function fixture({ unreadable = false, rows, returning, values, items = receipt.
   const records = [script[0], schema, { ...script[1], name: tool, definition: JSON.stringify({ definitionID: tool }), input: encode(inserts ? { requestID: id, items: inserts.map(insert => ({ kind: "insert", ...insert })) } : writeArgs), output: encode({ ...receipt, items: inline ? receiptDetails : items }) }];
   const get = vi.spyOn(client, "GET").mockImplementation(async (path, options) => {
     if (path === "/api/v1/runs/{runID}") return ok({ ...run, id: (options as { params: { path: { runID: string } } }).params.path.runID });
-    if (path === "/api/v1/workspace/files") {
+    if (path === "/api/v1/library/files") {
       const { nodeID } = (options as { params: { query: { nodeID: string } } }).params.query;
       if (nodeID === "node_output") return ok({ id: nodeID, kind: "directory", path: "/session/chat/output" });
       const current = definitionFor(nodeID);
@@ -63,7 +63,7 @@ function fixture({ unreadable = false, rows, returning, values, items = receipt.
   }) as never;
   function mount(block: { name: string; output: string }, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
     const view = render(<QueryClientProvider client={queryClient}>
-      <ChatWorkspaceResult {...block} sessionID="session_fixture" status="succeeded" />
+      <ChatLibraryResult {...block} sessionID="session_fixture" status="succeeded" />
     </QueryClientProvider>);
     return { ...view, queryClient };
   }
@@ -75,7 +75,7 @@ function expectAddition(row: HTMLElement, title: string, rowID = "row_pine", nod
   const label = `查看行 · ${title}`;
   const link = within(row).getByRole("link", { name: label.trim() });
   expect(link.textContent).toBe(label);
-  expect(link.getAttribute("href")).toBe(`/workspace?nodeID=${nodeID}&row=${rowID}`);
+  expect(link.getAttribute("href")).toBe(`/library?nodeID=${nodeID}&row=${rowID}`);
 }
 const block = (runID = run.id) => ({ name: "run.list", output: JSON.stringify({ ...run, id: runID, originKind: undefined }) });
 const message = (senderID: string, channelID?: string): Message => ({
@@ -104,7 +104,7 @@ it("shows one pure ProductCard per Run without expanding a current grid or calli
   expect(cards).toHaveLength(2);
   const card = cards[0];
   await waitFor(() => expect(card.textContent).toContain("Chat results"));
-  expect(within(card).getByRole("link", { name: "打开" }).getAttribute("href")).toBe("/workspace?nodeID=node_chat_results");
+  expect(within(card).getByRole("link", { name: "打开" }).getAttribute("href")).toBe("/library?nodeID=node_chat_results");
   expect(card.textContent).not.toMatch(/run_|node_|row_|committed|019abcde|执行明细/);
   expect(screen.queryByRole("grid")).toBeNull();
   expect(postSpy).not.toHaveBeenCalled();
@@ -119,8 +119,8 @@ it("keeps original row names, returned values, identity links and raw receipt se
   await screen.findByText("松林工业");
   await screen.findByText('"Archived Arrange follow-up"');
   const pine = screen.getByRole("link", { name: "查看行 · 松林工业" });
-  expect(pine.getAttribute("href")).toBe("/workspace?nodeID=node_chat_results&row=row_pine");
-  expect(screen.getByRole("link", { name: "查看行 · Northstar Labs" }).getAttribute("href")).toBe("/workspace?nodeID=node_chat_results&row=row_north");
+  expect(pine.getAttribute("href")).toBe("/library?nodeID=node_chat_results&row=row_pine");
+  expect(screen.getByRole("link", { name: "查看行 · Northstar Labs" }).getAttribute("href")).toBe("/library?nodeID=node_chat_results&row=row_north");
   expect(screen.queryByText(/opt_contact|Services|Retail/)).toBeNull();
   expect(screen.getByText("当前表格")).toBeTruthy();
   expect(screen.queryByRole("grid")).toBeNull();
@@ -173,9 +173,9 @@ it("uses the generic title and original row link when the primary is cleared bef
   const assistant = createRoute({
     getParentRoute: () => root,
     path: "/assistant",
-    component: () => <ChatWorkspaceResult {...block()} sessionID="session_fixture" status="succeeded" />,
+    component: () => <ChatLibraryResult {...block()} sessionID="session_fixture" status="succeeded" />,
   });
-  const library = createRoute({ getParentRoute: () => root, path: "/workspace", component: () => <p>Opened Library</p> });
+  const library = createRoute({ getParentRoute: () => root, path: "/library", component: () => <p>Opened Library</p> });
   const router = createRouter({
     routeTree: root.addChildren([assistant, library]),
     history: createMemoryHistory({ initialEntries: ["/assistant"] }),
@@ -198,7 +198,7 @@ it("titles a named primary only with that insert's matching definition, even wit
     { ...receipt.items[1], rowID: "row_no_tag", operationIndex: 2 },
   ] });
   const cache = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-  cache.setQueryData(["workspace-node", { nodeID }], { id: nodeID, kind: "table", definition: { ...definition, definitionETag: "old-schema" } });
+  cache.setQueryData(["library-node", { nodeID }], { id: nodeID, kind: "table", definition: { ...definition, definitionETag: "old-schema" } });
   mount(block(), cache);
   const [matching, different, absent] = await additionRows();
   await waitFor(() => expectAddition(matching, "Pine Works"));
@@ -218,7 +218,7 @@ it.each([
     definitionFor: () => current,
   });
   const cache = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
-  const queryKey = ["workspace-node", { nodeID }];
+  const queryKey = ["library-node", { nodeID }];
   cache.setQueryData(queryKey, { id: nodeID, kind: "table", definition });
   mount(block(), cache);
   const [row] = await additionRows();

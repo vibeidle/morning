@@ -226,7 +226,7 @@ describe("Phase 2 bridge primitives: Transferable ArrayBuffer, X-Morning-View-Sc
       expect(transferCalls[0]![0]).toBe(arrayBuffer);
 
       expect(postSpy).toHaveBeenCalledWith(
-        "/api/v1/workspace/tables/{id}/rows/window",
+        "/api/v1/library/tables/{id}/rows/window",
         expect.objectContaining({
           headers: {
             "X-Morning-View": "plugin:big-table",
@@ -278,7 +278,7 @@ describe("Phase 2 bridge primitives: Transferable ArrayBuffer, X-Morning-View-Sc
     }
   });
 
-  it("relaxes ui.openPage to authorized workspace docs/tables, plugin pages, and channels while blocking admin/external URLs", async () => {
+  it("relaxes ui.openPage to authorized library docs/tables, plugin pages, and channels while blocking admin/external URLs", async () => {
     const { session, frame, navigate } = createSession({
       target: { kind: "plugin", name: "sales", entryID: "main", sha: SHA_A },
       context: { slot: "page", isAdmin: false },
@@ -305,10 +305,10 @@ describe("Phase 2 bridge primitives: Transferable ArrayBuffer, X-Morning-View-Sc
       await exchange({ id: "r1", op: "lifecycle", action: "ready" });
 
       expect((await exchange({ id: "p1", op: "ui", action: "openPage", pageID: "node_doc_123" })).error).toBeUndefined();
-      expect(navigate).toHaveBeenLastCalledWith({ to: "/workspace", search: { nodeID: "node_doc_123" } });
+      expect(navigate).toHaveBeenLastCalledWith({ to: "/library", search: { nodeID: "node_doc_123" } });
 
-      expect((await exchange({ id: "p2", op: "ui", action: "openPage", pageID: "/workspace", options: { nodeID: "node_tbl_1", row: "row_9" } })).error).toBeUndefined();
-      expect(navigate).toHaveBeenLastCalledWith({ to: "/workspace", search: { nodeID: "node_tbl_1", row: "row_9" } });
+      expect((await exchange({ id: "p2", op: "ui", action: "openPage", pageID: "/library", options: { nodeID: "node_tbl_1", row: "row_9" } })).error).toBeUndefined();
+      expect(navigate).toHaveBeenLastCalledWith({ to: "/library", search: { nodeID: "node_tbl_1", row: "row_9" } });
 
       expect((await exchange({ id: "p3", op: "ui", action: "openPage", pageID: "plugin:analytics/overview" })).error).toBeUndefined();
       expect(navigate).toHaveBeenLastCalledWith({ to: "/plugins/$pluginName/$pageID", params: { pluginName: "analytics", pageID: "overview" }, search: {} });

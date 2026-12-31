@@ -3,9 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
-import { copyTSV, PasteError, planPaste } from "@/lib/workspace-clipboard";
-import { kinds, primaryEligible } from "@/lib/workspace-fields";
-import type { FieldInfo, Row, Table } from "@/lib/workspace-rows";
+import { copyTSV, PasteError, planPaste } from "@/lib/library-clipboard";
+import { kinds, primaryEligible } from "@/lib/library-fields";
+import type { FieldInfo, Row, Table } from "@/lib/library-rows";
 import { IdentityPicker, ReferenceChips, referenceCaptions } from "./references";
 
 afterEach(() => {

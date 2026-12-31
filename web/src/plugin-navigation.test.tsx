@@ -217,14 +217,14 @@ it("M6: hides empty Plugins sidebar group for non-admin with 0 pinned pages whil
   window.history.replaceState(null, "", "/plugins");
   const get = vi.spyOn(client, "GET").mockImplementation((async (endpoint: string) => {
     if (endpoint === "/api/v1/me") {
-      return ok({ kind: "apikey", admin: false, workspaceRead: true, channelPermissions: [] });
+      return ok({ kind: "apikey", admin: false, libraryRead: true, channelPermissions: [] });
     }
     if (endpoint === "/api/v1/views/plugins") {
       return ok({
         items: [
           {
             name: "ws-shared-app",
-            description: "Shared workspace plugin",
+            description: "Shared library plugin",
             version: "2.0.0",
             execution: "sandboxed-ui",
             visibility: "workspace",
@@ -251,7 +251,7 @@ it("M6: hides empty Plugins sidebar group for non-admin with 0 pinned pages whil
 
   const nav = within(await screen.findByRole("navigation", { name: "主导航" }));
   expect(await screen.findByText("ws-shared-app")).toBeTruthy();
-  expect(screen.getByText("Shared workspace plugin")).toBeTruthy();
+  expect(screen.getByText("Shared library plugin")).toBeTruthy();
   expect(screen.getByRole("button", { name: "打开视图：ws-shared-app" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: pluginsChinese.Install })).toBeNull();
   expect(nav.queryByRole("group", { name: "插件" })).toBeNull();

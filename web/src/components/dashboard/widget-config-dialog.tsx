@@ -3,11 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/form";
-import { TablePickerCombobox } from "@/components/workspace/table-picker-combobox";
+import { TablePickerCombobox } from "@/components/library/table-picker-combobox";
 import { client, unwrap, type Schemas } from "@/lib/api";
 import { isPanelMountAccepted } from "@/lib/plugins";
-import { readNode } from "@/lib/workspace";
-import { shellText } from "@/locales/workspace";
+import { readNode } from "@/lib/library";
+import { shellText } from "@/locales/library";
 import {
   createDefaultWidget,
   type DashboardDateTrunc,

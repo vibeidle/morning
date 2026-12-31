@@ -4,8 +4,8 @@ import { AlertTriangle, ArrowLeft, ArrowRight, ExternalLink, Pencil, Plug, Setti
 import { Button } from "@/components/ui/button";
 import { ApiError, client, errorMessage, unwrap, type Schemas } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { readNode } from "@/lib/workspace";
-import { shellText, workspaceLocale } from "@/locales/workspace";
+import { readNode } from "@/lib/library";
+import { shellText, libraryLocale } from "@/locales/library";
 import { BarChartSVG, LineChartSVG, type ChartDatum } from "./charts";
 import type { DashboardWidget, DashboardWidgetOp } from "./types";
 
@@ -148,7 +148,7 @@ export function DashboardWidgetCard({
   onNavigate,
   renderPluginWidget,
 }: DashboardWidgetCardProps) {
-  const locale = workspaceLocale();
+  const locale = libraryLocale();
   const span = Math.max(1, Math.min(12, Math.round(widget.span ?? 6)));
   const spanClass = SPAN_CLASS[span] ?? SPAN_CLASS[6];
   const heightClass = HEIGHT_CLASS[widget.height || (widget.type === "kpi" ? "sm" : "md")] ?? HEIGHT_CLASS.md;
@@ -238,7 +238,7 @@ export function DashboardWidgetCard({
         body.limit = widget.limit ?? (widget.type === "line" ? 24 : 12);
       }
       return unwrap<StatsPage>(
-        client.POST("/api/v1/workspace/tables/{id}/rows/query", {
+        client.POST("/api/v1/library/tables/{id}/rows/query", {
           params: { path: { id: widget.tableID! } },
           body,
           signal,
@@ -302,7 +302,7 @@ export function DashboardWidgetCard({
         ...(widget.filter ? { filter: widget.filter } : {}),
       };
       return unwrap<RowsWindow>(
-        client.POST("/api/v1/workspace/tables/{id}/rows/window", {
+        client.POST("/api/v1/library/tables/{id}/rows/window", {
           params: { path: { id: widget.tableID! } },
           body,
           signal,
@@ -341,7 +341,7 @@ export function DashboardWidgetCard({
   const kpiRawValue = statsQuery.data?.items?.[0]?.value;
   const displayTitle = (widget.title ?? "").trim() || tableDef?.name || shellText("Dashboard");
   const openTableHref = widget.tableID
-    ? `/workspace?${new URLSearchParams({
+    ? `/library?${new URLSearchParams({
         nodeID: widget.tableID,
         ...(widget.viewID ? { view: widget.viewID } : {}),
       })}`

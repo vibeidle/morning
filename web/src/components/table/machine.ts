@@ -1,4 +1,4 @@
-import type { Kind } from "@/lib/workspace-fields";
+import type { Kind } from "@/lib/library-fields";
 
 export type Cell = { rowID: string; fieldID: string };
 export type ReferenceCaption = { id: string; name: string; path?: string; kind?: string; duplicate?: boolean; unavailable?: boolean };

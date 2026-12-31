@@ -9,10 +9,10 @@
  */
 import { avatarSrc } from "@/components/source-avatar";
 import { avatarPalette, hueOf, initials } from "@/lib/utils";
-import { resolveOptionColorIndex } from "@/lib/workspace-fields";
-import { referenceKind } from "@/lib/workspace-rows";
+import { resolveOptionColorIndex } from "@/lib/library-fields";
+import { referenceKind } from "@/lib/library-rows";
 import { formatMessage } from "@/locales/format-message";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { auditKind, auditLabel, displayCellValue, displayedValue, optionKind, optionValue } from "../cell-surface";
 import { referenceCaptions, referenceIDs } from "../references";
 import { getSearchHighlightRanges, isFullTextSearchField } from "../search-matches";

@@ -5,9 +5,9 @@ import { expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
 import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt, wt as workspaceText } from "@/locales/workspace";
+import { tableText as wt, wt as libraryText } from "@/locales/library";
 import { fieldHeaders, tableFixture, gridNode } from "@/test/row-fixtures";
-import type { Row } from "@/lib/workspace-rows";
+import type { Row } from "@/lib/library-rows";
 import { TableCoreGrid } from "./grid";
 import {
   mockPost,
@@ -196,7 +196,7 @@ it("cancels or confirms text, numeric and explicit-null paste losses as one rect
   paste();
   const dialog = await screen.findByRole("dialog", { name: wt("PasteLosses") });
   expect(within(dialog).getAllByRole("listitem").map(item => item.textContent)).toEqual([
-    'Dune · r1 · Name: "Dune" → ""', `Dune · r1 · Amount: 15 → ${workspaceText("NotSet")}`, `Dune · r1 · Stage: null → ${workspaceText("NotSet")}`,
+    'Dune · r1 · Name: "Dune" → ""', `Dune · r1 · Amount: 15 → ${libraryText("NotSet")}`, `Dune · r1 · Stage: null → ${libraryText("NotSet")}`,
   ]);
   await user.click(within(dialog).getByRole("button", { name: wt("Cancel") }));
   expect(rows[0].values.score).toBeNull();

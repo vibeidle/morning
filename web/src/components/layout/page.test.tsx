@@ -1,7 +1,7 @@
 import { createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { workspaceEnglish } from "@/locales/workspace";
+import { libraryEnglish } from "@/locales/library";
 
 afterEach(() => {
   cleanup();
@@ -103,7 +103,7 @@ it("keeps the document header actions menu bounded with documented motion", asyn
   const { FileText } = await import("lucide-react");
   const { PageHeader } = await import("./page");
   render(<PageHeader compact title="Design handbook" more={[{ label: "Copy link", icon: FileText, onClick: () => {} }]} />);
-  const trigger = screen.getByRole("button", { name: workspaceEnglish.ShellPageActions });
+  const trigger = screen.getByRole("button", { name: libraryEnglish.ShellPageActions });
   fireEvent.keyDown(trigger, { key: "Enter" });
   const menu = await screen.findByRole("menu");
   expect(menu.className).toContain("overflow-hidden");
@@ -169,7 +169,7 @@ it("renders ShellNavCluster with matching geometry in sidebar and collapsed Page
   );
 
   const sidebar = screen.getByRole("complementary");
-  const header = screen.getByRole("region", { name: workspaceEnglish.ShellPageHeader });
+  const header = screen.getByRole("region", { name: libraryEnglish.ShellPageHeader });
   expect(header.className).toContain("titlebar-inset-right");
   const sidebarSearch = sidebar.querySelector('button[aria-label="Search Ctrl+K"]');
   expect(sidebarSearch).not.toBeNull();
@@ -185,9 +185,9 @@ it("renders ShellNavCluster with matching geometry in sidebar and collapsed Page
     </SidebarControlContext.Provider>,
   );
 
-  const collapsedHeader = screen.getByRole("region", { name: workspaceEnglish.ShellPageHeader });
+  const collapsedHeader = screen.getByRole("region", { name: libraryEnglish.ShellPageHeader });
   const collapsedSearch = collapsedHeader.querySelector('button[aria-label="Search Ctrl+K"]');
-  const collapsedToggle = collapsedHeader.querySelector(`button[aria-label="${workspaceEnglish.ShellCollapseSidebar}"]`);
+  const collapsedToggle = collapsedHeader.querySelector(`button[aria-label="${libraryEnglish.ShellCollapseSidebar}"]`);
   expect(collapsedSearch).not.toBeNull();
   expect(collapsedToggle).not.toBeNull();
   expect(collapsedSearch?.className).toContain("size-6");
@@ -200,7 +200,7 @@ it("renders ShellNavCluster with matching geometry in sidebar and collapsed Page
       </DialogPrimitive.Root>
     </SidebarControlContext.Provider>,
   );
-  const nonAdminHeader = screen.getByRole("region", { name: workspaceEnglish.ShellPageHeader });
+  const nonAdminHeader = screen.getByRole("region", { name: libraryEnglish.ShellPageHeader });
   expect(nonAdminHeader.querySelector('button[aria-label="Search Ctrl+K"]')).toBeNull();
   chooseLocale("");
 });

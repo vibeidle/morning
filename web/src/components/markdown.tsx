@@ -10,8 +10,8 @@ import { EntityMentionChip, type EntityMentionKind } from "@/components/entity-m
 import { useEvidencePeek } from "@/components/evidence-peek";
 import { MediaView, MessageMedia } from "@/components/conversation/media/media-view";
 import { Button } from "@/components/ui/button";
-import { codeLanguageLabel, highlightCodeText } from "@/components/workspace/document-code";
-import { DocumentFile, DocumentImage } from "@/components/workspace/document-file";
+import { codeLanguageLabel, highlightCodeText } from "@/components/library/document-code";
+import { DocumentFile, DocumentImage } from "@/components/library/document-file";
 import type { Media } from "@/lib/api";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { cn, externalHref, fileHref } from "@/lib/utils";
@@ -19,19 +19,21 @@ import {
   parseChannelReference,
   parseIdentityReference,
   parseRouterTarget,
-  workspaceLink,
-  type WorkspaceNode,
-} from "@/lib/workspace";
+  libraryLink,
+  type LibraryNode,
+} from "@/lib/library";
 import {
   findBareMorningURIs,
   isRedactedURI,
-  mergeWorkspaceRefs,
+  mergeLibraryRefs,
   safeDecodeURIComponent,
-  useWorkspaceRefs,
-  type WorkspaceRefs,
-} from "@/lib/workspace-refs";
+  useLibraryRefs,
+  type LibraryRefs,
+} from "@/lib/library-refs";
 import { messageText } from "@/locales/message";
-import { shellText as t } from "@/locales/workspace";
+import { shellText as t } from "@/locales/library";
+
+const LIBRARY_SCHEME_RE = /^(?:library|workspace):\/\//i;
 
 export type MarkdownVariant = "document" | "prose" | "im";
 
@@ -41,9 +43,9 @@ export type MarkdownProps = {
   className?: string;
   channelID?: string;
   mediaType?: string;
-  workspaceLinks?: WorkspaceNode["links"];
-  refs?: WorkspaceRefs;
-  resolveWorkspacePaths?: boolean;
+  libraryLinks?: LibraryNode["links"];
+  refs?: LibraryRefs;
+  resolveLibraryPaths?: boolean;
   blockRemoteImages?: boolean;
   onNavigate?: (path: string) => void;
 };
@@ -62,7 +64,7 @@ function sameOriginAppRoute(href: string): string | undefined {
   }
 }
 
-function decodeWorkspacePath(raw: string): string {
+function decodeLibraryPath(raw: string): string {
   const hashIdx = raw.indexOf("#");
   const pathPart = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
   const fragment = hashIdx >= 0 ? raw.slice(hashIdx) : "";
@@ -81,18 +83,18 @@ function decodeWorkspacePath(raw: string): string {
   return decodedSegments.join("/") + fragment;
 }
 
-function storedWorkspaceLink(url: string, workspaceLinks?: WorkspaceNode["links"]) {
-  if (!workspaceLinks?.length) return undefined;
-  const decoded = decodeWorkspacePath(url);
-  return workspaceLinks.find((link) => link.input === url || link.reference === url || link.path === decoded);
+function storedLibraryLink(url: string, libraryLinks?: LibraryNode["links"]) {
+  if (!libraryLinks?.length) return undefined;
+  const decoded = decodeLibraryPath(url);
+  return libraryLinks.find((link) => link.input === url || link.reference === url || link.path === decoded);
 }
 
 /** resolveDocumentLink maps a stored document link, morning:// reference, or same-origin route to an in-app path. */
-export function resolveDocumentLink(href: string, workspaceLinks?: WorkspaceNode["links"]): string | undefined {
-  const stored = storedWorkspaceLink(href, workspaceLinks);
-  if (stored?.reference) return workspaceLink(stored.reference);
-  const candidate = href.startsWith("/") && !href.startsWith("//") ? decodeWorkspacePath(href) : href;
-  return workspaceLink(candidate) ?? sameOriginAppRoute(href);
+export function resolveDocumentLink(href: string, libraryLinks?: LibraryNode["links"]): string | undefined {
+  const stored = storedLibraryLink(href, libraryLinks);
+  if (stored?.reference) return libraryLink(stored.reference);
+  const candidate = href.startsWith("/") && !href.startsWith("//") ? decodeLibraryPath(href) : href;
+  return libraryLink(candidate) ?? sameOriginAppRoute(href);
 }
 
 /** evidenceMessageURI extracts a canonical morning:// message URI from either a message URI or /chat/...?message=... route. */
@@ -132,27 +134,28 @@ function parsePluginPageHref(href: string): { pluginName: string; pageID: string
 
 export function resolveInternalHref(
   url: string,
-  workspaceLinks?: WorkspaceNode["links"],
-  resolveWorkspacePaths?: boolean,
+  libraryLinks?: LibraryNode["links"],
+  resolveLibraryPaths?: boolean,
 ): { href: string; rawReference: string; storedPath?: string } | undefined {
-  const stored = storedWorkspaceLink(url, workspaceLinks);
+  const stored = storedLibraryLink(url, libraryLinks);
   if (stored?.reference) {
-    const target = workspaceLink(stored.reference);
+    const target = libraryLink(stored.reference);
     if (target) return { href: target, rawReference: stored.reference, storedPath: stored.path };
   }
   if (/^morning:\/\//i.test(url)) {
     if (isRedactedURI(url)) {
       return { href: "", rawReference: url };
     }
-    const target = workspaceLink(url);
+    const target = libraryLink(url);
     if (target) return { href: target, rawReference: url };
   }
-  if (/^workspace:\/\//i.test(url)) {
-    const rawPath = url.slice("workspace://".length);
+  const librarySchemeMatch = LIBRARY_SCHEME_RE.exec(url);
+  if (librarySchemeMatch) {
+    const rawPath = url.slice(librarySchemeMatch[0].length);
     if (rawPath) {
-      const decoded = decodeWorkspacePath(rawPath);
+      const decoded = decodeLibraryPath(rawPath);
       const normalized = decoded.startsWith("/") ? decoded : `/${decoded}`;
-      const target = workspaceLink(normalized);
+      const target = libraryLink(normalized);
       if (target) return { href: target, rawReference: url, storedPath: normalized };
     }
   }
@@ -163,11 +166,11 @@ export function resolveInternalHref(
   if (parsePluginPageHref(url)) {
     return { href: url, rawReference: url };
   }
-  if (resolveWorkspacePaths && url.startsWith("/") && !url.startsWith("//")) {
+  if (resolveLibraryPaths && url.startsWith("/") && !url.startsWith("//")) {
     const isServer = serverPrefixes.some((prefix) => url === prefix || url.startsWith(`${prefix}/`));
     if (!isServer) {
-      const decoded = decodeWorkspacePath(url);
-      const target = workspaceLink(decoded);
+      const decoded = decodeLibraryPath(url);
+      const target = libraryLink(decoded);
       if (target) return { href: target, rawReference: decoded };
     }
   }
@@ -187,7 +190,7 @@ export function parseMentionTarget(
   rawReference: string,
   href: string,
   storedPath?: string,
-  refs?: WorkspaceRefs,
+  refs?: LibraryRefs,
 ): MentionTarget | undefined {
   if (isRedactedURI(rawReference)) {
     return { kind: "identity", id: rawReference, unavailable: true };
@@ -212,7 +215,7 @@ export function parseMentionTarget(
     if (id === undefined) return undefined;
     return { kind: "file", id, path: storedPath ?? refs?.files?.[id]?.path, itemKind: refs?.files?.[id]?.kind };
   }
-  if (/^workspace:\/\//i.test(rawReference) && storedPath) {
+  if (LIBRARY_SCHEME_RE.test(rawReference) && storedPath) {
     const inferredKind = storedPath.endsWith(".data") ? "table" : storedPath.endsWith("/") ? "directory" : "document";
     return { kind: "file", id: storedPath, path: storedPath, itemKind: inferredKind };
   }
@@ -310,7 +313,7 @@ function walkMorningURIs(node: MdastNode) {
         next?.type === "link" &&
         typeof next.url === "string" &&
         child.value.endsWith("@") &&
-        (Boolean(parseIdentityReference(next.url)) || /^workspace:\/\//i.test(next.url))
+        (Boolean(parseIdentityReference(next.url)) || LIBRARY_SCHEME_RE.test(next.url))
       ) {
         child.value = child.value.slice(0, -1);
       }
@@ -331,17 +334,17 @@ function remarkMorningURIs() {
   };
 }
 
-const BARE_WORKSPACE_PATH_RE =
-  /(^|[\s([{\u3000-\u303F\uFF00-\uFFEF,;:'"“”‘’「」『』（）、。！？：])(\/collections\/[^\s<>()[\]{}"'`“”‘’「」『』，。；：、（）【】《》！？]+|\/(?!(?:api|docs|files|health|chat|runs|automations|entities|outbox|settings|workspace|assistant)(?:\/|$))[^\s/<>()[\]{}"'`“”‘’「」『』，。；：、（）【】《》！？]+(?:\/[^\s/<>()[\]{}"'`“”‘’「」『』，。；：、（）【】《》！？]+)*\.(?:md|data))/g;
+const BARE_LIBRARY_PATH_RE =
+  /(^|[\s([{\u3000-\u303F\uFF00-\uFFEF,;:'"“”‘’「」『』（）、。！？：])(\/collections\/[^\s<>()[\]{}"'`“”‘’「」『』，。；：、（）【】《》！？]+|\/(?!(?:api|docs|files|health|chat|runs|automations|entities|outbox|settings|library|assistant)(?:\/|$))[^\s/<>()[\]{}"'`“”‘’「」『』，。；：、（）【】《》！？]+(?:\/[^\s/<>()[\]{}"'`“”‘’「」『』，。；：、（）【】《》！？]+)*\.(?:md|data))/g;
 const PATH_TRAILING_PUNCT_RE = /[.,;:!?~'"]+$/;
 
-function splitBareWorkspacePaths(value: string): MdastNode[] | null {
+function splitBareLibraryPaths(value: string): MdastNode[] | null {
   if (!value.includes("/")) return null;
-  BARE_WORKSPACE_PATH_RE.lastIndex = 0;
+  BARE_LIBRARY_PATH_RE.lastIndex = 0;
   let cursor = 0;
   const out: MdastNode[] = [];
   let match: RegExpExecArray | null;
-  while ((match = BARE_WORKSPACE_PATH_RE.exec(value)) !== null) {
+  while ((match = BARE_LIBRARY_PATH_RE.exec(value)) !== null) {
     const prefix = match[1];
     const candidate = match[2].replace(PATH_TRAILING_PUNCT_RE, "");
     if (!candidate || candidate === "/collections/") continue;
@@ -364,25 +367,25 @@ function splitBareWorkspacePaths(value: string): MdastNode[] | null {
   return out;
 }
 
-function walkWorkspacePaths(node: MdastNode) {
+function walkLibraryPaths(node: MdastNode) {
   if (!node.children || SKIP_AST_NODES.has(node.type)) return;
   for (let i = 0; i < node.children.length; i += 1) {
     const child = node.children[i];
     if (child.type === "text" && typeof child.value === "string") {
-      const replacement = splitBareWorkspacePaths(child.value);
+      const replacement = splitBareLibraryPaths(child.value);
       if (replacement) {
         node.children.splice(i, 1, ...replacement);
         i += replacement.length - 1;
       }
       continue;
     }
-    walkWorkspacePaths(child);
+    walkLibraryPaths(child);
   }
 }
 
-function remarkWorkspacePaths() {
+function remarkLibraryPaths() {
   return (tree: MdastNode) => {
-    walkWorkspacePaths(tree);
+    walkLibraryPaths(tree);
   };
 }
 
@@ -482,21 +485,21 @@ function renderMentionOrInternalLink({
   children,
   className,
   isBare,
-  workspaceLinks,
+  libraryLinks,
   refs,
-  resolveWorkspacePaths,
+  resolveLibraryPaths,
   onNavigate,
 }: {
   url: string;
   children: ReactNode;
   className?: string;
   isBare: boolean;
-  workspaceLinks?: WorkspaceNode["links"];
-  refs?: WorkspaceRefs;
-  resolveWorkspacePaths?: boolean;
+  libraryLinks?: LibraryNode["links"];
+  refs?: LibraryRefs;
+  resolveLibraryPaths?: boolean;
   onNavigate?: (path: string) => void;
 }): ReactNode | undefined {
-  const internal = resolveInternalHref(url, workspaceLinks, resolveWorkspacePaths);
+  const internal = resolveInternalHref(url, libraryLinks, resolveLibraryPaths);
   if (!internal) return undefined;
 
   const plainLabel = extractPlainLabel(children);
@@ -536,7 +539,7 @@ function renderMentionOrInternalLink({
  * listed in the message's media; other remote images are links the reader can choose to open.
  * Source links labeled [type|title] show both the type and the title.
  */
-function imComponents(media: Media[], refs: WorkspaceRefs | undefined, mediaType?: string, onNavigate?: (path: string) => void): Components {
+function imComponents(media: Media[], refs: LibraryRefs | undefined, mediaType?: string, onNavigate?: (path: string) => void): Components {
   return {
     p: ({ node, ...props }) =>
       node?.children.some((c) => c.type === "element" && c.tagName === "img") ? <div {...props} /> : <p {...props} />,
@@ -683,16 +686,16 @@ function DocumentCodePre({ children }: { children?: ReactNode }) {
 
 function proseComponents({
   variant,
-  workspaceLinks,
+  libraryLinks,
   refs,
-  resolveWorkspacePaths,
+  resolveLibraryPaths,
   blockRemoteImages,
   onNavigate,
 }: {
   variant: "document" | "prose";
-  workspaceLinks?: WorkspaceNode["links"];
-  refs?: WorkspaceRefs;
-  resolveWorkspacePaths?: boolean;
+  libraryLinks?: LibraryNode["links"];
+  refs?: LibraryRefs;
+  resolveLibraryPaths?: boolean;
   blockRemoteImages?: boolean;
   onNavigate?: (path: string) => void;
 }): Components {
@@ -803,9 +806,9 @@ function proseComponents({
         children,
         className: props.className,
         isBare,
-        workspaceLinks,
+        libraryLinks,
         refs,
-        resolveWorkspacePaths,
+        resolveLibraryPaths,
         onNavigate,
       });
       if (resolved) return resolved;
@@ -829,7 +832,7 @@ function proseComponents({
 }
 
 const prosePlugins = [remarkGfm, remarkMorningURIs];
-const proseWorkspacePathPlugins = [remarkGfm, remarkMorningURIs, remarkWorkspacePaths];
+const proseLibraryPathPlugins = [remarkGfm, remarkMorningURIs, remarkLibraryPaths];
 const imPlugins = [remarkGfm, remarkBreaks, remarkMorningURIs];
 
 /**
@@ -843,21 +846,21 @@ export default function Markdown({
   className,
   channelID,
   mediaType,
-  workspaceLinks,
+  libraryLinks,
   refs: propRefs,
-  resolveWorkspacePaths,
+  resolveLibraryPaths,
   blockRemoteImages = false,
   onNavigate,
 }: MarkdownProps) {
   const resolvedVariant: MarkdownVariant = variant ?? (channelID !== undefined ? "im" : "prose");
   const media = useContext(MessageMedia);
-  const contextRefs = useWorkspaceRefs();
+  const contextRefs = useLibraryRefs();
   const effectiveRefs = useMemo(
-    () => (propRefs && contextRefs !== propRefs ? mergeWorkspaceRefs(contextRefs, propRefs) : propRefs ?? contextRefs),
+    () => (propRefs && contextRefs !== propRefs ? mergeLibraryRefs(contextRefs, propRefs) : propRefs ?? contextRefs),
     [contextRefs, propRefs],
   );
   const transformUrl = (url: string) =>
-    url.startsWith("media://") || resolveInternalHref(url, workspaceLinks, resolveWorkspacePaths)
+    url.startsWith("media://") || resolveInternalHref(url, libraryLinks, resolveLibraryPaths)
       ? url
       : defaultUrlTransform(url);
 
@@ -866,16 +869,16 @@ export default function Markdown({
       ? imComponents(media, effectiveRefs, mediaType, onNavigate)
       : proseComponents({
           variant: resolvedVariant,
-          workspaceLinks,
+          libraryLinks,
           refs: effectiveRefs,
-          resolveWorkspacePaths,
+          resolveLibraryPaths,
           blockRemoteImages,
           onNavigate,
         });
 
   const content = (
     <ReactMarkdown
-      remarkPlugins={resolvedVariant === "im" ? imPlugins : resolveWorkspacePaths ? proseWorkspacePathPlugins : prosePlugins}
+      remarkPlugins={resolvedVariant === "im" ? imPlugins : resolveLibraryPaths ? proseLibraryPathPlugins : prosePlugins}
       urlTransform={transformUrl}
       components={components}
     >

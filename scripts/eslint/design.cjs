@@ -176,7 +176,7 @@ const noNativeDialogs = {
 const noRawH1 = {
   meta: {
     messages: {
-      rawH1: "Do not render raw <h1> outside PageHeader, LoginPage, or empty WorkspacePage. Use PageHeader for page titles.",
+      rawH1: "Do not render raw <h1> outside PageHeader, LoginPage, or empty LibraryPage. Use PageHeader for page titles.",
     },
   },
   create(context) {

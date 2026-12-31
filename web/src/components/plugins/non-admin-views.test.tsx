@@ -20,7 +20,7 @@ const ok = <T,>(data: T) => ({
   response: new Response(null, { status: 200 }),
 });
 
-const workspaceReader: Principal = {
+const libraryReader: Principal = {
   kind: "apikey",
   apiKeyID: "key_ws_reader",
   admin: false,
@@ -28,7 +28,7 @@ const workspaceReader: Principal = {
   allChannelsReadOnly: true,
   channelAccess: false,
   morningAccess: false,
-  workspaceRead: true,
+  libraryRead: true,
   channelPermissions: [],
 };
 
@@ -40,14 +40,14 @@ const noAccessReader: Principal = {
   allChannelsReadOnly: true,
   channelAccess: false,
   morningAccess: false,
-  workspaceRead: false,
+  libraryRead: false,
   channelPermissions: [],
 };
 
 const mixedCatalogItems = [
   {
     name: "weekly-report",
-    description: "Workspace report",
+    description: "Library report",
     version: "1.0.0",
     execution: "sandboxed-ui",
     visibility: "workspace",
@@ -100,9 +100,9 @@ afterEach(() => {
 });
 
 describe("Phase 2 Non-Admin plugin routes, /api/v1/views/plugins catalog, and missing-config readonly prompt", () => {
-  it("allows workspaceRead non-admin to open visibility='workspace' plugin page via router while hiding 'admin-tool' admin plugin", async () => {
+  it("allows libraryRead non-admin to open visibility='library' plugin page via router while hiding 'admin-tool' admin plugin", async () => {
     const getSpy = vi.spyOn(client, "GET").mockImplementation((async (url: string) => {
-      if (url === "/api/v1/me") return ok(workspaceReader);
+      if (url === "/api/v1/me") return ok(libraryReader);
       if (url === "/api/v1/views/plugins") return ok({ items: mixedCatalogItems });
       if (url === "/api/v1/views/plugin/{name}/config") return ok({ name: "weekly-report", config: { goal: 20 } });
       if (url === "/api/v1/channels") return ok({ items: [] });
@@ -110,7 +110,7 @@ describe("Phase 2 Non-Admin plugin routes, /api/v1/views/plugins catalog, and mi
       return ok({});
     }) as never);
 
-    const qc = makeQC(workspaceReader);
+    const qc = makeQC(libraryReader);
     const router = createAppRouter(qc, createMemoryHistory({ initialEntries: ["/plugins/weekly-report/main"] }));
     const { unmount } = render(
       <QueryClientProvider client={qc}>
@@ -127,7 +127,7 @@ describe("Phase 2 Non-Admin plugin routes, /api/v1/views/plugins catalog, and mi
     expect(screen.queryByText("Admin Console")).toBeNull();
     unmount();
 
-    const qc2 = makeQC(workspaceReader);
+    const qc2 = makeQC(libraryReader);
     const router2 = createAppRouter(qc2, createMemoryHistory({ initialEntries: ["/plugins/admin-tool/console"] }));
     const { unmount: unmount2 } = render(
       <QueryClientProvider client={qc2}>
@@ -154,7 +154,7 @@ describe("Phase 2 Non-Admin plugin routes, /api/v1/views/plugins catalog, and mi
 
   it("shows friendly readonly '请联系管理员完成配置' prompt (no form) when non-admin opens a plugin whose real /config returns needsConfig: true", async () => {
     vi.spyOn(client, "GET").mockImplementation((async (url: string) => {
-      if (url === "/api/v1/me") return ok(workspaceReader);
+      if (url === "/api/v1/me") return ok(libraryReader);
       if (url === "/api/v1/views/plugins") return ok({ items: mixedCatalogItems });
       if (url === "/api/v1/views/plugin/{name}/config") {
         return ok({ name: "weekly-report", config: {}, needsConfig: true });
@@ -163,7 +163,7 @@ describe("Phase 2 Non-Admin plugin routes, /api/v1/views/plugins catalog, and mi
       return ok({});
     }) as never);
 
-    const qc = makeQC(workspaceReader);
+    const qc = makeQC(libraryReader);
     const router = createAppRouter(qc, createMemoryHistory({ initialEntries: ["/plugins/weekly-report/main"] }));
     render(
       <QueryClientProvider client={qc}>
@@ -178,7 +178,7 @@ describe("Phase 2 Non-Admin plugin routes, /api/v1/views/plugins catalog, and mi
     expect(document.querySelector("iframe")).toBeNull();
   });
 
-  it("subscribes workspaceRead-only non-admin users to real-time events and delivers private :u:<viewerKey> KV updates to mounted views", async () => {
+  it("subscribes libraryRead-only non-admin users to real-time events and delivers private :u:<viewerKey> KV updates to mounted views", async () => {
     const subscribers = new Set<(event: CloudEvent) => void>();
     const subscribeSpy = vi.spyOn(events, "subscribe").mockImplementation((fn) => {
       subscribers.add(fn);
@@ -190,7 +190,7 @@ describe("Phase 2 Non-Admin plugin routes, /api/v1/views/plugins catalog, and mi
     vi.spyOn(events, "onGap").mockImplementation(() => () => {});
 
     vi.spyOn(client, "GET").mockImplementation((async (url: string) => {
-      if (url === "/api/v1/me") return ok(workspaceReader);
+      if (url === "/api/v1/me") return ok(libraryReader);
       if (url === "/api/v1/views/plugins") return ok({ items: mixedCatalogItems });
       if (url === "/api/v1/views/plugin/{name}/config") {
         return ok({ name: "weekly-report", config: { goal: 20 }, needsConfig: false });
@@ -199,7 +199,7 @@ describe("Phase 2 Non-Admin plugin routes, /api/v1/views/plugins catalog, and mi
       return ok({});
     }) as never);
 
-    const qc = makeQC(workspaceReader);
+    const qc = makeQC(libraryReader);
     const router = createAppRouter(qc, createMemoryHistory({ initialEntries: ["/plugins/weekly-report/main"] }));
     render(
       <QueryClientProvider client={qc}>
@@ -254,13 +254,13 @@ describe("Phase 2 Non-Admin plugin routes, /api/v1/views/plugins catalog, and mi
 
   it("renders workspace-visible PluginWidgetCard and RecordDetailPluginPanels for non-admin while hiding admin-only plugins", async () => {
     vi.spyOn(client, "GET").mockImplementation((async (url: string) => {
-      if (url === "/api/v1/me") return ok(workspaceReader);
+      if (url === "/api/v1/me") return ok(libraryReader);
       if (url === "/api/v1/views/plugins") return ok({ items: mixedCatalogItems });
       if (url === "/api/v1/plugins") throw new Error("Non-admin must never call /api/v1/plugins");
       return ok({});
     }) as never);
 
-    const qc = makeQC(workspaceReader);
+    const qc = makeQC(libraryReader);
     render(
       <QueryClientProvider client={qc}>
         <PluginWidgetCard

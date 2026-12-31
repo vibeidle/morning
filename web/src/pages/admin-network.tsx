@@ -1,7 +1,7 @@
 import { Page, PageHeader } from "@/components/layout/app-layout";
 import { NetworkSettingsPanel } from "@/components/settings/general-panel";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 export default function AdminNetworkPage() {
   useLocale();

@@ -1,7 +1,7 @@
 import { Toaster } from "sonner";
 import { useTheme } from "@/lib/theme";
 import { useLocaleContext } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 export function ThemedToaster() {
   const [theme] = useTheme();

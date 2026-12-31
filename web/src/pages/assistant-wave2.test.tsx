@@ -11,7 +11,7 @@ import { events, type CloudEvent } from "@/lib/events";
 import { assistantText } from "@/locales/assistant";
 import { chooseLocale } from "@/locales/locale-state";
 import { shared } from "@/locales/shared";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { AssistantFindBar } from "@/components/assistant-find-bar";
 import { ChatMessageRail } from "@/components/chat-message-rail";
 import { ChatRunDetailsPeek, extractSettledTurns } from "@/components/chat-run-details-peek";
@@ -404,7 +404,7 @@ it("handles page-level session.updated when sidebar is truly collapsed, patching
     });
 
     expect(await screen.findByRole("heading", { name: "客户回访整理" })).toBeTruthy();
-    const cached = queryClient.getQueryData<ChatSessionItem>(chatKeys.workspace("sess_live_title"));
+    const cached = queryClient.getQueryData<ChatSessionItem>(chatKeys.library("sess_live_title"));
     expect(cached?.suggestion).toEqual({ messageID: "m_1", text: "是否同步更新到客户跟进表？" });
 
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");

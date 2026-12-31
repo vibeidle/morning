@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
 import { events } from "@/lib/events";
 import { chooseLocale } from "@/locales/locale-state";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { AppLayout } from "./app-layout";
 
 vi.hoisted(() => {

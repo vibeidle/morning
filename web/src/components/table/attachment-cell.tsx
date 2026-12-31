@@ -4,9 +4,9 @@ import { Button } from "@/components/ui/button";
 import { errorMessage, type FileItem } from "@/lib/api";
 import { chooseFiles, uploadFile, type UploadSource } from "@/lib/file-upload";
 import { formatBytes } from "@/lib/utils";
-import type { AttachmentRefSummary, WorkspaceRefs } from "@/lib/workspace-refs";
-import type { FieldInfo } from "@/lib/workspace-rows";
-import { tableText as wt } from "@/locales/workspace";
+import type { AttachmentRefSummary, LibraryRefs } from "@/lib/library-refs";
+import type { FieldInfo } from "@/lib/library-rows";
+import { tableText as wt } from "@/locales/library";
 import {
   classifyImmediateBadge,
   computeAttachmentThumbLayout,
@@ -31,7 +31,7 @@ export function attachmentIDs(value: unknown): string[] {
   return out;
 }
 
-export function resolveAttachmentItems(value: unknown, refs?: WorkspaceRefs): CanvasAttachmentItem[] {
+export function resolveAttachmentItems(value: unknown, refs?: LibraryRefs): CanvasAttachmentItem[] {
   return attachmentIDs(value).map((id) => toCanvasAttachmentItem(id, refs?.attachments?.[id]));
 }
 
@@ -99,7 +99,7 @@ export async function uploadAttachmentBatch(options: {
   sources: readonly UploadSource[];
   existingIDs: readonly string[];
   signal: AbortSignal;
-}): Promise<{ nextIDs: string[]; uploadedIDs: string[]; addedRefs: WorkspaceRefs; limitExceeded?: boolean }> {
+}): Promise<{ nextIDs: string[]; uploadedIDs: string[]; addedRefs: LibraryRefs; limitExceeded?: boolean }> {
   const { sources, existingIDs, signal } = options;
   if (sources.length === 0) {
     return { nextIDs: [...existingIDs], uploadedIDs: [], addedRefs: {} };
@@ -111,7 +111,7 @@ export async function uploadAttachmentBatch(options: {
   const uploadedIDs: string[] = [];
   const seen = new Set(next);
   const uploadedSeen = new Set<string>();
-  const attachments: NonNullable<WorkspaceRefs["attachments"]> = {};
+  const attachments: NonNullable<LibraryRefs["attachments"]> = {};
   for (const source of sources) {
     signal.throwIfAborted();
     const uploaded = await uploadFile(source, signal);
@@ -140,7 +140,7 @@ export function AttachmentCellChips({
   onPreview,
 }: {
   value: unknown;
-  refs?: WorkspaceRefs;
+  refs?: LibraryRefs;
   inPeek?: boolean;
   canvasBacked?: boolean;
   rowHeight?: number;
@@ -261,7 +261,7 @@ export function AttachmentEditorBody({
 }: {
   field: FieldInfo;
   value: unknown;
-  refs?: WorkspaceRefs;
+  refs?: LibraryRefs;
   readOnly?: boolean;
   onUploadSources: (sources: UploadSource[]) => Promise<void>;
   onChangeIDs: (nextIDs: string[]) => void;

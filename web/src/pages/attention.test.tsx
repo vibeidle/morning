@@ -550,7 +550,7 @@ describe("Attention workbench v2 (SPEC §5.3, §5.4, §5.5.5)", () => {
         automationID: "auto_1",
         runID: "run_2",
         state: "uncertain",
-        toolID: "workspace.write",
+        toolID: "library.write",
         toolTitle: "外部写入核销",
         args: {},
         argsDigest: "d2",

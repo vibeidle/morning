@@ -148,7 +148,7 @@ function setup(initial = "/bots") {
   const runsRoute = createRoute({ getParentRoute: () => app, path: "/runs", component: () => <div>Runs</div> });
   const runDetailRoute = createRoute({ getParentRoute: () => app, path: "/runs/$runID", component: () => <div>Run Detail</div> });
   const attentionRoute = createRoute({ getParentRoute: () => app, path: "/attention", component: () => <div>Attention</div> });
-  const workspaceRoute = createRoute({ getParentRoute: () => app, path: "/workspace", component: () => <div>Workspace</div> });
+  const libraryRoute = createRoute({ getParentRoute: () => app, path: "/library", component: () => <div>Library</div> });
 
   const router = createRouter({
     routeTree: root.addChildren([
@@ -167,7 +167,7 @@ function setup(initial = "/bots") {
         runsRoute,
         runDetailRoute,
         attentionRoute,
-        workspaceRoute,
+        libraryRoute,
       ]),
     ]),
     history: createMemoryHistory({ initialEntries: [initial] }),

@@ -16,18 +16,18 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/menu";
-import { ViewSettingsFields } from "@/components/workspace/view-controls";
+import { ViewSettingsFields } from "@/components/library/view-controls";
 import { FieldIcon } from "./field-icon";
 import { TableSelect } from "./table-select";
 import { useOptionalAdmin } from "@/lib/auth";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { isPanelMountAccepted, localizePluginTitle, pluginListQuery } from "@/lib/plugins";
 import { effectiveRecordPageMode } from "./record-page";
-import type { LayoutPatch } from "@/lib/workspace-fields";
-import { readView, type Table, type View } from "@/lib/workspace-rows";
+import type { LayoutPatch } from "@/lib/library-fields";
+import { readView, type Table, type View } from "@/lib/library-rows";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { BUILTIN_VIEW_TYPES, getViewTypeIcon, getViewTypeSpec, type BuiltinViewLayout } from "./view-registry";
 import type { ViewPresentationPatch } from "./view-session";
 import { tableKeys } from "./window";
@@ -437,7 +437,7 @@ export function ViewTabs({
 
   const copyViewLink = (id: string) => {
     void copyTextToClipboard(
-      `${location.origin}/workspace?nodeID=${encodeURIComponent(table.id)}&view=${encodeURIComponent(id)}`,
+      `${location.origin}/library?nodeID=${encodeURIComponent(table.id)}&view=${encodeURIComponent(id)}`,
     ).catch(() => undefined);
   };
 

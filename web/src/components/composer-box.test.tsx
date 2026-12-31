@@ -11,7 +11,7 @@ import { assistantText } from "@/locales/assistant";
 import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
 import { operationsControlsText } from "@/locales/operations-controls";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) });
 
@@ -376,7 +376,7 @@ describe("ComposerBox", () => {
       if (path === "/api/v1/models") return ok({ items: [] });
       if (path === "/api/v1/settings") return ok({ defaultModelID: "" });
       if (path === "/api/v1/directory") return ok({ items: [], pagination: {}, coverage: { excludedChannels: [] } });
-      if (path === "/api/v1/workspace/nodes") return ok([]);
+      if (path === "/api/v1/library/nodes") return ok([]);
       if (path === "/api/v1/skills") return ok({ items: [], pagination: {} });
       throw Error(`Unexpected GET ${path}`);
     }) as never);
@@ -458,7 +458,7 @@ describe("ComposerBox", () => {
       </QueryClientProvider>,
     );
     const canonicalSteer =
-      "Sync @[Morning Design](morning://channels/work/groups/design) on @[Q4 Plan v2](workspace://Projects/Q4%20Plan%20%28v2%29.md)";
+      "Sync @[Morning Design](morning://channels/work/groups/design) on @[Q4 Plan v2](library://Projects/Q4%20Plan%20%28v2%29.md)";
     await setPromptText(editor, "");
     const pasteSteer = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(pasteSteer, "clipboardData", {
@@ -1158,7 +1158,7 @@ describe("ComposerBox", () => {
         const items = kw ? all.filter((i) => i.name.toLowerCase().includes(kw)) : all;
         return ok({ items, pagination: {}, coverage: { excludedChannels: [] } });
       }
-      if (path === "/api/v1/workspace/nodes") {
+      if (path === "/api/v1/library/nodes") {
         const kw = String(opts?.params?.query?.nameContains ?? "").toLowerCase();
         const items = kw && "q4 plan (v2)".includes(kw)
           ? [{ id: "node_1", path: "/Projects/Q4 Plan (v2).md", kind: "document", name: "Q4 Plan (v2)" }]
@@ -1234,8 +1234,8 @@ describe("ComposerBox", () => {
     expect(md.defaultPrevented).toBe(true);
     fireEvent.click(libOpt);
     expect(document.activeElement).toBe(editor);
-    expect(latestValue).toBe("Review @[Q4 Plan v2](workspace://Projects/Q4%20Plan%20%28v2%29.md) ");
-    expect(editor.textContent).not.toContain("workspace://");
+    expect(latestValue).toBe("Review @[Q4 Plan v2](library://Projects/Q4%20Plan%20%28v2%29.md) ");
+    expect(editor.textContent).not.toContain("library://");
     const docPill = editor.querySelector<HTMLElement>('[data-mention-pill][data-mention-kind="document"]');
     expect(docPill).toBeTruthy();
     expect(docPill?.querySelector("[data-mention-label]")?.textContent).toBe("Q4 Plan v2");
@@ -1261,10 +1261,10 @@ describe("ComposerBox", () => {
     Object.defineProperty(realEnter, "timeStamp", { value: 2100 });
     fireEvent(editor, realEnter);
     expect(latestValue).toBe(
-      "Review @[Q4 Plan v2](workspace://Projects/Q4%20Plan%20%28v2%29.md) with @[Alice PM](morning://channels/ch_dc/contacts/dc_alice) ",
+      "Review @[Q4 Plan v2](library://Projects/Q4%20Plan%20%28v2%29.md) with @[Alice PM](morning://channels/ch_dc/contacts/dc_alice) ",
     );
     expect(editor.textContent).not.toContain("morning://");
-    expect(editor.textContent).not.toContain("workspace://");
+    expect(editor.textContent).not.toContain("library://");
     const contactPill = editor.querySelector<HTMLElement>('[data-mention-pill][data-mention-kind="contact"]');
     expect(contactPill).toBeTruthy();
     expect(contactPill?.querySelector("img")?.getAttribute("src")).toBe("/files/file_0000000000e008000000000001");
@@ -1289,7 +1289,7 @@ describe("ComposerBox", () => {
     Object.defineProperty(submitEnter, "timeStamp", { value: 2150 });
     fireEvent(editor, submitEnter);
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(submitted[0]).toContain("@[Q4 Plan v2](workspace://Projects/Q4%20Plan%20%28v2%29.md)");
+    expect(submitted[0]).toContain("@[Q4 Plan v2](library://Projects/Q4%20Plan%20%28v2%29.md)");
     expect(submitted[0]).toContain("@[Alice PM](morning://channels/ch_dc/contacts/dc_alice)");
 
     await setPromptText(editor, "@Eng");
@@ -1416,7 +1416,7 @@ describe("ComposerBox", () => {
       if (path === "/api/v1/models") return ok({ items: [] });
       if (path === "/api/v1/settings") return ok({ defaultModelID: "" });
       if (path === "/api/v1/directory") return ok({ items: [alice], pagination: {}, coverage: { excludedChannels: [] } });
-      if (path === "/api/v1/workspace/nodes") return ok([]);
+      if (path === "/api/v1/library/nodes") return ok([]);
       if (path === "/api/v1/skills") return ok({ items: skills, pagination: {} });
       throw Error(`Unexpected GET ${path}`);
     }) as never);
@@ -1507,7 +1507,7 @@ describe("ComposerBox", () => {
           const items = kw ? [alice, eng].filter((i) => i.name.toLowerCase().includes(kw)) : [alice, eng];
           return ok({ items, pagination: {}, coverage: { excludedChannels: [] } });
         }
-        if (path === "/api/v1/workspace/nodes") return ok([]);
+        if (path === "/api/v1/library/nodes") return ok([]);
         throw Error(`Unexpected GET ${path}`);
       }) as never);
 
@@ -2617,7 +2617,7 @@ describe("ComposerBox", () => {
     });
     await waitFor(() => expect(sessions.sess_a.reasoning).toBe("max"));
     expect(modelTrigger.textContent).toContain("· Max");
-    expect((qc.getQueryData(chatKeys.workspace("sess_a")) as { reasoning?: string } | undefined)?.reasoning).toBe("max");
+    expect((qc.getQueryData(chatKeys.library("sess_a")) as { reasoning?: string } | undefined)?.reasoning).toBe("max");
 
     failNextSessionPut = true;
     const listbox = screen.getByRole("listbox", { name: assistantText.model });
@@ -2789,7 +2789,7 @@ describe("ComposerBox", () => {
       expect(sessionState.reasoning).toBe("medium");
       expect(sessionState.fastMode).toBe(true);
     });
-    const detailAfterBoth = qc.getQueryData<{ reasoning?: string; fastMode?: boolean }>(chatKeys.workspace("sess_m1"));
+    const detailAfterBoth = qc.getQueryData<{ reasoning?: string; fastMode?: boolean }>(chatKeys.library("sess_m1"));
     const listAfterBoth = qc.getQueryData<{ pages: Array<{ items: Array<{ id: string; reasoning?: string; fastMode?: boolean }> }> }>(chatKeys.sessions());
     expect(detailAfterBoth?.reasoning).toBe("medium");
     expect(detailAfterBoth?.fastMode).toBe(true);
@@ -2810,7 +2810,7 @@ describe("ComposerBox", () => {
     }
     await waitFor(() => expect(toastError).toHaveBeenCalledWith("No enabled provider can run this model"));
     await waitFor(() => {
-      const d = qc.getQueryData<{ modelID?: string; reasoning?: string }>(chatKeys.workspace("sess_m1"));
+      const d = qc.getQueryData<{ modelID?: string; reasoning?: string }>(chatKeys.library("sess_m1"));
       const l = qc.getQueryData<{ pages: Array<{ items: Array<{ id: string; modelID?: string; reasoning?: string }> }> }>(chatKeys.sessions());
       expect(d?.modelID).toBe("openai/gpt-6-sol");
       expect(d?.reasoning).toBe("low");
@@ -2942,7 +2942,7 @@ describe("ComposerBox", () => {
     fireEvent.click(within(sessList).getByRole("option", { name: /^Alpha Model/ }));
     await waitFor(() => expect(toastError).toHaveBeenCalledWith("Rejected"));
     await waitFor(() => {
-      expect(sessQC.getQueryData(chatKeys.workspace("sess_cold"))).toBeUndefined();
+      expect(sessQC.getQueryData(chatKeys.library("sess_cold"))).toBeUndefined();
       expect(sessTrigger.textContent).not.toContain("Alpha Model");
     });
     await act(async () => {
@@ -2952,7 +2952,7 @@ describe("ComposerBox", () => {
     });
     await waitFor(() => {
       expect(sessTrigger.textContent).toContain("Beta Model");
-      expect((sessQC.getQueryData<{ modelID?: string }>(chatKeys.workspace("sess_cold")))?.modelID).toBe("beta");
+      expect((sessQC.getQueryData<{ modelID?: string }>(chatKeys.library("sess_cold")))?.modelID).toBe("beta");
     });
     sessView.unmount();
 

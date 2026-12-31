@@ -19,9 +19,9 @@ export type SubmessagePage = Schemas["http.SubmessagesResp"];
 export type Media = Schemas["model.Media"];
 export type Principal = Schemas["http.PrincipalResp"];
 
-/** canViewWorkspacePlugins mirrors backend Principal.CanViewWorkspacePlugins for workspace-visible plugin views. */
-export function canViewWorkspacePlugins(user: Principal | undefined): boolean {
-  return !!user && (user.admin || Boolean(user.workspaceRead) || user.allChannels || (user.channelPermissions?.length ?? 0) > 0);
+/** canViewLibraryPlugins mirrors backend Principal.CanViewLibraryPlugins for workspace-visible plugin views. */
+export function canViewLibraryPlugins(user: Principal | undefined): boolean {
+  return !!user && (user.admin || Boolean(user.libraryRead) || user.allChannels || (user.channelPermissions?.length ?? 0) > 0);
 }
 export type Pagination = Schemas["http.PaginationResp"];
 export type ChatStreamEvent = Schemas["http.ChatStreamEvent"];

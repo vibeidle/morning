@@ -4,11 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EvidencePeekProvider } from "@/components/evidence-peek";
 import { client } from "@/lib/api";
-import type { Row, Table } from "@/lib/workspace-rows";
+import type { Row, Table } from "@/lib/library-rows";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { fieldHeaders, gridNode } from "@/test/row-fixtures";
-import type { WorkspaceRefs } from "@/lib/workspace-refs";
+import type { LibraryRefs } from "@/lib/library-refs";
 import { TableCoreGrid } from "./grid";
 
 const ok = (data: unknown) => ({ data: JSON.stringify({ code: "ok", data }), response: new Response(null) }) as never;
@@ -52,7 +52,7 @@ function multiLensTable(): Table {
   };
 }
 
-const sampleRefs: WorkspaceRefs = {
+const sampleRefs: LibraryRefs = {
   identities: {
     "morning://channels/ch_1/contacts/u_alice": { kind: "contact", name: "Alice", channelID: "ch_1", sourceID: "u_alice" },
   },
@@ -145,8 +145,8 @@ it("BoardView queries lanes independently in parallel, supports card-menu and dr
   const patchUpdates: Array<Record<string, unknown>> = [];
 
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-    if (path === "/api/v1/workspace/tables/{id}") return ok(table);
-    if (path === "/api/v1/workspace/tables/{id}/views/{vid}") return ok(boardView);
+    if (path === "/api/v1/library/tables/{id}") return ok(table);
+    if (path === "/api/v1/library/tables/{id}/views/{vid}") return ok(boardView);
     throw new Error(`Unexpected GET ${path}`);
   });
 
@@ -293,8 +293,8 @@ it("renders view_needs_repair banner for deleted groupByFieldID and repairs via 
   const patched: unknown[] = [];
 
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-    if (path === "/api/v1/workspace/tables/{id}") return ok(table);
-    if (path === "/api/v1/workspace/tables/{id}/views/{vid}") return ok(brokenBoardView);
+    if (path === "/api/v1/library/tables/{id}") return ok(table);
+    if (path === "/api/v1/library/tables/{id}/views/{vid}") return ok(brokenBoardView);
     throw new Error(`Unexpected GET ${path}`);
   });
   vi.spyOn(client, "PATCH").mockImplementation(async (_path: string, options) => {
@@ -356,8 +356,8 @@ it("TimelineView renders reverse-chronological stream and clicking evidence chip
   let timelineSort: unknown;
 
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-    if (path === "/api/v1/workspace/tables/{id}") return ok(table);
-    if (path === "/api/v1/workspace/tables/{id}/views/{vid}") return ok(timelineView);
+    if (path === "/api/v1/library/tables/{id}") return ok(table);
+    if (path === "/api/v1/library/tables/{id}/views/{vid}") return ok(timelineView);
     if (path === "/api/v1/channels/{channelID}/sessions/{sessionID}/messages/{messageID}/context") {
       const target = { id: "msg_1", channelID: "ch_1", sessionID: "ses_1", senderName: "Alice", content: "Original quote from chat", time: "2026-12-08T10:00:00Z", type: "text", isSelf: false };
       return okJSON({ target, items: [target] });
@@ -409,7 +409,7 @@ it("does not prefetch hidden message columns or inject primary-column source-mes
   const requestedFields: string[][] = [];
 
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-    if (path === "/api/v1/workspace/tables/{id}") return ok(table);
+    if (path === "/api/v1/library/tables/{id}") return ok(table);
     throw new Error(`Unexpected GET ${path}`);
   });
 
@@ -461,8 +461,8 @@ it("renders Feishu two-row chrome with 0 StatsBar, 0 ColumnFooterSummary, 0 redu
   const statsCalls: unknown[] = [];
 
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-    if (path === "/api/v1/workspace/tables/{id}") return ok(structuredClone(table));
-    if (path === "/api/v1/workspace/tables/{id}/views/{vid}") return ok(structuredClone(table.defaultView));
+    if (path === "/api/v1/library/tables/{id}") return ok(structuredClone(table));
+    if (path === "/api/v1/library/tables/{id}/views/{vid}") return ok(structuredClone(table.defaultView));
     throw new Error(`Unexpected GET ${path}`);
   });
 
@@ -541,8 +541,8 @@ it("supports in-place layout switch from tab menu, resets transients, and disabl
   const patchCalls: Array<Record<string, unknown>> = [];
 
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-    if (path === "/api/v1/workspace/tables/{id}") return ok(structuredClone(table));
-    if (path === "/api/v1/workspace/tables/{id}/views/{vid}") return ok(structuredClone(table.defaultView));
+    if (path === "/api/v1/library/tables/{id}") return ok(structuredClone(table));
+    if (path === "/api/v1/library/tables/{id}/views/{vid}") return ok(structuredClone(table.defaultView));
     throw new Error(`Unexpected GET ${path}`);
   });
   vi.spyOn(client, "PATCH").mockImplementation(async (_path: string, options) => {

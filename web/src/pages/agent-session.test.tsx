@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { agentSessionText } from "@/locales/agent-session";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { shared } from "@/locales/shared";
 import { chooseLocale } from "@/locales/locale-state";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ApiError, errorMessage } from "@/lib/api";
 import { chooseLocale } from "./locale-state";
-import { errorsChinese, errorsEnglish, translateApiError, translateWorkspaceError } from "./errors";
+import { errorsChinese, errorsEnglish, translateApiError, translateLibraryError } from "./errors";
 
 afterEach(() => {
   chooseLocale("");
@@ -12,14 +12,14 @@ describe("domain API error translation", () => {
     chooseLocale("en");
     expect(translateApiError("auth.key_disabled", undefined, "API key is disabled.")).toBe(errorsEnglish["auth.key_disabled"]);
     expect(translateApiError("auth.invalid_credentials", undefined, "Invalid API key.")).toBe(errorsEnglish["auth.invalid_credentials"]);
-    expect(translateApiError("workspace.etag_conflict", undefined, "ETag mismatch")).toBe(errorsEnglish["workspace.etag_conflict"]);
+    expect(translateApiError("library.etag_conflict", undefined, "ETag mismatch")).toBe(errorsEnglish["library.etag_conflict"]);
     expect(translateApiError("file.too_large", { maxBytes: 1048576 }, "File exceeds 1048576 bytes.")).toBe("File exceeds the 1.0 MB limit.");
     expect(translateApiError("file.too_large", { maxBytes: 2147483648 }, "File exceeds 2147483648 bytes.")).toBe("File exceeds the 2.0 GB limit.");
 
     chooseLocale("zh-Hans");
     expect(translateApiError("auth.key_disabled", undefined, "API key is disabled.")).toBe(errorsChinese["auth.key_disabled"]);
     expect(translateApiError("auth.invalid_credentials", undefined, "Invalid API key.")).toBe(errorsChinese["auth.invalid_credentials"]);
-    expect(translateApiError("workspace.etag_conflict", undefined, "ETag mismatch")).toBe(errorsChinese["workspace.etag_conflict"]);
+    expect(translateApiError("library.etag_conflict", undefined, "ETag mismatch")).toBe(errorsChinese["library.etag_conflict"]);
     expect(translateApiError("file.too_large", { maxBytes: 1048576 }, "File exceeds 1048576 bytes.")).toBe("文件大小超过 1.0 MB 上限。");
     expect(translateApiError("file.too_large", { maxBytes: 2147483648 }, "File exceeds 2147483648 bytes.")).toBe("文件大小超过 2.0 GB 上限。");
   });
@@ -61,58 +61,58 @@ describe("domain API error translation", () => {
     expect(errorMessage(fileMissing)).toBe("Uploaded object not found in storage.");
   });
 
-  it("translates fixed workspace state/conflict codes and preserves server diagnostics for diagnostic workspace codes", () => {
-    const expired = new ApiError(400, "Request ID is too old", "req_exp", undefined, "workspace.expired_request");
+  it("translates fixed library state/conflict codes and preserves server diagnostics for diagnostic library codes", () => {
+    const expired = new ApiError(400, "Request ID is too old", "req_exp", undefined, "library.expired_request");
     const invalidField = new ApiError(
       400,
       "groupByFieldID must reference a single-value select field",
       "req_fld",
       undefined,
-      "workspace.invalid_field",
+      "library.invalid_field",
     );
-    const limitExceeded = new ApiError(400, "List limit must be 1..100", "req_lim", undefined, "workspace.limit_exceeded");
+    const limitExceeded = new ApiError(400, "List limit must be 1..100", "req_lim", undefined, "library.limit_exceeded");
 
     chooseLocale("en");
-    expect(errorMessage(expired)).toBe(errorsEnglish["workspace.expired_request"]);
-    expect(errorsEnglish["workspace.expired_request"]).not.toMatch(/start a new request|try again/i);
-    expect(translateWorkspaceError("etag_conflict", "ETag mismatch")).toBe(errorsEnglish["workspace.etag_conflict"]);
-    expect(translateWorkspaceError("permission_denied", "No access")).toBe(errorsEnglish["workspace.permission_denied"]);
-    expect(translateWorkspaceError("ambiguous_match", "Too many rows")).toBe(errorsEnglish["workspace.ambiguous_match"]);
+    expect(errorMessage(expired)).toBe(errorsEnglish["library.expired_request"]);
+    expect(errorsEnglish["library.expired_request"]).not.toMatch(/start a new request|try again/i);
+    expect(translateLibraryError("etag_conflict", "ETag mismatch")).toBe(errorsEnglish["library.etag_conflict"]);
+    expect(translateLibraryError("permission_denied", "No access")).toBe(errorsEnglish["library.permission_denied"]);
+    expect(translateLibraryError("ambiguous_match", "Too many rows")).toBe(errorsEnglish["library.ambiguous_match"]);
     expect(errorMessage(invalidField)).toBe("groupByFieldID must reference a single-value select field");
     expect(errorMessage(limitExceeded)).toBe("List limit must be 1..100");
-    expect(translateWorkspaceError("invalid_field", "Date field binding must reference a date field")).toBe(
+    expect(translateLibraryError("invalid_field", "Date field binding must reference a date field")).toBe(
       "Date field binding must reference a date field",
     );
-    expect(translateWorkspaceError("unknown_field", "Field no longer exists")).toBe("Field no longer exists");
-    expect(translateWorkspaceError("invalid_cursor", "Invalid cursor")).toBe("Invalid cursor");
-    expect(translateWorkspaceError("out_of_range", "Range invalid")).toBe("Range invalid");
-    expect(translateWorkspaceError("unsupported_operation", "/notes/a.png is not a Markdown document")).toBe(
+    expect(translateLibraryError("unknown_field", "Field no longer exists")).toBe("Field no longer exists");
+    expect(translateLibraryError("invalid_cursor", "Invalid cursor")).toBe("Invalid cursor");
+    expect(translateLibraryError("out_of_range", "Range invalid")).toBe("Range invalid");
+    expect(translateLibraryError("unsupported_operation", "/notes/a.png is not a Markdown document")).toBe(
       "/notes/a.png is not a Markdown document",
     );
-    expect(translateWorkspaceError("invalid_number", "Not a number")).toBe("Not a number");
-    expect(translateWorkspaceError("unknown_option", "Option missing")).toBe("Option missing");
-    expect(translateWorkspaceError("not_found", "Target path is missing")).toBe("Target path is missing");
+    expect(translateLibraryError("invalid_number", "Not a number")).toBe("Not a number");
+    expect(translateLibraryError("unknown_option", "Option missing")).toBe("Option missing");
+    expect(translateLibraryError("not_found", "Target path is missing")).toBe("Target path is missing");
 
     chooseLocale("zh-Hans");
-    expect(errorMessage(expired)).toBe(errorsChinese["workspace.expired_request"]);
-    expect(errorsChinese["workspace.expired_request"]).not.toContain("重新发起");
-    expect(translateWorkspaceError("etag_conflict", "ETag mismatch")).toBe(errorsChinese["workspace.etag_conflict"]);
-    expect(translateWorkspaceError("permission_denied", "No access")).toBe(errorsChinese["workspace.permission_denied"]);
-    expect(translateWorkspaceError("ambiguous_match", "Too many rows")).toBe(errorsChinese["workspace.ambiguous_match"]);
+    expect(errorMessage(expired)).toBe(errorsChinese["library.expired_request"]);
+    expect(errorsChinese["library.expired_request"]).not.toContain("重新发起");
+    expect(translateLibraryError("etag_conflict", "ETag mismatch")).toBe(errorsChinese["library.etag_conflict"]);
+    expect(translateLibraryError("permission_denied", "No access")).toBe(errorsChinese["library.permission_denied"]);
+    expect(translateLibraryError("ambiguous_match", "Too many rows")).toBe(errorsChinese["library.ambiguous_match"]);
     expect(errorMessage(invalidField)).toBe("groupByFieldID must reference a single-value select field");
     expect(errorMessage(limitExceeded)).toBe("List limit must be 1..100");
-    expect(translateWorkspaceError("invalid_field", "Date field binding must reference a date field")).toBe(
+    expect(translateLibraryError("invalid_field", "Date field binding must reference a date field")).toBe(
       "Date field binding must reference a date field",
     );
-    expect(translateWorkspaceError("unknown_field", "Field no longer exists")).toBe("Field no longer exists");
-    expect(translateWorkspaceError("invalid_cursor", "Invalid cursor")).toBe("Invalid cursor");
-    expect(translateWorkspaceError("out_of_range", "Range invalid")).toBe("Range invalid");
-    expect(translateWorkspaceError("unsupported_operation", "/notes/a.png is not a Markdown document")).toBe(
+    expect(translateLibraryError("unknown_field", "Field no longer exists")).toBe("Field no longer exists");
+    expect(translateLibraryError("invalid_cursor", "Invalid cursor")).toBe("Invalid cursor");
+    expect(translateLibraryError("out_of_range", "Range invalid")).toBe("Range invalid");
+    expect(translateLibraryError("unsupported_operation", "/notes/a.png is not a Markdown document")).toBe(
       "/notes/a.png is not a Markdown document",
     );
-    expect(translateWorkspaceError("invalid_number", "Not a number")).toBe("Not a number");
-    expect(translateWorkspaceError("unknown_option", "Option missing")).toBe("Option missing");
-    expect(translateWorkspaceError("not_found", "Target path is missing")).toBe("Target path is missing");
+    expect(translateLibraryError("invalid_number", "Not a number")).toBe("Not a number");
+    expect(translateLibraryError("unknown_option", "Option missing")).toBe("Option missing");
+    expect(translateLibraryError("not_found", "Target path is missing")).toBe("Target path is missing");
   });
 
   it("never renders raw placeholders when messageParams are missing", () => {
@@ -140,16 +140,16 @@ describe("domain API error translation", () => {
     }
   });
 
-  it("wires ApiError translation through errorMessage and supports workspace short codes", () => {
+  it("wires ApiError translation through errorMessage and supports library short codes", () => {
     const err = new ApiError(413, "File exceeds 4096 bytes.", "req_1", undefined, "file.too_large", { maxBytes: 4096 });
     chooseLocale("en");
     expect(errorMessage(err)).toBe("File exceeds the 4.0 KB limit.");
-    expect(translateWorkspaceError("etag_conflict", "ETag mismatch")).toBe(errorsEnglish["workspace.etag_conflict"]);
-    expect(translateWorkspaceError("workspace.cell_conflict", "Cell conflict")).toBe(errorsEnglish["workspace.cell_conflict"]);
-    expect(translateWorkspaceError("unknown_short", "Original detail")).toBe("Original detail");
+    expect(translateLibraryError("etag_conflict", "ETag mismatch")).toBe(errorsEnglish["library.etag_conflict"]);
+    expect(translateLibraryError("library.cell_conflict", "Cell conflict")).toBe(errorsEnglish["library.cell_conflict"]);
+    expect(translateLibraryError("unknown_short", "Original detail")).toBe("Original detail");
 
     chooseLocale("zh-Hans");
     expect(errorMessage(err)).toBe("文件大小超过 4.0 KB 上限。");
-    expect(translateWorkspaceError("etag_conflict", "ETag mismatch")).toBe(errorsChinese["workspace.etag_conflict"]);
+    expect(translateLibraryError("etag_conflict", "ETag mismatch")).toBe(errorsChinese["library.etag_conflict"]);
   });
 });

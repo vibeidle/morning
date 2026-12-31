@@ -5,10 +5,10 @@ import type { PropsWithChildren } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EvidencePeekProvider } from "@/components/evidence-peek";
 import { client } from "@/lib/api";
-import * as workspaceRows from "@/lib/workspace-rows";
-import type { Row, Table, View } from "@/lib/workspace-rows";
+import * as libraryRows from "@/lib/library-rows";
+import type { Row, Table, View } from "@/lib/library-rows";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { fieldHeaders, gridNode, tableFixture } from "@/test/row-fixtures";
 import { BoardView } from "./board-view";
 import { TableCoreGrid } from "./grid";
@@ -51,7 +51,7 @@ it("AC-4: resizing column width (viewETag bump with same queryRev) triggers 0 ro
   const rowQueries: Array<{ view?: string; after?: string }> = [];
   const exactQueries: string[][] = [];
 
-  vi.spyOn(workspaceRows, "readRows").mockImplementation(async (_t, v, query) => {
+  vi.spyOn(libraryRows, "readRows").mockImplementation(async (_t, v, query) => {
     rowQueries.push({ view: query.view, after: query.after });
     return {
       kind: "rows",
@@ -66,7 +66,7 @@ it("AC-4: resizing column width (viewETag bump with same queryRev) triggers 0 ro
       total: 1,
     };
   });
-  vi.spyOn(workspaceRows, "readExactPage").mockImplementation(async (_t, ids) => {
+  vi.spyOn(libraryRows, "readExactPage").mockImplementation(async (_t, ids) => {
     exactQueries.push(ids);
     return { items: [{ rowID: "r1", etag: "e1", values: { name: "Alpha" } }] };
   });
@@ -112,7 +112,7 @@ it("AC-4: resizing column width (viewETag bump with same queryRev) triggers 0 ro
 
 it("AC-5: skeleton sends includeCount:true only on page 0, disables window-focus refetch storm, and never idle-crawls full table", async () => {
   const requests: Array<{ includeCount?: boolean; after?: string }> = [];
-  vi.spyOn(workspaceRows, "readRows").mockImplementation(async (_t, v, query) => {
+  vi.spyOn(libraryRows, "readRows").mockImplementation(async (_t, v, query) => {
     requests.push({ includeCount: query.includeCount, after: query.after });
     const page2 = !!query.after;
     return {
@@ -128,7 +128,7 @@ it("AC-5: skeleton sends includeCount:true only on page 0, disables window-focus
       ...(page2 ? {} : { total: 502 }),
     };
   });
-  const exactSpy = vi.spyOn(workspaceRows, "readExactPage").mockResolvedValue({
+  const exactSpy = vi.spyOn(libraryRows, "readExactPage").mockResolvedValue({
     items: [{ rowID: "r1", etag: "e1", values: { name: "Order 1" } }],
   });
 
@@ -168,7 +168,7 @@ it("AC-5 (LoadedGrid): never schedules requestIdleCallback or idle-crawls full t
   window.requestIdleCallback = idleSpy as unknown as typeof window.requestIdleCallback;
   const gridSkeletonCalls: Array<{ after?: string; includeCount?: boolean }> = [];
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-    if (path === "/api/v1/workspace/tables/{id}") return ok(table);
+    if (path === "/api/v1/library/tables/{id}") return ok(table);
     throw new Error(`Unexpected GET ${path}`);
   });
   vi.spyOn(client, "POST").mockImplementation(async (_path: string, options) => {
@@ -608,7 +608,7 @@ it("Opus M1 & C1: grid window sends previewText:true (while readDetails omits it
   expect(rowQueries).toHaveLength(1);
   expect(exactBodies).toHaveLength(1);
 
-  await workspaceRows.readDetails(table, "r1", ["name"]);
+  await libraryRows.readDetails(table, "r1", ["name"]);
   expect(exactBodies).toHaveLength(2);
   expect(exactBodies[1].previewText).toBeUndefined();
 

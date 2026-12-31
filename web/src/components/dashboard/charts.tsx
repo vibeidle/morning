@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 export interface ChartDatum {
   key: string;

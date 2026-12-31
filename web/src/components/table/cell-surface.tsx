@@ -7,14 +7,14 @@ import { copyTextToClipboard } from "@/lib/clipboard";
 import type { UploadSource } from "@/lib/file-upload";
 import { modKeyCap, modKeyLabel } from "@/lib/platform";
 import { useAutogrowTextarea } from "@/lib/use-autogrow-textarea";
-import { colors, type OptionOp } from "@/lib/workspace-fields";
-import type { WorkspaceRefs } from "@/lib/workspace-refs";
-import { copyCell, exactNumber, referenceKind, type FieldInfo, type Row, type Table } from "@/lib/workspace-rows";
-import { cellText, numberToken } from "@/lib/workspace-values";
+import { colors, type OptionOp } from "@/lib/library-fields";
+import type { LibraryRefs } from "@/lib/library-refs";
+import { copyCell, exactNumber, referenceKind, type FieldInfo, type Row, type Table } from "@/lib/library-rows";
+import { cellText, numberToken } from "@/lib/library-values";
 import { initials } from "@/lib/utils";
-import { translateWorkspaceError } from "@/locales/errors";
+import { translateLibraryError } from "@/locales/errors";
 import { formatMessage } from "@/locales/format-message";
-import { tableText as wt, workspaceLocale } from "@/locales/workspace";
+import { tableText as wt, libraryLocale } from "@/locales/library";
 import { AttachmentCellChips, AttachmentEditorBody } from "./attachment-cell";
 import type { CanvasAttachmentItem } from "./canvas";
 import { dateDraft, DateEditor, dateLabel } from "./date";
@@ -39,7 +39,7 @@ export const canEdit = (field: FieldInfo) => field.writable && ["text", "number"
 export const canClear = (field: FieldInfo) => canEdit(field) || optionKind(field) || (field.writable && (field.kind === "date" || field.kind === "checkbox" || field.kind === "attachment" || referenceKind(field.kind)));
 export const auditKind = (field: FieldInfo) => ["createdAt", "updatedAt", "createdBy", "updatedBy"].includes(field.kind);
 
-export function formatInteger(value: number, locale = workspaceLocale()) {
+export function formatInteger(value: number, locale = libraryLocale()) {
   let format = integerFormats.get(locale);
   if (!format) {
     format = new Intl.NumberFormat(locale);
@@ -75,7 +75,7 @@ export function webHref(value: unknown) {
   }
 }
 
-export function auditLabel(field: FieldInfo, value: unknown, refs?: WorkspaceRefs, locale = workspaceLocale()) {
+export function auditLabel(field: FieldInfo, value: unknown, refs?: LibraryRefs, locale = libraryLocale()) {
   if (typeof value !== "string") return "";
   if (field.kind.endsWith("At")) return `${dateLabel(value.slice(0, 10), locale)} ${value.slice(11, 16)}`.trim();
   return refs?.principals?.[value]?.name || value;
@@ -86,7 +86,7 @@ export function optionValue(field: FieldInfo, value: unknown) {
   return typeof value === "string" && value ? [value] : [];
 }
 
-export function displayCellValue(field: FieldInfo, value: unknown, locale = workspaceLocale()) {
+export function displayCellValue(field: FieldInfo, value: unknown, locale = libraryLocale()) {
   if (value == null || value === "") return "";
   if (field.kind === "date") {
     const { day, time } = dateDraft(field, value);
@@ -131,12 +131,12 @@ export function displayedValue(field: FieldInfo, original: unknown, pending?: Pe
 export function cellFace(
   field: FieldInfo,
   value: unknown,
-  refs: WorkspaceRefs | undefined,
+  refs: LibraryRefs | undefined,
   duplicates: Set<string> | undefined,
   disabled: boolean,
   inPeek = false,
   toggle?: () => void,
-  locale = workspaceLocale(),
+  locale = libraryLocale(),
   onPreviewAttachment?: (items: CanvasAttachmentItem[], index: number) => void,
   canvasBacked = false,
   rowHeight = 34,
@@ -197,7 +197,7 @@ export function cellFace(
 
 export type CellSurfaceHandle = {
   table: Table;
-  refs: WorkspaceRefs;
+  refs: LibraryRefs;
   titleID?: string;
   preview: boolean;
   locale: string;
@@ -384,7 +384,7 @@ function buildCellControls(
   }} onCloseAutoFocus={inPeek ? surface.restoreProxy : undefined} aria-label={wt("WriteStatus")} className={`w-[min(320px,calc(100vw-1rem))] min-w-0 p-3 ${pending.state === "conflict" ? "pb-2" : ""}`}>
     {failedInsert?.failed ? <div>
       <p className="flex items-center gap-1.5 font-semibold text-destructive"><CircleAlert aria-hidden className="size-3.5" />{wt("NotSaved")}</p>
-      <p className="mt-1 mb-2 text-sm text-muted-foreground">{failedInsert.failedCode ? translateWorkspaceError(failedInsert.failedCode, failedInsert.failed || wt("WriteFailed")) : (failedInsert.failed || wt("WriteFailed"))}</p>
+      <p className="mt-1 mb-2 text-sm text-muted-foreground">{failedInsert.failedCode ? translateLibraryError(failedInsert.failedCode, failedInsert.failed || wt("WriteFailed")) : (failedInsert.failed || wt("WriteFailed"))}</p>
       <div className="flex flex-wrap justify-end gap-1.5">
         <Button size="sm" variant="outline" onClick={() => surface.discardInsert(failedInsert.temporaryID)}>{wt("Discard")}</Button>
         <Button size="sm" onClick={() => surface.retryInsert(failedInsert.temporaryID)}>{wt("Retry")}</Button>
@@ -410,7 +410,7 @@ function buildCellControls(
         <Button size="sm" onClick={() => surface.keepMineCell(row.rowID, field.id)}>{wt("KeepMine")}</Button>
       </div>
     </div> : <div className="space-y-2">
-      <p>{pending.code ? translateWorkspaceError(pending.code, pending.error || wt("WriteFailed")) : (pending.error || wt("WriteFailed"))}</p>
+      <p>{pending.code ? translateLibraryError(pending.code, pending.error || wt("WriteFailed")) : (pending.error || wt("WriteFailed"))}</p>
       <Button size="sm" variant="outline" onClick={() => { surface.discardCellWrite(row.rowID, field.id); surface.setWriteFocus(undefined); }}>{wt("Discard")}</Button>
     </div>}
   </CellPopover>;
@@ -558,7 +558,7 @@ export const GridCell = memo(function GridCell({
   row?: Row;
   field: FieldInfo;
   value: unknown;
-  refs?: WorkspaceRefs;
+  refs?: LibraryRefs;
   duplicates?: Set<string>;
   hydrated: boolean;
   title: boolean;
@@ -724,7 +724,7 @@ export function CellSurface({
             text={formatRecordLongTextForMarkdown(rawProseText)}
             variant="prose"
             refs={surface.refs}
-            resolveWorkspacePaths
+            resolveLibraryPaths
             className="prose-morning text-sm leading-[1.65]"
           />
         </Suspense>

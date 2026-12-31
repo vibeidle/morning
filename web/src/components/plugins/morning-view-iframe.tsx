@@ -17,7 +17,7 @@ import {
 } from "@/lib/plugin-session";
 import { cn } from "@/lib/utils";
 import { pt } from "@/locales/plugins";
-import { wt } from "@/locales/workspace";
+import { wt } from "@/locales/library";
 
 export type ViewFrameCapability = "media" | "pointerLock" | "fullscreen" | "clipboard";
 

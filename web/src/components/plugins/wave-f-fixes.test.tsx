@@ -760,7 +760,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       configurable: false,
       ui: {
         digest: "c".repeat(64),
-        pages: [{ id: "main", title: "超级资料库", replaces: "workspace" }],
+        pages: [{ id: "main", title: "超级资料库", replaces: "library" }],
       },
     });
     let currentOrder: Record<string, string[]> = {};
@@ -779,8 +779,8 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     }) as never);
     vi.spyOn(client, "PATCH").mockImplementation((async (path: string, opts?: { body?: { replacementOrder?: Record<string, string[] | null> } }) => {
       patchCalls.push({ path, body: opts?.body });
-      if (opts?.body?.replacementOrder?.workspace) {
-        currentOrder = { workspace: opts.body.replacementOrder.workspace };
+      if (opts?.body?.replacementOrder?.library) {
+        currentOrder = { library: opts.body.replacementOrder.library };
       } else {
         currentOrder = {};
       }
@@ -805,11 +805,11 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     await waitFor(() =>
       expect(patchCalls).toContainEqual({
         path: "/api/v1/plugin-settings",
-        body: { replacementOrder: { workspace: ["$native"] } },
+        body: { replacementOrder: { library: ["$native"] } },
       }),
     );
     await waitFor(() => expect(sw.getAttribute("data-state")).toBe("unchecked"));
-    expect(resolveReplacement([replPkg], "workspace", "zh-Hans", true, { workspace: ["$native"] })).toBeNull();
+    expect(resolveReplacement([replPkg], "library", "zh-Hans", true, { library: ["$native"] })).toBeNull();
   });
 
   it("M12: hook cards filter logs by source === 'hook' && frame === hook.point without cross-talk", async () => {
@@ -1113,7 +1113,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       channelAccess: false,
       channelPermissions: [],
       morningAccess: true,
-      workspaceRead: true,
+      libraryRead: true,
     };
     function Probe() {
       const cat = useVisiblePluginCatalog({ isAdmin: false, user: viewer });
@@ -1564,7 +1564,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       configurable: false,
       ui: {
         digest: "a".repeat(64),
-        pages: [{ id: "lib", title: "Native Named Plugin", replaces: "workspace" }],
+        pages: [{ id: "lib", title: "Native Named Plugin", replaces: "library" }],
       },
     });
     const pkgOther = makeBaseDetail({
@@ -1572,15 +1572,15 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       configurable: false,
       ui: {
         digest: "b".repeat(64),
-        pages: [{ id: "lib", title: "Other Plugin", replaces: "workspace" }],
+        pages: [{ id: "lib", title: "Other Plugin", replaces: "library" }],
       },
     });
 
-    expect(resolveReplacement([pkgNative, pkgOther], "workspace", "zh-Hans", true, { workspace: ["$native"] })).toBeNull();
-    expect(resolveReplacement([pkgNative, pkgOther], "workspace", "zh-Hans", true, { workspace: ["native"] })?.pluginName).toBe("native");
-    expect(resolveReplacement([pkgNative, pkgOther], "workspace", "zh-Hans", true, { workspace: ["native", "other"] })?.pluginName).toBe("native");
-    expect(resolveReplacement([pkgNative, pkgOther], "workspace", "zh-Hans", true, { workspace: ["other", "native"] })?.pluginName).toBe("other");
-    expect(resolveReplacement([pkgNative, pkgOther], "workspace", "zh-Hans", true, {})?.pluginName).toBe("native");
+    expect(resolveReplacement([pkgNative, pkgOther], "library", "zh-Hans", true, { library: ["$native"] })).toBeNull();
+    expect(resolveReplacement([pkgNative, pkgOther], "library", "zh-Hans", true, { library: ["native"] })?.pluginName).toBe("native");
+    expect(resolveReplacement([pkgNative, pkgOther], "library", "zh-Hans", true, { library: ["native", "other"] })?.pluginName).toBe("native");
+    expect(resolveReplacement([pkgNative, pkgOther], "library", "zh-Hans", true, { library: ["other", "native"] })?.pluginName).toBe("other");
+    expect(resolveReplacement([pkgNative, pkgOther], "library", "zh-Hans", true, {})?.pluginName).toBe("native");
   });
 
   it("R2 M16: Outbox paginates past 200 automations via readAllPages and shares complete cache with BotDetailPage", async () => {
@@ -2113,7 +2113,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
         origin: "installed",
         builtin: false,
         source: {
-          spec: "/Users/dev/workspace/sample-plugin",
+          spec: "/Users/dev/library/sample-plugin",
           revision: "abc123",
           installedAt: "2026-12-25T00:00:00Z",
         },
@@ -2142,7 +2142,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
               version: "0.0.1",
               origin: "installed",
               source: {
-                spec: "/Users/dev/workspace/sample-plugin",
+                spec: "/Users/dev/library/sample-plugin",
                 revision: "abc123",
                 installedAt: "2026-12-25T00:00:00Z",
               },

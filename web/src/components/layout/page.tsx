@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { modShortcut } from "@/lib/platform";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { hasLocalAdministrator } from "@/lib/bridge";
 
 type Target = { link: LinkProps; onClick?: never } | { onClick: () => void; link?: never };
@@ -40,7 +40,7 @@ export const HeaderLocation = createContext<HTMLDivElement | null | undefined>(u
 export const SidebarControlContext = createContext<SidebarControl | undefined>(undefined);
 export const SubnavToggleContext = createContext<SubnavToggle | undefined>(undefined);
 export const RegisterSubnavToggleContext = createContext<(control: SubnavToggle | undefined) => void>(() => {});
-export const WorkspaceCrumbsContext = createContext<BreadcrumbSegment[]>([]);
+export const LibraryCrumbsContext = createContext<BreadcrumbSegment[]>([]);
 
 type HistoryNavigationEntry = { getState: () => unknown };
 
@@ -168,7 +168,7 @@ function parentLabelForPath(to: unknown): string | undefined {
     case "/plugins":
     case "/settings/plugins":
       return shellText("ShellExtensions");
-    case "/workspace":
+    case "/library":
       return shellText("ShellLibrary");
     default:
       return undefined;
@@ -283,7 +283,7 @@ export function PageHeader({ title, breadcrumb, crumbs, back, status, view, seco
   title: string; breadcrumb?: ReactNode; crumbs?: BreadcrumbSegment[]; back?: Target & { label?: string }; status?: ReactNode; view?: ReactNode; secondary?: Action[]; more?: Action[]; primary?: Action; help?: ReactNode; titleContent?: ReactNode; hideTitle?: boolean; onTitleRename?: (name: string) => void | Promise<string | undefined>; compact?: boolean;
 }) {
   const host = useContext(HeaderLocation);
-  const workspaceCrumbs = useContext(WorkspaceCrumbsContext);
+  const libraryCrumbs = useContext(LibraryCrumbsContext);
   const sidebarControl = useContext(SidebarControlContext);
   const subnavToggle = useContext(SubnavToggleContext);
   const [draft, setDraft] = useState<string>();
@@ -339,7 +339,7 @@ export function PageHeader({ title, breadcrumb, crumbs, back, status, view, seco
         {error && <span id={errorID} role="alert" className="absolute left-0 top-full z-50 max-w-64 rounded-control border bg-background px-2 py-1 text-xs font-normal text-destructive shadow-popover">{error}</span>}
       </h1>
       : <h1 className="truncate text-sm font-semibold text-foreground" title={title}>{titleContent ?? title}</h1>;
-  const activeCrumbs = [...workspaceCrumbs, ...(crumbs ?? derivedCrumbs(back, title))];
+  const activeCrumbs = [...libraryCrumbs, ...(crumbs ?? derivedCrumbs(back, title))];
   const collapseMiddleCrumbs = compact ? activeCrumbs.length >= 3 : activeCrumbs.length >= 4;
   const hiddenMiddleCrumbs = collapseMiddleCrumbs ? activeCrumbs.slice(1, -1) : [];
   const crumbLinkClass = "app-no-drag inline-flex h-[26px] min-w-0 items-center gap-1.5 rounded-control px-1.5 text-sm text-muted-foreground hover:bg-hover hover:text-foreground";

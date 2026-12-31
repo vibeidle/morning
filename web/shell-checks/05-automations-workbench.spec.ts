@@ -233,10 +233,10 @@ test("lists inbound event in events log and delivers, displays, and toggles loop
 
   await page.goto(`/events?messageID=${encodeURIComponent(eventMessage.id)}`);
 
-  const workspace = page.locator("[data-events-workspace]");
-  await expect(workspace).toBeVisible();
+  const library = page.locator("[data-events-library]");
+  await expect(library).toBeVisible();
 
-  const targetEventRow = workspace.locator(`[data-ev="${targetEventID}"]`);
+  const targetEventRow = library.locator(`[data-ev="${targetEventID}"]`);
   await expect(targetEventRow).toBeVisible();
 
   await targetEventRow.getByRole("button").first().click();

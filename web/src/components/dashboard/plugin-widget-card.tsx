@@ -6,7 +6,7 @@ import { useSession } from "@/lib/auth";
 import { DEFAULT_HANDSHAKE_TIMEOUT_MS, useHostLayout, type PluginViewContext } from "@/lib/plugin-session";
 import { canAccessPluginViews, isPanelMountAccepted, localizePluginTitle, useVisiblePluginCatalog } from "@/lib/plugins";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import type { DashboardWidget } from "./types";
 
 function AdminOnlyPlaceholder() {

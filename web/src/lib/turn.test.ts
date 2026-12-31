@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { chooseLocale } from "@/locales/locale-state";
 import type { Message } from "./api";
 import { applyFrame, buildRows, countUnknownOutcomes, formatBinaryBytes, formatClock, kindsSentence, runningElapsed, summaryBucketOf, toolSummarySentence, turnHeadline, turnHeadlineParts, turnOf, turnPayloadOf, turnToolSummaryOf } from "./turn";
-import { builtinDomains, originalCall } from "./chat-workspace-history";
+import { builtinDomains, originalCall } from "./chat-library-history";
 import { formatSpan } from "./utils";
 
 function msg(id: string, time: string, over: Partial<Message> = {}): Message {

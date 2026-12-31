@@ -375,7 +375,7 @@ describe("Wave F1: Settings -> Plugins & Standalone Detail", () => {
       defaultAutoUpdate: "manual",
       pinNewPagesDefault: true,
       sidebarOrder: ["alpha/main", "beta/main"],
-      replacementOrder: { workspace: ["board-a", "board-b"] },
+      replacementOrder: { library: ["board-a", "board-b"] },
     };
 
     vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
@@ -386,8 +386,8 @@ describe("Wave F1: Settings -> Plugins & Standalone Detail", () => {
           items: [
             { name: "alpha", enabled: true, builtin: false, description: "A", documents: [], tools: [], pinnedPages: ["main"], ui: { digest: "a".repeat(64), pages: [{ id: "main", title: "Alpha Page" }] } },
             { name: "beta", enabled: true, builtin: false, description: "B", documents: [], tools: [], pinnedPages: ["main"], ui: { digest: "b".repeat(64), pages: [{ id: "main", title: "Beta Page" }] } },
-            { name: "board-a", enabled: true, builtin: false, description: "BA", documents: [], tools: [], ui: { digest: "c".repeat(64), pages: [{ id: "ws", title: "看板 A", replaces: "workspace" }] } },
-            { name: "board-b", enabled: true, builtin: false, description: "BB", documents: [], tools: [], ui: { digest: "d".repeat(64), pages: [{ id: "ws", title: "看板 B", replaces: "workspace" }] } },
+            { name: "board-a", enabled: true, builtin: false, description: "BA", documents: [], tools: [], ui: { digest: "c".repeat(64), pages: [{ id: "ws", title: "看板 A", replaces: "library" }] } },
+            { name: "board-b", enabled: true, builtin: false, description: "BB", documents: [], tools: [], ui: { digest: "d".repeat(64), pages: [{ id: "ws", title: "看板 B", replaces: "library" }] } },
           ],
         });
       }
@@ -418,7 +418,7 @@ describe("Wave F1: Settings -> Plugins & Standalone Detail", () => {
 
     fireEvent.click(screen.getByRole("button", { name: pluginsChinese.GlobalResetOrder }));
     await waitFor(() =>
-      expect(patches).toContainEqual({ replacementOrder: { workspace: null } }),
+      expect(patches).toContainEqual({ replacementOrder: { library: null } }),
     );
 
     fireEvent.click(screen.getByRole("switch", { name: pluginsChinese.GlobalAutoInstallUpdates }));

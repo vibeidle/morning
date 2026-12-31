@@ -53,7 +53,7 @@ export type ViewPoolZone = "main" | "aside" | "inline";
 export type ViewRouteHost =
   | { kind: "channel"; channelID: string }
   | { kind: "entities" }
-  | { kind: "workspace" }
+  | { kind: "library" }
   | { kind: "plugin" };
 
 /** Normalizes inline panel heights to a non-negative integer without an artificial 2400px ceiling. */

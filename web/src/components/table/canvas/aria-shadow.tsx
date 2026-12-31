@@ -10,10 +10,10 @@ import {
 } from "react";
 import { ArrowDown, ArrowUp, MoreVertical } from "lucide-react";
 import { Input } from "@/components/ui/form";
-import { normalizeSchemaName } from "@/lib/workspace-fields";
-import type { WorkspaceRefs } from "@/lib/workspace-refs";
-import type { FieldInfo, Row, Table, View } from "@/lib/workspace-rows";
-import { tableText as wt } from "@/locales/workspace";
+import { normalizeSchemaName } from "@/lib/library-fields";
+import type { LibraryRefs } from "@/lib/library-refs";
+import type { FieldInfo, Row, Table, View } from "@/lib/library-rows";
+import { tableText as wt } from "@/locales/library";
 import { displayedValue, GridCell, type CellSurfaceHandle } from "../cell-surface";
 import { FieldIcon } from "../field-icon";
 import type { Cell, GridState } from "../machine";
@@ -42,7 +42,7 @@ export interface CanvasAriaShadowLayerProps {
   rows: readonly Row[];
   renderedItems: readonly AriaShadowVirtualItem[];
   hydrated: ReadonlyMap<string, Row>;
-  refs: WorkspaceRefs;
+  refs: LibraryRefs;
   locale: string;
   titleID?: string;
   preview: boolean;

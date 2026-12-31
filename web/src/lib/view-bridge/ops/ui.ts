@@ -43,11 +43,11 @@ async function handleOpenPage(data: Record<string, unknown>, ctx: BridgeOpContex
   const ref = typeof opts?.reference === "string" && opts.reference.trim() ? opts.reference.trim() : undefined;
   const row = typeof opts?.row === "string" && opts.row.trim() ? opts.row.trim() : undefined;
 
-  const nodeMatch = /^(?:(node_[^\s/?#]+)|(?:workspace:|doc:|table:|morning:\/\/workspace\/)([^\s?#]+))$/.exec(target);
-  if (target === "/workspace" || nodeMatch) {
+  const nodeMatch = /^(?:(node_[^\s/?#]+)|(?:library:|doc:|table:|morning:\/\/library\/)([^\s?#]+))$/.exec(target);
+  if (target === "/library" || nodeMatch) {
     const nodeID = nodeMatch ? decodeURIComponent(nodeMatch[1] || nodeMatch[2]) : (typeof opts?.nodeID === "string" && opts.nodeID.trim() ? opts.nodeID.trim() : undefined);
     const path = typeof opts?.path === "string" && opts.path.trim() ? opts.path.trim() : undefined;
-    await ctx.navigate({ to: "/workspace", search: { ...(nodeID ? { nodeID } : {}), ...(path ? { path } : {}), ...(row ? { row } : {}) } });
+    await ctx.navigate({ to: "/library", search: { ...(nodeID ? { nodeID } : {}), ...(path ? { path } : {}), ...(row ? { row } : {}) } });
     return {};
   }
   const chMatch = /^(?:\/channels\/|channel:)([^/?#]+)$/.exec(target);
@@ -105,7 +105,7 @@ export const uiOp: BridgeOpHandler = async (data, ctx) => {
     const host: ViewRouteHost = live.options?.routeHost ?? (ctx.instance.target.kind === "channel" ? { kind: "channel", channelID: ctx.instance.target.channelID } : { kind: "plugin" });
     const replace = Boolean(routeOptions?.replace);
     if (host.kind === "channel") await ctx.navigate({ to: "/channels/$channelID", params: { channelID: host.channelID }, search: { ...nextSearch, ...keepDef }, replace });
-    else if (host.kind === "entities" || host.kind === "workspace") await ctx.navigate({ to: host.kind === "entities" ? "/entities" : "/workspace", search: { ...nextSearch, ...keepDef }, replace });
+    else if (host.kind === "entities" || host.kind === "library") await ctx.navigate({ to: host.kind === "entities" ? "/entities" : "/library", search: { ...nextSearch, ...keepDef }, replace });
     else if (ctx.instance.target.kind === "plugin") {
       const chID = readSearchParam(loc, "channelID") || live.context.channelID;
       await ctx.navigate({ to: "/plugins/$pluginName/$pageID", params: { pluginName: ctx.instance.target.name, pageID: ctx.instance.target.entryID }, search: { ...(ctx.instance.target.reference ? { reference: ctx.instance.target.reference } : {}), ...(chID ? { channelID: chID } : {}), ...nextSearch }, replace });
@@ -229,7 +229,7 @@ export const uiOp: BridgeOpHandler = async (data, ctx) => {
     if (typeof data.rowID !== "string" || !data.rowID.trim()) throw new Error("Missing required parameter: rowID");
     const rowID = data.rowID.trim();
     if (live.options?.onOpenRecord) live.options.onOpenRecord(rowID, tableID);
-    else await ctx.navigate({ to: "/workspace", search: { nodeID: tableID, row: rowID } });
+    else await ctx.navigate({ to: "/library", search: { nodeID: tableID, row: rowID } });
     return {};
   }
   if (action === "publishContext") {

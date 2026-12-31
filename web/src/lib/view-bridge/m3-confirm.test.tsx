@@ -266,12 +266,12 @@ describe("M3 Plugin host native confirmation & URL normalization", () => {
     expect(postSpy).toHaveBeenCalledTimes(1);
 
     await expect(
-      httpOp({ kind: "request", method: "POST", path: "/api/v1/workspace/tables/nd_1/rows/delete", body: { rowIDs: ["r1", "r2", "r3"] } }, ctx),
+      httpOp({ kind: "request", method: "POST", path: "/api/v1/library/tables/nd_1/rows/delete", body: { rowIDs: ["r1", "r2", "r3"] } }, ctx),
     ).rejects.toMatchObject({ code: "canceled" });
     expect(postSpy).toHaveBeenCalledTimes(1);
 
     await expect(
-      httpOp({ kind: "request", method: "POST", path: "/api/v1/workspace/tables/nd_1/rows/delete", body: { filter: { status: "done" } } }, ctx),
+      httpOp({ kind: "request", method: "POST", path: "/api/v1/library/tables/nd_1/rows/delete", body: { filter: { status: "done" } } }, ctx),
     ).resolves.toEqual({ ok: true });
     expect(postSpy).toHaveBeenCalledTimes(2);
     expect(confirmSpy).toHaveBeenCalledTimes(4);

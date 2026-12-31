@@ -3,16 +3,16 @@ import { assistantText } from "@/locales/assistant";
 import { chatText } from "@/locales/chat";
 import type { Message, SubmessagePage } from "@/lib/api";
 import { useQueries, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { originalCall, runCall, type CallBlock, type OriginalCall } from "@/lib/chat-workspace-history";
+import { originalCall, runCall, type CallBlock, type OriginalCall } from "@/lib/chat-library-history";
 import type { ChatApprovalCardData } from "@/components/chat-approvals";
 import type { ChatQuestionCard } from "@/components/chat-questions";
-import { ProductCard } from "@/components/chat-workspace-result";
+import { ProductCard } from "@/components/chat-library-result";
 import { Button } from "@/components/ui/button";
 import { memo, useEffect, useMemo } from "react";
 import { PlainMessage, preloadMarkdown, turnBlockQuery, TurnView, UserBubble } from "@/components/assistant-turn";
 import { turnPayloadOf, turnRefsOf, type Live, type Row } from "@/lib/turn";
 import { cn } from "@/lib/utils";
-import { MorningRefsBoundary } from "@/lib/workspace-refs";
+import { MorningRefsBoundary } from "@/lib/library-refs";
 
 export type AgentTranscriptProps = {
   channelID?: string;

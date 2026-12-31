@@ -1,8 +1,8 @@
 import { runsText } from "@/locales/runs";
 import { client, unwrap, type Run, type RunDetail, type RunGap, type RunsResp, type RunTrace } from "./api";
-import { object } from "./workspace";
+import { object } from "./library";
 import { shared } from "@/locales/shared";
-import { rawResponse, unwrapWorkspace } from "./workspace-values";
+import { rawResponse, unwrapLibrary } from "./library-values";
 import { parseWithFieldSource, type Sourced } from "./source-json";
 import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -498,7 +498,7 @@ export function useRunsWorkbenchGroups(
 }
 
 export function readRunDetail(runID: string) {
-  return unwrapWorkspace<RunDetail & { resultSource?: string }>(client.GET("/api/v1/runs/{runID}", { ...rawResponse, params: { path: { runID } } }), source => {
+  return unwrapLibrary<RunDetail & { resultSource?: string }>(client.GET("/api/v1/runs/{runID}", { ...rawResponse, params: { path: { runID } } }), source => {
     const envelope = parseWithFieldSource(source, ["data", "result"]) as { data: Omit<RunDetail, "result"> & { result?: Sourced<RunDetail["result"]> } };
     const result = envelope.data.result;
     return { ...envelope, data: { ...envelope.data, result: result?.value, resultSource: result?.source } };

@@ -3,7 +3,7 @@ import { ChannelsPanel } from "@/components/settings/channels-panel";
 import { useSession } from "@/lib/auth";
 import { channelsText } from "@/locales/channels";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 export default function ChannelsPage() {
   useLocale();

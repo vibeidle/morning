@@ -4,8 +4,8 @@ import { focusManager } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt } from "@/locales/workspace";
-import type { Row } from "@/lib/workspace-rows";
+import { tableText as wt } from "@/locales/library";
+import type { Row } from "@/lib/library-rows";
 import {
   handbook,
   holdNextPeekRead,
@@ -497,8 +497,8 @@ it.each(["peek", "full page"])("makes stored relation and Page link targets inde
     await user.keyboard(" ");
   }
   const peek = within(await screen.findByRole("region", { name: wt("Details") }));
-  expect((await peek.findByRole("link", { name: "Ada" })).getAttribute("href")).toBe("/workspace?nodeID=people&row=row_otherxyz");
-  expect(peek.getByRole("link", { name: "Design handbook" }).getAttribute("href")).toBe(`/workspace?nodeID=${handbook.id}`);
+  expect((await peek.findByRole("link", { name: "Ada" })).getAttribute("href")).toBe("/library?nodeID=people&row=row_otherxyz");
+  expect(peek.getByRole("link", { name: "Design handbook" }).getAttribute("href")).toBe(`/library?nodeID=${handbook.id}`);
   expect(peek.getByRole("button", { name: `${wt("Edit")} Assignee` })).toBeTruthy();
 });
 

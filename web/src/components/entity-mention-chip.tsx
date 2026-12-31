@@ -8,23 +8,23 @@ import { avatarSrc } from "@/components/source-avatar";
 import { Avatar, Badge } from "@/components/ui/display";
 import { client, unwrap, type Schemas } from "@/lib/api";
 import { cn, formatRelative } from "@/lib/utils";
-import { basename, parseChannelReference, parseRouterTarget, workspaceLink } from "@/lib/workspace";
+import { basename, parseChannelReference, parseRouterTarget, libraryLink } from "@/lib/library";
 import {
   isRedactedURI,
   sessionURIFromReference,
-  useWorkspaceRefs,
-  type WorkspaceRefs,
-} from "@/lib/workspace-refs";
+  useLibraryRefs,
+  type LibraryRefs,
+} from "@/lib/library-refs";
 import { entitiesText as entities } from "@/locales/entities";
 import { formatMessage } from "@/locales/format-message";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 
 export type EntityMentionKind = "identity" | "message" | "session" | "file" | "relation";
 
 export type EntityMentionChipProps = {
   kind: EntityMentionKind;
   id: string;
-  refs?: WorkspaceRefs;
+  refs?: LibraryRefs;
   name?: string;
   path?: string;
   itemKind?: string;
@@ -236,7 +236,7 @@ function IdentityHoverCard({
 }) {
   const [open, setOpen] = useState(false);
   const queryClient = useContext(QueryClientContext);
-  const href = workspaceLink(uri);
+  const href = libraryLink(uri);
   const kindLabel = identityKind === "group" ? entities.groupIdentity : entities.contactIdentity;
   const subtitle = [channelName, sourceID].filter(Boolean).join(" · ");
 
@@ -307,7 +307,7 @@ export function EntityMentionChip({
   remove,
   className,
 }: EntityMentionChipProps) {
-  const contextRefs = useWorkspaceRefs();
+  const contextRefs = useLibraryRefs();
   const refs = propRefs ?? contextRefs;
   const evidencePeek = useEvidencePeek();
 
@@ -333,7 +333,7 @@ export function EntityMentionChip({
         || cleanVisibleLabel(ref?.sourceID)
         || id;
       icon = <Avatar size={16} src={avatarSrc(ref?.avatarURL)} name={label} id={id} />;
-      href = follow ? workspaceLink(id) : undefined;
+      href = follow ? libraryLink(id) : undefined;
       identityMeta = { kind: resolvedKind, channelName: ref?.channelName, sourceID: ref?.sourceID, avatarURL: ref?.avatarURL };
     }
   } else if (kind === "message" || kind === "session") {
@@ -355,7 +355,7 @@ export function EntityMentionChip({
       icon = kind === "message"
         ? <MessageSquare aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         : <MessagesSquare aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />;
-      const targetHref = workspaceLink(id);
+      const targetHref = libraryLink(id);
       if (kind === "message" && !remove && parseChannelReference(id)?.kind === "message" && evidencePeek.available) {
         onClick = event => {
           event.preventDefault();
@@ -392,7 +392,7 @@ export function EntityMentionChip({
     href = follow && !unavailable
       ? pluginMatch
         ? `/plugins?package=${encodeURIComponent(decodeURIComponent(pluginMatch[1]!))}`
-        : (id.startsWith("/") ? workspaceLink(id) : workspaceLink(`morning://files/${encodeURIComponent(id)}`))
+        : (id.startsWith("/") ? libraryLink(id) : libraryLink(`morning://files/${encodeURIComponent(id)}`))
       : undefined;
   } else {
     const ref = refs.rows?.[id];
@@ -404,7 +404,7 @@ export function EntityMentionChip({
     detail = !unavailable && duplicate ? shortID(id) : undefined;
     icon = <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />;
     href = follow && !unavailable && targetTable
-      ? workspaceLink(`morning://tables/${encodeURIComponent(targetTable)}/rows/${encodeURIComponent(id)}`)
+      ? libraryLink(`morning://tables/${encodeURIComponent(targetTable)}/rows/${encodeURIComponent(id)}`)
       : undefined;
   }
 

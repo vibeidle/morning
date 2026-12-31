@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { formatMessage } from "../src/locales/format-message";
 import { pluginsChinese as pluginsLabels } from "../src/locales/plugins";
-import { workspaceChinese as workspaceLabels } from "../src/locales/workspace";
+import { libraryChinese as libraryLabels } from "../src/locales/library";
 import { ADMIN_KEY, apiJSON, installInlinePlugin, loginAsAdmin } from "./helpers";
 
 const PLUGIN_NAME = "e2e-board";
@@ -101,7 +101,7 @@ test("manages installed plugin, pins sidebar view, renders sandboxed iframe acro
   ).toHaveAttribute("aria-checked", "true");
 
   await page.goto("/assistant");
-  const extensionsGroup = page.getByRole("group", { name: workspaceLabels.ShellExtensions });
+  const extensionsGroup = page.getByRole("group", { name: libraryLabels.ShellExtensions });
   await expect(extensionsGroup).toBeVisible();
   await extensionsGroup.getByRole("link", { name: PAGE_TITLE, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/plugins/${PLUGIN_NAME}/main$`));
@@ -182,8 +182,8 @@ test("manages installed plugin, pins sidebar view, renders sandboxed iframe acro
   await page.goto("/assistant");
   await sidebarCatalogLoad;
   await expect(page.locator("[data-assistant-empty]")).toBeVisible();
-  await expect(page.getByRole("link", { name: workspaceLabels.ShellChat, exact: true })).toBeVisible();
-  const hydratedExtensionsGroup = page.getByRole("group", { name: workspaceLabels.ShellExtensions });
+  await expect(page.getByRole("link", { name: libraryLabels.ShellChat, exact: true })).toBeVisible();
+  const hydratedExtensionsGroup = page.getByRole("group", { name: libraryLabels.ShellExtensions });
   await expect(hydratedExtensionsGroup).toBeVisible();
   await expect(hydratedExtensionsGroup.getByRole("link", { name: ANCHOR_PAGE_TITLE, exact: true })).toBeVisible();
   await expect(hydratedExtensionsGroup.getByRole("link", { name: PAGE_TITLE, exact: true })).toHaveCount(0);

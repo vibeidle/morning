@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { EvidencePeekProvider } from "@/components/evidence-peek";
 import { client } from "@/lib/api";
-import type { Row, Table } from "@/lib/workspace-rows";
+import type { Row, Table } from "@/lib/library-rows";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { fieldHeaders, gridNode, rowField } from "@/test/row-fixtures";
 import { TableCoreGrid } from "./grid";
 
@@ -116,8 +116,8 @@ function setupDrawerGrid(options?: {
   let seq = 1;
 
   vi.spyOn(client, "GET").mockImplementation(async (path: string, req) => {
-    if (path === "/api/v1/workspace/tables/{id}") return ok(structuredClone(table));
-    if (path === "/api/v1/workspace/tables/{id}/views/{vid}") {
+    if (path === "/api/v1/library/tables/{id}") return ok(structuredClone(table));
+    if (path === "/api/v1/library/tables/{id}/views/{vid}") {
       const vid = (req as { params?: { path?: { vid?: string } } })?.params?.path?.vid;
       return ok(structuredClone(vid === "v_board" ? boardView : table.defaultView));
     }
@@ -126,7 +126,7 @@ function setupDrawerGrid(options?: {
 
   vi.spyOn(client, "POST").mockImplementation(async (path: string, req) => {
     const body = (req as { body: Record<string, unknown> }).body;
-    if (path === "/api/v1/workspace/tables/{id}/rows") {
+    if (path === "/api/v1/library/tables/{id}/rows") {
       insertBodies.push(body);
       const createdValues = (body.rows as Record<string, unknown>[])[0] ?? {};
       const newID = `r-created-${++seq}`;
@@ -134,7 +134,7 @@ function setupDrawerGrid(options?: {
       rows.push(newRow);
       return ok({ status: "committed", items: [{ action: "insert", rowID: newID, etag: newRow.etag }] });
     }
-    if (path === "/api/v1/workspace/tables/{id}/rows/window" || path === "/api/v1/workspace/tables/{id}/rows/query") {
+    if (path === "/api/v1/library/tables/{id}/rows/window" || path === "/api/v1/library/tables/{id}/rows/query") {
       if (body.aggregate) {
         return ok({ kind: "aggregate", items: [], pagination: { has_more_before: false, has_more_after: false } });
       }
@@ -165,7 +165,7 @@ function setupDrawerGrid(options?: {
         pagination: { has_more_before: false, has_more_after: false },
       });
     }
-    if (path === "/api/v1/workspace/tables/{id}/rows/aggregate") {
+    if (path === "/api/v1/library/tables/{id}/rows/aggregate") {
       return ok({ kind: "aggregate", items: [], pagination: { has_more_before: false, has_more_after: false } });
     }
     throw new Error(`Unexpected POST ${path}`);

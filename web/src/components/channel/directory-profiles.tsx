@@ -14,7 +14,7 @@ import { entityKeys, type GroupMemberFilter } from "@/lib/entities";
 import { contactHandleOf, memberTitleOf } from "@/lib/message-payload";
 import { compact, useCursorList } from "@/lib/query";
 import { cn } from "@/lib/utils";
-import { formatIdentityURI } from "@/lib/workspace";
+import { formatIdentityURI } from "@/lib/library";
 import { channelsText } from "@/locales/channels";
 import { chatText } from "@/locales/chat";
 import { entitiesText } from "@/locales/entities";

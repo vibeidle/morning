@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useQueries, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api";
-import { mergeWorkspaceRefs, type WorkspaceRefs } from "@/lib/workspace-refs";
-import { readExactPage, readRows, type ExactChunk, type Row, type Table, type View } from "@/lib/workspace-rows";
-import { afterCursor, useWorkspacePages, workspacePagesOptions } from "@/lib/workspace-listing";
-import { tableText as wt } from "@/locales/workspace";
+import { mergeLibraryRefs, type LibraryRefs } from "@/lib/library-refs";
+import { readExactPage, readRows, type ExactChunk, type Row, type Table, type View } from "@/lib/library-rows";
+import { afterCursor, useLibraryPages, libraryPagesOptions } from "@/lib/library-listing";
+import { tableText as wt } from "@/locales/library";
 
 export const tableKeys = {
   all: (tableID: string) => ["table-core", tableID] as const,
@@ -97,7 +97,7 @@ function combineValues(results: UseQueryResult<ExactChunk>[]) {
   return {
     results,
     rows: results.flatMap(result => result.data?.items ?? []),
-    refs: mergeWorkspaceRefs(...results.map(result => result.data?.refs)),
+    refs: mergeLibraryRefs(...results.map(result => result.data?.refs)),
     error: failures[0]?.error,
     retry: failures.map(result => result.refetch),
     busy: results.some(result => result.isFetching),
@@ -130,7 +130,7 @@ const noSessionRows: Row[] = [];
 export function useRowWindow(table: Table, view: View, fields: string[], start: number, end: number, filter?: Filter, limit = 500, preview = false, fullPage = false, sessionRows = noSessionRows, enabled = true) {
   const cache = useQueryClient();
   const { key, read } = rowPages(table, view, fields, filter, limit, preview);
-  const skeleton = useWorkspacePages(key, read, afterCursor,
+  const skeleton = useLibraryPages(key, read, afterCursor,
     { enabled, gcTime: undefined, refetchOnMount: preview ? "always" : undefined, refetchOnWindowFocus: false },
   );
   useSyncTableOptionsRev(table, skeleton.data?.pages);
@@ -235,14 +235,14 @@ export function useRowWindow(table: Table, view: View, fields: string[], start: 
     const next = rowPages(latest, current, nextFields, nextFilter, limit, preview);
     const depth = rebuild.current?.version === version ? rebuild.current.depth : skeleton.data?.pages.length ?? 1;
     await cache.cancelQueries({ queryKey: next.key, exact: true });
-    return cache.infiniteQuery({ ...workspacePagesOptions(next.key, next.read, afterCursor), gcTime: undefined, pages: depth });
+    return cache.infiniteQuery({ ...libraryPagesOptions(next.key, next.read, afterCursor), gcTime: undefined, pages: depth });
   }
   const skeletonRefs = useMemo(
-    () => mergeWorkspaceRefs(...(skeleton.data?.pages.map(page => page.refs) ?? [])),
+    () => mergeLibraryRefs(...(skeleton.data?.pages.map(page => page.refs) ?? [])),
     [skeleton.data],
   );
-  const refs: WorkspaceRefs = useMemo(
-    () => preview ? skeletonRefs : mergeWorkspaceRefs(skeletonRefs, values.refs),
+  const refs: LibraryRefs = useMemo(
+    () => preview ? skeletonRefs : mergeLibraryRefs(skeletonRefs, values.refs),
     [preview, skeletonRefs, values.refs],
   );
   return { rows, matchedRows, hydrated, refs, count: skeleton.data?.pages[0]?.total ?? matchedRows.length, skeleton, readError, retryRead, readVersion, busy: skeleton.isFetching || values.busy };

@@ -7,7 +7,7 @@ import type { Middleware } from "openapi-fetch";
 import { ApiError, client, errorMessage, onUnauthorized, unwrap, type FileItem, type Message, type Principal } from "./api";
 import { meKey } from "./auth";
 import { BridgeUploadError, chooseUploadFiles, uploadFileBytes, uploadFileHandle, type WebUploadErrorCode, type WebUploadFile } from "./bridge";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { LocalizedError } from "@/locales/localized-error";
 import { liveCopy } from "@/locales/operations-copy";
 

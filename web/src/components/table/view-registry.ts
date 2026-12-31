@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { CalendarDays, ChartGantt, Clock, Columns3, Kanban, ListFilter, Puzzle, Table2 } from "lucide-react";
-import type { View } from "@/lib/workspace-rows";
-import type { WorkspaceCopyKey } from "@/locales/workspace";
+import type { View } from "@/lib/library-rows";
+import type { LibraryCopyKey } from "@/locales/library";
 
 export type EnabledViewLayout = "table" | "board" | "timeline" | "calendar" | "gantt" | "plugin";
 export type BuiltinViewLayout = Exclude<EnabledViewLayout, "plugin">;
@@ -13,8 +13,8 @@ export interface ViewTypeSpec {
   enabled: boolean;
   reservedForPlugin?: boolean;
   icon: LucideIcon;
-  newLabelKey: WorkspaceCopyKey;
-  defaultNameKey: WorkspaceCopyKey;
+  newLabelKey: LibraryCopyKey;
+  defaultNameKey: LibraryCopyKey;
   groupByField: ViewFieldRequirement;
   dateField: ViewFieldRequirement;
   endDateField: ViewFieldRequirement;

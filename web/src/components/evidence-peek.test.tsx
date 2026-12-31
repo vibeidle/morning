@@ -8,11 +8,11 @@ import Markdown from "@/components/markdown";
 import { ReferenceChips } from "@/components/table/references";
 import { RowPeek } from "@/components/table/row-peek";
 import { Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
-import TableBeside from "@/components/workspace/table-beside";
+import TableBeside from "@/components/library/table-beside";
 import { ApiError, client } from "@/lib/api";
-import type { FieldInfo } from "@/lib/workspace-rows";
+import type { FieldInfo } from "@/lib/library-rows";
 import { chooseLocale } from "@/locales/locale-state";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import { fieldHeaders, tableFixture } from "@/test/row-fixtures";
 
 const okJSON = (data: unknown, headers?: HeadersInit) => ({ data: { code: "ok", data }, response: new Response(null, { headers }) }) as never;
@@ -128,8 +128,8 @@ it("pops ONLY EvidencePeek on Escape without closing underlying TableBeside or R
   table.defaultView.view.fieldOrder.push("fld_msg");
 
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-    if (path === "/api/v1/workspace/files") return okJSON({ id: "orders", kind: "table", path: "/Orders", etag: "t1" });
-    if (path === "/api/v1/workspace/tables/{id}") return okRaw(table);
+    if (path === "/api/v1/library/files") return okJSON({ id: "orders", kind: "table", path: "/Orders", etag: "t1" });
+    if (path === "/api/v1/library/tables/{id}") return okRaw(table);
     if (path === "/api/v1/channels/{channelID}/sessions/{sessionID}/messages/{messageID}/context") {
       const target = { id: "msg_target", channelID: "ch_1", sessionID: "ses_1", senderName: "Bob", content: "Stack-top message", time: "2026-12-08T10:15:00Z", type: "text", isSelf: false };
       return okJSON({ target, items: [target] });

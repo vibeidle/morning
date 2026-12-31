@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api";
-import { emptyWorkspaceRefs, mergeWorkspaceRefs, type WorkspaceRefs } from "@/lib/workspace-refs";
+import { emptyLibraryRefs, mergeLibraryRefs, type LibraryRefs } from "@/lib/library-refs";
 import {
   readDetails,
   readExactPage,
@@ -11,9 +11,9 @@ import {
   type Table,
   type View,
   type WindowReadResult,
-} from "@/lib/workspace-rows";
-import { afterCursor, useWorkspacePages, workspacePagesOptions } from "@/lib/workspace-listing";
-import { tableText as wt } from "@/locales/workspace";
+} from "@/lib/library-rows";
+import { afterCursor, useLibraryPages, libraryPagesOptions } from "@/lib/library-listing";
+import { tableText as wt } from "@/locales/library";
 import { matchTableValuesQuery, tableKeys, useSyncTableOptionsRev } from "./window";
 import type { PendingCell, useCellWrites } from "./writes";
 
@@ -75,7 +75,7 @@ function combineValues(results: UseQueryResult<ExactChunk>[]) {
   return {
     results,
     rows: results.flatMap((result) => result.data?.items ?? []),
-    refs: mergeWorkspaceRefs(...results.map((result) => result.data?.refs)),
+    refs: mergeLibraryRefs(...results.map((result) => result.data?.refs)),
     error: failures[0]?.error,
     retry: failures.map((result) => result.refetch),
     busy: results.some((result) => result.isFetching),
@@ -100,7 +100,7 @@ export interface TableStoreOptions {
 }
 
 /**
- * TableStore is the explicit data/hydration/ref/conflict store for a workspace table.
+ * TableStore is the explicit data/hydration/ref/conflict store for a library table.
  * - Reads viewport pages via single-phase POST /rows/window (cellPreviewBytes: 512, includeRefs: true).
  * - Automatically backfills refs via readDetails when a window response returns refsOmitted: true.
  * - Silently refreshes table definition when a higher optionsRev is observed without refetching rows.
@@ -123,7 +123,7 @@ export function useTableStore({
   const cache = useQueryClient();
   const { key, read } = windowPages(table, view, fields, filter, limit, preview);
 
-  const windowQuery = useWorkspacePages<WindowReadResult>(
+  const windowQuery = useLibraryPages<WindowReadResult>(
     key,
     read,
     nextWindowParam,
@@ -218,7 +218,7 @@ export function useTableStore({
   const lastLegacyCursor = lastPage && lastPage.__source === "legacy" ? afterCursor(lastPage) : undefined;
   const cursorRepeated = !!lastLegacyCursor && !!windowQuery.data?.pageParams.includes(lastLegacyCursor);
 
-  const [backfilledRefs, setBackfilledRefs] = useState<WorkspaceRefs>(emptyWorkspaceRefs);
+  const [backfilledRefs, setBackfilledRefs] = useState<LibraryRefs>(emptyLibraryRefs);
   const backfilledKeysRef = useRef(new Set<string>());
   const inFlightBackfillRef = useRef(new Set<string>());
   const omittedTargets = useMemo(() => {
@@ -261,7 +261,7 @@ export function useTableStore({
       if (controller.signal.aborted) return;
       const incoming = details.map((detail) => detail?.refs).filter(Boolean);
       if (incoming.length > 0) {
-        setBackfilledRefs((current) => mergeWorkspaceRefs(current, ...incoming));
+        setBackfilledRefs((current) => mergeLibraryRefs(current, ...incoming));
       }
     });
     return () => {
@@ -381,21 +381,21 @@ export function useTableStore({
     const depth = rebuild.current?.version === version ? rebuild.current.depth : (windowQuery.data?.pages.length ?? 1);
     await cache.cancelQueries({ queryKey: next.key, exact: true });
     return cache.infiniteQuery({
-      ...workspacePagesOptions(next.key, next.read, nextWindowParam),
+      ...libraryPagesOptions(next.key, next.read, nextWindowParam),
       gcTime: undefined,
       pages: depth,
     });
   }
 
   const windowRefs = useMemo(
-    () => mergeWorkspaceRefs(...(pages?.map((page) => page.refs) ?? [])),
+    () => mergeLibraryRefs(...(pages?.map((page) => page.refs) ?? [])),
     [pages],
   );
-  const refs: WorkspaceRefs = useMemo(
+  const refs: LibraryRefs = useMemo(
     () =>
       isSinglePhaseWindow || preview
-        ? mergeWorkspaceRefs(windowRefs, backfilledRefs)
-        : mergeWorkspaceRefs(windowRefs, values.refs, backfilledRefs),
+        ? mergeLibraryRefs(windowRefs, backfilledRefs)
+        : mergeLibraryRefs(windowRefs, values.refs, backfilledRefs),
     [isSinglePhaseWindow, preview, windowRefs, values.refs, backfilledRefs],
   );
 

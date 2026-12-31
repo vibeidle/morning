@@ -6,11 +6,11 @@ import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvidencePeekProvider } from "@/components/evidence-peek";
 import { client } from "@/lib/api";
-import type { WorkspaceRefs } from "@/lib/workspace-refs";
-import type { FieldInfo, Row, Table } from "@/lib/workspace-rows";
+import type { LibraryRefs } from "@/lib/library-refs";
+import type { FieldInfo, Row, Table } from "@/lib/library-rows";
 import { chooseLocale } from "@/locales/locale-state";
 import { formatMessage } from "@/locales/format-message";
-import { shellText, tableText as wt } from "@/locales/workspace";
+import { shellText, tableText as wt } from "@/locales/library";
 import { BoardView } from "./board-view";
 import type { CellSurfaceHandle } from "./cell-surface";
 import { clearMessagePreviewCache, dedupeMessageReferences, IdentityStack, MessageCount } from "./reference-summary";
@@ -44,7 +44,7 @@ function makeField(partial: Partial<FieldInfo> & Pick<FieldInfo, "id" | "name" |
   };
 }
 
-function makeMockSurface(table: Table, refs: WorkspaceRefs, onActivate?: (fieldID: string) => void): CellSurfaceHandle {
+function makeMockSurface(table: Table, refs: LibraryRefs, onActivate?: (fieldID: string) => void): CellSurfaceHandle {
   return {
     table,
     refs,
@@ -115,7 +115,7 @@ describe("P0-B ReferenceSummary, RecordOpenPage, and BoardView redesign", () => 
     const participants = Array.from({ length: 33 }, (_, i) => `morning://channels/ch_1/contacts/u_${i + 1}`);
     const evidenceURIs = Array.from({ length: 5 }, (_, i) => `morning://channels/ch_1/sessions/ses_grp/messages/m_${i + 1}`);
 
-    const identitiesRef: NonNullable<WorkspaceRefs["identities"]> = {};
+    const identitiesRef: NonNullable<LibraryRefs["identities"]> = {};
     for (let i = 0; i < 33; i++) {
       identitiesRef[participants[i]] = {
         name: i === 0 ? "林晨" : `成员${i + 1}`,
@@ -126,7 +126,7 @@ describe("P0-B ReferenceSummary, RecordOpenPage, and BoardView redesign", () => 
       };
     }
 
-    const refs: WorkspaceRefs = {
+    const refs: LibraryRefs = {
       identities: identitiesRef,
       sessions: {
         "morning://channels/ch_1/sessions/ses_grp": {
@@ -184,7 +184,7 @@ describe("P0-B ReferenceSummary, RecordOpenPage, and BoardView redesign", () => 
     const fetchedMessages: string[] = [];
 
     vi.spyOn(client, "GET").mockImplementation(async (endpoint, options) => {
-      if (endpoint === "/api/v1/workspace/backlinks") {
+      if (endpoint === "/api/v1/library/backlinks") {
         return okJSON({ items: [], total: 0, hasMore: false });
       }
       if (endpoint === "/api/v1/channels/{channelID}/sessions/{sessionID}/messages/{messageID}") {
@@ -314,7 +314,7 @@ describe("P0-B ReferenceSummary, RecordOpenPage, and BoardView redesign", () => 
 
     const participants = Array.from({ length: 9 }, (_, i) => `morning://channels/ch_1/contacts/p_${i + 1}`);
     const evidence = Array.from({ length: 5 }, (_, i) => `morning://channels/ch_1/sessions/ses_1/messages/msg_${i + 1}`);
-    const refs: WorkspaceRefs = {
+    const refs: LibraryRefs = {
       identities: Object.fromEntries(
         participants.map((id, i) => [id, { name: `用户${i + 1}`, kind: "contact" as const, channelID: "ch_1", sourceID: `p_${i + 1}` }]),
       ),
@@ -417,7 +417,7 @@ describe("P0-B ReferenceSummary, RecordOpenPage, and BoardView redesign", () => 
     const laneBackfillFilters: unknown[] = [];
     vi.spyOn(client, "POST").mockImplementation(async (endpoint, options) => {
       const body = (options as { body: { aggregate?: unknown[]; filter?: { field?: string; value?: string }; fields?: string[]; offset?: number } }).body;
-      if (endpoint === "/api/v1/workspace/tables/{id}/stats" || body.aggregate) {
+      if (endpoint === "/api/v1/library/tables/{id}/stats" || body.aggregate) {
         return okJSON({
           kind: "aggregate",
           items: [

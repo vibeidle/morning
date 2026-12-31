@@ -120,7 +120,7 @@ All five conditions must hold before placing fields side by side:
 ### 3.1 Mandatory 5-Section Order for Long Forms
 1. **Identity & Ownership**: Name and owning entity (e.g. owning Bot)—establishes inheritance context first (Bot creation omits manual `slug` and uses backend-generated directory identifiers).
 2. **Trigger & Scope**: Trigger type (`message` / `cron` / `interval` / `once` / `event` / `manual`), watched chats / events / schedule—precedes execution and permissions so dependent options follow causal order.
-3. **Execution**: Action kind (Agent / Script / Plugin tool), prompt / script code / tool arguments (including workspace path parameters when declared by the selected tool).
+3. **Execution**: Action kind (Agent / Script / Plugin tool), prompt / script code / tool arguments (including library path parameters when declared by the selected tool).
 4. **Permissions (3-tier task security)**: Radio cards for **Read-only (`read_only`)**, **Standard · Recommended (`standard`, default)**, and **Full access (`full_access`)**, accompanied by a live **Allowed / Blocked (requires confirmation)** capability matrix shared with the Automation detail page. Selecting `full_access` displays a single high-risk warning notice stating that outbound messages are sent directly without confirmation.
 5. **Advanced Settings (collapsed by default)**: Use `<FormAdvancedSection>` to house low-frequency controls (model, max steps, reasoning effort, preloaded recent messages, dedup key, sender allow/deny lists):
    - `<summary>` **must include a live summary of effective values** (e.g. `` `默认模型 · 最多 32 步 · 预加载 0 条` ``) so operators can verify defaults without expanding.

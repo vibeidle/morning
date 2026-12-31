@@ -4,7 +4,7 @@ import type { PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
 import { fieldHeaders, tableFixture } from "@/test/row-fixtures";
-import type { Row, Table, View } from "@/lib/workspace-rows";
+import type { Row, Table, View } from "@/lib/library-rows";
 import { useTableStore } from "./table-store";
 import { useViewSession } from "./view-session";
 import { tableKeys } from "./window";
@@ -94,7 +94,7 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
 
     await waitFor(() => expect(result.current.hydrated.get("r1")?.values.name).toBe("Dune"));
     expect(result.current.singlePhase).toBe(true);
-    expect(postPaths).toEqual(["/api/v1/workspace/tables/{id}/rows/window"]);
+    expect(postPaths).toEqual(["/api/v1/library/tables/{id}/rows/window"]);
     expect(result.current.refs.attachments?.file_1?.thumbUrl).toBe("/files/file_1?w=192");
     await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: tableKeys.table(table.id) }));
 
@@ -107,7 +107,7 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
     vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
       calls.push(path);
       const body = (options as { body: { fields: string[]; rows?: string[] } }).body;
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: tableFixture.id,
           viewID: tableFixture.defaultView.view.id,
@@ -156,8 +156,8 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
 
     await waitFor(() => expect(result.current.refs.attachments?.file_backfill?.name).toBe("doc.pdf"));
     expect(calls).toEqual([
-      "/api/v1/workspace/tables/{id}/rows/window",
-      "/api/v1/workspace/tables/{id}/rows/query",
+      "/api/v1/library/tables/{id}/rows/window",
+      "/api/v1/library/tables/{id}/rows/query",
     ]);
     unmount();
     cache.clear();
@@ -355,7 +355,7 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
     let detailCalls = 0;
     vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
       const body = (options as { body: { fields: string[] } }).body;
-      if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+      if (path === "/api/v1/library/tables/{id}/rows/window") {
         return ok({
           tableID: tableFixture.id,
           viewID: tableFixture.defaultView.view.id,
@@ -455,7 +455,7 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
     expect(result.current.queryRev).toBe("q1");
     await waitFor(() =>
       expect(patchSpy).toHaveBeenCalledWith(
-        "/api/v1/workspace/tables/{id}/views/{vid}",
+        "/api/v1/library/tables/{id}/views/{vid}",
         expect.objectContaining({
           body: { ifViewETag: "v1", rowHeight: "tall" },
         }),
@@ -467,7 +467,7 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
     });
     await waitFor(() =>
       expect(patchSpy).toHaveBeenCalledWith(
-        "/api/v1/workspace/tables/{id}/views/{vid}",
+        "/api/v1/library/tables/{id}/views/{vid}",
         expect.objectContaining({
           body: { ifViewETag: "v2", frozenFieldID: "" },
         }),
@@ -490,13 +490,13 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
         return {
           data: undefined,
           error: {
-            code: "workspace.etag_conflict",
+            code: "library.etag_conflict",
             message: "View has changed",
             data: { code: "etag_conflict", message: "View has changed", currentETag: "v2" },
           },
           response: new Response(
             JSON.stringify({
-              code: "workspace.etag_conflict",
+              code: "library.etag_conflict",
               message: "View has changed",
               data: { code: "etag_conflict", message: "View has changed", currentETag: "v2" },
             }),
@@ -557,7 +557,7 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
     await waitFor(() => expect(patchCalls).toHaveLength(3));
     expect(patchCalls[0]).toEqual({ ifViewETag: "v1", rowHeight: "tall" });
     expect(getSpy).toHaveBeenCalledWith(
-      "/api/v1/workspace/tables/{id}/views/{vid}",
+      "/api/v1/library/tables/{id}/views/{vid}",
       expect.objectContaining({
         params: { path: { id: tableFixture.id, vid: initialView.view.id } },
       }),
@@ -579,9 +579,9 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
       patchCalls.push(body);
       return {
         data: undefined,
-        error: { code: "workspace.etag_conflict", message: "View has changed", data: { code: "etag_conflict", currentETag: "v2" } },
+        error: { code: "library.etag_conflict", message: "View has changed", data: { code: "etag_conflict", currentETag: "v2" } },
         response: new Response(
-          JSON.stringify({ code: "workspace.etag_conflict", message: "View has changed", data: { code: "etag_conflict", currentETag: "v2" } }),
+          JSON.stringify({ code: "library.etag_conflict", message: "View has changed", data: { code: "etag_conflict", currentETag: "v2" } }),
           { status: 409, headers: { "content-type": "application/json" } },
         ),
       } as never;
@@ -621,7 +621,7 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
   it("unfiltered single-phase window renders immediate edit on newly added sessionRow before reload", async () => {
     const newRow: Row = { rowID: "r_new", etag: "e1", values: {} };
     vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
-      expect(path).toBe("/api/v1/workspace/tables/{id}/rows/window");
+      expect(path).toBe("/api/v1/library/tables/{id}/rows/window");
       const body = (options as { body: { fields: string[] } }).body;
       return ok({
         tableID: tableFixture.id,
@@ -693,7 +693,7 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
   it("filtered single-phase window renders immediate edit on newly added sessionRow excluded by filter", async () => {
     const newRow: Row = { rowID: "r_filtered", etag: "e1", values: {} };
     vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
-      expect(path).toBe("/api/v1/workspace/tables/{id}/rows/window");
+      expect(path).toBe("/api/v1/library/tables/{id}/rows/window");
       const body = (options as { body: { fields: string[] } }).body;
       return ok({
         tableID: tableFixture.id,
@@ -769,7 +769,7 @@ describe("TableStore & ViewSession (W2B1-2)", () => {
       values: { name: `Row ${index + 1}` },
     }));
     vi.spyOn(client, "POST").mockImplementation(async (path: string, options) => {
-      expect(path).toBe("/api/v1/workspace/tables/{id}/rows/window");
+      expect(path).toBe("/api/v1/library/tables/{id}/rows/window");
       const body = (options as { body: { fields: string[] } }).body;
       return ok({
         tableID: tableFixture.id,

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chooseLocale } from "@/locales/locale-state";
 import { filesText } from "@/locales/files";
 import { formatMessage } from "@/locales/format-message";
-import { shellText, workspaceChinese, workspaceEnglish } from "@/locales/workspace";
+import { shellText, libraryChinese, libraryEnglish } from "@/locales/library";
 
 const mounted = vi.hoisted(() => ({ root: undefined as Root | undefined }));
 vi.mock("react-dom/client", async (original) => {
@@ -68,10 +68,10 @@ it("shows a user-visible refusal when the native drop supplies a folder", async 
 });
 
 it.each([
-  { transport: "native", locale: "en", message: workspaceEnglish.DocTooLarge },
-  { transport: "native", locale: "zh-Hans", message: workspaceChinese.DocTooLarge },
-  { transport: "browser", locale: "en", message: workspaceEnglish.DocTooLarge },
-  { transport: "browser", locale: "zh-Hans", message: workspaceChinese.DocTooLarge },
+  { transport: "native", locale: "en", message: libraryEnglish.DocTooLarge },
+  { transport: "native", locale: "zh-Hans", message: libraryChinese.DocTooLarge },
+  { transport: "browser", locale: "en", message: libraryEnglish.DocTooLarge },
+  { transport: "browser", locale: "zh-Hans", message: libraryChinese.DocTooLarge },
 ] as const)("shows the localized size refusal for a $transport selection in $locale", async ({ transport, locale, message }) => {
   chooseLocale(locale);
   if (transport === "native") {

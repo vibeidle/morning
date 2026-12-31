@@ -5,9 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
 import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { fieldHeaders, gridNode, tableFixture } from "@/test/row-fixtures";
-import type { Table, View } from "@/lib/workspace-rows";
+import type { Table, View } from "@/lib/library-rows";
 import { TableCoreGrid } from "./grid";
 import { ok, registerGridTestHooks, setup, windowReply } from "./__fixtures__/grid-test-helpers";
 
@@ -248,7 +248,7 @@ describe("P0-C: single-row 44px topbar and unified 300px View Settings popover",
     const settingsPatches: Record<string, unknown>[] = [];
     const basePatch = vi.mocked(client.PATCH).getMockImplementation()! as (endpoint: string, options: unknown) => Promise<unknown>;
     vi.mocked(client.PATCH).mockImplementation(async (endpoint: string, options: unknown) => {
-      if (endpoint === "/api/v1/workspace/tables/{id}") {
+      if (endpoint === "/api/v1/library/tables/{id}") {
         const body = (options as { body: Record<string, unknown> }).body;
         settingsPatches.push(body);
         table.recordPage = body.recordPage as Table["recordPage"];

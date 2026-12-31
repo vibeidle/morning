@@ -4,11 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvidencePeekProvider } from "@/components/evidence-peek";
-import { DocumentEditor } from "@/components/workspace/document";
+import { DocumentEditor } from "@/components/library/document";
 import { ApiError, client } from "@/lib/api";
-import type { FieldInfo, Row, Table, Update } from "@/lib/workspace-rows";
+import type { FieldInfo, Row, Table, Update } from "@/lib/library-rows";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { fieldHeaders, gridNode, tableFixture } from "@/test/row-fixtures";
 import { TableCoreGrid } from "./grid";
 
@@ -77,7 +77,7 @@ function setupShortcutsGrid(options?: {
         pagination: { has_more_before: false, has_more_after: false },
       });
     }
-    if (path === "/api/v1/workspace/tables/{id}/rows/window") {
+    if (path === "/api/v1/library/tables/{id}/rows/window") {
       return ok({
         tableID: table.id,
         viewID: table.defaultView.view.id,

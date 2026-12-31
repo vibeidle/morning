@@ -96,7 +96,7 @@ export function isActionMountAccepted(
 export function canAccessPluginViews(user: Principal | null | undefined, isAdminFlag?: boolean): boolean {
   if (isAdminFlag || user?.admin) return true;
   if (!user) return false;
-  return Boolean(user.workspaceRead || user.allChannels || (user.channelPermissions?.length ?? 0) > 0);
+  return Boolean(user.libraryRead || user.allChannels || (user.channelPermissions?.length ?? 0) > 0);
 }
 
 /** Reads the cached principal directly from QueryClient without requiring additional auth-mock exports. */

@@ -40,8 +40,8 @@ type Harness = {
   scrollToLatestSpy: ReturnType<typeof vi.fn>;
   navigateToSessionSpy: ReturnType<typeof vi.fn>;
   saveMessageSpy: ReturnType<typeof vi.fn>;
-  patchWorkspaceRunningSpy: ReturnType<typeof vi.fn>;
-  refreshWorkspaceSpy: ReturnType<typeof vi.fn>;
+  patchLibraryRunningSpy: ReturnType<typeof vi.fn>;
+  refreshLibrarySpy: ReturnType<typeof vi.fn>;
   onBotSessionCreatedSpy: ReturnType<typeof vi.fn>;
   onGeneralSessionCreatedSpy: ReturnType<typeof vi.fn>;
   onStreamSettledSpy: ReturnType<typeof vi.fn>;
@@ -131,8 +131,8 @@ function createHarness(overrides?: {
   const scrollToLatestSpy = vi.fn();
   const navigateToSessionSpy = vi.fn();
   const saveMessageSpy = vi.fn();
-  const patchWorkspaceRunningSpy = vi.fn();
-  const refreshWorkspaceSpy = vi.fn();
+  const patchLibraryRunningSpy = vi.fn();
+  const refreshLibrarySpy = vi.fn();
   const onBotSessionCreatedSpy = vi.fn();
   const onGeneralSessionCreatedSpy = vi.fn();
   const onStreamSettledSpy = vi.fn();
@@ -162,8 +162,8 @@ function createHarness(overrides?: {
         scrollToLatest: scrollToLatestSpy,
         navigateToSession: navigateToSessionSpy,
         saveMessage: saveMessageSpy,
-        patchWorkspaceRunning: patchWorkspaceRunningSpy,
-        refreshWorkspace: refreshWorkspaceSpy,
+        patchLibraryRunning: patchLibraryRunningSpy,
+        refreshLibrary: refreshLibrarySpy,
         onBotSessionCreated: onBotSessionCreatedSpy,
         onGeneralSessionCreated: onGeneralSessionCreatedSpy,
         onStreamSettled: onStreamSettledSpy,
@@ -195,8 +195,8 @@ function createHarness(overrides?: {
     scrollToLatestSpy,
     navigateToSessionSpy,
     saveMessageSpy,
-    patchWorkspaceRunningSpy,
-    refreshWorkspaceSpy,
+    patchLibraryRunningSpy,
+    refreshLibrarySpy,
     onBotSessionCreatedSpy,
     onGeneralSessionCreatedSpy,
     onStreamSettledSpy,
@@ -336,7 +336,7 @@ describe("ChatTurnCoordinator", () => {
     await h.coordinator.steerQueued(later!.id);
 
     expect(h.notifyErrorSpy).not.toHaveBeenCalled();
-    expect(h.refreshWorkspaceSpy).not.toHaveBeenCalled();
+    expect(h.refreshLibrarySpy).not.toHaveBeenCalled();
     expect(h.coordinator.getSnapshot().queue.map((item) => item.id)).toEqual([later!.id, older!.id]);
     expect(h.coordinator.getSnapshot().queue[0]).toMatchObject({
       id: later!.id,
@@ -351,7 +351,7 @@ describe("ChatTurnCoordinator", () => {
     await h.coordinator.steer({ content: "urgent steer", media: [], permissionMode: "standard" });
 
     expect(h.notifyErrorSpy).not.toHaveBeenCalled();
-    expect(h.refreshWorkspaceSpy).not.toHaveBeenCalled();
+    expect(h.refreshLibrarySpy).not.toHaveBeenCalled();
     expect(h.coordinator.getSnapshot().pending).toBeUndefined();
     expect(h.coordinator.getSnapshot().queue.map((item) => item.content)).toEqual([
       "urgent steer",

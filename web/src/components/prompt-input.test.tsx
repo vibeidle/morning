@@ -94,7 +94,7 @@ describe("PromptInput", () => {
         id: "bot_east",
         slug: "客服-华东",
         name: "客服[华东]",
-        description: "负责华东大区重点客户，参考 @[客户手册](workspace://topic/客户手册)",
+        description: "负责华东大区重点客户，参考 @[客户手册](library://topic/客户手册)",
         avatar: "",
         enabled: true,
         model: "",
@@ -145,7 +145,7 @@ describe("PromptInput", () => {
           ],
         });
       }
-      if (path === "/api/v1/workspace/nodes") {
+      if (path === "/api/v1/library/nodes") {
         return ok([{ id: "node_1", name: "客服规程", path: "/规程/客服规程", kind: "document" }]);
       }
       return ok({ items: [] });
@@ -179,7 +179,7 @@ describe("PromptInput", () => {
     expect(options[0].textContent).toContain("客户支持");
     expect(options[1].textContent).toContain("客服[华东]");
     expect(options[1].textContent).toContain("负责华东大区重点客户，参考 @客户手册");
-    expect(options[1].textContent).not.toContain("workspace://");
+    expect(options[1].textContent).not.toContain("library://");
     expect(options[2].textContent).toContain("Alice");
 
     fireEvent.keyDown(editor, { key: "ArrowDown" });
@@ -345,7 +345,7 @@ describe("PromptInput", () => {
     try {
       const { PromptInput: SuspendedPromptInput } = await import("@/components/prompt-input");
       const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      const rawValue = "依据 @[客户手册](workspace://topic/客户手册)\n\n咨询 @[客服华东](morning://bots/bot_east)";
+      const rawValue = "依据 @[客户手册](library://topic/客户手册)\n\n咨询 @[客服华东](morning://bots/bot_east)";
 
       const { container, rerender } = render(
         <QueryClientProvider client={query}>
@@ -361,7 +361,7 @@ describe("PromptInput", () => {
       const fallback = container.querySelector<HTMLElement>("[data-prompt-input-fallback]");
       expect(fallback).not.toBeNull();
       expect(fallback?.textContent).toBe("依据 @客户手册\n\n咨询 @客服华东");
-      expect(fallback?.textContent).not.toContain("workspace://");
+      expect(fallback?.textContent).not.toContain("library://");
       expect(fallback?.textContent).not.toContain("morning://");
       expect(fallback?.className).toContain("whitespace-pre-wrap");
 

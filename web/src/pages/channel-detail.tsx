@@ -41,7 +41,7 @@ import { listReplacementCandidates, resolveReplacement, useServerReplacementOrde
 import { extractViewRouteState, useHostLayout, type ViewTarget } from "@/lib/plugin-session";
 import { pluginListQuery } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
-import { formatIdentityURI } from "@/lib/workspace";
+import { formatIdentityURI } from "@/lib/library";
 import { channelsText } from "@/locales/channels";
 import { entitiesText } from "@/locales/entities";
 import { formatMessage } from "@/locales/format-message";

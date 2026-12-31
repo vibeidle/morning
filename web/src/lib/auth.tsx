@@ -1,8 +1,8 @@
 import { QueryClientContext, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useCallback, useContext, useEffect, useSyncExternalStore } from "react";
-import { ApiError, canViewWorkspacePlugins, client, unwrap, type Principal } from "./api";
-export { canViewWorkspacePlugins };
+import { ApiError, canViewLibraryPlugins, client, unwrap, type Principal } from "./api";
+export { canViewLibraryPlugins };
 import { hasLocalAdministrator } from "./bridge";
 
 export const meKey = ["me"] as const;

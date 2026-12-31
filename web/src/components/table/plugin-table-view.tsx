@@ -7,9 +7,9 @@ import { Skeleton } from "@/components/ui/display";
 import { useOptionalAdmin } from "@/lib/auth";
 import { useHostLayout, type PluginViewContext, type ViewTarget } from "@/lib/plugin-session";
 import { canAccessPluginViews, isPanelMountAccepted, localizePluginTitle, useCachedMePrincipal, useVisiblePluginCatalog } from "@/lib/plugins";
-import type { Table, View } from "@/lib/workspace-rows";
+import type { Table, View } from "@/lib/library-rows";
 import { useLocale } from "@/locales/runtime";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 
 export interface PluginTableViewProps {
   table: Table;
@@ -20,7 +20,7 @@ export interface PluginTableViewProps {
 }
 
 /**
- * PluginTableView mounts a `slot: "table.view"` plugin panel inside the main workspace canvas
+ * PluginTableView mounts a `slot: "table.view"` plugin panel inside the main library canvas
  * via SandboxedViewRuntime (backed by PluginViewPool). Eligible non-admins load workspace-visible
  * panels in read-only mode and auto-fallback when a view targets an admin-only plugin.
  */

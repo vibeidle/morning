@@ -59,7 +59,7 @@ import { sessionPayloadOf } from "@/lib/session-payload";
 import { buildTimelineRows } from "@/lib/timeline";
 import { useTransientFlag } from "@/lib/use-transient-flag";
 import { cn, compareTime, formatDateTime, formatRelative } from "@/lib/utils";
-import { formatIdentityURI } from "@/lib/workspace";
+import { formatIdentityURI } from "@/lib/library";
 import { channelsText } from "@/locales/channels";
 import { chatText } from "@/locales/chat";
 import { conversationText } from "@/locales/conversation";
@@ -68,7 +68,7 @@ import { liveCopy } from "@/locales/operations-copy";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
 import { shared } from "@/locales/shared";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 type LightboxHostState = {
   items: LightboxMediaItem[];

@@ -6,7 +6,7 @@ import { useOptionalAdmin } from "@/lib/auth";
 import { DEFAULT_HANDSHAKE_TIMEOUT_MS, useHostLayout, type PluginViewContext } from "@/lib/plugin-session";
 import { canAccessPluginViews, isPanelMountAccepted, localizePluginTitle, useCachedMePrincipal, useVisiblePluginCatalog } from "@/lib/plugins";
 import { useLocale } from "@/locales/runtime";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 
 interface ResolvedRecordPanel {
   key: string;

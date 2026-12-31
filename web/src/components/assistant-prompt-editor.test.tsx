@@ -16,12 +16,12 @@ afterEach(() => {
 });
 
 describe("AssistantPromptEditor document serialization", () => {
-  it("round-trips plain text, multiline breaks, contact/group morning:// mentions, and encoded workspace:// mentions losslessly", () => {
+  it("round-trips plain text, multiline breaks, contact/group morning:// mentions, and encoded library:// mentions losslessly", () => {
     const metadata: PromptMentionMetadataLookup = (uri) => {
       if (uri === "morning://channels/work/contacts/alice") {
         return { kind: "contact", avatarURL: "media://file_0000000000e008000000000001", channelID: "work", sourceID: "alice" };
       }
-      if (uri === "workspace://Design/Overview") {
+      if (uri === "library://Design/Overview") {
         return { kind: "directory" };
       }
       return undefined;
@@ -32,7 +32,8 @@ describe("AssistantPromptEditor document serialization", () => {
       "Hello world",
       "Line 1\nLine 2\n\nLine 4",
       "Check @[Alice Chen](morning://channels/work/contacts/alice) and @[Morning Design](morning://channels/work/groups/design) ",
-      "Review @[Q4 Plan v2](workspace://Projects/Q4%20Plan%20%28v2%29.md) in @[Overview](workspace://Design/Overview)\nNext line with @[Metrics](workspace://KPIs/Weekly.data)",
+      "Review @[Q4 Plan v2](library://Projects/Q4%20Plan%20%28v2%29.md) in @[Overview](library://Design/Overview)\nNext line with @[Metrics](library://KPIs/Weekly.data)",
+      "Legacy historical mention @[Old Note](workspace://Archive/Old%20Note.md) parses cleanly",
       "Keep literal @[not a uri](https://example.com) and @plain untouched",
     ];
 
@@ -42,7 +43,7 @@ describe("AssistantPromptEditor document serialization", () => {
     }
 
     const doc = parsePromptText(
-      "Hi @[Alice Chen](morning://channels/work/contacts/alice) @[Overview](workspace://Design/Overview)",
+      "Hi @[Alice Chen](morning://channels/work/contacts/alice) @[Overview](library://Design/Overview)",
       metadata,
     );
     const mentions: Array<{ kind: string; avatarURL: string; label: string; uri: string }> = [];
@@ -67,7 +68,7 @@ describe("AssistantPromptEditor document serialization", () => {
         kind: "directory",
         avatarURL: "",
         label: "Overview",
-        uri: "workspace://Design/Overview",
+        uri: "library://Design/Overview",
       },
     ]);
   });
@@ -82,20 +83,20 @@ describe("AssistantPromptEditor interactive behavior", () => {
       if (uri === "morning://channels/work/groups/design") {
         return { channelID: "work", sourceID: "design", kind: "group" };
       }
-      if (uri === "workspace://Projects/Folder") {
+      if (uri === "library://Projects/Folder") {
         return { kind: "directory" };
       }
-      if (uri === "workspace://Projects/Metrics.data") {
+      if (uri === "library://Projects/Metrics.data") {
         return { kind: "table" };
       }
-      if (uri === "workspace://Projects/Dashboard") {
+      if (uri === "library://Projects/Dashboard") {
         return { kind: "dashboard" };
       }
       return undefined;
     };
 
     const initial =
-      "Ask @[Alice Chen](morning://channels/work/contacts/alice) in @[Morning Design](morning://channels/work/groups/design) about @[Q4 Plan v2](workspace://Projects/Q4%20Plan%20%28v2%29.md), @[Folder](workspace://Projects/Folder), @[Metrics](workspace://Projects/Metrics.data), and @[Overview](workspace://Projects/Dashboard)";
+      "Ask @[Alice Chen](morning://channels/work/contacts/alice) in @[Morning Design](morning://channels/work/groups/design) about @[Q4 Plan v2](library://Projects/Q4%20Plan%20%28v2%29.md), @[Folder](library://Projects/Folder), @[Metrics](library://Projects/Metrics.data), and @[Overview](library://Projects/Dashboard)";
 
     render(
       <AssistantPromptEditor
@@ -110,7 +111,7 @@ describe("AssistantPromptEditor interactive behavior", () => {
     const textbox = screen.getByRole("textbox", { name: "Message" });
     expect(textbox.getAttribute("aria-multiline")).toBe("true");
     expect(textbox.textContent).not.toContain("morning://");
-    expect(textbox.textContent).not.toContain("workspace://");
+    expect(textbox.textContent).not.toContain("library://");
 
     const pills = textbox.querySelectorAll<HTMLElement>("[data-mention-pill]");
     expect(pills).toHaveLength(6);
@@ -252,7 +253,7 @@ describe("AssistantPromptEditor interactive behavior", () => {
     const textbox = screen.getByRole("textbox", { name: "Message" });
 
     const pastedMarkdown =
-      "Check @[Alice Chen](morning://channels/work/contacts/alice) and @[Q4 Plan v2](workspace://Projects/Q4%20Plan%20%28v2%29.md)";
+      "Check @[Alice Chen](morning://channels/work/contacts/alice) and @[Q4 Plan v2](library://Projects/Q4%20Plan%20%28v2%29.md)";
     const textPaste = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(textPaste, "clipboardData", {
       value: {
@@ -264,7 +265,7 @@ describe("AssistantPromptEditor interactive behavior", () => {
 
     expect(textbox.querySelectorAll("[data-mention-pill]")).toHaveLength(2);
     expect(textbox.textContent).not.toContain("morning://");
-    expect(textbox.textContent).not.toContain("workspace://");
+    expect(textbox.textContent).not.toContain("library://");
     expect(latest).toBe(pastedMarkdown);
     expect(ref.current!.getClipboardText()).toBe(pastedMarkdown);
 
@@ -358,7 +359,7 @@ describe("AssistantPromptEditor interactive behavior", () => {
     expect(latest).toBe("prefix @[unfinished then ");
 
     const complex =
-      "@[Alice](morning://channels/work/contacts/alice)@[Bob](morning://channels/work/contacts/bob)\n@[unfinished\n@[Q4 Plan v2](workspace://Projects/Q4%20Plan%20%28v2%29.md)";
+      "@[Alice](morning://channels/work/contacts/alice)@[Bob](morning://channels/work/contacts/bob)\n@[unfinished\n@[Q4 Plan v2](library://Projects/Q4%20Plan%20%28v2%29.md)";
     act(() => {
       ref.current!.setText(complex);
     });

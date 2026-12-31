@@ -201,7 +201,7 @@ export function riskHint(level: PluginRiskLevel): string {
 }
 
 export function hostPageLabel(target: string): string {
-  if (target === "workspace") return pt("HostPageWorkspace");
+  if (target === "library") return pt("HostPageLibrary");
   if (target === "entities") return pt("HostPageEntities");
   if (target.startsWith("channel:")) {
     return formatMessage(pt("HostPageChannel"), { channel: target.slice("channel:".length) });

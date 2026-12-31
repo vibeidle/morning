@@ -130,7 +130,7 @@ export const pluginsEnglish = {
   PermReplacesHost: "Replace {target} page",
 
   // Host pages, slots, hooks
-  HostPageWorkspace: "Library",
+  HostPageLibrary: "Library",
   HostPageEntities: "People",
   HostPageChannel: "{channel} channel",
   SlotChannelAside: "Channel sidebar",
@@ -763,7 +763,7 @@ export const pluginsChinese: Record<keyof typeof pluginsEnglish, string> = {
   PermReplacesHost: "替换{target}页面",
 
   // Host pages, slots, hooks
-  HostPageWorkspace: "资料库",
+  HostPageLibrary: "资料库",
   HostPageEntities: "人物",
   HostPageChannel: "{channel} 通道",
   SlotChannelAside: "会话侧栏",

@@ -85,7 +85,7 @@ describe("morning design & router ESLint rules", () => {
     for (const owner of [
       "web/src/components/layout/page.tsx",
       "web/src/pages/login.tsx",
-      "web/src/pages/workspace.tsx",
+      "web/src/pages/library.tsx",
     ]) {
       expect(await lintRule(sample, owner, ruleId)).toEqual([]);
     }

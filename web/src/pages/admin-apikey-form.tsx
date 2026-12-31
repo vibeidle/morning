@@ -74,7 +74,7 @@ type APIKeyFormValues = {
   channelPermissions: APIKey["channelPermissions"];
   morningAccess: boolean;
   channelAccess: boolean;
-  workspaceRead: boolean;
+  libraryRead: boolean;
   admin: boolean;
   externalURL: string;
 };
@@ -90,7 +90,7 @@ function valuesFromAPIKey(apiKey: APIKey | undefined, defaultPreset: APIKeyPrese
     channelPermissions: apiKey?.channelPermissions ?? [],
     morningAccess: editing ? Boolean(apiKey?.morningAccess) : defaultPreset === "device_link",
     channelAccess: editing ? Boolean(apiKey?.channelAccess) : defaultPreset === "channel_register",
-    workspaceRead: apiKey?.workspaceRead ?? false,
+    libraryRead: apiKey?.libraryRead ?? false,
     admin: apiKey?.admin ?? false,
     externalURL: "",
   };
@@ -114,7 +114,7 @@ function sameFormValues(a: APIKeyFormValues, b: APIKeyFormValues): boolean {
     sameChannelPermissions(a.channelPermissions, b.channelPermissions) &&
     a.morningAccess === b.morningAccess &&
     a.channelAccess === b.channelAccess &&
-    a.workspaceRead === b.workspaceRead &&
+    a.libraryRead === b.libraryRead &&
     a.admin === b.admin &&
     a.externalURL.trim() === b.externalURL.trim()
   );
@@ -155,7 +155,7 @@ function APIKeyForm({
     channelPermissions,
     morningAccess,
     channelAccess,
-    workspaceRead,
+    libraryRead,
     admin,
     externalURL,
   } = values;
@@ -176,7 +176,7 @@ function APIKeyForm({
     updateValues((prev) => ({ ...prev, channelPermissions: next }));
   const setMorningAccess = (next: boolean) => updateValues((prev) => ({ ...prev, morningAccess: next }));
   const setChannelAccess = (next: boolean) => updateValues((prev) => ({ ...prev, channelAccess: next }));
-  const setWorkspaceRead = (next: boolean) => updateValues((prev) => ({ ...prev, workspaceRead: next }));
+  const setLibraryRead = (next: boolean) => updateValues((prev) => ({ ...prev, libraryRead: next }));
   const setAdmin = (next: boolean) => updateValues((prev) => ({ ...prev, admin: next }));
   const setExternalURL = (next: string) => updateValues((prev) => ({ ...prev, externalURL: next }));
 
@@ -197,7 +197,7 @@ function APIKeyForm({
           allReadOnly: true,
           morningAccess: true,
           channelAccess: false,
-          workspaceRead: false,
+          libraryRead: false,
         };
       }
       if (next === "channel_register") {
@@ -210,7 +210,7 @@ function APIKeyForm({
           channelPermissions: [],
           morningAccess: false,
           channelAccess: true,
-          workspaceRead: false,
+          libraryRead: false,
         };
       }
       return { ...prev, preset: next };
@@ -228,7 +228,7 @@ function APIKeyForm({
     (effectivePreset === "device_link"
       ? !hasChannelGrant && !morningAccess
       : effectivePreset === "custom"
-        ? !admin && !hasChannelGrant && !morningAccess && !channelAccess && !workspaceRead
+        ? !admin && !hasChannelGrant && !morningAccess && !channelAccess && !libraryRead
         : false);
 
   const buildPermissions = () => {
@@ -240,7 +240,7 @@ function APIKeyForm({
         channelPermissions: [],
         channelAccess: true,
         morningAccess: false,
-        workspaceRead: false,
+        libraryRead: false,
       };
     }
     if (admin) {
@@ -251,7 +251,7 @@ function APIKeyForm({
         channelPermissions: [],
         channelAccess: false,
         morningAccess: false,
-        workspaceRead: false,
+        libraryRead: false,
       };
     }
     return {
@@ -261,7 +261,7 @@ function APIKeyForm({
       channelPermissions: scope === "selected" ? channelPermissions : [],
       channelAccess: effectivePreset === "device_link" ? false : channelAccess,
       morningAccess,
-      workspaceRead: effectivePreset === "device_link" ? false : workspaceRead,
+      libraryRead: effectivePreset === "device_link" ? false : libraryRead,
     };
   };
 
@@ -643,14 +643,14 @@ function APIKeyForm({
                       }
                     />
                     <SettingsSwitchRow
-                      title={copy.allowWorkspaceRead}
-                      description={copy.workspaceReadHint}
+                      title={copy.allowLibraryRead}
+                      description={copy.libraryReadHint}
                       control={
                         <Switch
-                          aria-label={copy.allowWorkspaceRead}
-                          checked={workspaceRead}
+                          aria-label={copy.allowLibraryRead}
+                          checked={libraryRead}
                           disabled={fromEnv || save.isPending}
-                          onCheckedChange={(checked) => setWorkspaceRead(Boolean(checked))}
+                          onCheckedChange={(checked) => setLibraryRead(Boolean(checked))}
                         />
                       }
                     />

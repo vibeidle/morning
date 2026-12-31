@@ -3,7 +3,7 @@ import { assistantChinese } from "../src/locales/assistant";
 import { channelsChinese } from "../src/locales/channels";
 import { chatChinese } from "../src/locales/chat";
 import { formatMessage } from "../src/locales/format-message";
-import { workspaceChinese as labels } from "../src/locales/workspace";
+import { libraryChinese as labels } from "../src/locales/library";
 import { MODEL_URL } from "./env";
 import { emitSource, login, uniq } from "./helpers";
 

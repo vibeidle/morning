@@ -18,7 +18,7 @@ import {
 import { channelLabel } from "@/lib/channels";
 import { archiveReasonLabel, entityKeys, formatDirectoryChannelContext, resolveEntityMemberKey } from "@/lib/entities";
 import { isRemoteConnected, remotesListQuery } from "@/lib/remotes";
-import { parseIdentityReference } from "@/lib/workspace";
+import { parseIdentityReference } from "@/lib/library";
 import { entitiesText } from "@/locales/entities";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";

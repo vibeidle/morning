@@ -10,7 +10,7 @@ import { adminStorageChinese, adminStorageEnglish } from "./admin-storage";
 import { remotesChinese, remotesEnglish } from "./remotes";
 import { sharedChinese, sharedEnglish } from "./shared";
 import { pluginsEnglish, pluginsChinese } from "./plugins";
-import { workspaceChinese, workspaceEnglish } from "./workspace";
+import { libraryChinese, libraryEnglish } from "./library";
 import { mcpChinese, mcpEnglish } from "./mcp";
 import { modelsChinese, modelsEnglish } from "./models";
 import { skillsChinese, skillsEnglish } from "./skills";
@@ -226,7 +226,7 @@ function findOrphanLocaleKeys(): string[] {
         );
         if (keyProp) {
           for (const key of stringLiteralsOf(checker.getTypeAtLocation(keyProp.initializer))) {
-            if (catalogMap.get("workspace.ts")?.keys.has(key)) catalogMap.get("workspace.ts")!.used.add(key);
+            if (catalogMap.get("library.ts")?.keys.has(key)) catalogMap.get("library.ts")!.used.add(key);
           }
         }
       }
@@ -275,7 +275,7 @@ function findOrphanLocaleKeys(): string[] {
 }
 
 const catalogs = [
-  ["workspace", workspaceEnglish, workspaceChinese],
+  ["library", libraryEnglish, libraryChinese],
   ["plugins", pluginsEnglish, pluginsChinese],
   ["shared", sharedEnglish, sharedChinese],
   ["admin system", adminSystemEnglish, adminSystemChinese],
@@ -311,71 +311,71 @@ it.each(catalogs)("keeps %s catalog keys, structure and placeholders in sync", (
 
 it("uses glossary Chinese Library terminology and prototype English Code labels", () => {
   for (const key of ["ShellLibrary", "OpenLibrary", "CreationReceiptMissing", "LibraryEmpty", "PreviewCut"] as const) {
-    expect(workspaceChinese[key]).toContain("资料");
+    expect(libraryChinese[key]).toContain("资料");
   }
-  expect(workspaceChinese.ShellLibrary).toBe("资料库");
-  expect(workspaceChinese.ShellLibraryGroup).toBe("资料");
+  expect(libraryChinese.ShellLibrary).toBe("资料库");
+  expect(libraryChinese.ShellLibraryGroup).toBe("资料");
   expect(sharedChinese.automationArguments).toBe("资料参数");
   expect(sharedEnglish.automationArguments).toBe("Library arguments");
-  expect(workspaceEnglish.DocCodeBlock).toBe("Code");
-  expect(workspaceEnglish.DocInlineCode).toBe("Code");
-  expect(workspaceChinese.DocCodeBlock).toBe("代码块");
+  expect(libraryEnglish.DocCodeBlock).toBe("Code");
+  expect(libraryEnglish.DocInlineCode).toBe("Code");
+  expect(libraryChinese.DocCodeBlock).toBe("代码块");
 });
 
 it("references every locale catalog key from production source code", () => {
   expect(findOrphanLocaleKeys()).toEqual([]);
 }, 90_000);
 
-it("keeps diagnostic-bearing workspace.* codes out of the error dictionary while retaining fixed state/conflict codes", () => {
+it("keeps diagnostic-bearing library.* codes out of the error dictionary while retaining fixed state/conflict codes", () => {
   const diagnosticCodes = [
-    "workspace.invalid_field",
-    "workspace.invalid_value",
-    "workspace.invalid_config",
-    "workspace.invalid_date",
-    "workspace.invalid_number",
-    "workspace.invalid_reference",
-    "workspace.invalid_json",
-    "workspace.invalid_cursor",
-    "workspace.unknown_field",
-    "workspace.unknown_option",
-    "workspace.out_of_range",
-    "workspace.limit_exceeded",
-    "workspace.unsupported_operation",
-    "workspace.unsupported_operator",
-    "workspace.read_only_field",
-    "workspace.duplicate_field",
-    "workspace.duplicate_value",
-    "workspace.view_needs_repair",
-    "workspace.not_found",
-    "workspace.storage_error",
+    "library.invalid_field",
+    "library.invalid_value",
+    "library.invalid_config",
+    "library.invalid_date",
+    "library.invalid_number",
+    "library.invalid_reference",
+    "library.invalid_json",
+    "library.invalid_cursor",
+    "library.unknown_field",
+    "library.unknown_option",
+    "library.out_of_range",
+    "library.limit_exceeded",
+    "library.unsupported_operation",
+    "library.unsupported_operator",
+    "library.read_only_field",
+    "library.duplicate_field",
+    "library.duplicate_value",
+    "library.view_needs_repair",
+    "library.not_found",
+    "library.storage_error",
   ];
   for (const code of diagnosticCodes) {
     expect(Object.hasOwn(errorsEnglish, code)).toBe(false);
     expect(Object.hasOwn(errorsChinese, code)).toBe(false);
   }
 
-  const fixedWorkspaceCodes = [
-    "workspace.etag_conflict",
-    "workspace.cell_conflict",
-    "workspace.schema_changed",
-    "workspace.force_required",
-    "workspace.path_conflict",
-    "workspace.idempotency_conflict",
-    "workspace.key_conflict",
-    "workspace.count_mismatch",
-    "workspace.reference_in_use",
-    "workspace.cursor_stale",
-    "workspace.last_view",
-    "workspace.requires_atomic_patch",
-    "workspace.context_required",
-    "workspace.ambiguous_context",
-    "workspace.context_not_found",
-    "workspace.ambiguous_match",
-    "workspace.canceled",
-    "workspace.expired_request",
-    "workspace.permission_denied",
+  const fixedLibraryCodes = [
+    "library.etag_conflict",
+    "library.cell_conflict",
+    "library.schema_changed",
+    "library.force_required",
+    "library.path_conflict",
+    "library.idempotency_conflict",
+    "library.key_conflict",
+    "library.count_mismatch",
+    "library.reference_in_use",
+    "library.cursor_stale",
+    "library.last_view",
+    "library.requires_atomic_patch",
+    "library.context_required",
+    "library.ambiguous_context",
+    "library.context_not_found",
+    "library.ambiguous_match",
+    "library.canceled",
+    "library.expired_request",
+    "library.permission_denied",
   ] as const;
-  for (const code of fixedWorkspaceCodes) {
+  for (const code of fixedLibraryCodes) {
     expect(errorsEnglish[code]).toBeTruthy();
     expect(errorsChinese[code]).toBeTruthy();
   }

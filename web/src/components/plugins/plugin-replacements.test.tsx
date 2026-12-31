@@ -26,7 +26,7 @@ import {
 } from "@/lib/plugin-replacements";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 import ChannelDetailPage from "@/pages/channel-detail";
 import { PluginViewPage } from "@/pages/plugins";
 
@@ -86,7 +86,7 @@ const sessionState: { user?: Principal; isAdmin: boolean } = {
     allChannelsReadOnly: false,
     channelAccess: true,
     morningAccess: true,
-    workspaceRead: false,
+    libraryRead: false,
     channelPermissions: [],
   },
   isAdmin: true,
@@ -138,7 +138,8 @@ describe("ui.pages[].replaces closed registry, precedence, and escape hatch", ()
     expect(isValidReplacementTarget("channel:discord")).toBe(true);
     expect(isValidReplacementTarget("channel:slack_v2-beta")).toBe(true);
     expect(isValidReplacementTarget("entities")).toBe(true);
-    expect(isValidReplacementTarget("workspace")).toBe(true);
+    expect(isValidReplacementTarget("library")).toBe(true);
+    expect(isValidReplacementTarget("workspace")).toBe(false);
 
     for (const invalid of [
       "",
@@ -153,7 +154,7 @@ describe("ui.pages[].replaces closed registry, precedence, and escape hatch", ()
       "channel:Discord",
       "channel:foo/bar",
       "entities/ent_1",
-      "workspace/doc",
+      "library/doc",
       "uploads",
     ]) {
       expect(isValidReplacementTarget(invalid)).toBe(false);
@@ -167,12 +168,12 @@ describe("ui.pages[].replaces closed registry, precedence, and escape hatch", ()
     ]);
     const beta = makePlugin("beta-view", SHA_B, [
       { id: "main", title: "Beta Discord", replaces: "channel:discord" },
-      { id: "ws", title: "Beta Workspace", replaces: "workspace" },
+      { id: "ws", title: "Beta Library", replaces: "library" },
     ]);
 
     expect(resolveReplacement([alpha, beta], "channel:discord", "en", false)).toBeNull();
     expect(resolveReplacement([alpha, beta], "entities", "en", false)).toBeNull();
-    expect(resolveReplacement([alpha, beta], "workspace", "en", false)).toBeNull();
+    expect(resolveReplacement([alpha, beta], "library", "en", false)).toBeNull();
     expect(groupAllReplacementCandidates([alpha, beta], "en", false)).toEqual([]);
 
     const initial = listReplacementCandidates([beta, alpha], "channel:discord", "en", true, {});
@@ -181,7 +182,7 @@ describe("ui.pages[].replaces closed registry, precedence, and escape hatch", ()
       "alpha-view",
     );
     expect(resolveReplacement([alpha, beta], "entities", "en", true)?.pluginName).toBe("alpha-view");
-    expect(resolveReplacement([alpha, beta], "workspace", "en", true)?.pluginName).toBe("beta-view");
+    expect(resolveReplacement([alpha, beta], "library", "en", true)?.pluginName).toBe("beta-view");
 
     const patchSpy = vi.spyOn(client, "PATCH").mockResolvedValue(
       ok({
@@ -509,10 +510,10 @@ describe("ui.pages[].replaces closed registry, precedence, and escape hatch", ()
     expect((router.state.location.search as Record<string, unknown>).view).toBe("detail");
   });
 
-  it("keeps replaced /entities and /workspace pages on their host routes on ui.setRoute", async () => {
+  it("keeps replaced /entities and /library pages on their host routes on ui.setRoute", async () => {
     for (const host of [
       { target: "entities" as const, path: "/entities", pageID: "ent", title: "Alpha Entities", routeHost: { kind: "entities" as const } },
-      { target: "workspace" as const, path: "/workspace", pageID: "ws", title: "Alpha Workspace", routeHost: { kind: "workspace" as const } },
+      { target: "library" as const, path: "/library", pageID: "ws", title: "Alpha Library", routeHost: { kind: "library" as const } },
     ]) {
       const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       const candidate = {
@@ -798,7 +799,7 @@ describe("ui.pages[].replaces closed registry, precedence, and escape hatch", ()
     });
     const routeB = createRoute({
       getParentRoute: () => rootRoute,
-      path: "/workspace",
+      path: "/library",
       component: () => <div data-testid="route-b">B</div>,
     });
     const routeChannel = createRoute({
@@ -822,7 +823,7 @@ describe("ui.pages[].replaces closed registry, precedence, and escape hatch", ()
     const rendersAtRest = hookRenders;
 
     await act(async () => {
-      await router.navigate({ to: "/workspace" });
+      await router.navigate({ to: "/library" });
     });
     await screen.findByTestId("route-b");
     expect(hookRenders).toBe(rendersAtRest);

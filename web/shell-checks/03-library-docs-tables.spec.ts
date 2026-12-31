@@ -1,12 +1,12 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { formatMessage } from "../src/locales/format-message";
-import { workspaceEnglish as labels } from "../src/locales/workspace";
+import { libraryEnglish as labels } from "../src/locales/library";
 import { ADMIN_KEY, apiJSON, loginAsAdmin } from "./helpers";
 import { requestID } from "./request-id";
 
 test.use({ locale: "en-US", reducedMotion: "reduce" });
 
-type WorkspaceFixture = {
+type LibraryFixture = {
   root: string;
   projects: string;
   notes: string;
@@ -22,7 +22,7 @@ type WorkspaceFixture = {
   taskRows: string[];
 };
 
-async function seedWorkspace(request: APIRequestContext): Promise<WorkspaceFixture> {
+async function seedLibrary(request: APIRequestContext): Promise<LibraryFixture> {
   const suffix = requestID().slice(-8);
   const root = `/Journey03-${suffix}`;
   const projects = `${root}/Projects`;
@@ -32,7 +32,7 @@ async function seedWorkspace(request: APIRequestContext): Promise<WorkspaceFixtu
   const draftNotePath = `${notes}/Draft note.md`;
   const searchNeedle = `uniqueBodyNeedle${suffix}`;
 
-  const patchRes = await request.post("/api/v1/workspace/files/apply-patch", {
+  const patchRes = await request.post("/api/v1/library/files/apply-patch", {
     headers: { Authorization: `Bearer ${ADMIN_KEY}`, "Content-Type": "text/plain" },
     data: [
       "*** Begin Patch",
@@ -45,7 +45,7 @@ async function seedWorkspace(request: APIRequestContext): Promise<WorkspaceFixtu
       `*** Add File: ${draftNotePath}`,
       `+First draft body with ${searchNeedle}`,
       `*** Add File: ${handbookPath}`,
-      "+Design guidelines for the workspace journey.",
+      "+Design guidelines for the library journey.",
       "*** End Patch",
       "",
     ].join("\n"),
@@ -54,7 +54,7 @@ async function seedWorkspace(request: APIRequestContext): Promise<WorkspaceFixtu
   expect(patchRes.ok(), JSON.stringify(patchBody)).toBe(true);
   expect(patchBody.data.status).toBe("committed");
 
-  const peopleReceipt = await apiJSON<{ status: string; items: Array<{ nodeID: string }> }>(request, "workspace/tables", {
+  const peopleReceipt = await apiJSON<{ status: string; items: Array<{ nodeID: string }> }>(request, "library/tables", {
     method: "POST",
     data: {
       requestID: requestID(),
@@ -66,7 +66,7 @@ async function seedWorkspace(request: APIRequestContext): Promise<WorkspaceFixtu
   expect(peopleReceipt.status).toBe("committed");
   const peopleTableID = peopleReceipt.items[0].nodeID;
 
-  const tasksReceipt = await apiJSON<{ status: string; items: Array<{ nodeID: string }> }>(request, "workspace/tables", {
+  const tasksReceipt = await apiJSON<{ status: string; items: Array<{ nodeID: string }> }>(request, "library/tables", {
     method: "POST",
     data: {
       requestID: requestID(),
@@ -95,7 +95,7 @@ async function seedWorkspace(request: APIRequestContext): Promise<WorkspaceFixtu
   const tasksDef = await apiJSON<{
     defaultView: { view: { id: string } };
     fields: Array<{ id: string; name: string; config?: { options?: Array<{ id: string; name: string }> } }>;
-  }>(request, `workspace/tables/${tasksTableID}`);
+  }>(request, `library/tables/${tasksTableID}`);
 
   const taskFields = Object.fromEntries(tasksDef.fields.map(field => [field.name, field.id]));
   const priorityOptions = tasksDef.fields.find(field => field.name === "Priority")!.config!.options!;
@@ -103,7 +103,7 @@ async function seedWorkspace(request: APIRequestContext): Promise<WorkspaceFixtu
 
   const inserted = await apiJSON<{ status: string; items: Array<{ rowID: string }> }>(
     request,
-    `workspace/tables/${tasksTableID}/rows`,
+    `library/tables/${tasksTableID}/rows`,
     {
       method: "POST",
       data: {
@@ -152,14 +152,14 @@ async function addSelectFilter(page: Page, property: string, value: string): Pro
 }
 
 test("manages Library items with create, list rename, drag-move, relation delete block, and delete 404", async ({ page, request }) => {
-  const fixture = await seedWorkspace(request);
+  const fixture = await seedLibrary(request);
   await loginAsAdmin(page);
-  const readFile = (path: string) => request.get("/api/v1/workspace/files", {
+  const readFile = (path: string) => request.get("/api/v1/library/files", {
     headers: { Authorization: `Bearer ${ADMIN_KEY}` },
     params: { path },
   });
 
-  await page.goto(`/workspace?${new URLSearchParams({ path: fixture.projects })}`);
+  await page.goto(`/library?${new URLSearchParams({ path: fixture.projects })}`);
   await page.getByRole("button", { name: labels.New, exact: true }).click();
   await page.getByRole("menuitem", { name: labels.Document, exact: true }).click();
   const titleBtn = page.locator("[data-doc-page-title]");
@@ -171,7 +171,7 @@ test("manages Library items with create, list rename, drag-move, relation delete
   await expect(titleBtn).toHaveText("Kickoff");
   expect((await (await readFile(`${fixture.projects}/Kickoff`)).json()).data.path).toBe(`${fixture.projects}/Kickoff`);
 
-  await page.goto(`/workspace?${new URLSearchParams({ path: fixture.notes })}`);
+  await page.goto(`/library?${new URLSearchParams({ path: fixture.notes })}`);
   const initialDraftRow = page.locator("tr[data-library-list-row]").filter({ hasText: "Draft note" });
   await expect(initialDraftRow).toBeVisible();
   const draftNodeID = await initialDraftRow.getAttribute("data-library-list-row");
@@ -187,14 +187,14 @@ test("manages Library items with create, list rename, drag-move, relation delete
   await expect(draftRow.getByRole("button", { name: "Plan", exact: true })).toBeVisible();
   expect((await (await readFile(`${fixture.notes}/Plan`)).json()).data.path).toBe(`${fixture.notes}/Plan`);
 
-  await page.goto(`/workspace?${new URLSearchParams({ path: fixture.projects })}`);
+  await page.goto(`/library?${new URLSearchParams({ path: fixture.projects })}`);
   const rail = page.locator("[data-library-pinned-folders]");
   const rootRailBtn = rail.getByRole("button", { name: fixture.root.slice(1), exact: true });
   await expect(rootRailBtn).toBeVisible();
   if ((await rootRailBtn.getAttribute("aria-expanded")) !== "true") {
     await rootRailBtn.click();
   }
-  await page.goto(`/workspace?${new URLSearchParams({ path: fixture.projects })}`);
+  await page.goto(`/library?${new URLSearchParams({ path: fixture.projects })}`);
   const archiveRailBtn = rail.getByRole("button", { name: "Archive", exact: true });
   await expect(archiveRailBtn).toBeVisible();
   const tasksRow = page.locator("tr[data-library-list-row]").filter({ hasText: "Tasks" });
@@ -205,7 +205,7 @@ test("manages Library items with create, list rename, drag-move, relation delete
   const writes: string[] = [];
   page.on("request", req => {
     const url = new URL(req.url());
-    if (url.pathname.startsWith("/api/v1/workspace") && req.method() === "DELETE" && url.searchParams.get("preview") !== "true") {
+    if (url.pathname.startsWith("/api/v1/library") && req.method() === "DELETE" && url.searchParams.get("preview") !== "true") {
       writes.push(`${req.method()} ${url.pathname}`);
     }
   });
@@ -238,10 +238,10 @@ test("manages Library items with create, list rename, drag-move, relation delete
 });
 
 test("edits a Milkdown document, toggles Markdown source, persists across reload, and uploads a real file", async ({ page, request }) => {
-  const fixture = await seedWorkspace(request);
+  const fixture = await seedLibrary(request);
   await loginAsAdmin(page);
 
-  await page.goto(`/workspace?${new URLSearchParams({ path: fixture.handbookPath })}`);
+  await page.goto(`/library?${new URLSearchParams({ path: fixture.handbookPath })}`);
   const editor = page.locator('[contenteditable="true"]');
   await expect(editor).toBeVisible();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
@@ -279,11 +279,11 @@ test("edits a Milkdown document, toggles Markdown source, persists across reload
 });
 
 test("supports multi-view table row CRUD, duplicate, peek-to-full-page, select filter, and numeric sort across reload", async ({ page, request }) => {
-  const fixture = await seedWorkspace(request);
+  const fixture = await seedLibrary(request);
   await loginAsAdmin(page);
-  const rowsEndpoint = `/api/v1/workspace/tables/${fixture.tasksTableID}/rows`;
+  const rowsEndpoint = `/api/v1/library/tables/${fixture.tasksTableID}/rows`;
 
-  await page.goto(`/workspace?nodeID=${fixture.tasksTableID}&view=${fixture.tasksViewID}`);
+  await page.goto(`/library?nodeID=${fixture.tasksTableID}&view=${fixture.tasksViewID}`);
   const grid = page.getByRole("grid", { name: "Tasks" });
   await expect(grid).toBeVisible();
 
@@ -357,7 +357,7 @@ test("supports multi-view table row CRUD, duplicate, peek-to-full-page, select f
 
   const queriedRows = await apiJSON<{ items: Array<{ rowID: string; values: Record<string, unknown> }> }>(
     request,
-    `workspace/tables/${fixture.tasksTableID}/rows/query`,
+    `library/tables/${fixture.tasksTableID}/rows/query`,
     {
       method: "POST",
       data: { fields: [fixture.taskFields.Name, fixture.taskFields.Priority, fixture.taskFields.Estimate] },
@@ -426,17 +426,17 @@ test("supports multi-view table row CRUD, duplicate, peek-to-full-page, select f
 });
 
 test("supports Library full-text search and blocks browser Back on an unsaved table-cell draft", async ({ page, request }) => {
-  const fixture = await seedWorkspace(request);
+  const fixture = await seedLibrary(request);
   await loginAsAdmin(page);
 
   const searchResponse = page.waitForResponse(
-    res => new URL(res.url()).pathname === "/api/v1/workspace/search" && res.request().method() === "POST",
+    res => new URL(res.url()).pathname === "/api/v1/library/search" && res.request().method() === "POST",
   );
-  await page.goto(`/workspace?search=${encodeURIComponent(fixture.searchNeedle)}`);
+  await page.goto(`/library?search=${encodeURIComponent(fixture.searchNeedle)}`);
   expect((await searchResponse).ok()).toBe(true);
   await expect(page.getByRole("article").filter({ hasText: "Draft note" })).toBeVisible();
 
-  await page.goto("/workspace");
+  await page.goto("/library");
   await page.locator("tr[data-library-list-row]").getByRole("button", { name: fixture.root.slice(1), exact: true }).click();
   await page.locator("tr[data-library-list-row]").getByRole("button", { name: "Projects", exact: true }).click();
   await expect(page.locator("tr[data-library-list-row]").getByRole("button", { name: "Tasks", exact: true })).toBeVisible();

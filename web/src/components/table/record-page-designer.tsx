@@ -28,10 +28,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
-import { workspaceLocale } from "@/locales/workspace";
-import { tableText as wt } from "@/locales/workspace";
-import type { WorkspaceRefs } from "@/lib/workspace-refs";
-import { referenceKind, rowTitle, type FieldInfo, type Row, type Table } from "@/lib/workspace-rows";
+import { libraryLocale } from "@/locales/library";
+import { tableText as wt } from "@/locales/library";
+import type { LibraryRefs } from "@/lib/library-refs";
+import { referenceKind, rowTitle, type FieldInfo, type Row, type Table } from "@/lib/library-rows";
 import { cellFace, displayCellValue, optionKind } from "./cell-surface";
 import { FieldIcon } from "./field-icon";
 import { TableSelect } from "./table-select";
@@ -135,7 +135,7 @@ function LiveFieldPreview({
 }: {
   field: FieldInfo;
   row?: Row;
-  refs?: WorkspaceRefs;
+  refs?: LibraryRefs;
   locale: string;
 }) {
   const value = row?.values[field.id];
@@ -158,14 +158,14 @@ export function RecordPageDesigner({
   table,
   row,
   refs,
-  locale = workspaceLocale(),
+  locale = libraryLocale(),
   saving = false,
   onSave,
   onClose,
 }: {
   table: Table;
   row?: Row;
-  refs?: WorkspaceRefs;
+  refs?: LibraryRefs;
   locale?: string;
   saving?: boolean;
   onSave: (

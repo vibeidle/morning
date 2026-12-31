@@ -12,10 +12,10 @@ export const links = [{ to: "/plugins", label: pt("Title") }];`, [[2, /keep a ke
 import { pt } from "@/locales/plugins";
 const links = [{ to: "/plugins", label: "Title" as const }];
 export function Sidebar() { return <a href={links[0].to}>{pt(links[0].label)}</a>; }`],
-  ["stored-copy", "web/src/components/chat-workspace-result.tsx", `import { useQuery, useMutation } from "@tanstack/react-query";
+  ["stored-copy", "web/src/components/chat-library-result.tsx", `import { useQuery, useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { chatText } from "@/locales/chat";
-import { wt } from "@/locales/workspace";
+import { wt } from "@/locales/library";
 export function useHistory() {
   useState(() => chatText.openedMessagesNearThatTime);
   useMutation({ mutationFn: async () => ({ notice: chatText.openedMessagesNearThatTime }) });
@@ -30,7 +30,7 @@ export function History() {
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { chatText } from "@/locales/chat";
-import { wt } from "@/locales/workspace";
+import { wt } from "@/locales/library";
 export function History() {
   const [receipt, setReceipt] = useState<"MissingReceipt">();
   const { data } = useQuery({ queryKey: ["message-target"], queryFn: async () => {
@@ -105,7 +105,7 @@ export function classify(err: unknown) {
 
 it.each([
   ["state spread through a local object and text alias", `import { useState } from "react";
-import { wt } from "@/locales/workspace";
+import { wt } from "@/locales/library";
 export function Back() {
   const [state, setState] = useState({ message: "" });
   const label = wt;
@@ -115,7 +115,7 @@ export function Back() {
   }}>{state.message}</button>;
 }`, [7]],
   ["state setter using a local or one of its properties", `import { useState } from "react";
-import { wt } from "@/locales/workspace";
+import { wt } from "@/locales/library";
 export function Back() {
   const [message, setMessage] = useState("");
   return <button onClick={() => {
@@ -126,7 +126,7 @@ export function Back() {
   }}>{message}</button>;
 }`, [6, 8]],
   ["state spread through a local object containing a key", `import { useState } from "react";
-import { wt } from "@/locales/workspace";
+import { wt } from "@/locales/library";
 export function Back() {
   const [state, setState] = useState<{ key?: "Cancel" }>({});
   return <button onClick={() => {
@@ -178,7 +178,7 @@ export function remember() {
 }
 export function readNotice() { return stored || store.notice; }`, [5, 7]],
   ["an identically named local that does not reach the setter", `import { useState } from "react";
-import { wt } from "@/locales/workspace";
+import { wt } from "@/locales/library";
 export function Back() {
   const [key, setKey] = useState<"Cancel">();
   const update = wt("Cancel");
@@ -188,7 +188,7 @@ export function Back() {
   }}>{key ? wt(key) : update}</button>;
 }`, []],
 ] as const)("checks stored catalog copy: %s", async (_name, code, lines) => {
-  const [result] = await lint.lintText(code, { filePath: "web/src/components/chat-workspace-result.tsx" });
+  const [result] = await lint.lintText(code, { filePath: "web/src/components/chat-library-result.tsx" });
   expect(result.messages.map(({ line, ruleId }) => [line, ruleId])).toEqual(
     lines.map(line => [line, "morning/no-stored-catalog-copy"]),
   );

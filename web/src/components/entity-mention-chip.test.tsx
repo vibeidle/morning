@@ -5,9 +5,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvidencePeekProvider } from "@/components/evidence-peek";
 import { ApiError, client } from "@/lib/api";
-import { RefsProvider, type WorkspaceRefs } from "@/lib/workspace-refs";
+import { RefsProvider, type LibraryRefs } from "@/lib/library-refs";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt } from "@/locales/workspace";
+import { tableText as wt } from "@/locales/library";
 import { EntityMentionChip } from "./entity-mention-chip";
 
 const okJSON = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
@@ -27,7 +27,7 @@ describe("EntityMentionChip", () => {
   const sessURI = "morning://channels/ch_1/sessions/room%40group";
   const msgURI = "morning://channels/ch_1/sessions/room%40group/messages/m_1";
 
-  const baseRefs: WorkspaceRefs = {
+  const baseRefs: LibraryRefs = {
     identities: {
       [aliceURI]: {
         kind: "contact",
@@ -124,7 +124,7 @@ describe("EntityMentionChip", () => {
       throw new Error(`Unexpected GET ${path}`);
     });
 
-    const refs: WorkspaceRefs = {
+    const refs: LibraryRefs = {
       identities: {
         [mediaURI]: {
           kind: "contact",
@@ -192,10 +192,10 @@ describe("EntityMentionChip", () => {
       </RefsProvider>,
     );
 
-    expect(screen.getByRole("link", { name: "Spec" }).getAttribute("href")).toBe("/workspace?nodeID=node_doc1");
-    expect(screen.getByRole("link", { name: "Ledger" }).getAttribute("href")).toBe("/workspace?nodeID=node_tbl1");
-    expect(screen.getByRole("link", { name: "Archive" }).getAttribute("href")).toBe("/workspace?nodeID=node_dir1");
-    expect(screen.getByRole("link", { name: "Ada Lovelace" }).getAttribute("href")).toBe("/workspace?nodeID=tbl_people&row=row_001abcdef");
+    expect(screen.getByRole("link", { name: "Spec" }).getAttribute("href")).toBe("/library?nodeID=node_doc1");
+    expect(screen.getByRole("link", { name: "Ledger" }).getAttribute("href")).toBe("/library?nodeID=node_tbl1");
+    expect(screen.getByRole("link", { name: "Archive" }).getAttribute("href")).toBe("/library?nodeID=node_dir1");
+    expect(screen.getByRole("link", { name: "Ada Lovelace" }).getAttribute("href")).toBe("/library?nodeID=tbl_people&row=row_001abcdef");
     expect(screen.getByText("abcdef")).toBeTruthy();
     expect(screen.getAllByText(wt("ReferenceUnavailable"))).toHaveLength(2);
     expect(getSpy).not.toHaveBeenCalled();
@@ -277,12 +277,12 @@ describe("EntityMentionChip", () => {
         </RefsProvider>
       ),
     });
-    const workspace = createRoute({
+    const library = createRoute({
       getParentRoute: () => root,
-      path: "/workspace",
+      path: "/library",
       validateSearch: (s: Record<string, unknown>) => ({ nodeID: typeof s.nodeID === "string" ? s.nodeID : undefined }),
-      component: function WorkspaceStub() {
-        const search = workspace.useSearch() as { nodeID?: string };
+      component: function LibraryStub() {
+        const search = library.useSearch() as { nodeID?: string };
         return <div data-testid="ws-node">{search.nodeID}</div>;
       },
     });
@@ -296,7 +296,7 @@ describe("EntityMentionChip", () => {
       },
     });
     const router = createRouter({
-      routeTree: root.addChildren([home, workspace, entitiesRoute]),
+      routeTree: root.addChildren([home, library, entitiesRoute]),
       history: createMemoryHistory({ initialEntries: ["/"] }),
     });
     const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -324,17 +324,17 @@ describe("EntityMentionChip", () => {
     const ledgerIcon = ledgerLink.querySelector("svg");
     expect(ledgerIcon).not.toBeNull();
     fireEvent.click(ledgerIcon!);
-    expect(onNavigate).toHaveBeenCalledWith("/workspace?nodeID=node_tbl1");
+    expect(onNavigate).toHaveBeenCalledWith("/library?nodeID=node_tbl1");
 
     const specLink = screen.getByRole("link", { name: "Spec" });
     fireEvent.click(specLink);
     expect((await screen.findByTestId("ws-node")).textContent).toBe("node_doc1");
-    expect(router.state.location.pathname).toBe("/workspace");
+    expect(router.state.location.pathname).toBe("/library");
   });
 
   it("prefers live ref names for identity and session, filters invisible filler nicknames, and preserves custom labels for message/file/relation", () => {
     const fillerURI = "morning://channels/ch_1/contacts/u_filler";
-    const refs: WorkspaceRefs = {
+    const refs: LibraryRefs = {
       ...baseRefs,
       identities: {
         ...baseRefs.identities,
@@ -447,7 +447,7 @@ describe("EntityMentionChip", () => {
       cleanup();
       vi.spyOn(client, "GET").mockResolvedValueOnce(okJSON(tc.detail));
       const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      const refs: WorkspaceRefs = {
+      const refs: LibraryRefs = {
         identities: {
           [tc.uri]: { kind: "contact", name: tc.name, channelID: tc.detail.channelID, channelName: "Support Discord", sourceID: tc.detail.sourceID },
         },

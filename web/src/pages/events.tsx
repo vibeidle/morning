@@ -549,7 +549,7 @@ export default function EventsPage() {
         />
       ) : (
         <div
-          data-events-workspace=""
+          data-events-library=""
           className="relative flex min-h-0 flex-1 flex-col bg-background"
         >
           <div

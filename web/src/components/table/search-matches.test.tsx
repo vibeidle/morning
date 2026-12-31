@@ -4,10 +4,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvidencePeekProvider } from "@/components/evidence-peek";
 import { client, type Schemas } from "@/lib/api";
-import type { WorkspaceRefs } from "@/lib/workspace-refs";
-import type { Row, Table } from "@/lib/workspace-rows";
+import type { LibraryRefs } from "@/lib/library-refs";
+import type { Row, Table } from "@/lib/library-rows";
 import { chooseLocale } from "@/locales/locale-state";
-import { shellText, tableText as wt } from "@/locales/workspace";
+import { shellText, tableText as wt } from "@/locales/library";
 import { fieldHeaders, gridNode, rowField } from "@/test/row-fixtures";
 import { TableCoreGrid } from "./grid";
 import {
@@ -54,7 +54,7 @@ function evaluateServerFilter(row: Row, filter: TableFilter | undefined): boolea
   return false;
 }
 
-function wideSearchTable(options?: { enableVisibleFullText?: boolean }): { table: Table; rows: Row[]; refs: WorkspaceRefs } {
+function wideSearchTable(options?: { enableVisibleFullText?: boolean }): { table: Table; rows: Row[]; refs: LibraryRefs } {
   const enableVisibleFullText = options?.enableVisibleFullText ?? false;
   const fields: Table["fields"] = [
     {
@@ -155,7 +155,7 @@ function wideSearchTable(options?: { enableVisibleFullText?: boolean }): { table
       },
     },
   ];
-  const refs: WorkspaceRefs = {
+  const refs: LibraryRefs = {
     identities: {
       id_alice: { name: "Alice Chen", channelID: "c1", kind: "person", sourceID: "u1" },
       id_apollo: { name: "Apollo Team", channelID: "c1", kind: "group", sourceID: "g1" },
@@ -344,7 +344,7 @@ describe("Unified table search scope and 1/N cross-axis navigation", () => {
     const sentFilters: Array<TableFilter | undefined> = [];
 
     vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-      if (path === "/api/v1/workspace/tables/{id}") return ok(structuredClone(table));
+      if (path === "/api/v1/library/tables/{id}") return ok(structuredClone(table));
       throw new Error(`Unexpected GET ${path}`);
     });
     vi.spyOn(client, "POST").mockImplementation(async (_path: string, req) => {
@@ -442,7 +442,7 @@ describe("Unified table search scope and 1/N cross-axis navigation", () => {
     const sentFilters: Array<TableFilter | undefined> = [];
 
     vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-      if (path === "/api/v1/workspace/tables/{id}") return ok(structuredClone(table));
+      if (path === "/api/v1/library/tables/{id}") return ok(structuredClone(table));
       throw new Error(`Unexpected GET ${path}`);
     });
     vi.spyOn(client, "POST").mockImplementation(async (_path: string, req) => {
@@ -569,7 +569,7 @@ describe("Unified table search scope and 1/N cross-axis navigation", () => {
     const hydrationGate = new Promise<void>(resolve => { releaseHydration = resolve; });
 
     vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
-      if (path === "/api/v1/workspace/tables/{id}") return ok(structuredClone(table));
+      if (path === "/api/v1/library/tables/{id}") return ok(structuredClone(table));
       throw new Error(`Unexpected GET ${path}`);
     });
     vi.spyOn(client, "POST").mockImplementation(async (_path: string, req) => {

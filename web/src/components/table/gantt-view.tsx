@@ -7,13 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { client, errorMessage, type Schemas } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { requestID, type Receipt } from "@/lib/workspace";
-import { resolveOptionColorIndex, type LayoutPatch } from "@/lib/workspace-fields";
-import { mergeWorkspaceRefs } from "@/lib/workspace-refs";
-import { inlineWritable, readRowsWindow, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/workspace-rows";
-import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
+import { requestID, type Receipt } from "@/lib/library";
+import { resolveOptionColorIndex, type LayoutPatch } from "@/lib/library-fields";
+import { mergeLibraryRefs } from "@/lib/library-refs";
+import { inlineWritable, readRowsWindow, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/library-rows";
+import { rawResponse, unwrapLibrary } from "@/lib/library-values";
 import { useLocale } from "@/locales/runtime";
-import { tableText as wt, workspaceLocale, workspaceNoticeText, type WorkspaceNotice } from "@/locales/workspace";
+import { tableText as wt, libraryLocale, libraryNoticeText, type LibraryNotice } from "@/locales/library";
 import { addDaysToDayKey, buildScheduledDateValue, extractDayKey, todayDayKey } from "./calendar-layout";
 import { optionClasses } from "./editor-ui";
 import {
@@ -115,7 +115,7 @@ export function GanttView({
 }) {
   useLocale();
   const queryClient = useQueryClient();
-  const locale = workspaceLocale();
+  const locale = libraryLocale();
   const [scale, setScale] = useState<GanttScale>((view.view.ganttScale as GanttScale | undefined) ?? "month");
   const [rowMode, setRowMode] = useState<GanttRowMode>((view.view.ganttRowMode as GanttRowMode | undefined) ?? "all_rows");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -125,7 +125,7 @@ export function GanttView({
   const [initialCentered, setInitialCentered] = useState(false);
   const [activeDrag, setActiveDrag] = useState<ActiveDrag>();
   const [mutatingRowID, setMutatingRowID] = useState<string>();
-  const [notice, setNotice] = useState<WorkspaceNotice>();
+  const [notice, setNotice] = useState<LibraryNotice>();
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const needsRecenterRef = useRef(true);
@@ -356,7 +356,7 @@ export function GanttView({
   }, [rowsQuery.data?.pages]);
 
   const refs = useMemo(
-    () => mergeWorkspaceRefs(...(rowsQuery.data?.pages.map(page => page.refs) ?? [])),
+    () => mergeLibraryRefs(...(rowsQuery.data?.pages.map(page => page.refs) ?? [])),
     [rowsQuery.data?.pages],
   );
   const totalRowCount = rowsQuery.data?.pages[0]?.total ?? rows.length;
@@ -527,8 +527,8 @@ export function GanttView({
     setMutatingRowID(drag.rowID);
     setNotice(undefined);
     try {
-      const receipt = await unwrapWorkspace<Receipt>(
-        client.PATCH("/api/v1/workspace/tables/{id}/rows", {
+      const receipt = await unwrapLibrary<Receipt>(
+        client.PATCH("/api/v1/library/tables/{id}/rows", {
           ...rawResponse,
           params: { path: { id: table.id } },
           headers: { "Idempotency-Key": requestID() },
@@ -600,8 +600,8 @@ export function GanttView({
     }
 
     try {
-      const receipt = await unwrapWorkspace<Receipt>(
-        client.PATCH("/api/v1/workspace/tables/{id}/rows", {
+      const receipt = await unwrapLibrary<Receipt>(
+        client.PATCH("/api/v1/library/tables/{id}/rows", {
           ...rawResponse,
           params: { path: { id: table.id } },
           headers: { "Idempotency-Key": requestID() },
@@ -931,7 +931,7 @@ export function GanttView({
 
       {notice && (
         <div role="alert" className="shrink-0 border-b bg-destructive/5 px-4 py-1.5 text-xs text-destructive">
-          {workspaceNoticeText(notice)}
+          {libraryNoticeText(notice)}
         </div>
       )}
 

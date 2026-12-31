@@ -51,11 +51,11 @@ describe("copyTextToClipboard", () => {
     });
     Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
 
-    await copyTextToClipboard("http://192.168.1.50:5031/workspace?nodeID=n1");
+    await copyTextToClipboard("http://192.168.1.50:5031/library?nodeID=n1");
 
     expect(execCommand).toHaveBeenCalledWith("copy");
     expect(textareaCountDuringCopy).toBe(1);
-    expect(capturedValue).toBe("http://192.168.1.50:5031/workspace?nodeID=n1");
+    expect(capturedValue).toBe("http://192.168.1.50:5031/library?nodeID=n1");
     expect(document.querySelectorAll("textarea")).toHaveLength(0);
   });
 

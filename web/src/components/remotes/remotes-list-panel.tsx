@@ -40,7 +40,7 @@ import { adminSystemChinese, adminSystemEnglish } from "@/locales/admin-system";
 import { formatMessage } from "@/locales/format-message";
 import { operationsControlsText } from "@/locales/operations-controls";
 import { useLocale } from "@/locales/runtime";
-import { shellText } from "@/locales/workspace";
+import { shellText } from "@/locales/library";
 
 function statusToneOf(status: RemoteVisualStatus): Tone {
   switch (status) {

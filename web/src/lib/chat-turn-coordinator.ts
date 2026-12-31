@@ -104,8 +104,8 @@ export type ChatTurnEffects = {
   scrollToLatest: () => void;
   navigateToSession: (sessionID: string) => void;
   saveMessage: (sessionID: string, message: Message, acceptance?: boolean) => void;
-  patchWorkspaceRunning: (sessionID: string, running: boolean) => void;
-  refreshWorkspace: (sessionID: string) => void;
+  patchLibraryRunning: (sessionID: string, running: boolean) => void;
+  refreshLibrary: (sessionID: string) => void;
   onBotSessionCreated: (botID: string, session: ChatSessionSummary, content: string, stillActiveScope: boolean) => void;
   onGeneralSessionCreated: (session: ChatSessionSummary) => void;
   onStreamSettled: (sessionID: string, outcomeFinished: boolean) => Promise<void> | void;
@@ -499,7 +499,7 @@ export class ChatTurnCoordinator {
           effects.navigateToSession(session);
         }
         if (current) {
-          effects.refreshWorkspace(current);
+          effects.refreshLibrary(current);
         }
         if (current && event.messages) {
           for (const m of event.messages) {
@@ -530,7 +530,7 @@ export class ChatTurnCoordinator {
           this.saveAndClearSelfPending(current, event.message, false);
           if (event.message.isSelf === false && event.message.senderID !== "system" && event.message.status) {
             const nextRunning = event.message.status === "running";
-            effects.patchWorkspaceRunning(current, nextRunning);
+            effects.patchLibraryRunning(current, nextRunning);
             if (!nextRunning) {
               const session = current;
               const messageID = event.message.id;
@@ -568,7 +568,7 @@ export class ChatTurnCoordinator {
       this.setState((prev) => (prev.pending?.sessionID === sessionID ? { ...prev, pending: undefined } : prev));
     }
     if (data.isSelf === false && data.status && data.senderID !== "system") {
-      this.ports().effects.patchWorkspaceRunning(sessionID, data.status === "running");
+      this.ports().effects.patchLibraryRunning(sessionID, data.status === "running");
       if (data.status !== "running") {
         this.setState((prev) =>
           prev.stoppingTarget?.sessionID === sessionID &&

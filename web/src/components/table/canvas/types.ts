@@ -1,5 +1,5 @@
-import type { AttachmentRefSummary, WorkspaceRefs } from "@/lib/workspace-refs";
-import type { FieldInfo, Row } from "@/lib/workspace-rows";
+import type { AttachmentRefSummary, LibraryRefs } from "@/lib/library-refs";
+import type { FieldInfo, Row } from "@/lib/library-rows";
 import type { PendingCell } from "../writes";
 
 export type RowDensity = "short" | "medium" | "tall" | "extraTall";
@@ -68,7 +68,7 @@ export interface CanvasGridVisualState {
   dropTarget: CanvasCellCoord | null;
   getRowData: (rowIndex: number) => CanvasRenderRowData | undefined;
   getPending: (rowID: string, fieldID: string) => PendingCell | undefined;
-  refs: WorkspaceRefs;
+  refs: LibraryRefs;
   locale: string;
   titleID?: string;
   primaryIsNull?: boolean;

@@ -13,9 +13,9 @@ import { events, type CloudEvent } from "@/lib/events";
 import type { Row } from "@/lib/turn";
 import { chooseLocale } from "@/locales/locale-state";
 import { SubsessionNav, TurnView, UserBubble } from "./assistant-turn";
-import { CallHistory } from "./chat-workspace-result";
-import { originalCall } from "@/lib/chat-workspace-history";
-import { tableText, wt } from "@/locales/workspace";
+import { CallHistory } from "./chat-library-result";
+import { originalCall } from "@/lib/chat-library-history";
+import { tableText, wt } from "@/locales/library";
 import { AgentTranscript } from "./agent-transcript";
 import { fieldHeaders, gridNode, tableFixture } from "@/test/row-fixtures";
 
@@ -225,14 +225,14 @@ it.each([
       if (finished) await finalBlocks;
       return ok({ items: [block, ...(finished ? [{ id: "final", position: 1, type: "notice", content: "Final blocks delivered" }] : [])], pagination: {} });
     }
-    if (path === "/api/v1/workspace/files") return ok(gridNode);
-    if (path === "/api/v1/workspace/tables/{id}") return ok(tableFixture);
+    if (path === "/api/v1/library/files") return ok(gridNode);
+    if (path === "/api/v1/library/tables/{id}") return ok(tableFixture);
     if (path === RUN_PATH) return ok(run);
-    if (path === "/api/v1/workspace/writes/{requestID}") return ok(committed());
+    if (path === "/api/v1/library/writes/{requestID}") return ok(committed());
     throw Error(path);
   });
   vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
-    if (path !== "/api/v1/workspace/tables/{id}/rows/query" && path !== "/api/v1/workspace/tables/{id}/rows/window") throw Error(path);
+    if (path !== "/api/v1/library/tables/{id}/rows/query" && path !== "/api/v1/library/tables/{id}/rows/window") throw Error(path);
     const { fields, rows } = (options as { body: { fields: string[]; rows?: string[] } }).body;
     if (!rows) rowReads++;
     const row = { rowID: "order", etag: "observed", values: { name: "Before edit" } };
@@ -246,7 +246,7 @@ it.each([
   const committed = () => ({ requestID: writes[0], status: "committed", items: [{ action: "update", status: "applied", rowID: "order", etag: "saved", values: { name: "Stored value" } }] });
   let rowReads = 0;
   vi.spyOn(client, "PATCH").mockImplementation((async (path: string, options: { headers?: Record<string, string>; body?: unknown }) => {
-    if (path !== "/api/v1/workspace/tables/{id}/rows") throw Error(path);
+    if (path !== "/api/v1/library/tables/{id}/rows") throw Error(path);
     const { headers } = options as { headers: Record<string, string> };
     writes.push(headers["Idempotency-Key"]);
     expects.push((options.body as { updates: { expect?: unknown }[] }).updates[0].expect);
@@ -312,9 +312,9 @@ it("switches the Chat preview's saved view without writing the view", async () =
     if (path === "/api/v1/chat/sessions/{sessionID}/messages/{messageID}/submessages") return ok({
       items: [{ id: "block", position: 0, type: "tool", status: "succeeded", data: { name: "table.upsert", output: JSON.stringify({ requestID: "historical", status: "committed", items: [{ status: "applied", action: "insert", nodeID: table.id, rowID: "order" }] }) } }], pagination: {},
     });
-    if (path === "/api/v1/workspace/files") return ok(gridNode);
-    if (path === "/api/v1/workspace/tables/{id}") return ok(table);
-    if (path === "/api/v1/workspace/tables/{id}/views/{vid}") {
+    if (path === "/api/v1/library/files") return ok(gridNode);
+    if (path === "/api/v1/library/tables/{id}") return ok(table);
+    if (path === "/api/v1/library/tables/{id}/views/{vid}") {
       const { vid } = (options as { params: { path: { vid: string } } }).params.path;
       return ok(vid === "name-only" ? nameOnly : table.defaultView);
     }
@@ -322,7 +322,7 @@ it("switches the Chat preview's saved view without writing the view", async () =
   });
   const rowQueries: string[] = [];
   vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
-    if (path !== "/api/v1/workspace/tables/{id}/rows/query" && path !== "/api/v1/workspace/tables/{id}/rows/window") throw Error(path);
+    if (path !== "/api/v1/library/tables/{id}/rows/query" && path !== "/api/v1/library/tables/{id}/rows/window") throw Error(path);
     const body = (options as { body: { view: string; fields: string[]; rows?: string[] } }).body;
     rowQueries.push(body.view);
     const values = { name: "Before edit", amount: 42 };
@@ -331,7 +331,7 @@ it("switches the Chat preview's saved view without writing the view", async () =
   });
   const ids: string[] = [];
   const patch = vi.spyOn(client, "PATCH").mockImplementation(async (path, options) => {
-    expect(path).toBe("/api/v1/workspace/tables/{id}/rows");
+    expect(path).toBe("/api/v1/library/tables/{id}/rows");
     ids.push((options as { headers: Record<string, string> }).headers["Idempotency-Key"]);
     throw new TypeError("response lost");
   });
@@ -368,7 +368,7 @@ it("switches the Chat preview's saved view without writing the view", async () =
   expect((await screen.findByRole("gridcell", { name: "Name · order" })).textContent).toContain("One pending change");
   expect(screen.getByText(ids[0], { exact: true })).toBeTruthy();
   expect(patch).toHaveBeenCalledTimes(1);
-  expect(get).toHaveBeenCalledWith("/api/v1/workspace/tables/{id}/views/{vid}", expect.objectContaining({ params: { path: { id: table.id, vid: "name-only" } } }));
+  expect(get).toHaveBeenCalledWith("/api/v1/library/tables/{id}/views/{vid}", expect.objectContaining({ params: { path: { id: table.id, vid: "name-only" } } }));
   expect(rowQueries).toContain("default");
   expect(rowQueries).toContain("name-only");
 });
@@ -383,9 +383,9 @@ it.each(["write first", "view first"])("keeps the first read of a new Chat table
     if (path === "/api/v1/chat/sessions/{sessionID}/messages/{messageID}/submessages") return ok({
       items: [{ id: "block", position: 0, type: "tool", status: "succeeded", data: { name: "table.upsert", output: JSON.stringify(receipt) } }], pagination: {},
     });
-    if (path === "/api/v1/workspace/files") return ok(gridNode);
-    if (path === "/api/v1/workspace/tables/{id}") return ok(table);
-    if (path === "/api/v1/workspace/tables/{id}/views/{vid}") return ok(nameOnly);
+    if (path === "/api/v1/library/files") return ok(gridNode);
+    if (path === "/api/v1/library/tables/{id}") return ok(table);
+    if (path === "/api/v1/library/tables/{id}/views/{vid}") return ok(nameOnly);
     throw Error(path);
   });
   let startView!: () => void, deliverView!: () => void, deliverWrite!: () => void;
@@ -395,7 +395,7 @@ it.each(["write first", "view first"])("keeps the first read of a new Chat table
   let nameReads = 0;
   let stored = "Before edit";
   vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
-    if (path !== "/api/v1/workspace/tables/{id}/rows/query" && path !== "/api/v1/workspace/tables/{id}/rows/window") throw Error(path);
+    if (path !== "/api/v1/library/tables/{id}/rows/query" && path !== "/api/v1/library/tables/{id}/rows/window") throw Error(path);
     const { view, fields } = (options as { body: { view: string; fields: string[] } }).body;
     if (view === "name-only" && ++nameReads === 1) {
       startView();
@@ -406,7 +406,7 @@ it.each(["write first", "view first"])("keeps the first read of a new Chat table
       pagination: { has_more_after: false, has_more_before: false } });
   });
   const patch = vi.spyOn(client, "PATCH").mockImplementation(async (path, options) => {
-    expect(path).toBe("/api/v1/workspace/tables/{id}/rows");
+    expect(path).toBe("/api/v1/library/tables/{id}/rows");
     await writeReply;
     stored = "Stored value";
     const { headers } = options as { headers: Record<string, string> };
@@ -662,7 +662,7 @@ it("fires zero /submessages requests for multiple collapsed unversioned legacy t
         response: new Response(null),
       };
     }
-    if (path === "/api/v1/workspace/files") {
+    if (path === "/api/v1/library/files") {
       return { data: { code: "ok", data: { id: "node_legacy", kind: "document", path: "/Legacy.md" } }, response: new Response(null) };
     }
     throw Error(`Unexpected GET ${path}`);
@@ -708,7 +708,7 @@ it("fires zero /submessages requests for multiple collapsed unversioned legacy t
   expect(document.querySelector("[data-product-card]")).toBeNull();
 });
 
-it("resolves Library paths in assistant turn markdown answers into in-app /workspace links", async () => {
+it("resolves Library paths in assistant turn markdown answers into in-app /library links", async () => {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const turn = {
     type: "turn" as const,
@@ -744,7 +744,7 @@ it("resolves Library paths in assistant turn markdown answers into in-app /works
 
   const link = await screen.findByRole("link", { name: "月度报告" });
   expect(link.getAttribute("href")).toBe(
-    `/workspace?${new URLSearchParams({ path: "/collections/Discord/Group A/reports/2026-12-10_Summary" }).toString()}`,
+    `/library?${new URLSearchParams({ path: "/collections/Discord/Group A/reports/2026-12-10_Summary" }).toString()}`,
   );
   expect(link.getAttribute("target")).toBeNull();
 });
@@ -781,7 +781,7 @@ it("renders user message @ mentions via EntityMentionChip with 16px avatar and r
               id: "u1",
               sessionID: "chat-1",
               type: "text",
-              content: `请 @[Alice Chen](${aliceURI}) 查一下 @[Q4 Plan v2](workspace://Projects/Q4%20Plan%20%28v2%29.md)`,
+              content: `请 @[Alice Chen](${aliceURI}) 查一下 @[Q4 Plan v2](library://Projects/Q4%20Plan%20%28v2%29.md)`,
               isSelf: true,
             },
           },
@@ -806,7 +806,7 @@ it("renders user message @ mentions via EntityMentionChip with 16px avatar and r
   expect(fileChip).toBeTruthy();
   expect(fileChip?.textContent).toContain("Q4 Plan v2");
   expect(container.textContent).not.toContain("morning://");
-  expect(container.textContent).not.toContain("workspace://");
+  expect(container.textContent).not.toContain("library://");
 });
 
 it("keeps text before a valid mention intact in UserBubble when preceded by an unclosed @[ opener (M2)", () => {
@@ -833,7 +833,7 @@ it("keeps text before a valid mention intact in UserBubble when preceded by an u
 it("renders @[Bot](morning://bots/bot_x) as /bots/bot_x link in UserBubble alongside contact and library chips, and in Markdown Answer", async () => {
   const aliceURI = "morning://channels/work/contacts/alice";
   const botURI = "morning://bots/bot_x";
-  const docURI = "workspace://Docs/Spec";
+  const docURI = "library://Docs/Spec";
   vi.spyOn(client, "POST").mockResolvedValue({
     data: { code: "ok", data: { identities: {}, files: {}, tables: {} } },
     response: new Response(null),
@@ -842,7 +842,7 @@ it("renders @[Bot](morning://bots/bot_x) as /bots/bot_x link in UserBubble along
   const rootRoute = createRootRoute();
   const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: () => null });
   const botRoute = createRoute({ getParentRoute: () => rootRoute, path: "/bots/$botID", component: () => null });
-  const wsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/workspace", component: () => null });
+  const wsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/library", component: () => null });
   const entRoute = createRoute({ getParentRoute: () => rootRoute, path: "/entities/$kind/$id", component: () => null });
   const router = createRouter({
     routeTree: rootRoute.addChildren([homeRoute, botRoute, wsRoute, entRoute]),
@@ -888,7 +888,7 @@ it("renders @[Bot](morning://bots/bot_x) as /bots/bot_x link in UserBubble along
   expect(identityLink?.getAttribute("href")).toContain("/entities?uri=");
   const fileChip = container.querySelector<HTMLElement>('[data-mention-kind="file"]');
   const fileLink = fileChip?.querySelector<HTMLAnchorElement>("a");
-  expect(fileLink?.getAttribute("href")).toContain("/workspace?path=");
+  expect(fileLink?.getAttribute("href")).toContain("/library?path=");
   expect(container.querySelectorAll('[data-mention-kind="file"]')).toHaveLength(1);
 
   const answerBotLink = await waitFor(() => {

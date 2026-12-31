@@ -30,7 +30,7 @@ import {
 } from "@/lib/entities";
 import { compact, useCursorList } from "@/lib/query";
 import { cn } from "@/lib/utils";
-import { formatIdentityURI } from "@/lib/workspace";
+import { formatIdentityURI } from "@/lib/library";
 import { entitiesText } from "@/locales/entities";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";

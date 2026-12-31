@@ -18,7 +18,7 @@ const webPages = resolve(webSource, "pages");
 const extensions = "{js,jsx,mjs,cjs,ts,tsx,mts,cts}";
 const sourceFiles = sourceRoots.map((root) => `${root}/**/*.${extensions}`);
 const testName = `*.{test,spec}.${extensions}`;
-const webTestDirs = "web/{e2e,shell-checks,workspace-checks,plugin-checks,perf-checks}";
+const webTestDirs = "web/{e2e,shell-checks,library-checks,plugin-checks,perf-checks}";
 const testFiles = [`{web,plugins}/**/${testName}`, `${webTestDirs}/**/*.${extensions}`];
 const nonTestIgnores = ["**/*.{test,spec,typecheck}.*", "**/{testdata,__tests__,__fixtures__}/**", "**/*.d.{ts,mts,cts}"];
 const importSources = "ImportDeclaration, ImportExpression, ExportNamedDeclaration[source], ExportAllDeclaration, TSImportType";
@@ -445,7 +445,7 @@ module.exports = [
       ...nonTestIgnores,
       "web/src/components/layout/page.tsx",
       "web/src/pages/login.tsx",
-      "web/src/pages/workspace.tsx",
+      "web/src/pages/library.tsx",
     ],
     rules: { "morning/no-raw-h1": "error" },
   },

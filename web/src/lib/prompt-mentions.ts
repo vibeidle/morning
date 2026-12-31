@@ -1,4 +1,4 @@
-import { parseIdentityReference } from "@/lib/workspace";
+import { parseIdentityReference } from "@/lib/library";
 
 export type PromptMentionKind =
   | "bot"
@@ -55,9 +55,12 @@ function safeDecodeURIPath(raw: string): string {
   }
 }
 
-export function decodeWorkspaceMentionPath(uri: string): string | undefined {
-  if (!/^workspace:\/\//i.test(uri)) return undefined;
-  const raw = uri.slice("workspace://".length);
+const LIBRARY_MENTION_SCHEME_RE = /^(?:library|workspace):\/\//i;
+
+export function decodeLibraryMentionPath(uri: string): string | undefined {
+  const match = LIBRARY_MENTION_SCHEME_RE.exec(uri);
+  if (!match) return undefined;
+  const raw = uri.slice(match[0].length);
   if (!raw) return undefined;
   const decoded = raw
     .split("/")
@@ -66,7 +69,7 @@ export function decodeWorkspaceMentionPath(uri: string): string | undefined {
   return decoded.startsWith("/") ? decoded : `/${decoded}`;
 }
 
-function inferWorkspaceKind(uri: string, meta?: PromptMentionMetadata): PromptMentionKind {
+function inferLibraryKind(uri: string, meta?: PromptMentionMetadata): PromptMentionKind {
   if (
     meta?.kind === "directory" ||
     meta?.kind === "document" ||
@@ -75,7 +78,7 @@ function inferWorkspaceKind(uri: string, meta?: PromptMentionMetadata): PromptMe
   ) {
     return meta.kind;
   }
-  const path = decodeWorkspaceMentionPath(uri) ?? "";
+  const path = decodeLibraryMentionPath(uri) ?? "";
   if (path.endsWith(".data")) return "table";
   if (path.endsWith("/")) return "directory";
   return "document";
@@ -150,12 +153,13 @@ function resolveMentionAttrs(
       sourceID: meta?.sourceID ?? identity.sourceID,
     };
   }
-  if (/^workspace:\/\//i.test(uri) && uri.length > "workspace://".length) {
+  const schemeMatch = LIBRARY_MENTION_SCHEME_RE.exec(uri);
+  if (schemeMatch && uri.length > schemeMatch[0].length) {
     return {
       token,
       label,
       uri,
-      kind: inferWorkspaceKind(uri, meta),
+      kind: inferLibraryKind(uri, meta),
       avatarURL: "",
       channelID: "",
       sourceID: "",
@@ -166,7 +170,7 @@ function resolveMentionAttrs(
 
 /**
  * parsePromptSegments splits text into literal text spans and canonical mention tokens
- * (`@[Label](morning://...)` and `@[Label](workspace://...)`), supporting balanced parentheses
+ * (`@[Label](morning://...)`, `@[Label](library://...)`, and legacy `@[Label](workspace://...)`), supporting balanced parentheses
  * and percent-encoded URIs without spanning across nested `@[` / `[` openers or line breaks.
  */
 export function parsePromptSegments(
@@ -269,15 +273,17 @@ function isCanonicalMentionURIPrefix(partial: string): boolean {
   return (
     "morning://".startsWith(lower) ||
     lower.startsWith("morning://") ||
+    "library://".startsWith(lower) ||
+    lower.startsWith("library://") ||
     "workspace://".startsWith(lower) ||
     lower.startsWith("workspace://")
   );
 }
 
 /**
- * formatPromptPlainText renders canonical `@[Label](morning://...)` and `@[Title](workspace://...)`
- * mentions as `@Label` / `@Title` and gracefully cleans truncated trailing `@[Label...` previews
- * without disturbing ordinary text or non-mention Markdown links.
+ * formatPromptPlainText renders canonical `@[Label](morning://...)`, `@[Title](library://...)`,
+ * and legacy `@[Title](workspace://...)` mentions as `@Label` / `@Title` and gracefully cleans
+ * truncated trailing `@[Label...` previews without disturbing ordinary text or non-mention Markdown links.
  */
 export function formatPromptPlainText(text: string): string {
   if (!text || !text.includes("@[")) return text;

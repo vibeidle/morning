@@ -2,12 +2,12 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
-import { translateWorkspaceError } from "@/locales/errors";
+import { translateLibraryError } from "@/locales/errors";
 import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
-import { tableText as wt, wt as workspaceText } from "@/locales/workspace";
+import { tableText as wt, wt as libraryText } from "@/locales/library";
 import { fieldHeaders, gridNode } from "@/test/row-fixtures";
-import type { Row } from "@/lib/workspace-rows";
+import type { Row } from "@/lib/library-rows";
 import {
   mockGet,
   mockPost,
@@ -79,7 +79,7 @@ it("keeps a schema-changed draft separate from its same-name replacement until e
   await user.type(peek.getByRole("textbox", { name: "Name" }), "Keep this text{Enter}");
   const replacement = await peek.findByRole("button", { name: "Fresh Name" });
   const recovery = within(await peek.findByRole("alert"));
-  expect(recovery.getByText(text => text.includes(translateWorkspaceError("schema_changed", "Name was removed")))).toBeTruthy();
+  expect(recovery.getByText(text => text.includes(translateLibraryError("schema_changed", "Name was removed")))).toBeTruthy();
   expect(recovery.getByText("Keep this text")).toBeTruthy();
   expect(recovery.queryByRole("button", { name: wt("Retry") })).toBeNull();
   expect(attempted).toEqual([expect.objectContaining({ ifDefinitionETag: "d1", updates: [{ row: "r1", set: { name: "Keep this text" }, expect: { name: "Dune" } }] })]);
@@ -147,7 +147,7 @@ it("keeps a validation refusal in the cell with the service reason", async () =>
   await user.click(title);
   await user.keyboard("{Enter}bad{Enter}");
   const popover = await screen.findByRole("dialog", { name: wt("WriteStatus") });
-  expect(within(popover).getByText(translateWorkspaceError("invalid_value", "Enter a number."))).toBeTruthy();
+  expect(within(popover).getByText(translateLibraryError("invalid_value", "Enter a number."))).toBeTruthy();
   expect(title.className).toContain("ring-destructive");
   expect(title.textContent).toContain("Dunebad");
   expect(writes).toHaveLength(1);
@@ -306,7 +306,7 @@ it("does not resend an unresolved cell write when deleting a different row", asy
 it("retries an unknown row deletion with the original idempotency key and ETag", async () => {
   const user = userEvent.setup();
   const { rows } = setup();
-  const endpoint = "/api/v1/workspace/tables/{id}/rows/delete";
+  const endpoint = "/api/v1/library/tables/{id}/rows/delete";
   const deletionCalls: { path: string; options: unknown }[] = [];
   const remove = vi.fn().mockRejectedValueOnce(new Error("offline")).mockImplementationOnce(async () => {
     rows.shift();
@@ -355,9 +355,9 @@ it("keeps the grid closed after dismissing an incompatible Exact until a compati
   });
   await user.click(await screen.findByRole("gridcell", { name: "Name · r1" }));
   await user.keyboard(" ");
-  await screen.findByText(workspaceText("ReadMismatch"), { exact: false });
+  await screen.findByText(libraryText("ReadMismatch"), { exact: false });
   await user.click(screen.getByRole("button", { name: wt("Close") }));
-  expect(screen.getByRole("alert").textContent).toContain(workspaceText("ReadMismatch"));
+  expect(screen.getByRole("alert").textContent).toContain(libraryText("ReadMismatch"));
   expect(screen.queryByRole("grid")).toBeNull();
   expect(screen.queryByRole("button", { name: wt("NewRow") })).toBeNull();
   expect(vi.mocked(client.PATCH)).not.toHaveBeenCalled();
@@ -408,7 +408,7 @@ it("quarantines an unknown deletion across a mismatched view page but keeps its 
   expect(within(unknown()!).getByRole("button", { name: wt("Retry") })).toBeTruthy();
   incompatible = true;
   await refreshRows(cache);
-  await screen.findByText(workspaceText("ReadMismatch"), { exact: false });
+  await screen.findByText(libraryText("ReadMismatch"), { exact: false });
   await waitFor(() => expect(within(unknown()!).queryByRole("button", { name: wt("Retry") })).toBeNull());
   await user.click(screen.getByRole("tab", { name: "Follow-up" }));
   await screen.findByText("Later");

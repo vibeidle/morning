@@ -7,9 +7,9 @@ registerHooks({
   },
 });
 
-const [system, workspace, files, assistant, chat] = await Promise.all([
+const [system, library, files, assistant, chat] = await Promise.all([
   import("../src/locales/admin-system.ts"),
-  import("../src/locales/workspace.ts"),
+  import("../src/locales/library.ts"),
   import("../src/locales/files.ts"),
   import("../src/locales/assistant.ts"),
   import("../src/locales/chat.ts"),
@@ -18,7 +18,7 @@ const locale = process.argv[2];
 if (locale !== "en" && locale !== "zh-Hans" && locale !== "zh-CN") throw new Error(`Unsupported probe locale: ${locale}`);
 const select = (english, chinese) => locale === "en" ? english : chinese;
 const systemText = select(system.adminSystemEnglish, system.adminSystemChinese);
-const shell = select(workspace.workspaceEnglish, workspace.workspaceChinese);
+const shell = select(library.libraryEnglish, library.libraryChinese);
 const labels = {
   SystemTitle: shell.ShellGeneral,
   BrowserAccess: systemText.browserAccess,

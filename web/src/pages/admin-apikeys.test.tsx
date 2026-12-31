@@ -116,7 +116,7 @@ it.each([true, false])("keeps the rotated key visible and console access usable 
     if (path === "/api/v1/system-settings") return ok({ version: "1.0.0", jwtConfigured: true, restartRequired: false, lanSharing: { enabled: true, httpEnabled: true, canToggleHTTP: false, port: 5031, readOnly: false, publicURL: "", lanURLs: ["http://192.168.1.36:5031"] } });
     if (path === "/api/v1/apikeys") {
       refreshed = currentValue === "sk-new-secret";
-      return ok({ items: [{ id: "key_target", name: refreshed ? "Refreshed key" : "Target key", key: currentValue, admin: true, readOnly: false, status: 1, allChannels: false, allChannelsReadOnly: false, channelPermissions: [], channelAccess: false, morningAccess: false, workspaceRead: false }], pagination: {} });
+      return ok({ items: [{ id: "key_target", name: refreshed ? "Refreshed key" : "Target key", key: currentValue, admin: true, readOnly: false, status: 1, allChannels: false, allChannelsReadOnly: false, channelPermissions: [], channelAccess: false, morningAccess: false, libraryRead: false }], pagination: {} });
     }
     return ok({ items: [], pagination: {} });
   }));
@@ -164,7 +164,7 @@ it("renders 6-column API keys layout with linked devices, registered channels, l
             channelPermissions: [],
             channelAccess: false,
             morningAccess: true,
-            workspaceRead: false,
+            libraryRead: false,
             linkedDevices: [{ id: "mo_mbp5", name: "AlexMBP" }],
           },
           {
@@ -179,7 +179,7 @@ it("renders 6-column API keys layout with linked devices, registered channels, l
             channelPermissions: [],
             channelAccess: false,
             morningAccess: true,
-            workspaceRead: false,
+            libraryRead: false,
             linkedDevices: [],
           },
           {
@@ -194,7 +194,7 @@ it("renders 6-column API keys layout with linked devices, registered channels, l
             channelPermissions: [],
             channelAccess: true,
             morningAccess: false,
-            workspaceRead: false,
+            libraryRead: false,
             registeredChannels: [{ id: "ch_dc1", name: "家庭Discord", type: "discord" }],
           },
         ],
@@ -294,7 +294,7 @@ it("navigates to full-page /admin/apikeys/new, guards empty permission, handles 
         channelPermissions: [],
         channelAccess: false,
         morningAccess: true,
-        workspaceRead: false,
+        libraryRead: false,
       },
     }));
     expect(await screen.findByText("sk-hub-only-secret")).toBeTruthy();
@@ -318,9 +318,9 @@ it.each([
     if (path === "/api/v1/apikeys") {
       return ok({
         items: [
-          { id: "key_active", name: "Active key", key: "sk-active-secret-1111", admin: false, readOnly: false, status: 1, allChannels: false, allChannelsReadOnly: false, channelPermissions: [], channelAccess: false, morningAccess: false, workspaceRead: false },
-          { id: "key_reset", name: "Legacy reset", key: "sk-reset-secret-0000", admin: false, readOnly: false, status: 0, allChannels: false, allChannelsReadOnly: false, channelPermissions: [], channelAccess: false, morningAccess: false, workspaceRead: false },
-          { id: "key_expired", name: "Legacy expired", key: "sk-expired-secret-4444", admin: false, readOnly: false, status: 4, allChannels: false, allChannelsReadOnly: false, channelPermissions: [], channelAccess: false, morningAccess: false, workspaceRead: false },
+          { id: "key_active", name: "Active key", key: "sk-active-secret-1111", admin: false, readOnly: false, status: 1, allChannels: false, allChannelsReadOnly: false, channelPermissions: [], channelAccess: false, morningAccess: false, libraryRead: false },
+          { id: "key_reset", name: "Legacy reset", key: "sk-reset-secret-0000", admin: false, readOnly: false, status: 0, allChannels: false, allChannelsReadOnly: false, channelPermissions: [], channelAccess: false, morningAccess: false, libraryRead: false },
+          { id: "key_expired", name: "Legacy expired", key: "sk-expired-secret-4444", admin: false, readOnly: false, status: 4, allChannels: false, allChannelsReadOnly: false, channelPermissions: [], channelAccess: false, morningAccess: false, libraryRead: false },
         ],
         pagination: {},
       });
@@ -435,7 +435,7 @@ it("edits an existing API key on /admin/apikeys/$apiKeyID", async () => {
         channelPermissions: [],
         channelAccess: false,
         morningAccess: true,
-        workspaceRead: false,
+        libraryRead: false,
       });
     }
     return ok({ items: [], pagination: {} });
@@ -505,7 +505,7 @@ it("M6/M17: updates linked devices and unused device key count live on AdminAPIK
             allChannelsReadOnly: false,
             channelAccess: false,
             morningAccess: true,
-            workspaceRead: false,
+            libraryRead: false,
             channelPermissions: [],
             linkedDevices,
           },
@@ -598,7 +598,7 @@ it("M1: preserves disabled status when cancelling edit, disabling key in list, r
     channelPermissions: [],
     channelAccess: false,
     morningAccess: true,
-    workspaceRead: false,
+    libraryRead: false,
   };
 
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
@@ -662,7 +662,7 @@ it("M7: navigates to API key edit page when clicking a non-interactive cell on a
     channelPermissions: [],
     channelAccess: true,
     morningAccess: false,
-    workspaceRead: false,
+    libraryRead: false,
   };
   const envKey = {
     id: "key_env_1",
@@ -676,7 +676,7 @@ it("M7: navigates to API key edit page when clicking a non-interactive cell on a
     channelPermissions: [],
     channelAccess: false,
     morningAccess: false,
-    workspaceRead: false,
+    libraryRead: false,
   };
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
     if (path === "/api/v1/apikeys") return ok({ items: [editableKey, envKey], pagination: {} });
@@ -716,7 +716,7 @@ it("syncs background detail refetches when API key edit form is clean, and prese
     channelPermissions: [],
     channelAccess: false,
     morningAccess: true,
-    workspaceRead: false,
+    libraryRead: false,
   };
 
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
