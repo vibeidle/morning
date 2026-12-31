@@ -1043,8 +1043,9 @@ export default function PluginDetailPage() {
               label: pt("DetachEditAction"),
               onClick: () =>
                 void navigate({
-                  to: "/ai/skills",
-                  search: { edit: res.skill.id },
+                  to: "/ai/skills/$skillID",
+                  params: { skillID: res.skill.id },
+                  search: { edit: "1" },
                 }),
             },
           });

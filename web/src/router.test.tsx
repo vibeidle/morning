@@ -346,7 +346,8 @@ it("redirects legacy /outbox attention and sending query params in router before
     ["/outbox?status=__actions__", "/attention", { bucket: "action" }],
     ["/outbox?status=__attention__", "/attention", { bucket: "attention" }],
     ["/outbox?view=sending", "/outbox", { status: "scheduled,pending,running" }],
-    ["/ai/skills?edit=reply_style", "/ai/skills/reply_style", {}],
+    ["/ai/skills?edit=reply_style", "/ai/skills/reply_style", { edit: "1" }],
+    ["/ai/skills/reply_style/edit", "/ai/skills/reply_style", { edit: "1" }],
     ["/channels/ch_1/tools", "/ai/tools", { channel: "ch_1" }],
     ["/channels/ch_1/tools?tool=message.send", "/ai/tools/channel/ch_1/message.send", {}],
   ] as const) {

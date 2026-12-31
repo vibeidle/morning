@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
+import { createBrowserHistory, createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { client, type Skill } from "@/lib/api";
+import { skillKeys } from "@/lib/tools-query";
 import { chooseLocale } from "@/locales/locale-state";
 import { operationsControlsEnglish } from "@/locales/operations-controls";
 import { formatMessage } from "@/locales/format-message";
@@ -121,7 +122,7 @@ const sampleSkills: Skill[] = [
   },
 ];
 
-function mountSkillsRouter(initialEntry = "/ai/skills") {
+function mountSkillsRouter(initialEntry = "/ai/skills", useBrowserHistory = false) {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const root = createRootRoute({ component: Outlet });
   const skillsRoute = createRoute({
@@ -157,9 +158,12 @@ function mountSkillsRouter(initialEntry = "/ai/skills") {
     path: "/channels/$channelID",
     component: () => <div>Channel Page</div>,
   });
+  if (useBrowserHistory) {
+    window.history.replaceState(null, "", initialEntry);
+  }
   const router = createRouter({
     routeTree: root.addChildren([skillsRoute, skillNewRoute, skillDetailRoute, pluginRoute, channelRoute]),
-    history: createMemoryHistory({ initialEntries: [initialEntry] }),
+    history: useBrowserHistory ? createBrowserHistory() : createMemoryHistory({ initialEntries: [initialEntry] }),
   });
   const rendered = render(
     <QueryClientProvider client={query}>
@@ -645,6 +649,168 @@ it("Polish Pack 1: editable skill opens Preview-first with overflow guards, ente
     await waitFor(() => expect((router.state.location.search as { edit?: string }).edit).toBeUndefined());
     expect(screen.queryByRole("textbox", { name: skillsChinese.content })).toBeNull();
     expect(await screen.findByRole("button", { name: skillsChinese.editAction })).toBeTruthy();
+  } finally {
+    query.clear();
+  }
+});
+
+it("M1: exiting ?edit=1 via Cancel or Save does not leave dirty-leave-guard or beforeunload bypassed on subsequent edits", async () => {
+  let currentSkill: Skill = {
+    id: "reply_style",
+    name: "回复风格",
+    description: "保持简洁",
+    content: "# 原正文",
+    source: "user",
+    readOnly: false,
+    disabled: false,
+    overridden: false,
+    updatedAt: "2026-12-13T08:30:00Z",
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/skills/{id}") return reply(currentSkill);
+    if (path === "/api/v1/channels") return reply({ items: [], pagination: {} });
+    return reply({ items: [currentSkill], pagination: {} });
+  });
+  vi.spyOn(client, "PUT").mockImplementation(async (_path: string, init?: { body?: { name?: string; description?: string; content?: string; disabled?: boolean } }) => {
+    currentSkill = { ...currentSkill, ...(init?.body ?? {}), updatedAt: "2026-12-13T09:00:00Z" };
+    return reply(currentSkill);
+  });
+
+  const { query, router } = mountSkillsRouter("/ai/skills/reply_style?edit=1", true);
+  try {
+    await screen.findByRole("textbox", { name: skillsChinese.content });
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.cancel }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: skillsChinese.content })).toBeNull());
+
+    fireEvent.click(await screen.findByRole("button", { name: skillsChinese.editAction }));
+    const textareaAfterCancel = await screen.findByRole("textbox", { name: skillsChinese.content });
+    fireEvent.change(textareaAfterCancel, { target: { value: "# 新草稿 1" } });
+
+    const beforeUnload1 = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(beforeUnload1);
+    expect(beforeUnload1.defaultPrevented).toBe(true);
+
+    void router.navigate({ to: "/ai/skills" });
+    const guardDialog1 = await screen.findByRole("alertdialog");
+    fireEvent.click(within(guardDialog1).getByRole("button", { name: skillsChinese.cancel }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(router.state.location.pathname).toBe("/ai/skills/reply_style");
+
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.save }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: skillsChinese.content })).toBeNull());
+
+    await router.navigate({ to: "/ai/skills/$skillID", params: { skillID: "reply_style" }, search: { edit: "1" } });
+    const textareaViaEdit = await screen.findByRole("textbox", { name: skillsChinese.content });
+    fireEvent.change(textareaViaEdit, { target: { value: "# 保存后再次编辑" } });
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.save }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: skillsChinese.content })).toBeNull());
+
+    fireEvent.click(await screen.findByRole("button", { name: skillsChinese.editAction }));
+    const textareaAfterSave = await screen.findByRole("textbox", { name: skillsChinese.content });
+    fireEvent.change(textareaAfterSave, { target: { value: "# 再次修改未保存" } });
+
+    const beforeUnload2 = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(beforeUnload2);
+    expect(beforeUnload2.defaultPrevented).toBe(true);
+
+    void router.navigate({ to: "/ai/skills" });
+    const guardDialog2 = await screen.findByRole("alertdialog");
+    expect(guardDialog2).toBeTruthy();
+    fireEvent.click(within(guardDialog2).getByRole("button", { name: "放弃并离开" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills"));
+  } finally {
+    query.clear();
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+it("M2: clicking Cancel on a dirty edit form prompts confirmation, keeps draft on dismiss, and returns to Preview on confirm", async () => {
+  const skill: Skill = {
+    id: "reply_style",
+    name: "回复风格",
+    description: "保持简洁",
+    content: "# 原正文",
+    source: "user",
+    readOnly: false,
+    disabled: false,
+    overridden: false,
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/skills/{id}") return reply(skill);
+    return reply({ items: [skill], pagination: {} });
+  });
+
+  const { query, router } = mountSkillsRouter("/ai/skills/reply_style");
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: skillsChinese.editAction }));
+    const textarea = (await screen.findByRole("textbox", { name: skillsChinese.content })) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "# 未保存草稿" } });
+
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.cancel }));
+    const confirmDlg = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirmDlg).getByRole("button", { name: skillsChinese.cancel }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect((screen.getByRole("textbox", { name: skillsChinese.content }) as HTMLTextAreaElement).value).toBe("# 未保存草稿");
+
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.cancel }));
+    const confirmDlg2 = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirmDlg2).getByRole("button", { name: "放弃并离开" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: skillsChinese.content })).toBeNull());
+    expect(router.state.location.pathname).toBe("/ai/skills/reply_style");
+    expect(await screen.findByRole("button", { name: skillsChinese.editAction })).toBeTruthy();
+  } finally {
+    query.clear();
+  }
+});
+
+it("M3: a delayed Preview enable/disable PUT resolving after entering Edit and typing does not wipe unsaved edits", async () => {
+  const initialSkill: Skill = {
+    id: "reply_style",
+    name: "回复风格",
+    description: "保持简洁",
+    content: "# 原正文",
+    source: "user",
+    readOnly: false,
+    disabled: false,
+    overridden: false,
+    updatedAt: "2026-12-13T08:00:00Z",
+  };
+  let resolveTogglePut: ((value: unknown) => void) | undefined;
+  let currentSkill = initialSkill;
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/skills/{id}") return reply(currentSkill);
+    return reply({ items: [currentSkill], pagination: {} });
+  });
+  vi.spyOn(client, "PUT").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveTogglePut = resolve;
+      }) as never,
+  );
+
+  const { query } = mountSkillsRouter("/ai/skills/reply_style");
+  try {
+    const enableSwitch = await screen.findByRole("switch", {
+      name: formatMessage(skillsChinese.toggleSkill, { name: "回复风格" }),
+    });
+    fireEvent.click(enableSwitch);
+    await waitFor(() => expect(resolveTogglePut).toBeDefined());
+
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.editAction }));
+    const textarea = (await screen.findByRole("textbox", { name: skillsChinese.content })) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "# 用户正在输入的未保存正文" } });
+
+    currentSkill = {
+      ...initialSkill,
+      disabled: true,
+      updatedAt: "2026-12-13T08:05:00Z",
+    };
+    resolveTogglePut!(reply(currentSkill));
+
+    await waitFor(() => expect(query.getQueryData<Skill>(skillKeys.detail("reply_style"))?.updatedAt).toBe("2026-12-13T08:05:00Z"));
+    expect((screen.getByRole("textbox", { name: skillsChinese.content }) as HTMLTextAreaElement).value).toBe(
+      "# 用户正在输入的未保存正文",
+    );
   } finally {
     query.clear();
   }

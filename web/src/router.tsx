@@ -731,6 +731,7 @@ const skillsRoute = createRoute({
       throw redirect({
         to: "/ai/skills/$skillID",
         params: { skillID: search.edit },
+        search: { edit: "1" },
         replace: true,
       });
     }
@@ -749,6 +750,18 @@ const skillDetailRoute = createRoute({
     edit: s.edit === 1 || str(s.edit) === "1" ? "1" : undefined,
   }),
   component: lazyRouteComponent(() => import("@/pages/skill-detail"), "SkillDetailPage"),
+});
+const skillEditRedirectRoute = createRoute({
+  getParentRoute: () => settingsLayoutRoute,
+  path: "/ai/skills/$skillID/edit",
+  beforeLoad: ({ params }) => {
+    throw redirect({
+      to: "/ai/skills/$skillID",
+      params: { skillID: params.skillID },
+      search: { edit: "1" },
+      replace: true,
+    });
+  },
 });
 const workspaceRoute = createRoute({ getParentRoute: () => libraryLayoutRoute, path: "/workspace", component: lazyRouteComponent(() => import("@/pages/workspace")) });
 const pluginsRoute = createRoute({
@@ -996,7 +1009,7 @@ const routeTree = rootRoute.addChildren([
     outboxNewRoute,
     outboxDetailRoute,
     settingsLayoutRoute.addChildren([
-      channelsSettingsRoute, channelInfoRoute, webhooksRoute, webhookNewRoute, webhookRoute, webhookEditRoute, modelsRoute, modelNewPickRoute, modelNewFormRoute, modelProviderEditRoute, skillsRoute, skillNewRoute, skillDetailRoute, toolsRoute, toolChannelDetailRoute, pluginsRoute,
+      channelsSettingsRoute, channelInfoRoute, webhooksRoute, webhookNewRoute, webhookRoute, webhookEditRoute, modelsRoute, modelNewPickRoute, modelNewFormRoute, modelProviderEditRoute, skillsRoute, skillNewRoute, skillDetailRoute, skillEditRedirectRoute, toolsRoute, toolChannelDetailRoute, pluginsRoute,
       settingsAdminRoute.addChildren([
         toolNewRoute,
         toolBuiltinDetailRoute,

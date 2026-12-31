@@ -887,6 +887,53 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("M4: detaching a plugin skill on PluginDetailPage and clicking toast Edit navigates to /ai/skills/<id>?edit=1 in edit mode", async () => {
+    const pkg = makeBaseDetail({
+      name: "acme",
+      title: "Acme",
+      skills: [{ id: "acme.triage", name: "Triage", description: "Sort issues", disabled: false, pluginReferenceCount: 0 }],
+    });
+    const copiedSkill: Schemas["http.SkillResp"] = {
+      id: "triage_copy",
+      name: "Triage Copy",
+      description: "Sort issues",
+      content: "# Triage",
+      source: "user",
+      readOnly: false,
+      disabled: false,
+      overridden: false,
+    };
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/plugins/{name}") return ok(pkg);
+      if (path === "/api/v1/plugins/jobs") return ok({ items: [] });
+      if (path === "/api/v1/plugins/{name}/docs") return ok({ name: "acme", documents: [] });
+      if (path === "/api/v1/skills/{id}") return ok(copiedSkill);
+      return ok({ items: [], pagination: {} });
+    }) as never);
+    vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/skills/{id}/detach") {
+        return ok({ skill: copiedSkill, disabledOriginalID: "acme.triage" });
+      }
+      return ok({});
+    }) as never);
+    let capturedAction: (() => void) | undefined;
+    vi.spyOn(toast, "success").mockImplementation(((_msg: unknown, opts?: { action?: { onClick?: () => void } }) => {
+      capturedAction = opts?.action?.onClick;
+      return "toast-id";
+    }) as never);
+
+    const { router } = renderWithRouter("/settings/plugins/installed/acme?tab=skills");
+    fireEvent.click(await screen.findByRole("button", { name: "复制" }));
+    const confirmDlg = await screen.findByRole("dialog");
+    fireEvent.click(within(confirmDlg).getByRole("button", { name: "复制" }));
+    await waitFor(() => expect(capturedAction).toBeDefined());
+
+    capturedAction!();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills/triage_copy"));
+    expect((router.state.location.search as { edit?: string }).edit).toBe("1");
+    expect(await screen.findByDisplayValue("Triage Copy")).toBeTruthy();
+  });
+
   it("M15: package names 'discover', 'review', and 'settings' route to PluginDetailPage without colliding with static routes", async () => {
     vi.spyOn(client, "GET").mockImplementation((async (path: string, opts?: { params?: { path?: { name?: string } } }) => {
       if (path === "/api/v1/plugins/{name}") {

@@ -160,6 +160,7 @@ export function SkillsPanel() {
     void router?.navigate({
       to: "/ai/skills/$skillID",
       params: { skillID: editSkillID },
+      search: { edit: "1" },
       replace: true,
     });
   }, [editSkillID, router]);

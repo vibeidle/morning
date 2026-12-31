@@ -99,21 +99,51 @@ function SkillFormView({
   const queryClient = useQueryClient();
   const editing = Boolean(skill);
 
+  const [baseline, setBaseline] = useState(() => ({
+    name: skill?.name ?? "",
+    description: skill?.description ?? "",
+    content: skill?.content ?? "",
+    disabled: Boolean(skill?.disabled),
+  }));
   const [id, setID] = useState(skill?.id ?? "");
-  const [name, setName] = useState(skill?.name ?? "");
-  const [description, setDescription] = useState(skill?.description ?? "");
-  const [content, setContent] = useState(skill?.content ?? "");
-  const [disabled, setDisabled] = useState(Boolean(skill?.disabled));
+  const [name, setName] = useState(baseline.name);
+  const [description, setDescription] = useState(baseline.description);
+  const [content, setContent] = useState(baseline.content);
+  const [disabled, setDisabled] = useState(baseline.disabled);
   const [bodyMode, setBodyMode] = useState<"edit" | "preview">("edit");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
   const dirty = editing
-    ? name !== (skill?.name ?? "") ||
-      description !== (skill?.description ?? "") ||
-      content !== (skill?.content ?? "") ||
-      disabled !== Boolean(skill?.disabled)
+    ? name !== baseline.name ||
+      description !== baseline.description ||
+      content !== baseline.content ||
+      disabled !== baseline.disabled
     : Boolean(id.trim() || name.trim() || description.trim() || content.trim());
+
+  if (editing && skill && !dirty) {
+    const serverName = skill.name ?? "";
+    const serverDescription = skill.description ?? "";
+    const serverContent = skill.content ?? "";
+    const serverDisabled = Boolean(skill.disabled);
+    if (
+      serverName !== baseline.name ||
+      serverDescription !== baseline.description ||
+      serverContent !== baseline.content ||
+      serverDisabled !== baseline.disabled
+    ) {
+      setBaseline({
+        name: serverName,
+        description: serverDescription,
+        content: serverContent,
+        disabled: serverDisabled,
+      });
+      setName(serverName);
+      setDescription(serverDescription);
+      setContent(serverContent);
+      setDisabled(serverDisabled);
+    }
+  }
 
   useNotifyDirty(dirty, onDirtyChange);
 
@@ -156,10 +186,17 @@ function SkillFormView({
     onSuccess: (updated) => {
       toast.success(text.resetDone);
       queryClient.setQueryData(skillKeys.detail(updated.id), updated);
-      setName(updated.name);
-      setDescription(updated.description);
-      setContent(updated.content);
-      setDisabled(Boolean(updated.disabled));
+      const nextBaseline = {
+        name: updated.name ?? "",
+        description: updated.description ?? "",
+        content: updated.content ?? "",
+        disabled: Boolean(updated.disabled),
+      };
+      setBaseline(nextBaseline);
+      setName(nextBaseline.name);
+      setDescription(nextBaseline.description);
+      setContent(nextBaseline.content);
+      setDisabled(nextBaseline.disabled);
       setConfirmReset(false);
       void queryClient.invalidateQueries({ queryKey: skillKeys.all() });
       void queryClient.invalidateQueries({ queryKey: skillKeys.detailPrefix() });
@@ -634,6 +671,61 @@ export function SkillNewPage() {
   );
 }
 
+function SkillEditSession({
+  skill,
+  onExitToPreview,
+}: {
+  skill: Skill;
+  onExitToPreview: (targetID: string) => void;
+}) {
+  const text = useText();
+  const navigate = useNavigate();
+  const [dirty, setDirty] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const leaveGuard = useDirtyLeaveGuard(dirty);
+
+  const exitCleanly = (targetID: string) => {
+    setConfirmCancel(false);
+    setDirty(false);
+    leaveGuard.allowNextNavigation();
+    onExitToPreview(targetID);
+  };
+
+  return (
+    <SettingsPageShell>
+      <PageHeader
+        title={skill.name || skill.id}
+        crumbs={[{ label: text.title, link: { to: "/ai/skills" } }]}
+      />
+      <SkillFormView
+        key={skill.id}
+        skill={skill}
+        onDirtyChange={setDirty}
+        onCancel={() => {
+          if (dirty) setConfirmCancel(true);
+          else exitCleanly(skill.id);
+        }}
+        onSaved={(saved) => exitCleanly(saved.id)}
+        onDeleted={() => {
+          leaveGuard.allowNextNavigation();
+          void navigate({ to: "/ai/skills", replace: true });
+        }}
+      />
+      <DirtyLeaveDialog
+        open={leaveGuard.open || confirmCancel}
+        onConfirmLeave={() => {
+          if (confirmCancel) exitCleanly(skill.id);
+          else leaveGuard.confirmLeave();
+        }}
+        onStay={() => {
+          if (confirmCancel) setConfirmCancel(false);
+          else leaveGuard.stay();
+        }}
+      />
+    </SettingsPageShell>
+  );
+}
+
 export function SkillDetailPage() {
   const text = useText();
   const navigate = useNavigate();
@@ -647,9 +739,6 @@ export function SkillDetailPage() {
   const setMode = (next: "preview" | "edit") => {
     setModeOverride({ key: routeModeKey, mode: next });
   };
-
-  const [dirty, setDirty] = useState(false);
-  const leaveGuard = useDirtyLeaveGuard(mode === "edit" && dirty);
 
   const detail = useQuery({
     queryKey: skillKeys.detail(skillID),
@@ -725,10 +814,8 @@ export function SkillDetailPage() {
   }
 
   const exitEditMode = (targetID: string) => {
-    setDirty(false);
     setMode("preview");
     if (wantsEdit) {
-      leaveGuard.allowNextNavigation();
       void navigate({
         to: "/ai/skills/$skillID",
         params: { skillID: targetID },
@@ -738,28 +825,5 @@ export function SkillDetailPage() {
     }
   };
 
-  return (
-    <SettingsPageShell>
-      <PageHeader
-        title={skill.name || skill.id}
-        crumbs={[{ label: text.title, link: { to: "/ai/skills" } }]}
-      />
-      <SkillFormView
-        key={`${skill.id}:${skill.updatedAt ?? ""}:${skill.overridden ? "1" : "0"}`}
-        skill={skill}
-        onDirtyChange={setDirty}
-        onCancel={() => exitEditMode(skill.id)}
-        onSaved={(saved) => exitEditMode(saved.id)}
-        onDeleted={() => {
-          leaveGuard.allowNextNavigation();
-          void navigate({ to: "/ai/skills", replace: true });
-        }}
-      />
-      <DirtyLeaveDialog
-        open={leaveGuard.open}
-        onConfirmLeave={leaveGuard.confirmLeave}
-        onStay={leaveGuard.stay}
-      />
-    </SettingsPageShell>
-  );
+  return <SkillEditSession key={skill.id} skill={skill} onExitToPreview={exitEditMode} />;
 }
