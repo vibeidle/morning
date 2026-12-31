@@ -172,6 +172,10 @@ export function NodeTagPopover({
         <div className="grid gap-1.5">
           <Input
             autoFocus
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="off"
             value={query}
             aria-label={shellText("LibraryAddTagPlaceholder")}
             placeholder={shellText("LibraryAddTagPlaceholder")}

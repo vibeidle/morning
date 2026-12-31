@@ -1187,6 +1187,10 @@ export function LibraryShell() {
                           <Search aria-hidden className="size-3.5 shrink-0" />
                           <input
                             type="search"
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            autoComplete="off"
                             aria-label={shellText("LibraryFindFolderPlaceholder")}
                             placeholder={shellText("LibraryFindFolderPlaceholder")}
                             value={moveQuery}
