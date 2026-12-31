@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, Calendar, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -485,7 +485,6 @@ function BoardLane({
   fieldsKey,
   baseRows,
   batchRefs,
-  batchUpdatedAt,
   batchIsSuccess,
   batchPending,
   batchError,
@@ -520,7 +519,6 @@ function BoardLane({
   fieldsKey: string;
   baseRows: Row[];
   batchRefs?: WorkspaceRefs;
-  batchUpdatedAt: number;
   batchIsSuccess: boolean;
   batchPending: boolean;
   batchError?: unknown;
@@ -544,16 +542,14 @@ function BoardLane({
   onCreateInLane?: (initialValues: Record<string, unknown>) => void;
 }) {
   const laneFilterKey = useMemo(() => JSON.stringify(lane.filter), [lane.filter]);
-  const [pagination, setPagination] = useState<{ scope: string; startOffset: number }>();
+  const [pagination, setPagination] = useState<{ scope: string; page0Target: number }>();
   const scopeKey = `${table.id}|${view.queryRev}|${boardFilterKey}|${sortKey}|${table.definitionETag}`;
   const activePagination = pagination?.scope === scopeKey ? pagination : undefined;
-  const baseRowsLenRef = useRef(baseRows.length);
-  baseRowsLenRef.current = baseRows.length;
 
   useEffect(() => {
     if (isLegacyMode || !batchIsSuccess || !countsIsSuccess) return;
     if ((statsCount ?? 0) > 0 && baseRows.length === 0 && !activePagination) {
-      setPagination({ scope: scopeKey, startOffset: 0 });
+      setPagination({ scope: scopeKey, page0Target: BOARD_LANE_PAGE_LIMIT });
     }
   }, [activePagination, baseRows.length, batchIsSuccess, countsIsSuccess, isLegacyMode, scopeKey, statsCount]);
 
@@ -567,27 +563,84 @@ function BoardLane({
       sortKey,
       fieldsKey,
       table.definitionETag,
-      activePagination?.startOffset ?? 0,
+      activePagination?.page0Target ?? 0,
     ] as const,
     enabled: !isLegacyMode && Boolean(activePagination),
-    initialPageParam: activePagination?.startOffset ?? 0,
-    queryFn: ({ pageParam, signal }) => {
-      const startOffset = activePagination?.startOffset ?? 0;
-      const effectiveOffset =
-        pageParam === startOffset ? Math.min(pageParam, baseRowsLenRef.current) : pageParam;
-      return readRowsWindow(
+    initialPageParam: 0,
+    queryFn: async ({ pageParam, signal }) => {
+      if (pageParam > 0) {
+        return readRowsWindow(
+          table,
+          undefined,
+          {
+            filter: lane.filter,
+            ...(view.view.sort.length ? { sort: view.view.sort } : {}),
+            fields: cardFieldIDs,
+            offset: pageParam,
+            limit: BOARD_LANE_PAGE_LIMIT,
+            includeRefs: true,
+          },
+          signal,
+        );
+      }
+      const target = Math.max(BOARD_LANE_PAGE_LIMIT, activePagination?.page0Target ?? BOARD_LANE_PAGE_LIMIT);
+      let cursor = 0;
+      const accumulated: Row[] = [];
+      const seen = new Set<string>();
+      let mergedPageRefs: WorkspaceRefs = {};
+      let lastWin = await readRowsWindow(
         table,
         undefined,
         {
           filter: lane.filter,
           ...(view.view.sort.length ? { sort: view.view.sort } : {}),
           fields: cardFieldIDs,
-          offset: effectiveOffset,
+          offset: cursor,
           limit: BOARD_LANE_PAGE_LIMIT,
           includeRefs: true,
         },
         signal,
       );
+      for (const row of lastWin.items) {
+        if (!seen.has(row.rowID)) {
+          seen.add(row.rowID);
+          accumulated.push(row);
+        }
+      }
+      mergedPageRefs = mergeWorkspaceRefs(mergedPageRefs, lastWin.refs);
+      let nextCursor = lastWin.nextOffset ?? cursor + lastWin.items.length;
+      while (target > BOARD_LANE_PAGE_LIMIT && accumulated.length < target && lastWin.hasMore && nextCursor > cursor) {
+        cursor = nextCursor;
+        lastWin = await readRowsWindow(
+          table,
+          undefined,
+          {
+            filter: lane.filter,
+            ...(view.view.sort.length ? { sort: view.view.sort } : {}),
+            fields: cardFieldIDs,
+            offset: cursor,
+            limit: BOARD_LANE_PAGE_LIMIT,
+            includeRefs: true,
+          },
+          signal,
+        );
+        for (const row of lastWin.items) {
+          if (!seen.has(row.rowID)) {
+            seen.add(row.rowID);
+            accumulated.push(row);
+          }
+        }
+        mergedPageRefs = mergeWorkspaceRefs(mergedPageRefs, lastWin.refs);
+        nextCursor = lastWin.nextOffset ?? cursor + lastWin.items.length;
+      }
+      return {
+        ...lastWin,
+        items: accumulated,
+        refs: mergedPageRefs,
+        offset: 0,
+        nextOffset: nextCursor,
+        hasMore: Boolean(lastWin.hasMore && nextCursor > cursor),
+      };
     },
     getNextPageParam: (lastPage, _allPages, lastPageParam) => {
       if (!lastPage.hasMore) return undefined;
@@ -625,41 +678,27 @@ function BoardLane({
   const legacyTotal = legacyQuery.data?.pages[0]?.total ?? legacyRows.length;
 
   const { mergedRows, mergedRefs } = useMemo(() => {
-    const pages = activePagination ? (lanePagesQuery.data?.pages ?? []) : [];
-    const extraRows = pages.flatMap(page => page.items);
-    const laneUpdatedAt = activePagination ? lanePagesQuery.dataUpdatedAt : 0;
-
-    const freshest = new Map<string, Row>();
-    if (laneUpdatedAt >= batchUpdatedAt) {
-      for (const row of baseRows) freshest.set(row.rowID, row);
-      for (const row of extraRows) freshest.set(row.rowID, row);
-    } else {
-      for (const row of extraRows) freshest.set(row.rowID, row);
-      for (const row of baseRows) freshest.set(row.rowID, row);
+    if (activePagination && lanePagesQuery.data) {
+      const pages = lanePagesQuery.data.pages;
+      const seen = new Set<string>();
+      const ordered: Row[] = [];
+      for (const page of pages) {
+        for (const row of page.items) {
+          if (seen.has(row.rowID)) continue;
+          seen.add(row.rowID);
+          ordered.push(row);
+        }
+      }
+      return {
+        mergedRows: ordered,
+        mergedRefs: mergeWorkspaceRefs(...pages.map(page => page.refs)),
+      };
     }
-
-    const seen = new Set<string>();
-    const ordered: Row[] = [];
-    const preferExtraOrder = Boolean(activePagination && activePagination.startOffset === 0 && extraRows.length > 0);
-    const primaryOrder = preferExtraOrder ? extraRows : baseRows;
-    const secondaryOrder = preferExtraOrder ? baseRows : extraRows;
-    for (const row of primaryOrder) {
-      if (seen.has(row.rowID)) continue;
-      seen.add(row.rowID);
-      ordered.push(freshest.get(row.rowID) ?? row);
-    }
-    for (const row of secondaryOrder) {
-      if (seen.has(row.rowID)) continue;
-      seen.add(row.rowID);
-      ordered.push(freshest.get(row.rowID) ?? row);
-    }
-
-    const extraRefs = mergeWorkspaceRefs(...pages.map(page => page.refs));
-    const refs = laneUpdatedAt >= batchUpdatedAt
-      ? mergeWorkspaceRefs(batchRefs, extraRefs)
-      : mergeWorkspaceRefs(extraRefs, batchRefs);
-    return { mergedRows: ordered, mergedRefs: refs };
-  }, [activePagination, baseRows, batchRefs, batchUpdatedAt, lanePagesQuery.data?.pages, lanePagesQuery.dataUpdatedAt]);
+    return {
+      mergedRows: baseRows,
+      mergedRefs: batchRefs ?? {},
+    };
+  }, [activePagination, baseRows, batchRefs, lanePagesQuery.data]);
 
   const activeRows = isLegacyMode ? legacyRows : mergedRows;
   const activeRowIDs = useMemo(() => activeRows.map(row => row.rowID), [activeRows]);
@@ -686,7 +725,7 @@ function BoardLane({
 
   const handleWindowLoadMore = () => {
     if (!activePagination) {
-      setPagination({ scope: scopeKey, startOffset: baseRows.length });
+      setPagination({ scope: scopeKey, page0Target: baseRows.length + BOARD_LANE_PAGE_LIMIT });
       return;
     }
     if (!lanePagesQuery.data) {
@@ -703,7 +742,7 @@ function BoardLane({
       onBatchRetry();
       return;
     }
-    if (lanePagesQuery.isFetchNextPageError || (lanePagesQuery.data?.pages.length ?? 0) > 0) {
+    if (lanePagesQuery.isFetchNextPageError) {
       void lanePagesQuery.fetchNextPage();
       return;
     }
@@ -1067,7 +1106,6 @@ export function BoardView({
               fieldsKey={fieldsKey}
               baseRows={baseRows}
               batchRefs={batchQuery.data?.refs}
-              batchUpdatedAt={batchQuery.dataUpdatedAt}
               batchIsSuccess={batchQuery.isSuccess}
               batchPending={batchQuery.isPending}
               batchError={batchQuery.error}

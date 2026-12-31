@@ -1114,7 +1114,7 @@ describe("Dogfood Rework M2, M3, M4, M7, M8, S1", () => {
           laneRequestLimits.push(reqLimit);
           expect(reqLimit).toBeLessThanOrEqual(50);
 
-          if (reqOffset > 83 && failSecondPageOnce) {
+          if (reqOffset >= 164 && failSecondPageOnce) {
             failSecondPageOnce = false;
             return Promise.reject(new Error("page 2 transient failure"));
           }
@@ -1132,7 +1132,7 @@ describe("Dogfood Rework M2, M3, M4, M7, M8, S1", () => {
             hasMore,
             nextOffset,
           });
-          if (reqOffset === 83 && holdOnce) {
+          if (reqOffset === 0 && holdOnce) {
             holdOnce = false;
             return new Promise((resolve) => {
               holdNextPage = () => resolve(reply);
@@ -1177,7 +1177,7 @@ describe("Dogfood Rework M2, M3, M4, M7, M8, S1", () => {
       await Promise.resolve();
     });
     await waitFor(() => {
-      expect(todoLane.querySelectorAll("article")).toHaveLength(124);
+      expect(todoLane.querySelectorAll("article")).toHaveLength(164);
     });
 
     await user.click(within(todoLane).getByRole("button", { name: wt("LoadMoreCards") }));
@@ -1187,15 +1187,15 @@ describe("Dogfood Rework M2, M3, M4, M7, M8, S1", () => {
       return el!;
     });
     expect(errBox.textContent).toContain("page 2 transient failure");
-    expect(todoLane.querySelectorAll("article")).toHaveLength(124);
+    expect(todoLane.querySelectorAll("article")).toHaveLength(164);
 
     await user.click(within(errBox).getByRole("button", { name: wt("Retry") }));
     await waitFor(() => {
       expect(todoLane.querySelector('[data-board-lane-error="todo"]')).toBeNull();
-      expect(todoLane.querySelectorAll("article")).toHaveLength(165);
+      expect(todoLane.querySelectorAll("article")).toHaveLength(205);
     });
 
-    let prevCount = 165;
+    let prevCount = 205;
     while (prevCount < 540) {
       const loadMoreBtn = within(todoLane).getByText(wt("LoadMoreCards")).closest("button")!;
       fireEvent.click(loadMoreBtn);
@@ -1212,7 +1212,190 @@ describe("Dogfood Rework M2, M3, M4, M7, M8, S1", () => {
     const renderedTitles = Array.from(todoLane.querySelectorAll("article")).map((el) => el.textContent);
     expect(new Set(renderedTitles).size).toBe(540);
     expect(laneRequestLimits.every((lim) => lim === 50)).toBe(true);
-    expect(laneRequestOffsets[0]).toBe(83);
-    expect(laneRequestOffsets.at(-1)).toBe(534);
+    expect(laneRequestOffsets[0]).toBe(0);
+    expect(laneRequestOffsets.at(-1)).toBe(533);
+  });
+
+  it("B5: preserves exact contiguous prefix with zero missing cards when moving cards out after Load More even if main batch refetch lags behind lane query", async () => {
+    chooseLocale("en");
+    const { table, views } = makeRichTable("board");
+    const storeRows: Row[] = [
+      ...Array.from({ length: 140 }, (_, index) => ({
+        rowID: `r_t_${index + 1}`,
+        etag: `et_${index + 1}`,
+        values: { title: `Issue #${index + 1}`, status: "todo" },
+      })),
+      ...Array.from({ length: 10 }, (_, index) => ({
+        rowID: `r_d_${index + 1}`,
+        etag: `ed_${index + 1}`,
+        values: { title: `Done #${index + 1}`, status: "done" },
+      })),
+    ];
+
+    let delayMainBatch = false;
+    const pendingMainBatches: Array<() => void> = [];
+
+    vi.spyOn(client, "POST").mockImplementation((path, options) => {
+      const body = (options as {
+        body?: {
+          aggregate?: unknown[];
+          groupBy?: string[];
+          filter?: { field?: string; value?: string };
+          offset?: number;
+          limit?: number;
+          fields?: string[];
+        };
+      })?.body ?? {};
+      const fields = body.fields ?? table.fields.map((f) => f.id);
+      if (body.aggregate && body.groupBy) {
+        const todoCount = storeRows.filter((r) => r.values.status === "todo").length;
+        const doneCount = storeRows.filter((r) => r.values.status === "done").length;
+        return Promise.resolve(
+          ok({
+            kind: "aggregate",
+            tableID: table.id,
+            definitionETag: table.definitionETag,
+            items: [
+              { group: { status: "todo" }, count: todoCount },
+              { group: { status: "done" }, count: doneCount },
+            ],
+            pagination: { has_more_before: false, has_more_after: false },
+          }),
+        );
+      }
+      if (String(path).endsWith("/rows/window")) {
+        if (body.filter?.field === "status" && body.filter?.value === "todo") {
+          const todoRows = storeRows.filter((r) => r.values.status === "todo");
+          const reqOffset = body.offset ?? 0;
+          const reqLimit = body.limit ?? 50;
+          const slice = todoRows.slice(reqOffset, reqOffset + reqLimit);
+          const nextOffset = reqOffset + slice.length;
+          return Promise.resolve(
+            windowReply(table, fields, slice, {
+              viewID: "v_board",
+              viewETag: views.v_board.viewETag,
+              queryRev: views.v_board.queryRev,
+              total: todoRows.length,
+              offset: reqOffset,
+              hasMore: nextOffset < todoRows.length,
+              nextOffset,
+            }),
+          );
+        }
+        const currentTodoPrefix = storeRows.filter((r) => r.values.status === "todo").slice(0, 82);
+        const currentDoneRows = storeRows.filter((r) => r.values.status === "done");
+        const reply = windowReply(table, fields, [...currentTodoPrefix, ...currentDoneRows], {
+          viewID: "v_board",
+          viewETag: views.v_board.viewETag,
+          queryRev: views.v_board.queryRev,
+          total: storeRows.length,
+          offset: 0,
+          hasMore: true,
+          nextOffset: 200,
+        });
+        if (delayMainBatch) {
+          return new Promise((resolve) => {
+            pendingMainBatches.push(() => resolve(reply));
+          }) as never;
+        }
+        return Promise.resolve(reply);
+      }
+      return Promise.resolve(ok({ items: [] }));
+    });
+
+    vi.spyOn(client, "PATCH").mockImplementation(async (_path, options) => {
+      const body = (options as { body?: { updates?: Array<{ row: string; set?: Record<string, unknown> }> } })?.body;
+      const upd = body?.updates?.[0];
+      if (upd) {
+        const target = storeRows.find((r) => r.rowID === upd.row);
+        if (target && upd.set) {
+          target.values = { ...target.values, ...upd.set };
+          target.etag = `${target.etag}_m`;
+        }
+      }
+      return ok({
+        status: "committed",
+        committed: true,
+        items: upd ? [{ action: "updateRow", status: "applied", rowID: upd.row }] : [],
+      });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <BoardView table={table} view={views.v_board} readOnly={false} onOpenRow={() => {}} />
+      </QueryClientProvider>,
+    );
+
+    const todoLane = await screen.findByRole("region", { name: "Todo" });
+    const doneLane = await screen.findByRole("region", { name: "Done" });
+    await waitFor(() => {
+      expect(todoLane.querySelectorAll("article")).toHaveLength(82);
+      expect(todoLane.querySelector('[data-board-lane-count="todo"]')?.textContent).toBe("140");
+    });
+
+    fireEvent.click(within(todoLane).getByText(wt("LoadMoreCards")).closest("button")!);
+    await waitFor(() => {
+      expect(todoLane.querySelectorAll("article")).toHaveLength(140);
+    });
+    expect(within(todoLane).queryByText(wt("LoadMoreCards"))).toBeNull();
+
+    delayMainBatch = true;
+
+    const dragFirstTodoToDone = (cardTitle: string) => {
+      const card = within(todoLane).getByText(cardTitle).closest("article")!;
+      const transfer = {
+        data: {} as Record<string, string>,
+        get types() { return Object.keys(this.data); },
+        setData(k: string, v: string) { this.data[k] = v; },
+        getData(k: string) { return this.data[k] ?? ""; },
+        effectAllowed: "move",
+        dropEffect: "move",
+      };
+      fireEvent.dragStart(card, { dataTransfer: transfer });
+      fireEvent.dragOver(doneLane, { dataTransfer: transfer });
+      fireEvent.drop(doneLane, { dataTransfer: transfer });
+      fireEvent.dragEnd(card, { dataTransfer: transfer });
+    };
+
+    dragFirstTodoToDone("Issue #1");
+    await waitFor(() => {
+      expect(todoLane.querySelector('[data-board-lane-count="todo"]')?.textContent).toBe("139");
+      expect(todoLane.querySelectorAll("article")).toHaveLength(139);
+    });
+    const renderedAfterOne = Array.from(todoLane.querySelectorAll("article")).map((el) => el.textContent?.trim());
+    const expectedAfterOne = storeRows
+      .filter((r) => r.values.status === "todo")
+      .map((r) => String(r.values.title));
+    expect(renderedAfterOne).toEqual(expectedAfterOne);
+    expect(renderedAfterOne).toContain("Issue #83");
+
+    await act(async () => {
+      while (pendingMainBatches.length > 0) pendingMainBatches.shift()?.();
+      await Promise.resolve();
+    });
+    expect(todoLane.querySelectorAll("article")).toHaveLength(139);
+
+    for (const label of ["Issue #2", "Issue #3", "Issue #4", "Issue #5"]) {
+      dragFirstTodoToDone(label);
+      const expectedRemaining = storeRows.filter((r) => r.values.status === "todo").length;
+      await waitFor(() => {
+        expect(todoLane.querySelector('[data-board-lane-count="todo"]')?.textContent).toBe(String(expectedRemaining));
+        expect(todoLane.querySelectorAll("article")).toHaveLength(expectedRemaining);
+      });
+    }
+
+    await act(async () => {
+      while (pendingMainBatches.length > 0) pendingMainBatches.shift()?.();
+      await Promise.resolve();
+    });
+
+    const renderedAfterFive = Array.from(todoLane.querySelectorAll("article")).map((el) => el.textContent?.trim());
+    const expectedAfterFive = storeRows
+      .filter((r) => r.values.status === "todo")
+      .map((r) => String(r.values.title));
+    expect(renderedAfterFive).toHaveLength(135);
+    expect(renderedAfterFive).toEqual(expectedAfterFive);
+    expect(new Set(renderedAfterFive).size).toBe(135);
   });
 });
