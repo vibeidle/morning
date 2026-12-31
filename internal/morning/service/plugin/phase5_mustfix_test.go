@@ -47,7 +47,7 @@ func TestPhase5MustFixM1M2M3BoardConvertSafetyAndRuntimeSymbols(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		escalated := strings.Replace(string(rawManifest), `"admin"`, `"workspace"`, 1)
+		escalated := strings.Replace(string(rawManifest), `"admin"`, `"all"`, 1)
 		if escalated == string(rawManifest) {
 			t.Fatalf("expected visibility admin in manifest: %s", rawManifest)
 		}
@@ -377,7 +377,7 @@ func TestPhase5MustFixM8M9M11BindingEscalationBoardSearchAndInUse(t *testing.T) 
 		created, err := fixture.service.CreateLocal(chatCtx, PluginCreateInput{
 			Name:       "m8-board",
 			Title:      "M8 Board",
-			Visibility: model.PluginVisibilityWorkspace,
+			Visibility: model.PluginVisibilityAll,
 			UI: &model.PluginUI{
 				Pages: []model.PluginUIPage{{ID: "main", Title: "Operations Overview", Board: "board.json"}},
 			},

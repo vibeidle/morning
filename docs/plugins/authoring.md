@@ -31,7 +31,7 @@ morning decodes `plugin.json` strictly (`RejectUnknownMembers` / `additionalProp
 | `license` | No | SPDX string | For example `"MIT"` or `"AGPL-3.0-or-later"`. |
 | `keywords` | No | `string[]` (max 10) | Non-empty discovery tags. |
 | `engines` | No | `{ "morning": ">=MAJOR.MINOR.PATCH" }` | Minimum compatible morning release version. Checked before strict schema validation so newer manifest fields produce actionable upgrade guidance on older hosts. |
-| `visibility` | No | `"admin"` \| `"workspace"` | Controls non-admin workspace access (see derivation rules below). |
+| `visibility` | No | `"admin"` \| `"all"` | Controls non-admin access (`"all"` includes all authenticated principals with channel or `libraryRead` access, excluding anonymous callers and instance links; see derivation rules below). |
 | `docs` | No | `string[]` | Package-relative UTF-8 doc files. Root `README.md`, `CHANGELOG.md`, and up to 8 localized `README.<locale>.md` files (with ISO-639-1 primary language subtags) are automatically recognized even when omitted from `docs`. |
 | `permissions` | No | `string[]` (default `[]`) | Atomic permissions from the 11-item table below (no duplicates). |
 | `config` | No | JSON object | Default configuration values; validated against `configSchema` (ignoring top-level `required`). |
@@ -77,7 +77,7 @@ All plugin backend execution (`tools`, `ui.server`, `hooks`, and `automation.rul
 
 ### Visibility & Risk Level Derivation
 
-- **Default `visibility`**: If the manifest declares any `permissions` or any backend capability (`tools`, `hooks`, `ui.server`, `automation`, or a page with `replaces`), the default is `"admin"`. Otherwise it defaults to `"workspace"`. Setting `"visibility": "workspace"` on a plugin with permissions or backend capabilities requires explicit administrator approval; host `visibilityOverride` can only tighten `"workspace"` to `"admin"`.
+- **Default `visibility`**: If the manifest declares any `permissions` or any backend capability (`tools`, `hooks`, `ui.server`, `automation`, or a page with `replaces`), the default is `"admin"`. Otherwise it defaults to `"all"`. `"all"` grants access to all authenticated principals with channel or `libraryRead` access (excluding anonymous callers and instance links). Setting `"visibility": "all"` on a plugin with permissions or backend capabilities requires explicit administrator approval; host `visibilityOverride` can only tighten `"all"` to `"admin"`.
 - **Read-only `riskLevel`** (highest match wins):
   1. `elevated`: declares `exec` permission or any `ui.pages[].replaces`.
   2. `standard`: declares any other `permissions` or any backend capability (`tools`, `hooks`, `ui.server`, `automation`).
@@ -196,7 +196,7 @@ ops-console/
   "title": "Ops Console",
   "description": "Inspect service health via an agent tool and a private UI backend.",
   "icon": "activity",
-  "visibility": "workspace",
+  "visibility": "all",
   "permissions": ["net", "events.write"],
   "configSchema": {
     "type": "object",
@@ -372,7 +372,7 @@ export { prepareChannel as "channel-prepare" };
   "title": "Thread Inspector",
   "description": "Inspect thread context in the channel sidebar and jump from any message menu.",
   "permissions": ["channels.read"],
-  "visibility": "workspace",
+  "visibility": "all",
   "ui": {
     "panels": [
       {

@@ -165,7 +165,7 @@ func TestWaveB1HTTPDetailDocsFilesSettingsAndViews(t *testing.T) {
 				Version:     "1.0.0",
 				Description: "Detail & files test",
 				Permissions: []string{model.PluginPermLibraryRead},
-				Visibility:  model.PluginVisibilityWorkspace,
+				Visibility:  model.PluginVisibilityAll,
 				UI: &model.PluginUI{
 					Pages:  []model.PluginUIPage{{ID: "main", Title: "Main", Entry: "index.html"}},
 					Server: &model.PluginUIServer{Entry: "server.js"},

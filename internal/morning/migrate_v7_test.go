@@ -176,6 +176,24 @@ func downgradeFreshDBToV6Fixture(t *testing.T, ctx context.Context, h *database.
 		t.Fatal(err)
 	}
 
+	pkgManifestJSON, _ := sqltype.ParseJSON([]byte(`{"name":"v6-vis-pkg","description":"Legacy visibility test","ui":{"pages":[{"id":"main","entry":"index.html","title":"Main"}]}}`))
+	pkgApprovedJSON, _ := sqltype.ParseJSON([]byte(`{"permissions":["library.read"],"visibility":"workspace"}`))
+	if err := wdb.Create(&model.PluginPackage{
+		Name:                     "v6-vis-pkg",
+		Epoch:                    "v1",
+		Enabled:                  true,
+		Origin:                   model.PluginOriginInstalled,
+		ApprovedBy:               auth.LocalAdmin,
+		VisibilityOverride:       "workspace",
+		Manifest:                 pkgManifestJSON,
+		ApprovedCapabilitiesJSON: pkgApprovedJSON,
+		Digest:                   "digest-v6-vis",
+		CreatedAt:                now,
+		UpdatedAt:                now,
+	}).Error; err != nil {
+		t.Fatalf("seed v6 plugin_package: %v", err)
+	}
+
 	libIndexes := []string{
 		"ux_library_sibling",
 		"ux_library_view_name",
@@ -449,6 +467,24 @@ func TestUpgradeV6ToV7DualDB(t *testing.T) {
 		}
 		if _, hasWS := legacyPS.ReplacementOrder["workspace"]; hasWS || !slices.Equal(legacyPS.ReplacementOrder["library"], []string{"pkg-only-ws"}) {
 			t.Fatalf("legacy plugins setting replacementOrder = %+v", legacyPS.ReplacementOrder)
+		}
+
+		visPkg, err := store.PluginPackage(ctx, "v6-vis-pkg")
+		if err != nil {
+			t.Fatalf("read migrated plugin_package: %v", err)
+		}
+		if visPkg.VisibilityOverride != model.PluginVisibilityAll {
+			t.Fatalf("visPkg.VisibilityOverride = %q, want %q", visPkg.VisibilityOverride, model.PluginVisibilityAll)
+		}
+		var approvedCaps model.PluginApprovedCapabilities
+		if err := json.Unmarshal(visPkg.ApprovedCapabilitiesJSON.Bytes(), &approvedCaps); err != nil {
+			t.Fatalf("unmarshal migrated approved_capabilities_json: %v", err)
+		}
+		if approvedCaps.Visibility != model.PluginVisibilityAll {
+			t.Fatalf("approvedCaps.Visibility = %q, want %q", approvedCaps.Visibility, model.PluginVisibilityAll)
+		}
+		if !slices.Equal(approvedCaps.Permissions, []string{model.PluginPermLibraryRead}) {
+			t.Fatalf("approvedCaps.Permissions = %v, want [%s]", approvedCaps.Permissions, model.PluginPermLibraryRead)
 		}
 
 		if _, err := store.KVEntry(ctx, "internal:migration", "people_groups_workspace_refs_v1"); !errors.Is(err, errors.ErrNotFound) {

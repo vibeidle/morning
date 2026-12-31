@@ -19,7 +19,7 @@ export type SubmessagePage = Schemas["http.SubmessagesResp"];
 export type Media = Schemas["model.Media"];
 export type Principal = Schemas["http.PrincipalResp"];
 
-/** canViewLibraryPlugins mirrors backend Principal.CanViewLibraryPlugins for workspace-visible plugin views. */
+/** canViewLibraryPlugins mirrors backend Principal.CanViewAllPlugins for all-visible plugin views. */
 export function canViewLibraryPlugins(user: Principal | undefined): boolean {
   return !!user && (user.admin || Boolean(user.libraryRead) || user.allChannels || (user.channelPermissions?.length ?? 0) > 0);
 }

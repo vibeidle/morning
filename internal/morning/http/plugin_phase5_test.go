@@ -44,7 +44,7 @@ func TestPhase5HTTPBoardExportInUseAndCatalog(t *testing.T) {
 			Name:        "kpi-board",
 			Title:       "KPI Board",
 			Permissions: []string{model.PluginPermLibraryRead},
-			Visibility:  model.PluginVisibilityWorkspace,
+			Visibility:  model.PluginVisibilityAll,
 			UI: &model.PluginUI{
 				Pages: []model.PluginUIPage{{ID: "main", Title: "KPIs", Board: "board.json"}},
 			},

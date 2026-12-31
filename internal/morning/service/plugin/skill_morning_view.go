@@ -14,8 +14,8 @@ Build live, interactive morning plugin views, panels, and private ` + "`ui.serve
 morning plugins use a flat v6 ` + "`plugin.json`" + ` manifest with **no** legacy ` + "`execution`" + `, ` + "`functions`" + `, ` + "`surfaces`" + `, or top-level ` + "`exec`" + ` fields:
 - **Atomic ` + "`permissions`" + `** (declare only what is needed): ` + "`library.read`" + `, ` + "`library.write`" + `, ` + "`channels.read`" + `, ` + "`channels.write`" + `, ` + "`people.read`" + `, ` + "`people.write`" + `, ` + "`events.read`" + `, ` + "`events.write`" + `, ` + "`net`" + `, ` + "`llm`" + `, ` + "`exec`" + `.
 - **Derived ` + "`visibility`" + ` & ` + "`riskLevel`" + `**:
-  - Pure UI / board pages with no ` + "`permissions`" + ` default to ` + "`visibility: \"workspace\"`" + ` (` + "`riskLevel: \"declarative\"`" + ` or ` + "`\"sandboxed\"`" + `).
-  - Adding ` + "`permissions`" + `, ` + "`tools`" + `, ` + "`hooks`" + `, ` + "`automation`" + `, or ` + "`ui.server`" + ` defaults to ` + "`visibility: \"admin\"`" + ` (set ` + "`\"visibility\": \"workspace\"`" + ` explicitly if non-admin workspace viewers should also access the view after admin approval).
+  - Pure UI / board pages with no ` + "`permissions`" + ` default to ` + "`visibility: \"all\"`" + ` (` + "`riskLevel: \"declarative\"`" + ` or ` + "`\"sandboxed\"`" + `).
+  - Adding ` + "`permissions`" + `, ` + "`tools`" + `, ` + "`hooks`" + `, ` + "`automation`" + `, or ` + "`ui.server`" + ` defaults to ` + "`visibility: \"admin\"`" + ` (set ` + "`\"visibility\": \"all\"`" + ` explicitly if non-admin viewers should also access the view after admin approval).
 - **Orthogonal contributions**: ` + "`tools`" + ` (default export per script, ` + "`outputSchema`" + ` optional, ` + "`readOnly`" + ` defaults ` + "`false`" + `, ` + "`agentVisible`" + ` defaults ` + "`true`" + `), ` + "`skills`" + `, ` + "`hooks`" + `, ` + "`automation: { bots, rules }`" + ` (` + "`action.kind`" + ` is ` + "`\"tool\"`" + ` with ` + "`tool`" + `, ` + "`\"script\"`" + ` with ` + "`script`" + `, or ` + "`\"agent\"`" + ` with ` + "`prompt`" + `), ` + "`templates`" + `, and ` + "`ui: { pages, panels, actions, server }`" + `.
 - **Icons**: any valid lowercase Lucide icon name matching ` + "`^[a-z0-9][a-z0-9-]{0,48}$`" + ` (e.g. ` + "`bar-chart-3`" + `, ` + "`trending-up`" + `, ` + "`table`" + `, ` + "`sparkles`" + `) or a single-path SVG object ` + "`{\"path\":\"...\",\"viewBox\":\"0 0 24 24\",\"mode\":\"stroke\"}`" + `.
 - **Live Data Paradigm**: ALWAYS query live Library tables and Channels through ` + "`window.morning`" + ` SDK primitives (` + "`morning.table`" + `, ` + "`morning.api`" + `, ` + "`morning.call`" + `) rather than baking static JSON snapshots into HTML.
@@ -27,7 +27,7 @@ Example v6 ` + "`plugin.json`" + ` (UI page + ` + "`ui.server`" + ` + Library re
   "title": "Metrics View",
   "description": "Live metrics view backed by Library tables and a ui.server handler",
   "permissions": ["library.read"],
-  "visibility": "workspace",
+  "visibility": "all",
   "ui": {
     "pages": [
       { "id": "main", "title": "Metrics", "entry": "index.html", "icon": "bar-chart-3" }
@@ -56,7 +56,7 @@ Example v6 ` + "`plugin.json`" + ` (UI page + ` + "`ui.server`" + ` + Library re
   - ` + "`await morning.api.post('/messages', { channelID, body: { sessionID, contents: [{ type: 'text', content }] }, contextRevision: morning.context.contextRevision })`" + `
 - **Private UI Backend (` + "`ui.server`" + ` & ` + "`morning.call`" + `)**:
   - ` + "`await morning.call(handlerName, args)`" + ` invokes a **named export** of the module declared in ` + "`ui.server`" + ` (e.g. ` + "`export function getStatus(input) { return { ok: true }; }`" + `; ` + "`export *`" + ` and ` + "`default`" + ` are forbidden).
-  - Declare handler metadata in ` + "`ui.server.handlers.<name>`" + `: ` + "`\"readOnly\": true`" + ` allows execution in read-only slots and ` + "`morning plugin shot`" + ` (` + "`X-Morning-View-Scope: write=0`" + `); ` + "`\"viewerCallable\": true`" + ` explicitly allows non-admin workspace viewers to invoke the handler on ` + "`workspace`" + `-visible plugins (add ` + "`\"readOnly\": true`" + ` as well when it must also run in read-only slots).
+  - Declare handler metadata in ` + "`ui.server.handlers.<name>`" + `: ` + "`\"readOnly\": true`" + ` allows execution in read-only slots and ` + "`morning plugin shot`" + ` (` + "`X-Morning-View-Scope: write=0`" + `); ` + "`\"viewerCallable\": true`" + ` explicitly allows non-admin viewers to invoke the handler on ` + "`all`" + `-visible plugins (add ` + "`\"readOnly\": true`" + ` as well when it must also run in read-only slots).
 - **View Configuration (` + "`GET /api/v1/views/plugin/:name/config`" + `)**:
   - Host and ` + "`ui.server`" + ` handlers read secret-free configuration via ` + "`GET /api/v1/views/plugin/<name>/config`" + ` (` + "`writeOnly`" + ` keys are never exposed to browser views; backend scripts receive them in ` + "`morning.context.config`" + `).
 - **Persistent State (` + "`morning.kv`" + `)**:

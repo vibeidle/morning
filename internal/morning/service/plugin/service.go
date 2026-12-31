@@ -1385,7 +1385,7 @@ func (s *Service) SearchDocuments(ctx context.Context) ([]model.SearchObject, er
 }
 
 // SearchBoardKeys returns indexed search_objects keys for enabled declarative plugin board pages
-// visible to the caller's principal (all enabled boards for admins; workspace-visible boards for LibraryRead callers).
+// visible to the caller's principal (all enabled boards for admins; all-visible boards for eligible non-admins).
 func (s *Service) SearchBoardKeys(ctx context.Context) ([]string, error) {
 	principal := auth.FromContext(ctx)
 	isAdmin := false
@@ -1419,7 +1419,7 @@ func (s *Service) SearchBoardKeys(ctx context.Context) ([]string, error) {
 		if bErr != nil {
 			continue
 		}
-		if !isAdmin && updatedRow.EffectiveVisibility(cached.bundle.Manifest) != model.PluginVisibilityWorkspace {
+		if !isAdmin && updatedRow.EffectiveVisibility(cached.bundle.Manifest) != model.PluginVisibilityAll {
 			continue
 		}
 		objects, err := cached.bundle.BoardSearchObjects(updatedRow.Epoch)

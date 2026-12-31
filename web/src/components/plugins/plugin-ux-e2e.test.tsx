@@ -839,7 +839,7 @@ describe("Plugin Install UX & Chat Authoring E2E regressions", () => {
     vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
       if (path === "/api/v1/plugins" || path === "/api/v1/views/plugins") {
         return ok({
-          items: [{ name: "alpha-app", description: "Alpha", version: "1.0.0", enabled: true, visibility: "workspace", builtin: false, documents: [], functions: [] }],
+          items: [{ name: "alpha-app", description: "Alpha", version: "1.0.0", enabled: true, visibility: "all", builtin: false, documents: [], functions: [] }],
         });
       }
       if (path === "/api/v1/library/nodes") {

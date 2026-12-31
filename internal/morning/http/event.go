@@ -198,7 +198,7 @@ func canDeliverNonChannelEvent(p *auth.Principal, ev event.Event) bool {
 		if p.IsAdmin() {
 			return true
 		}
-		return ev.Visibility == model.PluginVisibilityWorkspace && p.CanViewWorkspacePlugins()
+		return ev.Visibility == model.PluginVisibilityAll && p.CanViewAllPlugins()
 	}
 	if p.IsAdmin() {
 		return true
@@ -206,7 +206,7 @@ func canDeliverNonChannelEvent(p *auth.Principal, ev event.Event) bool {
 	if ev.Type == event.PluginViewEvent {
 		return false
 	}
-	return ev.Visibility == model.PluginVisibilityWorkspace && p.CanViewWorkspacePlugins()
+	return ev.Visibility == model.PluginVisibilityAll && p.CanViewAllPlugins()
 }
 
 // admitEvents is Gate 2: the connection's queue-time zero-I/O filter. It reads the cached principal and

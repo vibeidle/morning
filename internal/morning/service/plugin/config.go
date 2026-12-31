@@ -361,7 +361,7 @@ func (s *Service) configTarget(ctx context.Context, name string) (model.PluginPa
 }
 
 // ViewConfig returns role-filtered configuration for a plugin view without ever exposing writeOnly keys.
-// Non-administrators receive only keys explicitly marked x-morning-public: true on workspace-visible packages.
+// Non-administrators receive only keys explicitly marked x-morning-public: true on all-visible packages.
 func (s *Service) ViewConfig(ctx context.Context, name string) (model.PluginViewConfig, error) {
 	ctx, principal, err := s.viewCallerContext(ctx)
 	if err != nil {
@@ -377,7 +377,7 @@ func (s *Service) ViewConfig(ctx context.Context, name string) (model.PluginView
 	if !row.Enabled {
 		return model.PluginViewConfig{}, errors.ErrPermissionDenied.New("Plugin is disabled")
 	}
-	if !principal.IsAdmin() && row.EffectiveVisibility(manifest) != model.PluginVisibilityWorkspace {
+	if !principal.IsAdmin() && row.EffectiveVisibility(manifest) != model.PluginVisibilityAll {
 		return model.PluginViewConfig{}, errors.ErrPermissionDenied.New("Administrator access is required for this plugin")
 	}
 	if row.IsLiveDirectory() {

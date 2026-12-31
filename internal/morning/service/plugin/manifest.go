@@ -168,9 +168,9 @@ func validateTopLevelMetadata(m model.PluginManifest) error {
 		}
 	}
 	switch m.Visibility {
-	case "", model.PluginVisibilityAdmin, model.PluginVisibilityWorkspace:
+	case "", model.PluginVisibilityAdmin, model.PluginVisibilityAll:
 	default:
-		return errors.ErrInvalidArgument.New(`visibility must be "admin" or "workspace"`)
+		return errors.ErrInvalidArgument.New(`visibility must be "admin" or "all"`)
 	}
 	if err := validatePermissions(m.Permissions); err != nil {
 		return err
@@ -645,7 +645,7 @@ func manifestSchema() string {
 	ruleActionSchema := `{"type":"object","required":["kind"],"additionalProperties":false,"properties":{"kind":{"enum":["tool","script","agent"]},"tool":{"type":"string","minLength":1},"input":{"type":"object"},"script":{"type":"string","minLength":1},"prompt":{"type":"string"},"reasoning":{"type":"string"},"maxSteps":{"type":"integer","minimum":0,"maximum":64}}}`
 	ruleSchema := `{"type":"object","required":["key","name","trigger","action"],"additionalProperties":false,"properties":{"key":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,63}$"},"name":{"type":"string","minLength":1},"bot":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,63}$"},"trigger":{"enum":["manual","cron","interval","message","event"]},"cron":{"type":"string"},"intervalSeconds":{"type":"integer","minimum":1},"events":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1}},"sessionRules":{"type":"array","items":` + sessionRuleSchema + `},"messageFilters":{"type":"array","items":` + messageFilterSchema + `},"debounceSeconds":{"type":"integer","minimum":0},"recentMessages":{"type":"integer","minimum":0,"maximum":10000},"permissionMode":{"enum":["read_only","standard","full_access"]},"coalesce":{"enum":["latest","none"]},"action":` + ruleActionSchema + `}}`
 	automationSchema := `{"type":"object","additionalProperties":false,"properties":{"bots":{"type":"array","items":` + botSchema + `},"rules":{"type":"array","items":` + ruleSchema + `}}}`
-	return `{"type":"object","required":["name","description"],"additionalProperties":false,"properties":{"name":{"type":"string"},"version":{"type":"string"},"title":{"type":"string"},"titles":` + localizedTextSchema + `,"description":{"type":"string","minLength":1},"descriptions":` + localizedTextSchema + `,"icon":` + iconSchema + `,"author":{"type":"string"},"homepage":{"type":"string"},"repository":{"type":"string"},"license":{"type":"string"},"keywords":{"type":"array","maxItems":10,"items":{"type":"string","minLength":1}},"engines":` + engines + `,"visibility":{"enum":["admin","workspace"]},"docs":{"type":"array","items":{"type":"string"}},"permissions":{"type":"array","uniqueItems":true,"items":{"enum":` + permEnum + `}},"config":{"type":"object"},"configSchema":{"type":"object"},"tools":{"type":"object","additionalProperties":` + toolSchema + `},"skills":{"type":"array","items":` + skillSchema + `},"hooks":` + hooks + `,"automation":` + automationSchema + `,"templates":{"type":"array","items":{"type":"string"}},"ui":` + uiSchema + `}}`
+	return `{"type":"object","required":["name","description"],"additionalProperties":false,"properties":{"name":{"type":"string"},"version":{"type":"string"},"title":{"type":"string"},"titles":` + localizedTextSchema + `,"description":{"type":"string","minLength":1},"descriptions":` + localizedTextSchema + `,"icon":` + iconSchema + `,"author":{"type":"string"},"homepage":{"type":"string"},"repository":{"type":"string"},"license":{"type":"string"},"keywords":{"type":"array","maxItems":10,"items":{"type":"string","minLength":1}},"engines":` + engines + `,"visibility":{"enum":["admin","all"]},"docs":{"type":"array","items":{"type":"string"}},"permissions":{"type":"array","uniqueItems":true,"items":{"enum":` + permEnum + `}},"config":{"type":"object"},"configSchema":{"type":"object"},"tools":{"type":"object","additionalProperties":` + toolSchema + `},"skills":{"type":"array","items":` + skillSchema + `},"hooks":` + hooks + `,"automation":` + automationSchema + `,"templates":{"type":"array","items":{"type":"string"}},"ui":` + uiSchema + `}}`
 }
 
 func parseSemverTriple(parts []string) ([3]int, bool) {

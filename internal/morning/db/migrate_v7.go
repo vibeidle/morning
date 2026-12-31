@@ -255,6 +255,7 @@ func (s *Store) dropLegacyWorkspaceAutoIndexes(ctx context.Context, schemaName s
 //   - renames kv_store key people_groups_workspace_refs_v1 -> people_groups_library_refs_v1
 //   - rewrites workspace:// -> library:// in bots, automations, and library_nodes documents
 //   - migrates plugin settings replacementOrder["workspace"] -> "library" (merging & deduplicating)
+//   - migrates plugin_packages visibility_override and approved_capabilities_json.visibility "workspace" -> "all"
 func (s *Store) postMigrateV7(ctx context.Context) error {
 	done, err := s.migrationDone(ctx, settingV7WorkspaceToLibraryMigrated)
 	if err != nil {
@@ -372,6 +373,10 @@ func (s *Store) postMigrateV7(ctx context.Context) error {
 			return err
 		}
 
+		if err := migratePluginVisibilityTx(tx, now); err != nil {
+			return err
+		}
+
 		marker := model.KVEntry{
 			Scope:     internalMigrationKVScope,
 			Key:       settingV7WorkspaceToLibraryMigrated,
@@ -442,6 +447,66 @@ func migratePluginReplacementOrderTx(tx *gorm.DB, now time.Time) error {
 			"value":      string(encodedDoc),
 			"updated_at": now,
 		}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migratePluginVisibilityTx(tx *gorm.DB, now time.Time) error {
+	if err := tx.Model(&model.PluginPackage{}).
+		Where("visibility_override = ?", "workspace").
+		Updates(map[string]any{
+			"visibility_override": model.PluginVisibilityAll,
+			"updated_at":          now,
+		}).Error; err != nil {
+		return err
+	}
+	var pkgRows []struct {
+		Name                     string       `gorm:"column:name"`
+		ApprovedCapabilitiesJSON sqltype.JSON `gorm:"column:approved_capabilities_json"`
+	}
+	if err := tx.Table("plugin_packages").
+		Select("name, approved_capabilities_json").
+		Where("approved_capabilities_json IS NOT NULL AND CAST(approved_capabilities_json AS text) LIKE '%workspace%'").
+		Scan(&pkgRows).Error; err != nil {
+		return err
+	}
+	for _, row := range pkgRows {
+		if row.ApprovedCapabilitiesJSON.IsSQLNull() {
+			continue
+		}
+		var doc map[string]jsontext.Value
+		if err := json.Unmarshal(row.ApprovedCapabilitiesJSON.Bytes(), &doc); err != nil || doc == nil {
+			continue
+		}
+		rawVis, ok := doc["visibility"]
+		if !ok || len(rawVis) == 0 {
+			continue
+		}
+		var vis string
+		if err := json.Unmarshal(rawVis, &vis); err != nil || vis != "workspace" {
+			continue
+		}
+		encodedVis, err := json.Marshal(model.PluginVisibilityAll)
+		if err != nil {
+			return err
+		}
+		doc["visibility"] = encodedVis
+		encodedDoc, err := json.Marshal(doc, json.Deterministic(true))
+		if err != nil {
+			return err
+		}
+		parsed, err := sqltype.ParseJSON(encodedDoc)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&model.PluginPackage{}).
+			Where("name = ?", row.Name).
+			Updates(map[string]any{
+				"approved_capabilities_json": parsed,
+				"updated_at":                 now,
+			}).Error; err != nil {
 			return err
 		}
 	}

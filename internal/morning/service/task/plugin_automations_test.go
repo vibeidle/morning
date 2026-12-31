@@ -36,7 +36,7 @@ const taskSpecWeeklyFollowupManifest = `{
   "version": "0.1.0-local",
   "engines": { "morning": ">=0.9.0" },
   "permissions": ["library.read", "library.write", "channels.read"],
-  "visibility": "workspace",
+  "visibility": "all",
   "title": "每周跟进统计台",
   "description": "汇总项目表与工作群每周跟进完成率",
   "ui": {

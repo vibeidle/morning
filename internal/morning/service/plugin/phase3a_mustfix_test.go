@@ -728,7 +728,7 @@ func TestPhase3AM10SandboxedUIVisibilityEscalationPausesReloadAndRemount(t *test
 			t.Fatal(err)
 		}
 
-		b.Manifest.Visibility = model.PluginVisibilityWorkspace
+		b.Manifest.Visibility = model.PluginVisibilityAll
 		sourceFixtureDirectory(t, dir, b)
 		if _, err := f.service.ResolveViewPackage(f.ctx, "local-m10"); !errors.Is(err, ErrApprovalRequired) {
 			t.Fatalf("live reload admin->library = %v, want ErrApprovalRequired", err)
@@ -753,10 +753,10 @@ func TestPhase3AM10SandboxedUIVisibilityEscalationPausesReloadAndRemount(t *test
 		}
 
 		approved, err := f.service.Approve(f.ctx, "local-m10", "", true)
-		if err != nil || approved.Capabilities.Visibility != model.PluginVisibilityWorkspace {
+		if err != nil || approved.Capabilities.Visibility != model.PluginVisibilityAll {
 			t.Fatalf("Approve after visibility escalation = %+v %v", approved, err)
 		}
-		if pkg, err := f.service.ResolveViewPackage(f.ctx, "local-m10"); err != nil || pkg.Row.EffectiveVisibility(pkg.Manifest) != model.PluginVisibilityWorkspace {
+		if pkg, err := f.service.ResolveViewPackage(f.ctx, "local-m10"); err != nil || pkg.Row.EffectiveVisibility(pkg.Manifest) != model.PluginVisibilityAll {
 			t.Fatalf("ResolveViewPackage after approval = %+v %v", pkg, err)
 		}
 	})

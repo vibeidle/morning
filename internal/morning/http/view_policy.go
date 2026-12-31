@@ -205,8 +205,8 @@ func (s *Service) enforceViewPolicy(c *gin.Context) {
 			return
 		}
 	case model.ViewScopeKindPlugin:
-		if !principal.IsAdmin() && !principal.CanViewWorkspacePlugins() {
-			basehttp.Fail(c, errors.ErrPermissionDenied.New("Workspace view access is required for plugin view requests"))
+		if !principal.IsAdmin() && !principal.CanViewAllPlugins() {
+			basehttp.Fail(c, errors.ErrPermissionDenied.New("Plugin view access is required for plugin view requests"))
 			return
 		}
 		if s.pluginViews == nil {
@@ -222,7 +222,7 @@ func (s *Service) enforceViewPolicy(c *gin.Context) {
 			basehttp.Fail(c, err)
 			return
 		}
-		if !principal.IsAdmin() && pkg.Row.EffectiveVisibility(pkg.Manifest) != model.PluginVisibilityWorkspace {
+		if !principal.IsAdmin() && pkg.Row.EffectiveVisibility(pkg.Manifest) != model.PluginVisibilityAll {
 			basehttp.Fail(c, errors.ErrPermissionDenied.New("Administrator access is required for this plugin"))
 			return
 		}

@@ -1098,7 +1098,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       if (path === "/api/v1/views/plugins") {
         viewsCalls += 1;
         return ok({
-          items: [{ name: "ws-app", title: "WS App", visibility: "workspace", ui: { pages: [{ id: "main", title: "Main" }] } }],
+          items: [{ name: "ws-app", title: "WS App", visibility: "all", ui: { pages: [{ id: "main", title: "Main" }] } }],
           sidebarOrder: ["ws-app/main"],
         });
       }

@@ -58,7 +58,7 @@ const fullDetailPlugin: Schemas["http.PluginDetailResp"] = {
   builtin: false,
   configurable: true,
   needsConfig: false,
-  visibility: "workspace",
+  visibility: "all",
   visibilityOverride: "",
   autoUpdatePolicy: "",
   riskLevel: "standard",

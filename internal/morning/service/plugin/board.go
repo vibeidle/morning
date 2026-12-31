@@ -550,7 +550,7 @@ func (s *Service) GetBoard(ctx context.Context, name, pageID string) (model.Plug
 		return model.PluginBoardResult{}, err
 	}
 	bundle := cached.bundle
-	if !principal.IsAdmin() && row.EffectiveVisibility(bundle.Manifest) != model.PluginVisibilityWorkspace {
+	if !principal.IsAdmin() && row.EffectiveVisibility(bundle.Manifest) != model.PluginVisibilityAll {
 		return model.PluginBoardResult{}, errors.ErrPermissionDenied.New("Administrator access is required for this plugin")
 	}
 	if row.IsLiveDirectory() {
@@ -1424,7 +1424,7 @@ func (s *Service) MigrateLegacyDashboard(ctx context.Context, nodeID base.Librar
 		Name:         pkgName,
 		Version:      "0.1.0-local",
 		Engines:      &model.PluginEngines{Morning: currentExportEngineConstraint()},
-		Visibility:   model.PluginVisibilityWorkspace,
+		Visibility:   model.PluginVisibilityAll,
 		Title:        title,
 		Description:  cmp.Or(doc.Description, "Migrated from dashboard "+title),
 		ConfigSchema: configSchemaRaw,

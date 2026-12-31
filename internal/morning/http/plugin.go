@@ -113,8 +113,8 @@ type PluginResp struct {
 	Permissions []string `json:"permissions,omitempty"`
 	// RiskLevel is the read-only derived risk tier (declarative, sandboxed, standard, or elevated).
 	RiskLevel string `json:"riskLevel,omitempty" enums:"declarative,sandboxed,standard,elevated"`
-	// Visibility is the effective runtime visibility tier (admin or workspace).
-	Visibility string `json:"visibility,omitempty" enums:"admin,workspace"`
+	// Visibility is the effective runtime visibility tier (admin or all).
+	Visibility string `json:"visibility,omitempty" enums:"admin,all"`
 	// VisibilityOverride is the optional host visibility tightening override ("admin" or "").
 	VisibilityOverride string `json:"visibilityOverride,omitempty" enums:",admin"`
 	// AutoUpdatePolicy controls automatic update eligibility ("", "manual", or "auto").

@@ -77,7 +77,7 @@ func (s *Service) resolvePluginVisibility(ctx context.Context, name string) (str
 
 // authorizeScope maps a scope to its owner:
 // - "admin" and legacy "plugin:<name>" belong to administrators.
-// - "plugin:<name>:shared" is writable only by administrators and readable by authorized viewers of workspace-visible packages.
+// - "plugin:<name>:shared" is writable only by administrators and readable by authorized viewers of all-visible packages.
 // - "plugin:<name>:u:<viewerKey>" is strictly isolated to the caller whose canonical ViewerKey equals <viewerKey> (Admin maps to "admin").
 // - "channel:<id>" belongs to principals holding that Channel's grant (read for reads, read-write for writes).
 // When a ViewScope is active, requests are additionally bound to their owning view and slot writability.
@@ -125,14 +125,14 @@ func (s *Service) authorizeScope(ctx context.Context, scope string, write bool) 
 			if p.IsAdmin() {
 				return nil
 			}
-			if !p.CanViewWorkspacePlugins() {
-				return errors.ErrPermissionDenied.New("Workspace view access is required for this scope.")
+			if !p.CanViewAllPlugins() {
+				return errors.ErrPermissionDenied.New("Plugin view access is required for this scope.")
 			}
 			vis, err := s.resolvePluginVisibility(ctx, parsed.pkg)
 			if err != nil {
 				return err
 			}
-			if vis != model.PluginVisibilityWorkspace {
+			if vis != model.PluginVisibilityAll {
 				return errors.ErrPermissionDenied.New("Administrator access is required for this plugin.")
 			}
 			return nil
@@ -144,14 +144,14 @@ func (s *Service) authorizeScope(ctx context.Context, scope string, write bool) 
 			if p.IsAdmin() {
 				return nil
 			}
-			if !p.CanViewWorkspacePlugins() {
-				return errors.ErrPermissionDenied.New("Workspace view access is required for this scope.")
+			if !p.CanViewAllPlugins() {
+				return errors.ErrPermissionDenied.New("Plugin view access is required for this scope.")
 			}
 			vis, err := s.resolvePluginVisibility(ctx, parsed.pkg)
 			if err != nil {
 				return err
 			}
-			if vis != model.PluginVisibilityWorkspace {
+			if vis != model.PluginVisibilityAll {
 				return errors.ErrPermissionDenied.New("Administrator access is required for this plugin.")
 			}
 			return nil
@@ -404,15 +404,15 @@ func (s *Service) publishKVEvent(ctx context.Context, scope string, data []byte,
 		if parsed, valid := parsePluginKVScope(rest); valid {
 			switch parsed.kind {
 			case "shared":
-				if vis, err := s.resolvePluginVisibility(ctx, parsed.pkg); err == nil && vis == model.PluginVisibilityWorkspace {
-					ev.Visibility = model.PluginVisibilityWorkspace
+				if vis, err := s.resolvePluginVisibility(ctx, parsed.pkg); err == nil && vis == model.PluginVisibilityAll {
+					ev.Visibility = model.PluginVisibilityAll
 				}
 			case "user":
 				ev.ViewerKey = parsed.viewerKey
 				if parsed.viewerKey == "admin" {
 					ev.Visibility = model.PluginVisibilityAdmin
-				} else if vis, err := s.resolvePluginVisibility(ctx, parsed.pkg); err == nil && vis == model.PluginVisibilityWorkspace {
-					ev.Visibility = model.PluginVisibilityWorkspace
+				} else if vis, err := s.resolvePluginVisibility(ctx, parsed.pkg); err == nil && vis == model.PluginVisibilityAll {
+					ev.Visibility = model.PluginVisibilityAll
 				}
 			}
 		}

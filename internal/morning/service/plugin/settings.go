@@ -147,7 +147,7 @@ func (s *Service) PatchPluginSettings(ctx context.Context, rawPatch jsontext.Val
 }
 
 // UpdatePluginPreferences updates per-plugin auto_update_policy and visibility_override.
-// visibility_override can only tighten visibility (admin <= workspace); widening admin -> workspace is rejected.
+// visibility_override can only tighten visibility (admin <= all); widening admin -> all is rejected.
 func (s *Service) UpdatePluginPreferences(ctx context.Context, name string, in model.PluginPreferencesInput) (model.PluginSummary, error) {
 	ctx, err := s.manager(ctx)
 	if err != nil {
@@ -176,15 +176,15 @@ func (s *Service) UpdatePluginPreferences(ctx context.Context, name string, in m
 			nextVisOverride = ""
 		case model.PluginVisibilityAdmin:
 			nextVisOverride = model.PluginVisibilityAdmin
-		case model.PluginVisibilityWorkspace:
+		case model.PluginVisibilityAll:
 			cleared := row
 			cleared.VisibilityOverride = ""
-			if cleared.EffectiveVisibility(manifest) != model.PluginVisibilityWorkspace {
-				return model.PluginSummary{}, errors.ErrInvalidArgument.New("visibilityOverride can only tighten visibility and cannot widen an admin plugin to workspace")
+			if cleared.EffectiveVisibility(manifest) != model.PluginVisibilityAll {
+				return model.PluginSummary{}, errors.ErrInvalidArgument.New("visibilityOverride can only tighten visibility and cannot widen an admin plugin to all")
 			}
 			nextVisOverride = ""
 		default:
-			return model.PluginSummary{}, errors.ErrInvalidArgument.New(`visibilityOverride must be "", "admin", or "workspace"`)
+			return model.PluginSummary{}, errors.ErrInvalidArgument.New(`visibilityOverride must be "", "admin", or "all"`)
 		}
 	}
 

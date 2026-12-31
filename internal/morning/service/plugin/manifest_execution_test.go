@@ -49,8 +49,8 @@ func TestManifestExecutionAndVisibilityRules(t *testing.T) {
 		if err := Validate(validBoard); err != nil {
 			t.Fatalf("Validate(declarative board+template) = %v, want nil", err)
 		}
-		if got := validBoard.Manifest.EffectiveVisibility(); got != model.PluginVisibilityWorkspace {
-			t.Fatalf("declarative default visibility = %q, want workspace", got)
+		if got := validBoard.Manifest.EffectiveVisibility(); got != model.PluginVisibilityAll {
+			t.Fatalf("declarative default visibility = %q, want all", got)
 		}
 		if got := validBoard.Manifest.RiskLevel(); got != model.PluginRiskDeclarative {
 			t.Fatalf("declarative RiskLevel = %q, want declarative", got)
@@ -100,8 +100,8 @@ func TestManifestExecutionAndVisibilityRules(t *testing.T) {
 		if err := Validate(okBundle); err != nil {
 			t.Fatalf("Validate(sandboxed-ui) = %v, want nil", err)
 		}
-		if got := okBundle.Manifest.EffectiveVisibility(); got != model.PluginVisibilityWorkspace {
-			t.Fatalf("sandboxed-ui default visibility = %q, want workspace", got)
+		if got := okBundle.Manifest.EffectiveVisibility(); got != model.PluginVisibilityAll {
+			t.Fatalf("sandboxed-ui default visibility = %q, want all", got)
 		}
 
 		adminUI := base()
@@ -148,19 +148,19 @@ func TestManifestExecutionAndVisibilityRules(t *testing.T) {
 		}
 	})
 
-	t.Run("permissions/backend default visibility is admin unless approved workspace", func(t *testing.T) {
+	t.Run("permissions/backend default visibility is admin unless approved all", func(t *testing.T) {
 		m := model.PluginManifest{
 			Name:        "sample-connector",
 			Version:     "1.0.0",
 			Description: "Sample connector",
 			Permissions: []string{model.PluginPermLibraryRead},
-			Visibility:  model.PluginVisibilityWorkspace,
+			Visibility:  model.PluginVisibilityAll,
 		}
 		if got := m.EffectiveVisibility(); got != model.PluginVisibilityAdmin {
 			t.Fatalf("unapproved permissions manifest EffectiveVisibility() = %q, want admin", got)
 		}
-		if got := m.RequestedVisibility(); got != model.PluginVisibilityWorkspace {
-			t.Fatalf("RequestedVisibility() = %q, want workspace", got)
+		if got := m.RequestedVisibility(); got != model.PluginVisibilityAll {
+			t.Fatalf("RequestedVisibility() = %q, want all", got)
 		}
 	})
 

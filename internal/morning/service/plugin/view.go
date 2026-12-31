@@ -312,8 +312,8 @@ func (s *Service) viewCallerContext(ctx context.Context) (context.Context, *auth
 		}
 		return ctx, p, nil
 	}
-	if !p.CanViewWorkspacePlugins() {
-		return ctx, nil, errors.ErrPermissionDenied.New("Workspace view access is required")
+	if !p.CanViewAllPlugins() {
+		return ctx, nil, errors.ErrPermissionDenied.New("Plugin view access is required")
 	}
 	return ctx, p, nil
 }
@@ -395,7 +395,7 @@ func (s *Service) ResolveViewPackage(ctx context.Context, name string) (model.Pl
 	}, nil
 }
 
-// EffectiveVisibility returns the effective visibility ("admin" or "workspace") for an installed or built-in package.
+// EffectiveVisibility returns the effective visibility ("admin" or "all") for an installed or built-in package.
 func (s *Service) EffectiveVisibility(ctx context.Context, name string) (string, error) {
 	row, err := s.packageRow(ctx, name)
 	if err != nil {
@@ -415,7 +415,7 @@ func (s *Service) EffectiveVisibility(ctx context.Context, name string) (string,
 }
 
 // ListViewCatalog returns minimal UI metadata for enabled packages visible to the caller's principal.
-// Non-administrators receive only workspace-visible packages without admin configuration or writeOnly metadata.
+// Non-administrators receive only all-visible packages without admin configuration or writeOnly metadata.
 func (s *Service) ListViewCatalog(ctx context.Context) ([]model.PluginViewCatalogItem, error) {
 	ctx, principal, err := s.viewCallerContext(ctx)
 	if err != nil {
@@ -477,7 +477,7 @@ func (s *Service) ListViewCatalog(ctx context.Context) ([]model.PluginViewCatalo
 			continue
 		}
 		vis := row.EffectiveVisibility(manifest)
-		if !principal.IsAdmin() && vis != model.PluginVisibilityWorkspace {
+		if !principal.IsAdmin() && vis != model.PluginVisibilityAll {
 			continue
 		}
 		summary := projectUISummary(manifest.UI)
@@ -591,7 +591,7 @@ func (s *Service) ViewDocument(ctx context.Context, name, entryID, sha, referenc
 		if !errors.Is(err, ErrApprovalRequired) {
 			if liveRow, rowErr := s.packageRow(ctx, name); rowErr == nil && liveRow.Enabled && liveRow.IsLiveDirectory() {
 				if lastGood, ok := s.getLastGoodUI(name); ok && subtle.ConstantTimeCompare([]byte(lastGood.uiSnap.digest), []byte(sha)) == 1 && (!errors.Is(err, errors.ErrPermissionDenied) || (len(lastGood.bundle.Manifest.Tools) == 0 && !lastGood.bundle.Manifest.HasServer())) {
-					if !principal.IsAdmin() && liveRow.EffectiveVisibility(lastGood.bundle.Manifest) != model.PluginVisibilityWorkspace {
+					if !principal.IsAdmin() && liveRow.EffectiveVisibility(lastGood.bundle.Manifest) != model.PluginVisibilityAll {
 						return nil, errors.ErrPermissionDenied.New("Administrator access is required for this plugin")
 					}
 					s.setViewError(name, formatWatchError(err))
@@ -610,7 +610,7 @@ func (s *Service) ViewDocument(ctx context.Context, name, entryID, sha, referenc
 		return nil, err
 	}
 	bundle := cached.bundle
-	if !principal.IsAdmin() && row.EffectiveVisibility(bundle.Manifest) != model.PluginVisibilityWorkspace {
+	if !principal.IsAdmin() && row.EffectiveVisibility(bundle.Manifest) != model.PluginVisibilityAll {
 		return nil, errors.ErrPermissionDenied.New("Administrator access is required for this plugin")
 	}
 	if row.IsLiveDirectory() {
@@ -770,7 +770,7 @@ func serverHandlerTool(entry string, h model.PluginUIServerHandler) model.Plugin
 }
 
 // CallView runs one ui.server handler for an authorized viewer without any view session.
-// Non-administrators additionally require a workspace-visible package and explicit viewerCallable: true.
+// Non-administrators additionally require an all-visible package and explicit viewerCallable: true.
 // Each call rechecks the package lifecycle and the optional reference.
 func (s *Service) CallView(ctx context.Context, name, operation, reference string, args jsontext.Value) (string, error) {
 	viewScope := model.ViewScopeFromContext(ctx)
@@ -793,7 +793,7 @@ func (s *Service) CallView(ctx context.Context, name, operation, reference strin
 	if err == nil && !cached.bundle.Manifest.UI.HasUI() {
 		err = errors.ErrNotFound.New("Package has no UI views")
 	}
-	if err == nil && !principal.IsAdmin() && row.EffectiveVisibility(cached.bundle.Manifest) != model.PluginVisibilityWorkspace {
+	if err == nil && !principal.IsAdmin() && row.EffectiveVisibility(cached.bundle.Manifest) != model.PluginVisibilityAll {
 		err = errors.ErrPermissionDenied.New("Administrator access is required for this plugin")
 	}
 	var handler model.PluginUIServerHandler

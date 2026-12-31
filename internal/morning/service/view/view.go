@@ -77,7 +77,7 @@ func (s *Service) SetMaxScopeBytes(limit int64) { s.maxScopeBytes = limit }
 // SetPublisher connects the event hub for view.kv_changed notifications.
 func (s *Service) SetPublisher(p Publisher) { s.publisher = p }
 
-// SetPluginVisibility injects a lookup returning a plugin's effective visibility ("admin" or "workspace").
+// SetPluginVisibility injects a lookup returning a plugin's effective visibility ("admin" or "all").
 func (s *Service) SetPluginVisibility(fn func(context.Context, string) (string, error)) {
 	s.pluginVisibility = fn
 }

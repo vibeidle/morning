@@ -543,7 +543,7 @@ func TestPhase5InUseCatalogAndInspectVisibility(t *testing.T) {
 			Manifest: model.PluginManifest{
 				Name:        "team-board",
 				Version:     "0.2.0",
-				Visibility:  model.PluginVisibilityWorkspace,
+				Visibility:  model.PluginVisibilityAll,
 				Description: "Library visible board",
 				UI: &model.PluginUI{
 					Pages: []model.PluginUIPage{{ID: "main", Title: "Team Board", Board: "board.json"}},

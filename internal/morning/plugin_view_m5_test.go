@@ -98,7 +98,7 @@ func TestAssembledAppViewerCallablePrivilegedPlugin(t *testing.T) {
 				Name:        "m5-viewer",
 				Version:     "1.0.0",
 				Description: "M5 viewer security test",
-				Visibility:  model.PluginVisibilityWorkspace,
+				Visibility:  model.PluginVisibilityAll,
 				Templates:   []string{"items.data"},
 				UI: &model.PluginUI{
 					Pages: []model.PluginUIPage{

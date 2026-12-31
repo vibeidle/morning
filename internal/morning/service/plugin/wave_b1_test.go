@@ -875,7 +875,7 @@ func TestWaveB1SettingsPreferencesAndViewCatalog(t *testing.T) {
 				Version:     "1.0.0",
 				Description: "Library UI",
 				Permissions: []string{model.PluginPermLibraryRead},
-				Visibility:  model.PluginVisibilityWorkspace,
+				Visibility:  model.PluginVisibilityAll,
 				UI:          &model.PluginUI{Pages: []model.PluginUIPage{{ID: "main", Title: "Main", Entry: "index.html"}}},
 			},
 			Files: map[string][]byte{"index.html": []byte("<h1>WS</h1>")},
@@ -890,7 +890,7 @@ func TestWaveB1SettingsPreferencesAndViewCatalog(t *testing.T) {
 		}
 		clearVal := ""
 		restored, err := f.service.UpdatePluginPreferences(f.ctx, "ws-ui", model.PluginPreferencesInput{VisibilityOverride: &clearVal})
-		if err != nil || restored.Visibility != model.PluginVisibilityWorkspace {
+		if err != nil || restored.Visibility != model.PluginVisibilityAll {
 			t.Fatalf("clear visibilityOverride = %+v %v", restored, err)
 		}
 		bAdmin := b
@@ -899,7 +899,7 @@ func TestWaveB1SettingsPreferencesAndViewCatalog(t *testing.T) {
 		if _, err := f.service.Install(f.ctx, bAdmin, ""); err != nil {
 			t.Fatal(err)
 		}
-		wsVal := model.PluginVisibilityWorkspace
+		wsVal := model.PluginVisibilityAll
 		if _, err := f.service.UpdatePluginPreferences(f.ctx, "admin-only-ui", model.PluginPreferencesInput{VisibilityOverride: &wsVal}); !errors.Is(err, errors.ErrInvalidArgument) {
 			t.Fatalf("widening admin plugin visibilityOverride = %v, want ErrInvalidArgument", err)
 		}

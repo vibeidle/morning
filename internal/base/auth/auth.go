@@ -332,10 +332,10 @@ func (p *Principal) CanReadLibrary() bool {
 	return p != nil && p.Kind == APIKey && p.APIKeyID != "" && p.LibraryRead
 }
 
-// CanViewWorkspacePlugins reports whether the principal is eligible to open workspace-visible
+// CanViewAllPlugins reports whether the principal is eligible to open all-visible
 // plugin views and receive their events (administrators, or API keys with libraryRead or
 // any Channel read grant; instance links are always denied).
-func (p *Principal) CanViewWorkspacePlugins() bool {
+func (p *Principal) CanViewAllPlugins() bool {
 	if p.IsAdmin() {
 		return true
 	}

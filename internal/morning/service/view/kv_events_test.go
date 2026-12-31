@@ -100,7 +100,7 @@ func TestKVPluginViewerKeyAndSharedVisibilityEvents(t *testing.T) {
 		svc.SetPublisher(pub)
 		svc.SetPluginVisibility(func(_ context.Context, name string) (string, error) {
 			if name == "team-board" {
-				return model.PluginVisibilityWorkspace, nil
+				return model.PluginVisibilityAll, nil
 			}
 			return model.PluginVisibilityAdmin, nil
 		})
@@ -131,11 +131,11 @@ func TestKVPluginViewerKeyAndSharedVisibilityEvents(t *testing.T) {
 		if len(got) != 3 {
 			t.Fatalf("got %d events, want 3", len(got))
 		}
-		if got[0].Visibility != model.PluginVisibilityWorkspace || got[0].ViewerKey != "key_a" {
-			t.Fatalf("event[0] = vis:%q key:%q, want workspace/key_a", got[0].Visibility, got[0].ViewerKey)
+		if got[0].Visibility != model.PluginVisibilityAll || got[0].ViewerKey != "key_a" {
+			t.Fatalf("event[0] = vis:%q key:%q, want all/key_a", got[0].Visibility, got[0].ViewerKey)
 		}
-		if got[1].Visibility != model.PluginVisibilityWorkspace || got[1].ViewerKey != "" {
-			t.Fatalf("event[1] = vis:%q key:%q, want workspace/empty", got[1].Visibility, got[1].ViewerKey)
+		if got[1].Visibility != model.PluginVisibilityAll || got[1].ViewerKey != "" {
+			t.Fatalf("event[1] = vis:%q key:%q, want all/empty", got[1].Visibility, got[1].ViewerKey)
 		}
 		if got[2].Visibility != model.PluginVisibilityAdmin || got[2].ViewerKey != "admin" {
 			t.Fatalf("event[2] = vis:%q key:%q, want admin/admin", got[2].Visibility, got[2].ViewerKey)
@@ -151,7 +151,7 @@ func TestKVPatchPartialSuccessCoalescedEventAndViewerKeyIsolation(t *testing.T) 
 		svc.SetPublisher(pub)
 		svc.SetPluginVisibility(func(_ context.Context, name string) (string, error) {
 			if name == "team-board" {
-				return model.PluginVisibilityWorkspace, nil
+				return model.PluginVisibilityAll, nil
 			}
 			return model.PluginVisibilityAdmin, nil
 		})
@@ -199,7 +199,7 @@ func TestKVPatchPartialSuccessCoalescedEventAndViewerKeyIsolation(t *testing.T) 
 		if len(got) != 1 {
 			t.Fatalf("got %d events, want 1 coalesced batch event", len(got))
 		}
-		if got[0].Type != event.ViewKVChanged || got[0].ViewerKey != "key_a" || got[0].Visibility != model.PluginVisibilityWorkspace {
+		if got[0].Type != event.ViewKVChanged || got[0].ViewerKey != "key_a" || got[0].Visibility != model.PluginVisibilityAll {
 			t.Fatalf("event envelope = type:%q viewerKey:%q vis:%q", got[0].Type, got[0].ViewerKey, got[0].Visibility)
 		}
 		var payload struct {

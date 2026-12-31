@@ -494,7 +494,7 @@ func TestViewPolicyVisibilityConfigCatalogAndKV(t *testing.T) {
 				Name:        "team-board",
 				Version:     "1.0.0",
 				Description: "Team board plugin",
-				Visibility:  model.PluginVisibilityWorkspace,
+				Visibility:  model.PluginVisibilityAll,
 				UI:          &model.PluginUI{Pages: []model.PluginUIPage{{ID: "main", Entry: "index.html", Title: "Team Board"}}},
 				ConfigSchema: jsontext.Value(`{
 					"type": "object",
@@ -648,7 +648,7 @@ func TestViewPolicyVisibilityConfigCatalogAndKV(t *testing.T) {
 				Name:        "needs-setup-board",
 				Version:     "1.0.0",
 				Description: "Needs setup plugin",
-				Visibility:  model.PluginVisibilityWorkspace,
+				Visibility:  model.PluginVisibilityAll,
 				UI:          &model.PluginUI{Pages: []model.PluginUIPage{{ID: "main", Entry: "index.html", Title: "Needs Setup"}}},
 				ConfigSchema: jsontext.Value(`{
 					"type": "object",

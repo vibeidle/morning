@@ -296,7 +296,7 @@ func CapabilitiesExceed(candidate, approved model.PluginApprovedCapabilities, ne
 			return true
 		}
 	}
-	if candidate.Visibility == model.PluginVisibilityWorkspace && approved.Visibility != model.PluginVisibilityWorkspace {
+	if candidate.Visibility == model.PluginVisibilityAll && approved.Visibility != model.PluginVisibilityAll {
 		return true
 	}
 	if sliceHasNewElement(candidate.Hooks, approved.Hooks) ||

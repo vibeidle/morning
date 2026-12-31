@@ -156,7 +156,7 @@ describe("EntityDetailPanels", () => {
               description: "Library CRM",
               version: "1.0.0",
               execution: "sandboxed-ui",
-              visibility: "workspace",
+              visibility: "all",
               acceptedMounts: { panels: [{ panelID: "ws-card", slot: "entity.detail", channelTypes: ["discord"] }] },
               ui: { digest: SHA_A, panels: [{ id: "ws-card", title: "Library CRM", slot: "entity.detail", channelTypes: ["discord"] }] },
             },

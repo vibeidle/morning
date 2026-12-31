@@ -50,7 +50,7 @@ const mixedCatalogItems = [
     description: "Library report",
     version: "1.0.0",
     execution: "sandboxed-ui",
-    visibility: "workspace",
+    visibility: "all",
     acceptedMounts: {
       panels: [
         { panelID: "kpi", slot: "dashboard.widget" },
@@ -252,7 +252,7 @@ describe("Phase 2 Non-Admin plugin routes, /api/v1/views/plugins catalog, and mi
     port1.close();
   });
 
-  it("renders workspace-visible PluginWidgetCard and RecordDetailPluginPanels for non-admin while hiding admin-only plugins", async () => {
+  it("renders all-visible PluginWidgetCard and RecordDetailPluginPanels for non-admin while hiding admin-only plugins", async () => {
     vi.spyOn(client, "GET").mockImplementation((async (url: string) => {
       if (url === "/api/v1/me") return ok(libraryReader);
       if (url === "/api/v1/views/plugins") return ok({ items: mixedCatalogItems });

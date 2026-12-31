@@ -450,7 +450,7 @@ export function DetailSettingsTab({
   const hasPlaces = pages.length > 0 || panels.length > 0 || actions.length > 0;
 
   const canNarrowVisibility =
-    detail.visibility === "workspace" || detail.visibilityOverride === "admin";
+    detail.visibility === "all" || detail.visibilityOverride === "admin";
   const isAdminOnly = !canNarrowVisibility || detail.visibilityOverride === "admin";
   const track = trackInfoOf(detail);
   const isUpdatable = track.mode !== "none" || usesDirectSourceUpdate(detail);
@@ -669,15 +669,15 @@ export function DetailSettingsTab({
           <div className="flex min-h-[52px] flex-wrap items-center gap-3 px-4 py-2.5">
             <span className="flex-1 text-sm text-foreground">{pt("SettingsVisibility")}</span>
             {canNarrowVisibility ? (
-              <SegmentedControl<"admin" | "workspace">
+              <SegmentedControl<"admin" | "all">
                 ariaLabel={pt("SettingsVisibility")}
-                value={isAdminOnly ? "admin" : "workspace"}
+                value={isAdminOnly ? "admin" : "all"}
                 onChange={(next) =>
                   void updatePreferences({ visibilityOverride: next === "admin" ? "admin" : "" })
                 }
                 options={[
                   { value: "admin", label: pt("SettingsVisibilityAdmin") },
-                  { value: "workspace", label: pt("SettingsVisibilityWorkspace") },
+                  { value: "all", label: pt("SettingsVisibilityAll") },
                 ]}
               />
             ) : (

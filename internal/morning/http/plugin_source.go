@@ -234,7 +234,7 @@ type PluginPreviewResp struct {
 	// RiskLevel is the derived read-only risk tier.
 	RiskLevel string `json:"riskLevel,omitempty" enums:"declarative,sandboxed,standard,elevated"`
 	// Visibility is the effective visibility tier.
-	Visibility string `json:"visibility,omitempty" enums:"admin,workspace"`
+	Visibility string `json:"visibility,omitempty" enums:"admin,all"`
 	// Description is the package's public description.
 	Description string `json:"description" binding:"required"`
 	// Descriptions maps locale tags to localized package descriptions.

@@ -131,8 +131,8 @@ const (
 )
 
 const (
-	PluginVisibilityAdmin     = "admin"
-	PluginVisibilityWorkspace = "workspace"
+	PluginVisibilityAdmin = "admin"
+	PluginVisibilityAll   = "all"
 
 	PluginOriginLocal     = "local"
 	PluginOriginInstalled = "installed"
@@ -458,12 +458,12 @@ func (m PluginManifest) HasContribution() bool {
 }
 
 // DefaultVisibility derives the default visibility when manifest.visibility is omitted.
-// Any permission or backend capability defaults to "admin"; otherwise "workspace".
+// Any permission or backend capability defaults to "admin"; otherwise "all".
 func (m PluginManifest) DefaultVisibility() string {
 	if len(m.Permissions) > 0 || m.HasBackendCapabilities() {
 		return PluginVisibilityAdmin
 	}
-	return PluginVisibilityWorkspace
+	return PluginVisibilityAll
 }
 
 // EffectiveVisibility derives the manifest-level visibility without host overrides or approval gating.
@@ -474,12 +474,12 @@ func (m PluginManifest) EffectiveVisibility() string {
 	if m.Visibility == PluginVisibilityAdmin {
 		return PluginVisibilityAdmin
 	}
-	return PluginVisibilityWorkspace
+	return PluginVisibilityAll
 }
 
 // RequestedVisibility returns the visibility requested by the manifest (or DefaultVisibility when omitted).
 func (m PluginManifest) RequestedVisibility() string {
-	if m.Visibility == PluginVisibilityAdmin || m.Visibility == PluginVisibilityWorkspace {
+	if m.Visibility == PluginVisibilityAdmin || m.Visibility == PluginVisibilityAll {
 		return m.Visibility
 	}
 	return m.DefaultVisibility()
@@ -1047,16 +1047,16 @@ func (p PluginPackage) EffectiveVisibility(m PluginManifest) string {
 	if p.VisibilityOverride == PluginVisibilityAdmin {
 		return PluginVisibilityAdmin
 	}
-	if m.DefaultVisibility() == PluginVisibilityWorkspace {
+	if m.DefaultVisibility() == PluginVisibilityAll {
 		return m.EffectiveVisibility()
 	}
-	if m.Visibility == PluginVisibilityWorkspace {
+	if m.Visibility == PluginVisibilityAll {
 		if p.Builtin {
-			return PluginVisibilityWorkspace
+			return PluginVisibilityAll
 		}
 		if p.ApprovedBy != "" && len(p.ApprovedCapabilitiesJSON.Bytes()) > 0 {
-			if approved, err := p.ApprovedCapabilitiesJSON.Decode[PluginApprovedCapabilities](); err == nil && approved.Visibility == PluginVisibilityWorkspace {
-				return PluginVisibilityWorkspace
+			if approved, err := p.ApprovedCapabilitiesJSON.Decode[PluginApprovedCapabilities](); err == nil && approved.Visibility == PluginVisibilityAll {
+				return PluginVisibilityAll
 			}
 		}
 	}

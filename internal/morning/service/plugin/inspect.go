@@ -173,7 +173,7 @@ func (s *Service) InspectRuntime(ctx context.Context) (model.PluginInspectResult
 			}
 		}
 		vis := row.EffectiveVisibility(manifest)
-		if !principal.IsAdmin() && vis != model.PluginVisibilityWorkspace {
+		if !principal.IsAdmin() && vis != model.PluginVisibilityAll {
 			continue
 		}
 		item := model.PluginInspectPlugin{
@@ -238,7 +238,7 @@ func (s *Service) MentionContext(ctx context.Context, name string) (model.Plugin
 			digest = live.digest
 		}
 	}
-	if !principal.IsAdmin() && row.EffectiveVisibility(manifest) != model.PluginVisibilityWorkspace {
+	if !principal.IsAdmin() && row.EffectiveVisibility(manifest) != model.PluginVisibilityAll {
 		return model.PluginMentionContext{}, false, nil
 	}
 	var pages []string

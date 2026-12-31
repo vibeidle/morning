@@ -227,7 +227,7 @@ it("M6: hides empty Plugins sidebar group for non-admin with 0 pinned pages whil
             description: "Shared library plugin",
             version: "2.0.0",
             execution: "sandboxed-ui",
-            visibility: "workspace",
+            visibility: "all",
             origin: "installed",
             pinnedPages: [],
             ui: {

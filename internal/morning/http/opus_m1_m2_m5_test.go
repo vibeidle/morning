@@ -231,7 +231,7 @@ func TestM5ApprovedPrivilegedLibraryPluginAccessibleToNonAdmin(t *testing.T) {
 				Version:     "1.0.0",
 				Description: "Privileged workspace plugin",
 				Permissions: []string{model.PluginPermLibraryRead},
-				Visibility:  model.PluginVisibilityWorkspace,
+				Visibility:  model.PluginVisibilityAll,
 				UI: &model.PluginUI{
 					Pages: []model.PluginUIPage{{ID: "main", Entry: "index.html", Title: "PrivWS"}},
 					Server: &model.PluginUIServer{
@@ -297,7 +297,7 @@ func TestM5ApprovedPrivilegedLibraryPluginAccessibleToNonAdmin(t *testing.T) {
 		if w := doAs(adminPrincipal, http.MethodPut, "/api/v1/views/kv", `{"scope":"plugin:m5-priv-ws:shared","key":"banner","value":"hello","expectedRevision":0}`, "plugin:m5-priv-ws"); w.Code != http.StatusOK {
 			t.Fatalf("admin put :shared KV with view header = %d %s, want 200", w.Code, w.Body.String())
 		}
-		if len(sink.events) != 1 || sink.events[0].Visibility != model.PluginVisibilityWorkspace {
+		if len(sink.events) != 1 || sink.events[0].Visibility != model.PluginVisibilityAll {
 			t.Fatalf("expected :shared KV event to have library visibility for approved privileged plugin, got %+v", sink.events)
 		}
 		if w := doAs(viewerPrincipal, http.MethodGet, "/api/v1/views/kv?scope=plugin:m5-priv-ws:shared&key=banner", "", "plugin:m5-priv-ws"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"hello"`) {

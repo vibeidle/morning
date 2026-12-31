@@ -107,7 +107,7 @@ const (
 func (s *Service) runtimeAccessContext(ctx context.Context, surface string) (context.Context, morningtool.Access, bool, error) {
 	if surface == viewSurface {
 		if p := auth.FromContext(ctx); p != nil && !p.IsAdmin() {
-			if !p.CanViewWorkspacePlugins() {
+			if !p.CanViewAllPlugins() {
 				return ctx, morningtool.Access{}, false, errors.ErrPermissionDenied
 			}
 			return ctx, morningtool.Access{Subject: p.Subject}, true, nil
@@ -421,7 +421,7 @@ func (s *Service) RunAccepted(ctx context.Context, accepted *model.PluginSnapsho
 		return runtime.Result{}, errors.ErrNotFound.New("Installed tool is no longer callable")
 	}
 	if viewerNonAdmin {
-		if row.EffectiveVisibility(b.Manifest) != model.PluginVisibilityWorkspace {
+		if row.EffectiveVisibility(b.Manifest) != model.PluginVisibilityAll {
 			return runtime.Result{}, errors.ErrPermissionDenied
 		}
 		if snapshot.ServerHandler == "" {

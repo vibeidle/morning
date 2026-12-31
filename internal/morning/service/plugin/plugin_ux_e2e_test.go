@@ -112,7 +112,7 @@ func TestOptionAPrimeZeroPrivilegeAuthoringMatrix(t *testing.T) {
 		wsCreateArgs := raw(t, map[string]any{
 			"name":       "ws-vis-ui",
 			"title":      "Library Vis UI",
-			"visibility": model.PluginVisibilityWorkspace,
+			"visibility": model.PluginVisibilityAll,
 			"ui": map[string]any{
 				"pages": []map[string]any{{"id": "main", "title": "Main", "entry": "index.html"}},
 			},
@@ -149,11 +149,11 @@ func TestOptionAPrimeZeroPrivilegeAuthoringMatrix(t *testing.T) {
 			"name":          created.Package,
 			"ifMatchDigest": edited.Digest,
 			"ops": []map[string]any{
-				{"op": "patchManifest", "patch": map[string]any{"visibility": "workspace"}},
+				{"op": "patchManifest", "patch": map[string]any{"visibility": "all"}},
 			},
 		})
 		if _, err := fixture.catalog.Call(standardChatCtx, "plugin.edit", "", upgradeVisArgs); !isApprovalDeferred(err) {
-			t.Fatalf("upgrading visibility to workspace must require approval, got %v", err)
+			t.Fatalf("upgrading visibility to all must require approval, got %v", err)
 		}
 
 		privBundle := model.PluginBundle{

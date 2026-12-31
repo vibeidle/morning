@@ -21,7 +21,7 @@ export interface PluginTableViewProps {
 
 /**
  * PluginTableView mounts a `slot: "table.view"` plugin panel inside the main library canvas
- * via SandboxedViewRuntime (backed by PluginViewPool). Eligible non-admins load workspace-visible
+ * via SandboxedViewRuntime (backed by PluginViewPool). Eligible non-admins load all-visible
  * panels in read-only mode and auto-fallback when a view targets an admin-only plugin.
  */
 export function PluginTableView({

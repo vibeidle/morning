@@ -4058,7 +4058,7 @@ export interface paths {
         get?: never;
         /**
          * Update plugin preferences
-         * @description Administrator host UI only. Updates autoUpdatePolicy and visibilityOverride (can only tighten visibility from workspace to admin, never widen). Cookie writes require same origin.
+         * @description Administrator host UI only. Updates autoUpdatePolicy and visibilityOverride (can only tighten visibility from all to admin, never widen). Cookie writes require same origin.
          */
         put: operations["updatePluginPreferences"];
         post?: never;
@@ -5164,7 +5164,7 @@ export interface paths {
         put?: never;
         /**
          * Call a plugin ui.server handler
-         * @description Checks credential and plugin visibility on every request; there is no view session, so revoking the credential denies the next call. The package must be installed, enabled, and declare ui.server. Only a named export of ui.server runs (never "default" or package tools/catalog operations); non-admin workspace viewers may call only handlers declaring explicit viewerCallable: true on workspace-visible plugins, while X-Morning-View-Scope: write=0 independently enforces readOnly: true in read-only slots and screenshot mode. A reference is revalidated against the page's reference schema and the current pool and supplied as morning.context.view. A package update cancels in-flight calls. Execution has a 185-second budget; uncertain writes are never replayed.
+         * @description Checks credential and plugin visibility on every request; there is no view session, so revoking the credential denies the next call. The package must be installed, enabled, and declare ui.server. Only a named export of ui.server runs (never "default" or package tools/catalog operations); non-admin viewers may call only handlers declaring explicit viewerCallable: true on all-visible plugins, while X-Morning-View-Scope: write=0 independently enforces readOnly: true in read-only slots and screenshot mode. A reference is revalidated against the page's reference schema and the current pool and supplied as morning.context.view. A package update cancels in-flight calls. Execution has a 185-second budget; uncertain writes are never replayed.
          */
         post: operations["callPluginView"];
         delete?: never;
@@ -5182,7 +5182,7 @@ export interface paths {
         };
         /**
          * Get plugin view configuration
-         * @description Return role-filtered configuration for an enabled plugin package. writeOnly keys are never returned. Non-administrators receive only keys marked x-morning-public: true on workspace-visible packages.
+         * @description Return role-filtered configuration for an enabled plugin package. writeOnly keys are never returned. Non-administrators receive only keys marked x-morning-public: true on all-visible packages.
          */
         get: operations["getPluginViewConfig"];
         put?: never;
@@ -5222,7 +5222,7 @@ export interface paths {
         };
         /**
          * List visible plugin views
-         * @description Return minimal UI metadata (pages, panels, actions, permissions, and UI digest) plus host sidebarOrder for enabled plugin packages visible to the current caller. Non-administrators with libraryRead or Channel read access receive only workspace-visible packages without admin configuration or writeOnly metadata.
+         * @description Return minimal UI metadata (pages, panels, actions, permissions, and UI digest) plus host sidebarOrder for enabled plugin packages visible to the current caller. Non-administrators with libraryRead or Channel read access receive only all-visible packages without admin configuration or writeOnly metadata.
          */
         get: operations["listPluginViews"];
         put?: never;
@@ -10591,7 +10591,7 @@ export interface components {
             version?: string;
             viewError?: string;
             /** @enum {string} */
-            visibility?: "admin" | "workspace";
+            visibility?: "admin" | "all";
             /** @enum {string} */
             visibilityOverride?: "" | "admin";
         };
@@ -10791,7 +10791,7 @@ export interface components {
             /** @enum {string} */
             autoUpdatePolicy?: "" | "manual" | "auto";
             /** @enum {string} */
-            visibilityOverride?: "" | "admin" | "workspace";
+            visibilityOverride?: "" | "admin" | "all";
         };
         "http.PluginPreviewActionResp": {
             /** @description ChannelTypes optionally restricts which Channel types display this action. */
@@ -10929,7 +10929,7 @@ export interface components {
              * @description Visibility is the effective visibility tier.
              * @enum {string}
              */
-            visibility?: "admin" | "workspace";
+            visibility?: "admin" | "all";
         };
         "http.PluginPreviewSourceResp": {
             /** @description DiscoveredSubdir is the automatically discovered subdirectory for a bare GitHub repository when applicable. */
@@ -11069,10 +11069,10 @@ export interface components {
             /** @description ViewError carries the latest live build/validation error when Keep Last Good Render is active. */
             viewError?: string;
             /**
-             * @description Visibility is the effective runtime visibility tier (admin or workspace).
+             * @description Visibility is the effective runtime visibility tier (admin or all).
              * @enum {string}
              */
-            visibility?: "admin" | "workspace";
+            visibility?: "admin" | "all";
             /**
              * @description VisibilityOverride is the optional host visibility tightening override ("admin" or "").
              * @enum {string}
