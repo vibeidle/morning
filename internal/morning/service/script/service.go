@@ -224,7 +224,17 @@ func (s *Service) Run(ctx context.Context, req runtime.Request) (runtime.Result,
 	return result, err
 }
 
-func (s *Service) normalizeBuiltinName(name string) string {
+// NormalizeCallName resolves a built-in underscore alias to its canonical internal name
+// when no Channel is selected and no exact-name tool shadows the alias.
+func (s *Service) NormalizeCallName(ctx context.Context, name string) string {
+	if runtime.CallChannel(ctx) != "" {
+		return name
+	}
+	if normalizer, ok := s.catalog.(interface {
+		NormalizeCallName(context.Context, string) string
+	}); ok {
+		return normalizer.NormalizeCallName(ctx, name)
+	}
 	if normalizer, ok := s.catalog.(interface{ NormalizeBuiltinName(string) string }); ok {
 		return normalizer.NormalizeBuiltinName(name)
 	}
@@ -240,7 +250,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 	}
 	channel := runtime.CallChannel(ctx)
 	if channel == "" {
-		name = s.normalizeBuiltinName(name)
+		name = s.NormalizeCallName(ctx, name)
 	}
 	if name == "ask_user" || name == "call" {
 		return runtime.Operation{}, errors.ErrPermissionDenied.New("Runtime calls must select a concrete capability; ask_user is unavailable")
@@ -442,7 +452,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 		selected := []agenttool.ResolvedTool{}
 		var callable []agenttool.ResolvedTool
 		for _, id := range in.Tools {
-			id = s.normalizeBuiltinName(id)
+			id = s.NormalizeCallName(ctx, id)
 			if id == "ask_user" || id == "call" || id == "execute" || id == "search" {
 				return op, errors.ErrPermissionDenied.New("Agent tools must be concrete background capabilities")
 			}
@@ -758,7 +768,7 @@ func (h *agentHost) ResolveCall(ctx context.Context, selected agenttool.Resolved
 	if err := json.Unmarshal(args, &in, json.RejectUnknownMembers(true)); err != nil {
 		return selected, args, agenttool.Correctable(errors.ErrInvalidArgument.Wrap(err, "Invalid call arguments"))
 	}
-	normalizedName := h.service.normalizeBuiltinName(in.Name)
+	normalizedName := h.service.NormalizeCallName(ctx, in.Name)
 	names := make([]string, 0, len(h.callable))
 	for _, t := range h.callable {
 		if t.ID == normalizedName {

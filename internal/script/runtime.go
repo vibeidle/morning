@@ -277,6 +277,12 @@ type InputRedactor interface {
 	RedactInput(name string, raw jsontext.Value) jsontext.Value
 }
 
+// CallNameNormalizer is optionally implemented by Host to canonicalize tool aliases
+// before admission checks, secret redaction, and script receipt recording.
+type CallNameNormalizer interface {
+	NormalizeCallName(ctx context.Context, name string) string
+}
+
 type Records interface {
 	Save(context.Context, model.Record) error
 }
@@ -458,6 +464,9 @@ func (s *State) Call(ctx context.Context, parent, name string, args jsontext.Val
 		s.worker.progress(1)
 		defer s.worker.progress(-1)
 	}
+	if normalizer, ok := s.host.(CallNameNormalizer); ok && normalizer != nil {
+		name = normalizer.NormalizeCallName(ctx, name)
+	}
 	return s.perform(ctx, parent, name, args, false, func(raw jsontext.Value) (Operation, error) { return s.host.Resolve(ctx, name, raw) })
 }
 
@@ -468,6 +477,9 @@ func (s *State) Perform(ctx context.Context, parent, name string, args jsontext.
 
 // perform records a possible write before invoking its executor. Recovery requires an explicitly correctable, no-effect failure.
 func (s *State) perform(ctx context.Context, parent, name string, args jsontext.Value, continued bool, resolve func(jsontext.Value) (Operation, error)) (jsontext.Value, error) {
+	if normalizer, ok := s.host.(CallNameNormalizer); ok && normalizer != nil {
+		name = normalizer.NormalizeCallName(ctx, name)
+	}
 	if err := s.check(ctx); err != nil {
 		if s.RunOwned() && modelOperation(name) {
 			return nil, s.rejected(ctx, parent, name, args, err)

@@ -103,7 +103,11 @@ func (s *Service) handleCallFunction(c *gin.Context) {
 	}
 	var in CallFunctionReq
 	var normalize func(string) string
-	if normalizer, ok := s.catalog.(interface{ NormalizeBuiltinName(string) string }); ok {
+	if ctxNorm, ok := s.catalog.(interface {
+		NormalizeCallName(context.Context, string) string
+	}); ok {
+		normalize = func(name string) string { return ctxNorm.NormalizeCallName(c.Request.Context(), name) }
+	} else if normalizer, ok := s.catalog.(interface{ NormalizeBuiltinName(string) string }); ok {
 		normalize = normalizer.NormalizeBuiltinName
 	}
 	if !readCallJSONNormalized(c, &in, normalize) {

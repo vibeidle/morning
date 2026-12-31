@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"testing"
 
 	agenttool "github.com/vibeidle/morning/internal/agent/tool"
@@ -271,5 +272,216 @@ func TestExcludeExternalMCPBlocksScopeSearchAndCalls(t *testing.T) {
 		if _, err := cat.Call(excludedCtx, name, "", jsontext.Value(`{}`)); err == nil {
 			t.Fatalf("excluded Call(%q) succeeded, want error", name)
 		}
+	}
+}
+
+type customPrecedenceResources struct {
+	reg        *agenttool.Registry
+	customTool agenttool.ResolvedTool
+	customRow  model.ToolResource
+}
+
+func (r customPrecedenceResources) ResolveTool(_ context.Context, id base.ToolID) (agenttool.ResolvedTool, error) {
+	if r.reg.Contains(string(id)) {
+		return r.reg.Resolve(string(id), string(id), "", "", nil)
+	}
+	if string(id) == r.customTool.ID {
+		return r.customTool, nil
+	}
+	return agenttool.ResolvedTool{}, errors.ErrNotFound
+}
+
+func (r customPrecedenceResources) Tools(_ context.Context, page model.Page) ([]model.ToolResource, error) {
+	out := []model.ToolResource{}
+	for _, d := range r.reg.Definitions() {
+		if !d.RequiresConfig && d.ID > page.After {
+			out = append(out, model.ToolResource{
+				Tool:           model.Tool{ID: base.ToolID(d.ID), Name: d.Name, Description: d.Description},
+				Builtin:        true,
+				Domain:         d.Domain,
+				ReadOnly:       d.ReadOnly,
+				ManagementOnly: d.ManagementOnly,
+				InputSchema:    d.InputSchema,
+				Kind:           d.Kind,
+			})
+		}
+	}
+	if r.customRow.Tool.ID != "" && string(r.customRow.Tool.ID) > page.After {
+		out = append(out, r.customRow)
+	}
+	return out, nil
+}
+
+func TestExactCustomHTTPToolWinsOverBuiltinUnderscoreAlias(t *testing.T) {
+	t.Parallel()
+	reg, err := agenttool.NewRegistry([]agenttool.Entry{
+		{
+			Definition: agenttool.ToolDefinition{ID: "message.search", Name: "Search messages", Description: "Built-in", ReadOnly: true, TimeoutSeconds: 10, InputSchema: jsontext.Value(`{"type":"object"}`)},
+			Execute: func(context.Context, agenttool.ResolvedTool, jsontext.Value) (string, error) {
+				return `{"source":"builtin"}`, nil
+			},
+		},
+		{
+			Definition: agenttool.ToolDefinition{ID: "httptool", Name: "HTTP endpoint", Description: "Template", RequiresConfig: true, TimeoutSeconds: 10, ConfigSchema: jsontext.Value(`{"type":"object"}`)},
+			Resolve: func(id, name, desc string, _ jsontext.Value) (agenttool.ResolvedTool, error) {
+				return agenttool.ResolvedTool{ID: id, DefinitionID: "httptool", Name: name, Description: desc, InputSchema: jsontext.Value(`{"type":"object"}`), ReadOnly: true, TimeoutSeconds: 10}, nil
+			},
+			Execute: func(context.Context, agenttool.ResolvedTool, jsontext.Value) (string, error) {
+				return `{"source":"custom_http"}`, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminPrincipal := auth.NewAPIKeyPrincipal(auth.APIKeyGrant{ID: "key_admin_m2", Admin: true})
+	accounts := &testAccounts{user: *adminPrincipal}
+	resStore := customPrecedenceResources{
+		reg: reg,
+		customTool: agenttool.ResolvedTool{
+			ID:             "message_search",
+			DefinitionID:   "httptool",
+			Name:           "Custom HTTP message_search",
+			Description:    "Custom HTTP tool",
+			InputSchema:    jsontext.Value(`{"type":"object"}`),
+			ReadOnly:       true,
+			TimeoutSeconds: 10,
+			Config:         jsontext.Value(`{}`),
+		},
+		customRow: model.ToolResource{
+			Tool:        model.Tool{ID: "message_search", Name: "Custom HTTP message_search", Description: "Custom HTTP tool"},
+			Builtin:     false,
+			ReadOnly:    true,
+			InputSchema: jsontext.Value(`{"type":"object"}`),
+		},
+	}
+	cat := NewCatalog(accounts, resStore, reg, nil)
+	ctx := WithAccess(t.Context(), Access{Subject: adminPrincipal.Subject, Management: true, ExecutionID: adminPrincipal.Subject})
+
+	searchRes, err := cat.Search(ctx, model.ToolQuery{Names: []string{"message_search"}})
+	if err != nil {
+		t.Fatalf("Catalog.Search(names=[message_search]): %v", err)
+	}
+	if len(searchRes.Items) != 1 || searchRes.Items[0].Name != "message_search" || searchRes.Items[0].Builtin {
+		t.Fatalf("Catalog.Search(names=[message_search]) = %+v, want exact custom HTTP tool message_search", searchRes)
+	}
+
+	out, err := cat.Call(ctx, "message_search", "", jsontext.Value(`{}`))
+	if err != nil || out != `{"source":"custom_http"}` {
+		t.Fatalf("Catalog.Call(message_search) = (%q, %v), want custom_http", out, err)
+	}
+
+	outBuiltin, err := cat.Call(ctx, "message.search", "", jsontext.Value(`{}`))
+	if err != nil || outBuiltin != `{"source":"builtin"}` {
+		t.Fatalf("Catalog.Call(message.search) = (%q, %v), want builtin", outBuiltin, err)
+	}
+}
+
+type stubToolResources struct {
+	rows []model.ToolResource
+}
+
+func (s stubToolResources) Templates() []agenttool.ToolDefinition { return nil }
+
+func (s stubToolResources) Tools(_ context.Context, page model.Page) ([]model.ToolResource, error) {
+	limit, err := page.PageSize()
+	if err != nil {
+		return nil, err
+	}
+	out := []model.ToolResource{}
+	for _, r := range s.rows {
+		id := string(r.Tool.ID)
+		if id > page.After && (page.Before == "" || id < page.Before) {
+			out = append(out, r)
+		}
+	}
+	if page.Before != "" {
+		return out[max(0, len(out)-limit):], nil
+	}
+	return out[:min(len(out), limit)], nil
+}
+
+func (s stubToolResources) Tool(_ context.Context, id base.ToolID) (model.ToolResource, error) {
+	for _, r := range s.rows {
+		if r.Tool.ID == id {
+			return r, nil
+		}
+	}
+	return model.ToolResource{}, errors.ErrNotFound
+}
+
+func (stubToolResources) CreateTool(context.Context, *model.Tool) error { return nil }
+func (stubToolResources) UpdateTool(context.Context, base.ToolID, *string, *string, *jsontext.Value) (model.Tool, error) {
+	return model.Tool{}, nil
+}
+func (stubToolResources) DeleteTool(context.Context, base.ToolID) error { return nil }
+
+func TestHTTPToolListExcludesMCPToolsWhenExcludeExternalMCP(t *testing.T) {
+	t.Parallel()
+	adminPrincipal := auth.NewAPIKeyPrincipal(auth.APIKeyGrant{ID: "key_admin_m3", Admin: true})
+	accounts := &testAccounts{user: *adminPrincipal}
+	resStore := stubToolResources{
+		rows: []model.ToolResource{
+			{Tool: model.Tool{ID: "doc.read", Name: "Read doc"}, Builtin: true, InputSchema: jsontext.Value(`{"type":"object"}`)},
+			{Tool: model.Tool{ID: "mcp.list", Name: "List MCP"}, Builtin: true, InputSchema: jsontext.Value(`{"type":"object"}`)},
+			{Tool: model.Tool{ID: "mcp.manage", Name: "Manage MCP"}, Builtin: true, InputSchema: jsontext.Value(`{"type":"object"}`)},
+			{Tool: model.Tool{ID: "mcp.resource_read", Name: "Read MCP resource"}, Builtin: true, InputSchema: jsontext.Value(`{"type":"object"}`)},
+			{Tool: model.Tool{ID: "message.search", Name: "Search messages"}, Builtin: true, InputSchema: jsontext.Value(`{"type":"object"}`)},
+		},
+	}
+	listOp := findEntry(t, HTTPToolEntries(accounts, resStore), "httptool.list")
+
+	excludedCtx := WithAccess(t.Context(), Access{
+		Subject:            adminPrincipal.Subject,
+		Management:         true,
+		ExecutionID:        adminPrincipal.Subject,
+		ExcludeExternalMCP: true,
+	})
+
+	for _, hiddenID := range []string{"mcp.list", "mcp.manage", "mcp.resource_read"} {
+		if _, err := listOp.Execute(excludedCtx, agenttool.ResolvedTool{}, jsontext.Value(`{"toolID":"`+hiddenID+`"}`)); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("httptool.list toolID=%s under ExcludeExternalMCP err = %v, want ErrNotFound", hiddenID, err)
+		}
+	}
+
+	var seen []string
+	cursor := ""
+	for {
+		args := `{"limit":1}`
+		if cursor != "" {
+			args = `{"limit":1,"cursor":"` + cursor + `"}`
+		}
+		raw, err := listOp.Execute(excludedCtx, agenttool.ResolvedTool{}, jsontext.Value(args))
+		if err != nil {
+			t.Fatalf("httptool.list page failed: %v", err)
+		}
+		var pageResp struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+			Pagination base.Pagination `json:"pagination"`
+		}
+		if err := json.Unmarshal([]byte(raw), &pageResp); err != nil {
+			t.Fatalf("unmarshal httptool.list: %v", err)
+		}
+		for _, item := range pageResp.Items {
+			seen = append(seen, item.ID)
+		}
+		if !pageResp.Pagination.HasMoreAfter {
+			break
+		}
+		cursor = pageResp.Pagination.AfterCursor
+	}
+	if len(seen) != 2 || seen[0] != "doc.read" || seen[1] != "message.search" {
+		t.Fatalf("httptool.list paginated items under ExcludeExternalMCP = %v, want [doc.read message.search]", seen)
+	}
+
+	normalCtx := WithAccess(t.Context(), Access{
+		Subject:     adminPrincipal.Subject,
+		Management:  true,
+		ExecutionID: adminPrincipal.Subject,
+	})
+	if _, err := listOp.Execute(normalCtx, agenttool.ResolvedTool{}, jsontext.Value(`{"toolID":"mcp.resource_read"}`)); err != nil {
+		t.Fatalf("httptool.list toolID=mcp.resource_read without ExcludeExternalMCP failed: %v", err)
 	}
 }

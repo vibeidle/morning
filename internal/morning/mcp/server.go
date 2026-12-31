@@ -163,7 +163,13 @@ func registerMetaTools(server *sdkmcp.Server, catalog Catalog) {
 		}
 		targetName := in.Name
 		if in.Channel == "" {
-			targetName = catalog.NormalizeBuiltinName(in.Name)
+			if ctxNorm, ok := catalog.(interface {
+				NormalizeCallName(context.Context, string) string
+			}); ok {
+				targetName = ctxNorm.NormalizeCallName(ctx, in.Name)
+			} else {
+				targetName = catalog.NormalizeBuiltinName(in.Name)
+			}
 		}
 		if int64(len(in.Args)) > model.LibraryEnvelopeLimit(targetName) {
 			return toolErrorResult("", errors.ErrBadRequest.New("Tool arguments exceed the target transport budget")), nil

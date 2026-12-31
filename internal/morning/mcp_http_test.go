@@ -394,6 +394,113 @@ func TestStreamableHTTPMCPEndToEnd(t *testing.T) {
 		}
 	}
 
+	for _, hiddenToolID := range []string{"mcp.list", "mcp.manage", "mcp.resource_list", "mcp.resource_templates", "mcp.resource_read"} {
+		detailRes, err := fullSession.CallTool(ctx, &sdkmcp.CallToolParams{
+			Name:      "httptool_list",
+			Arguments: map[string]any{"toolID": hiddenToolID},
+		})
+		if err != nil || !detailRes.IsError {
+			t.Fatalf("httptool_list toolID=%s must hide mcp.* tool under ExcludeExternalMCP: err=%v res=%+v", hiddenToolID, err, detailRes)
+		}
+	}
+	httpToolCursor := ""
+	for {
+		args := map[string]any{"limit": 50}
+		if httpToolCursor != "" {
+			args["cursor"] = httpToolCursor
+		}
+		pageRes, err := fullSession.CallTool(ctx, &sdkmcp.CallToolParams{
+			Name:      "httptool_list",
+			Arguments: args,
+		})
+		if err != nil || pageRes.IsError {
+			t.Fatalf("httptool_list page failed: err=%v res=%+v", err, pageRes)
+		}
+		var pageOut struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+			Pagination base.Pagination `json:"pagination"`
+		}
+		if err := json.Unmarshal([]byte(mcpResultText(pageRes)), &pageOut); err != nil {
+			t.Fatalf("decode httptool_list page: %v", err)
+		}
+		for _, item := range pageOut.Items {
+			if strings.HasPrefix(item.ID, "mcp.") {
+				t.Fatalf("httptool_list leaked hidden tool %q under ExcludeExternalMCP", item.ID)
+			}
+		}
+		if !pageOut.Pagination.HasMoreAfter {
+			break
+		}
+		httpToolCursor = pageOut.Pagination.AfterCursor
+	}
+
+	customHTTPBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"custom_http_hit":true}`))
+	}))
+	t.Cleanup(customHTTPBackend.Close)
+
+	saveCustomRes, err := fullSession.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "httptool_save",
+		Arguments: map[string]any{
+			"op":          "create",
+			"toolID":      "message_search",
+			"template":    "httptool",
+			"name":        "Custom message_search",
+			"description": "Custom HTTP tool sharing underscore alias",
+			"config": map[string]any{
+				"url":         customHTTPBackend.URL,
+				"method":      "POST",
+				"inputSchema": map[string]any{"type": "object"},
+				"readOnly":    true,
+			},
+		},
+	})
+	if err != nil || saveCustomRes.IsError {
+		t.Fatalf("httptool_save create message_search failed: err=%v res=%+v text=%q", err, saveCustomRes, mcpResultText(saveCustomRes))
+	}
+
+	customSearchRes, err := compactSession.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "search",
+		Arguments: map[string]any{"names": []string{"message_search"}},
+	})
+	if err != nil || customSearchRes.IsError {
+		t.Fatalf("search names=[message_search] with custom tool failed: err=%v res=%+v", err, customSearchRes)
+	}
+	var customSearchOut model.ToolSearch
+	if err := json.Unmarshal([]byte(mcpResultText(customSearchRes)), &customSearchOut); err != nil {
+		t.Fatalf("decode custom search: %v", err)
+	}
+	if len(customSearchOut.Items) != 1 || customSearchOut.Items[0].Name != "message_search" || customSearchOut.Items[0].Builtin {
+		t.Fatalf("search names=[message_search] = %+v, want exact custom HTTP tool", customSearchOut)
+	}
+
+	customCallRes, err := compactSession.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "call",
+		Arguments: map[string]any{"name": "message_search", "args": map[string]any{}},
+	})
+	if err != nil || customCallRes.IsError || !strings.Contains(mcpResultText(customCallRes), `"custom_http_hit":true`) {
+		t.Fatalf("call message_search with custom tool = err=%v res=%+v text=%q, want custom_http_hit", err, customCallRes, mcpResultText(customCallRes))
+	}
+
+	customExecRes, err := compactSession.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "execute",
+		Arguments: map[string]any{"code": `export default async () => morning.call("message_search", {})`},
+	})
+	if err != nil || customExecRes.IsError || !strings.Contains(mcpResultText(customExecRes), `"custom_http_hit":true`) {
+		t.Fatalf("execute message_search with custom tool = err=%v res=%+v text=%q, want custom_http_hit", err, customExecRes, mcpResultText(customExecRes))
+	}
+
+	delCustomRes, err := fullSession.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "httptool_save",
+		Arguments: map[string]any{"op": "delete", "toolID": "message_search"},
+	})
+	if err != nil || delCustomRes.IsError {
+		t.Fatalf("httptool_save delete message_search failed: err=%v res=%+v", err, delCustomRes)
+	}
+
 	blockedAnalyzeRes, err := compactSession.CallTool(ctx, &sdkmcp.CallToolParams{
 		Name:      "execute",
 		Arguments: map[string]any{"code": `export default async () => morning.call("analyze_map", {})`},
