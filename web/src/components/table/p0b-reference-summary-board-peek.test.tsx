@@ -261,7 +261,7 @@ describe("P0-B ReferenceSummary, RecordOpenPage, and BoardView redesign", () => 
     expect(evidenceRow.className).toContain("col-span-full");
 
     const identityTrigger = within(propsSection).getByRole("button", { name: "参与者: 林晨 等 33 人" });
-    expect(identityTrigger.className).toContain("h-8");
+    expect(identityTrigger.className).toContain("h-7");
     expect(identityTrigger.querySelectorAll("[data-identity-avatar]")).toHaveLength(4);
 
     await user.click(identityTrigger);
@@ -273,7 +273,7 @@ describe("P0-B ReferenceSummary, RecordOpenPage, and BoardView redesign", () => 
 
     expect(fetchedMessages).toHaveLength(0);
     const evidenceTrigger = within(propsSection).getByRole("button", { name: "证据: 5 条消息" });
-    expect(evidenceTrigger.className).toContain("h-8");
+    expect(evidenceTrigger.className).toContain("h-7");
     await user.click(evidenceTrigger);
 
     await waitFor(() => expect(fetchedMessages).toHaveLength(5));

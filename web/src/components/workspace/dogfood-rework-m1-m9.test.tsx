@@ -483,6 +483,202 @@ describe("Dogfood Rework M2, M3, M4, M7, M8, S1", () => {
     });
   });
 
+  it("M8 (grouped Gantt): exposes screen-ordered rows after grouping so 2nd rendered record shows 2 / 4 and steps in visual group order", async () => {
+    chooseLocale("en");
+    const user = userEvent.setup();
+    const { table, views } = makeRichTable("gantt");
+    table.fields = table.fields.map((field) =>
+      field.id === "status"
+        ? {
+            ...field,
+            name: "Department",
+            config: {
+              options: [
+                { id: "dev", name: "开发", color: "blue" },
+                { id: "mkt", name: "市场", color: "green" },
+              ],
+            },
+          }
+        : field,
+    );
+    views.v_gantt.view.groupByFieldID = "status";
+    table.defaultView = views.v_gantt;
+
+    const rawRows: Row[] = [
+      { rowID: "rg_dev_1", etag: "eg1", values: { title: "开发任务 A", status: "dev", start_date: "2026-12-01", end_date: "2026-12-05" } },
+      { rowID: "rg_mkt_1", etag: "eg2", values: { title: "市场活动 B", status: "mkt", start_date: "2026-12-02", end_date: "2026-12-06" } },
+      { rowID: "rg_mkt_2", etag: "eg3", values: { title: "市场活动 C", status: "mkt", start_date: "2026-12-03", end_date: "2026-12-07" } },
+      { rowID: "rg_dev_2", etag: "eg4", values: { title: "开发任务 D", status: "dev", start_date: "2026-12-04", end_date: "2026-12-08" } },
+    ];
+
+    vi.spyOn(client, "GET").mockImplementation(async (path, options) => {
+      if (String(path) === "/api/v1/workspace/tables/{id}") return ok(table);
+      const viewID = (options as { params?: { path?: { vid?: string } } })?.params?.path?.vid ?? "v_gantt";
+      return ok(views[viewID] ?? views.v_gantt);
+    });
+    vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
+      const body = (options as { body?: { rows?: string[]; fields?: string[] } })?.body ?? {};
+      const fields = body.fields ?? table.fields.map((f) => f.id);
+      if (String(path).endsWith("/rows/window")) {
+        return windowReply(table, fields, rawRows, {
+          viewID: "v_gantt",
+          viewETag: views.v_gantt.viewETag,
+          queryRev: views.v_gantt.queryRev,
+          total: 4,
+        });
+      }
+      if (Array.isArray(body.rows)) {
+        return ok({
+          kind: "exact",
+          tableID: table.id,
+          definitionETag: table.definitionETag,
+          fields: fieldHeaders(table, fields),
+          items: body.rows.map((id) => ({
+            row: rawRows.find((row) => row.rowID === id) ?? rawRows[0],
+          })),
+        });
+      }
+      return ok({ items: [] });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <TableCoreGrid
+          node={{ id: table.id, kind: "table", path: table.path }}
+          viewID="v_gantt"
+        />
+      </QueryClientProvider>,
+    );
+
+    const secondRenderedRowBtn = await screen.findByRole("button", { name: "开发任务 D" });
+    await user.click(secondRenderedRowBtn);
+
+    const posEl = await waitFor(() => {
+      const el = container.querySelector("[data-record-position]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(posEl.textContent?.trim()).toBe("2 / 4");
+
+    await user.click(screen.getByRole("button", { name: wt("NextRow") }));
+    await waitFor(() => {
+      expect(container.querySelector("[data-record-position]")?.textContent?.trim()).toBe("3 / 4");
+      expect(container.querySelector('[data-peek-value="title"]')?.textContent).toContain("市场活动 B");
+    });
+
+    await user.click(screen.getByRole("button", { name: wt("PreviousRow") }));
+    await waitFor(() => {
+      expect(container.querySelector("[data-record-position]")?.textContent?.trim()).toBe("2 / 4");
+      expect(container.querySelector('[data-peek-value="title"]')?.textContent).toContain("开发任务 D");
+    });
+
+    await user.click(screen.getByRole("button", { name: wt("PreviousRow") }));
+    await waitFor(() => {
+      expect(container.querySelector("[data-record-position]")?.textContent?.trim()).toBe("1 / 4");
+      expect(container.querySelector('[data-peek-value="title"]')?.textContent).toContain("开发任务 A");
+    });
+  });
+
+  it("M9: applies 28px (min-h-7 / h-7) compact value containers including IdentityStack and MessageCount in RowPeek", async () => {
+    chooseLocale("en");
+    const user = userEvent.setup();
+    const { table, views } = makeRichTable("board");
+    table.fields.push(
+      { ...rowField("owners", "Owners", "identity"), config: { multiple: true } },
+      { ...rowField("evidence", "Evidence", "message"), config: { multiple: true } },
+    );
+    views.v_board.view.fieldOrder = table.fields.map((f) => f.id);
+    const refs = {
+      identities: {
+        "morning://identities/u1": { name: "Alice", channelID: "ch1", kind: "user", sourceID: "u1" },
+        "morning://identities/u2": { name: "Bob", channelID: "ch1", kind: "user", sourceID: "u2" },
+      },
+    };
+    const boardRows: Row[] = [
+      {
+        rowID: "rm9_1",
+        etag: "em1",
+        values: {
+          title: "Compact Height Check",
+          status: "todo",
+          start_date: "2026-12-01",
+          owners: ["morning://identities/u1", "morning://identities/u2"],
+          evidence: ["morning://channels/ch1/sessions/s1/messages/m1"],
+        },
+      },
+    ];
+
+    vi.spyOn(client, "GET").mockImplementation(async (path, options) => {
+      if (String(path) === "/api/v1/workspace/tables/{id}") return ok(table);
+      const viewID = (options as { params?: { path?: { vid?: string } } })?.params?.path?.vid ?? "v_board";
+      return ok(views[viewID] ?? views.v_board);
+    });
+    vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
+      const body = (options as { body?: { aggregate?: unknown[]; rows?: string[]; fields?: string[] } })?.body ?? {};
+      if (body.aggregate) {
+        return ok({
+          kind: "aggregate",
+          tableID: table.id,
+          definitionETag: table.definitionETag,
+          items: [{ group: { status: "todo" }, count: 1 }],
+          pagination: { has_more_before: false, has_more_after: false },
+        });
+      }
+      const fields = body.fields ?? table.fields.map((f) => f.id);
+      if (String(path).endsWith("/rows/window")) {
+        return windowReply(table, fields, boardRows, {
+          viewID: "v_board",
+          viewETag: views.v_board.viewETag,
+          queryRev: views.v_board.queryRev,
+          total: 1,
+          refs,
+        });
+      }
+      if (Array.isArray(body.rows)) {
+        return ok({
+          kind: "exact",
+          tableID: table.id,
+          definitionETag: table.definitionETag,
+          fields: fieldHeaders(table, fields),
+          refs,
+          items: [{ row: boardRows[0] }],
+        });
+      }
+      return ok({ items: [] });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <TableCoreGrid node={{ id: table.id, kind: "table", path: table.path }} viewID="v_board" />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByText("Compact Height Check"));
+    const propsSection = await waitFor(() => {
+      const el = container.querySelector<HTMLElement>('[data-record-section="properties"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    const statusValue = propsSection.querySelector<HTMLElement>('[data-peek-value="status"]');
+    expect(statusValue?.className).toContain("min-h-7");
+    expect(statusValue?.className).not.toContain("min-h-8");
+
+    const identityWrapper = propsSection.querySelector<HTMLElement>('[data-peek-value="owners"]');
+    expect(identityWrapper?.className).toContain("h-7");
+    const identityTrigger = propsSection.querySelector<HTMLElement>('[data-identity-stack="peek"]');
+    expect(identityTrigger?.className).toContain("h-7");
+    expect(identityTrigger?.className).not.toContain("h-8");
+
+    const messageWrapper = propsSection.querySelector<HTMLElement>('[data-peek-value="evidence"]');
+    expect(messageWrapper?.className).toContain("h-7");
+    const messageTrigger = propsSection.querySelector<HTMLElement>('[data-message-count="1"]');
+    expect(messageTrigger?.className).toContain("h-7");
+    expect(messageTrigger?.className).not.toContain("h-8");
+  });
+
   it("S1: auto-grows Markdown document 2-line summary textarea immediately even when CSS.supports field-sizing is true", async () => {
     chooseLocale("en");
     const origCSS = globalThis.CSS;

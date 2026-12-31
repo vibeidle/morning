@@ -413,7 +413,7 @@ export function RecordOpenPage({
             )}
           </div>
         )}
-        <CellSurface surface={surface} row={row} field={field} />
+        <CellSurface surface={surface} row={row} field={field} compact={compact} />
       </div>
     );
   };

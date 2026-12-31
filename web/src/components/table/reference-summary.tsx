@@ -139,6 +139,7 @@ export type IdentityStackProps = {
   refs?: WorkspaceRefs;
   maxAvatars?: number;
   variant?: "peek" | "board";
+  compact?: boolean;
   editable?: boolean;
   onEdit?: (trigger: HTMLElement) => void;
   className?: string;
@@ -154,6 +155,7 @@ export function IdentityStack({
   refs,
   maxAvatars,
   variant = "peek",
+  compact = false,
   editable = false,
   onEdit,
   className,
@@ -205,7 +207,11 @@ export function IdentityStack({
           onClick={(event) => event.stopPropagation()}
           className={cn(
             "inline-flex max-w-full items-center gap-1.5 rounded-control text-left transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-            variant === "peek" ? "h-8 px-1.5 text-sm text-foreground" : "h-5 px-1 text-[11px] text-muted-foreground",
+            variant === "peek"
+              ? compact
+                ? "h-7 px-1.5 text-sm text-foreground"
+                : "h-8 px-1.5 text-sm text-foreground"
+              : "h-5 px-1 text-[11px] text-muted-foreground",
             className,
           )}
         >
@@ -337,6 +343,7 @@ export type MessageCountProps = {
   field?: FieldInfo;
   refs?: WorkspaceRefs;
   variant?: "peek" | "board";
+  compact?: boolean;
   singleField?: boolean;
   editable?: boolean;
   onEdit?: (trigger: HTMLElement) => void;
@@ -352,6 +359,7 @@ export function MessageCount({
   field,
   refs,
   variant = "peek",
+  compact = false,
   singleField = false,
   editable = false,
   onEdit,
@@ -428,7 +436,7 @@ export function MessageCount({
         data-message-unavailable="true"
         className={cn(
           "inline-flex items-center gap-1 rounded-control text-xs text-muted-foreground",
-          variant === "peek" ? "h-8 px-1.5" : "h-5 px-1 text-[11px]",
+          variant === "peek" ? (compact ? "h-7 px-1.5" : "h-8 px-1.5") : "h-5 px-1 text-[11px]",
           className,
         )}
       >
@@ -467,7 +475,9 @@ export function MessageCount({
           className={cn(
             "inline-flex max-w-full items-center gap-1.5 rounded-control text-left transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             variant === "peek"
-              ? "h-8 px-1.5 text-xs font-medium text-foreground"
+              ? compact
+                ? "h-7 px-1.5 text-xs font-medium text-foreground"
+                : "h-8 px-1.5 text-xs font-medium text-foreground"
               : "h-5 px-1.5 text-[11px] font-medium text-muted-foreground tabular hover:text-foreground",
             className,
           )}

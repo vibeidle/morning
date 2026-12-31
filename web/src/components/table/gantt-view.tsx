@@ -377,11 +377,6 @@ export function GanttView({
     return () => observer.disconnect();
   }, [toolbarPortalContainer]);
 
-  const ganttRowIDs = useMemo(() => rows.map(row => row.rowID), [rows]);
-  useEffect(() => {
-    onRowIDsChange?.(ganttRowIDs);
-  }, [ganttRowIDs, onRowIDsChange]);
-
   const ganttReportedCount = rowsQuery.data ? totalRowCount : undefined;
   useEffect(() => {
     onTotalCountChange?.(ganttReportedCount);
@@ -437,6 +432,17 @@ export function GanttView({
     }
     return list;
   }, [collapsedGroups, groupField, rows]);
+
+  const ganttRowIDs = useMemo(
+    () =>
+      entries
+        .filter((entry): entry is Extract<VirtualEntry, { type: "row" }> => entry.type === "row")
+        .map(entry => entry.row.rowID),
+    [entries],
+  );
+  useEffect(() => {
+    onRowIDsChange?.(ganttRowIDs);
+  }, [ganttRowIDs, onRowIDsChange]);
 
   const rowVirtualizer = useVirtualizer({
     count: entries.length,

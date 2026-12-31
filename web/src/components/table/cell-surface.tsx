@@ -623,6 +623,7 @@ export function CellSurface({
   title = false,
   titleSize = "default",
   prose = false,
+  compact = false,
 }: {
   surface: CellSurfaceHandle;
   row: Row;
@@ -630,6 +631,7 @@ export function CellSurface({
   title?: boolean;
   titleSize?: "default" | "large";
   prose?: boolean;
+  compact?: boolean;
 }) {
   const active = surface.editing?.cell.rowID === row.rowID && surface.editing.cell.fieldID === field.id;
   const isProseText = prose && field.kind === "text";
@@ -640,13 +642,17 @@ export function CellSurface({
   const isSummaryIdentity = !editor && field.kind === "identity" && refIDs.length > 0;
   const isSummaryMessage = !editor && (field.kind === "message" || field.kind === "session") && refIDs.length > 0;
   const isSummaryReference = isSummaryIdentity || isSummaryMessage;
+  const rowMinHeight = compact ? "min-h-7" : "min-h-8";
+  const rowFixedHeight = compact ? "h-7" : "h-8";
   const valueLayout = !title && field.kind === "text" && rendered
     ? isProseText
       ? "block min-h-[72px] py-1.5 text-sm leading-[1.65]"
-      : "block min-h-8 pt-1.5 pb-1 leading-5"
+      : compact
+        ? "block min-h-7 py-1 leading-5"
+        : "block min-h-8 pt-1.5 pb-1 leading-5"
     : isProseText
       ? "block min-h-[72px] py-1.5 text-sm leading-[1.65]"
-      : "flex min-h-8 items-center";
+      : `flex ${rowMinHeight} items-center`;
   const followsReference =
     !isSummaryReference &&
     ((referenceKind(field.kind) && refIDs.length > 0) || (field.kind === "attachment" && Array.isArray(value) && value.length > 0));
@@ -656,31 +662,33 @@ export function CellSurface({
     ? titleSize === "large"
       ? "mb-4 text-[28px] leading-tight font-bold tracking-tight"
       : "mb-4 text-[24px] leading-tight font-bold tracking-tight"
-    : "min-h-8";
+    : rowMinHeight;
 
   return <div className={`group relative min-w-0 rounded-control ${titleClass} ${pending?.state === "rejected" ? "ring-1 ring-inset ring-destructive" : ""} ${writeIndicator(pending)} ${!editor && followsReference ? "flex items-center" : ""}`}>
-    {!editor && followsReference && <div className="min-h-8 min-w-0 content-center px-1.5 py-0.5">{rendered}</div>}
+    {!editor && followsReference && <div className={`${rowMinHeight} min-w-0 content-center px-1.5 py-0.5`}>{rendered}</div>}
     {editor ? (
-      <div key="editor" className={`min-h-8 rounded-control px-2 outline outline-2 ${active && surface.validationText ? "outline-destructive" : "outline-primary"}`}>{editor}</div>
+      <div key="editor" className={`${rowMinHeight} rounded-control px-2 outline outline-2 ${active && surface.validationText ? "outline-destructive" : "outline-primary"}`}>{editor}</div>
     ) : isSummaryIdentity ? (
-      <div data-peek-value={field.id} className="flex h-8 min-w-0 items-center">
+      <div data-peek-value={field.id} className={`flex ${rowFixedHeight} min-w-0 items-center`}>
         <IdentityStack
           field={field}
           captions={referenceCaptions(field, refIDs, surface.refs)}
           refs={surface.refs}
           variant="peek"
+          compact={compact}
           maxAvatars={4}
           editable={editable || !!pending}
           onEdit={editable || pending ? (trigger) => surface.activatePeekCell(row, field, trigger) : undefined}
         />
       </div>
     ) : isSummaryMessage ? (
-      <div data-peek-value={field.id} className="flex h-8 min-w-0 items-center">
+      <div data-peek-value={field.id} className={`flex ${rowFixedHeight} min-w-0 items-center`}>
         <MessageCount
           uris={refIDs}
           field={field}
           refs={surface.refs}
           variant="peek"
+          compact={compact}
           singleField={!field.config.multiple}
           editable={editable || !!pending}
           onEdit={editable || pending ? (trigger) => surface.activatePeekCell(row, field, trigger) : undefined}
@@ -724,7 +732,7 @@ export function CellSurface({
     ) : editable || pending ? (
       <button type="button" data-peek-value={field.id} className={`rounded-control px-2 text-left whitespace-pre-wrap wrap-anywhere hover:bg-hover ${valueLayout} ${followsReference ? "shrink-0 text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100" : "w-full"} ${href ? "pe-12" : ""}`} onClick={event => surface.activatePeekCell(row, field, event.currentTarget)} aria-label={surface.preview || followsReference ? `${wt("Edit")} ${field.name}` : undefined}>{followsReference ? wt("Edit") : rendered || <span className="text-muted-foreground">{wt(title ? "Untitled" : "NotSet")}</span>}</button>
     ) : (
-      !followsReference && <div className="flex min-h-8 items-center px-2 py-1 whitespace-pre-wrap break-words">{rendered}</div>
+      !followsReference && <div className={`flex ${rowMinHeight} items-center px-2 ${compact ? "py-0.5" : "py-1"} whitespace-pre-wrap break-words`}>{rendered}</div>
     )}
     {!editor && href && <a href={href} target="_blank" rel="noopener noreferrer" className="absolute right-1 top-1 rounded-control bg-background p-1 text-xs text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-hover">{wt("Open")}</a>}
     {optionPopover}
