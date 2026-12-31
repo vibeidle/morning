@@ -224,6 +224,13 @@ func (s *Service) Run(ctx context.Context, req runtime.Request) (runtime.Result,
 	return result, err
 }
 
+func (s *Service) normalizeBuiltinName(name string) string {
+	if normalizer, ok := s.catalog.(interface{ NormalizeBuiltinName(string) string }); ok {
+		return normalizer.NormalizeBuiltinName(name)
+	}
+	return name
+}
+
 // Resolve rechecks current identity for every host call, including model requests and nested scripts.
 // An Agent's dotted catalog tools are never declared to the provider; it reaches exactly the listed ones through a scoped call.
 func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value) (runtime.Operation, error) {
@@ -231,13 +238,17 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 	if err != nil {
 		return runtime.Operation{}, err
 	}
+	channel := runtime.CallChannel(ctx)
+	if channel == "" {
+		name = s.normalizeBuiltinName(name)
+	}
 	if name == "ask_user" || name == "call" {
 		return runtime.Operation{}, errors.ErrPermissionDenied.New("Runtime calls must select a concrete capability; ask_user is unavailable")
 	}
 	if ephemeralExecuteBlockedTools[name] && isEphemeralExecute(ctx) {
 		return runtime.Operation{}, agenttool.Correctable(errors.ErrInvalidArgument.New(errEphemeralExecuteBlockedTool(name)))
 	}
-	if channel := runtime.CallChannel(ctx); channel != "" && name != "execute" {
+	if channel != "" && name != "execute" {
 		target, err := s.catalog.ResolveTarget(ctx, name, channel)
 		if err != nil {
 			return runtime.Operation{}, err
@@ -431,6 +442,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 		selected := []agenttool.ResolvedTool{}
 		var callable []agenttool.ResolvedTool
 		for _, id := range in.Tools {
+			id = s.normalizeBuiltinName(id)
 			if id == "ask_user" || id == "call" || id == "execute" || id == "search" {
 				return op, errors.ErrPermissionDenied.New("Agent tools must be concrete background capabilities")
 			}
@@ -746,9 +758,10 @@ func (h *agentHost) ResolveCall(ctx context.Context, selected agenttool.Resolved
 	if err := json.Unmarshal(args, &in, json.RejectUnknownMembers(true)); err != nil {
 		return selected, args, agenttool.Correctable(errors.ErrInvalidArgument.Wrap(err, "Invalid call arguments"))
 	}
+	normalizedName := h.service.normalizeBuiltinName(in.Name)
 	names := make([]string, 0, len(h.callable))
 	for _, t := range h.callable {
-		if t.ID == in.Name {
+		if t.ID == normalizedName {
 			return h.service.catalog.ResolveCall(ctx, selected, args)
 		}
 		names = append(names, t.ID)

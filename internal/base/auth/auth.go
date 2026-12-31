@@ -231,6 +231,25 @@ func (s *Service) Revalidate(r *http.Request) (*Principal, error) {
 	return principal, err
 }
 
+// VerifyBearer verifies a raw Bearer token using the configured Bearer verifier,
+// ignoring Unix socket local-admin markers and browser Cookies.
+func (s *Service) VerifyBearer(ctx context.Context, token string) (*Principal, error) {
+	if s.verifiers.Bearer == nil {
+		return nil, errors.ErrUnavailable.New("The credential verifier is not configured.")
+	}
+	p, err := s.verifiers.Bearer(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil || p.Subject == "" {
+		return nil, errors.ErrUnauthenticated
+	}
+	copy := *p
+	copy.ChannelPermissions = slices.Clone(p.ChannelPermissions)
+	copy.Session = nil
+	return &copy, nil
+}
+
 // authenticate selects an explicit Bearer or login Cookie and checks the origin of Cookie-authenticated requests.
 func (s *Service) authenticate(r *http.Request) (*Principal, *Session, error) {
 	if local, _ := r.Context().Value(localKey{}).(bool); local {

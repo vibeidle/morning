@@ -366,7 +366,7 @@ func writeToolFailure(ctx *gin.Context, err error, result jsontext.Value) {
 //	@Param			channelID	query	string	false	"Source ID"
 //	@Param			name		query	string	false	"Full tool name"
 //	@Param			status		query	string	false	"running, succeeded, failed"
-//	@Param			callerKind	query	string	false	"local_admin, apikey, internal, agent_run, direct_send, task, chat"
+//	@Param			callerKind	query	string	false	"local_admin, apikey, internal, agent_run, direct_send, task, chat, mcp"
 //	@Param			callerID	query	string	false	"Non-secret caller ID"
 //	@Param			start		query	string	false	"Inclusive start, RFC3339"
 //	@Param			end			query	string	false	"Exclusive end, RFC3339"
@@ -385,7 +385,7 @@ func (service *Service) handleToolCalls(ctx *gin.Context) {
 		return
 	}
 	filter := model.ToolCallFilter{ChannelID: ctx.Query("channelID"), Name: ctx.Query("name"), Status: ctx.Query("status"), CallerKind: ctx.Query("callerKind"), CallerID: ctx.Query("callerID")}
-	if filter.ChannelID != "" && base.ChannelID(filter.ChannelID).Validate() != nil || filter.Status != "" && filter.Status != "running" && filter.Status != "succeeded" && filter.Status != "failed" || filter.CallerKind != "" && filter.CallerKind != auth.LocalAdmin && filter.CallerKind != "apikey" && filter.CallerKind != "internal" && filter.CallerKind != "agent_run" && filter.CallerKind != "direct_send" && filter.CallerKind != "task" && filter.CallerKind != "chat" {
+	if filter.ChannelID != "" && base.ChannelID(filter.ChannelID).Validate() != nil || filter.Status != "" && filter.Status != "running" && filter.Status != "succeeded" && filter.Status != "failed" || filter.CallerKind != "" && filter.CallerKind != auth.LocalAdmin && filter.CallerKind != "apikey" && filter.CallerKind != "internal" && filter.CallerKind != "agent_run" && filter.CallerKind != "direct_send" && filter.CallerKind != "task" && filter.CallerKind != "chat" && filter.CallerKind != "mcp" {
 		basehttp.Fail(ctx, errors.ErrInvalidArgument)
 		return
 	}

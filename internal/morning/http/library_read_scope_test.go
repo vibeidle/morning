@@ -15,7 +15,6 @@ import (
 	"uuid"
 
 	"github.com/gin-gonic/gin"
-	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	agenttool "github.com/vibeidle/morning/internal/agent/tool"
 	"github.com/vibeidle/morning/internal/base/auth"
@@ -24,53 +23,17 @@ import (
 	"github.com/vibeidle/morning/internal/base/uri"
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
-	morningmcp "github.com/vibeidle/morning/internal/morning/mcp"
 	"github.com/vibeidle/morning/internal/morning/model"
 	aiservice "github.com/vibeidle/morning/internal/morning/service/ai"
 	channelservice "github.com/vibeidle/morning/internal/morning/service/channel"
 	entityservice "github.com/vibeidle/morning/internal/morning/service/entity"
 	"github.com/vibeidle/morning/internal/morning/service/library"
 	management "github.com/vibeidle/morning/internal/morning/tool"
-	"github.com/vibeidle/morning/internal/morningcli/platform"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-func connectMCPClient(t *testing.T, serverURL, apiKey string) *sdkmcp.ClientSession {
-	t.Helper()
-	client, err := platform.New(serverURL, apiKey)
-	if err != nil {
-		t.Fatalf("platform.New: %v", err)
-	}
-	t.Cleanup(client.Close)
-	server := morningmcp.NewServer(morningmcp.NewPlatformBackend(client))
-	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()
-	serverDone := make(chan error, 1)
-	go func() {
-		serverDone <- server.Run(t.Context(), serverTransport)
-	}()
-	mcpClient := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "ac5-test", Version: "1.0.0"}, nil)
-	session, err := mcpClient.Connect(t.Context(), clientTransport, nil)
-	if err != nil {
-		t.Fatalf("mcp connect: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = session.Close()
-		<-serverDone
-	})
-	return session
-}
-
-func mcpToolText(res *sdkmcp.CallToolResult) string {
-	for _, c := range res.Content {
-		if text, ok := c.(*sdkmcp.TextContent); ok {
-			return text.Text
-		}
-	}
-	return ""
-}
-
-func TestAC5LibraryReadScopeHTTPAndMCP(t *testing.T) {
+func TestAC5LibraryReadScopeHTTP(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		ctx := t.Context()
@@ -415,96 +378,20 @@ func TestAC5LibraryReadScopeHTTPAndMCP(t *testing.T) {
 			t.Fatalf("admin unredacted identity display regression: %s", adminRowsRaw)
 		}
 
-		wsMCPSession := connectMCPClient(t, srv.URL, "ws-ch1-key")
-		mcpRes, err := wsMCPSession.CallTool(ctx, &sdkmcp.CallToolParams{
-			Name:      "search",
-			Arguments: map[string]any{"query": "ac5shared"},
-		})
-		if err != nil || mcpRes.IsError {
-			t.Fatalf("MCP ws-ch1-key search: err=%v res=%+v", err, mcpRes)
-		}
-		mcpText := mcpToolText(mcpRes)
-		if strings.Contains(mcpText, string(ch2.ID)) || strings.Contains(mcpText, id2URI) {
-			t.Fatalf("MCP ws-ch1-key search leaked ch2 URI: %s", mcpText)
-		}
-		var mcpOut morningmcp.SearchOutput
-		if err := json.Unmarshal([]byte(mcpText), &mcpOut); err != nil {
-			t.Fatalf("decode MCP search: %v", err)
-		}
-		mcpKinds := make([]string, 0, len(mcpOut.Items))
-		for _, item := range mcpOut.Items {
-			mcpKinds = append(mcpKinds, item.Kind)
-		}
-		slices.Sort(mcpKinds)
-		if !slices.Equal(mcpKinds, []string{"document", "row", "table"}) {
-			t.Fatalf("MCP ws-ch1-key search kinds = %v, want [document row table]", mcpKinds)
-		}
+		do("ws-ch1-key", http.MethodGet, "/api/v1/channels/"+string(ch2.ID)+"/sessions/s_1/messages", "", 403)
 
-		mcpNoteRes, err := wsMCPSession.CallTool(ctx, &sdkmcp.CallToolParams{
-			Name:      "search",
-			Arguments: map[string]any{"query": "底价50万"},
-		})
-		if err != nil || mcpNoteRes.IsError {
-			t.Fatalf("MCP ws-ch1-key note search: err=%v res=%+v", err, mcpNoteRes)
+		dirRaw := do("ws-ch1-key", http.MethodGet, "/api/v1/directory", "", 200)
+		var dirResp struct {
+			Data DirectoryResp `json:"data"`
 		}
-		var mcpNoteOut morningmcp.SearchOutput
-		if err := json.Unmarshal([]byte(mcpToolText(mcpNoteRes)), &mcpNoteOut); err != nil || len(mcpNoteOut.Items) != 0 {
-			t.Fatalf("MCP note search leaked: %+v %v", mcpNoteOut, err)
+		if err := json.Unmarshal(dirRaw, &dirResp); err != nil {
+			t.Fatalf("decode directory response: %v", err)
 		}
-
-		mcpCatalogRes, err := wsMCPSession.CallTool(ctx, &sdkmcp.CallToolParams{
-			Name:      "search",
-			Arguments: map[string]any{"query": "ac5shared", "kinds": []string{"catalog"}},
-		})
-		if err != nil || !mcpCatalogRes.IsError || !strings.Contains(mcpToolText(mcpCatalogRes), "morningcli.platform_forbidden") {
-			t.Fatalf("MCP ws-ch1-key catalog search should fail with forbidden: err=%v res=%+v text=%q", err, mcpCatalogRes, mcpToolText(mcpCatalogRes))
+		if len(dirResp.Data.Items) != 1 || dirResp.Data.Items[0].ChannelID != string(ch1.ID) || dirResp.Data.Items[0].NotePreview != "" {
+			t.Fatalf("ws-ch1-key HTTP directory unexpected items: %+v", dirResp.Data.Items)
 		}
-
-		mcpCh2MsgRes, err := wsMCPSession.CallTool(ctx, &sdkmcp.CallToolParams{
-			Name:      "message.list",
-			Arguments: map[string]any{"channelID": string(ch2.ID), "sessionID": "s_1"},
-		})
-		if err != nil || !mcpCh2MsgRes.IsError || !strings.Contains(mcpToolText(mcpCh2MsgRes), "morningcli.platform_forbidden") {
-			t.Fatalf("MCP ws-ch1-key ch2 message.list should fail with forbidden: err=%v res=%+v text=%q", err, mcpCh2MsgRes, mcpToolText(mcpCh2MsgRes))
-		}
-
-		mcpDirRes, err := wsMCPSession.CallTool(ctx, &sdkmcp.CallToolParams{
-			Name:      "directory.search",
-			Arguments: map[string]any{},
-		})
-		if err != nil || mcpDirRes.IsError {
-			t.Fatalf("MCP ws-ch1-key directory.search: err=%v res=%+v", err, mcpDirRes)
-		}
-		var dirOut morningmcp.DirectorySearchOutput
-		if err := json.Unmarshal([]byte(mcpToolText(mcpDirRes)), &dirOut); err != nil {
-			t.Fatalf("decode directory.search: %v", err)
-		}
-		if len(dirOut.Items) != 1 || dirOut.Items[0].ChannelID != string(ch1.ID) || dirOut.Items[0].NotePreview != "" {
-			t.Fatalf("MCP ws-ch1-key directory.search unexpected items: %+v", dirOut.Items)
-		}
-
-		mcpTableRes, err := wsMCPSession.CallTool(ctx, &sdkmcp.CallToolParams{
-			Name:      "table.query",
-			Arguments: map[string]any{"table": string(tableID), "limit": 10},
-		})
-		if err != nil || mcpTableRes.IsError {
-			t.Fatalf("MCP ws-ch1-key table.query: err=%v res=%+v", err, mcpTableRes)
-		}
-		mcpTableText := mcpToolText(mcpTableRes)
-		if !strings.Contains(mcpTableText, "Alice Ch1") {
-			t.Fatalf("MCP ws-ch1-key table.query missing authorized identity ref: %s", mcpTableText)
-		}
-		if strings.Contains(mcpTableText, "avatarURL") || strings.Contains(mcpTableText, "alice.png") || strings.Contains(mcpTableText, "bob.png") {
-			t.Fatalf("MCP ws-ch1-key table.query must omit avatarURL: %s", mcpTableText)
-		}
-
-		noWsMCPSession := connectMCPClient(t, srv.URL, "no-ws-key")
-		noWsMCPRes, err := noWsMCPSession.CallTool(ctx, &sdkmcp.CallToolParams{
-			Name:      "search",
-			Arguments: map[string]any{"query": "ac5shared"},
-		})
-		if err != nil || !noWsMCPRes.IsError || !strings.Contains(mcpToolText(noWsMCPRes), "morningcli.platform_forbidden") {
-			t.Fatalf("MCP no-ws-key search should fail with forbidden: err=%v res=%+v text=%q", err, noWsMCPRes, mcpToolText(noWsMCPRes))
+		if strings.Contains(string(dirRaw), "Bob Ch2") || strings.Contains(string(dirRaw), string(ch2.ID)) || strings.Contains(string(dirRaw), "底价50万") {
+			t.Fatalf("ws-ch1-key HTTP directory leaked ch2 or note: %s", dirRaw)
 		}
 	})
 }

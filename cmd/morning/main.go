@@ -373,7 +373,7 @@ func newRootCommand(out io.Writer, started *bool, rawArgs []string) *cobra.Comma
 		},
 	}
 	versionCmd.Flags().BoolVar(&all, "all", false, "include module build information")
-	root.AddCommand(versionCmd, updateCommand(started), installCommand(started), uninstallCommand(started), mcpCommand(connect, started))
+	root.AddCommand(versionCmd, updateCommand(started), installCommand(started), uninstallCommand(started))
 	return root
 }
 

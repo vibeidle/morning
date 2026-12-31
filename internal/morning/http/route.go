@@ -38,6 +38,7 @@ func (s *Service) initRouter() {
 	s.engine.GET("/api/link", s.requireLinks, s.handleLink)
 	s.initPublicRouter()
 	s.initAPIRouter()
+	s.initMCPEndpointRouter()
 	s.initChannelRouter(s.engine)
 	s.initFallbackRouter()
 }

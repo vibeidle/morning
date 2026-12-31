@@ -195,3 +195,12 @@ func TestUpdateSourceBuildRefusal(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyMCPSubcommandRemoved(t *testing.T) {
+	t.Parallel()
+	var out, stderr bytes.Buffer
+	code := execute(t.Context(), []string{"mcp"}, strings.NewReader(""), &out, &stderr)
+	if code != 2 {
+		t.Fatalf("morning mcp exit code = %d, want 2 (removed); out=%q err=%q", code, out.String(), stderr.String())
+	}
+}

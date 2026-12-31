@@ -17,7 +17,7 @@ import (
 const webCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; media-src 'self' blob: http: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 
 // serverPrefixes belongs to the server; unknown paths retain JSON 404 responses instead of falling back to the SPA.
-var serverPrefixes = []string{"/api", "/docs", "/health", "/files"}
+var serverPrefixes = []string{"/api", "/docs", "/health", "/files", "/mcp"}
 
 // handleWeb serves the embedded console when no other route matches: existing files are returned directly;
 // APIs, other methods, missing assets/ files and missing root filenames with extensions return JSON 404.

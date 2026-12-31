@@ -38104,7 +38104,7 @@ export interface operations {
                 name?: string;
                 /** @description running, succeeded, failed */
                 status?: string;
-                /** @description local_admin, apikey, internal, agent_run, direct_send, task, chat */
+                /** @description local_admin, apikey, internal, agent_run, direct_send, task, chat, mcp */
                 callerKind?: string;
                 /** @description Non-secret caller ID */
                 callerID?: string;

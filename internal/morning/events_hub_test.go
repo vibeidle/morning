@@ -81,6 +81,9 @@ func (a adminPassAuth) Middleware() gin.HandlerFunc {
 func (a adminPassAuth) Revalidate(*http.Request) (*auth.Principal, error) {
 	return &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin, Admin: !a.nonAdmin, AllChannels: true}, nil
 }
+func (a adminPassAuth) VerifyBearer(context.Context, string) (*auth.Principal, error) {
+	return &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin, Admin: !a.nonAdmin, AllChannels: true}, nil
+}
 
 func defaultTestHTTPConfig() baseconf.HTTPConfig {
 	return baseconf.HTTPConfig{

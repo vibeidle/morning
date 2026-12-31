@@ -53,18 +53,22 @@ type Service struct {
 	accounts AccountService
 	keys     APIKeyService
 
-	files         FileService
-	settings      SettingService
-	storages      StorageService
-	catalog       CatalogService
-	mcp           MCPService
-	library       LibraryService
-	plugins       PluginService
-	pluginViews   PluginViewService
-	views         ViewService
-	ai            AIService
-	executions    ExecutionService
-	agentSessions AgentSessionService
+	files             FileService
+	settings          SettingService
+	storages          StorageService
+	catalog           CatalogService
+	mcp               MCPService
+	mcpFullOnce       sync.Once
+	mcpFullHandler    http.Handler
+	mcpCompactOnce    sync.Once
+	mcpCompactHandler http.Handler
+	library           LibraryService
+	plugins           PluginService
+	pluginViews       PluginViewService
+	views             ViewService
+	ai                AIService
+	executions        ExecutionService
+	agentSessions     AgentSessionService
 
 	bots        BotService
 	automations AutomationService

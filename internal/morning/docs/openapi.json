@@ -60750,7 +60750,7 @@
                         }
                     },
                     {
-                        "description": "local_admin, apikey, internal, agent_run, direct_send, task, chat",
+                        "description": "local_admin, apikey, internal, agent_run, direct_send, task, chat, mcp",
                         "in": "query",
                         "name": "callerKind",
                         "schema": {
