@@ -348,6 +348,7 @@ export function QuickOpen({ close, restoreFocus, openNode, openSearch, navigateT
         <div className="flex h-[52px] shrink-0 items-center gap-2.5 border-b px-4">
           <Search className="icon-size-standard icon-foreground shrink-0" aria-hidden />
           <input ref={input} role="combobox" aria-label={shellText("QuickOpenInput")} aria-controls={list} aria-expanded="true" aria-autocomplete="list" aria-activedescendant={activeID}
+            autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off"
             placeholder={shellText("QuickOpenInput")} className="h-auto min-w-0 flex-1 rounded-none bg-transparent px-0.5 py-px text-doc leading-[1.45] outline-none" value={text}
             onChange={event => {
               opening.current?.abort();

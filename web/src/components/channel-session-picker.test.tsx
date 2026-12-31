@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { client, type SessionRule } from "@/lib/api";
 import { chooseLocale } from "@/locales/locale-state";
 import { automationsText } from "@/locales/automations";
-import { ChannelSessionRulesPicker } from "./channel-session-picker";
+import { outboxText } from "@/locales/outbox";
+import { ChannelSessionRulesPicker, ChannelSessionTargetsPicker } from "./channel-session-picker";
 
 const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) });
 
@@ -328,5 +329,64 @@ describe("ChannelSessionPicker v4", () => {
     await waitFor(() => expect(within(dialog).queryByRole("button", { name: /加载更多/ })).toBeNull());
     expect(within(dialog).queryByText(/可先加载更多/)).toBeNull();
     expect(within(dialog).getByText(automationsText.searchLimitReachedHint)).toBeTruthy();
+  });
+
+  it("A1: disables macOS auto-capitalization, auto-correct, spellcheck, and autocomplete on search, label, and manual ID inputs", async () => {
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels") {
+        return ok({ items: [{ id: "ch_wk", type: "wechat", name: "微信 · 工作号", online: true }], pagination: {} });
+      }
+      if (path === "/api/v1/channels/{channelID}/tools") {
+        return ok({ online: true, items: [{ name: "session.list" }] });
+      }
+      if (path === "/api/v1/channels/{channelID}/sessions") {
+        return ok({ items: [], pagination: { has_more_after: false } });
+      }
+      return ok({ items: [], pagination: {} });
+    }) as never);
+
+    renderPicker([{ channelID: "ch_wk", sessionIDs: [] }]);
+    await screen.findByRole("option", { name: "微信 · 工作号" });
+
+    const labelInput = screen.getByRole("textbox", { name: automationsText.sessionLabels });
+    expect(labelInput.getAttribute("autocapitalize")).toBe("none");
+    expect(labelInput.getAttribute("autocorrect")).toBe("off");
+    expect(labelInput.getAttribute("spellcheck")).toBe("false");
+    expect(labelInput.getAttribute("autocomplete")).toBe("off");
+
+    const manualIDInput = screen.getByPlaceholderText(automationsText.sessionIdsEmptyReadsAll);
+    expect(manualIDInput.getAttribute("autocapitalize")).toBe("none");
+    expect(manualIDInput.getAttribute("autocorrect")).toBe("off");
+    expect(manualIDInput.getAttribute("spellcheck")).toBe("false");
+    expect(manualIDInput.getAttribute("autocomplete")).toBe("off");
+
+    const trigger = screen.getByRole("button", { name: automationsText.allSessionsScope });
+    await waitFor(() => expect((trigger as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(trigger);
+
+    const dialog = await screen.findByRole("dialog", { name: automationsText.sessionPickerTitle });
+    const searchInput = within(dialog).getByPlaceholderText(automationsText.searchSessionsPlaceholder);
+    expect(searchInput.getAttribute("autocapitalize")).toBe("none");
+    expect(searchInput.getAttribute("autocorrect")).toBe("off");
+    expect(searchInput.getAttribute("spellcheck")).toBe("false");
+    expect(searchInput.getAttribute("autocomplete")).toBe("off");
+
+    cleanup();
+    const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={query}>
+        <ChannelSessionTargetsPicker
+          channelID="ch_wk"
+          onChannelChange={() => {}}
+          sessionIDs={[]}
+          onSessionIDsChange={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const manualTextarea = screen.getByRole("textbox", { name: outboxText.sessionIds });
+    expect(manualTextarea.getAttribute("autocapitalize")).toBe("none");
+    expect(manualTextarea.getAttribute("autocorrect")).toBe("off");
+    expect(manualTextarea.getAttribute("spellcheck")).toBe("false");
+    expect(manualTextarea.getAttribute("autocomplete")).toBe("off");
   });
 });

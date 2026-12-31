@@ -872,6 +872,10 @@ export default function OutboxNewPage() {
                         value={sessionFilter}
                         onChange={(e) => setSessionFilter(e.target.value)}
                         placeholder={outboxText.composeTargetSearchPlaceholder}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        autoComplete="off"
                         className="h-7 min-w-[140px] flex-1 border-0 bg-transparent px-1 text-xs text-foreground outline-none placeholder:text-muted-foreground"
                       />
                     </div>
@@ -1223,6 +1227,10 @@ export default function OutboxNewPage() {
                                 value={fileFilter}
                                 onChange={(e) => setFileFilter(e.target.value)}
                                 placeholder={outboxText.composeAttachSearchPlaceholder}
+                                autoCapitalize="none"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                autoComplete="off"
                               />
                               {filesQuery.isPending ? (
                                 <p className="text-xs text-muted-foreground">{outboxText.composeAttachLoading}</p>

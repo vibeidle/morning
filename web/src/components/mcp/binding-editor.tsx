@@ -436,6 +436,10 @@ function BoundServerCard({
                         onChange={(e) => setToolQuery(e.target.value)}
                         placeholder={mcpText.bindingSearchToolsPlaceholder}
                         aria-label={mcpText.bindingSearchToolsPlaceholder}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        autoComplete="off"
                         disabled={disabled}
                         className="pr-8 pl-8"
                       />

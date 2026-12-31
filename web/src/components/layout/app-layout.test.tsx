@@ -490,3 +490,61 @@ it("M8: never falls back to ownerMorningID to build a /admin/remotes link in sid
   expect(row.getAttribute("href")).not.toContain("/admin/remotes/mo_old");
   query.clear();
 });
+
+it("A2: does not highlight sidebar channel item on /channels/<id>/info while highlighting it on /channels/<id> and /chat/<id>/room", async () => {
+  localStorage.clear();
+  chooseLocale("zh-Hans");
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/me") return ok({ kind: "apikey", admin: true, channelPermissions: [] });
+    if (path === "/api/v1/channels") {
+      return ok({
+        items: [{ id: "ch_alpha", morningID: "mo_local", remote: false, type: "discord", name: "工作 Discord", online: true }],
+        pagination: { has_more_after: false },
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  query.setQueryData(["me"], { kind: "apikey", admin: true, channelPermissions: [] });
+  const root = createRootRoute({ component: AppLayout });
+  const channelRoute = createRoute({ getParentRoute: () => root, path: "/channels/$channelID", component: () => <h1>Channel</h1> });
+  const channelInfoRoute = createRoute({ getParentRoute: () => root, path: "/channels/$channelID/info", component: () => <h1>Channel Info</h1> });
+  const channelInfoSubRoute = createRoute({ getParentRoute: () => root, path: "/channels/$channelID/info/$section", component: () => <h1>Channel Info Sub</h1> });
+  const chatRoomRoute = createRoute({ getParentRoute: () => root, path: "/chat/$channelID/$sessionID", component: () => <h1>Chat Room</h1> });
+  const router = createRouter({
+    routeTree: root.addChildren([channelRoute, channelInfoRoute, channelInfoSubRoute, chatRoomRoute]),
+    history: createMemoryHistory({ initialEntries: ["/channels/ch_alpha/info"] }),
+  });
+
+  render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);
+  const sidebar = within(await screen.findByRole("complementary"));
+  const channelLink = await waitFor(() => {
+    const el = sidebar.getByRole("navigation", { name: shellText("ShellMainNavigation") }).querySelector('[data-sidebar-channel="ch_alpha"]');
+    expect(el).toBeTruthy();
+    return el as HTMLElement;
+  });
+
+  expect(channelLink.getAttribute("aria-current")).toBeNull();
+  expect(channelLink.className).not.toContain("sidebar-active");
+  expect(sidebar.getByRole("button", { name: shellText("ShellSettings") }).getAttribute("aria-current")).toBe("page");
+
+  await router.navigate({ href: "/channels/ch_alpha/info/backup" });
+  await waitFor(() => {
+    expect(channelLink.getAttribute("aria-current")).toBeNull();
+    expect(channelLink.className).not.toContain("sidebar-active");
+  });
+
+  await router.navigate({ to: "/channels/$channelID", params: { channelID: "ch_alpha" } });
+  await waitFor(() => {
+    expect(channelLink.getAttribute("aria-current")).toBe("page");
+    expect(channelLink.className).toContain("sidebar-active");
+  });
+
+  await router.navigate({ to: "/chat/$channelID/$sessionID", params: { channelID: "ch_alpha", sessionID: "room" } });
+  await waitFor(() => {
+    expect(channelLink.getAttribute("aria-current")).toBe("page");
+    expect(channelLink.className).toContain("sidebar-active");
+  });
+  query.clear();
+});

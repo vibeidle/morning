@@ -119,6 +119,10 @@ export function GroupMemberList({
           type="search"
           aria-label={chatText.filterMembers}
           placeholder={entitiesText.searchMembersPlaceholder}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          autoComplete="off"
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
           className="h-7 w-full min-w-0 rounded-control border border-input bg-card pr-7 pl-7 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"

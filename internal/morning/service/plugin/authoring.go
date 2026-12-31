@@ -2278,6 +2278,33 @@ func filterEffectiveAcceptedMounts(ui *model.PluginUI, stored model.PluginAccept
 	return out
 }
 
+func defaultStandalonePinnedPages(ui *model.PluginUI) []string {
+	if ui == nil || len(ui.Pages) == 0 {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range ui.Pages {
+		if p.Replaces != "" || p.ID == "" || seen[p.ID] {
+			continue
+		}
+		seen[p.ID] = true
+		out = append(out, p.ID)
+	}
+	return out
+}
+
+func (s *Service) defaultPinnedPagesJSON(ctx context.Context, ui *model.PluginUI) (sqltype.JSON, error) {
+	if !s.loadPluginSettings(ctx).EffectivePinNewPagesDefault() {
+		return sqltype.JSON{}, nil
+	}
+	pages := defaultStandalonePinnedPages(ui)
+	if len(pages) == 0 {
+		return sqltype.JSON{}, nil
+	}
+	return sqltype.EncodeJSON(pages)
+}
+
 func filterEffectivePinnedPages(ui *model.PluginUI, stored []string) []string {
 	if ui == nil || len(stored) == 0 {
 		return nil
@@ -2327,12 +2354,9 @@ func (s *Service) SetPinnedPages(ctx context.Context, name string, pages []strin
 			clean = append(clean, pageID)
 		}
 	}
-	var encoded sqltype.JSON
-	if len(clean) > 0 {
-		encoded, err = sqltype.EncodeJSON(clean)
-		if err != nil {
-			return model.PluginPinResult{}, err
-		}
+	encoded, err := sqltype.EncodeJSON(clean)
+	if err != nil {
+		return model.PluginPinResult{}, err
 	}
 	err = s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
 		if embedded != nil {

@@ -92,7 +92,10 @@ export function DirectoryList({
             placeholder={channelsText.searchDirectory}
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
+            autoCapitalize="none"
+            autoCorrect="off"
             spellCheck={false}
+            autoComplete="off"
             className="h-6 w-full min-w-0 rounded-control bg-hover pr-5 pl-6 text-xs text-foreground inset-ring-1 inset-ring-border/70 transition-colors outline-none placeholder:text-faint hover:bg-hover/90 focus:bg-background focus:inset-ring-primary/60"
           />
           {keyword && (

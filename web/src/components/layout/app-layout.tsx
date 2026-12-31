@@ -438,7 +438,14 @@ export function AppLayout() {
             )}
           </div>
           {channelList.map((channel) => {
-            const active = pathname === `/channels/${channel.id}` || pathname.startsWith(`/channels/${channel.id}/`) || pathname === `/chat/${channel.id}` || pathname.startsWith(`/chat/${channel.id}/`);
+            const channelPrefix = `/channels/${channel.id}`;
+            const isChannelInfoPath = pathname === `${channelPrefix}/info` || pathname.startsWith(`${channelPrefix}/info/`);
+            const active =
+              !isChannelInfoPath &&
+              (pathname === channelPrefix ||
+                pathname.startsWith(`${channelPrefix}/`) ||
+                pathname === `/chat/${channel.id}` ||
+                pathname.startsWith(`/chat/${channel.id}/`));
             const label = channelLabel(channel);
             const sourceDevice = channelSourceDeviceName(channel);
             const pendingClaim = pendingClaimByChannel.get(channel.id);
@@ -511,6 +518,7 @@ export function AppLayout() {
                 key={channel.id}
                 to="/channels/$channelID"
                 params={{ channelID: channel.id }}
+                activeOptions={{ exact: true }}
                 onClick={onNavigate}
                 title={titleText}
                 aria-current={active ? "page" : undefined}
