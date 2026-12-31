@@ -133,6 +133,7 @@ function attachButtonTooltip(info?: ModelInfo, protocol?: string): string {
 
 function AttachmentStrip({
   items,
+  disabled = false,
   onRemove,
   onRetry,
   modelInfo,
@@ -140,6 +141,7 @@ function AttachmentStrip({
   onChangeModel,
 }: {
   items: readonly ComposerAttachment[];
+  disabled?: boolean;
   onRemove: (localID: string) => void;
   onRetry: (localID: string) => void;
   modelInfo?: ModelInfo;
@@ -207,17 +209,27 @@ function AttachmentStrip({
                     {item.progress > 0 ? `${item.progress}%` : <Loader2 className="size-3.5 animate-spin" aria-hidden />}
                   </div>
                 )}
-                {item.status === "error" && (
+                {item.status === "error" && (item.retryable !== false ? (
                   <button
                     type="button"
+                    disabled={disabled}
                     aria-label={assistantText.retryUpload}
                     title={item.error || assistantText.uploadFailed}
                     onClick={() => onRetry(item.localID)}
-                    className="absolute inset-0 flex items-center justify-center bg-destructive/80 text-destructive-foreground"
+                    className="absolute inset-0 flex items-center justify-center bg-destructive/80 text-destructive-foreground disabled:pointer-events-none disabled:opacity-50"
                   >
                     <RotateCw className="size-3.5" aria-hidden />
                   </button>
-                )}
+                ) : (
+                  <span
+                    role="img"
+                    aria-label={item.error || assistantText.uploadFailed}
+                    title={item.error || assistantText.uploadFailed}
+                    className="absolute inset-0 flex items-center justify-center bg-destructive/80 text-destructive-foreground"
+                  >
+                    <AlertTriangle className="size-3.5" aria-hidden />
+                  </span>
+                ))}
                 {warningText && (
                   <Tip content={warningText}>
                     <span
@@ -233,9 +245,10 @@ function AttachmentStrip({
                 )}
                 <button
                   type="button"
+                  disabled={disabled}
                   aria-label={removeLabel}
                   onClick={() => onRemove(item.localID)}
-                  className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full bg-foreground/80 text-background opacity-90 hover:opacity-100"
+                  className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full bg-foreground/80 text-background opacity-90 hover:opacity-100 disabled:pointer-events-none disabled:opacity-40"
                 >
                   <X className="size-2.5" aria-hidden />
                 </button>
@@ -277,22 +290,33 @@ function AttachmentStrip({
               {item.status === "uploading" && item.progress > 0 && (
                 <span className="shrink-0 text-[11px] text-muted-foreground tabular">{item.progress}%</span>
               )}
-              {item.status === "error" && (
+              {item.status === "error" && (item.retryable !== false ? (
                 <button
                   type="button"
+                  disabled={disabled}
                   aria-label={assistantText.retryUpload}
                   title={item.error || assistantText.uploadFailed}
                   onClick={() => onRetry(item.localID)}
-                  className="shrink-0 rounded p-0.5 hover:bg-hover"
+                  className="shrink-0 rounded p-0.5 hover:bg-hover disabled:pointer-events-none disabled:opacity-40"
                 >
                   <RotateCw className="size-3" aria-hidden />
                 </button>
-              )}
+              ) : (
+                <span
+                  role="img"
+                  aria-label={item.error || assistantText.uploadFailed}
+                  title={item.error || assistantText.uploadFailed}
+                  className="inline-flex shrink-0 items-center text-destructive"
+                >
+                  <AlertTriangle className="size-3" aria-hidden />
+                </span>
+              ))}
               <button
                 type="button"
+                disabled={disabled}
                 aria-label={removeLabel}
                 onClick={() => onRemove(item.localID)}
-                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-hover hover:text-foreground"
+                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
               >
                 <X className="size-3" aria-hidden />
               </button>
@@ -1396,6 +1420,7 @@ export type ComposerBoxProps = {
   placeholder: string;
   ariaLabel: string;
   attachments?: readonly ComposerAttachment[];
+  attachmentsDisabled?: boolean;
   attaching?: boolean;
   onAttachClick?: () => void;
   onRemoveAttachment?: (localID: string) => void;
@@ -1447,6 +1472,7 @@ export function ComposerBox({
   placeholder,
   ariaLabel,
   attachments = [],
+  attachmentsDisabled = false,
   attaching = false,
   onAttachClick,
   onRemoveAttachment,
@@ -1787,6 +1813,7 @@ export function ComposerBox({
     onRemoveAttachment && onRetryAttachment ? (
       <AttachmentStrip
         items={attachments}
+        disabled={disabled || attachmentsDisabled}
         onRemove={onRemoveAttachment}
         onRetry={onRetryAttachment}
         modelInfo={assistantMode ? activeModelResolved.info : undefined}

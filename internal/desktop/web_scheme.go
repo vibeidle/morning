@@ -75,7 +75,7 @@ const webBridgePreload = `(() => {
     request: (method, path, headers, body, signal) => call("WebBridge.Request", [method, path, headers, body], signal),
     stream: (path, headers, body, channel) => api.call("WebBridge.Stream", path, headers, body, channel),
     events: (channel) => api.call("WebBridge.Events", channel),
-    chooseFiles: () => api.call("WebBridge.ChooseFiles"),
+    chooseFiles: (signal) => call("WebBridge.ChooseFiles", [], signal),
     uploadFile: (handle, channel, view, viewScope) => api.call("WebBridge.UploadFile", handle, view || "", viewScope || "", channel),
     uploadBytes: (name, contentType, body, signal, view, viewScope) => api.callWith("WebBridge.UploadBytes", [name, contentType, body, view || "", viewScope || ""], signal ? { signal } : undefined),
     saveChannelFile: (channelID, ref, sha256, name, view, signal, viewScope) => call("WebBridge.SaveChannelFile", [channelID, ref, sha256, name, view || "", viewScope || ""], signal),

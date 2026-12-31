@@ -170,12 +170,18 @@ describe("Web request adapter", () => {
     };
     await expect(chooseUploadFiles()).resolves.toEqual([file]);
 
-    for (const code of ["size", "folder", "file"] as const) {
+    for (const code of ["size", "folder", "file", "app_moved"] as const) {
       window.morningBridge.chooseFiles = vi.fn(async () => ({ error: code }));
       await expect(chooseUploadFiles()).rejects.toSatisfy(
         (error: unknown) => error instanceof BridgeUploadError && error.code === code,
       );
     }
+
+    const signal = new AbortController().signal;
+    const chooseFiles = vi.fn(async () => ({ files: [file] }));
+    window.morningBridge.chooseFiles = chooseFiles;
+    await expect(chooseUploadFiles(signal)).resolves.toEqual([file]);
+    expect(chooseFiles).toHaveBeenCalledWith(signal);
   });
 
   it("forwards saveChannelFile and openExternal through morningBridge and returns undefined only when absent", async () => {
@@ -281,6 +287,14 @@ describe("Web request adapter", () => {
 
     await expect(bridgeOpenExternal("https://example.com/path?a=1")).resolves.toBeUndefined();
     expect(call).toHaveBeenCalledWith("WebBridge.OpenExternal", "https://example.com/path?a=1");
+
+    callWith.mockResolvedValueOnce({ files: [] } as never);
+    await installed.chooseFiles?.(signal);
+    expect(callWith).toHaveBeenNthCalledWith(4, "WebBridge.ChooseFiles", [], { signal });
+
+    callWith.mockResolvedValueOnce({ files: [] } as never);
+    await installed.chooseFiles?.();
+    expect(callWith).toHaveBeenNthCalledWith(5, "WebBridge.ChooseFiles", [], undefined);
   });
 
   it("signals WebBridge.Ready on load and persisted pageshow restore without duplicating non-persisted loads", async () => {

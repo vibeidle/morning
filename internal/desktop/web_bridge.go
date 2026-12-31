@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -38,6 +39,9 @@ type WebBridge struct {
 	copyText             func(string) error
 	uploadMu             sync.Mutex
 	uploads              map[int]map[string]webUploadFile
+	chooseMu             sync.Mutex
+	choosing             map[int]struct{}
+	canOpenDialog        func() error
 	ready                func(context.Context)
 	downloads            chan webDownloadNotice
 	downloadsDir         func() (string, error)
@@ -61,6 +65,7 @@ const maxWebMemoryUpload = 20 << 20
 
 var errWebUploadFolder = errors.New("folders and non-regular files cannot be uploaded")
 var errWebUploadSize = errors.New("file exceeds 2 GiB")
+var errWebUploadAppMoved = errors.New("app bundle is no longer available on disk")
 
 type WebUploadFile struct {
 	Handle string `json:"handle"`
@@ -79,6 +84,8 @@ func webUploadErrorCode(err error) string {
 		return "folder"
 	case errors.Is(err, errWebUploadSize):
 		return "size"
+	case errors.Is(err, errWebUploadAppMoved):
+		return "app_moved"
 	case err != nil:
 		return "file"
 	default:
@@ -202,19 +209,84 @@ func (b *WebBridge) issueWebSelection(ctx context.Context, windowID int, paths [
 	return WebUploadSelection{Files: files}, nil
 }
 
-func (b *WebBridge) ChooseFiles(ctx context.Context) (WebUploadSelection, error) {
-	window, _, err := webUploadCaller(ctx)
+func checkDarwinExecutableAvailable(executable func() (string, error), stat func(string) (os.FileInfo, error)) error {
+	exe, err := executable()
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return errWebUploadAppMoved
+		}
+		return nil
+	}
+	if _, err := stat(exe); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return errWebUploadAppMoved
+	}
+	return nil
+}
+
+func (b *WebBridge) nativeOpenDialogAvailable() error {
+	if b.canOpenDialog != nil {
+		return b.canOpenDialog()
+	}
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	return checkDarwinExecutableAvailable(os.Executable, os.Stat)
+}
+
+func (b *WebBridge) beginChooseFiles(windowID int) (func(), bool) {
+	b.chooseMu.Lock()
+	defer b.chooseMu.Unlock()
+	if b.choosing == nil {
+		b.choosing = make(map[int]struct{})
+	}
+	if _, active := b.choosing[windowID]; active {
+		return nil, false
+	}
+	b.choosing[windowID] = struct{}{}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			b.chooseMu.Lock()
+			delete(b.choosing, windowID)
+			b.chooseMu.Unlock()
+		})
+	}, true
+}
+
+func (b *WebBridge) chooseFilesForWindow(ctx context.Context, windowID int, open func() ([]string, error)) (WebUploadSelection, error) {
+	if err := ctx.Err(); err != nil {
 		return WebUploadSelection{}, err
 	}
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Title: locales.In(mygo.App.Locale()).WebWindowFile(), Multiple: true})
+	if err := b.nativeOpenDialogAvailable(); err != nil {
+		return WebUploadSelection{Error: webUploadErrorCode(err)}, nil
+	}
+	release, ok := b.beginChooseFiles(windowID)
+	if !ok {
+		return WebUploadSelection{Files: []WebUploadFile{}}, nil
+	}
+	defer release()
+	paths, err := open()
 	if err != nil {
 		return WebUploadSelection{}, err
 	}
 	if len(paths) == 0 || ctx.Err() != nil {
 		return WebUploadSelection{Files: []WebUploadFile{}}, ctx.Err()
 	}
-	return b.issueWebSelection(ctx, window.ID(), paths)
+	return b.issueWebSelection(ctx, windowID, paths)
+}
+
+func (b *WebBridge) ChooseFiles(ctx context.Context) (WebUploadSelection, error) {
+	window, _, err := webUploadCaller(ctx)
+	if err != nil {
+		return WebUploadSelection{}, err
+	}
+	return b.chooseFilesForWindow(ctx, window.ID(), func() ([]string, error) {
+		return mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:   window,
+			Title:    locales.In(mygo.App.Locale()).WebWindowFile(),
+			Multiple: true,
+		})
+	})
 }
 
 func applyWebViewHeaders(header http.Header, view, viewScope string) {
