@@ -937,28 +937,47 @@ function DefaultModelCard() {
   );
 }
 
+type ProviderUpdateExecutor = (
+  providerID: string,
+  fallbackProvider: ModelProvider,
+  buildBody: (latest: ModelProvider) => Schemas["http.UpdateModelProviderReq"],
+  onSaved?: (updated: ModelProvider) => void,
+) => Promise<boolean>;
+
 /** Inline capability override editor mounted directly beneath an Available Models row. */
 function AvailableModelInlineEditor({
   provider,
   entry,
   catalogByID,
+  providerBusy,
+  onSaveOverride,
   onClose,
 }: {
   provider: ModelProvider;
   entry: ExpandedAvailableModel;
   catalogByID: ReadonlyMap<string, ModelInfo>;
+  providerBusy: boolean;
+  onSaveOverride: (override: ModelCapabilityOverride) => Promise<boolean>;
   onClose: () => void;
 }) {
   const t = useModelsText();
-  const queryClient = useQueryClient();
   const [draft, setDraft] = useState<ProviderEditDraft>(() => createProviderEditDraft(provider));
+  const syncedProviderRef = useRef(provider);
 
   const targetModel = useMemo(
     () => draft.entries.find((item) => item.model.modelID === entry.rawModelID)?.model,
     [draft.entries, entry.rawModelID],
   );
-  const summary = useMemo(() => selectProviderEditSummary(draft, { provider }), [draft, provider]);
+  const summary = useMemo(() => selectProviderEditSummary(draft, { provider: draft.provider }), [draft]);
+  const isDirty = summary.modelsDirty;
   const fromEnv = provider.source === "env";
+  const readOnly = fromEnv;
+
+  useEffect(() => {
+    if (syncedProviderRef.current === provider || isDirty) return;
+    syncedProviderRef.current = provider;
+    setDraft(createProviderEditDraft(provider));
+  }, [provider, isDirty]);
 
   const effective = useMemo(() => {
     if (!targetModel) return undefined;
@@ -966,27 +985,12 @@ function AvailableModelInlineEditor({
     return inferModelCapabilities(targetModel, cat, undefined, provider.protocol, entry.info);
   }, [targetModel, catalogByID, provider.protocol, entry.info]);
 
-  const save = useMutation({
-    mutationFn: (body: Schemas["http.UpdateModelProviderReq"]) =>
-      unwrap<ModelProvider>(client.PUT("/api/v1/modelproviders/{id}", { params: { path: { id: provider.id } }, body })),
-    onSuccess: (updated) => {
-      queryClient.setQueryData<ModelProvider[]>(modelKeys.providers(), (prev) =>
-        prev ? prev.map((item) => (item.id === updated.id ? updated : item)) : prev,
-      );
-      invalidateModelQueries(queryClient);
-      toast.success(t.providerUpdated);
-      onClose();
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
-
   if (!targetModel || !effective) return null;
 
-  const saving = save.isPending;
-  const isDirty = summary.modelsDirty;
   const hasOverride = hasModelCapabilityOverride(targetModel);
 
   const handleApplyOverride = (override: ModelCapabilityOverride) => {
+    if (readOnly) return;
     setDraft((prev) =>
       reduceProviderEditDraft(prev, {
         type: "apply-override",
@@ -997,6 +1001,7 @@ function AvailableModelInlineEditor({
   };
 
   const handleResetAll = () => {
+    if (readOnly) return;
     handleApplyOverride({
       contextWindow: "",
       maxOutputTokens: "",
@@ -1008,32 +1013,41 @@ function AvailableModelInlineEditor({
   };
 
   const handleResetDraft = () => {
-    setDraft((prev) => reduceProviderEditDraft(prev, { type: "reset" }));
+    if (readOnly) return;
+    syncedProviderRef.current = provider;
+    setDraft(createProviderEditDraft(provider));
   };
 
   const handleSave = () => {
-    if (!isDirty || saving) return;
-    save.mutate(buildProviderUpdatePayload(provider, draft));
+    if (readOnly || !isDirty || providerBusy) return;
+    void onSaveOverride({
+      contextWindow: targetModel.contextWindow ? String(targetModel.contextWindow) : "",
+      maxOutputTokens: targetModel.maxOutputTokens ? String(targetModel.maxOutputTokens) : "",
+      thinking: targetModel.thinking ?? null,
+      fast: targetModel.fast ?? null,
+      supportsFast: effective.supportsFast,
+      inputModalities: targetModel.inputModalities ?? null,
+    });
   };
 
   return (
     <InlineModelCapabilityPanel
       model={targetModel}
       effective={effective}
-      disabled={saving}
+      disabled={readOnly || providerBusy}
       onChange={handleApplyOverride}
       header={fromEnv ? <p className="text-xs text-muted-foreground">{t.environmentProvider}</p> : undefined}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-            {isDirty && <span>{t.unsavedChanges}</span>}
-            {hasOverride && (
-              <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={handleResetAll} className="h-7 px-2 text-xs">
+            {!readOnly && isDirty && <span>{t.unsavedChanges}</span>}
+            {!readOnly && hasOverride && (
+              <Button type="button" variant="ghost" size="sm" disabled={providerBusy} onClick={handleResetAll} className="h-7 px-2 text-xs">
                 {t.resetAllCapabilities}
               </Button>
             )}
-            {isDirty && (
-              <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={handleResetDraft} className="h-7 px-2 text-xs">
+            {!readOnly && isDirty && (
+              <Button type="button" variant="ghost" size="sm" disabled={providerBusy} onClick={handleResetDraft} className="h-7 px-2 text-xs">
                 {t.resetDraft}
               </Button>
             )}
@@ -1047,11 +1061,11 @@ function AvailableModelInlineEditor({
             </Link>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onClose}>
+            <Button type="button" variant="outline" size="sm" disabled={providerBusy} onClick={onClose}>
               {t.cancel}
             </Button>
-            <Button type="button" size="sm" disabled={!isDirty || saving} onClick={handleSave}>
-              {saving && <Spinner className="size-3.5" />}
+            <Button type="button" size="sm" disabled={readOnly || !isDirty || providerBusy} onClick={handleSave}>
+              {providerBusy && <Spinner className="size-3.5" />}
               {t.save}
             </Button>
           </div>
@@ -1066,11 +1080,15 @@ function AvailableModelsSection({
   providers,
   catalogByID,
   defaultModelID,
+  savingProviderIDs,
+  onSaveProvider,
   onSelectProvider,
 }: {
   providers: readonly ModelProvider[];
   catalogByID: ReadonlyMap<string, ModelInfo>;
   defaultModelID: string;
+  savingProviderIDs: ReadonlySet<string>;
+  onSaveProvider: ProviderUpdateExecutor;
   onSelectProvider: (providerID: string) => void;
 }) {
   const t = useModelsText();
@@ -1338,10 +1356,27 @@ function AvailableModelsSection({
                   </div>
                   {isExpanded && provider && (
                     <AvailableModelInlineEditor
-                      key={`${entry.key}:${provider.updatedAt}`}
+                      key={entry.key}
                       provider={provider}
                       entry={entry}
                       catalogByID={catalogByID}
+                      providerBusy={savingProviderIDs.has(provider.id)}
+                      onSaveOverride={(override) => {
+                        const savedKey = entry.key;
+                        return onSaveProvider(
+                          provider.id,
+                          provider,
+                          (latest) => {
+                            const mergedDraft = reduceProviderEditDraft(createProviderEditDraft(latest), {
+                              type: "apply-override",
+                              modelID: entry.rawModelID,
+                              override,
+                            });
+                            return buildProviderUpdatePayload(latest, mergedDraft);
+                          },
+                          () => setExpandedKey((prev) => (prev === savedKey ? null : prev)),
+                        );
+                      }}
                       onClose={() => setExpandedKey(null)}
                     />
                   )}
@@ -1367,10 +1402,14 @@ function AvailableModelsSection({
 function ProviderRow({
   provider,
   preset,
+  providerBusy,
+  onSaveProvider,
   onEdit,
 }: {
   provider: ModelProvider;
   preset?: Preset;
+  providerBusy: boolean;
+  onSaveProvider: ProviderUpdateExecutor;
   onEdit: () => void;
 }) {
   const t = useModelsText();
@@ -1379,20 +1418,9 @@ function ProviderRow({
   const fromEnv = provider.source === "env";
   const host = hostOfURL(provider.baseURL);
 
-  const toggleEnabled = useMutation({
-    mutationFn: (enabled: boolean) =>
-      unwrap<ModelProvider>(
-        client.PUT("/api/v1/modelproviders/{id}", {
-          params: { path: { id: provider.id } },
-          body: buildProviderUpdatePayload(provider, { disabled: !enabled }),
-        }),
-      ),
-    onSuccess: () => {
-      toast.success(t.providerUpdated);
-      invalidateModelQueries(queryClient);
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
+  const toggleEnabled = (enabled: boolean) => {
+    void onSaveProvider(provider.id, provider, (latest) => buildProviderUpdatePayload(latest, { disabled: !enabled }));
+  };
 
   const removeProvider = async () => {
     await unwrap(client.DELETE("/api/v1/modelproviders/{id}", { params: { path: { id: provider.id } } }));
@@ -1446,8 +1474,8 @@ function ProviderRow({
           <Switch
             checked={!provider.disabled}
             aria-label={formatMessage(t.toggleProvider, { name: provider.name })}
-            disabled={toggleEnabled.isPending}
-            onCheckedChange={(v) => toggleEnabled.mutate(v)}
+            disabled={providerBusy}
+            onCheckedChange={toggleEnabled}
           />
           <Button type="button" variant="ghost" size="icon-sm" aria-label={t.delete} onClick={() => setDeleteOpen(true)}>
             <Trash2 className="size-4 text-muted-foreground" />
@@ -1471,16 +1499,48 @@ function ProviderRow({
 export function ModelsPanel() {
   const t = useModelsText();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const providers = useQuery(modelProvidersQuery());
   const presets = useQuery(modelPresetsQuery());
   const settings = useQuery(businessSettingsQuery());
   const catalog = useQuery(modelCatalogQuery());
+  const inFlightProvidersRef = useRef<Set<string>>(new Set());
+  const [savingProviderIDs, setSavingProviderIDs] = useState<ReadonlySet<string>>(() => new Set());
 
   const items = useMemo(() => providers.data ?? [], [providers.data]);
   const presetList = presets.data ?? [];
   const defaultModelID = settings.data?.defaultModelID ?? "";
   const existingPresetIDs = useMemo(() => new Set(items.map((p) => p.preset)), [items]);
   const catalogByID = useMemo(() => new Map((catalog.data ?? []).map((c) => [c.id, c])), [catalog.data]);
+
+  const runProviderUpdate: ProviderUpdateExecutor = async (providerID, fallbackProvider, buildBody, onSaved) => {
+    if (inFlightProvidersRef.current.has(providerID)) return false;
+    inFlightProvidersRef.current.add(providerID);
+    setSavingProviderIDs(new Set(inFlightProvidersRef.current));
+    try {
+      const cached = queryClient.getQueryData<ModelProvider[]>(modelKeys.providers());
+      const latest = cached?.find((item) => item.id === providerID) ?? fallbackProvider;
+      const updated = await unwrap<ModelProvider>(
+        client.PUT("/api/v1/modelproviders/{id}", {
+          params: { path: { id: providerID } },
+          body: buildBody(latest),
+        }),
+      );
+      queryClient.setQueryData<ModelProvider[]>(modelKeys.providers(), (prev) =>
+        prev ? prev.map((item) => (item.id === updated.id ? updated : item)) : prev,
+      );
+      invalidateModelQueries(queryClient);
+      toast.success(t.providerUpdated);
+      onSaved?.(updated);
+      return true;
+    } catch (e) {
+      toast.error(errorMessage(e));
+      return false;
+    } finally {
+      inFlightProvidersRef.current.delete(providerID);
+      setSavingProviderIDs(new Set(inFlightProvidersRef.current));
+    }
+  };
 
   const openProvider = (providerID: string) => {
     void navigate({ to: "/ai/models/$providerID", params: { providerID }, search: {} });
@@ -1536,6 +1596,8 @@ export function ModelsPanel() {
         providers={items}
         catalogByID={catalogByID}
         defaultModelID={defaultModelID}
+        savingProviderIDs={savingProviderIDs}
+        onSaveProvider={runProviderUpdate}
         onSelectProvider={openProvider}
       />
 
@@ -1559,6 +1621,8 @@ export function ModelsPanel() {
               key={p.id}
               provider={p}
               preset={presetList.find((item) => item.id === p.preset)}
+              providerBusy={savingProviderIDs.has(p.id)}
+              onSaveProvider={runProviderUpdate}
               onEdit={() => openProvider(p.id)}
             />
           ))}

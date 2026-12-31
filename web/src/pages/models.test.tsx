@@ -1707,14 +1707,14 @@ it("Pack B2: edits model capabilities inline on /ai/models preserving provider &
     fireEvent.click(envDisabledBtn);
     const envPanel = container.querySelector<HTMLElement>('[data-model-capability-panel="shared-m"]')!;
     expect(within(envPanel).getByText(modelsChinese.environmentProvider)).toBeTruthy();
-    fireEvent.change(within(envPanel).getByLabelText(new RegExp(`^${modelsChinese.maxOutput}`)), { target: { value: "8192" } });
-    fireEvent.click(within(envPanel).getByRole("button", { name: modelsChinese.save }));
-    await waitFor(() => expect(put).toHaveBeenCalledTimes(3));
-    const envCall = put.mock.calls[2] as unknown as [string, { params: { path: { id: string } }; body: Record<string, unknown> }];
-    expect(envCall[1].params.path.id).toBe("env-magpie");
-    expect("preset" in envCall[1].body).toBe(false);
-    expect("baseURL" in envCall[1].body).toBe(false);
-    expect("apiKey" in envCall[1].body).toBe(false);
+    expect((within(envPanel).getByLabelText(new RegExp(`^${modelsChinese.contextWindow}`)) as HTMLInputElement).disabled).toBe(true);
+    expect((within(envPanel).getByLabelText(new RegExp(`^${modelsChinese.maxOutput}`)) as HTMLInputElement).disabled).toBe(true);
+    expect((within(envPanel).getByRole("switch", { name: modelsChinese.reasoningCapability }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(envPanel).getByRole("checkbox", { name: modelsChinese.audio }) as HTMLButtonElement).disabled).toBe(true);
+    const envSaveBtn = within(envPanel).getByRole("button", { name: modelsChinese.save }) as HTMLButtonElement;
+    expect(envSaveBtn.disabled).toBe(true);
+    fireEvent.click(envSaveBtn);
+    expect(put).toHaveBeenCalledTimes(2);
 
     const collisionBtn = screen.getByRole("button", {
       name: formatMessage(modelsChinese.configureModelCapabilitiesFor, { id: "Active Provider / shared-m" }),
@@ -1810,5 +1810,131 @@ it("Pack B4: normalizes lowercase magpie preset name to Magpie and renders Step 
   } finally {
     q1.clear();
     v1.unmount();
+  }
+});
+
+it("Pack B review fixes M1-M4: serializes same-provider saves without clobbering, keeps newly opened row on delayed save, preserves dirty draft across provider refetch, and locks fromEnv read-only", async () => {
+  let provider: ModelProvider = {
+    id: "openrouter",
+    name: "OpenRouter",
+    preset: "openrouter",
+    protocol: "openai-completions",
+    baseURL: "https://openrouter.ai/api/v1",
+    apiKey: "sk-or-****",
+    disabled: false,
+    weight: 1,
+    compat: {},
+    headers: [],
+    models: [
+      { modelID: "openai/gpt-4o", name: "GPT-4o" },
+      { modelID: "anthropic/claude-sonnet-4.5", name: "Claude Sonnet 4.5" },
+    ],
+    source: "",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/modelpresets") return ok({ items: fullPresets }) as never;
+    if (path === "/api/v1/modelproviders") return ok({ items: [provider] }) as never;
+    if (path === "/api/v1/models") {
+      return ok({
+        items: [
+          {
+            info: makeModelInfo("openai/gpt-4o", "GPT-4o", { contextWindow: 128000 }),
+            providers: [{ providerID: "openrouter", providerName: "OpenRouter", disabled: false, weight: 1, info: makeModelInfo("openai/gpt-4o", "GPT-4o", { contextWindow: 128000 }) }],
+          },
+          {
+            info: makeModelInfo("anthropic/claude-sonnet-4.5", "Claude Sonnet 4.5", { contextWindow: 200000 }),
+            providers: [{ providerID: "openrouter", providerName: "OpenRouter", disabled: false, weight: 1, info: makeModelInfo("anthropic/claude-sonnet-4.5", "Claude Sonnet 4.5", { contextWindow: 200000 }) }],
+          },
+        ],
+      }) as never;
+    }
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" }) as never;
+    return ok({ items: [] }) as never;
+  });
+
+  let putCount = 0;
+  let releaseFirstPut: (() => void) | undefined;
+  const put = vi.spyOn(client, "PUT").mockImplementation(async (_path, opts: unknown) => {
+    putCount += 1;
+    const body = (opts as { body: Record<string, unknown> }).body;
+    if (putCount === 1) {
+      return new Promise((resolve) => {
+        releaseFirstPut = () => {
+          provider = { ...provider, ...body, updatedAt: "2026-01-03T00:00:00Z" } as ModelProvider;
+          resolve(ok(provider) as never);
+        };
+      }) as never;
+    }
+    provider = { ...provider, ...body, updatedAt: "2026-01-04T00:00:00Z" } as ModelProvider;
+    return ok(provider) as never;
+  });
+  vi.spyOn(toast, "success").mockImplementation(() => "ok");
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container } = mountModelsApp(query, "/ai/models");
+  try {
+    const btnA = await screen.findByRole("button", {
+      name: formatMessage(modelsChinese.configureModelCapabilitiesFor, { id: "openai/gpt-4o" }),
+    });
+    fireEvent.click(btnA);
+    const panelA = container.querySelector<HTMLElement>('[data-model-capability-panel="openai/gpt-4o"]')!;
+    const ctxInputA = within(panelA).getByLabelText(new RegExp(`^${modelsChinese.contextWindow}`)) as HTMLInputElement;
+    fireEvent.change(ctxInputA, { target: { value: "256000" } });
+    expect(ctxInputA.value).toBe("256000");
+
+    provider = { ...provider, name: "OpenRouter Refetched", updatedAt: "2026-01-02T00:00:00Z" };
+    await act(async () => {
+      await query.refetchQueries({ queryKey: ["modelproviders"] });
+    });
+    expect(await screen.findByText("OpenRouter Refetched")).toBeTruthy();
+    const ctxInputAAfterRefetch = within(
+      container.querySelector<HTMLElement>('[data-model-capability-panel="openai/gpt-4o"]')!,
+    ).getByLabelText(new RegExp(`^${modelsChinese.contextWindow}`), { selector: "input" }) as HTMLInputElement;
+    expect(ctxInputAAfterRefetch.value).toBe("256000");
+
+    fireEvent.click(within(container.querySelector<HTMLElement>('[data-model-capability-panel="openai/gpt-4o"]')!).getByRole("button", { name: modelsChinese.save }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+
+    const providerSwitch = screen.getByRole("switch", {
+      name: formatMessage(modelsChinese.toggleProvider, { name: "OpenRouter Refetched" }),
+    }) as HTMLButtonElement;
+    expect(providerSwitch.disabled).toBe(true);
+
+    const btnB = screen.getByRole("button", {
+      name: formatMessage(modelsChinese.configureModelCapabilitiesFor, { id: "anthropic/claude-sonnet-4.5" }),
+    });
+    fireEvent.click(btnB);
+    const panelB = container.querySelector<HTMLElement>('[data-model-capability-panel="anthropic/claude-sonnet-4.5"]')!;
+    const outInputB = within(panelB).getByLabelText(new RegExp(`^${modelsChinese.maxOutput}`)) as HTMLInputElement;
+    fireEvent.change(outInputB, { target: { value: "16384" } });
+    const saveBtnB = within(panelB).getByRole("button", { name: modelsChinese.save }) as HTMLButtonElement;
+    expect(saveBtnB.disabled).toBe(true);
+
+    await act(async () => {
+      releaseFirstPut?.();
+    });
+
+    await waitFor(() => expect(saveBtnB.disabled).toBe(false));
+    expect(container.querySelector('[data-model-capability-panel="anthropic/claude-sonnet-4.5"]')).not.toBeNull();
+    expect(
+      (within(container.querySelector<HTMLElement>('[data-model-capability-panel="anthropic/claude-sonnet-4.5"]')!).getByLabelText(
+        new RegExp(`^${modelsChinese.maxOutput}`),
+        { selector: "input" },
+      ) as HTMLInputElement).value,
+    ).toBe("16384");
+
+    fireEvent.click(saveBtnB);
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    const secondBody = (put.mock.calls[1] as unknown as [string, { body: { models: Array<Record<string, unknown>> } }])[1].body;
+    expect("apiKey" in secondBody).toBe(false);
+    expect(secondBody.models).toEqual([
+      expect.objectContaining({ modelID: "openai/gpt-4o", contextWindow: 256000 }),
+      expect.objectContaining({ modelID: "anthropic/claude-sonnet-4.5", maxOutputTokens: 16384 }),
+    ]);
+  } finally {
+    query.clear();
   }
 });
