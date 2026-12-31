@@ -78,6 +78,31 @@ func gitIsTrackedPath(ctx context.Context, gitBin, dir, relPath string) bool {
 	return err == nil
 }
 
+func ensureGitInfoExclude(dir, entry string) error {
+	infoDir := filepath.Join(dir, ".git", "info")
+	if err := os.MkdirAll(infoDir, 0755); err != nil {
+		return err
+	}
+	excludePath := filepath.Join(infoDir, "exclude")
+	existing, err := os.ReadFile(excludePath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for line := range strings.SplitSeq(string(existing), "\n") {
+		if strings.TrimRight(line, "\r") == entry {
+			return nil
+		}
+	}
+	var buf bytes.Buffer
+	buf.Write(existing)
+	if len(existing) > 0 && existing[len(existing)-1] != '\n' {
+		buf.WriteByte('\n')
+	}
+	buf.WriteString(entry)
+	buf.WriteByte('\n')
+	return os.WriteFile(excludePath, buf.Bytes(), 0644)
+}
+
 // gitInitAndCommit initializes a local git repository and creates the initial commit when git is installed.
 // When git is not available on the host, it returns nil silently (Gap 1).
 func gitInitAndCommit(ctx context.Context, dir string, b model.PluginBundle, message string) error {
@@ -96,6 +121,9 @@ func gitInitAndCommit(ctx context.Context, dir string, b model.PluginBundle, mes
 		if _, err := runGit(ctx, gitBin, dir, "init"); err != nil {
 			return cleanupOnErr(err)
 		}
+	}
+	if err := ensureGitInfoExclude(dir, dirMetaFileName); err != nil {
+		return cleanupOnErr(err)
 	}
 	paths := make([]string, 0, len(b.Files)+1)
 	paths = append(paths, "plugin.json")

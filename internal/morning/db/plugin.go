@@ -90,8 +90,9 @@ func (w *WorkspaceTx) SavePlugin(row model.PluginPackage, bundle model.PluginBun
 	return w.IndexPlugin(row, bundle)
 }
 
-// InsertDiscoveredLocalPlugin registers a newly discovered local directory plugin without racing
-// against concurrent install or uninstall transitions (ON CONFLICT (name) DO NOTHING).
+// InsertDiscoveredLocalPlugin registers a newly discovered managed directory plugin (either local
+// or an installed package verified via .morning-meta.json) without racing against concurrent
+// install or uninstall transitions (ON CONFLICT (name) DO NOTHING).
 func (w *WorkspaceTx) InsertDiscoveredLocalPlugin(row model.PluginPackage) (bool, error) {
 	if row.Origin == "" {
 		row.Origin = model.PluginOriginLocal

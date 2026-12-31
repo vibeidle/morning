@@ -191,11 +191,16 @@ func (s *Service) reconcileDiskPackages(ctx context.Context, tryLock bool) error
 		var manifestJSON sqltype.JSON
 		digest := ""
 		var secretKeys sqltype.JSON
+		origin := model.PluginOriginLocal
+		var source model.PluginSource
+		var forkedFromJSON sqltype.JSON
+		warnReason := ""
 		if b, readErr := ReadDirectory(fullPath); readErr == nil && b.Manifest.Name == dirName {
 			if encoded, encErr := sqltype.EncodeJSON(b.Manifest); encErr == nil {
 				manifestJSON = encoded
 				digest = bundleDigest(b)
 				_, secretKeys, _, _ = reconcileSecretKeys(nil, b.Manifest.ConfigSchema, sqltype.JSON{}, sqltype.JSON{})
+				origin, source, forkedFromJSON, warnReason = recoverDirMeta(fullPath, dirName, digest)
 			}
 		}
 		if len(manifestJSON.Bytes()) == 0 {
@@ -208,21 +213,31 @@ func (s *Service) reconcileDiskPackages(ctx context.Context, tryLock bool) error
 			Name:           dirName,
 			Epoch:          uuid.NewV7().String(),
 			Enabled:        false,
-			Origin:         model.PluginOriginLocal,
+			Origin:         origin,
 			Manifest:       manifestJSON,
 			Digest:         digest,
 			SecretKeysJSON: secretKeys,
+			ForkedFromJSON: forkedFromJSON,
+			Source:         source,
 			CreatedAt:      now,
 			UpdatedAt:      now,
 		}
+		var inserted bool
 		if insertErr := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
-			_, err := tx.InsertDiscoveredLocalPlugin(row)
+			var err error
+			inserted, err = tx.InsertDiscoveredLocalPlugin(row)
 			return err
 		}); insertErr != nil {
 			xlog.WithError(zerolog.Ctx(ctx).Warn(), insertErr).Str("plugin", dirName).Msg("Auto-register discovered local plugin failed")
 			continue
 		}
+		if inserted && warnReason != "" {
+			zerolog.Ctx(ctx).Warn().Str("plugin", dirName).Str("reason", warnReason).Msg("Degraded discovered plugin directory to local due to invalid .morning-meta.json")
+		}
 		existingNames[dirName] = true
+	}
+	if !tryLock {
+		s.convergeDirMetas(ctx, rows, reservedBuiltins, devDirs)
 	}
 	s.checkActiveServicesForDigestDrift(ctx)
 	return nil
