@@ -145,8 +145,8 @@ it.each([
 });
 
 it.each([
-  ["en", "No rows yet. Press Shift+Enter or click + Add record to add the first one."],
-  ["zh-Hans", "还没有行。按 Shift+Enter 或点“添加记录”添加第一行。"],
+  ["en", "No rows yet. Press Shift+Enter or click + New record to add the first one."],
+  ["zh-Hans", "还没有行。按 Shift+Enter 或点“新建记录”添加第一行。"],
 ] as const)("explains how to add the first row of an empty table in %s", async (locale, sentence) => {
   chooseLocale(locale);
   setup([]);

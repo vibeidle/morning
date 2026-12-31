@@ -628,8 +628,8 @@ export function GanttView({
   const totalHeight = Math.max(rowVirtualizer.getTotalSize(), fallbackHeight, 200);
 
   const controlsBar = (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <div role="group" aria-label={wt("NewGanttView")} className="inline-flex rounded-control border bg-muted/30 p-0.5">
+    <div className={cn("flex shrink-0 items-center gap-1.5", toolbarPortalContainer ? "flex-nowrap" : "flex-wrap")}>
+      <div role="group" aria-label={wt("NewGanttView")} className="inline-flex shrink-0 rounded-control border bg-muted/30 p-0.5">
         {SCALES.map(item => (
           <Button
             key={item}
@@ -645,13 +645,13 @@ export function GanttView({
         ))}
       </div>
 
-      <div role="group" aria-label={wt("GanttRowModeAll")} className="inline-flex rounded-control border bg-muted/30 p-0.5">
+      <div role="group" aria-label={wt("GanttRowModeAll")} className="inline-flex shrink-0 rounded-control border bg-muted/30 p-0.5">
         <Button
           type="button"
           size="sm"
           variant={rowMode === "all_rows" ? "secondary" : "ghost"}
           aria-pressed={rowMode === "all_rows"}
-          className="h-6 px-2 text-xs"
+          className="h-6 px-2 text-xs whitespace-nowrap"
           onClick={() => handleRowModeChange("all_rows")}
         >
           {wt("GanttRowModeAll")}
@@ -661,7 +661,7 @@ export function GanttView({
           size="sm"
           variant={rowMode === "visible_horizon" ? "secondary" : "ghost"}
           aria-pressed={rowMode === "visible_horizon"}
-          className="h-6 px-2 text-xs"
+          className="h-6 px-2 text-xs whitespace-nowrap"
           onClick={() => handleRowModeChange("visible_horizon")}
         >
           {wt("GanttRowModeVisible")}
@@ -672,13 +672,13 @@ export function GanttView({
         type="button"
         size="sm"
         variant="ghost"
-        className="h-6 px-2 text-xs"
+        className="h-6 shrink-0 px-2 text-xs whitespace-nowrap"
         onClick={() => scrollToX(todayX)}
       >
         {wt("TodayButton")}
       </Button>
       {rows.length > 0 && (
-        <span data-testid="gantt-row-count" className="text-xs text-muted-foreground tabular">
+        <span data-testid="gantt-row-count" className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular">
           {`${rows.length} / ${Math.max(totalRowCount, rows.length)}`}
         </span>
       )}
@@ -689,12 +689,13 @@ export function GanttView({
           variant="outline"
           data-gantt-load-more=""
           disabled={rowsQuery.isFetchingNextPage}
-          className="h-6 px-2 text-xs"
+          className="h-6 shrink-0 px-2 text-xs whitespace-nowrap"
           onClick={() => void rowsQuery.fetchNextPage()}
         >
           {wt("LoadMoreCards")}
         </Button>
       )}
+      {toolbarPortalContainer && <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle" />}
     </div>
   );
 

@@ -232,7 +232,7 @@ it("BoardView uses single /rows/window batch + exact readStats counts, switches 
 
   expect(todoLane.querySelector('[data-board-cover="r_img"]')).toBeNull();
   expect(screen.queryByRole("combobox", { name: wt("CoverField") })).toBeNull();
-  await user.click(screen.getByRole("button", { name: wt("ViewConfig") }));
+  await user.click(screen.getByRole("button", { name: wt("ViewSettings") }));
   const coverSelect = await screen.findByRole("combobox", { name: wt("CoverField") });
   await user.click(coverSelect);
   await user.click(await screen.findByRole("option", { name: "Cover" }));

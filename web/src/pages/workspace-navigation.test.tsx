@@ -166,7 +166,8 @@ it.each(["default", "follow"])("selects and routes to a surviving view after del
   const router = library(`${table.id}&view=${removed}`);
   await screen.findByText(`${removed}-row`);
   await user.click(screen.getByRole("button", { name: tableText("ViewSettings") }));
-  await user.click(await screen.findByRole("menuitem", { name: tableText("DeleteViewAction") }));
+  const settingsPopover = await screen.findByRole("dialog", { name: tableText("ViewSettings") });
+  await user.click(within(settingsPopover).getByRole("button", { name: tableText("DeleteViewAction") }));
   await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /Delete|删除/ }));
   const survivor = removed === "default" ? "follow" : "default";
   await screen.findByText(`${survivor}-row`);
@@ -215,7 +216,8 @@ it.each([false, true])("opens the view named by the create receipt after its nam
   await screen.findByText("Rows of default");
   if (duplicate) {
     await user.click(screen.getByRole("button", { name: tableText("ViewSettings") }));
-    await user.click(await screen.findByRole("menuitem", { name: tableText("DuplicateView") }));
+    const settingsPopover = await screen.findByRole("dialog", { name: tableText("ViewSettings") });
+    await user.click(within(settingsPopover).getByRole("button", { name: tableText("DuplicateView") }));
   } else {
     await user.click(screen.getByRole("button", { name: tableText("NewView") }));
     await user.click(await screen.findByRole("menuitem", { name: tableText("NewTableView") }));
@@ -1619,7 +1621,7 @@ it("advances pinned route viewETag without ReadMismatch or redundant /rows/windo
   const router = library(`${table.id}&view=v_board&viewETag=vb1`);
   await screen.findByRole("region", { name: "Todo" });
   const boardWindowBefore = windowCalls;
-  await user.click(screen.getByRole("button", { name: tableText("ViewConfig") }));
+  await user.click(screen.getByRole("button", { name: tableText("ViewSettings") }));
   await user.click(await screen.findByRole("combobox", { name: tableText("CoverField") }));
   await user.click(await screen.findByRole("option", { name: "Cover" }));
   await waitFor(() => expect(new URLSearchParams(router.state.location.searchStr).get("viewETag")).toBe("v_board_v2"));

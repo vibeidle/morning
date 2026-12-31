@@ -526,9 +526,9 @@ export function CalendarView({
   });
 
   const controlsBar = (
-    <>
-      <div className="flex items-center gap-1.5">
-        <div role="group" aria-label={wt("NewCalendarView")} className="inline-flex rounded-control border bg-muted/30 p-0.5">
+    <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1">
+        <div role="group" aria-label={wt("NewCalendarView")} className="inline-flex shrink-0 rounded-control border bg-muted/30 p-0.5">
           {(["month", "week", "day"] as const).map(item => (
             <Button
               key={item}
@@ -543,7 +543,7 @@ export function CalendarView({
             </Button>
           ))}
         </div>
-        <div className="inline-flex items-center gap-0.5">
+        <div className="inline-flex shrink-0 items-center gap-0.5">
           <Button
             type="button"
             size="icon-sm"
@@ -574,12 +574,12 @@ export function CalendarView({
             <ChevronRight className="size-3.5" />
           </Button>
         </div>
-        <span className="px-1 text-xs font-semibold text-foreground" data-calendar-period-title="">
+        <span className="whitespace-nowrap px-1 text-xs font-semibold text-foreground" data-calendar-period-title="">
           {periodTitle}
         </span>
       </div>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1">
         {eventsQuery.hasNextPage && (
           <Button
             type="button"
@@ -598,14 +598,15 @@ export function CalendarView({
           size="sm"
           variant={undatedOpen ? "secondary" : "ghost"}
           aria-expanded={undatedOpen}
-          className="h-6 gap-1 px-2 text-xs"
+          className="h-6 gap-1 px-2 text-xs whitespace-nowrap"
           onClick={() => setUndatedOpen(open => !open)}
         >
-          <PanelRight className="size-3.5" aria-hidden />
+          <PanelRight className="size-3.5 shrink-0" aria-hidden />
           <span>{formatMessage(wt("CalendarUndatedCount"), { n: undatedCount })}</span>
         </Button>
       </div>
-    </>
+      {toolbarPortalContainer && <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle" />}
+    </div>
   );
 
   return (

@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, Copy, Link2, MoreVertical, Plus, SquarePen, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Copy, Link2, Plus, SquarePen, Trash2 } from "lucide-react";
 import { PluginIcon, type PluginIconSpec } from "@/components/plugins/plugin-icon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/form";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -11,18 +12,24 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
 } from "@/components/ui/menu";
+import { ViewSettingsFields } from "@/components/workspace/view-controls";
 import { FieldIcon } from "./field-icon";
 import { TableSelect } from "./table-select";
 import { useOptionalAdmin } from "@/lib/auth";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { isPanelMountAccepted, localizePluginTitle, pluginListQuery } from "@/lib/plugins";
+import { effectiveRecordPageMode } from "./record-page";
 import type { LayoutPatch } from "@/lib/workspace-fields";
 import { readView, type Table, type View } from "@/lib/workspace-rows";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
 import { tableText as wt } from "@/locales/workspace";
 import { BUILTIN_VIEW_TYPES, getViewTypeIcon, getViewTypeSpec, type BuiltinViewLayout } from "./view-registry";
+import type { ViewPresentationPatch } from "./view-session";
 import { tableKeys } from "./window";
 import type { useDefinitionWrites } from "./writes";
 
@@ -31,12 +38,23 @@ const ORDERED_BUILTIN_TYPES = VIEW_MENU_ORDER
   .map((layout) => BUILTIN_VIEW_TYPES.find((spec) => spec.layout === layout))
   .filter((spec): spec is (typeof BUILTIN_VIEW_TYPES)[number] => Boolean(spec));
 
+const LAYOUT_SHORT_LABEL: Record<
+  BuiltinViewLayout,
+  "LayoutTable" | "LayoutBoard" | "LayoutCalendar" | "LayoutGantt" | "LayoutTimeline"
+> = {
+  table: "LayoutTable",
+  board: "LayoutBoard",
+  calendar: "LayoutCalendar",
+  gantt: "LayoutGantt",
+  timeline: "LayoutTimeline",
+};
+
 const inactiveTabStyle =
-  "inline-flex h-[30px] items-center gap-1.5 rounded-t-md px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-hover/70 hover:text-foreground";
+  "inline-flex h-7 items-center gap-1.5 rounded-control px-2.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground";
 const activeTabShellStyle =
-  "inline-flex h-[32px] items-center rounded-t-md border border-b-0 border-grid-line bg-background text-primary shadow-[0_1px_0_0_var(--background)]";
+  "inline-flex h-7 items-center rounded-control bg-muted/80 font-medium text-foreground";
 const activeTabButtonStyle =
-  "inline-flex h-full min-w-0 items-center gap-1.5 pl-2.5 pr-1 text-sm font-medium text-primary";
+  "inline-flex h-full min-w-0 items-center gap-1.5 pl-2.5 pr-1 text-[13px] font-medium text-foreground";
 
 const moreViews = (count: number) => formatMessage(wt("MoreViews"), { n: count });
 
@@ -69,6 +87,11 @@ export function ViewTabs({
   tabsID,
   manage,
   blockedLeave = false,
+  readOnlyTable = false,
+  frozenFieldID,
+  onFreezeUpTo,
+  onUnfreezeAll,
+  onPersistPresentation,
 }: {
   table: Table;
   view: View;
@@ -80,6 +103,11 @@ export function ViewTabs({
   tabsID: string;
   manage: boolean;
   blockedLeave?: boolean;
+  readOnlyTable?: boolean;
+  frozenFieldID?: string;
+  onFreezeUpTo?: (fieldID: string) => void;
+  onUnfreezeAll?: () => void;
+  onPersistPresentation?: (patch: ViewPresentationPatch) => void;
 }) {
   const isAdmin = useOptionalAdmin();
   const locale = useLocale();
@@ -114,8 +142,11 @@ export function ViewTabs({
 
   const [rename, setRename] = useState<{ id: string; name: string }>();
   const [menuViewID, setMenuViewID] = useState<string>();
+  const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
+  const [viewNameDraft, setViewNameDraft] = useState(view.view.name);
+  const lastSubmittedNameRef = useRef<string>(view.view.name);
   const menuTriggerRef = useRef<HTMLElement | null>(null);
-  const pendingCloseActionRef = useRef<"rename" | "switchLayout" | null>(null);
+  const pendingCloseActionRef = useRef<"rename" | "switchLayout" | "deleteView" | null>(null);
 
   const [createDialog, setCreateDialog] = useState<Exclude<BuiltinViewLayout, "table">>();
   const [switchDialog, setSwitchDialog] = useState<{
@@ -146,7 +177,7 @@ export function ViewTabs({
       if (!width) return;
       const gap = Number.parseFloat(getComputedStyle(bar).columnGap) || 0;
       const widths = Array.from(sizing.children, (node) => node.getBoundingClientRect().width + gap);
-      const addWidth = manage ? (addRef.current?.getBoundingClientRect().width ?? 92) + gap + 4 : 0;
+      const addWidth = manage ? (addRef.current?.getBoundingClientRect().width || 28) + gap + 4 : 0;
       const moreWidth = (widths[table.views.length] ?? 0) + 4;
       const tabs = table.views.map((item, index) => ({
         id: item.id,
@@ -191,12 +222,40 @@ export function ViewTabs({
 
   useEffect(() => {
     setMenuViewID(undefined);
+    setViewSettingsOpen(false);
     setSwitchDialog(undefined);
   }, [table.id, view.view.id, view.view.layout]);
 
+  useEffect(() => {
+    setViewNameDraft(view.view.name);
+    lastSubmittedNameRef.current = view.view.name;
+  }, [view.view.id, view.view.name]);
+
   function openTabMenu(id: string, trigger: HTMLElement | null) {
     menuTriggerRef.current = trigger;
+    if (manage && id === activeID) {
+      setMenuViewID(undefined);
+      setViewNameDraft(view.view.name);
+      lastSubmittedNameRef.current = view.view.name;
+      setViewSettingsOpen(true);
+      return;
+    }
+    setViewSettingsOpen(false);
     setMenuViewID(id);
+  }
+
+  function commitPopoverViewName() {
+    if (tools.busy) return;
+    const trimmed = viewNameDraft.trim();
+    if (!trimmed) {
+      setViewNameDraft(view.view.name);
+      lastSubmittedNameRef.current = view.view.name;
+      return;
+    }
+    if (trimmed !== view.view.name && trimmed !== lastSubmittedNameRef.current) {
+      lastSubmittedNameRef.current = trimmed;
+      tools.patchView({ name: trimmed }, view);
+    }
   }
 
   function create() {
@@ -362,27 +421,29 @@ export function ViewTabs({
     ).catch(() => undefined);
   };
 
+  const recordOpenMode = effectiveRecordPageMode(table.recordPage);
+
   return (
     <>
       <div
         data-view-tabs-bar=""
-        className="flex h-[38px] min-w-0 shrink-0 items-end border-b border-grid-line bg-muted/40 px-2 dark:bg-muted/25"
+        className="flex h-full min-w-0 flex-1 items-center"
       >
         <div
           ref={strip}
-          className="relative flex h-full min-w-0 flex-1 items-end gap-0.5 overflow-hidden"
+          className="relative flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden"
           role="tablist"
           aria-label={wt("Views")}
         >
           <div aria-hidden="true" className="pointer-events-none invisible absolute inset-0 overflow-hidden">
-            <div ref={measurements} className="flex w-max items-end whitespace-nowrap">
+            <div ref={measurements} className="flex w-max items-center whitespace-nowrap">
               {table.views.map((item) => (
                 <span
                   key={item.id}
-                  className={item.id === activeID ? `${activeTabShellStyle} px-2.5` : inactiveTabStyle}
+                  className={item.id === activeID ? `${activeTabShellStyle} pl-2.5 pr-1` : inactiveTabStyle}
                 >
                   {viewContents(item)}
-                  {item.id === activeID && <span className="ml-1 inline-block size-5" />}
+                  {item.id === activeID && <span className="ml-0.5 inline-block size-[22px]" />}
                 </span>
               ))}
               <span className="inline-flex h-7 items-center gap-1 px-2 text-xs font-medium">
@@ -409,7 +470,7 @@ export function ViewTabs({
                 <div
                   key={item.id}
                   data-view-tab={item.id}
-                  className={`relative inline-flex min-w-0 items-end ${
+                  className={`relative inline-flex min-w-0 items-center ${
                     selected || editingID === item.id ? "max-w-full" : "shrink-0"
                   }`}
                 >
@@ -431,54 +492,272 @@ export function ViewTabs({
                           setRename(undefined);
                         }
                       }}
-                      className="mb-0.5 h-7 w-36 min-w-0 rounded-control border border-primary bg-background px-2 text-sm outline-none ring-2 ring-ring/30"
+                      className="h-7 w-36 min-w-0 rounded-control border border-primary bg-background px-2 text-[13px] outline-none ring-2 ring-ring/30"
                     />
                   ) : selected ? (
-                    <div className={`${activeTabShellStyle} max-w-full min-w-0`}>
-                      <button
-                        type="button"
-                        {...identity}
-                        onDoubleClick={() => {
-                          if (manage && !tools.busy) {
-                            setRename({ id: item.id, name: item.name });
+                    manage ? (
+                      <Popover
+                        open={viewSettingsOpen}
+                        onOpenChange={(open) => {
+                          if (!open) commitPopoverViewName();
+                          else {
+                            setViewNameDraft(view.view.name);
+                            lastSubmittedNameRef.current = view.view.name;
                           }
+                          setViewSettingsOpen(open);
                         }}
-                        onContextMenu={(event) => {
-                          event.preventDefault();
-                          openTabMenu(item.id, event.currentTarget);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "F10" && event.shiftKey) {
+                      >
+                        <div className={`${activeTabShellStyle} max-w-full min-w-0`}>
+                          <button
+                            type="button"
+                            {...identity}
+                            onDoubleClick={() => {
+                              if (!tools.busy) {
+                                setViewSettingsOpen(false);
+                                setRename({ id: item.id, name: item.name });
+                              }
+                            }}
+                            onContextMenu={(event) => {
+                              event.preventDefault();
+                              openTabMenu(item.id, event.currentTarget);
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === "F10" && event.shiftKey) {
+                                event.preventDefault();
+                                openTabMenu(item.id, event.currentTarget);
+                              }
+                            }}
+                            className={activeTabButtonStyle}
+                          >
+                            {viewContents(item)}
+                          </button>
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              data-view-tab-menu-trigger=""
+                              aria-label={wt("ViewSettings")}
+                              title={wt("ViewSettings")}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                menuTriggerRef.current = event.currentTarget;
+                              }}
+                              className="mr-0.5 inline-flex size-[22px] shrink-0 items-center justify-center rounded-control text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                            >
+                              <ChevronDown className="size-3.5" aria-hidden />
+                            </button>
+                          </PopoverTrigger>
+                        </div>
+                        <PopoverContent
+                          align="start"
+                          sideOffset={6}
+                          aria-label={wt("ViewSettings")}
+                          data-view-settings-popover=""
+                          className="max-h-[min(78vh,36rem)] w-[300px] max-w-[calc(100vw-1rem)] overflow-y-auto p-0"
+                          onCloseAutoFocus={(event) => {
+                            if (pendingCloseActionRef.current) {
+                              event.preventDefault();
+                              pendingCloseActionRef.current = null;
+                              return;
+                            }
+                            if (rename?.id || switchDialog || tools.panel) {
+                              event.preventDefault();
+                            }
+                          }}
+                        >
+                          <div className="grid gap-3.5 p-3">
+                            <label className="grid gap-1.5">
+                              <span className="text-xs font-medium text-muted-foreground">{wt("ViewName")}</span>
+                              <Input
+                                aria-label={wt("ViewName")}
+                                value={viewNameDraft}
+                                disabled={tools.busy}
+                                className="h-8 text-[13px]"
+                                onChange={(event) => setViewNameDraft(event.target.value)}
+                                onBlur={commitPopoverViewName}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                                    event.preventDefault();
+                                    commitPopoverViewName();
+                                  }
+                                }}
+                              />
+                            </label>
+
+                            <div className="grid gap-1.5">
+                              <span className="text-xs font-medium text-muted-foreground">{wt("ViewLayout")}</span>
+                              <div
+                                role="group"
+                                aria-label={wt("ViewLayout")}
+                                className="grid grid-cols-3 gap-1.5"
+                              >
+                                {ORDERED_BUILTIN_TYPES.map((spec) => {
+                                  const Icon = spec.icon;
+                                  const isCurrent = view.view.layout === spec.layout;
+                                  return (
+                                    <button
+                                      key={spec.layout}
+                                      type="button"
+                                      aria-pressed={isCurrent}
+                                      disabled={tools.busy || blockedLeave}
+                                      onClick={() => {
+                                        if (isCurrent) return;
+                                        if (spec.layout === "table" || spec.layout === "timeline") {
+                                          tools.patchView({ layout: spec.layout }, view);
+                                        } else {
+                                          pendingCloseActionRef.current = "switchLayout";
+                                          setViewSettingsOpen(false);
+                                          openSwitchLayout(view, spec.layout);
+                                        }
+                                      }}
+                                      className={`flex flex-col items-center gap-1 rounded-control px-1.5 py-2 text-xs transition-colors ${
+                                        isCurrent
+                                          ? "bg-selected font-medium text-foreground ring-1 ring-border"
+                                          : "text-muted-foreground hover:bg-hover hover:text-foreground"
+                                      } disabled:pointer-events-none disabled:opacity-45`}
+                                    >
+                                      <Icon className="size-4 shrink-0" aria-hidden />
+                                      <span className="truncate">{wt(LAYOUT_SHORT_LABEL[spec.layout])}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <ViewSettingsFields
+                              table={table}
+                              view={view}
+                              tools={tools}
+                              frozenFieldID={frozenFieldID}
+                              onFreezeUpTo={onFreezeUpTo}
+                              onUnfreezeAll={onUnfreezeAll}
+                              onPersistPresentation={onPersistPresentation}
+                              showGanttRowMode={false}
+                            />
+
+                            <div className="grid gap-1.5">
+                              <span className="text-xs font-medium text-muted-foreground">
+                                {wt("OpenRecordWholeTable")}
+                              </span>
+                              <div
+                                role="group"
+                                aria-label={wt("OpenRecordWholeTable")}
+                                className="grid grid-cols-2 gap-0.5 rounded-control bg-muted/60 p-0.5"
+                              >
+                                {(["side_peek", "full_page"] as const).map((modeOption) => {
+                                  const active = recordOpenMode === modeOption;
+                                  return (
+                                    <button
+                                      key={modeOption}
+                                      type="button"
+                                      aria-pressed={active}
+                                      disabled={tools.busy || readOnlyTable}
+                                      onClick={() => {
+                                        if (active || tools.busy || readOnlyTable) return;
+                                        tools.settings({
+                                          recordPage: { ...(table.recordPage ?? {}), mode: modeOption },
+                                        });
+                                      }}
+                                      className={`h-7 rounded-[4px] px-2 text-xs font-medium transition-colors ${
+                                        active
+                                          ? "bg-background text-foreground shadow-xs"
+                                          : "text-muted-foreground hover:text-foreground"
+                                      } disabled:pointer-events-none disabled:opacity-45`}
+                                    >
+                                      {wt(modeOption === "side_peek" ? "RecordPageModeSidePeek" : "RecordPageModeFullPage")}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="grid gap-0.5 border-t border-border-subtle p-1">
+                            <button
+                              type="button"
+                              disabled={tools.busy || view.status !== "ready"}
+                              onClick={() => {
+                                setViewSettingsOpen(false);
+                                tools.createView(undefined, true, view);
+                              }}
+                              className="flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[13px] text-foreground transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-45"
+                            >
+                              <Copy className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                              <span className="truncate">{wt("DuplicateView")}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setViewSettingsOpen(false);
+                                copyViewLink(view.view.id);
+                              }}
+                              className="flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[13px] text-foreground transition-colors hover:bg-hover"
+                            >
+                              <Link2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                              <span className="truncate">{wt("CopyViewLink")}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={tools.busy || table.views.length < 2}
+                              onClick={() => {
+                                pendingCloseActionRef.current = "deleteView";
+                                setViewSettingsOpen(false);
+                                tools.confirmDeleteView(view);
+                              }}
+                              className="flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[13px] text-destructive transition-colors hover:bg-destructive-soft disabled:pointer-events-none disabled:opacity-45"
+                            >
+                              <Trash2 className="size-3.5 shrink-0" aria-hidden />
+                              <span className="truncate">{wt("DeleteViewAction")}</span>
+                            </button>
+                          </div>
+                        </PopoverContent>
+                      </Popover>
+                    ) : (
+                      <div className={`${activeTabShellStyle} max-w-full min-w-0`}>
+                        <button
+                          type="button"
+                          {...identity}
+                          onContextMenu={(event) => {
                             event.preventDefault();
                             openTabMenu(item.id, event.currentTarget);
-                          }
-                        }}
-                        className={activeTabButtonStyle}
-                      >
-                        {viewContents(item)}
-                      </button>
-                      <button
-                        type="button"
-                        data-view-tab-menu-trigger=""
-                        aria-label={wt("ViewSettings")}
-                        title={wt("ViewSettings")}
-                        aria-haspopup="menu"
-                        aria-expanded={isMenuOpen}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          openTabMenu(item.id, event.currentTarget);
-                        }}
-                        className="mr-1 inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-                      >
-                        <MoreVertical className="size-3.5" aria-hidden />
-                      </button>
-                    </div>
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === "F10" && event.shiftKey) {
+                              event.preventDefault();
+                              openTabMenu(item.id, event.currentTarget);
+                            }
+                          }}
+                          className={activeTabButtonStyle}
+                        >
+                          {viewContents(item)}
+                        </button>
+                        <button
+                          type="button"
+                          data-view-tab-menu-trigger=""
+                          aria-label={wt("ViewSettings")}
+                          title={wt("ViewSettings")}
+                          aria-haspopup="menu"
+                          aria-expanded={isMenuOpen}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openTabMenu(item.id, event.currentTarget);
+                          }}
+                          className="mr-0.5 inline-flex size-[22px] shrink-0 items-center justify-center rounded-control text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                        >
+                          <ChevronDown className="size-3.5" aria-hidden />
+                        </button>
+                      </div>
+                    )
                   ) : (
                     <button
                       type="button"
                       {...identity}
                       aria-haspopup={manage ? "menu" : undefined}
                       onClick={() => selectView(item.id)}
+                      onDoubleClick={() => {
+                        if (manage && !tools.busy) {
+                          setRename({ id: item.id, name: item.name });
+                        }
+                      }}
                       onContextMenu={(event) => {
                         event.preventDefault();
                         openTabMenu(item.id, event.currentTarget);
@@ -493,7 +772,7 @@ export function ViewTabs({
                           openTabMenu(item.id, event.currentTarget);
                         }
                       }}
-                      className={`${inactiveTabStyle} max-w-full min-w-0 overflow-hidden mb-0.5`}
+                      className={`${inactiveTabStyle} max-w-full min-w-0 overflow-hidden`}
                     >
                       {viewContents(item)}
                     </button>
@@ -604,7 +883,7 @@ export function ViewTabs({
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="mb-0.5 h-7 shrink-0 gap-1 px-2 whitespace-nowrap text-xs text-muted-foreground"
+                  className="h-7 shrink-0 gap-1 px-2 whitespace-nowrap text-xs text-muted-foreground"
                 >
                   {moreViews(overflow.length)}
                   <ChevronDown className="size-3 shrink-0" />
@@ -628,15 +907,14 @@ export function ViewTabs({
               <DropdownMenuTrigger asChild>
                 <Button
                   ref={addRef}
-                  size="sm"
+                  size="icon-sm"
                   variant="ghost"
-                  className="mb-0.5 ml-0.5 h-7 shrink-0 gap-1 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+                  className="ml-0.5 size-7 shrink-0 text-muted-foreground hover:text-foreground"
                   aria-label={wt("NewView")}
                   title={wt("NewView")}
                   disabled={tools.busy}
                 >
                   <Plus className="size-3.5" aria-hidden />
-                  <span>{wt("NewView")}</span>
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-52 p-1">

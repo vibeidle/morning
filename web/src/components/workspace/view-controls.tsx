@@ -11,7 +11,6 @@ import {
   Plus,
   Search,
   Settings2,
-  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
@@ -887,13 +886,13 @@ export function FilterToolbar({
           onClick={() => setAnchor(undefined)}
         >
           <ListFilter className="size-3.5 shrink-0" aria-hidden />
-          <span className="@max-[760px]/row-peek:hidden">{viewText("Filter")}</span>
+          <span className="@max-[1120px]/table-bar:hidden">{viewText("Filter")}</span>
           {activeCount > 0 && <span data-filter-active-count="" className="text-[11px] font-semibold tabular-nums">{activeCount}</span>}
         </Button>
       </PopoverTrigger>
       <PopoverContent
         aria-label={viewText("Filter")}
-        align="start"
+        align={anchor ? "start" : "end"}
         className="max-h-[min(70vh,34rem)] w-[min(560px,calc(100vw-2rem))] overflow-y-auto p-3"
         onCloseAutoFocus={event => { if (anchor) { event.preventDefault(); anchor.focus({ preventScroll: true }); } }}
       >
@@ -1080,11 +1079,11 @@ export function SortPopover({ table, view, tools }: { table: Table; view: View; 
         title={viewText("Sort")}
       >
         <ArrowUpDown className="size-3.5 shrink-0" aria-hidden />
-        <span className="@max-[760px]/row-peek:hidden">{viewText("Sort")}</span>
+        <span className="@max-[1120px]/table-bar:hidden">{viewText("Sort")}</span>
         {sort.length > 0 && <span className="text-[11px] font-semibold tabular-nums">{sort.length}</span>}
       </Button>
     </PopoverTrigger>
-    <PopoverContent align="start" className="w-80 max-w-[calc(100vw-1rem)] max-h-[min(70vh,32rem)] overflow-y-auto p-2.5">
+    <PopoverContent align="end" className="w-80 max-w-[calc(100vw-1rem)] max-h-[min(70vh,32rem)] overflow-y-auto p-2.5">
       <div className="grid gap-2">
         <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1">
           <span className="text-xs font-semibold text-foreground">{viewText("Sort")}</span>
@@ -1484,13 +1483,13 @@ export function FieldConfigPopover({
           className={`h-7 gap-1.5 px-2 text-xs font-medium ${hiddenCount > 0 ? "bg-primary-soft/70 text-primary hover:bg-primary-soft" : "text-muted-foreground hover:text-foreground"}`}
         >
           <Columns3 className="size-3.5 shrink-0" aria-hidden />
-          <span className="@max-[760px]/row-peek:hidden">{wt("FieldConfig")}</span>
+          <span className="@max-[1120px]/table-bar:hidden">{wt("FieldConfig")}</span>
           {hiddenCount > 0 && <span className="text-[11px] font-semibold tabular-nums">{shownCount}/{totalCount}</span>}
         </Button>
       </PopoverTrigger>
       <PopoverContent
         aria-label={wt("FieldConfig")}
-        align="start"
+        align="end"
         className="w-76 max-h-[min(70vh,32rem)] overflow-y-auto p-2.5"
       >
         <div className="grid gap-2">
@@ -1574,7 +1573,7 @@ export function FieldConfigPopover({
   );
 }
 
-export function ViewConfigPopover({
+export function ViewSettingsFields({
   table,
   view,
   tools,
@@ -1582,7 +1581,7 @@ export function ViewConfigPopover({
   onFreezeUpTo,
   onUnfreezeAll,
   onPersistPresentation,
-  showGanttRowMode = true,
+  showGanttRowMode = false,
 }: {
   table: Table;
   view: View;
@@ -1593,7 +1592,6 @@ export function ViewConfigPopover({
   onPersistPresentation?: (patch: ViewPresentationPatch) => void;
   showGanttRowMode?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
   const layout = view.view.layout;
 
   const visibleOrderedFields = useMemo(
@@ -1629,181 +1627,160 @@ export function ViewConfigPopover({
   ];
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={tools.busy}
-          aria-label={wt("ViewConfig")}
-          title={wt("ViewConfig")}
-          className="h-7 gap-1.5 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
-        >
-          <SlidersHorizontal className="size-3.5 shrink-0" aria-hidden />
-          <span className="@max-[760px]/row-peek:hidden">{wt("ViewConfig")}</span>
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent aria-label={wt("ViewConfig")} align="start" className="w-72 p-3">
-        <div className="grid gap-3">
-          <div className="border-b border-border/60 pb-1.5 text-xs font-semibold text-foreground">
-            {wt("ViewConfig")}
-          </div>
-
-          {layout === "table" && onFreezeUpTo && onUnfreezeAll && (
-            <div className="grid gap-1">
-              <span className="text-xs font-medium text-muted-foreground">{viewText("FrozenColumn")}</span>
-              <TableSelect
-                aria-label={viewText("FrozenColumn")}
-                value={frozenFieldID ?? ""}
-                size="sm"
-                disabled={tools.busy}
-                options={fieldOptions(visibleOrderedFields, viewText("NoFrozenColumn"))}
-                onChange={(selected) => {
-                  if (!selected) onUnfreezeAll();
-                  else onFreezeUpTo(selected);
-                }}
-              />
-            </div>
-          )}
-
-          {layout === "board" && (
-            <>
-              <div className="grid gap-1">
-                <span className="text-xs font-medium text-muted-foreground">{wt("GroupByField")}</span>
-                <TableSelect
-                  aria-label={wt("GroupByField")}
-                  value={view.view.groupByFieldID ?? ""}
-                  size="sm"
-                  disabled={tools.busy || selectFields.length === 0}
-                  options={fieldOptions(selectFields)}
-                  onChange={(val) => tools.patchView({ groupByFieldID: val }, view)}
-                />
-              </div>
-              <div className="grid gap-1">
-                <span className="text-xs font-medium text-muted-foreground">{wt("CoverField")}</span>
-                <TableSelect
-                  aria-label={wt("CoverField")}
-                  value={view.view.coverFieldID ?? ""}
-                  size="sm"
-                  disabled={tools.busy}
-                  options={fieldOptions(attachmentFields, wt("CoverFieldNone"))}
-                  onChange={(next) => {
-                    if (onPersistPresentation) onPersistPresentation({ coverFieldID: next || "" });
-                    else tools.patchView({ coverFieldID: next || null }, view);
-                  }}
-                />
-              </div>
-            </>
-          )}
-
-          {layout === "calendar" && (
-            <>
-              <div className="grid gap-1">
-                <span className="text-xs font-medium text-muted-foreground">{wt("StartDateField")}</span>
-                <TableSelect
-                  aria-label={wt("StartDateField")}
-                  value={view.view.dateFieldID ?? ""}
-                  size="sm"
-                  disabled={tools.busy || dateFields.length === 0}
-                  options={fieldOptions(dateFields)}
-                  onChange={(val) => tools.patchView({ dateFieldID: val }, view)}
-                />
-              </div>
-              <div className="grid gap-1">
-                <span className="text-xs font-medium text-muted-foreground">{wt("EndDateField")}</span>
-                <TableSelect
-                  aria-label={wt("EndDateField")}
-                  value={view.view.endDateFieldID ?? ""}
-                  size="sm"
-                  disabled={tools.busy}
-                  options={fieldOptions(dateFields, wt("EndDateFieldNone"))}
-                  onChange={(val) => tools.patchView({ endDateFieldID: val || null }, view)}
-                />
-              </div>
-            </>
-          )}
-
-          {layout === "gantt" && (
-            <>
-              <div className="grid gap-1">
-                <span className="text-xs font-medium text-muted-foreground">{wt("StartDateField")}</span>
-                <TableSelect
-                  aria-label={wt("StartDateField")}
-                  value={view.view.dateFieldID ?? ""}
-                  size="sm"
-                  disabled={tools.busy || dateFields.length === 0}
-                  options={fieldOptions(dateFields)}
-                  onChange={(val) => tools.patchView({ dateFieldID: val }, view)}
-                />
-              </div>
-              <div className="grid gap-1">
-                <span className="text-xs font-medium text-muted-foreground">{wt("EndDateField")}</span>
-                <TableSelect
-                  aria-label={wt("EndDateField")}
-                  value={view.view.endDateFieldID ?? ""}
-                  size="sm"
-                  disabled={tools.busy}
-                  options={fieldOptions(dateFields, wt("EndDateFieldNone"))}
-                  onChange={(val) => tools.patchView({ endDateFieldID: val || null }, view)}
-                />
-              </div>
-              {selectFields.length > 0 && (
-                <div className="grid gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">{wt("GroupByField")}</span>
-                  <TableSelect
-                    aria-label={wt("GroupByField")}
-                    value={view.view.groupByFieldID ?? ""}
-                    size="sm"
-                    disabled={tools.busy}
-                    options={fieldOptions(selectFields, wt("GroupByFieldNone"))}
-                    onChange={(val) => tools.patchView({ groupByFieldID: val || null }, view)}
-                  />
-                </div>
-              )}
-              {showGanttRowMode && (
-                <div className="grid gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">{wt("GanttRowMode")}</span>
-                  <div role="group" aria-label={wt("GanttRowMode")} className="grid grid-cols-2 rounded-control border bg-muted/30 p-0.5">
-                    {(["all_rows", "visible_horizon"] as const).map((modeOption) => {
-                      const active = (view.view.ganttRowMode ?? "all_rows") === modeOption;
-                      return (
-                        <button
-                          key={modeOption}
-                          type="button"
-                          aria-pressed={active}
-                          disabled={tools.busy}
-                          onClick={() => {
-                            if (onPersistPresentation) onPersistPresentation({ ganttRowMode: modeOption });
-                            else tools.patchView({ ganttRowMode: modeOption }, view);
-                          }}
-                          className={`h-6 rounded-[4px] px-2 text-xs font-medium transition-colors ${active ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
-                        >
-                          {wt(modeOption === "all_rows" ? "GanttRowModeAll" : "GanttRowModeVisible")}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {layout === "timeline" && (
-            <div className="grid gap-1">
-              <span className="text-xs font-medium text-muted-foreground">{wt("DateField")}</span>
-              <TableSelect
-                aria-label={wt("DateField")}
-                value={view.view.dateFieldID ?? ""}
-                size="sm"
-                disabled={tools.busy}
-                options={fieldOptions(dateFields, wt("DateFieldDefault"))}
-                onChange={(val) => tools.patchView({ dateFieldID: val || null }, view)}
-              />
-            </div>
-          )}
+    <>
+      {layout === "table" && onFreezeUpTo && onUnfreezeAll && (
+        <div className="grid gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">{viewText("FrozenColumn")}</span>
+          <TableSelect
+            aria-label={viewText("FrozenColumn")}
+            value={frozenFieldID ?? ""}
+            size="sm"
+            disabled={tools.busy}
+            options={fieldOptions(visibleOrderedFields, viewText("NoFrozenColumn"))}
+            onChange={(selected) => {
+              if (!selected) onUnfreezeAll();
+              else onFreezeUpTo(selected);
+            }}
+          />
         </div>
-      </PopoverContent>
-    </Popover>
+      )}
+
+      {layout === "board" && (
+        <>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{wt("GroupByField")}</span>
+            <TableSelect
+              aria-label={wt("GroupByField")}
+              value={view.view.groupByFieldID ?? ""}
+              size="sm"
+              disabled={tools.busy || selectFields.length === 0}
+              options={fieldOptions(selectFields)}
+              onChange={(val) => tools.patchView({ groupByFieldID: val }, view)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{wt("CoverField")}</span>
+            <TableSelect
+              aria-label={wt("CoverField")}
+              value={view.view.coverFieldID ?? ""}
+              size="sm"
+              disabled={tools.busy}
+              options={fieldOptions(attachmentFields, wt("CoverFieldNone"))}
+              onChange={(next) => {
+                if (onPersistPresentation) onPersistPresentation({ coverFieldID: next || "" });
+                else tools.patchView({ coverFieldID: next || null }, view);
+              }}
+            />
+          </div>
+        </>
+      )}
+
+      {layout === "calendar" && (
+        <>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{wt("StartDateField")}</span>
+            <TableSelect
+              aria-label={wt("StartDateField")}
+              value={view.view.dateFieldID ?? ""}
+              size="sm"
+              disabled={tools.busy || dateFields.length === 0}
+              options={fieldOptions(dateFields)}
+              onChange={(val) => tools.patchView({ dateFieldID: val }, view)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{wt("EndDateField")}</span>
+            <TableSelect
+              aria-label={wt("EndDateField")}
+              value={view.view.endDateFieldID ?? ""}
+              size="sm"
+              disabled={tools.busy}
+              options={fieldOptions(dateFields, wt("EndDateFieldNone"))}
+              onChange={(val) => tools.patchView({ endDateFieldID: val || null }, view)}
+            />
+          </div>
+        </>
+      )}
+
+      {layout === "gantt" && (
+        <>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{wt("StartDateField")}</span>
+            <TableSelect
+              aria-label={wt("StartDateField")}
+              value={view.view.dateFieldID ?? ""}
+              size="sm"
+              disabled={tools.busy || dateFields.length === 0}
+              options={fieldOptions(dateFields)}
+              onChange={(val) => tools.patchView({ dateFieldID: val }, view)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{wt("EndDateField")}</span>
+            <TableSelect
+              aria-label={wt("EndDateField")}
+              value={view.view.endDateFieldID ?? ""}
+              size="sm"
+              disabled={tools.busy}
+              options={fieldOptions(dateFields, wt("EndDateFieldNone"))}
+              onChange={(val) => tools.patchView({ endDateFieldID: val || null }, view)}
+            />
+          </div>
+          {selectFields.length > 0 && (
+            <div className="grid gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">{wt("GroupByField")}</span>
+              <TableSelect
+                aria-label={wt("GroupByField")}
+                value={view.view.groupByFieldID ?? ""}
+                size="sm"
+                disabled={tools.busy}
+                options={fieldOptions(selectFields, wt("GroupByFieldNone"))}
+                onChange={(val) => tools.patchView({ groupByFieldID: val || null }, view)}
+              />
+            </div>
+          )}
+          {showGanttRowMode && (
+            <div className="grid gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">{wt("GanttRowMode")}</span>
+              <div role="group" aria-label={wt("GanttRowMode")} className="grid grid-cols-2 rounded-control border bg-muted/30 p-0.5">
+                {(["all_rows", "visible_horizon"] as const).map((modeOption) => {
+                  const active = (view.view.ganttRowMode ?? "all_rows") === modeOption;
+                  return (
+                    <button
+                      key={modeOption}
+                      type="button"
+                      aria-pressed={active}
+                      disabled={tools.busy}
+                      onClick={() => {
+                        if (onPersistPresentation) onPersistPresentation({ ganttRowMode: modeOption });
+                        else tools.patchView({ ganttRowMode: modeOption }, view);
+                      }}
+                      className={`h-6 rounded-[4px] px-2 text-xs font-medium transition-colors ${active ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+                    >
+                      {wt(modeOption === "all_rows" ? "GanttRowModeAll" : "GanttRowModeVisible")}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {layout === "timeline" && (
+        <div className="grid gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">{wt("DateField")}</span>
+          <TableSelect
+            aria-label={wt("DateField")}
+            value={view.view.dateFieldID ?? ""}
+            size="sm"
+            disabled={tools.busy}
+            options={fieldOptions(dateFields, wt("DateFieldDefault"))}
+            onChange={(val) => tools.patchView({ dateFieldID: val || null }, view)}
+          />
+        </div>
+      )}
+    </>
   );
 }
 

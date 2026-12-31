@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useElementScrollRestoration, useRouter, type AnyRouter } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Check, ChevronDown, ChevronUp, Plus, Rows3, Search, Settings2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Plus, Rows3, Search, Settings, X } from "lucide-react";
 import { toast } from "sonner";
 import { FilePreviewDrawer } from "@/components/files/file-preview-drawer";
 import {
@@ -16,7 +16,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/
 import { Input } from "@/components/ui/form";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
 import { RelationTarget, TableTools, ToolDialog } from "@/components/workspace/definition";
-import { FieldConfigPopover, FilterToolbar, SortPopover, ViewConfigPopover } from "@/components/workspace/view-controls";
+import { FieldConfigPopover, FilterToolbar, SortPopover } from "@/components/workspace/view-controls";
 import { ApiError, client, errorMessage, type Schemas } from "@/lib/api";
 import { useOptionalAdmin } from "@/lib/auth";
 import { canAccessPluginViews, useCachedMePrincipal } from "@/lib/plugins";
@@ -2907,7 +2907,25 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   }, [reloadProperties, table]);
   const pasteInvalidated = pasteConfirm?.invalidated || pasteConfirm?.layout !== pasteLayout;
   const blockedLeave = dirty || hasPendingCells || hasFailedInserts || hasInFlightInsert || !!deletion || !!writes.duplicate;
-  const tabs = <ViewTabs table={table} view={view} definitions={definitions} tools={tools} selectView={selectView} tabsID={tabsID} manage={!preview && !readError} renameNewView={renameNewView} setRenameNewView={setRenameNewView} blockedLeave={blockedLeave} />;
+  const tabs = (
+    <ViewTabs
+      table={table}
+      view={view}
+      definitions={definitions}
+      tools={tools}
+      selectView={selectView}
+      tabsID={tabsID}
+      manage={!preview && !readError}
+      renameNewView={renameNewView}
+      setRenameNewView={setRenameNewView}
+      blockedLeave={blockedLeave}
+      readOnlyTable={readOnly(table.path)}
+      frozenFieldID={viewSession.frozenFieldID}
+      onFreezeUpTo={viewSession.freezeUpTo}
+      onUnfreezeAll={viewSession.unfreezeAll}
+      onPersistPresentation={viewSession.persistViewPresentation}
+    />
+  );
   const blocker = router ? <RouteGuard guard={routeGuard} blocked={blockedLeave} /> : <ReloadGuard guard={routeGuard} blocked={blockedLeave} />;
 
   useLayoutEffect(() => {
@@ -3354,52 +3372,17 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
       {!initialRow && fieldPath && <div aria-current="location" className="shrink-0 border-l-2 border-primary pl-2">
         {fieldHit ? <><strong>{fieldHit.name}</strong> · {tableFieldTerm(fieldHit.kind)}{fieldHit.description && <p>{fieldHit.description}</p>}</> : fieldPath === "name" ? <strong>{table.name}</strong> : <p role="alert">{wt("MissingField")}</p>}
       </div>}
-      {tabs}
-      <div data-view-toolbar="" className="flex h-10 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-grid-line bg-background px-2">
-        <div className="flex min-w-0 items-center gap-0.5">
-          {!preview && !readOnly(table.path) && (
-            <>
-              <Button
-                ref={addRecordButtonRef}
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 shrink-0 gap-1 border-border/70 bg-transparent px-2 text-xs font-medium text-foreground shadow-none hover:bg-hover"
-                disabled={tools.busy}
-                aria-label={wt("AddRecord")}
-                title={wt("AddRecord")}
-                onClick={() => {
-                  setCreateDrawerInitialValues(undefined);
-                  setCreateDrawerOpen(true);
-                }}
-              >
-                <Plus className="size-3.5 text-primary" aria-hidden />
-                <span className="@max-[760px]/row-peek:hidden">{wt("AddRecord")}</span>
-              </Button>
-              <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border/70" />
-            </>
-          )}
-          {preview && <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => void retryRead()}>{wt("Refresh")}</Button>}
-          {!preview && (
-            <FieldConfigPopover
-              table={table}
-              view={view}
-              tools={tools}
-              onAddField={!readOnly(table.path) ? () => tools.open("TableSettings", "fields") : undefined}
-              onEditField={!readOnly(table.path) ? (fieldID) => tools.open("TableSettings", `fields:${fieldID}`) : undefined}
-            />
-          )}
-          {!preview && (
-            <ViewConfigPopover
-              table={table}
-              view={view}
-              tools={tools}
-              frozenFieldID={viewSession.frozenFieldID}
-              onFreezeUpTo={viewSession.freezeUpTo}
-              onUnfreezeAll={viewSession.unfreezeAll}
-              onPersistPresentation={viewSession.persistViewPresentation}
-              showGanttRowMode={layout !== "gantt"}
-            />
+      <div
+        data-table-topbar=""
+        className="@container/table-bar flex h-11 min-w-0 shrink-0 items-center gap-2 border-b border-border-subtle bg-background px-3"
+      >
+        {tabs}
+        <div data-view-toolbar="" className="flex shrink-0 items-center gap-1">
+          <div ref={setViewToolbarRightSlot} className="flex shrink-0 items-center gap-1 empty:hidden" />
+          {preview && (
+            <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => void retryRead()}>
+              {wt("Refresh")}
+            </Button>
           )}
           {!preview && (
             <FilterToolbar
@@ -3412,6 +3395,15 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             />
           )}
           {!preview && <SortPopover table={table} view={view} tools={tools} />}
+          {!preview && (
+            <FieldConfigPopover
+              table={table}
+              view={view}
+              tools={tools}
+              onAddField={!readOnly(table.path) ? () => tools.open("TableSettings", "fields") : undefined}
+              onEditField={!readOnly(table.path) ? (fieldID) => tools.open("TableSettings", `fields:${fieldID}`) : undefined}
+            />
+          )}
           {!preview && layout === "table" && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -3423,10 +3415,10 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
                   title={wt("RowHeight")}
                 >
                   <Rows3 className="size-3.5 shrink-0" aria-hidden />
-                  <span className="@max-[760px]/row-peek:hidden">{wt("RowHeight")}</span>
+                  <span className="@max-[1120px]/table-bar:hidden">{wt("RowHeight")}</span>
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-44">
+              <DropdownMenuContent align="end" className="w-44">
                 <DropdownMenuLabel>{wt("RowHeight")}</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 {DENSITY_OPTIONS.map(option => (
@@ -3443,9 +3435,18 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <div ref={setViewToolbarRightSlot} className="flex items-center gap-1 empty:hidden" />
+          {!preview && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-7 text-muted-foreground hover:text-foreground"
+              aria-label={wt("TableSettings")}
+              title={wt("TableSettings")}
+              onClick={() => tools.open("TableSettings")}
+            >
+              <Settings className="size-3.5" aria-hidden />
+            </Button>
+          )}
           {searchOpen ? (
             <div
               className="flex h-7 items-center gap-0.5 rounded-control border border-input bg-background pl-2 pr-1 focus-within:ring-2 focus-within:ring-ring/40"
@@ -3540,24 +3541,31 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             </Button>
           )}
           {!preview && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 text-muted-foreground hover:text-foreground"
-              aria-label={wt("TableSettings")}
-              title={wt("TableSettings")}
-              onClick={() => tools.open("TableSettings")}
-            >
-              <Settings2 className="size-3.5" aria-hidden />
-            </Button>
-          )}
-          {!preview && (
             <TableToolbarPluginActions
               tableID={table.id}
               viewID={view.view.id}
               readOnly={readOnly(table.path)}
               onOpenRow={showPeek}
             />
+          )}
+          {!preview && !readOnly(table.path) && (
+            <Button
+              ref={addRecordButtonRef}
+              type="button"
+              variant="default"
+              size="sm"
+              className="ml-1 h-7 shrink-0 gap-1 px-2.5 text-xs font-medium shadow-xs"
+              disabled={tools.busy}
+              aria-label={wt("AddRecord")}
+              title={wt("AddRecord")}
+              onClick={() => {
+                setCreateDrawerInitialValues(undefined);
+                setCreateDrawerOpen(true);
+              }}
+            >
+              <Plus className="size-3.5" aria-hidden />
+              <span>{wt("New")}</span>
+            </Button>
           )}
         </div>
       </div>

@@ -305,20 +305,22 @@ it("opens the core filter editor with the property-menu field selected", async (
   expect(writes).toHaveLength(0);
 });
 
-it.each(["trigger", "right-click", "Shift+F10"])("opens the same view settings from the active tab with %s and renames on double-click without opening menu on plain click", async entry => {
+it.each(["trigger", "right-click", "Shift+F10"])("opens the same unified view settings popover from the active tab with %s and renames on double-click without opening popover on plain click", async entry => {
   const user = userEvent.setup();
   setup();
   const tab = await screen.findByRole("tab", { name: "Orders" });
   if (entry === "trigger") {
     await user.click(tab);
-    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: wt("ViewSettings") })).toBeNull();
     await user.click(screen.getByRole("button", { name: wt("ViewSettings") }));
   } else if (entry === "right-click") fireEvent.contextMenu(tab);
   else { tab.focus(); await user.keyboard("{Shift>}{F10}{/Shift}"); }
-  const menu = within(await screen.findByRole("menu"));
-  expect(menu.getByText(wt("ViewSettings"))).toBeTruthy();
-  expect(menu.getByText(wt("SwitchViewType"))).toBeTruthy();
-  await user.click(menu.getByRole("menuitem", { name: wt("RenameView") }));
+  const popover = within(await screen.findByRole("dialog", { name: wt("ViewSettings") }));
+  expect((popover.getByRole("textbox", { name: wt("ViewName") }) as HTMLInputElement).value).toBe("Orders");
+  expect(popover.getByRole("group", { name: wt("ViewLayout") })).toBeTruthy();
+  expect(popover.getByRole("group", { name: wt("OpenRecordWholeTable") })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await user.dblClick(tab);
   expect((screen.getByRole("tab", { name: wt("RenameView") }) as HTMLInputElement).value).toBe("Orders");
 });
 
