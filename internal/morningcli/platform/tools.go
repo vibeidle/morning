@@ -6,17 +6,25 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/url"
+	"strings"
+
+	"github.com/vibeidle/morning/pkg/errors"
 )
 
 // SearchTools returns the shared function catalog's JSON result.
-// SearchTools finds tools by keywords; a non-empty channel (ID, alias or name) narrows to that Channel's extension tools.
-func (c *Client) SearchTools(ctx context.Context, query, channel string) (jsontext.Value, error) {
+// SearchTools finds tools by keywords or exact names; a non-empty channel (ID, alias or name) narrows to that Channel's extension tools.
+func (c *Client) SearchTools(ctx context.Context, query, channel string, names ...string) (jsontext.Value, error) {
 	params := url.Values{}
 	if query != "" {
 		params.Set("q", query)
 	}
 	if channel != "" {
 		params.Set("channel", channel)
+	}
+	for _, name := range names {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			params.Add("names", trimmed)
+		}
 	}
 	data, _, err := c.get(ctx, "/api/v1/toolcatalog", params)
 	return data, err
@@ -60,6 +68,9 @@ func (c *Client) CallFunctionWithKey(ctx context.Context, name, channel string, 
 	if decodeErr := decodeData(data, &result); decodeErr != nil {
 		if err != nil {
 			return "", err
+		}
+		if c.remoteCLI {
+			return "", ErrRemoteInvalidResponse.New(errors.Describe(decodeErr).Detail)
 		}
 		return "", decodeErr
 	}

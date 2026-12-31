@@ -576,3 +576,61 @@ func TestLocalAdministratorTransport(t *testing.T) {
 		t.Fatalf("rotation = %q, %v", key, err)
 	}
 }
+
+func TestNewRemoteGuidanceAndSearchNames(t *testing.T) {
+	t.Parallel()
+	if _, err := NewRemote("http://127.0.0.1:5031/", ""); !errors.Is(err, ErrRemoteMissingAPIKey) {
+		t.Fatalf("NewRemote missing key = %v, want ErrRemoteMissingAPIKey", err)
+	} else if text := errors.Describe(err).Text(); strings.Contains(text, "MORNING_AGENT_SESSION") || strings.Contains(text, "daemon") {
+		t.Fatalf("remote missing key hint leaked daemon text: %s", text)
+	}
+	if _, err := NewRemote("not-a-url", testKey); err == nil {
+		t.Fatal("NewRemote invalid origin succeeded")
+	} else if text := errors.Describe(err).Text(); strings.Contains(text, "MORNING_AGENT_SESSION") {
+		t.Fatalf("remote invalid origin leaked daemon text: %s", text)
+	}
+	var gotNames []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testKey {
+			envelope(w, http.StatusUnauthorized, "common.unauthenticated", "", "bad key")
+			return
+		}
+		if r.URL.Path == "/api/v1/toolcatalog" {
+			gotNames = append([]string(nil), r.URL.Query()["names"]...)
+			envelope(w, http.StatusOK, "ok", `{"items":[],"truncated":false}`, "")
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<html>bad</html>"))
+	}))
+	defer server.Close()
+
+	client, err := NewRemote(server.URL+"///", testKey)
+	if err != nil {
+		t.Fatalf("NewRemote with trailing slash: %v", err)
+	}
+	defer client.Close()
+	if _, err := client.SearchTools(t.Context(), "", "", "doc.read", "message.search"); err != nil {
+		t.Fatalf("SearchTools with names: %v", err)
+	}
+	if strings.Join(gotNames, ",") != "doc.read,message.search" {
+		t.Fatalf("names query = %v", gotNames)
+	}
+
+	badClient, err := NewRemote(server.URL+"/", "wrong-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer badClient.Close()
+	if _, err := badClient.SearchTools(t.Context(), "x", ""); !errors.Is(err, ErrRemoteUnauthenticated) {
+		t.Fatalf("401 err = %v, want ErrRemoteUnauthenticated", err)
+	} else if text := errors.Describe(err).Text(); strings.Contains(text, "MORNING_AGENT_SESSION") || strings.Contains(text, "agent-session") {
+		t.Fatalf("remote 401 hint leaked collector daemon text: %s", text)
+	}
+
+	if _, err := client.Channels(t.Context(), PageOptions{Limit: 1}); !errors.Is(err, ErrRemoteInvalidResponse) {
+		t.Fatalf("invalid html err = %v, want ErrRemoteInvalidResponse", err)
+	} else if text := errors.Describe(err).Text(); strings.Contains(text, "MORNING_AGENT_SESSION") {
+		t.Fatalf("remote invalid response leaked collector daemon text: %s", text)
+	}
+}

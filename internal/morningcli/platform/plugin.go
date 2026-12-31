@@ -176,13 +176,13 @@ func (c *Client) FetchPluginViewDocument(ctx context.Context, pkg, entryID, sha,
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, "", transportError(err)
+		return nil, "", c.transportError(err)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
-		return nil, "", transportError(err)
+		return nil, "", c.transportError(err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var wire struct {
@@ -225,12 +225,12 @@ func (c *Client) ProxyViewRequest(ctx context.Context, method, reqPath string, q
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, nil, nil, transportError(err)
+		return 0, nil, nil, c.transportError(err)
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return 0, nil, nil, transportError(err)
+		return 0, nil, nil, c.transportError(err)
 	}
 	return resp.StatusCode, resp.Header.Clone(), respBody, nil
 }

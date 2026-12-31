@@ -27,6 +27,31 @@ type mcpMessageResource struct {
 	FromBackup bool   `json:"fromBackup,omitempty"`
 }
 
+// MCPSkillResp carries Morning's embedded official SKILL.md content for external agents.
+type MCPSkillResp struct {
+	// Content is the verbatim SKILL.md markdown text.
+	Content string `json:"content" binding:"required"`
+}
+
+// handleGetMCPSkill returns Morning's embedded official SKILL.md guide for administrators.
+//
+//	@Summary		Get built-in MCP skill guide
+//	@Description	Administrator only. Returns the verbatim embedded SKILL.md content matching morning skill print.
+//	@ID				getMCPSkill
+//	@Tags			Tool
+//	@Produce		json
+//	@Success		200		{object}	SuccessResp[MCPSkillResp]
+//	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
+//	@Failure		403		{object}	basehttp.Response	"Administrator required"
+//	@Failure		default	{object}	basehttp.Response	"Service error"
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Header			200	{string}	Cache-Control	"no-store"
+//	@Router			/api/v1/mcp/skill [get]
+func (s *Service) handleGetMCPSkill(c *gin.Context) {
+	basehttp.Success(c, MCPSkillResp{Content: morningmcp.SkillMarkdown()})
+}
+
 type minimalMCPCatalog struct {
 	CatalogService
 }

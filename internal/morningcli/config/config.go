@@ -77,6 +77,11 @@ func ResolveBrowserPath() string {
 	return strings.TrimSpace(os.Getenv("MORNING_BROWSER"))
 }
 
+// RemoteAPIKey returns MORNING_API_KEY from the process environment for explicit --url remote CLI calls.
+func RemoteAPIKey() string {
+	return strings.TrimSpace(os.Getenv("MORNING_API_KEY"))
+}
+
 // WindowsProgramDirs returns the standard Windows application directories from process environment variables.
 func WindowsProgramDirs() []string {
 	out := make([]string, 0, 3)

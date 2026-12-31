@@ -2903,6 +2903,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mcp/skill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get built-in MCP skill guide
+         * @description Administrator only. Returns the verbatim embedded SKILL.md content matching morning skill print.
+         */
+        get: operations["getMCPSkill"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -8547,6 +8567,10 @@ export interface components {
             httpEnabled: boolean;
             /** @description LANURLs lists currently reachable LAN access origins when HTTP gateway and LAN sharing are enabled. */
             lanURLs?: string[];
+            /** @description Listening reports whether an active TCP HTTP listener is currently bound without a bind error. */
+            listening?: boolean;
+            /** @description LocalURL is the bound IPv4 loopback origin without trailing slash when reachable on loopback. */
+            localURL?: string;
             /** @description Port is the effective TCP port for the HTTP listener. */
             port: number;
             /** @description PublicURL is the effective origin for newly generated file and console links. */
@@ -9216,6 +9240,10 @@ export interface components {
         "http.MCPServersResp": {
             /** @description Items contains all configured MCP servers. */
             items: components["schemas"]["http.MCPServerResp"][];
+        };
+        "http.MCPSkillResp": {
+            /** @description Content is the verbatim SKILL.md markdown text. */
+            content: string;
         };
         "http.MCPToolResp": {
             /** @description Description summarizes what the upstream tool does. */
@@ -13761,6 +13789,18 @@ export interface components {
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.MCPServersResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_MCPSkillResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.MCPSkillResp"];
             /** @description Message is an optional result description. */
             message?: string;
         };
@@ -29355,6 +29395,55 @@ export interface operations {
                 };
             };
             /** @description Storage or service error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    getMCPSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_MCPSkillResp"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Service error */
             default: {
                 headers: {
                     [name: string]: unknown;

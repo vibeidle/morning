@@ -18,6 +18,7 @@ import { adminSystemChinese, adminSystemEnglish } from "@/locales/admin-system";
 import { type WebLocale } from "@/locales/locale-state";
 import { useLocale } from "@/locales/runtime";
 import { shellText } from "@/locales/library";
+import { MCPGatewaySection } from "./mcp-gateway-section";
 
 const serverFixedListenerReason = "MORNING_HTTP_ADDR fixes the HTTP listener; change the environment and restart to use the sharing switch.";
 
@@ -403,6 +404,9 @@ export function NetworkSettingsPanel() {
         <>
           <SettingsGroup>
             <LANSharingSection initial={settings.data.lanSharing} />
+          </SettingsGroup>
+          <SettingsGroup>
+            <MCPGatewaySection initial={settings.data.lanSharing} />
           </SettingsGroup>
           <SettingsGroup>
             <SettingsRow

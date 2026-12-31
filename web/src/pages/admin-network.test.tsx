@@ -25,6 +25,8 @@ type SharingState = {
   readOnly: boolean;
   publicURL: string;
   lanURLs?: string[];
+  localURL?: string;
+  listening?: boolean;
   reason?: string;
 };
 
@@ -112,6 +114,7 @@ it("renders Gateway without device name editing, supports port/scope edits, and 
     "网关",
     "端口",
     "访问范围",
+    "MCP",
     "让另一台 morning 连接本机",
   ]);
   expect(screen.queryByLabelText("本机名称")).toBeNull();
@@ -232,4 +235,215 @@ it("shows error recovery states when system settings fail to load on Gateway", a
   fireEvent.click(screen.getByRole("button", { name: shared.retry }));
   expect(await screen.findByRole("radiogroup", { name: "访问范围" })).toBeTruthy();
   query.clear();
+});
+
+it("hides fake MCP URLs and disables Copy Setup Prompt when HTTP gateway is off or not listening", async () => {
+  const sharing: SharingState = {
+    enabled: false,
+    httpEnabled: false,
+    canToggleHTTP: true,
+    port: 5031,
+    readOnly: false,
+    publicURL: "",
+    localURL: "",
+    listening: false,
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/system-settings") return ok({ version: "1.2.3", jwtConfigured: true, restartRequired: false, lanSharing: sharing });
+    if (path === "/api/v1/lan-sharing") return ok(sharing);
+    if (path === "/api/v1/mcp/skill") return ok({ content: "# Morning Skill\nUse /mcp or morning CLI." });
+    return ok({});
+  });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderGateway(query);
+
+  expect(await screen.findByText(/morning CLI/)).toBeTruthy();
+  expect(screen.queryByText(/127\.0\.0\.1:5031\/mcp/)).toBeNull();
+  const copyPromptBtn = screen.getByRole("button", { name: "复制配置提示词" }) as HTMLButtonElement;
+  expect(copyPromptBtn.disabled).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "复制 Skill" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("# Morning Skill\nUse /mcp or morning CLI."));
+  query.clear();
+});
+
+it("never auto-selects readOnly MORNING_ADMIN_KEY, creates MCP admin key in place without navigation, and copies exact setup prompt", async () => {
+  const sharing: SharingState = {
+    enabled: false,
+    httpEnabled: true,
+    canToggleHTTP: true,
+    port: 5031,
+    readOnly: false,
+    publicURL: "http://127.0.0.1:5031",
+    localURL: "http://127.0.0.1:5031",
+    listening: true,
+  };
+  let apiKeys = [
+    {
+      id: "env_admin",
+      name: "MORNING_ADMIN_KEY",
+      key: "mk_env_readonly_secret",
+      admin: true,
+      readOnly: true,
+      status: 1 as const,
+      allChannels: false,
+      allChannelsReadOnly: false,
+      channelAccess: false,
+      morningAccess: false,
+      libraryRead: false,
+      channelPermissions: [],
+    },
+    {
+      id: "key_non_admin",
+      name: "MCP",
+      key: "mk_member_secret",
+      admin: false,
+      readOnly: false,
+      status: 1 as const,
+      allChannels: false,
+      allChannelsReadOnly: false,
+      channelAccess: false,
+      morningAccess: false,
+      libraryRead: false,
+      channelPermissions: [],
+    },
+  ];
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/system-settings") return ok({ version: "1.2.3", jwtConfigured: true, restartRequired: false, lanSharing: sharing });
+    if (path === "/api/v1/lan-sharing") return ok(sharing);
+    if (path === "/api/v1/apikeys") return ok({ items: apiKeys, pagination: { hasMoreAfter: false } });
+    if (path === "/api/v1/mcp/skill") return ok({ content: "# Skill" });
+    return ok({});
+  });
+  const post = vi.spyOn(client, "POST").mockImplementation(async (path: string, req?: unknown) => {
+    if (path === "/api/v1/apikeys") {
+      const body = (req as { body: { name: string; admin: boolean } }).body;
+      const created = {
+        id: "key_created_mcp",
+        name: body.name,
+        key: "mk_created_admin_secret",
+        admin: body.admin,
+        readOnly: false,
+        status: 1 as const,
+        allChannels: false,
+        allChannelsReadOnly: false,
+        channelAccess: false,
+        morningAccess: false,
+        libraryRead: false,
+        channelPermissions: [],
+      };
+      apiKeys = [created, ...apiKeys];
+      return ok(created);
+    }
+    return ok({});
+  });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const toastSuccess = vi.spyOn(toast, "success").mockImplementation(() => "toast");
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container } = renderGateway(query);
+
+  const keySelect = (await screen.findByLabelText("管理员 API Key")) as HTMLSelectElement;
+  expect(keySelect.value).toBe("");
+  expect((screen.getByRole("button", { name: "复制配置提示词" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole("option", { name: "MORNING_ADMIN_KEY (只读)" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "MCP" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "一键创建管理员 Key" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/apikeys", { body: { name: "MCP", admin: true } }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("heading", { level: 1, name: "网关" })).toBeTruthy();
+  await waitFor(() => expect((screen.getByLabelText("管理员 API Key") as HTMLSelectElement).value).toBe("key_created_mcp"));
+  expect(toastSuccess).toHaveBeenCalledWith("已创建管理员 Key「MCP」");
+
+  const copyPromptBtn = screen.getByRole("button", { name: "复制配置提示词" }) as HTMLButtonElement;
+  expect(copyPromptBtn.disabled).toBe(false);
+  fireEvent.click(copyPromptBtn);
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+  const fullPrompt = writeText.mock.calls[0][0] as string;
+  expect(fullPrompt).toContain("http://127.0.0.1:5031/mcp");
+  expect(fullPrompt).toContain("/mcp/compact");
+  expect(fullPrompt).toContain("Authorization: Bearer mk_created_admin_secret");
+  expect(fullPrompt).toContain("NO_PROXY=127.0.0.1,localhost");
+  expect(fullPrompt).toContain("morning skill print");
+
+  const modeGroup = screen.getByRole("radiogroup", { name: "工具模式" });
+  fireEvent.click(within(modeGroup).getByRole("radio", { name: "精简按需 (/mcp/compact)" }));
+  fireEvent.click(copyPromptBtn);
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+  const compactPrompt = writeText.mock.calls[1][0] as string;
+  expect(compactPrompt).toContain("端点：http://127.0.0.1:5031/mcp/compact");
+
+  act(() => chooseLocale("en"));
+  expect(container.textContent).not.toMatch(/[\u3400-\u9fff]/);
+  query.clear();
+});
+
+it("prefers publicURL or lanURLs over localURL when accessed from a non-loopback hostname and auto-selects active non-readOnly MCP key", async () => {
+  const originalLocation = window.location;
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: new URL("http://192.168.1.99:5031/admin/network"),
+  });
+  try {
+    const sharing: SharingState = {
+      enabled: true,
+      httpEnabled: true,
+      canToggleHTTP: false,
+      port: 5031,
+      readOnly: false,
+      localURL: "http://127.0.0.1:5031",
+      publicURL: "https://morning.example.com",
+      lanURLs: ["http://192.168.1.10:5031"],
+      listening: true,
+    };
+    vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+      if (path === "/api/v1/system-settings") return ok({ version: "1.2.3", jwtConfigured: true, restartRequired: false, lanSharing: sharing });
+      if (path === "/api/v1/lan-sharing") return ok(sharing);
+      if (path === "/api/v1/apikeys") {
+        return ok({
+          items: [
+            {
+              id: "key_mcp_active",
+              name: "MCP",
+              key: "mk_existing_mcp_secret",
+              admin: true,
+              readOnly: false,
+              status: 1 as const,
+              allChannels: false,
+              allChannelsReadOnly: false,
+              channelAccess: false,
+              morningAccess: false,
+              libraryRead: false,
+              channelPermissions: [],
+            },
+          ],
+          pagination: { hasMoreAfter: false },
+        });
+      }
+      return ok({});
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+    const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderGateway(query);
+
+    const addressSelect = (await screen.findByLabelText("接入地址")) as HTMLSelectElement;
+    expect(addressSelect.value).toBe("https://morning.example.com");
+    await waitFor(() => expect((screen.getByLabelText("管理员 API Key") as HTMLSelectElement).value).toBe("key_mcp_active"));
+
+    fireEvent.click(screen.getByRole("button", { name: "复制配置提示词" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const prompt = writeText.mock.calls[0][0] as string;
+    expect(prompt).toContain("https://morning.example.com/mcp");
+    expect(prompt).toContain("Authorization: Bearer mk_existing_mcp_secret");
+    query.clear();
+  } finally {
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+  }
 });

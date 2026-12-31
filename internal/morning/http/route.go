@@ -56,6 +56,7 @@ func (s *Service) initAPIRouter() {
 	base := s.engine.Group("/api/v1", s.auth.Middleware(), toolCaller, s.renewSession, s.enforceViewPolicy)
 	s.initSharedRouter(base)
 	admin := base.Group("", s.requireAdmin)
+	admin.GET("/mcp/skill", noStore, s.handleGetMCPSkill)
 	s.initAccountRouter(admin.Group("", s.requireAccounts))
 	api := admin.Group("", s.requireServices)
 	api.POST("/analyze/summarize", s.requestTimeout, s.requireAnalyze, s.handleAnalyzeSummarize)
