@@ -152,10 +152,11 @@ describe("WebhookForm (full-page)", () => {
     expect(createBtn.disabled).toBe(true);
     expect(sessionCalls).toEqual([]);
 
-    fireEvent.click(within(chSection).getByRole("button", { name: automationsText.addAccount }));
-    const channelSelect = await within(chSection).findByRole("combobox", { name: automationsText.channel });
-    await within(chSection).findByRole("option", { name: "Discord · Alice" });
-    fireEvent.change(channelSelect, { target: { value: "ch_dc" } });
+    fireEvent.click(within(chSection).getByRole("button", { name: webhooksText.addChannelRule }));
+    const channelMenu = await screen.findByRole("menu", { name: webhooksText.chooseChannelAria });
+    const discordItem = await within(channelMenu).findByRole("menuitem", { name: /Discord · Alice/ });
+    fireEvent.click(discordItem);
+    expect(within(chSection).getByText("Discord · Alice")).toBeTruthy();
     expect(createBtn.disabled).toBe(false);
     expect(sessionCalls).toEqual([]);
 
@@ -426,5 +427,57 @@ describe("WebhookForm (full-page)", () => {
     filterInput.dispatchEvent(enterEvent);
     expect(enterEvent.defaultPrevented).toBe(true);
     expect(submitted).toHaveLength(0);
+  });
+
+  it("Pack C: renders prototype webhook channel scope card with add-rule popover, inline label toggle, and >6 session chip collapse", async () => {
+    const eightSessions = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"];
+    const sessionNames = Object.fromEntries(eightSessions.map((id, i) => [`ch_dc:${id}`, `交付群 ${i + 1}`]));
+    const existing: Webhook = {
+      id: "wh_cards",
+      name: "卡片测试",
+      url: "https://cards.example.com/hook",
+      secret: "whsec_abcdef1234567890",
+      events: ["message.created"],
+      scope: {
+        channels: [{ channelID: "ch_dc", sessionIDs: eightSessions }],
+      },
+      sessionNames,
+      status: "enabled",
+      metadata: {},
+      delivered24h: 0,
+      delivered24hCapped: false,
+      failed24h: 0,
+      failed24hCapped: false,
+      unackedDrops: 0,
+      drops: [],
+      createdAt: "2026-12-20T00:00:00Z",
+      updatedAt: "2026-12-25T00:00:00Z",
+    };
+
+    const { container } = renderForm({ webhook: existing, onSubmit: async () => {} });
+    const chSection = container.querySelector<HTMLElement>('[data-scope-section="channel"]')!;
+
+    expect(await within(chSection).findByText("Discord · Alice")).toBeTruthy();
+    expect(within(chSection).getByRole("button", { name: automationsText.selectSessions })).toBeTruthy();
+    expect(within(chSection).getByText("交付群 1")).toBeTruthy();
+    expect(within(chSection).getByText("交付群 6")).toBeTruthy();
+    expect(within(chSection).queryByText("交付群 7")).toBeNull();
+    fireEvent.click(within(chSection).getByRole("button", { name: "还有 2 个" }));
+    expect(within(chSection).getByText("交付群 7")).toBeTruthy();
+
+    fireEvent.click(within(chSection).getByRole("button", { name: webhooksText.labelsBtn }));
+    const labelInput = await within(chSection).findByRole("textbox", { name: webhooksText.addLabelAria });
+    fireEvent.change(labelInput, { target: { value: "VIP" } });
+    fireEvent.keyDown(labelInput, { key: "Enter" });
+    expect(within(chSection).getByText(/VIP/)).toBeTruthy();
+
+    fireEvent.click(within(chSection).getByRole("button", { name: webhooksText.addChannelRule }));
+    const menu = await screen.findByRole("menu", { name: webhooksText.chooseChannelAria });
+    const existingItem = within(menu).getByRole("menuitem", { name: /Discord · Alice/ }) as HTMLButtonElement;
+    expect(existingItem.disabled).toBe(true);
+    const slackItem = within(menu).getByRole("menuitem", { name: /Slack 工作区/ }) as HTMLButtonElement;
+    expect(slackItem.disabled).toBe(false);
+    fireEvent.click(slackItem);
+    expect(await within(chSection).findByText("Slack 工作区")).toBeTruthy();
   });
 });
