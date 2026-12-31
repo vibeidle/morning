@@ -443,31 +443,45 @@ describe("Wave M-2: PluginReviewPage collection, conflicts, fallback, and i18n",
     const { router } = renderWithRouter(`/settings/plugins/review?source=${encodeURIComponent("github:org/suite")}`);
 
     const sameCard = (await screen.findByText("Card Same")).closest("article")!;
-    expect(await within(sameCard).findByText("Installed")).toBeTruthy();
+    const sameBadge = await within(sameCard).findByText("Installed");
+    expect(sameBadge.className).toContain("bg-success-soft");
+    expect(sameBadge.className).toContain("text-success");
     expect(within(sameCard).getByRole("button", { name: pluginsEnglish.ReviewCollectionViewInstalled })).toBeTruthy();
 
     const localCard = screen.getByText("Card Local").closest("article")!;
-    expect(within(localCard).getByText("Installed locally")).toBeTruthy();
+    const localBadge = within(localCard).getByText("Installed locally");
+    expect(localBadge.className).toContain("bg-muted");
+    expect(localBadge.className).toContain("text-muted-foreground");
+    expect(localBadge.className).not.toContain("bg-warning-soft");
+    expect(localBadge.className).not.toContain("text-warning");
     expect(within(localCard).queryByText(pluginsEnglish.ReviewCollectionConflictBadge)).toBeNull();
     expect(within(localCard).getByRole("button", { name: pluginsEnglish.ReviewCollectionViewInstalled })).toBeTruthy();
 
     const devCard = screen.getByText("Card Dev").closest("article")!;
-    expect(within(devCard).getByText("Dev folder")).toBeTruthy();
+    const devBadge = within(devCard).getByText("Dev folder");
+    expect(devBadge.className).toContain("bg-muted");
+    expect(devBadge.className).not.toContain("bg-warning-soft");
     expect(within(devCard).queryByText(pluginsEnglish.ReviewCollectionConflictBadge)).toBeNull();
     expect(within(devCard).getByRole("button", { name: pluginsEnglish.ReviewCollectionViewInstalled })).toBeTruthy();
 
     const nosrcCard = screen.getByText("Card NoSource").closest("article")!;
-    expect(within(nosrcCard).getByText("Installed locally")).toBeTruthy();
+    const nosrcBadge = within(nosrcCard).getByText("Installed locally");
+    expect(nosrcBadge.className).toContain("bg-muted");
+    expect(nosrcBadge.className).not.toContain("bg-warning-soft");
     expect(within(nosrcCard).queryByText(pluginsEnglish.ReviewCollectionConflictBadge)).toBeNull();
     expect(within(nosrcCard).getByRole("button", { name: pluginsEnglish.ReviewCollectionViewInstalled })).toBeTruthy();
 
     const builtinCard = screen.getByText("Card Builtin").closest("article")!;
-    expect(within(builtinCard).getByText("Built-in")).toBeTruthy();
+    const builtinBadge = within(builtinCard).getByText("Built-in");
+    expect(builtinBadge.className).toContain("bg-muted");
+    expect(builtinBadge.className).not.toContain("bg-warning-soft");
     expect(within(builtinCard).queryByText(pluginsEnglish.ReviewCollectionConflictBadge)).toBeNull();
     expect(within(builtinCard).getByRole("button", { name: pluginsEnglish.ReviewCollectionViewInstalled })).toBeTruthy();
 
     const conflictCard = screen.getByText("Card Conflict").closest("article")!;
-    expect(within(conflictCard).getByText(pluginsEnglish.ReviewCollectionConflictBadge)).toBeTruthy();
+    const conflictBadge = within(conflictCard).getByText(pluginsEnglish.ReviewCollectionConflictBadge);
+    expect(conflictBadge.className).toContain("bg-warning-soft");
+    expect(conflictBadge.className).toContain("text-warning");
     expect(within(conflictCard).getByRole("button", { name: pluginsEnglish.ReviewCollectionViewConflict })).toBeTruthy();
 
     act(() => {
@@ -483,6 +497,18 @@ describe("Wave M-2: PluginReviewPage collection, conflicts, fallback, and i18n",
     fireEvent.click(within(localCard).getByRole("button", { name: pluginsChinese.ReviewCollectionViewInstalled }));
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/settings/plugins/installed/c-local");
+    });
+
+    cleanup();
+    chooseLocale("en");
+    const conflictView = renderWithRouter(`/settings/plugins/review?source=${encodeURIComponent("github:org/suite")}`);
+    const conflictCard2 = (await screen.findByText("Card Conflict")).closest("article")!;
+    const conflictBtn = await within(conflictCard2).findByRole("button", {
+      name: pluginsEnglish.ReviewCollectionViewConflict,
+    });
+    fireEvent.click(conflictBtn);
+    await waitFor(() => {
+      expect(conflictView.router.state.location.pathname).toBe("/settings/plugins/installed/c-conflict");
     });
   });
 

@@ -106,9 +106,13 @@ func (s *Service) clearDiscoveryWarn(dirName string) {
 }
 
 // reconcileDiskPackages automatically discovers direct subdirectories containing a regular plugin.json
-// under $MORNING_HOME/plugins/ and inserts them into plugin_packages as origin="local", enabled=false, approved_by=""
-// without touching Library or creating pools (M1).
-// When tryLock is true (ManagementList, GetPluginDetail, watcher), skips immediately if s.transitions is held.
+// under $MORNING_HOME/plugins/ and inserts them into plugin_packages as enabled=false, approved_by=""
+// without touching Library or creating pools (M1). Verified .morning-meta.json metadata restores
+// origin="installed" (with source) or forkedFrom provenance on origin="local" rows; invalid or
+// tampered metadata degrades safely to origin="local". When tryLock is false (startup Initialize),
+// it also converges .morning-meta.json for existing managed DB rows; when tryLock is true
+// (ManagementList, GetPluginDetail, watcher), it skips immediately if s.transitions is held and
+// never writes metadata to disk.
 func (s *Service) reconcileDiskPackages(ctx context.Context, tryLock bool) error {
 	if s == nil || s.store == nil || s.directory == "" {
 		return nil

@@ -584,28 +584,42 @@ describe("Plugin Discover Catalog & Review Icon", () => {
     const { router } = renderWithRouter("/settings/plugins/discover");
 
     const sameCard = (await screen.findByText("Same Source")).closest("button")!;
-    expect(within(sameCard).getByText("已安装")).toBeTruthy();
+    const sameBadge = within(sameCard).getByText("已安装");
+    expect(sameBadge.className).toContain("bg-success-soft");
+    expect(sameBadge.className).toContain("text-success");
     expect(within(sameCard).queryByText("同名冲突")).toBeNull();
 
     const localCard = screen.getByText("Catalog Local").closest("button")!;
-    expect(within(localCard).getByText("本地已安装")).toBeTruthy();
+    const localBadge = within(localCard).getByText("本地已安装");
+    expect(localBadge.className).toContain("bg-muted");
+    expect(localBadge.className).toContain("text-muted-foreground");
+    expect(localBadge.className).not.toContain("bg-warning-soft");
+    expect(localBadge.className).not.toContain("text-warning");
     expect(within(localCard).queryByText("同名冲突")).toBeNull();
     expect(within(localCard).queryByText("Secret Local Title")).toBeNull();
 
     const devCard = screen.getByText("Catalog Dev").closest("button")!;
-    expect(within(devCard).getByText("开发目录")).toBeTruthy();
+    const devBadge = within(devCard).getByText("开发目录");
+    expect(devBadge.className).toContain("bg-muted");
+    expect(devBadge.className).not.toContain("bg-warning-soft");
     expect(within(devCard).queryByText("同名冲突")).toBeNull();
 
     const nosrcCard = screen.getByText("Catalog NoSource").closest("button")!;
-    expect(within(nosrcCard).getByText("本地已安装")).toBeTruthy();
+    const nosrcBadge = within(nosrcCard).getByText("本地已安装");
+    expect(nosrcBadge.className).toContain("bg-muted");
+    expect(nosrcBadge.className).not.toContain("bg-warning-soft");
     expect(within(nosrcCard).queryByText("同名冲突")).toBeNull();
 
     const builtinCard = screen.getByText("Catalog Builtin").closest("button")!;
-    expect(within(builtinCard).getByText("内置")).toBeTruthy();
+    const builtinBadge = within(builtinCard).getByText("内置");
+    expect(builtinBadge.className).toContain("bg-muted");
+    expect(builtinBadge.className).not.toContain("bg-warning-soft");
     expect(within(builtinCard).queryByText("同名冲突")).toBeNull();
 
     const conflictCard = screen.getByText("Catalog Conflict").closest("button")!;
-    expect(within(conflictCard).getByText("同名冲突")).toBeTruthy();
+    const conflictBadge = within(conflictCard).getByText("同名冲突");
+    expect(conflictBadge.className).toContain("bg-warning-soft");
+    expect(conflictBadge.className).toContain("text-warning");
 
     fireEvent.click(localCard);
     await waitFor(() => {

@@ -47,8 +47,16 @@ func hasGitEntry(dir string) bool {
 	return err == nil
 }
 
+func validDirMetaNoControl(value string) bool {
+	return !strings.ContainsAny(value, "\x00\r\n")
+}
+
 func validDirMetaText(value string) bool {
-	return len(value) <= maxDirMetaFieldLen && !strings.ContainsAny(value, "\x00\r\n")
+	return len(value) <= maxDirMetaFieldLen && validDirMetaNoControl(value)
+}
+
+func validForkedFrom(ff model.PluginForkedFrom) bool {
+	return id.ValidPackageName(ff.Name) && validDirMetaNoControl(ff.SourceSpec) && validDirMetaText(ff.Revision)
 }
 
 func isLowerHexSHA256(value string) bool {
@@ -78,15 +86,17 @@ func dirMetaForRow(row model.PluginPackage, digest string) (dirMeta, bool) {
 			Digest:        digest,
 		}
 		if row.Source.Spec != "" {
-			src := &dirMetaSource{
-				Spec:      row.Source.Spec,
-				Revision:  row.Source.Revision,
-				Integrity: row.Source.Integrity,
+			if _, pErr := parseSource(row.Source.Spec); pErr == nil && validDirMetaText(row.Source.Revision) && validDirMetaText(row.Source.Integrity) {
+				src := &dirMetaSource{
+					Spec:      row.Source.Spec,
+					Revision:  row.Source.Revision,
+					Integrity: row.Source.Integrity,
+				}
+				if !row.Source.InstalledAt.IsZero() {
+					src.InstalledAt = sqltype.NormalizeTime(row.Source.InstalledAt)
+				}
+				meta.Source = src
 			}
-			if !row.Source.InstalledAt.IsZero() {
-				src.InstalledAt = sqltype.NormalizeTime(row.Source.InstalledAt)
-			}
-			meta.Source = src
 		}
 		return meta, true
 	case model.PluginOriginLocal:
@@ -96,7 +106,7 @@ func dirMetaForRow(row model.PluginPackage, digest string) (dirMeta, bool) {
 			Origin:        model.PluginOriginLocal,
 		}
 		if len(row.ForkedFromJSON.Bytes()) > 0 {
-			if decoded, err := row.ForkedFromJSON.Decode[model.PluginForkedFrom](); err == nil && decoded.Name != "" {
+			if decoded, err := row.ForkedFromJSON.Decode[model.PluginForkedFrom](); err == nil && validForkedFrom(decoded) {
 				ff := decoded
 				meta.ForkedFrom = &ff
 			}
@@ -202,7 +212,7 @@ func recoverDirMeta(pkgDir, dirName, diskDigest string) (origin string, source m
 		return model.PluginOriginInstalled, src, sqltype.JSON{}, ""
 	case model.PluginOriginLocal:
 		if meta.ForkedFrom != nil && meta.ForkedFrom.Name != "" {
-			if !id.ValidPackageName(meta.ForkedFrom.Name) || !validDirMetaText(meta.ForkedFrom.SourceSpec) || !validDirMetaText(meta.ForkedFrom.Revision) {
+			if !validForkedFrom(*meta.ForkedFrom) {
 				return model.PluginOriginLocal, model.PluginSource{}, sqltype.JSON{}, "invalid_forked_from"
 			}
 			ff := model.PluginForkedFrom{
@@ -289,7 +299,7 @@ func (s *Service) convergeDirMetas(ctx context.Context, rows []model.PluginPacka
 				continue
 			}
 			decoded, err := row.ForkedFromJSON.Decode[model.PluginForkedFrom]()
-			if err != nil || decoded.Name == "" {
+			if err != nil || !validForkedFrom(decoded) {
 				continue
 			}
 		default:
@@ -318,13 +328,22 @@ func (s *Service) convergeDirMetas(ctx context.Context, rows []model.PluginPacka
 			xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Str("plugin", row.Name).Msg("Marshal expected .morning-meta.json failed during startup convergence")
 			continue
 		}
+		ensureLocalExclude := func() {
+			if origin == model.PluginOriginLocal && hasGitDir(pkgDir) {
+				if exErr := ensureGitInfoExclude(pkgDir, dirMetaFileName); exErr != nil {
+					xlog.WithError(zerolog.Ctx(ctx).Warn(), exErr).Str("plugin", row.Name).Msg("Update .git/info/exclude for .morning-meta.json failed during startup convergence")
+				}
+			}
+		}
 		existingRaw, existingPerm, missing, readReason := readDirMetaFile(pkgDir)
 		if !missing && readReason == "" && existingPerm == 0o600 {
 			if bytes.Equal(existingRaw, expectedBytes) {
+				ensureLocalExclude()
 				continue
 			}
 			var existingMeta dirMeta
 			if json.Unmarshal(existingRaw, &existingMeta) == nil && dirMetaEqual(existingMeta, expected) {
+				ensureLocalExclude()
 				continue
 			}
 		}
@@ -339,6 +358,8 @@ func (s *Service) convergeDirMetas(ctx context.Context, rows []model.PluginPacka
 		}
 		if writeErr := writeDirMetaAtomic(pkgDir, expectedBytes); writeErr != nil {
 			xlog.WithError(zerolog.Ctx(ctx).Warn(), writeErr).Str("plugin", row.Name).Msg("Write .morning-meta.json failed during startup convergence")
+			continue
 		}
+		ensureLocalExclude()
 	}
 }

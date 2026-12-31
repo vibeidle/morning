@@ -804,3 +804,214 @@ func TestDirMetaAC5_StartupConvergenceBackfillAndReadOnly(t *testing.T) {
 		}
 	})
 }
+
+func TestDirMetaM1_LegacyForkConvergenceExcludesMetaFromGit(t *testing.T) {
+	t.Parallel()
+	gitBin, ok := gitExecutable()
+	if !ok {
+		t.Fatal("git executable is required for legacy fork git exclude regression test")
+	}
+	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
+		f := setup(t, handle)
+		pluginsDir := f.service.directory
+
+		tgBundle := makeSkillBundle("telegram", "0.1.0", "Telegram")
+		tgTar := buildTestTarGz(t, "", tgBundle, 0)
+		srv := newDirMetaTestGitHubServer(t, tgTar, tgTar, tgTar)
+		defer srv.Close()
+		tr := newPluginHTTPTransport()
+		tr.Proxy = nil
+		f.service.sources = sourceResolver{githubAPI: srv.URL, githubArchive: srv.URL, githubWeb: srv.URL, transport: tr}
+
+		if _, err := f.service.InstallSource(f.ctx, "vibeidle/morning-plugin-telegram"); err != nil {
+			t.Fatalf("InstallSource: %v", err)
+		}
+		if _, err := f.service.ForkPackage(f.ctx, "telegram", "legacy-fork"); err != nil {
+			t.Fatalf("ForkPackage: %v", err)
+		}
+
+		forkDir := filepath.Join(pluginsDir, "legacy-fork")
+		if err := os.Remove(filepath.Join(forkDir, ".morning-meta.json")); err != nil {
+			t.Fatalf("remove meta: %v", err)
+		}
+		excludePath := filepath.Join(forkDir, ".git", "info", "exclude")
+		if err := os.WriteFile(excludePath, []byte("# legacy exclude\n*.local-secret\n"), 0o644); err != nil {
+			t.Fatalf("rewrite legacy exclude: %v", err)
+		}
+
+		for range 2 {
+			restarted := setupAtDir(t, handle, pluginsDir)
+			if err := restarted.service.Initialize(restarted.ctx); err != nil {
+				t.Fatalf("Initialize: %v", err)
+			}
+		}
+
+		assertMetaMode0600(t, forkDir)
+		excludeRaw, err := os.ReadFile(excludePath)
+		if err != nil {
+			t.Fatalf("read exclude: %v", err)
+		}
+		excludeText := string(excludeRaw)
+		if !strings.Contains(excludeText, "*.local-secret") {
+			t.Fatalf("custom exclude entry lost: %q", excludeText)
+		}
+		if count := strings.Count(excludeText, ".morning-meta.json"); count != 1 {
+			t.Fatalf("expected exactly 1 .morning-meta.json exclude line, got %d in %q", count, excludeText)
+		}
+		statusOut, err := execGitForTest(t.Context(), gitBin, forkDir, "status", "--porcelain")
+		if err != nil {
+			t.Fatalf("git status: %v", err)
+		}
+		if strings.TrimSpace(string(statusOut)) != "" {
+			t.Fatalf("git status --porcelain not clean after legacy convergence: %q", string(statusOut))
+		}
+		untrackedOut, err := execGitForTest(t.Context(), gitBin, forkDir, "ls-files", "-o", "--exclude-standard")
+		if err != nil {
+			t.Fatalf("git ls-files: %v", err)
+		}
+		if strings.TrimSpace(string(untrackedOut)) != "" {
+			t.Fatalf("git ls-files -o --exclude-standard not empty: %q", string(untrackedOut))
+		}
+
+		freshHandle := databasetest.Open(t, handle.Backend())
+		fresh := setupAtDir(t, freshHandle, pluginsDir)
+		if err := fresh.service.Initialize(fresh.ctx); err != nil {
+			t.Fatalf("fresh Initialize: %v", err)
+		}
+		recFork, err := fresh.store.PluginPackage(fresh.ctx, "legacy-fork")
+		if err != nil {
+			t.Fatalf("recovered legacy-fork: %v", err)
+		}
+		var ff model.PluginForkedFrom
+		if err := json.Unmarshal(recFork.ForkedFromJSON.Bytes(), &ff); err != nil {
+			t.Fatalf("decode recovered forkedFrom (%q): %v", string(recFork.ForkedFromJSON.Bytes()), err)
+		}
+		if ff.Name != "telegram" || ff.SourceSpec != "vibeidle/morning-plugin-telegram" || ff.Revision != "v0.1.0" {
+			t.Fatalf("recovered legacy-fork ForkedFrom = %+v", ff)
+		}
+	})
+}
+
+func TestDirMetaM2_LongHTTPSourceForkRecovery(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
+		f := setup(t, handle)
+		pluginsDir := f.service.directory
+
+		b2048 := makeSkillBundle("long-src-2048", "0.1.0", "Long HTTP source 2048")
+		b2049 := makeSkillBundle("long-src-2049", "0.1.0", "Long HTTP source 2049")
+		tar2048 := buildTestTarGz(t, "", b2048, 0)
+		tar2049 := buildTestTarGz(t, "", b2049, 0)
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/p2048.tar.gz":
+				_, _ = w.Write(tar2048)
+			case "/p2049.tar.gz":
+				_, _ = w.Write(tar2049)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		tr := newPluginHTTPTransport()
+		tr.Proxy = nil
+		f.service.sources = sourceResolver{githubAPI: srv.URL, githubArchive: srv.URL, githubWeb: srv.URL, transport: tr}
+
+		makeURLOfLen := func(path string, targetLen int) string {
+			prefix := srv.URL + path + "?pad="
+			if len(prefix) >= targetLen {
+				t.Fatalf("prefix %q already >= %d", prefix, targetLen)
+			}
+			u := prefix + strings.Repeat("a", targetLen-len(prefix))
+			if len(u) != targetLen {
+				t.Fatalf("url len = %d, want %d", len(u), targetLen)
+			}
+			return u
+		}
+
+		cases := []struct {
+			pkgName  string
+			forkName string
+			url      string
+		}{
+			{"long-src-2048", "long-fork-2048", makeURLOfLen("/p2048.tar.gz", 2048)},
+			{"long-src-2049", "long-fork-2049", makeURLOfLen("/p2049.tar.gz", 2049)},
+		}
+
+		wantRev := map[string]string{}
+		for _, tc := range cases {
+			if _, err := f.service.InstallSource(f.ctx, tc.url); err != nil {
+				t.Fatalf("InstallSource(%s): %v", tc.pkgName, err)
+			}
+			origRow, err := f.store.PluginPackage(f.ctx, tc.pkgName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantRev[tc.pkgName] = origRow.Source.Revision
+			if _, err := f.service.ForkPackage(f.ctx, tc.pkgName, tc.forkName); err != nil {
+				t.Fatalf("ForkPackage(%s): %v", tc.forkName, err)
+			}
+		}
+
+		freshHandle := databasetest.Open(t, handle.Backend())
+		fresh := setupAtDir(t, freshHandle, pluginsDir)
+		if err := fresh.service.Initialize(fresh.ctx); err != nil {
+			t.Fatalf("fresh Initialize: %v", err)
+		}
+
+		for _, tc := range cases {
+			recOrig, err := fresh.store.PluginPackage(fresh.ctx, tc.pkgName)
+			if err != nil {
+				t.Fatalf("recovered %s: %v", tc.pkgName, err)
+			}
+			if recOrig.Origin != model.PluginOriginInstalled || recOrig.Source.Spec != tc.url {
+				t.Fatalf("recovered %s mismatch: origin=%q specLen=%d wantLen=%d", tc.pkgName, recOrig.Origin, len(recOrig.Source.Spec), len(tc.url))
+			}
+
+			recFork, err := fresh.store.PluginPackage(fresh.ctx, tc.forkName)
+			if err != nil {
+				t.Fatalf("recovered %s: %v", tc.forkName, err)
+			}
+			if recFork.Origin != model.PluginOriginLocal {
+				t.Fatalf("recovered %s origin = %q, want local", tc.forkName, recFork.Origin)
+			}
+			var ff model.PluginForkedFrom
+			if err := json.Unmarshal(recFork.ForkedFromJSON.Bytes(), &ff); err != nil {
+				t.Fatalf("recovered %s ForkedFromJSON decode (%q): %v", tc.forkName, string(recFork.ForkedFromJSON.Bytes()), err)
+			}
+			if ff.Name != tc.pkgName || ff.SourceSpec != tc.url || ff.Revision != wantRev[tc.pkgName] {
+				t.Fatalf("recovered %s ForkedFrom = %+v, want name=%q specLen=%d rev=%q", tc.forkName, ff, tc.pkgName, len(tc.url), wantRev[tc.pkgName])
+			}
+		}
+
+		for _, tc := range cases {
+			_ = os.Remove(filepath.Join(pluginsDir, tc.forkName, ".morning-meta.json"))
+		}
+		restarted := setupAtDir(t, handle, pluginsDir)
+		if err := restarted.service.Initialize(restarted.ctx); err != nil {
+			t.Fatalf("restarted Initialize for long-url fork backfill: %v", err)
+		}
+		for _, tc := range cases {
+			assertMetaMode0600(t, filepath.Join(pluginsDir, tc.forkName))
+		}
+		freshHandle2 := databasetest.Open(t, handle.Backend())
+		fresh2 := setupAtDir(t, freshHandle2, pluginsDir)
+		if err := fresh2.service.Initialize(fresh2.ctx); err != nil {
+			t.Fatalf("fresh2 Initialize after long-url backfill: %v", err)
+		}
+		for _, tc := range cases {
+			recFork2, err := fresh2.store.PluginPackage(fresh2.ctx, tc.forkName)
+			if err != nil {
+				t.Fatalf("recovered2 %s: %v", tc.forkName, err)
+			}
+			var ff2 model.PluginForkedFrom
+			if err := json.Unmarshal(recFork2.ForkedFromJSON.Bytes(), &ff2); err != nil {
+				t.Fatalf("recovered2 %s ForkedFromJSON decode (%q): %v", tc.forkName, string(recFork2.ForkedFromJSON.Bytes()), err)
+			}
+			if ff2.Name != tc.pkgName || ff2.SourceSpec != tc.url || ff2.Revision != wantRev[tc.pkgName] {
+				t.Fatalf("recovered2 %s ForkedFrom = %+v", tc.forkName, ff2)
+			}
+		}
+	})
+}
