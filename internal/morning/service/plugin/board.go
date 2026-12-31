@@ -1683,17 +1683,17 @@ func (s *Service) upgradeLegacyBoardPlugins(ctx context.Context) error {
 		return err
 	}
 	for _, row := range rows {
-		if row.Builtin || row.EffectiveOrigin() != model.PluginOriginLocal || row.DevDirectory != "" {
+		if row.Builtin || row.EffectiveOrigin() != model.PluginOriginLocal || row.DevDirectory != "" || row.Digest == "" {
 			continue
 		}
 		var dbManifest model.PluginManifest
-		dbNeedsUpgrade := false
-		if len(row.Manifest.Bytes()) > 0 {
-			if decErr := json.Unmarshal(row.Manifest.Bytes(), &dbManifest); decErr == nil &&
-				dbManifest.Visibility == "workspace" &&
-				isDeclarativeBoardOnlyManifest(dbManifest) {
-				dbNeedsUpgrade = true
-			}
+		if len(row.Manifest.Bytes()) == 0 {
+			continue
+		}
+		if decErr := json.Unmarshal(row.Manifest.Bytes(), &dbManifest); decErr != nil ||
+			dbManifest.Visibility != "workspace" ||
+			!isDeclarativeBoardOnlyManifest(dbManifest) {
+			continue
 		}
 
 		pkgDir := ""
@@ -1714,9 +1714,6 @@ func (s *Service) upgradeLegacyBoardPlugins(ctx context.Context) error {
 					diskNeedsUpgrade = true
 				}
 			}
-		}
-		if !dbNeedsUpgrade && !diskNeedsUpgrade {
-			continue
 		}
 
 		if diskNeedsUpgrade {
@@ -1782,29 +1779,27 @@ func (s *Service) upgradeLegacyBoardPlugins(ctx context.Context) error {
 			continue
 		}
 
-		if dbNeedsUpgrade {
-			rewritten, changed, rwErr := rewriteLegacyBoardManifestVisibility(row.Manifest.Bytes())
-			if rwErr != nil || !changed {
-				continue
-			}
-			parsed, parseErr := sqltype.ParseJSON(rewritten)
-			if parseErr != nil {
-				continue
-			}
-			_ = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
-				persisted, pErr := tx.PluginPackage(row.Name)
-				if pErr != nil {
-					return pErr
-				}
-				if !persisted.Enabled {
-					return tx.RefreshDisabledPluginMetadata(persisted.Name, parsed, persisted.Digest)
-				}
-				persisted.Manifest = parsed
-				persisted.UpdatedAt = sqltype.NormalizeTime(time.Now())
-				return tx.SavePlugin(persisted, model.PluginBundle{}, reserved)
-			})
-			s.evictBundle(row.Name)
+		rewritten, changed, rwErr := rewriteLegacyBoardManifestVisibility(row.Manifest.Bytes())
+		if rwErr != nil || !changed {
+			continue
 		}
+		parsed, parseErr := sqltype.ParseJSON(rewritten)
+		if parseErr != nil {
+			continue
+		}
+		_ = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
+			persisted, pErr := tx.PluginPackage(row.Name)
+			if pErr != nil {
+				return pErr
+			}
+			if !persisted.Enabled {
+				return tx.RefreshDisabledPluginMetadata(persisted.Name, parsed, persisted.Digest)
+			}
+			persisted.Manifest = parsed
+			persisted.UpdatedAt = sqltype.NormalizeTime(time.Now())
+			return tx.SavePlugin(persisted, model.PluginBundle{}, reserved)
+		})
+		s.evictBundle(row.Name)
 	}
 	return nil
 }

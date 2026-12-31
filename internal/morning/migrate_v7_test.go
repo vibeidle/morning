@@ -783,210 +783,264 @@ func TestLegacyBoardPluginUpgradesOnV7Startup(t *testing.T) {
 		t.Skip("integration test: assembled application")
 	}
 	t.Parallel()
-	ctx := t.Context()
-	home := t.TempDir()
-	cfg, logs := newSchemaTestConfig(t, home)
-	app, err := New(ctx, *cfg, logs, auth.Verifiers{})
-	if err != nil {
-		t.Fatalf("initial New(): %v", err)
-	}
+	databasetest.RunConfig(t, func(t *testing.T, connection database.Config) {
+		ctx := t.Context()
+		home := t.TempDir()
+		openApp := func() *Service {
+			t.Helper()
+			cfg, logs := newSchemaTestConfig(t, home)
+			if connection.Backend == database.PostgreSQL {
+				cfg.Database.Backend = "postgres"
+				cfg.Database.PostgresDSN = connection.Postgres.DSN
+			}
+			app, err := New(ctx, *cfg, logs, auth.Verifiers{})
+			if err != nil {
+				t.Fatalf("New(): %v", err)
+			}
+			return app
+		}
 
-	adminCtx := auth.WithPrincipal(auth.LocalContext(ctx), &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin, Admin: true})
-	libSvc := library.New(db.New(app.database), nil)
-	tblRes, err := libSvc.CreateTable(adminCtx, jsontext.Value(`{"path":"/Ops/Items","fields":[{"name":"Title","kind":"text","primary":true}]}`), "")
-	if err != nil || tblRes.Status != "committed" || len(tblRes.Items) != 1 {
-		_ = app.Close()
-		t.Fatalf("seed ops table: %+v %v", tblRes, err)
-	}
-	opsTableID := string(tblRes.Items[0].NodeID)
-	dashWrite, err := libSvc.WriteFile(adminCtx, model.LibraryFileWrite{
-		Path:        "/Legacy Ops",
-		Kind:        "dashboard",
-		Content:     `{"version":1,"description":"Ops overview","widgets":[{"id":"w1","type":"kpi","title":"Count","span":6,"op":"count","tableID":"` + opsTableID + `"}]}`,
-		IfNoneMatch: "*",
+		app := openApp()
+		adminCtx := auth.WithPrincipal(auth.LocalContext(ctx), &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin, Admin: true})
+		libSvc := library.New(db.New(app.database), nil)
+		tblRes, err := libSvc.CreateTable(adminCtx, jsontext.Value(`{"path":"/Ops/Items","fields":[{"name":"Title","kind":"text","primary":true}]}`), "")
+		if err != nil || tblRes.Status != "committed" || len(tblRes.Items) != 1 {
+			_ = app.Close()
+			t.Fatalf("seed ops table: %+v %v", tblRes, err)
+		}
+		opsTableID := string(tblRes.Items[0].NodeID)
+		dashWrite, err := libSvc.WriteFile(adminCtx, model.LibraryFileWrite{
+			Path:        "/Legacy Ops",
+			Kind:        "dashboard",
+			Content:     `{"version":1,"description":"Ops overview","widgets":[{"id":"w1","type":"kpi","title":"Count","span":6,"op":"count","tableID":"` + opsTableID + `"}]}`,
+			IfNoneMatch: "*",
+		})
+		if err != nil || dashWrite.Status != "committed" || len(dashWrite.Items) != 1 {
+			_ = app.Close()
+			t.Fatalf("seed legacy dashboard: %+v %v", dashWrite, err)
+		}
+		migBody, _ := json.Marshal(map[string]any{"nodeID": string(dashWrite.Items[0].NodeID), "name": "d04-board"})
+		migReq := httptest.NewRequest(http.MethodPost, "/api/v1/plugins/migrate-dashboard", strings.NewReader(string(migBody)))
+		migReq.Header.Set("Content-Type", "application/json")
+		migReq = migReq.WithContext(auth.LocalContext(migReq.Context()))
+		migRec := httptest.NewRecorder()
+		app.http.Handler().ServeHTTP(migRec, migReq)
+		if migRec.Code != http.StatusCreated && migRec.Code != http.StatusOK {
+			_ = app.Close()
+			t.Fatalf("POST /api/v1/plugins/migrate-dashboard = %d %s", migRec.Code, migRec.Body.String())
+		}
+
+		boardManifestPath := filepath.Join(home, "plugins", "d04-board", "plugin.json")
+		diskBytes, err := os.ReadFile(boardManifestPath)
+		if err != nil {
+			_ = app.Close()
+			t.Fatal(err)
+		}
+		legacyDiskBytes := strings.ReplaceAll(string(diskBytes), `"all"`, `"workspace"`)
+		if !strings.Contains(legacyDiskBytes, `"workspace"`) {
+			_ = app.Close()
+			t.Fatalf("expected board plugin.json to contain visibility value: %s", string(diskBytes))
+		}
+		if err := os.WriteFile(boardManifestPath, []byte(legacyDiskBytes), 0o600); err != nil {
+			_ = app.Close()
+			t.Fatal(err)
+		}
+
+		thirdPartyDir := filepath.Join(home, "plugins", "third-party-ws")
+		if err := os.MkdirAll(thirdPartyDir, 0o755); err != nil {
+			_ = app.Close()
+			t.Fatal(err)
+		}
+		thirdPartyManifest := `{"name":"third-party-ws","version":"1.0.0","description":"Third party","visibility":"workspace","ui":{"pages":[{"id":"main","entry":"index.html","title":"Main"}]}}`
+		if err := os.WriteFile(filepath.Join(thirdPartyDir, "plugin.json"), []byte(thirdPartyManifest), 0o600); err != nil {
+			_ = app.Close()
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(thirdPartyDir, "index.html"), []byte("<h1>third-party</h1>"), 0o600); err != nil {
+			_ = app.Close()
+			t.Fatal(err)
+		}
+
+		vendorBoardDir := filepath.Join(home, "plugins", "vendor-board")
+		if err := os.MkdirAll(vendorBoardDir, 0o755); err != nil {
+			_ = app.Close()
+			t.Fatal(err)
+		}
+		vendorBoardManifest := `{"name":"vendor-board","version":"1.0.0","description":"Third party","visibility":"workspace","ui":{"pages":[{"id":"main","title":"Vendor","board":"board.json"}]}}`
+		if err := os.WriteFile(filepath.Join(vendorBoardDir, "plugin.json"), []byte(vendorBoardManifest), 0o600); err != nil {
+			_ = app.Close()
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(vendorBoardDir, "board.json"), []byte(`{"version":1,"description":"Vendor","widgets":[]}`), 0o600); err != nil {
+			_ = app.Close()
+			t.Fatal(err)
+		}
+
+		wdb := app.database.Write().WithContext(ctx)
+		var pkgRow model.PluginPackage
+		if err := wdb.Where("name = ?", "d04-board").First(&pkgRow).Error; err != nil {
+			_ = app.Close()
+			t.Fatal(err)
+		}
+		legacyDBManifest := strings.ReplaceAll(string(pkgRow.Manifest.Bytes()), `"all"`, `"workspace"`)
+		legacyDBApproved := strings.ReplaceAll(string(pkgRow.ApprovedCapabilitiesJSON.Bytes()), `"all"`, `"workspace"`)
+		if err := wdb.Table("plugin_packages").Where("name = ?", "d04-board").Updates(map[string]any{
+			"manifest":                   legacyDBManifest,
+			"approved_capabilities_json": legacyDBApproved,
+			"visibility_override":        "workspace",
+			"digest":                     "v6-legacy-board-digest",
+			"pool_node_id":               "",
+		}).Error; err != nil {
+			_ = app.Close()
+			t.Fatal(err)
+		}
+		if err := wdb.Exec(`DELETE FROM kv_store WHERE scope = 'internal:migration' AND key = 'v7_workspace_to_library_migrated'`).Error; err != nil {
+			_ = app.Close()
+			t.Fatal(err)
+		}
+		if err := app.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		verifyStartup := func(pass int, srv *Service) {
+			t.Helper()
+			doAdminGET := func(reqPath string) *httptest.ResponseRecorder {
+				t.Helper()
+				req := httptest.NewRequest(http.MethodGet, reqPath, nil)
+				req = req.WithContext(auth.LocalContext(req.Context()))
+				rec := httptest.NewRecorder()
+				srv.http.Handler().ServeHTTP(rec, req)
+				return rec
+			}
+
+			boardRec := doAdminGET("/api/v1/plugins/d04-board/board/main")
+			if boardRec.Code != http.StatusOK {
+				t.Fatalf("pass %d: GET /api/v1/plugins/d04-board/board/main = %d %s, want 200", pass, boardRec.Code, boardRec.Body.String())
+			}
+
+			detailRec := doAdminGET("/api/v1/plugins/d04-board")
+			if detailRec.Code != http.StatusOK {
+				t.Fatalf("pass %d: GET /api/v1/plugins/d04-board = %d %s, want 200", pass, detailRec.Code, detailRec.Body.String())
+			}
+			var detailWire struct {
+				Data struct {
+					Visibility         string `json:"visibility"`
+					VisibilityOverride string `json:"visibilityOverride"`
+					LoadError          string `json:"loadError"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(detailRec.Body.Bytes(), &detailWire); err != nil {
+				t.Fatal(err)
+			}
+			if detailWire.Data.Visibility != model.PluginVisibilityAll || detailWire.Data.VisibilityOverride != "" || detailWire.Data.LoadError != "" {
+				t.Fatalf("pass %d: detail = %+v, want visibility=all visibilityOverride='' loadError=''", pass, detailWire.Data)
+			}
+
+			listRec := doAdminGET("/api/v1/plugins?management=true")
+			if listRec.Code != http.StatusOK {
+				t.Fatalf("pass %d: GET /api/v1/plugins?management=true = %d %s", pass, listRec.Code, listRec.Body.String())
+			}
+			var listWire struct {
+				Data struct {
+					Items []struct {
+						Name               string `json:"name"`
+						Visibility         string `json:"visibility"`
+						VisibilityOverride string `json:"visibilityOverride"`
+						LoadError          string `json:"loadError"`
+					} `json:"items"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(listRec.Body.Bytes(), &listWire); err != nil {
+				t.Fatal(err)
+			}
+			foundBoard := false
+			foundThirdParty := false
+			foundVendorBoard := false
+			for _, item := range listWire.Data.Items {
+				switch item.Name {
+				case "d04-board":
+					foundBoard = true
+					if item.Visibility != model.PluginVisibilityAll || item.VisibilityOverride != "" || item.LoadError != "" {
+						t.Fatalf("pass %d: list item d04-board = %+v", pass, item)
+					}
+				case "third-party-ws":
+					foundThirdParty = true
+					if item.LoadError == "" {
+						t.Fatalf("pass %d: third-party-ws with visibility=workspace must fail validation, got item=%+v", pass, item)
+					}
+				case "vendor-board":
+					foundVendorBoard = true
+					if !strings.Contains(item.LoadError, "/visibility") {
+						t.Fatalf("pass %d: vendor-board must keep /visibility rejection, got item=%+v", pass, item)
+					}
+				}
+			}
+			if !foundBoard || !foundThirdParty || !foundVendorBoard {
+				t.Fatalf("pass %d: foundBoard=%v foundThirdParty=%v foundVendorBoard=%v", pass, foundBoard, foundThirdParty, foundVendorBoard)
+			}
+
+			vendorDisk, err := os.ReadFile(filepath.Join(vendorBoardDir, "plugin.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(vendorDisk) != vendorBoardManifest {
+				t.Fatalf("pass %d: vendor-board plugin.json was modified: got %s, want %s", pass, string(vendorDisk), vendorBoardManifest)
+			}
+			tpDisk, err := os.ReadFile(filepath.Join(thirdPartyDir, "plugin.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(tpDisk) != thirdPartyManifest {
+				t.Fatalf("pass %d: third-party-ws plugin.json was modified: got %s", pass, string(tpDisk))
+			}
+		}
+
+		app2 := openApp()
+		verifyStartup(1, app2)
+
+		upgradedDisk, err := os.ReadFile(boardManifestPath)
+		if err != nil {
+			_ = app2.Close()
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(upgradedDisk), `"all"`) || strings.Contains(string(upgradedDisk), `"workspace"`) {
+			_ = app2.Close()
+			t.Fatalf("disk plugin.json not upgraded: %s", string(upgradedDisk))
+		}
+		var upgradedRow model.PluginPackage
+		if err := app2.database.Read().WithContext(ctx).Where("name = ?", "d04-board").First(&upgradedRow).Error; err != nil {
+			_ = app2.Close()
+			t.Fatal(err)
+		}
+		var upgradedManifest model.PluginManifest
+		if err := json.Unmarshal(upgradedRow.Manifest.Bytes(), &upgradedManifest); err != nil {
+			_ = app2.Close()
+			t.Fatal(err)
+		}
+		if upgradedManifest.Visibility != model.PluginVisibilityAll || upgradedRow.VisibilityOverride != "" {
+			_ = app2.Close()
+			t.Fatalf("db manifest.visibility=%q visibility_override=%q", upgradedManifest.Visibility, upgradedRow.VisibilityOverride)
+		}
+
+		editedDisk := strings.Replace(string(upgradedDisk), `"Legacy Ops"`, `"Legacy Ops Edited"`, 1)
+		if err := os.WriteFile(boardManifestPath, []byte(editedDisk), 0o600); err != nil {
+			_ = app2.Close()
+			t.Fatal(err)
+		}
+		reloadReq := httptest.NewRequest(http.MethodGet, "/api/v1/plugins/d04-board/board/main", nil)
+		reloadReq = reloadReq.WithContext(auth.LocalContext(reloadReq.Context()))
+		reloadRec := httptest.NewRecorder()
+		app2.http.Handler().ServeHTTP(reloadRec, reloadReq)
+		if reloadRec.Code != http.StatusOK {
+			_ = app2.Close()
+			t.Fatalf("poolless live reload GET /api/v1/plugins/d04-board/board/main = %d %s, want 200", reloadRec.Code, reloadRec.Body.String())
+		}
+		if err := app2.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		app3 := openApp()
+		t.Cleanup(func() { _ = app3.Close() })
+		verifyStartup(2, app3)
 	})
-	if err != nil || dashWrite.Status != "committed" || len(dashWrite.Items) != 1 {
-		_ = app.Close()
-		t.Fatalf("seed legacy dashboard: %+v %v", dashWrite, err)
-	}
-	migBody, _ := json.Marshal(map[string]any{"nodeID": string(dashWrite.Items[0].NodeID), "name": "d04-board"})
-	migReq := httptest.NewRequest(http.MethodPost, "/api/v1/plugins/migrate-dashboard", strings.NewReader(string(migBody)))
-	migReq.Header.Set("Content-Type", "application/json")
-	migReq = migReq.WithContext(auth.LocalContext(migReq.Context()))
-	migRec := httptest.NewRecorder()
-	app.http.Handler().ServeHTTP(migRec, migReq)
-	if migRec.Code != http.StatusCreated && migRec.Code != http.StatusOK {
-		_ = app.Close()
-		t.Fatalf("POST /api/v1/plugins/migrate-dashboard = %d %s", migRec.Code, migRec.Body.String())
-	}
-
-	boardManifestPath := filepath.Join(home, "plugins", "d04-board", "plugin.json")
-	diskBytes, err := os.ReadFile(boardManifestPath)
-	if err != nil {
-		_ = app.Close()
-		t.Fatal(err)
-	}
-	legacyDiskBytes := strings.ReplaceAll(string(diskBytes), `"all"`, `"workspace"`)
-	if !strings.Contains(legacyDiskBytes, `"workspace"`) {
-		_ = app.Close()
-		t.Fatalf("expected board plugin.json to contain visibility value: %s", string(diskBytes))
-	}
-	if err := os.WriteFile(boardManifestPath, []byte(legacyDiskBytes), 0o600); err != nil {
-		_ = app.Close()
-		t.Fatal(err)
-	}
-
-	thirdPartyDir := filepath.Join(home, "plugins", "third-party-ws")
-	if err := os.MkdirAll(thirdPartyDir, 0o755); err != nil {
-		_ = app.Close()
-		t.Fatal(err)
-	}
-	thirdPartyManifest := `{"name":"third-party-ws","version":"1.0.0","description":"Third party","visibility":"workspace","ui":{"pages":[{"id":"main","entry":"index.html","title":"Main"}]}}`
-	if err := os.WriteFile(filepath.Join(thirdPartyDir, "plugin.json"), []byte(thirdPartyManifest), 0o600); err != nil {
-		_ = app.Close()
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(thirdPartyDir, "index.html"), []byte("<h1>third-party</h1>"), 0o600); err != nil {
-		_ = app.Close()
-		t.Fatal(err)
-	}
-
-	wdb := app.database.Write().WithContext(ctx)
-	var pkgRow model.PluginPackage
-	if err := wdb.Where("name = ?", "d04-board").First(&pkgRow).Error; err != nil {
-		_ = app.Close()
-		t.Fatal(err)
-	}
-	legacyDBManifest := strings.ReplaceAll(string(pkgRow.Manifest.Bytes()), `"all"`, `"workspace"`)
-	legacyDBApproved := strings.ReplaceAll(string(pkgRow.ApprovedCapabilitiesJSON.Bytes()), `"all"`, `"workspace"`)
-	if err := wdb.Table("plugin_packages").Where("name = ?", "d04-board").Updates(map[string]any{
-		"manifest":                   legacyDBManifest,
-		"approved_capabilities_json": legacyDBApproved,
-		"visibility_override":        "workspace",
-		"digest":                     "v6-legacy-board-digest",
-		"pool_node_id":               "",
-	}).Error; err != nil {
-		_ = app.Close()
-		t.Fatal(err)
-	}
-	if err := wdb.Exec(`DELETE FROM kv_store WHERE scope = 'internal:migration' AND key = 'v7_workspace_to_library_migrated'`).Error; err != nil {
-		_ = app.Close()
-		t.Fatal(err)
-	}
-	if err := app.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg2, logs2 := newSchemaTestConfig(t, home)
-	app2, err := New(ctx, *cfg2, logs2, auth.Verifiers{})
-	if err != nil {
-		t.Fatalf("upgraded New(): %v", err)
-	}
-	t.Cleanup(func() { _ = app2.Close() })
-
-	doAdminGET := func(reqPath string) *httptest.ResponseRecorder {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, reqPath, nil)
-		req = req.WithContext(auth.LocalContext(req.Context()))
-		rec := httptest.NewRecorder()
-		app2.http.Handler().ServeHTTP(rec, req)
-		return rec
-	}
-
-	boardRec := doAdminGET("/api/v1/plugins/d04-board/board/main")
-	if boardRec.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/plugins/d04-board/board/main = %d %s, want 200", boardRec.Code, boardRec.Body.String())
-	}
-
-	detailRec := doAdminGET("/api/v1/plugins/d04-board")
-	if detailRec.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/plugins/d04-board = %d %s, want 200", detailRec.Code, detailRec.Body.String())
-	}
-	var detailWire struct {
-		Data struct {
-			Visibility         string `json:"visibility"`
-			VisibilityOverride string `json:"visibilityOverride"`
-			LoadError          string `json:"loadError"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(detailRec.Body.Bytes(), &detailWire); err != nil {
-		t.Fatal(err)
-	}
-	if detailWire.Data.Visibility != model.PluginVisibilityAll || detailWire.Data.VisibilityOverride != "" || detailWire.Data.LoadError != "" {
-		t.Fatalf("detail = %+v, want visibility=all visibilityOverride='' loadError=''", detailWire.Data)
-	}
-
-	listRec := doAdminGET("/api/v1/plugins?management=true")
-	if listRec.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/plugins?management=true = %d %s", listRec.Code, listRec.Body.String())
-	}
-	var listWire struct {
-		Data struct {
-			Items []struct {
-				Name               string `json:"name"`
-				Visibility         string `json:"visibility"`
-				VisibilityOverride string `json:"visibilityOverride"`
-				LoadError          string `json:"loadError"`
-			} `json:"items"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(listRec.Body.Bytes(), &listWire); err != nil {
-		t.Fatal(err)
-	}
-	foundBoard := false
-	foundThirdParty := false
-	for _, item := range listWire.Data.Items {
-		if item.Name == "d04-board" {
-			foundBoard = true
-			if item.Visibility != model.PluginVisibilityAll || item.VisibilityOverride != "" || item.LoadError != "" {
-				t.Fatalf("list item d04-board = %+v", item)
-			}
-		}
-		if item.Name == "third-party-ws" {
-			foundThirdParty = true
-			if item.LoadError == "" {
-				t.Fatalf("third-party-ws with visibility=workspace must fail validation, got item=%+v", item)
-			}
-		}
-	}
-	if !foundBoard || !foundThirdParty {
-		t.Fatalf("foundBoard=%v foundThirdParty=%v", foundBoard, foundThirdParty)
-	}
-
-	upgradedDisk, err := os.ReadFile(boardManifestPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(upgradedDisk), `"all"`) || strings.Contains(string(upgradedDisk), `"workspace"`) {
-		t.Fatalf("disk plugin.json not upgraded: %s", string(upgradedDisk))
-	}
-
-	var upgradedRow model.PluginPackage
-	if err := app2.database.Read().WithContext(ctx).Where("name = ?", "d04-board").First(&upgradedRow).Error; err != nil {
-		t.Fatal(err)
-	}
-	var upgradedManifest model.PluginManifest
-	if err := json.Unmarshal(upgradedRow.Manifest.Bytes(), &upgradedManifest); err != nil {
-		t.Fatal(err)
-	}
-	if upgradedManifest.Visibility != model.PluginVisibilityAll || upgradedRow.VisibilityOverride != "" {
-		t.Fatalf("db manifest.visibility=%q visibility_override=%q", upgradedManifest.Visibility, upgradedRow.VisibilityOverride)
-	}
-
-	editedDisk := strings.Replace(string(upgradedDisk), `"Legacy Ops"`, `"Legacy Ops Edited"`, 1)
-	if err := os.WriteFile(boardManifestPath, []byte(editedDisk), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	reloadRec := doAdminGET("/api/v1/plugins/d04-board/board/main")
-	if reloadRec.Code != http.StatusOK {
-		t.Fatalf("poolless live reload GET /api/v1/plugins/d04-board/board/main = %d %s, want 200", reloadRec.Code, reloadRec.Body.String())
-	}
-
-	tpDisk, err := os.ReadFile(filepath.Join(thirdPartyDir, "plugin.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(tpDisk), `"workspace"`) {
-		t.Fatalf("third-party plugin.json was unexpectedly modified: %s", string(tpDisk))
-	}
 }
