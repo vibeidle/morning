@@ -22,7 +22,7 @@ import {
   type Kind,
   type OptionOp,
 } from "@/lib/workspace-fields";
-import { readStats, sameCell, type FieldInfo, type Table } from "@/lib/workspace-rows";
+import { readRowsWindow, readStats, sameCell, type FieldInfo, type Table } from "@/lib/workspace-rows";
 import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
 import type { Problem, Receipt } from "@/lib/workspace";
 import { formatMessage } from "@/locales/format-message";
@@ -30,6 +30,7 @@ import { LocalizedError } from "@/locales/localized-error";
 import { tableFieldTerm, tableText, wt } from "@/locales/workspace";
 import { optionClasses } from "@/components/table/editor-ui";
 import { FieldIcon } from "@/components/table/field-icon";
+import { classifyTextFieldDisplay } from "@/components/table/record-page";
 import { TableSelect } from "@/components/table/table-select";
 import { ConfigInputs, LossyChangeSamples, type Tools } from "./definition";
 import type { TableSettingsSaveQueue } from "./table-settings-queue";
@@ -45,9 +46,11 @@ type OptionUsageCacheEntry = {
 
 const OPTION_USAGE_TTL_MS = 15_000;
 const optionUsageCache = new Map<string, OptionUsageCacheEntry>();
+const autoDisplayHintCache = new Map<string, { expiresAt: number; display: "long" | "short" }>();
 
 export function clearOptionUsageCache() {
   optionUsageCache.clear();
+  autoDisplayHintCache.clear();
 }
 
 function parseOptionUsageCounts(items: readonly Record<string, unknown>[], fieldID: string): Map<string, number> {
@@ -78,6 +81,7 @@ function stripConfigOptions(raw: FieldInfo["config"] | undefined): Config {
   if (!raw) return {};
   const { options: _opts, ...rest } = raw;
   return {
+    ...(rest.display !== undefined ? { display: rest.display } : {}),
     ...(rest.format !== undefined ? { format: rest.format } : {}),
     ...(rest.decimals !== undefined ? { decimals: rest.decimals } : {}),
     ...(rest.currency !== undefined ? { currency: rest.currency } : {}),
@@ -91,7 +95,7 @@ function stripConfigOptions(raw: FieldInfo["config"] | undefined): Config {
 function mergeConfigProp(
   baseTable: Table,
   fieldID: string,
-  prop: "decimals" | "currency" | "timezone",
+  prop: "display" | "decimals" | "currency" | "timezone",
   value: Config[typeof prop],
 ): Config {
   const latestField = baseTable.fields.find((entry) => entry.id === fieldID);
@@ -123,6 +127,7 @@ export type FieldConfigFormProps = {
 type ConfigDirtyKey = keyof Config;
 
 const CONFIG_DIRTY_KEYS: readonly ConfigDirtyKey[] = [
+  "display",
   "format",
   "decimals",
   "currency",
@@ -200,6 +205,7 @@ export function FieldConfigForm({
   const [deleteFieldLoading, setDeleteFieldLoading] = useState(false);
 
   const [optionUsage, setOptionUsage] = useState<Map<string, number>>();
+  const [autoDisplayHint, setAutoDisplayHint] = useState<"long" | "short">();
   const [conflictMessage, setConflictMessage] = useState<string>();
   const [error, setError] = useState<unknown>();
   const [review, setReview] = useState<{ intent: Change; impact: Impact; generation: typeof rowsKey }>();
@@ -291,6 +297,38 @@ export function FieldConfigForm({
 
   const options: FieldOption[] = field.config.options ?? [];
   const canEditOptions = !destructive && optionKind(field.kind) && completeOptions(field);
+  const needsAutoDisplayHint = !destructive && kind === "text" && (!config.display || config.display === "auto");
+
+  useEffect(() => {
+    if (!needsAutoDisplayHint) {
+      setAutoDisplayHint(undefined);
+      return;
+    }
+    const cacheKey = `${table.id}:${field.id}:${table.definitionETag}`;
+    const cached = autoDisplayHintCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      setAutoDisplayHint(cached.display);
+      return;
+    }
+    const controller = new AbortController();
+    void readRowsWindow(table, undefined, { fields: [field.id], limit: 25 }, controller.signal)
+      .then((win) => {
+        if (controller.signal.aborted) return;
+        const values = win.items.map((row) => row.values[field.id]);
+        const truncatedCount = win.items.filter((row) => row.truncatedFields?.includes(field.id)).length;
+        const probeField: FieldInfo = { ...field, config: { ...field.config, display: "auto" } };
+        const detected = classifyTextFieldDisplay(probeField, values, truncatedCount);
+        autoDisplayHintCache.set(cacheKey, {
+          expiresAt: Date.now() + OPTION_USAGE_TTL_MS,
+          display: detected,
+        });
+        setAutoDisplayHint(detected);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAutoDisplayHint(undefined);
+      });
+    return () => controller.abort();
+  }, [field, needsAutoDisplayHint, table]);
 
   useEffect(() => {
     if (!canEditOptions || options.length === 0) {
@@ -507,7 +545,7 @@ export function FieldConfigForm({
     });
   }
 
-  function commitConfigDetailInstant(prop: "decimals" | "currency" | "timezone", nextConfig: Config) {
+  function commitConfigDetailInstant(prop: "display" | "decimals" | "currency" | "timezone", nextConfig: Config) {
     if (!saveQueue || destructive) return;
     const prevVal = field.config[prop];
     const submittedVal = nextConfig[prop];
@@ -929,7 +967,9 @@ export function FieldConfigForm({
           set={handleConfigChange}
           currentTablePath={table.path}
           disabled={tools.busy}
+          autoDisplayHint={autoDisplayHint}
           onFormatCommit={saveQueue ? commitNumberFormatGrouped : undefined}
+          onDisplayCommit={saveQueue ? (nextCfg) => commitConfigDetailInstant("display", nextCfg) : undefined}
           onDetailBlur={saveQueue ? commitConfigDetailInstant : undefined}
         />
       </div>

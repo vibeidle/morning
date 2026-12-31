@@ -4957,6 +4957,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/files/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update workspace node metadata
+         * @description Update description and/or tags on a document, directory, or table without changing revision or updatedAt. Refreshes lexical search index in the same transaction. Administrator only.
+         */
+        patch: operations["updateWorkspaceNodeMeta"];
+        trace?: never;
+    };
     "/api/v1/workspace/files/move": {
         parameters: {
             query?: never;
@@ -5006,7 +5026,7 @@ export interface paths {
         };
         /**
          * List workspace nodes or name matches
-         * @description List Library nodes with optional case-insensitive substring filter, kind filter, sort order, and nodeID cursor without reading document bodies. Requires administrator authority or an API key with workspaceRead (instance links are denied).
+         * @description List Library nodes with optional case-insensitive substring filter, kind filter, tag filter (repeatable AND), sort order, and nodeID cursor without reading document bodies. Requires administrator authority or an API key with workspaceRead (instance links are denied).
          */
         get: operations["listWorkspaceNodeNameMatches"];
         put?: never;
@@ -5031,6 +5051,26 @@ export interface paths {
          * @description Requires administrator authority or an API key with workspaceRead (instance links are denied). Plain lexical text matches all terms within one object, including across indexed fields or fragments. Administrators search documents, explicitly selected row text, table descriptions, dashboards, and authorized catalog and plugin documentation; non-administrators with workspaceRead search only document, row, table, and dashboard categories (requesting catalog or plugin returns 403). Source messages and credentials are excluded. Restrictions precede native ranking and bidirectional object paging. Corpus or analyzer changes invalidate cursors. Reads have a five-second deadline and explicit budget errors; no candidate truncation is labeled complete. Offline sources without backups remain unreadable; a source without a search tool permits only an explicitly bounded scan.
          */
         post: operations["searchWorkspaceContent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get workspace summary
+         * @description Return document/table counts and sorted tag usage counts for Library navigation. Requires administrator authority or an API key with workspaceRead.
+         */
+        get: operations["getWorkspaceSummary"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7853,6 +7893,13 @@ export interface components {
             mimeType?: string;
             /** @description Name is the original name. */
             name?: string;
+            /** @description OriginChannelID records the source Channel for archived Channel media. */
+            originChannelID?: string;
+            /**
+             * @description OriginKind records immutable upload/archive provenance ("local", "channel", or omitted when unknown).
+             * @enum {string}
+             */
+            originKind?: "local" | "channel";
             /** @description Ref is the stable file reference (media://file_ID). */
             ref?: string;
             /** @description Size is the byte count. */
@@ -14551,6 +14598,18 @@ export interface components {
             /** @description Message is an optional result description. */
             message?: string;
         };
+        "http.SuccessResp-http_WorkspaceSummaryResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.WorkspaceSummaryResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
         "http.SuccessResp-http_WorkspaceWriteResp": {
             /**
              * @description Code is "ok" on success.
@@ -14713,6 +14772,11 @@ export interface components {
         "http.TableConfigInput": {
             currency?: string;
             decimals?: number;
+            /**
+             * @description Display selects text field record-detail layout: auto (default), long, or short.
+             * @enum {string}
+             */
+            display?: "auto" | "long" | "short";
             format?: string;
             multiple?: boolean;
             options?: components["schemas"]["http.TableNewOption"][];
@@ -14742,6 +14806,7 @@ export interface components {
             op: "count";
         };
         "http.TableCreateReq": {
+            description?: string;
             fields?: components["schemas"]["http.TableFieldInput"][];
             /** @description FullText selects fields for row search. Omit it to select all text fields, or send [] to select none. */
             fullText?: string[];
@@ -14818,6 +14883,8 @@ export interface components {
         "http.TableFieldConfigResp": {
             currency?: string;
             decimals?: number;
+            /** @enum {string} */
+            display?: "auto" | "long" | "short";
             format?: string;
             multiple?: boolean;
             options?: components["schemas"]["http.TableOptionResp"][];
@@ -15083,6 +15150,7 @@ export interface components {
             autoIndexes?: components["schemas"]["http.TableAutoIndexResp"][];
             defaultView: components["schemas"]["http.ViewReadResp"];
             definitionETag: string;
+            description?: string;
             fields: components["schemas"]["http.TableFieldInfoResp"][];
             fullText: string[];
             id: string;
@@ -15117,6 +15185,7 @@ export interface components {
             };
         };
         "http.TableSettingsReq": {
+            description?: string;
             fullText?: string[];
             ifDefinitionETag: string;
             indexes?: components["schemas"]["http.TableIndexResp"][];
@@ -16025,6 +16094,7 @@ export interface components {
             requestID?: string;
         };
         "http.WorkspaceNodeMatchResp": {
+            description?: string;
             itemCount?: number;
             kind: string;
             name: string;
@@ -16032,8 +16102,15 @@ export interface components {
             parentID?: string;
             path: string;
             sizeBytes?: number;
+            tags?: string[];
             /** Format: date-time */
             updatedAt?: string;
+        };
+        "http.WorkspaceNodeMetaReq": {
+            description?: string;
+            nodeID?: string;
+            path?: string;
+            tags?: string[];
         };
         "http.WorkspaceNodeResp": {
             /** @description Content contains displayed Markdown or DashboardSpec JSON, including an empty document. */
@@ -16045,6 +16122,8 @@ export interface components {
             createdAt?: string;
             /** @description Definition is a bounded logical table description. */
             definition?: components["schemas"]["http.TableReadResp"];
+            /** @description Description is an optional summary shared across all node kinds. */
+            description?: string;
             /** @description ETag guards the displayed representation. Omitted for document and dashboard entries in directory listings; read the node first before writing. */
             etag?: string;
             /** @description ID is stable across moves. */
@@ -16061,6 +16140,8 @@ export interface components {
             refs?: components["schemas"]["http.WorkspaceRefsResp"];
             /** @description SizeBytes is the UTF-8 byte length of stored content for document and dashboard nodes. */
             sizeBytes?: number;
+            /** @description Tags holds normalized tag labels for this node. */
+            tags?: string[];
             /**
              * Format: date-time
              * @description UpdatedAt records last modification time.
@@ -16175,6 +16256,19 @@ export interface components {
         };
         "http.WorkspaceSubtreeSampleResp": {
             kind: string;
+            name: string;
+        };
+        "http.WorkspaceSummaryCountsResp": {
+            all: number;
+            document: number;
+            table: number;
+        };
+        "http.WorkspaceSummaryResp": {
+            counts: components["schemas"]["http.WorkspaceSummaryCountsResp"];
+            tags: components["schemas"]["http.WorkspaceTagCountResp"][];
+        };
+        "http.WorkspaceTagCountResp": {
+            count: number;
             name: string;
         };
         "http.WorkspaceTargetReq": {
@@ -24235,6 +24329,10 @@ export interface operations {
                 keyword?: string;
                 /** @description Media kind filter */
                 kind?: "image" | "video" | "audio" | "document" | "other";
+                /** @description Origin provenance filter */
+                source?: "local" | "channel" | "unknown";
+                /** @description Filter archived Channel media by source Channel ID */
+                originChannelID?: string;
             };
             header?: never;
             path?: never;
@@ -37395,6 +37493,39 @@ export interface operations {
             };
         };
     };
+    updateWorkspaceNodeMeta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Metadata update parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.WorkspaceNodeMetaReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceNodeResp"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
     workspaceMove: {
         parameters: {
             query?: never;
@@ -37531,6 +37662,8 @@ export interface operations {
                 q?: string;
                 /** @description Optional node kind filter */
                 kind?: "directory" | "document" | "table" | "dashboard";
+                /** @description Repeatable tag filter (AND semantics) */
+                tag?: string[];
                 /** @description Sort order (defaults to updated_desc when nameContains is empty) */
                 sort?: "updated_desc" | "name_asc";
                 /** @description Exclusive last returned nodeID cursor */
@@ -37614,6 +37747,34 @@ export interface operations {
                 };
             };
             /** @description Search deadline, budget or storage error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    getWorkspaceSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceSummaryResp"];
+                };
+            };
             default: {
                 headers: {
                     [name: string]: unknown;

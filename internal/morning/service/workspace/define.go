@@ -386,6 +386,17 @@ func (p *fieldPlan) publish(result *model.WorkspaceWriteResult) error {
 			}
 		}
 	}
+	descChanged := p.descriptionSet && p.description != p.node.Description
+	if descChanged {
+		tags := p.node.Tags
+		if len(tags.Bytes()) == 0 {
+			tags, _ = sqltype.ParseJSON([]byte("[]"))
+		}
+		if err := p.unit.UpdateNodeMeta(p.node.ID, p.description, tags); err != nil {
+			return err
+		}
+		p.node.Description = p.description
+	}
 	if p.definitionChanged {
 		d := p.current.definition
 		var err error
@@ -422,11 +433,15 @@ func (p *fieldPlan) publish(result *model.WorkspaceWriteResult) error {
 		if err := p.unit.TouchWorkspaceTable(next.ID()); err != nil {
 			return err
 		}
+	} else if descChanged {
+		if err := indexTableDescription(p.unit.WorkspaceTx, old); err != nil {
+			return err
+		}
 	}
 	for i, step := range p.steps {
 		item := &result.Items[i]
 		item.Status = "unchanged"
-		if step.changed && (p.definitionChanged || p.rewritten) {
+		if step.changed && (p.definitionChanged || p.rewritten || descChanged) {
 			item.Status = "applied"
 		}
 		item.Action, item.NodeID, item.FieldID, item.DefinitionETag, item.OptionIDs = step.action, old.ID(), step.to.ID, tag, step.optionIDs

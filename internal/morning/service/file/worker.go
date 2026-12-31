@@ -78,6 +78,8 @@ func (s *Service) initFile(file *model.File) error {
 	}
 	file.Role = model.FileRoleManaged
 	file.ChannelID = ""
+	file.OriginKind = model.FileOriginLocal
+	file.OriginChannelID = ""
 	file.InstanceID = s.instanceID
 	now := sqltype.NormalizeTime(time.Now())
 	if file.CreatedAt.IsZero() {

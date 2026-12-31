@@ -311,7 +311,7 @@ func (p *fieldPlan) blocker(err error, row base.WorkspaceRowID) error {
 			issue.FieldPath = string(step.at.AppendToken(member))
 			break
 		}
-		if step.action == "tableSettings" && slices.Contains([]string{"indexes", "fullText", "primary", "name"}, parts[0]) {
+		if step.action == "tableSettings" && slices.Contains([]string{"indexes", "fullText", "primary", "name", "description"}, parts[0]) {
 			issue.OperationIndex = new(index)
 			issue.FieldPath = string(step.at) + issue.FieldPath
 			break

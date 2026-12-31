@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FilePreviewDrawer } from "@/components/files/file-preview-drawer";
+import { FilePreviewDrawer, fileOriginLabel } from "@/components/files/file-preview-drawer";
 import type { FileItem } from "@/lib/api";
 import { filesText } from "@/locales/files";
 import { chooseLocale } from "@/locales/locale-state";
@@ -99,4 +99,33 @@ it("omits global delete controls when onDelete is not provided and supports onRe
   );
   expect(screen.getByText(filesText.missingFilePreview)).toBeTruthy();
   expect(screen.queryByRole("button", { name: filesText.deleteMenu })).toBeNull();
+});
+
+it("resolves fileOriginLabel for local, channel, and legacy unknown rows and displays image pixel dimensions on load", () => {
+  const channels = [{ id: "ch_feishu", name: "Feishu Ops", platform: "feishu" }] as never;
+  expect(fileOriginLabel({ originKind: "local" }, channels)).toBe(filesText.sourceLocal);
+  expect(fileOriginLabel({ originKind: "channel", originChannelID: "ch_feishu" }, channels)).toBe("Feishu Ops");
+  expect(fileOriginLabel({ originKind: "" }, channels)).toBe(filesText.sourceUnknown);
+  expect(fileOriginLabel({}, channels)).toBe(filesText.sourceUnknown);
+
+  const imgFile: FileItem = {
+    id: "file_img_dim",
+    name: "banner.png",
+    ext: ".png",
+    mimeType: "image/png",
+    size: 4096,
+    status: "success",
+    originKind: "channel",
+    originChannelID: "ch_feishu",
+    createdAt: "2026-12-31T08:00:00Z",
+  };
+  render(<FilePreviewDrawer file={imgFile} channels={channels} onClose={() => {}} />);
+
+  expect(screen.getByText("Feishu Ops")).toBeTruthy();
+  const img = screen.getByRole("img", { name: "banner.png" });
+  Object.defineProperty(img, "naturalWidth", { configurable: true, value: 1920 });
+  Object.defineProperty(img, "naturalHeight", { configurable: true, value: 1080 });
+  fireEvent.load(img);
+  expect(screen.getByText("1920 × 1080")).toBeTruthy();
+  expect(screen.getByText(filesText.dimensions)).toBeTruthy();
 });

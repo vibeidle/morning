@@ -14,10 +14,22 @@ import (
 func indexTableDescription(tx *db.WorkspaceTx, t *table.Snapshot) error {
 	d := t.Definition()
 	title := d.Name
-	if node, err := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: t.ID()}}); err == nil && node.Name != "" {
-		title = node.Name
+	var description string
+	var tags []string
+	if node, err := tx.Node(model.WorkspaceTarget{Ref: &model.WorkspaceBinding{NodeID: t.ID()}}); err == nil {
+		if node.Name != "" {
+			title = node.Name
+		}
+		description = node.Description
+		tags = model.DecodeWorkspaceTags(node.Tags)
 	}
 	fields := map[string]string{"name": title}
+	if description != "" {
+		fields["description"] = description
+	}
+	if len(tags) > 0 {
+		fields["tags"] = strings.Join(tags, " ")
+	}
 	for _, f := range d.Fields {
 		fields[string(f.ID)] = strings.TrimSuffix(f.Name+"\n"+f.Description, "\n")
 	}

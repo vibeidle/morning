@@ -18,6 +18,7 @@ type TableRead struct {
 	ID             base.WorkspaceNodeID    `json:"id"`
 	Path           string                  `json:"path"`
 	Name           string                  `json:"name"`
+	Description    string                  `json:"description,omitempty"`
 	Fields         []TableFieldInfo        `json:"fields"`
 	Primary        *base.WorkspaceFieldID  `json:"primary"`
 	Indexes        []TableIndex            `json:"indexes"`

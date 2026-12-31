@@ -45,6 +45,8 @@ type fieldPlan struct {
 	next                        *table.Snapshot
 	definition                  model.TableDefinition
 	rename                      string
+	descriptionSet              bool
+	description                 string
 	steps                       []fieldStep
 	insertions                  []ViewInsertion
 	primary                     string
@@ -352,7 +354,7 @@ func (p *fieldPlan) addStep(op model.TableFieldOp, index int) error {
 			return err
 		}
 		oldPrimary := p.primary
-		var renamed bool
+		var renamed, descChanged bool
 		if op.Name != nil {
 			newName := table.NormalizeName(*op.Name)
 			if strings.ContainsRune(newName, '/') {
@@ -361,6 +363,15 @@ func (p *fieldPlan) addStep(op model.TableFieldOp, index int) error {
 			p.rename = newName
 			renamed = newName != p.node.Name
 			p.definition.Name = newName
+		}
+		if op.Description != nil {
+			normalized, err := NormalizeNodeDescription(*op.Description)
+			if err != nil {
+				return fieldFailure(at.AppendToken("description"), err.Error())
+			}
+			p.descriptionSet = true
+			p.description = normalized
+			descChanged = normalized != p.node.Description
 		}
 		if op.Primary != nil {
 			p.primary = ""
@@ -408,7 +419,7 @@ func (p *fieldPlan) addStep(op model.TableFieldOp, index int) error {
 		if err != nil {
 			return err
 		}
-		step.changed = oldPrimary != p.primary || !bytes.Equal(prior, next) || renamed
+		step.changed = oldPrimary != p.primary || !bytes.Equal(prior, next) || renamed || descChanged
 	case "dropTable":
 		step.changed = true
 	}
@@ -444,6 +455,9 @@ func (p *fieldPlan) addStep(op model.TableFieldOp, index int) error {
 	return nil
 }
 
+// sameNonOptionConfig compares field config properties relevant to search indexing and option append checks.
+// Display is intentionally excluded: it only controls frontend record detail layout and has no effect on
+// full-text indexing, avoiding a full-table rescan when toggling text field display mode.
 func sameNonOptionConfig(a, b model.TableFieldConfig) bool {
 	return a.Format == b.Format &&
 		bytes.Equal(a.Decimals, b.Decimals) &&

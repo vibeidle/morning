@@ -1100,7 +1100,9 @@ export function ConfigInputs({
   set,
   currentTablePath,
   disabled = false,
+  autoDisplayHint,
   onFormatCommit,
+  onDisplayCommit,
   onDetailBlur,
 }: {
   kind: string;
@@ -1108,9 +1110,43 @@ export function ConfigInputs({
   set: (value: Config) => void;
   currentTablePath?: string;
   disabled?: boolean;
+  autoDisplayHint?: "long" | "short";
   onFormatCommit?: (next: Config) => void;
+  onDisplayCommit?: (next: Config) => void;
   onDetailBlur?: (prop: "decimals" | "currency" | "timezone", next: Config) => void;
 }) {
+  if (kind === "text") {
+    const autoLabel = autoDisplayHint
+      ? formatMessage(tableText("TextDisplayAutoCurrent"), {
+          current: tableText(autoDisplayHint === "long" ? "TextDisplayLongBadge" : "TextDisplayShortBadge"),
+        })
+      : tableText("TextDisplayAuto");
+    return (
+      <div className="grid gap-3">
+        <Field label={tableText("TextDisplayMode")}>
+          {({ id }) => (
+            <TableSelect
+              id={id}
+              aria-label={tableText("TextDisplayMode")}
+              value={config.display || "auto"}
+              disabled={disabled}
+              options={[
+                { value: "auto", label: autoLabel },
+                { value: "long", label: tableText("TextDisplayLong") },
+                { value: "short", label: tableText("TextDisplayShort") },
+              ]}
+              onChange={(nextDisplay) => {
+                const normalized = nextDisplay === "long" || nextDisplay === "short" ? nextDisplay : "auto";
+                const nextConfig: Config = { ...config, display: normalized };
+                set(nextConfig);
+                onDisplayCommit?.(nextConfig);
+              }}
+            />
+          )}
+        </Field>
+      </div>
+    );
+  }
   if (kind === "number")
     return (
       <div className="grid gap-3">

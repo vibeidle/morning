@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
-import { Field, Input, Switch } from "@/components/ui/form";
+import { Field, Input, Switch, Textarea } from "@/components/ui/form";
 import { client, errorMessage } from "@/lib/api";
 import { cn, formatRelative } from "@/lib/utils";
 import { parentPath, requestID, type Receipt } from "@/lib/workspace";
@@ -65,6 +65,7 @@ function viewLayoutIcon(layout: string | undefined) {
 
 type DirtyFlags = {
   name: boolean;
+  description: boolean;
   primary: boolean;
   indexes: boolean;
   fullText: boolean;
@@ -72,6 +73,7 @@ type DirtyFlags = {
 
 const CLEAN_DIRTY_FLAGS: DirtyFlags = {
   name: false,
+  description: false,
   primary: false,
   indexes: false,
   fullText: false,
@@ -128,7 +130,9 @@ export function TableSettings({
   const initial = useMemo(() => parseInitialSelection(initialTab), [initialTab]);
   const [tab, setTab] = useState<TableSettingsTab>(initial.tab);
 
+  const serverDescription = table.description ?? "";
   const [name, setName] = useState(table.name);
+  const [description, setDescription] = useState(serverDescription);
   const [primary, setPrimary] = useState<string | null>(table.primary);
   const [indexes, setIndexes] = useState(table.indexes);
   const [fullText, setFullText] = useState(table.fullText);
@@ -136,6 +140,8 @@ export function TableSettings({
 
   const nameRef = useRef(name);
   nameRef.current = name;
+  const descriptionRef = useRef(description);
+  descriptionRef.current = description;
   const primaryRef = useRef(primary);
   primaryRef.current = primary;
   const indexesRef = useRef(indexes);
@@ -206,10 +212,15 @@ export function TableSettings({
 
   const syncedDefinitionETagRef = useRef(table.definitionETag);
   useEffect(() => {
+    if (!dirtyRef.current.description) setDescription(serverDescription);
+  }, [serverDescription]);
+
+  useEffect(() => {
     if (syncedDefinitionETagRef.current === table.definitionETag) return;
     syncedDefinitionETagRef.current = table.definitionETag;
     const liveIDs = new Set(table.fields.map((field) => field.id));
     if (!dirtyRef.current.name) setName(table.name);
+    if (!dirtyRef.current.description) setDescription(table.description ?? "");
     if (!dirtyRef.current.primary) {
       setPrimary(table.primary);
     } else if (primaryRef.current && !liveIDs.has(primaryRef.current)) {
@@ -234,6 +245,7 @@ export function TableSettings({
 
   const liveFieldIDs = useMemo(() => new Set(table.fields.map((field) => field.id)), [table.fields]);
   const effectiveName = dirty.name ? name : table.name;
+  const effectiveDescription = dirty.description ? description : serverDescription;
   const effectivePrimary = dirty.primary && (!primary || liveFieldIDs.has(primary)) ? primary : table.primary;
   const effectiveIndexes = useMemo(
     () => (dirty.indexes ? sanitizeIndexesDraft(indexes, table.fields) : table.indexes),
@@ -300,6 +312,49 @@ export function TableSettings({
             readServerValue: (latest) => latest.name,
             execute: (etag, reqID) =>
               unwrapWorkspace<Receipt>(tableSettingsRequest(table.id, etag, { name: previousName }, reqID)),
+            onConflict: (_latest, message) => setInlineConflict(message || ""),
+            onError: (message) => setInlineError(message),
+          });
+        });
+      },
+      onConflict: (_latest, message) => setInlineConflict(message || ""),
+      onError: (message) => setInlineError(message),
+    });
+  }
+
+  function commitTableDescriptionInstant() {
+    const trimmed = effectiveDescription.trim();
+    const prevDesc = serverDescription;
+    if (trimmed === prevDesc.trim()) {
+      setDescription(prevDesc);
+      setDirty((prev) => ({ ...prev, description: false }));
+      return;
+    }
+    setInlineConflict(undefined);
+    setInlineError(undefined);
+    saveQueue.enqueue<string>({
+      key: "table:description",
+      baseline: prevDesc,
+      readServerValue: (latest) => latest.description ?? "",
+      execute: (etag, reqID) =>
+        unwrapWorkspace<Receipt>(tableSettingsRequest(table.id, etag, { description: trimmed }, reqID)),
+      onCommitted: () => {
+        if (descriptionRef.current.trim() === trimmed) {
+          setDescription(trimmed);
+          setDirty((prev) => ({ ...prev, description: false }));
+        }
+        if (queryClient) {
+          void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+          void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
+          void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
+        }
+        showUndoControl(() => {
+          saveQueue.enqueueUndo<string>({
+            key: "table:description:undo",
+            expectedCurrentValue: trimmed,
+            readServerValue: (latest) => latest.description ?? "",
+            execute: (etag, reqID) =>
+              unwrapWorkspace<Receipt>(tableSettingsRequest(table.id, etag, { description: prevDesc }, reqID)),
             onConflict: (_latest, message) => setInlineConflict(message || ""),
             onError: (message) => setInlineError(message),
           });
@@ -591,7 +646,7 @@ export function TableSettings({
                   aria-labelledby="table-settings-tab-general"
                   className="p-5"
                 >
-                  <div className="grid items-start gap-6 @min-[580px]/settings-main:grid-cols-[minmax(0,1fr)_220px]">
+                  <div className="grid items-start gap-6 @min-[580px]/settings-main:grid-cols-[minmax(0,1fr)_264px]">
                     <div className="grid gap-4">
                       <Field label={wt("Name")}>
                         {({ id }) => (
@@ -610,6 +665,31 @@ export function TableSettings({
                               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                                 event.preventDefault();
                                 commitTableNameInstant();
+                              }
+                            }}
+                          />
+                        )}
+                      </Field>
+
+                      <Field label={wt("TableDescriptionLabel")}>
+                        {({ id }) => (
+                          <Textarea
+                            id={id}
+                            rows={3}
+                            aria-label={wt("TableDescriptionLabel")}
+                            placeholder={wt("TableDescriptionPlaceholder")}
+                            value={effectiveDescription}
+                            disabled={tools.busy}
+                            onChange={(event) => {
+                              const nextDesc = event.target.value;
+                              setDescription(nextDesc);
+                              setDirty((prev) => ({ ...prev, description: nextDesc !== serverDescription }));
+                            }}
+                            onBlur={commitTableDescriptionInstant}
+                            onKeyDown={(event) => {
+                              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+                                event.preventDefault();
+                                commitTableDescriptionInstant();
                               }
                             }}
                           />
@@ -656,23 +736,64 @@ export function TableSettings({
                       </Field>
                     </div>
 
-                    <aside className="grid gap-2.5 rounded-card border border-border-subtle bg-sidebar/60 p-3.5 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-muted-foreground">{wt("SettingsTabFields")}</span>
-                        <span className="font-mono font-medium tabular-nums text-foreground">{table.fields.length}</span>
+                    <aside
+                      data-agent-schema-preview=""
+                      aria-label={wt("TableAgentSchemaPreview")}
+                      className="grid gap-2.5 rounded-card border border-border-subtle bg-sidebar/60 p-3.5 text-xs"
+                    >
+                      <div className="grid gap-0.5">
+                        <span className="text-[11px] font-semibold tracking-wide text-foreground">
+                          {wt("TableAgentSchemaPreview")}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {wt("TableAgentSchemaHint")}
+                        </span>
                       </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-muted-foreground">{wt("SettingsTabViews")}</span>
-                        <span className="font-mono font-medium tabular-nums text-foreground">{table.views.length}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-muted-foreground">{wt("FullText")}</span>
-                        <span className="font-mono font-medium tabular-nums text-foreground">{effectiveFullText.length}</span>
-                      </div>
-                      <div className="border-t border-border-subtle pt-2">
-                        <p className="truncate font-mono text-[11px] text-muted-foreground" title={table.path}>
+
+                      <div className="rounded-control border border-border-subtle bg-background p-2.5 font-mono text-[11px] leading-[1.5] text-foreground">
+                        <div className="truncate font-semibold">{effectiveName}</div>
+                        <div className="truncate text-muted-foreground" title={table.path}>
                           {table.path}
-                        </p>
+                        </div>
+                        {effectiveDescription.trim() && (
+                          <p className="mt-1.5 line-clamp-3 font-sans text-[11px] leading-4 text-muted-foreground whitespace-pre-wrap">
+                            {effectiveDescription.trim()}
+                          </p>
+                        )}
+                        <div className="mt-2 grid gap-1 border-t border-border-subtle pt-2">
+                          {table.fields.slice(0, 6).map((field) => (
+                            <div key={field.id} className="flex items-baseline justify-between gap-2">
+                              <span className="min-w-0 truncate">
+                                {field.name}
+                                {field.id === effectivePrimary ? "*" : ""}
+                              </span>
+                              <span className="shrink-0 text-[10px] text-faint">
+                                {field.kind}
+                                {field.kind === "text" && field.config.display && field.config.display !== "auto"
+                                  ? `:${field.config.display}`
+                                  : ""}
+                              </span>
+                            </div>
+                          ))}
+                          {table.fields.length > 6 && (
+                            <div className="text-[10px] text-faint">+{table.fields.length - 6}</div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid gap-1.5 border-t border-border-subtle pt-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground">{wt("SettingsTabFields")}</span>
+                          <span className="font-mono font-medium tabular-nums text-foreground">{table.fields.length}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground">{wt("SettingsTabViews")}</span>
+                          <span className="font-mono font-medium tabular-nums text-foreground">{table.views.length}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground">{wt("FullText")}</span>
+                          <span className="font-mono font-medium tabular-nums text-foreground">{effectiveFullText.length}</span>
+                        </div>
                       </div>
                     </aside>
                   </div>

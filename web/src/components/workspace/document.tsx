@@ -1,5 +1,7 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
-import { ChevronDown, ChevronUp, Code, Download, Info, ListTree, Search, X } from "lucide-react";
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { ChevronDown, ChevronUp, Code, Download, Info, ListTree, Plus, Search, X } from "lucide-react";
+import { toast } from "sonner";
 import { useEvidencePeek } from "@/components/evidence-peek";
 import type { PageHeader } from "@/components/layout/page";
 import Markdown, { evidenceMessageURI, resolveDocumentLink } from "@/components/markdown";
@@ -19,8 +21,10 @@ import {
   type WorkspaceNode,
   type Receipt,
 } from "@/lib/workspace";
+import { updateWorkspaceNodeMeta, workspaceKeys } from "@/lib/workspace-listing";
 import { formatMessage } from "@/locales/format-message";
 import { shellText as t } from "@/locales/workspace";
+import { NodeTagPill, NodeTagPopover } from "./node-tag-popover";
 import { useWorkspaceWrite, WriteView } from "./write";
 import { extractDocumentHeadings, markdownRoundTrips } from "@/lib/markdown-roundtrip";
 
@@ -106,9 +110,49 @@ export function DocumentEditor({
   const [confirmLoadLatestOpen, setConfirmLoadLatestOpen] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
   const [activeHeadingID, setActiveHeadingID] = useState<string>("");
+  const queryClient = useContext(QueryClientContext);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [titleError, setTitleError] = useState("");
+  const [metaTags, setMetaTags] = useState<string[]>(() => node.tags ?? []);
+  const [metaDescription, setMetaDescription] = useState<string>(() => node.description ?? "");
+  const [savingMetaDesc, setSavingMetaDesc] = useState(false);
+  const lastMetaNodeIDRef = useRef(node.id);
+  const savedMetaDescRef = useRef(node.description ?? "");
+  useEffect(() => {
+    if (lastMetaNodeIDRef.current !== node.id) {
+      lastMetaNodeIDRef.current = node.id;
+      setMetaTags(node.tags ?? []);
+      setMetaDescription(node.description ?? "");
+      savedMetaDescRef.current = node.description ?? "";
+      return;
+    }
+    setMetaTags(node.tags ?? []);
+    if (metaDescription === savedMetaDescRef.current) {
+      setMetaDescription(node.description ?? "");
+    }
+    savedMetaDescRef.current = node.description ?? "";
+  }, [node.id, node.tags, node.description]);
+
+  const commitMetaDescription = async () => {
+    if (locked || savingMetaDesc || !node.id) return;
+    const normalized = metaDescription.trim();
+    if (normalized === savedMetaDescRef.current) return;
+    setSavingMetaDesc(true);
+    try {
+      const updated = await updateWorkspaceNodeMeta({ nodeID: node.id, description: normalized });
+      savedMetaDescRef.current = updated.description ?? normalized;
+      setMetaDescription(savedMetaDescRef.current);
+      if (queryClient) {
+        void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+        void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
+      }
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSavingMetaDesc(false);
+    }
+  };
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findActiveIndex, setFindActiveIndex] = useState(0);
@@ -710,6 +754,74 @@ export function DocumentEditor({
                 {node.updatedAt && <span aria-hidden className="text-faint">·</span>}
                 <span>{formatMessage(t("DocWordCount"), { count: wordCount })}</span>
               </div>
+              {(!locked || metaTags.length > 0 || metaDescription) && (
+                <div data-doc-meta-strip="" className="flex flex-col gap-1.5 pt-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {metaTags.map((tag) => (
+                      <NodeTagPill
+                        key={tag}
+                        tag={tag}
+                        onRemove={
+                          !locked && node.id
+                            ? () => {
+                                const nextTags = metaTags.filter((item) => item !== tag);
+                                setMetaTags(nextTags);
+                                void updateWorkspaceNodeMeta({ nodeID: node.id, tags: nextTags })
+                                  .then((updated) => {
+                                    setMetaTags(updated.tags ?? nextTags);
+                                    if (queryClient) {
+                                      void queryClient.invalidateQueries({ queryKey: workspaceKeys.summary() });
+                                      void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+                                      void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
+                                    }
+                                  })
+                                  .catch((err) => toast.error(errorMessage(err)));
+                              }
+                            : undefined
+                        }
+                      />
+                    ))}
+                    {!locked && node.id && (
+                      <NodeTagPopover
+                        nodeID={node.id}
+                        tags={metaTags}
+                        onSaved={setMetaTags}
+                        trigger={
+                          <button
+                            type="button"
+                            aria-label={t("LibraryEditTags")}
+                            className="inline-flex h-5 items-center gap-1 rounded-pill border border-dashed border-border px-2 text-[11px] text-muted-foreground transition-colors hover:border-border-subtle hover:bg-hover hover:text-foreground"
+                          >
+                            <Plus className="size-3" aria-hidden />
+                            <span>{t("LibraryNoTags")}</span>
+                          </button>
+                        }
+                      />
+                    )}
+                  </div>
+                  {!locked && node.id ? (
+                    <input
+                      type="text"
+                      aria-label={t("LibrarySummaryLabel")}
+                      placeholder={t("LibrarySummaryPlaceholder")}
+                      value={metaDescription}
+                      disabled={savingMetaDesc}
+                      onChange={(e) => setMetaDescription(e.target.value)}
+                      onBlur={() => void commitMetaDescription()}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing) return;
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      className="h-7 w-full rounded-control bg-transparent px-1.5 text-xs text-muted-foreground transition-colors outline-none placeholder:text-faint hover:bg-hover/60 focus:bg-muted/60 focus:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                    />
+                  ) : metaDescription ? (
+                    <p className="text-xs text-muted-foreground">{metaDescription}</p>
+                  ) : null}
+                </div>
+              )}
             </header>
 
             {guarded && <p role="status" className="rounded-card border bg-muted p-3 text-sm">{t("RoundTripNotice")}</p>}

@@ -108,6 +108,19 @@ describe("Dual-Pane TableSettings, Unified FieldInspector & SaveQueue", () => {
 
     vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
       const body = (options as { body: Record<string, unknown> }).body;
+      if (String(path).includes("/rows/window")) {
+        return ok({
+          kind: "rows",
+          tableID: initialTable.id,
+          definitionETag: initialTable.definitionETag,
+          fields: initialTable.fields
+            .filter((f) => ((body.fields as string[] | undefined) ?? []).includes(f.id))
+            .map((f) => ({ id: f.id, name: f.name, kind: f.kind })),
+          items: [],
+          offset: 0,
+          hasMore: false,
+        });
+      }
       if (String(path).includes("/rows/query")) {
         return ok({
           kind: "aggregate",
@@ -1264,5 +1277,125 @@ describe("TableSettingsSaveQueue", () => {
       currency: "EUR",
       decimals: 3,
     });
+  });
+
+  it("Wave 2: edits table description with live Agent schema preview and configures text field display mode", async () => {
+    const user = userEvent.setup();
+    let serverTable: Table = {
+      ...makeSettingsTable(),
+      description: "Initial customer orders ledger",
+    };
+    const patchCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+
+    vi.spyOn(client, "GET").mockImplementation(async () => ok(structuredClone(serverTable)));
+    vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
+      const body = (options as { body: Record<string, unknown> }).body;
+      if (String(path).includes("/rows/window")) {
+        const reqFields = (body.fields as string[] | undefined) ?? ["fld_notes"];
+        return ok({
+          kind: "rows",
+          tableID: serverTable.id,
+          definitionETag: serverTable.definitionETag,
+          fields: serverTable.fields
+            .filter((f) => reqFields.includes(f.id))
+            .map((f) => ({ id: f.id, name: f.name, kind: f.kind })),
+          items: [
+            {
+              rowID: "r1",
+              etag: "e1",
+              values: { fld_notes: "Long paragraph ".repeat(16) },
+            },
+          ],
+          offset: 0,
+          hasMore: false,
+        });
+      }
+      return ok({ kind: "aggregate", items: [], pagination: { has_more_before: false, has_more_after: false } });
+    });
+
+    vi.spyOn(client, "PATCH").mockImplementation(async (path, options) => {
+      const body = (options as { body: Record<string, unknown> }).body;
+      patchCalls.push({ path: String(path), body });
+      if (String(path) === "/api/v1/workspace/tables/{id}") {
+        if (typeof body.description === "string") {
+          serverTable = { ...serverTable, description: body.description };
+        }
+        return ok({
+          requestID: String(body.requestID ?? "req_desc"),
+          status: "committed",
+          committed: true,
+          items: [{ action: "tableSettings", nodeID: serverTable.id, definitionETag: serverTable.definitionETag, status: "applied" }],
+        });
+      }
+      if (String(path) === "/api/v1/workspace/tables/{id}/fields/{fid}") {
+        const fid = String((options as { params: { path: { fid: string } } }).params.path.fid);
+        const nextETag = "d2";
+        serverTable = {
+          ...serverTable,
+          definitionETag: nextETag,
+          fields: serverTable.fields.map((f) =>
+            f.id === fid ? { ...f, config: { ...f.config, ...(body.config as Record<string, unknown>) } } : f,
+          ),
+        };
+        return ok({
+          requestID: String(body.requestID ?? "req_disp"),
+          status: "committed",
+          committed: true,
+          items: [{ action: "configure", nodeID: serverTable.id, fieldID: fid, definitionETag: nextETag, status: "applied" }],
+        });
+      }
+      throw new Error(`Unexpected PATCH ${String(path)}`);
+    });
+
+    function Wave2Harness() {
+      const [table, setTable] = useState(serverTable);
+      const tools = useTableTools(
+        table,
+        table.defaultView,
+        false,
+        async () => {
+          const copy = structuredClone(serverTable);
+          setTable(copy);
+          return copy;
+        },
+        () => {},
+      );
+      return <TableSettings table={table} view={table.defaultView} tools={tools} />;
+    }
+
+    render(<Wave2Harness />);
+    const dialog = within(await screen.findByRole("dialog"));
+    const preview = dialog.getByLabelText(wt("TableAgentSchemaPreview"));
+    expect(preview.textContent).toContain("Initial customer orders ledger");
+
+    const descBox = dialog.getByRole("textbox", { name: wt("TableDescriptionLabel") });
+    await user.clear(descBox);
+    await user.type(descBox, "Tracks quarterly enterprise contracts");
+    expect(preview.textContent).toContain("Tracks quarterly enterprise contracts");
+
+    await user.tab();
+    await waitFor(() =>
+      expect(patchCalls.some((c) => c.path === "/api/v1/workspace/tables/{id}" && c.body.description === "Tracks quarterly enterprise contracts")).toBe(true),
+    );
+    expect(serverTable.definitionETag).toBe("d1");
+
+    await user.click(dialog.getByRole("tab", { name: new RegExp(wt("SettingsTabFields")) }));
+    await user.click(dialog.getByRole("button", { name: `${wt("EditProperty")} Notes` }));
+    const notesForm = within(dialog.getByTestId("field-config-form-fld_notes"));
+
+    const displayCombo = await notesForm.findByRole("combobox", { name: wt("TextDisplayMode") });
+    await waitFor(() => expect(displayCombo.textContent).toContain(wt("TextDisplayLongBadge")));
+
+    await user.click(displayCombo);
+    await user.click(await screen.findByRole("option", { name: wt("TextDisplayShort") }));
+    await waitFor(() =>
+      expect(
+        patchCalls.some(
+          (c) =>
+            c.path === "/api/v1/workspace/tables/{id}/fields/{fid}" &&
+            (c.body.config as { display?: string } | undefined)?.display === "short",
+        ),
+      ).toBe(true),
+    );
   });
 });

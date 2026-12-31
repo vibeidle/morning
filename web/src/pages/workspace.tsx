@@ -22,8 +22,10 @@ import {
   SquarePen,
   Star,
   Table2,
+  Tag,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -31,7 +33,7 @@ import { WorkbenchTableToolbar } from "@/components/automations/workbench-ui";
 import { Page, PageHeader } from "@/components/layout/app-layout";
 import { DefaultViewBypassBanner, ReplacedPageView } from "@/components/plugins/replaced-page-view";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/form";
+import { Input, Textarea } from "@/components/ui/form";
 import { EmptyState, LoadError, Spinner, Timestamp } from "@/components/ui/display";
 import {
   DropdownMenu,
@@ -72,6 +74,7 @@ import {
 import {
   afterCursor,
   readAllWorkspaceDirectories,
+  updateWorkspaceNodeMeta,
   useDebouncedValue,
   useWorkspaceListing,
   useWorkspaceNodes,
@@ -94,6 +97,7 @@ import { DashboardPage } from "@/components/dashboard/dashboard-page";
 import { LibraryMoveNodeContext, useLibraryLeafMode } from "@/components/workspace/library-shell";
 import { CreateLibraryChild, LibraryNewTable, RequestLibraryAction } from "@/components/workspace/library-tree";
 import { focusRenameInputAfterMenuClose, useLibraryRename } from "@/components/workspace/library-rename";
+import { NodeTagPill, NodeTagPopover } from "@/components/workspace/node-tag-popover";
 import { useRememberLibraryNode } from "@/components/workspace/quick-open";
 import { TableCoreGrid } from "@/components/table/grid";
 import {
@@ -115,6 +119,8 @@ type LibraryRowItem = {
   updatedAt?: string;
   sizeBytes?: number;
   itemCount?: number;
+  description?: string;
+  tags?: string[];
 };
 
 function toLibraryRowFromNode(entry: WorkspaceNode): LibraryRowItem {
@@ -127,6 +133,8 @@ function toLibraryRowFromNode(entry: WorkspaceNode): LibraryRowItem {
     updatedAt: entry.updatedAt,
     sizeBytes: entry.sizeBytes,
     itemCount: entry.itemCount,
+    description: entry.description,
+    tags: entry.tags,
   };
 }
 
@@ -139,6 +147,8 @@ function toLibraryRowFromMatch(match: WorkspaceNodeMatch): LibraryRowItem {
     updatedAt: match.updatedAt,
     sizeBytes: match.sizeBytes,
     itemCount: match.itemCount,
+    description: match.description,
+    tags: match.tags,
   };
 }
 
@@ -565,12 +575,33 @@ function WorkspaceContent({
   };
   const params = new URLSearchParams(location.searchStr);
   for (const key of [...params.keys()]) {
-    if (!["nodeID", "path", "view", "viewETag", "row", "field"].includes(key)) params.delete(key);
+    if (!["nodeID", "path", "view", "viewETag", "row", "field", "tag"].includes(key)) params.delete(key);
   }
   const nodeID = params.get("nodeID") ?? "";
   const pathParam = params.get("path") ?? "";
   const rawView = params.get("view") ?? "";
   const tableRowID = params.get("row") ?? undefined;
+  const selectedTags = useMemo(
+    () => [...new Set(new URLSearchParams(location.searchStr).getAll("tag").map((item) => item.trim()).filter(Boolean))],
+    [location.searchStr],
+  );
+  const toggleTagFilter = (tagName: string) => {
+    const query = new URLSearchParams(location.searchStr);
+    const current = query.getAll("tag").map((item) => item.trim()).filter(Boolean);
+    query.delete("tag");
+    const next = current.includes(tagName)
+      ? current.filter((item) => item !== tagName)
+      : [...current, tagName];
+    for (const item of next) query.append("tag", item);
+    const search = query.toString();
+    navigate(search ? `/workspace?${search}` : "/workspace");
+  };
+  const clearTagFilters = () => {
+    const query = new URLSearchParams(location.searchStr);
+    query.delete("tag");
+    const search = query.toString();
+    navigate(search ? `/workspace?${search}` : "/workspace");
+  };
   const openTableRow = (rowID?: string) => {
     const query = new URLSearchParams(params);
     if (rowID) query.set("row", rowID);
@@ -593,6 +624,8 @@ function WorkspaceContent({
   const [dropTargetPath, setDropTargetPath] = useState<string>();
   const [inlineRename, setInlineRename] = useState<{ item: LibraryRowItem; value: string; error?: string }>();
   const [openMenuID, setOpenMenuID] = useState<string>();
+  const [openTagPopoverID, setOpenTagPopoverID] = useState<string>();
+  const [summaryDialog, setSummaryDialog] = useState<{ item: LibraryRowItem; value: string; saving: boolean; error?: string }>();
   const [copyError, setCopyError] = useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const pendingRenameFocusRef = useRef<string | undefined>(undefined);
@@ -634,18 +667,18 @@ function WorkspaceContent({
     retry: false,
   });
   const flatNodesQuery = useWorkspaceNodes(
-    { kind: nodesKind, sort: effectiveSort },
+    { kind: nodesKind, sort: effectiveSort, tags: selectedTags.length > 0 ? selectedTags : undefined },
     isFlatBrowse,
     100,
   );
   const flatSearchQuery = useWorkspaceNodes(
-    { kind: nodesKind, nameContains: debouncedSearch, sort: effectiveSort },
+    { kind: nodesKind, nameContains: debouncedSearch, sort: effectiveSort, tags: selectedTags.length > 0 ? selectedTags : undefined },
     isFlatBrowse && debouncedSearch.length > 0,
     100,
   );
   const folderSearchQuery = useWorkspaceNodes(
-    { nameContains: debouncedSearch, sort: effectiveSort },
-    Boolean(!isRootList && folder && debouncedSearch.length > 0),
+    { nameContains: debouncedSearch, sort: effectiveSort, tags: selectedTags.length > 0 ? selectedTags : undefined },
+    Boolean(!isRootList && folder && (debouncedSearch.length > 0 || selectedTags.length > 0)),
     100,
   );
 
@@ -680,7 +713,7 @@ function WorkspaceContent({
       const flatItems = flatNodesQuery.data?.pages.flat().filter((item): item is WorkspaceNodeMatch => Boolean(item && item.nodeID)) ?? [];
       const mapped = flatItems.map(toLibraryRowFromMatch);
       let baseRows: LibraryRowItem[];
-      if (listView === "all") {
+      if (listView === "all" && selectedTags.length === 0) {
         const rootEntries = listing.entries ?? [];
         const allDirs = Array.isArray(rootDirectoriesQuery.data)
           ? rootDirectoriesQuery.data
@@ -710,7 +743,7 @@ function WorkspaceContent({
       return baseRows;
     }
     const directRows = (listing.entries ?? []).map(toLibraryRowFromNode);
-    if (debouncedSearch.length > 0) {
+    if (debouncedSearch.length > 0 || selectedTags.length > 0) {
       const serverMatches = (folderSearchQuery.data?.pages.flat() ?? [])
         .filter((item): item is WorkspaceNodeMatch => Boolean(item && item.nodeID && parentPath(item.path) === folder.path))
         .map(toLibraryRowFromMatch);
@@ -719,13 +752,27 @@ function WorkspaceContent({
       }
     }
     return directRows;
-  }, [folder, isFlatBrowse, rootDirectoriesQuery.data, flatNodesQuery.data, flatSearchQuery.data, folderSearchQuery.data, debouncedSearch, listView, listing.entries]);
+  }, [folder, isFlatBrowse, rootDirectoriesQuery.data, flatNodesQuery.data, flatSearchQuery.data, folderSearchQuery.data, debouncedSearch, listView, listing.entries, selectedTags]);
 
   const visibleRows = useMemo(() => {
     const q = trimmedSearch.toLowerCase();
-    const filtered = q
-      ? rawRows.filter(item => item.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q))
-      : rawRows;
+    const filtered = rawRows.filter((item) => {
+      if (selectedTags.length > 0) {
+        const itemTags = item.tags ?? [];
+        if (!selectedTags.every((tag) => itemTags.includes(tag))) return false;
+      }
+      if (q) {
+        const desc = (item.description ?? "").toLowerCase();
+        if (
+          !item.name.toLowerCase().includes(q) &&
+          !item.path.toLowerCase().includes(q) &&
+          !desc.includes(q)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
     const compare = (a: LibraryRowItem, b: LibraryRowItem) => {
       if (effectiveSort === "name_asc") {
         return a.name.localeCompare(b.name);
@@ -741,7 +788,7 @@ function WorkspaceContent({
       if (aDir !== bDir) return aDir - bDir;
       return compare(a, b);
     });
-  }, [rawRows, trimmedSearch, effectiveSort]);
+  }, [rawRows, trimmedSearch, selectedTags, effectiveSort]);
 
   const listIsFetching = isFlatBrowse
     ? (listing.isFetching || flatNodesQuery.isFetching || (listView === "all" && rootDirectoriesQuery.isFetching) || (debouncedSearch.length > 0 && flatSearchQuery.isFetching))
@@ -767,7 +814,7 @@ function WorkspaceContent({
     }
   };
 
-  const hasFilterActive = trimmedSearch.length > 0;
+  const hasFilterActive = trimmedSearch.length > 0 || selectedTags.length > 0;
   const emptyUnfiltered = Boolean(folder) && rawRows.length === 0 && !hasFilterActive && !listIsFetching && !listing.error;
   const emptyLibrary = isRootList && listView === "all" && emptyUnfiltered;
   const emptyFolder = !isRootList && emptyUnfiltered;
@@ -981,6 +1028,24 @@ function WorkspaceContent({
     }
   };
 
+  const saveSummaryDialog = async () => {
+    if (!summaryDialog || summaryDialog.saving) return;
+    setSummaryDialog({ ...summaryDialog, saving: true, error: undefined });
+    try {
+      await updateWorkspaceNodeMeta({
+        ...(summaryDialog.item.id ? { nodeID: summaryDialog.item.id } : { path: summaryDialog.item.path }),
+        description: summaryDialog.value,
+      });
+      void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+      void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
+      void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
+      void queryClient.invalidateQueries({ queryKey: workspaceKeys.summary() });
+      setSummaryDialog(undefined);
+    } catch (err) {
+      setSummaryDialog((prev) => (prev ? { ...prev, saving: false, error: errorMessage(err) } : undefined));
+    }
+  };
+
   const countForSummary = useMemo(() => {
     if (!isFlatBrowse) return visibleRows.length;
     if (listView === "all" && !hasFilterActive) {
@@ -1091,6 +1156,30 @@ function WorkspaceContent({
               />
             )}
 
+            {selectedTags.length > 0 && (
+              <div
+                data-library-active-tags=""
+                className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border-subtle bg-sidebar/50 px-4 py-1.5 text-xs"
+              >
+                <span className="text-muted-foreground">{shellText("LibraryTagColumn")}:</span>
+                {selectedTags.map((tagName) => (
+                  <NodeTagPill
+                    key={tagName}
+                    tag={tagName}
+                    onRemove={() => toggleTagFilter(tagName)}
+                  />
+                ))}
+                <button
+                  type="button"
+                  onClick={clearTagFilters}
+                  className="ml-1 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3" aria-hidden />
+                  <span>{shellText("LibraryClearTags")}</span>
+                </button>
+              </div>
+            )}
+
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
               {listIsFetching && visibleRows.length === 0 && !listing.error && (
                 <p role="status" className="px-6 py-4 text-sm text-muted-foreground">{wt("Loading")}</p>
@@ -1102,6 +1191,9 @@ function WorkspaceContent({
                     <tr className="h-8 bg-sidebar/95">
                       <th scope="col" className="sticky top-0 z-10 h-8 border-b border-border-subtle bg-sidebar/95 pr-2 pl-4 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground backdrop-blur-xs">
                         {shellText("Name")}
+                      </th>
+                      <th scope="col" className="sticky top-0 z-10 hidden h-8 w-[200px] border-b border-border-subtle bg-sidebar/95 px-2 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground backdrop-blur-xs md:table-cell">
+                        {shellText("LibraryTagColumn")}
                       </th>
                       <th scope="col" className="sticky top-0 z-10 hidden h-8 w-[112px] border-b border-border-subtle bg-sidebar/95 px-2 text-left text-[11px] font-medium whitespace-nowrap text-muted-foreground backdrop-blur-xs sm:table-cell">
                         {shellText("Type")}
@@ -1116,6 +1208,9 @@ function WorkspaceContent({
                       const isDir = item.kind === "directory";
                       const Icon = isDir ? Folder : item.kind === "table" ? Table2 : item.kind === "dashboard" ? LayoutDashboard : FileText;
                       const parentSubtitle = isFlatBrowse ? displayParentPath(item.path) : "";
+                      const summarySubtitle = (item.description ?? "").replace(/\s+/g, " ").trim();
+                      const rowSubtitle = [parentSubtitle, summarySubtitle].filter(Boolean).join(" · ");
+                      const rowTags = item.tags ?? [];
                       const isRenaming = inlineRename?.item.id === item.id;
                       const isDropOver = isDir && dropTargetPath === item.path;
                       const pinned = isDir && isPinned(item.id);
@@ -1219,13 +1314,48 @@ function WorkspaceContent({
                                     {item.name}
                                   </button>
                                 )}
-                                {parentSubtitle && !isRenaming && (
-                                  <div title={parentSubtitle} className="truncate text-xs leading-[18px] text-muted-foreground">
-                                    {parentSubtitle}
+                                {rowSubtitle && !isRenaming && (
+                                  <div title={rowSubtitle} className="truncate text-xs leading-[18px] text-muted-foreground">
+                                    {rowSubtitle}
                                   </div>
                                 )}
                               </div>
                             </div>
+                          </td>
+                          <td className="hidden h-[56px] border-b border-border-subtle px-2 align-middle md:table-cell">
+                            <NodeTagPopover
+                              nodeID={item.id}
+                              nodePath={item.path}
+                              tags={rowTags}
+                              readOnly={readOnlySession}
+                              open={openTagPopoverID === item.id}
+                              onOpenChange={(open) => setOpenTagPopoverID(open ? item.id : undefined)}
+                              trigger={
+                                <button
+                                  type="button"
+                                  disabled={readOnlySession}
+                                  aria-label={`${shellText("LibraryEditTags")} ${item.name}`}
+                                  className={cn(
+                                    "flex min-h-7 w-full flex-wrap items-center gap-1 rounded-control px-1.5 py-0.5 text-left transition-colors",
+                                    !readOnlySession && "hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                                  )}
+                                >
+                                  {rowTags.slice(0, 2).map((tagName) => (
+                                    <NodeTagPill key={tagName} tag={tagName} />
+                                  ))}
+                                  {rowTags.length > 2 && (
+                                    <span className="rounded-pill bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular">
+                                      +{rowTags.length - 2}
+                                    </span>
+                                  )}
+                                  {rowTags.length === 0 && !readOnlySession && (
+                                    <span className="text-[11px] text-faint opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100">
+                                      + {shellText("LibraryNoTags")}
+                                    </span>
+                                  )}
+                                </button>
+                              }
+                            />
                           </td>
                           <td className="hidden h-[56px] border-b border-border-subtle px-2 align-middle text-xs whitespace-nowrap text-muted-foreground sm:table-cell">
                             <span>{typeLabel}</span>
@@ -1288,6 +1418,22 @@ function WorkspaceContent({
                                         >
                                           <SquarePen aria-hidden className="size-4" />
                                           <span>{shellText("Rename")}</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem onSelect={() => setOpenTagPopoverID(item.id)}>
+                                          <Tag aria-hidden className="size-4" />
+                                          <span>{shellText("LibraryEditTags")}</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onSelect={() =>
+                                            setSummaryDialog({
+                                              item,
+                                              value: item.description ?? "",
+                                              saving: false,
+                                            })
+                                          }
+                                        >
+                                          <FileText aria-hidden className="size-4" />
+                                          <span>{shellText("LibraryEditSummary")}</span>
                                         </DropdownMenuItem>
                                         <DropdownMenuItem onSelect={() => requestAction({ op: "move", node: { id: item.id, path: item.path, kind: item.kind, etag: item.etag } })}>
                                           <Move aria-hidden className="size-4" />
@@ -1356,7 +1502,15 @@ function WorkspaceContent({
                   </span>
                   <p className="text-sm font-medium text-foreground">{shellText("LibraryEmptyFilter")}</p>
                   <p className="text-xs text-muted-foreground">{shellText("LibraryEmptyFilterHint")}</p>
-                  <Button variant="outline" size="sm" className="mt-2" onClick={() => setSearchFilter("")}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-2"
+                    onClick={() => {
+                      setSearchFilter("");
+                      if (selectedTags.length > 0) clearTagFilters();
+                    }}
+                  >
                     {shellText("LibraryClearFilters")}
                   </Button>
                 </div>
@@ -1455,6 +1609,43 @@ function WorkspaceContent({
         )}
 
         {copyError && <p role="alert" className="px-4 text-sm text-destructive">{shellText("CopyPageLinkFailed")}</p>}
+        {summaryDialog && (
+          <Dialog
+            open
+            onOpenChange={(open) => {
+              if (!open && !summaryDialog.saving) setSummaryDialog(undefined);
+            }}
+          >
+            <DialogContent closeLabel={wt("Close")} className="max-w-md">
+              <DialogHeader title={shellText("LibraryEditSummary")} description={summaryDialog.item.name} />
+              <div className="grid gap-2">
+                <Textarea
+                  autoFocus
+                  rows={4}
+                  aria-label={shellText("LibrarySummaryLabel")}
+                  placeholder={shellText("LibrarySummaryPlaceholder")}
+                  value={summaryDialog.value}
+                  disabled={summaryDialog.saving}
+                  onChange={(e) => setSummaryDialog({ ...summaryDialog, value: e.target.value, error: undefined })}
+                />
+                {summaryDialog.error && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {summaryDialog.error}
+                  </p>
+                )}
+              </div>
+              <DialogFooter>
+                <Button variant="outline" disabled={summaryDialog.saving} onClick={() => setSummaryDialog(undefined)}>
+                  {wt("Cancel")}
+                </Button>
+                <Button disabled={summaryDialog.saving} onClick={() => void saveSummaryDialog()}>
+                  {summaryDialog.saving && <Spinner className="size-3.5" />}
+                  {wt("Save")}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )}
         {renameWrite.state.phase === "unknown" && <WriteView write={renameWrite} />}
         {listing.error instanceof ApiError && (nodeID || params.has("path")) && !listing.node && object(listing.error.data).code === "not_found" ? (
           <EmptyState

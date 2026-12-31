@@ -17,6 +17,7 @@ export const workspaceKeys = {
   childrenPath: (path: string) => ["workspace-children", path] as const,
   children: (path: string, id: string | undefined, pageSize: 100 | 200) => ["workspace-children", path, path === "/" ? undefined : id, pageSize] as const,
   nodesPrefix: () => ["workspace-nodes"] as const,
+  summary: () => ["workspace-summary"] as const,
   railNodes: () => ["workspace-nodes", "rail"] as const,
   railDirectories: () => ["workspace-nodes", "rail", "directory"] as const,
   railDocuments: () => ["workspace-nodes", "rail", "document"] as const,
@@ -31,9 +32,11 @@ export const workspaceKeys = {
 };
 
 export type WorkspaceNodeMatch = Schemas["http.WorkspaceNodeMatchResp"];
+export type WorkspaceSummary = Schemas["http.WorkspaceSummaryResp"];
 export type WorkspaceNodesQuery = {
   kind?: "directory" | "document" | "table" | "dashboard";
   nameContains?: string;
+  tags?: string[];
   sort?: "updated_desc" | "name_asc";
 };
 
@@ -99,6 +102,22 @@ export const readWorkspaceChildren = (path: string, after?: string, signal?: Abo
 export const childContinuation = (entries: WorkspaceNode[], limit = childLimit) =>
   entries.length === limit && entries.at(-1)?.path ? basename(entries.at(-1)!.path!) : undefined;
 
+export const readWorkspaceSummary = (signal?: AbortSignal) =>
+  unwrap<WorkspaceSummary>(client.GET("/api/v1/workspace/summary", { signal }));
+
+export function useWorkspaceSummary(enabled = true) {
+  return useQuery({
+    queryKey: workspaceKeys.summary(),
+    queryFn: ({ signal }) => readWorkspaceSummary(signal),
+    enabled,
+    staleTime: 10_000,
+    retry: false,
+  });
+}
+
+export const updateWorkspaceNodeMeta = (body: Schemas["http.WorkspaceNodeMetaReq"]) =>
+  unwrap<WorkspaceNode>(client.PATCH("/api/v1/workspace/files/meta", { body }));
+
 export const readWorkspaceNodes = (
   query: WorkspaceNodesQuery & { after?: string; limit?: number },
   signal?: AbortSignal,
@@ -109,6 +128,7 @@ export const readWorkspaceNodes = (
         query: {
           ...(query.kind ? { kind: query.kind } : {}),
           ...(query.nameContains ? { nameContains: query.nameContains } : {}),
+          ...(query.tags && query.tags.length > 0 ? { tag: query.tags } : {}),
           ...(query.sort ? { sort: query.sort } : {}),
           ...(query.after ? { after: query.after } : {}),
           limit: query.limit ?? 100,

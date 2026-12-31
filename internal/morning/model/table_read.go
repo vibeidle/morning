@@ -182,6 +182,8 @@ type SchemaTable struct {
 	ID             base.WorkspaceNodeID   `json:"id"`
 	Path           string                 `json:"path"`
 	Name           string                 `json:"name"`
+	Description    string                 `json:"description,omitempty"`
+	RowCount       int64                  `json:"rowCount"`
 	Primary        *base.WorkspaceFieldID `json:"primary"`
 	DefinitionETag string                 `json:"definitionETag"`
 	TableETag      string                 `json:"tableETag"`
@@ -193,6 +195,7 @@ type SchemaPage struct {
 	Fields     []TableFieldInfo `json:"fields"`
 	Views      *[]QView         `json:"views,omitzero"`
 	View       *ViewRead        `json:"view,omitempty"`
+	SampleRows []TableRowValue  `json:"sampleRows,omitempty"`
 	Complete   bool             `json:"complete"`
 	NextCursor string           `json:"nextCursor,omitempty"`
 }

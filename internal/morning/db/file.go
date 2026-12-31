@@ -110,6 +110,12 @@ func (r *Store) filterFiles(q *gorm.DB, filter model.FileFilter) (*gorm.DB, erro
 	if !model.ValidFileKind(filter.Kind) {
 		return nil, errors.ErrInvalidArgument.New("Unsupported file kind filter")
 	}
+	if !model.ValidFileSource(filter.Source) {
+		return nil, errors.ErrInvalidArgument.New("Unsupported file source filter")
+	}
+	if filter.OriginChannelID != "" && (filter.Source == "local" || filter.Source == "unknown") {
+		return nil, errors.ErrInvalidArgument.New("originChannelID conflicts with source filter")
+	}
 	if filter.Keyword != "" {
 		if r.handle.Backend() == database.PostgreSQL {
 			q = q.Where("strpos(LOWER(COALESCE(name, '')), LOWER(?)) > 0", filter.Keyword)
@@ -128,6 +134,17 @@ func (r *Store) filterFiles(q *gorm.DB, filter model.FileFilter) (*gorm.DB, erro
 		q = q.Where(fileDocumentMimeCondition)
 	case model.FileKindOther:
 		q = q.Where("NOT (COALESCE(LOWER(mime_type), '') LIKE 'image/%' OR COALESCE(LOWER(mime_type), '') LIKE 'video/%' OR COALESCE(LOWER(mime_type), '') LIKE 'audio/%' OR " + fileDocumentMimeCondition + ")")
+	}
+	if filter.OriginChannelID != "" {
+		q = q.Where("origin_channel_id = ?", filter.OriginChannelID)
+	}
+	switch filter.Source {
+	case "local":
+		q = q.Where("origin_kind = ?", model.FileOriginLocal)
+	case "channel":
+		q = q.Where("origin_kind = ?", model.FileOriginChannel)
+	case "unknown":
+		q = q.Where("COALESCE(origin_kind, '') = ''")
 	}
 	return q, nil
 }
@@ -296,7 +313,20 @@ func (r *Store) TouchFileCache(ctx context.Context, id base.FileID, at time.Time
 func (r *Store) ManageKnownFile(ctx context.Context, f *model.File) error {
 	return r.handle.Write().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := sqltype.NormalizeTime(time.Now())
-		result := tx.Model(&model.File{}).Where("id = ? AND role = ? AND (hash = ? OR hash = ?)", f.ID, model.FileRoleKnown, "", f.Hash).Updates(map[string]any{"role": model.FileRoleManaged, "instance_id": f.InstanceID, "channel_id": "", "primary_storage_id": f.PrimaryStorageID, "size": f.Size, "hash": f.Hash, "ext": f.Ext, "mime_type": f.MimeType, "status": model.FileStatusSuccess, "updated_at": now})
+		result := tx.Model(&model.File{}).Where("id = ? AND role = ? AND (hash = ? OR hash = ?)", f.ID, model.FileRoleKnown, "", f.Hash).Updates(map[string]any{
+			"role":               model.FileRoleManaged,
+			"instance_id":        f.InstanceID,
+			"channel_id":         "",
+			"origin_kind":        model.FileOriginChannel,
+			"origin_channel_id":  gorm.Expr("channel_id"),
+			"primary_storage_id": f.PrimaryStorageID,
+			"size":               f.Size,
+			"hash":               f.Hash,
+			"ext":                f.Ext,
+			"mime_type":          f.MimeType,
+			"status":             model.FileStatusSuccess,
+			"updated_at":         now,
+		})
 		if result.Error != nil {
 			return result.Error
 		}

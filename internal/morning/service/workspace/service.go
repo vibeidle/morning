@@ -665,7 +665,8 @@ func (s *Service) FindNodesByKind(ctx context.Context, kind, nameContains string
 }
 
 func (s *Service) FindNodesQuery(ctx context.Context, q model.WorkspaceNodeQuery) ([]model.WorkspaceNodeMatch, error) {
-	if _, err := authorizeRead(ctx); err != nil {
+	principal, err := authorizeRead(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if q.Kind != "" && !slices.Contains([]string{"directory", "document", "table", "dashboard"}, q.Kind) {
@@ -673,6 +674,13 @@ func (s *Service) FindNodesQuery(ctx context.Context, q model.WorkspaceNodeQuery
 	}
 	if !utf8.ValidString(q.NameContains) || strings.ContainsRune(q.NameContains, 0) {
 		return nil, model.WorkspaceFailure("invalid_field", "Expected a valid UTF-8 name substring")
+	}
+	if len(q.Tags) > 0 {
+		normalized, _, normErr := NormalizeNodeTags(q.Tags)
+		if normErr != nil {
+			return nil, normErr
+		}
+		q.Tags = normalized
 	}
 	if q.Sort != "" && q.Sort != "updated_desc" && q.Sort != "name_asc" {
 		return nil, model.WorkspaceFailure("invalid_field", "Expected updated_desc or name_asc for sort")
@@ -686,11 +694,18 @@ func (s *Service) FindNodesQuery(ctx context.Context, q model.WorkspaceNodeQuery
 		return nil, model.WorkspaceFailure("invalid_field", "Node list limit must be 1..200")
 	}
 	var matches []model.WorkspaceNodeMatch
-	err := s.store.WorkspaceSnapshot(ctx, func(tx *db.WorkspaceTx) error {
+	err = s.store.WorkspaceSnapshot(ctx, func(tx *db.WorkspaceTx) error {
 		var err error
 		matches, err = tx.FindNodesQuery(q)
 		return err
 	})
+	if err == nil && (principal == nil || !principal.IsAdmin()) {
+		for i := range matches {
+			if matches[i].Description != "" {
+				matches[i].Description = redactChannelText(s.redactionKey, principal, matches[i].Description)
+			}
+		}
+	}
 	return matches, err
 }
 

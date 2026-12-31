@@ -182,7 +182,13 @@ export function RecordOpenPage({
     () =>
       layout.hasCustomLayout
         ? []
-        : table.fields.filter((field) => field.kind === "text" && field.id !== title?.id),
+        : table.fields.filter(
+            (field) =>
+              field.kind === "text" &&
+              field.id !== title?.id &&
+              field.config.display !== "long" &&
+              field.config.display !== "short",
+          ),
     [layout.hasCustomLayout, table.fields, title?.id],
   );
   const autoTextFieldKey = autoTextFields.map((field) => field.id).join(",");
@@ -222,6 +228,8 @@ export function RecordOpenPage({
 
   const classifyFieldForDefaultLayout = (field: FieldInfo): "long" | "short" => {
     if (field.kind !== "text") return "short";
+    if (field.config.display === "long") return "long";
+    if (field.config.display === "short") return "short";
     const sampled = sampledTextDisplay?.get(field.id);
     if (sampled) return sampled;
     if (!row) return "short";

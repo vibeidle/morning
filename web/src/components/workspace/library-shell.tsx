@@ -1,20 +1,23 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Clock, FileText, Folder, FolderOpen, Layers, Paperclip, Search, Table2, X } from "lucide-react";
+import { Clock, FileText, Folder, FolderOpen, Globe, HardDrive, Layers, Paperclip, Search, Table2, Upload, X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { RegisterSubnavToggleContext } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { CreateLibraryChild, LibraryNewTable, RequestLibraryAction, type LibraryAction, type LibraryCreation } from "@/components/workspace/library-tree";
+import { nodeTagColorClass } from "@/components/workspace/node-tag-popover";
 import { useWorkspaceWrite, WorkspacePending, WriteView } from "@/components/workspace/write";
 import { client, errorMessage, unwrap, type Schemas } from "@/lib/api";
 import { useSession } from "@/lib/auth";
+import { channelLabel, useChannels } from "@/lib/channels";
 import { isPrimaryModifier } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { basename, libraryName, moveTarget, moveWorkspaceNode, observedNode, parentPath, readNode, requestID, type Receipt, type WorkspaceNode } from "@/lib/workspace";
-import { readAllWorkspaceDirectories, readWorkspaceNodes, useDebouncedValue, workspaceKeys, type WorkspaceNodeMatch } from "@/lib/workspace-listing";
+import { readAllWorkspaceDirectories, readWorkspaceNodes, useDebouncedValue, useWorkspaceSummary, workspaceKeys, type WorkspaceNodeMatch } from "@/lib/workspace-listing";
 import { LIBRARY_DRAG_MIME, readDraggedLibraryNode, setDraggedLibraryNode, usePinnedFolders } from "@/lib/workspace-pins";
+import { filesText } from "@/locales/files";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
 import { shellText, workspaceNoticeText, wt, type WorkspaceNotice, type workspaceEnglish } from "@/locales/workspace";
@@ -152,6 +155,9 @@ export function LibraryShell() {
   const pathname = location.pathname;
   const workspaceParams = new URLSearchParams(location.searchStr);
   const activeViewParam = workspaceParams.get("view") ?? "";
+  const activeTags = workspaceParams.getAll("tag");
+  const activeFileSource = pathname === "/uploads" ? (workspaceParams.get("source") ?? "") : "";
+  const activeFileOriginChannel = pathname === "/uploads" ? (workspaceParams.get("originChannelID") ?? "") : "";
   const activeNodeID = pathname === "/workspace" ? (workspaceParams.get("nodeID") ?? undefined) : undefined;
   const activePath = pathname === "/workspace" ? (workspaceParams.get("path") ?? undefined) : undefined;
   const isSearchPage = pathname === "/workspace" && workspaceParams.has("search");
@@ -187,6 +193,7 @@ export function LibraryShell() {
       void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
     }
     void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+    void queryClient.invalidateQueries({ queryKey: workspaceKeys.summary() });
     void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
     void queryClient.invalidateQueries({ queryKey: workspaceKeys.quickOpenPrefix() });
   }, [queryClient]);
@@ -216,6 +223,9 @@ export function LibraryShell() {
       window.removeEventListener("focus", onFocus);
     };
   }, [canReadWorkspace, refreshLibrary]);
+
+  const summaryQuery = useWorkspaceSummary(canReadWorkspace);
+  const channelsQuery = useChannels();
 
   const railDirectoriesQuery = useQuery({
     queryKey: workspaceKeys.railDirectories(),
@@ -251,6 +261,13 @@ export function LibraryShell() {
   );
 
   const counts = useMemo(() => {
+    if (summaryQuery.data?.counts) {
+      return {
+        all: String(summaryQuery.data.counts.all),
+        document: String(summaryQuery.data.counts.document),
+        table: String(summaryQuery.data.counts.table),
+      };
+    }
     const docsCapped = railDocs.length >= 200;
     const tablesCapped = railTables.length >= 200;
     const total = railDocs.length + railTables.length;
@@ -259,7 +276,9 @@ export function LibraryShell() {
       document: docsCapped ? "200+" : String(railDocs.length),
       table: tablesCapped ? "200+" : String(railTables.length),
     };
-  }, [railDocs.length, railTables.length]);
+  }, [summaryQuery.data?.counts, railDocs.length, railTables.length]);
+
+  const summaryTags = summaryQuery.data?.tags ?? [];
 
   const loadedDirectories = useMemo(
     () =>
@@ -748,7 +767,27 @@ export function LibraryShell() {
     }
   };
 
-  const isAllActive = pathname === "/workspace" && !activeNodeID && !activePath && !isSearchPage && (!activeViewParam || activeViewParam === "all");
+  const toggleSidebarTag = (tagName: string, isDrawer: boolean) => {
+    if (libraryWrite.blocked()) return;
+    const next = new URLSearchParams();
+    if (pathname === "/workspace" && activeViewParam && activeViewParam !== "all") {
+      next.set("view", activeViewParam);
+    }
+    const nextTags = activeTags.includes(tagName)
+      ? activeTags.filter((t) => t !== tagName)
+      : [...activeTags, tagName];
+    for (const tag of nextTags) next.append("tag", tag);
+    const qs = next.toString();
+    void navigate({ href: qs ? `/workspace?${qs}` : "/workspace" });
+    if (isDrawer) setDrawerOpen(false);
+  };
+
+  const connectedChannels = useMemo(
+    () => (channelsQuery.data ?? []).filter((ch) => Boolean(ch.id)),
+    [channelsQuery.data],
+  );
+
+  const isAllActive = pathname === "/workspace" && !activeNodeID && !activePath && !isSearchPage && activeTags.length === 0 && (!activeViewParam || activeViewParam === "all");
   const isRecentActive = pathname === "/workspace" && !activeNodeID && !activePath && !isSearchPage && activeViewParam === "recent";
   const isDocActive = pathname === "/workspace" && !activeNodeID && !activePath && !isSearchPage && activeViewParam === "document";
   const isTableActive = pathname === "/workspace" && !activeNodeID && !activePath && !isSearchPage && activeViewParam === "table";
@@ -855,6 +894,88 @@ export function LibraryShell() {
           )}
         </nav>
 
+        {isFilesActive && isAdmin && (
+          <section aria-label={filesText.sourceFilterTitle} data-files-source-nav="" className="flex flex-col gap-0.5">
+            <div className="flex h-5 items-center justify-between px-2 pb-1 text-[11px] font-medium text-muted-foreground">
+              <span>{filesText.sourceFilterTitle}</span>
+            </div>
+            <button
+              type="button"
+              aria-current={!activeFileSource && !activeFileOriginChannel ? "page" : undefined}
+              onClick={() => {
+                void navigate({ href: "/uploads" });
+                if (isDrawer) setDrawerOpen(false);
+              }}
+              className={cn(
+                "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                !activeFileSource && !activeFileOriginChannel
+                  ? "sidebar-active font-medium text-foreground"
+                  : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
+              )}
+            >
+              <Layers aria-hidden className="size-[15px] shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{filesText.sourceAll}</span>
+            </button>
+            <button
+              type="button"
+              aria-current={activeFileSource === "local" ? "page" : undefined}
+              onClick={() => {
+                void navigate({ href: "/uploads?source=local" });
+                if (isDrawer) setDrawerOpen(false);
+              }}
+              className={cn(
+                "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                activeFileSource === "local"
+                  ? "sidebar-active font-medium text-foreground"
+                  : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
+              )}
+            >
+              <Upload aria-hidden className="size-[15px] shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{filesText.sourceLocal}</span>
+            </button>
+            {connectedChannels.map((ch) => {
+              const selected = activeFileOriginChannel === ch.id;
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  aria-current={selected ? "page" : undefined}
+                  onClick={() => {
+                    void navigate({ href: `/uploads?${new URLSearchParams({ originChannelID: ch.id })}` });
+                    if (isDrawer) setDrawerOpen(false);
+                  }}
+                  className={cn(
+                    "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    selected
+                      ? "sidebar-active font-medium text-foreground"
+                      : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
+                  )}
+                >
+                  <Globe aria-hidden className="size-[15px] shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{channelLabel(ch, ch.id)}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              aria-current={activeFileSource === "unknown" ? "page" : undefined}
+              onClick={() => {
+                void navigate({ href: "/uploads?source=unknown" });
+                if (isDrawer) setDrawerOpen(false);
+              }}
+              className={cn(
+                "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                activeFileSource === "unknown"
+                  ? "sidebar-active font-medium text-foreground"
+                  : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
+              )}
+            >
+              <HardDrive aria-hidden className="size-[15px] shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{filesText.sourceUnknown}</span>
+            </button>
+          </section>
+        )}
+
         <section aria-label={shellText("LibraryPinnedFolders")} data-library-pinned-folders="" className="flex flex-col">
           <div className="flex h-5 items-center justify-between px-2 pb-1 text-[11px] font-medium text-muted-foreground">
             <span>{shellText("LibraryPinnedFolders")}</span>
@@ -949,6 +1070,37 @@ export function LibraryShell() {
             </div>
           )}
         </section>
+
+        {summaryTags.length > 0 && (
+          <section aria-label={shellText("LibraryTagsSection")} data-library-tags-section="" className="flex flex-col gap-0.5">
+            <div className="flex h-5 items-center justify-between px-2 pb-1 text-[11px] font-medium text-muted-foreground">
+              <span>{shellText("LibraryTagsSection")}</span>
+            </div>
+            {summaryTags.map((tag) => {
+              const selected = activeTags.includes(tag.name);
+              return (
+                <button
+                  key={tag.name}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => toggleSidebarTag(tag.name, isDrawer)}
+                  className={cn(
+                    "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    selected
+                      ? "sidebar-active font-medium text-foreground"
+                      : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
+                  )}
+                >
+                  <span aria-hidden className={cn("size-2 shrink-0 rounded-full", nodeTagColorClass(tag.name))} />
+                  <span className="min-w-0 flex-1 truncate">{tag.name}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
+                    {tag.count}
+                  </span>
+                </button>
+              );
+            })}
+          </section>
+        )}
       </div>
     </div>
   );

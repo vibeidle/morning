@@ -20,7 +20,7 @@ var (
 	compareOps   = []string{"eq", "in", "lt", "lte", "gt", "gte", "range"}
 	optionColors = []string{"default", "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"}
 	kinds        = map[string]kindRule{
-		"text":        {ops: []string{"eq", "in", "prefix", "contains"}, textSearch: true},
+		"text":        {settings: []string{"display"}, ops: []string{"eq", "in", "prefix", "contains"}, textSearch: true},
 		"number":      {settings: []string{"format", "decimals", "currency"}, ops: compareOps},
 		"checkbox":    {ops: []string{"eq"}},
 		"date":        {settings: []string{"withTime", "timezone"}, ops: compareOps},

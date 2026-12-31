@@ -359,16 +359,36 @@ func (w *WorkspaceTx) SearchPreviews(keys []string, terms []string) ([]model.Sea
 	return objects, fragments, err
 }
 
+// IndexDocument refreshes the lexical search index for a document or dashboard node, including description and tags.
+func (w *WorkspaceTx) IndexDocument(node model.WorkspaceNode) error {
+	return w.indexDocument(node)
+}
+
 func (w *WorkspaceTx) indexDocument(node model.WorkspaceNode) error {
+	tagsText := strings.Join(model.DecodeWorkspaceTags(node.Tags), " ")
 	switch node.Kind {
 	case "document":
-		fields, err := sqltype.EncodeJSON(map[string]string{"name": node.Name, "body": node.Content})
+		docFields := map[string]string{"name": node.Name, "body": node.Content}
+		if node.Description != "" {
+			docFields["description"] = node.Description
+		}
+		if tagsText != "" {
+			docFields["tags"] = tagsText
+		}
+		fields, err := sqltype.EncodeJSON(docFields)
 		if err != nil {
 			return err
 		}
 		return w.PutSearchObject(model.SearchObject{Key: string(node.ID), Kind: "document", NodeID: node.ID, Title: node.Name, Reference: "morning://files/" + string(node.ID), Fields: fields})
 	case "dashboard":
-		fields, err := sqltype.EncodeJSON(model.DashboardSearchFields(node.Name, node.Content))
+		dashFields := model.DashboardSearchFields(node.Name, node.Content)
+		if node.Description != "" {
+			dashFields["description"] = node.Description
+		}
+		if tagsText != "" {
+			dashFields["tags"] = tagsText
+		}
+		fields, err := sqltype.EncodeJSON(dashFields)
 		if err != nil {
 			return err
 		}

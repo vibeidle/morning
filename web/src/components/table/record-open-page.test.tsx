@@ -1155,4 +1155,50 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
     );
     expect(windowBodies).toHaveLength(0);
   });
+
+  it("Wave 2: honors explicit text field config.display (long/short) without running auto sample fetch", async () => {
+    clearRecordTextSampleCache();
+    const base = makeRichTable();
+    const table: Table = {
+      ...base,
+      fields: base.fields.map((field) => {
+        if (field.id === "fld_owner") {
+          return { ...field, config: { ...field.config, display: "long" } };
+        }
+        if (field.kind === "text" && field.id !== base.primary) {
+          return { ...field, config: { ...field.config, display: "short" } };
+        }
+        return field;
+      }),
+    };
+    const row: Row = {
+      rowID: "row_explicit_display",
+      etag: "r_exp",
+      values: {
+        fld_title: "Explicit display row",
+        fld_owner: "Short owner string forced long",
+        fld_body: "A very long paragraph that would normally trigger auto long-text detection. ".repeat(6),
+      },
+      meta: { createdAt: "2026-12-31T08:00:00Z", createdBy: "u1", updatedAt: "2026-12-31T08:00:00Z", updatedBy: "u1" },
+    };
+
+    const postSpy = vi.spyOn(client, "POST").mockRejectedValue(new Error("Should not call /rows/window when all text fields have explicit display"));
+
+    const { container } = render(
+      <RecordOpenPage
+        panelRef={createRef()}
+        table={table}
+        view={table.defaultView}
+        surface={makeSurface(table)}
+        target={{ rowID: row.rowID, row, error: false, retry: () => {} }}
+        fullPage={false}
+        navigation={{ rowIDs: [row.rowID], onClose: () => {}, navigate: () => {} }}
+        actions={{ deleting: false, addProperty: null, rowOperation: null }}
+      />,
+    );
+
+    expect(container.querySelector('[data-record-long-field="fld_owner"]')).toBeTruthy();
+    expect(container.querySelector('[data-record-long-field="fld_body"]')).toBeNull();
+    expect(postSpy).not.toHaveBeenCalled();
+  });
 });

@@ -24,6 +24,8 @@ type TableConfigInput struct {
 	Multiple bool             `json:"multiple,omitzero"`
 	// Table is a table path, node ID, or frozen nodeID/admissionPath binding for relation fields.
 	Table *TableRefInput `json:"table,omitempty"`
+	// Display selects text field record-detail layout: auto (default), long, or short.
+	Display string `json:"display,omitempty" enums:"auto,long,short"`
 }
 
 type TableBindingInput struct {
@@ -65,10 +67,11 @@ type RecordPageConfigInput struct {
 }
 
 type TableCreateReq struct {
-	Path    string            `json:"path" binding:"required" extensions:"x-closed-parent"`
-	Name    string            `json:"name,omitempty"`
-	Fields  []TableFieldInput `json:"fields,omitempty"`
-	Indexes []TableIndexResp  `json:"indexes,omitempty"`
+	Path        string            `json:"path" binding:"required" extensions:"x-closed-parent"`
+	Name        string            `json:"name,omitempty"`
+	Description string            `json:"description,omitempty"`
+	Fields      []TableFieldInput `json:"fields,omitempty"`
+	Indexes     []TableIndexResp  `json:"indexes,omitempty"`
 	// FullText selects fields for row search. Omit it to select all text fields, or send [] to select none.
 	FullText    []string               `json:"fullText,omitzero"`
 	RecordPage  *RecordPageConfigInput `json:"recordPage,omitempty"`
@@ -80,6 +83,7 @@ type TableSettingsReq struct {
 	IfDefinitionETag string                 `json:"ifDefinitionETag" binding:"required" extensions:"x-closed-parent"`
 	RequestID        string                 `json:"requestID,omitempty"`
 	Name             string                 `json:"name,omitempty"`
+	Description      *string                `json:"description,omitempty"`
 	Primary          *string                `json:"primary,omitempty" extensions:"x-nullable"`
 	Indexes          []TableIndexResp       `json:"indexes,omitempty"`
 	FullText         []string               `json:"fullText,omitempty"`
