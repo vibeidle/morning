@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, Calendar, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/menu";
@@ -28,6 +28,7 @@ type TableFilter = Schemas["http.TableFilterInput"];
 const UNSET_LANE_ID = "__unset__";
 const BOARD_CARD_MIME = "application/x-morning-board-card";
 const BOARD_WINDOW_LIMIT = 200;
+const BOARD_LANE_PAGE_LIMIT = 50;
 
 function isBoardCardDrag(dataTransfer: DataTransfer | null | undefined): boolean {
   if (!dataTransfer?.types) return false;
@@ -398,39 +399,47 @@ function BoardLaneShell({
       </header>
 
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
-        {loading ? (
+        {loading && rows.length === 0 ? (
           <p role="status" className="px-1 py-2 text-xs text-muted-foreground">{wt("Loading")}</p>
-        ) : error ? (
-          <div role="alert" className="space-y-1.5 rounded-control border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">
+        ) : error && rows.length === 0 ? (
+          <div role="alert" data-board-lane-error={lane.id} className="space-y-1.5 rounded-control border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">
             <p>{errorMessage(error)}</p>
             <Button type="button" size="sm" variant="outline" onClick={onRetry}>{wt("Retry")}</Button>
           </div>
         ) : rows.length === 0 ? (
           <p className="px-1 py-4 text-center text-xs text-faint">{wt("NoCardsInLane")}</p>
         ) : (
-          rows.map(row => (
-            <BoardCard
-              key={row.rowID}
-              table={table}
-              row={row}
-              refs={refs}
-              groupField={groupField}
-              coverFieldID={coverFieldID}
-              lanes={lanes}
-              currentLaneID={lane.id}
-              chipFields={chipFields}
-              messageFields={messageFields}
-              summaryField={summaryField}
-              moving={movingRowID === row.rowID}
-              readOnly={readOnly}
-              onOpenRow={onOpenRow}
-              onMoveRow={onMoveRow}
-              onDragStart={onDragStart}
-              onDragEnd={onDragEnd}
-            />
-          ))
+          <>
+            {rows.map(row => (
+              <BoardCard
+                key={row.rowID}
+                table={table}
+                row={row}
+                refs={refs}
+                groupField={groupField}
+                coverFieldID={coverFieldID}
+                lanes={lanes}
+                currentLaneID={lane.id}
+                chipFields={chipFields}
+                messageFields={messageFields}
+                summaryField={summaryField}
+                moving={movingRowID === row.rowID}
+                readOnly={readOnly}
+                onOpenRow={onOpenRow}
+                onMoveRow={onMoveRow}
+                onDragStart={onDragStart}
+                onDragEnd={onDragEnd}
+              />
+            ))}
+            {error && (
+              <div role="alert" data-board-lane-error={lane.id} className="space-y-1.5 rounded-control border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">
+                <p>{errorMessage(error)}</p>
+                <Button type="button" size="sm" variant="outline" onClick={onRetry}>{wt("Retry")}</Button>
+              </div>
+            )}
+          </>
         )}
-        {hasMore && (
+        {hasMore && !error && (
           <Button
             type="button"
             size="sm"
@@ -471,15 +480,20 @@ function BoardLane({
   lane,
   lanes,
   isLegacyMode,
-  batchRows,
+  boardFilterKey,
+  sortKey,
+  fieldsKey,
+  baseRows,
   batchRefs,
-  batchTotal,
-  batchLoading,
+  batchUpdatedAt,
+  batchIsSuccess,
+  batchPending,
   batchError,
   batchHasMore,
-  extraLoading,
+  countsIsSuccess,
+  statsCount,
   onBatchRetry,
-  onBatchLoadMore,
+  onLaneRowIDsChange,
   cardFieldIDs,
   chipFields,
   messageFields,
@@ -501,15 +515,20 @@ function BoardLane({
   lane: LaneSpec;
   lanes: LaneSpec[];
   isLegacyMode: boolean;
-  batchRows: Row[];
-  batchRefs: WorkspaceRefs;
-  batchTotal: number;
-  batchLoading: boolean;
+  boardFilterKey: string;
+  sortKey: string;
+  fieldsKey: string;
+  baseRows: Row[];
+  batchRefs?: WorkspaceRefs;
+  batchUpdatedAt: number;
+  batchIsSuccess: boolean;
+  batchPending: boolean;
   batchError?: unknown;
   batchHasMore: boolean;
-  extraLoading: boolean;
+  countsIsSuccess: boolean;
+  statsCount?: number;
   onBatchRetry: () => void;
-  onBatchLoadMore: () => void;
+  onLaneRowIDsChange: (laneID: string, rowIDs: string[]) => void;
   cardFieldIDs: string[];
   chipFields: FieldInfo[];
   messageFields: FieldInfo[];
@@ -524,11 +543,64 @@ function BoardLane({
   onDropOnLane: (payload: DragPayload, targetLane: LaneSpec) => void;
   onCreateInLane?: (initialValues: Record<string, unknown>) => void;
 }) {
-  const filterKey = JSON.stringify(lane.filter);
-  const sortKey = JSON.stringify(view.view.sort);
+  const laneFilterKey = useMemo(() => JSON.stringify(lane.filter), [lane.filter]);
+  const [pagination, setPagination] = useState<{ scope: string; startOffset: number }>();
+  const scopeKey = `${table.id}|${view.queryRev}|${boardFilterKey}|${sortKey}|${table.definitionETag}`;
+  const activePagination = pagination?.scope === scopeKey ? pagination : undefined;
+  const baseRowsLenRef = useRef(baseRows.length);
+  baseRowsLenRef.current = baseRows.length;
+
+  useEffect(() => {
+    if (isLegacyMode || !batchIsSuccess || !countsIsSuccess) return;
+    if ((statsCount ?? 0) > 0 && baseRows.length === 0 && !activePagination) {
+      setPagination({ scope: scopeKey, startOffset: 0 });
+    }
+  }, [activePagination, baseRows.length, batchIsSuccess, countsIsSuccess, isLegacyMode, scopeKey, statsCount]);
+
+  const lanePagesQuery = useInfiniteQuery({
+    queryKey: [
+      ...tableKeys.boardPrefix(table.id),
+      "lane-pages",
+      view.queryRev,
+      lane.id,
+      boardFilterKey,
+      sortKey,
+      fieldsKey,
+      table.definitionETag,
+      activePagination?.startOffset ?? 0,
+    ] as const,
+    enabled: !isLegacyMode && Boolean(activePagination),
+    initialPageParam: activePagination?.startOffset ?? 0,
+    queryFn: ({ pageParam, signal }) => {
+      const startOffset = activePagination?.startOffset ?? 0;
+      const effectiveOffset =
+        pageParam === startOffset ? Math.min(pageParam, baseRowsLenRef.current) : pageParam;
+      return readRowsWindow(
+        table,
+        undefined,
+        {
+          filter: lane.filter,
+          ...(view.view.sort.length ? { sort: view.view.sort } : {}),
+          fields: cardFieldIDs,
+          offset: effectiveOffset,
+          limit: BOARD_LANE_PAGE_LIMIT,
+          includeRefs: true,
+        },
+        signal,
+      );
+    },
+    getNextPageParam: (lastPage, _allPages, lastPageParam) => {
+      if (!lastPage.hasMore) return undefined;
+      const computed = lastPage.nextOffset ?? lastPageParam + lastPage.items.length;
+      return computed > lastPageParam ? computed : undefined;
+    },
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  useSyncTableOptionsRev(table, !isLegacyMode && activePagination ? lanePagesQuery.data?.pages : undefined);
 
   const legacyQuery = useWorkspacePages(
-    tableKeys.boardLane(table.id, view.queryRev, lane.id, filterKey, sortKey, table.definitionETag),
+    tableKeys.boardLane(table.id, view.queryRev, lane.id, laneFilterKey, sortKey, table.definitionETag),
     (after, signal) =>
       readRows(
         table,
@@ -537,7 +609,7 @@ function BoardLane({
           filter: lane.filter,
           ...(view.view.sort.length ? { sort: view.view.sort } : {}),
           fields: cardFieldIDs,
-          limit: 50,
+          limit: BOARD_LANE_PAGE_LIMIT,
           includeCount: after === undefined,
           after,
         },
@@ -552,6 +624,92 @@ function BoardLane({
   const legacyRefs = useMemo(() => mergeWorkspaceRefs(...(legacyQuery.data?.pages.map(page => page.refs) ?? [])), [legacyQuery.data]);
   const legacyTotal = legacyQuery.data?.pages[0]?.total ?? legacyRows.length;
 
+  const { mergedRows, mergedRefs } = useMemo(() => {
+    const pages = activePagination ? (lanePagesQuery.data?.pages ?? []) : [];
+    const extraRows = pages.flatMap(page => page.items);
+    const laneUpdatedAt = activePagination ? lanePagesQuery.dataUpdatedAt : 0;
+
+    const freshest = new Map<string, Row>();
+    if (laneUpdatedAt >= batchUpdatedAt) {
+      for (const row of baseRows) freshest.set(row.rowID, row);
+      for (const row of extraRows) freshest.set(row.rowID, row);
+    } else {
+      for (const row of extraRows) freshest.set(row.rowID, row);
+      for (const row of baseRows) freshest.set(row.rowID, row);
+    }
+
+    const seen = new Set<string>();
+    const ordered: Row[] = [];
+    const preferExtraOrder = Boolean(activePagination && activePagination.startOffset === 0 && extraRows.length > 0);
+    const primaryOrder = preferExtraOrder ? extraRows : baseRows;
+    const secondaryOrder = preferExtraOrder ? baseRows : extraRows;
+    for (const row of primaryOrder) {
+      if (seen.has(row.rowID)) continue;
+      seen.add(row.rowID);
+      ordered.push(freshest.get(row.rowID) ?? row);
+    }
+    for (const row of secondaryOrder) {
+      if (seen.has(row.rowID)) continue;
+      seen.add(row.rowID);
+      ordered.push(freshest.get(row.rowID) ?? row);
+    }
+
+    const extraRefs = mergeWorkspaceRefs(...pages.map(page => page.refs));
+    const refs = laneUpdatedAt >= batchUpdatedAt
+      ? mergeWorkspaceRefs(batchRefs, extraRefs)
+      : mergeWorkspaceRefs(extraRefs, batchRefs);
+    return { mergedRows: ordered, mergedRefs: refs };
+  }, [activePagination, baseRows, batchRefs, batchUpdatedAt, lanePagesQuery.data?.pages, lanePagesQuery.dataUpdatedAt]);
+
+  const activeRows = isLegacyMode ? legacyRows : mergedRows;
+  const activeRowIDs = useMemo(() => activeRows.map(row => row.rowID), [activeRows]);
+  useEffect(() => {
+    onLaneRowIDsChange(lane.id, activeRowIDs);
+  }, [activeRowIDs, lane.id, onLaneRowIDsChange]);
+  useEffect(() => () => onLaneRowIDsChange(lane.id, []), [lane.id, onLaneRowIDsChange]);
+
+  const windowTotal = statsCount !== undefined ? statsCount : mergedRows.length;
+  const needsInitialBackfill =
+    !isLegacyMode &&
+    batchIsSuccess &&
+    countsIsSuccess &&
+    (statsCount ?? 0) > 0 &&
+    mergedRows.length === 0 &&
+    !lanePagesQuery.error &&
+    (!activePagination || lanePagesQuery.isPending || lanePagesQuery.isFetching);
+  const windowError = batchError ?? (activePagination ? lanePagesQuery.error : undefined);
+  const windowHasMore = activePagination
+    ? lanePagesQuery.data
+      ? Boolean(lanePagesQuery.hasNextPage)
+      : Boolean(statsCount !== undefined ? mergedRows.length < statsCount : batchHasMore)
+    : Boolean(batchHasMore && windowTotal > mergedRows.length);
+
+  const handleWindowLoadMore = () => {
+    if (!activePagination) {
+      setPagination({ scope: scopeKey, startOffset: baseRows.length });
+      return;
+    }
+    if (!lanePagesQuery.data) {
+      void lanePagesQuery.refetch();
+      return;
+    }
+    if (lanePagesQuery.hasNextPage && !lanePagesQuery.isFetchingNextPage) {
+      void lanePagesQuery.fetchNextPage();
+    }
+  };
+
+  const handleWindowRetry = () => {
+    if (batchError) {
+      onBatchRetry();
+      return;
+    }
+    if (lanePagesQuery.isFetchNextPageError || (lanePagesQuery.data?.pages.length ?? 0) > 0) {
+      void lanePagesQuery.fetchNextPage();
+      return;
+    }
+    void lanePagesQuery.refetch();
+  };
+
   return (
     <BoardLaneShell
       table={table}
@@ -559,15 +717,15 @@ function BoardLane({
       coverFieldID={coverFieldID}
       lane={lane}
       lanes={lanes}
-      rows={isLegacyMode ? legacyRows : batchRows}
-      refs={isLegacyMode ? legacyRefs : batchRefs}
-      total={isLegacyMode ? legacyTotal : batchTotal}
-      loading={isLegacyMode ? legacyQuery.isPending : batchLoading}
-      error={isLegacyMode ? legacyQuery.error : batchError}
-      hasMore={isLegacyMode ? Boolean(legacyQuery.hasNextPage) : batchHasMore}
-      loadingMore={isLegacyMode ? legacyQuery.isFetchingNextPage : extraLoading}
-      onRetry={isLegacyMode ? () => void legacyQuery.refresh() : onBatchRetry}
-      onLoadMore={isLegacyMode ? () => void legacyQuery.fetchNextPage() : onBatchLoadMore}
+      rows={activeRows}
+      refs={isLegacyMode ? legacyRefs : mergedRefs}
+      total={isLegacyMode ? legacyTotal : windowTotal}
+      loading={isLegacyMode ? legacyQuery.isPending : (batchPending || needsInitialBackfill)}
+      error={isLegacyMode ? legacyQuery.error : windowError}
+      hasMore={isLegacyMode ? Boolean(legacyQuery.hasNextPage) : windowHasMore}
+      loadingMore={isLegacyMode ? legacyQuery.isFetchingNextPage : Boolean(activePagination && (lanePagesQuery.isFetching || lanePagesQuery.isFetchingNextPage))}
+      onRetry={isLegacyMode ? () => void legacyQuery.refresh() : handleWindowRetry}
+      onLoadMore={isLegacyMode ? () => void legacyQuery.fetchNextPage() : handleWindowLoadMore}
       chipFields={chipFields}
       messageFields={messageFields}
       summaryField={summaryField}
@@ -615,7 +773,7 @@ export function BoardView({
   const [dragging, setDragging] = useState<DragPayload>();
   const [movingRowID, setMovingRowID] = useState<string>();
   const [moveError, setMoveError] = useState<WorkspaceNotice>();
-  const [laneLimitByID, setLaneLimitByID] = useState<Record<string, number>>({});
+  const [laneRowIDsByLane, setLaneRowIDsByLane] = useState<Record<string, string[]>>({});
 
   const groupField = useMemo(
     () => table.fields.find(field => field.id === view.view.groupByFieldID && field.kind === "select" && !field.config.multiple),
@@ -693,9 +851,23 @@ export function BoardView({
   const sortKey = useMemo(() => JSON.stringify(view.view.sort), [view.view.sort]);
   const fieldsKey = useMemo(() => cardFieldIDs.join(","), [cardFieldIDs]);
 
-  useEffect(() => {
-    setLaneLimitByID({});
-  }, [table.id, view.queryRev, filterKey, sortKey, table.definitionETag]);
+  const handleLaneRowIDsChange = useCallback((laneID: string, rowIDs: string[]) => {
+    setLaneRowIDsByLane(prev => {
+      const existing = prev[laneID];
+      if (
+        existing
+        && existing.length === rowIDs.length
+        && existing.every((id, index) => id === rowIDs[index])
+      ) {
+        return prev;
+      }
+      if (rowIDs.length === 0 && !existing) return prev;
+      const next = { ...prev };
+      if (rowIDs.length === 0) delete next[laneID];
+      else next[laneID] = rowIDs;
+      return next;
+    });
+  }, []);
 
   const batchQuery = useQuery({
     queryKey: tableKeys.boardWindow(table.id, view.queryRev, filterKey, sortKey, fieldsKey, table.definitionETag),
@@ -785,157 +957,24 @@ export function BoardView({
     return map;
   }, [batchQuery.data, groupField, lanes]);
 
-  const laneQueries = useQueries({
-    queries: lanes.map(lane => {
-      const limit = laneLimitByID[lane.id] ?? 0;
-      return {
-        queryKey: [
-          ...tableKeys.boardPrefix(table.id),
-          "lane",
-          view.queryRev,
-          lane.id,
-          filterKey,
-          sortKey,
-          fieldsKey,
-          table.definitionETag,
-          limit,
-        ] as const,
-        enabled: Boolean(groupField) && !isLegacyMode && limit > 0,
-        queryFn: ({ signal }: { signal: AbortSignal }) =>
-          readRowsWindow(
-            table,
-            undefined,
-            {
-              filter: lane.filter,
-              ...(view.view.sort.length ? { sort: view.view.sort } : {}),
-              fields: cardFieldIDs,
-              offset: 0,
-              limit,
-              includeRefs: true,
-            },
-            signal,
-          ),
-        placeholderData: (
-          prev: Awaited<ReturnType<typeof readRowsWindow>> | undefined,
-          prevQuery: { queryKey: readonly unknown[] } | undefined,
-        ) =>
-          prevQuery
-          && prevQuery.queryKey[2] === view.queryRev
-          && prevQuery.queryKey[3] === lane.id
-          && prevQuery.queryKey[4] === filterKey
-          && prevQuery.queryKey[5] === sortKey
-          && prevQuery.queryKey[6] === fieldsKey
-          && prevQuery.queryKey[7] === table.definitionETag
-            ? prev
-            : undefined,
-        retry: false,
-        refetchOnWindowFocus: false,
-      };
-    }),
-  });
-
-  const laneQueryByID = useMemo(() => {
-    const map = new Map<string, (typeof laneQueries)[number]>();
-    for (let index = 0; index < lanes.length; index += 1) {
-      map.set(lanes[index].id, laneQueries[index]);
-    }
-    return map;
-  }, [laneQueries, lanes]);
-
-  const mergedByLane = useMemo(() => {
-    const map = new Map<string, { rows: Row[]; refs: WorkspaceRefs }>();
-    const batchUpdatedAt = batchQuery.dataUpdatedAt;
-    for (const lane of lanes) {
-      const baseRows = bucketedByLane.get(lane.id) ?? [];
-      const limit = laneLimitByID[lane.id] ?? 0;
-      const laneQuery = limit > 0 ? laneQueryByID.get(lane.id) : undefined;
-      const extraRows = laneQuery?.data?.items ?? [];
-      const laneUpdatedAt = laneQuery?.dataUpdatedAt ?? 0;
-
-      const freshest = new Map<string, Row>();
-      if (laneUpdatedAt >= batchUpdatedAt) {
-        for (const row of baseRows) freshest.set(row.rowID, row);
-        for (const row of extraRows) freshest.set(row.rowID, row);
-      } else {
-        for (const row of extraRows) freshest.set(row.rowID, row);
-        for (const row of baseRows) freshest.set(row.rowID, row);
-      }
-
-      const seen = new Set<string>();
-      const ordered: Row[] = [];
-      const primaryOrder = extraRows.length > 0 ? extraRows : baseRows;
-      const secondaryOrder = extraRows.length > 0 ? baseRows : extraRows;
-      for (const row of primaryOrder) {
-        if (seen.has(row.rowID)) continue;
-        seen.add(row.rowID);
-        ordered.push(freshest.get(row.rowID) ?? row);
-      }
-      for (const row of secondaryOrder) {
-        if (seen.has(row.rowID)) continue;
-        seen.add(row.rowID);
-        ordered.push(freshest.get(row.rowID) ?? row);
-      }
-      const laneRefs = laneUpdatedAt >= batchUpdatedAt
-        ? mergeWorkspaceRefs(batchQuery.data?.refs, laneQuery?.data?.refs)
-        : mergeWorkspaceRefs(laneQuery?.data?.refs, batchQuery.data?.refs);
-      map.set(lane.id, { rows: ordered, refs: laneRefs });
-    }
-    return map;
-  }, [batchQuery.data?.refs, batchQuery.dataUpdatedAt, bucketedByLane, laneLimitByID, laneQueryByID, lanes]);
-
-  const loadMoreForLane = useCallback((lane: LaneSpec) => {
-    if (!groupField) return;
-    const currentCount = mergedByLane.get(lane.id)?.rows.length ?? 0;
-    setLaneLimitByID(prev => {
-      const currentLimit = prev[lane.id] ?? 0;
-      const nextLimit = Math.max(currentLimit, currentCount) + 50;
-      return { ...prev, [lane.id]: nextLimit };
-    });
-  }, [groupField, mergedByLane]);
-
   const orderedBoardRowIDs = useMemo(() => {
     const seen = new Set<string>();
     const ids: string[] = [];
     for (const lane of lanes) {
-      const laneRows = mergedByLane.get(lane.id)?.rows ?? [];
-      for (const row of laneRows) {
-        if (!seen.has(row.rowID)) {
-          seen.add(row.rowID);
-          ids.push(row.rowID);
+      const laneIDs = laneRowIDsByLane[lane.id] ?? [];
+      for (const rowID of laneIDs) {
+        if (!seen.has(rowID)) {
+          seen.add(rowID);
+          ids.push(rowID);
         }
       }
     }
     return ids;
-  }, [lanes, mergedByLane]);
+  }, [laneRowIDsByLane, lanes]);
 
   useEffect(() => {
     onRowIDsChange?.(orderedBoardRowIDs);
   }, [onRowIDsChange, orderedBoardRowIDs]);
-
-  useEffect(() => {
-    if (isLegacyMode || !batchQuery.isSuccess || !countsQuery.isSuccess) return;
-    const toBackfill: string[] = [];
-    for (const lane of lanes) {
-      const statsCount = countsByLane.get(lane.id) ?? 0;
-      const baseRows = bucketedByLane.get(lane.id) ?? [];
-      if (statsCount > 0 && baseRows.length === 0 && !laneLimitByID[lane.id]) {
-        toBackfill.push(lane.id);
-      }
-    }
-    if (toBackfill.length > 0) {
-      setLaneLimitByID(prev => {
-        let changed = false;
-        const next = { ...prev };
-        for (const laneID of toBackfill) {
-          if (!next[laneID]) {
-            next[laneID] = 50;
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-    }
-  }, [batchQuery.isSuccess, bucketedByLane, countsByLane, countsQuery.isSuccess, isLegacyMode, laneLimitByID, lanes]);
 
   if (!groupField) {
     return (
@@ -1000,13 +1039,9 @@ export function BoardView({
       )}
       <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden px-4 py-3">
         {lanes.map(lane => {
-          const merged = mergedByLane.get(lane.id);
-          const laneRows = merged?.rows ?? [];
-          const laneRefs = merged?.refs ?? {};
-          const laneLimit = laneLimitByID[lane.id] ?? 0;
-          const laneQuery = laneLimit > 0 ? laneQueryByID.get(lane.id) : undefined;
+          const baseRows = bucketedByLane.get(lane.id) ?? [];
           const statsCount = countsByLane.get(lane.id);
-          const total = statsCount !== undefined ? statsCount : laneRows.length;
+          const total = statsCount !== undefined ? statsCount : baseRows.length;
           if (
             lane.id === UNSET_LANE_ID &&
             !isLegacyMode &&
@@ -1017,16 +1052,6 @@ export function BoardView({
           ) {
             return null;
           }
-          const needsInitialBackfill =
-            !isLegacyMode &&
-            batchQuery.isSuccess &&
-            countsQuery.isSuccess &&
-            (statsCount ?? 0) > 0 &&
-            laneRows.length === 0 &&
-            (!laneQuery || laneQuery.isPending || laneQuery.isFetching);
-          const hasMore = laneLimit > 0
-            ? Boolean(laneQuery?.data?.hasMore || (statsCount !== undefined && laneRows.length < statsCount))
-            : Boolean(batchQuery.data?.__source === "window" && (batchQuery.data.hasMore && total > laneRows.length));
           return (
             <BoardLane
               key={lane.id}
@@ -1037,15 +1062,20 @@ export function BoardView({
               lane={lane}
               lanes={lanes}
               isLegacyMode={isLegacyMode}
-              batchRows={laneRows}
-              batchRefs={laneRefs}
-              batchTotal={total}
-              batchLoading={batchQuery.isPending || needsInitialBackfill}
+              boardFilterKey={filterKey}
+              sortKey={sortKey}
+              fieldsKey={fieldsKey}
+              baseRows={baseRows}
+              batchRefs={batchQuery.data?.refs}
+              batchUpdatedAt={batchQuery.dataUpdatedAt}
+              batchIsSuccess={batchQuery.isSuccess}
+              batchPending={batchQuery.isPending}
               batchError={batchQuery.error}
-              batchHasMore={hasMore}
-              extraLoading={Boolean(laneQuery?.isFetching)}
+              batchHasMore={Boolean(batchQuery.data?.__source === "window" && batchQuery.data.hasMore)}
+              countsIsSuccess={countsQuery.isSuccess}
+              statsCount={statsCount}
               onBatchRetry={() => void batchQuery.refetch()}
-              onBatchLoadMore={() => loadMoreForLane(lane)}
+              onLaneRowIDsChange={handleLaneRowIDsChange}
               cardFieldIDs={cardFieldIDs}
               chipFields={chipFields}
               messageFields={messageFields}

@@ -1066,4 +1066,153 @@ describe("Dogfood Rework M2, M3, M4, M7, M8, S1", () => {
     expect(await screen.findByText("重试成功后拉到的原文")).toBeTruthy();
     expect(attempts).toBe(2);
   });
+
+  it("B4: paginates 540-row large lane incrementally via nextOffset under byte-budget truncation without shrinking cards, and preserves cards with retry on page error", async () => {
+    chooseLocale("en");
+    const user = userEvent.setup();
+    const { table, views } = makeRichTable("board");
+    const allTodoRows: Row[] = Array.from({ length: 540 }, (_, index) => ({
+      rowID: `r_big_${index + 1}`,
+      etag: `eb_${index + 1}`,
+      values: { title: `Big Item ${index + 1}`, status: "todo" },
+    }));
+    const initialWindowRows = allTodoRows.slice(0, 83);
+    const laneRequestLimits: number[] = [];
+    const laneRequestOffsets: number[] = [];
+    let failSecondPageOnce = true;
+    let holdNextPage: (() => void) | undefined;
+    let holdOnce = true;
+
+    vi.spyOn(client, "POST").mockImplementation((path, options) => {
+      const body = (options as {
+        body?: {
+          aggregate?: unknown[];
+          groupBy?: string[];
+          filter?: { field?: string; value?: string };
+          offset?: number;
+          limit?: number;
+          fields?: string[];
+        };
+      })?.body ?? {};
+      const fields = body.fields ?? table.fields.map((f) => f.id);
+      if (body.aggregate && body.groupBy) {
+        return Promise.resolve(
+          ok({
+            kind: "aggregate",
+            tableID: table.id,
+            definitionETag: table.definitionETag,
+            items: [{ group: { status: "todo" }, count: allTodoRows.length }],
+            pagination: { has_more_before: false, has_more_after: false },
+          }),
+        );
+      }
+      if (String(path).endsWith("/rows/window")) {
+        if (body.filter?.field === "status" && body.filter?.value === "todo") {
+          const reqOffset = body.offset ?? 0;
+          const reqLimit = body.limit ?? 50;
+          laneRequestOffsets.push(reqOffset);
+          laneRequestLimits.push(reqLimit);
+          expect(reqLimit).toBeLessThanOrEqual(50);
+
+          if (reqOffset > 83 && failSecondPageOnce) {
+            failSecondPageOnce = false;
+            return Promise.reject(new Error("page 2 transient failure"));
+          }
+
+          const truncatedPageSize = Math.min(reqLimit, 41);
+          const slice = allTodoRows.slice(reqOffset, reqOffset + truncatedPageSize);
+          const nextOffset = reqOffset + slice.length;
+          const hasMore = nextOffset < allTodoRows.length;
+          const reply = windowReply(table, fields, slice, {
+            viewID: "v_board",
+            viewETag: views.v_board.viewETag,
+            queryRev: views.v_board.queryRev,
+            total: allTodoRows.length,
+            offset: reqOffset,
+            hasMore,
+            nextOffset,
+          });
+          if (reqOffset === 83 && holdOnce) {
+            holdOnce = false;
+            return new Promise((resolve) => {
+              holdNextPage = () => resolve(reply);
+            }) as never;
+          }
+          return Promise.resolve(reply);
+        }
+        return Promise.resolve(
+          windowReply(table, fields, initialWindowRows, {
+            viewID: "v_board",
+            viewETag: views.v_board.viewETag,
+            queryRev: views.v_board.queryRev,
+            total: allTodoRows.length,
+            offset: 0,
+            hasMore: true,
+            nextOffset: 200,
+          }),
+        );
+      }
+      return Promise.resolve(ok({ items: [] }));
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <BoardView table={table} view={views.v_board} readOnly={false} onOpenRow={() => {}} />
+      </QueryClientProvider>,
+    );
+
+    const todoLane = await screen.findByRole("region", { name: "Todo" });
+    await waitFor(() => {
+      expect(todoLane.querySelectorAll("article")).toHaveLength(83);
+      expect(todoLane.querySelector('[data-board-lane-count="todo"]')?.textContent).toBe("540");
+    });
+
+    await user.click(within(todoLane).getByRole("button", { name: wt("LoadMoreCards") }));
+    await waitFor(() => expect(holdNextPage).toBeDefined());
+    expect(todoLane.querySelectorAll("article")).toHaveLength(83);
+
+    await act(async () => {
+      holdNextPage?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(todoLane.querySelectorAll("article")).toHaveLength(124);
+    });
+
+    await user.click(within(todoLane).getByRole("button", { name: wt("LoadMoreCards") }));
+    const errBox = await waitFor(() => {
+      const el = todoLane.querySelector<HTMLElement>('[data-board-lane-error="todo"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(errBox.textContent).toContain("page 2 transient failure");
+    expect(todoLane.querySelectorAll("article")).toHaveLength(124);
+
+    await user.click(within(errBox).getByRole("button", { name: wt("Retry") }));
+    await waitFor(() => {
+      expect(todoLane.querySelector('[data-board-lane-error="todo"]')).toBeNull();
+      expect(todoLane.querySelectorAll("article")).toHaveLength(165);
+    });
+
+    let prevCount = 165;
+    while (prevCount < 540) {
+      const loadMoreBtn = within(todoLane).getByText(wt("LoadMoreCards")).closest("button")!;
+      fireEvent.click(loadMoreBtn);
+      expect(todoLane.querySelectorAll("article").length).toBeGreaterThanOrEqual(prevCount);
+      await waitFor(() => {
+        const current = todoLane.querySelectorAll("article").length;
+        expect(current).toBeGreaterThan(prevCount);
+      });
+      prevCount = todoLane.querySelectorAll("article").length;
+    }
+
+    expect(todoLane.querySelectorAll("article")).toHaveLength(540);
+    expect(within(todoLane).queryByText(wt("LoadMoreCards"))).toBeNull();
+    const renderedTitles = Array.from(todoLane.querySelectorAll("article")).map((el) => el.textContent);
+    expect(new Set(renderedTitles).size).toBe(540);
+    expect(laneRequestLimits.every((lim) => lim === 50)).toBe(true);
+    expect(laneRequestOffsets[0]).toBe(83);
+    expect(laneRequestOffsets.at(-1)).toBe(534);
+  });
 });
