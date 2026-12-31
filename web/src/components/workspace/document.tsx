@@ -21,7 +21,11 @@ import {
   type WorkspaceNode,
   type Receipt,
 } from "@/lib/workspace";
-import { updateWorkspaceNodeMeta, workspaceKeys } from "@/lib/workspace-listing";
+import {
+  enqueueWorkspaceNodeMetaUpdate,
+  hasPendingWorkspaceNodeMeta,
+  workspaceKeys,
+} from "@/lib/workspace-listing";
 import { formatMessage } from "@/locales/format-message";
 import { shellText as t } from "@/locales/workspace";
 import { NodeTagPill, NodeTagPopover } from "./node-tag-popover";
@@ -119,6 +123,8 @@ export function DocumentEditor({
   const [savingMetaDesc, setSavingMetaDesc] = useState(false);
   const lastMetaNodeIDRef = useRef(node.id);
   const savedMetaDescRef = useRef(node.description ?? "");
+  const metaDescriptionRef = useRef(metaDescription);
+  metaDescriptionRef.current = metaDescription;
   useEffect(() => {
     if (lastMetaNodeIDRef.current !== node.id) {
       lastMetaNodeIDRef.current = node.id;
@@ -127,31 +133,43 @@ export function DocumentEditor({
       savedMetaDescRef.current = node.description ?? "";
       return;
     }
+    if (hasPendingWorkspaceNodeMeta({ nodeID: node.id })) return;
     setMetaTags(node.tags ?? []);
-    if (metaDescription === savedMetaDescRef.current) {
+    if (metaDescriptionRef.current === savedMetaDescRef.current) {
       setMetaDescription(node.description ?? "");
     }
     savedMetaDescRef.current = node.description ?? "";
   }, [node.id, node.tags, node.description]);
 
-  const commitMetaDescription = async () => {
+  const commitMetaDescription = () => {
     if (locked || savingMetaDesc || !node.id) return;
     const normalized = metaDescription.trim();
     if (normalized === savedMetaDescRef.current) return;
     setSavingMetaDesc(true);
-    try {
-      const updated = await updateWorkspaceNodeMeta({ nodeID: node.id, description: normalized });
-      savedMetaDescRef.current = updated.description ?? normalized;
-      setMetaDescription(savedMetaDescRef.current);
-      if (queryClient) {
-        void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
-        void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
-      }
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setSavingMetaDesc(false);
-    }
+    enqueueWorkspaceNodeMetaUpdate(
+      { nodeID: node.id },
+      { description: normalized },
+      {
+        onSettled: (updated, isLatest) => {
+          setSavingMetaDesc(false);
+          if (!isLatest) return;
+          const persisted = updated.description ?? normalized;
+          savedMetaDescRef.current = persisted;
+          if (metaDescriptionRef.current.trim() === normalized) {
+            setMetaDescription(persisted);
+          }
+          if (queryClient) {
+            void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+            void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
+            void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
+          }
+        },
+        onError: (err) => {
+          setSavingMetaDesc(false);
+          toast.error(errorMessage(err));
+        },
+      },
+    );
   };
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
@@ -766,16 +784,23 @@ export function DocumentEditor({
                             ? () => {
                                 const nextTags = metaTags.filter((item) => item !== tag);
                                 setMetaTags(nextTags);
-                                void updateWorkspaceNodeMeta({ nodeID: node.id, tags: nextTags })
-                                  .then((updated) => {
-                                    setMetaTags(updated.tags ?? nextTags);
-                                    if (queryClient) {
-                                      void queryClient.invalidateQueries({ queryKey: workspaceKeys.summary() });
-                                      void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
-                                      void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
-                                    }
-                                  })
-                                  .catch((err) => toast.error(errorMessage(err)));
+                                enqueueWorkspaceNodeMetaUpdate(
+                                  { nodeID: node.id },
+                                  { tags: nextTags },
+                                  {
+                                    onSettled: (updated, isLatest) => {
+                                      if (!isLatest) return;
+                                      setMetaTags(updated.tags ?? nextTags);
+                                      if (queryClient) {
+                                        void queryClient.invalidateQueries({ queryKey: workspaceKeys.summary() });
+                                        void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+                                        void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
+                                        void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
+                                      }
+                                    },
+                                    onError: (err) => toast.error(errorMessage(err)),
+                                  },
+                                );
                               }
                             : undefined
                         }

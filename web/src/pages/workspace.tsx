@@ -73,8 +73,9 @@ import {
 } from "@/lib/workspace";
 import {
   afterCursor,
+  enqueueWorkspaceNodeMetaUpdate,
+  parseWorkspaceTagSearch,
   readAllWorkspaceDirectories,
-  updateWorkspaceNodeMeta,
   useDebouncedValue,
   useWorkspaceListing,
   useWorkspaceNodes,
@@ -582,16 +583,15 @@ function WorkspaceContent({
   const rawView = params.get("view") ?? "";
   const tableRowID = params.get("row") ?? undefined;
   const selectedTags = useMemo(
-    () => [...new Set(new URLSearchParams(location.searchStr).getAll("tag").map((item) => item.trim()).filter(Boolean))],
-    [location.searchStr],
+    () => parseWorkspaceTagSearch(location.searchStr, location.search),
+    [location.searchStr, location.search],
   );
   const toggleTagFilter = (tagName: string) => {
     const query = new URLSearchParams(location.searchStr);
-    const current = query.getAll("tag").map((item) => item.trim()).filter(Boolean);
     query.delete("tag");
-    const next = current.includes(tagName)
-      ? current.filter((item) => item !== tagName)
-      : [...current, tagName];
+    const next = selectedTags.includes(tagName)
+      ? selectedTags.filter((item) => item !== tagName)
+      : [...selectedTags, tagName];
     for (const item of next) query.append("tag", item);
     const search = query.toString();
     navigate(search ? `/workspace?${search}` : "/workspace");
@@ -1028,22 +1028,25 @@ function WorkspaceContent({
     }
   };
 
-  const saveSummaryDialog = async () => {
+  const saveSummaryDialog = () => {
     if (!summaryDialog || summaryDialog.saving) return;
     setSummaryDialog({ ...summaryDialog, saving: true, error: undefined });
-    try {
-      await updateWorkspaceNodeMeta({
-        ...(summaryDialog.item.id ? { nodeID: summaryDialog.item.id } : { path: summaryDialog.item.path }),
-        description: summaryDialog.value,
-      });
-      void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
-      void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
-      void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
-      void queryClient.invalidateQueries({ queryKey: workspaceKeys.summary() });
-      setSummaryDialog(undefined);
-    } catch (err) {
-      setSummaryDialog((prev) => (prev ? { ...prev, saving: false, error: errorMessage(err) } : undefined));
-    }
+    enqueueWorkspaceNodeMetaUpdate(
+      summaryDialog.item.id ? { nodeID: summaryDialog.item.id } : { path: summaryDialog.item.path },
+      { description: summaryDialog.value },
+      {
+        onSettled: () => {
+          void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+          void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
+          void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
+          void queryClient.invalidateQueries({ queryKey: workspaceKeys.summary() });
+          setSummaryDialog(undefined);
+        },
+        onError: (err) => {
+          setSummaryDialog((prev) => (prev ? { ...prev, saving: false, error: errorMessage(err) } : undefined));
+        },
+      },
+    );
   };
 
   const countForSummary = useMemo(() => {

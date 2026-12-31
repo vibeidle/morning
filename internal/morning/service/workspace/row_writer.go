@@ -131,7 +131,7 @@ func (u *writeUnit) touchMutatedTables(items []model.WorkspaceWriteItem) error {
 			continue
 		}
 		if item.Action != "table_insert" && item.Action != "table_update" && item.Action != "table_delete" &&
-			item.Action != "insert" && item.Action != "update" && item.Action != "delete" {
+			item.Action != "insert" && item.Action != "update" && item.Action != "delete" && item.Action != "deleteWhere" {
 			continue
 		}
 		if item.RowID == "" && item.Count != nil && *item.Count == 0 {

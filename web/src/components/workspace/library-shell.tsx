@@ -15,7 +15,7 @@ import { channelLabel, useChannels } from "@/lib/channels";
 import { isPrimaryModifier } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { basename, libraryName, moveTarget, moveWorkspaceNode, observedNode, parentPath, readNode, requestID, type Receipt, type WorkspaceNode } from "@/lib/workspace";
-import { readAllWorkspaceDirectories, readWorkspaceNodes, useDebouncedValue, useWorkspaceSummary, workspaceKeys, type WorkspaceNodeMatch } from "@/lib/workspace-listing";
+import { parseWorkspaceTagSearch, readAllWorkspaceDirectories, readWorkspaceNodes, useDebouncedValue, useWorkspaceSummary, workspaceKeys, type WorkspaceNodeMatch } from "@/lib/workspace-listing";
 import { LIBRARY_DRAG_MIME, readDraggedLibraryNode, setDraggedLibraryNode, usePinnedFolders } from "@/lib/workspace-pins";
 import { filesText } from "@/locales/files";
 import { formatMessage } from "@/locales/format-message";
@@ -155,7 +155,10 @@ export function LibraryShell() {
   const pathname = location.pathname;
   const workspaceParams = new URLSearchParams(location.searchStr);
   const activeViewParam = workspaceParams.get("view") ?? "";
-  const activeTags = workspaceParams.getAll("tag");
+  const activeTags = useMemo(
+    () => parseWorkspaceTagSearch(location.searchStr, location.search),
+    [location.searchStr, location.search],
+  );
   const activeFileSource = pathname === "/uploads" ? (workspaceParams.get("source") ?? "") : "";
   const activeFileOriginChannel = pathname === "/uploads" ? (workspaceParams.get("originChannelID") ?? "") : "";
   const activeNodeID = pathname === "/workspace" ? (workspaceParams.get("nodeID") ?? undefined) : undefined;
@@ -306,6 +309,8 @@ export function LibraryShell() {
               path: node.path,
               kind: "directory",
               name: libraryName(node),
+              description: node.description ?? "",
+              tags: node.tags ?? [],
               updatedAt: node.updatedAt ?? "",
               itemCount: node.itemCount,
             };

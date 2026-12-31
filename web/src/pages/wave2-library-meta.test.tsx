@@ -7,6 +7,7 @@ import { LibraryShell } from "@/components/workspace/library-shell";
 import { DocumentEditor } from "@/components/workspace/document";
 import WorkspacePage from "@/pages/workspace";
 import { client } from "@/lib/api";
+import { parseWorkspaceTagSearch } from "@/lib/workspace-listing";
 import { chooseLocale } from "@/locales/locale-state";
 import { shellText } from "@/locales/workspace";
 import { filesText } from "@/locales/files";
@@ -281,5 +282,190 @@ describe("Wave 2 library metadata, tags, summary rail, and document property str
     expect(patchCalls.some((c) => c.path === "/api/v1/workspace/files")).toBe(false);
     expect(postSpy).not.toHaveBeenCalled();
     expect(putSpy).not.toHaveBeenCalled();
+  });
+
+  it("M1: multi-selects tags through TanStack Router without collapsing to a JSON string, preserves across reload, and removes one cleanly", async () => {
+    expect(parseWorkspaceTagSearch("?tag=One&tag=two")).toEqual(["One", "two"]);
+    expect(parseWorkspaceTagSearch("?tag=%5B%22One%22%2C%22two%22%5D")).toEqual(["One", "two"]);
+
+    const nodeQueries: Array<{ tag?: unknown; kind?: unknown }> = [];
+    const nodes = [
+      { nodeID: "doc_alpha", parentID: "wsn_root", path: "/Alpha", kind: "document", name: "Alpha", description: "", tags: ["One", "two"], updatedAt: "2026-12-31T08:00:00Z" },
+      { nodeID: "doc_main", parentID: "wsn_root", path: "/Main", kind: "document", name: "Main", description: "", tags: ["One", "two"], updatedAt: "2026-12-31T07:00:00Z" },
+      { nodeID: "doc_beta", parentID: "wsn_root", path: "/Beta", kind: "document", name: "Beta", description: "", tags: ["One"], updatedAt: "2026-12-31T06:00:00Z" },
+    ];
+
+    vi.spyOn(client, "GET").mockImplementation(async (endpoint, options) => {
+      const query = ((options as { params?: { query?: Record<string, unknown> } } | undefined)?.params?.query ?? {}) as Record<string, unknown>;
+      if (endpoint === "/api/v1/me") return ok({ kind: "apikey", apiKeyID: "admin", admin: true });
+      if (endpoint === "/api/v1/plugins") return ok({ items: [] });
+      if (endpoint === "/api/v1/channels") return ok({ items: [], pagination: {} });
+      if (endpoint === "/api/v1/workspace/summary") {
+        return ok({
+          counts: { all: 3, document: 3, table: 0 },
+          tags: [
+            { name: "One", count: 3 },
+            { name: "two", count: 2 },
+          ],
+        });
+      }
+      if (endpoint === "/api/v1/workspace/files") {
+        return ok({ id: "wsn_root", path: "/", kind: "directory", etag: "wsn_root-1", description: "", tags: [] });
+      }
+      if (endpoint === "/api/v1/workspace/files/list") {
+        return ok({ items: [], pagination: { has_more_after: false } });
+      }
+      if (endpoint === "/api/v1/workspace/nodes") {
+        if (query.kind === "directory") return ok([]);
+        nodeQueries.push({ tag: query.tag, kind: query.kind });
+        const rawTag = query.tag;
+        const tags = Array.isArray(rawTag) ? (rawTag as string[]) : typeof rawTag === "string" ? [rawTag] : [];
+        const filtered = nodes.filter((item) => tags.every((t) => item.tags.includes(t)));
+        return ok(filtered);
+      }
+      return ok({});
+    });
+
+    const mountAt = (initialEntry: string) => {
+      const rootRoute = createRootRoute({ component: Outlet });
+      const libraryLayout = createRoute({ getParentRoute: () => rootRoute, id: "library", component: LibraryShell });
+      const workspaceRoute = createRoute({ getParentRoute: () => libraryLayout, path: "/workspace", component: WorkspacePage });
+      const router = createRouter({
+        routeTree: rootRoute.addChildren([libraryLayout.addChildren([workspaceRoute])]),
+        history: createMemoryHistory({ initialEntries: [initialEntry] }),
+      });
+      const qc = makeQueryClient();
+      const view = render(
+        <QueryClientProvider client={qc}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+      return { router, ...view };
+    };
+
+    const first = mountAt("/workspace");
+    const rail = await screen.findByRole("complementary", { name: shellText("ShellLibrary") });
+    await screen.findByText("Alpha");
+    await screen.findByText("Beta");
+
+    const tagsSection = rail.querySelector("[data-library-tags-section]") as HTMLElement;
+    fireEvent.click(within(tagsSection).getByRole("button", { name: /One/ }));
+    await waitFor(() => expect(nodeQueries.some((q) => Array.isArray(q.tag) && q.tag.length === 1 && q.tag[0] === "One")).toBe(true));
+
+    fireEvent.click(within(tagsSection).getByRole("button", { name: /two/ }));
+    await waitFor(() =>
+      expect(nodeQueries.some((q) => Array.isArray(q.tag) && q.tag.length === 2 && q.tag[0] === "One" && q.tag[1] === "two")).toBe(true),
+    );
+
+    const activeBar = document.querySelector("[data-library-active-tags]") as HTMLElement;
+    expect(within(activeBar).getByText("One")).toBeTruthy();
+    expect(within(activeBar).getByText("two")).toBeTruthy();
+    expect(activeBar.textContent).not.toContain('["One","two"]');
+    expect(within(tagsSection).getByRole("button", { name: /One/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(tagsSection).getByRole("button", { name: /two/ }).getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => {
+      expect(screen.queryByText("Alpha")).toBeTruthy();
+      expect(screen.queryByText("Main")).toBeTruthy();
+      expect(screen.queryByText("Beta")).toBeNull();
+    });
+
+    const reloadedHref = first.router.state.location.href;
+    first.unmount();
+
+    const reloaded = mountAt(reloadedHref);
+    const reloadedRail = await screen.findByRole("complementary", { name: shellText("ShellLibrary") });
+    await waitFor(() => {
+      const reloadedTagsSection = reloadedRail.querySelector("[data-library-tags-section]") as HTMLElement | null;
+      expect(reloadedTagsSection).not.toBeNull();
+      expect(within(reloadedTagsSection!).getByRole("button", { name: /One/ }).getAttribute("aria-pressed")).toBe("true");
+      expect(within(reloadedTagsSection!).getByRole("button", { name: /two/ }).getAttribute("aria-pressed")).toBe("true");
+      expect(screen.queryByText("Alpha")).toBeTruthy();
+      expect(screen.queryByText("Main")).toBeTruthy();
+      expect(screen.queryByText("Beta")).toBeNull();
+    });
+
+    const reloadedBar = document.querySelector("[data-library-active-tags]") as HTMLElement;
+    fireEvent.click(within(reloadedBar).getByRole("button", { name: `${shellText("Remove")} two` }));
+    await waitFor(() => {
+      expect(screen.queryByText("Alpha")).toBeTruthy();
+      expect(screen.queryByText("Main")).toBeTruthy();
+      expect(screen.queryByText("Beta")).toBeTruthy();
+    });
+    reloaded.unmount();
+  });
+
+  it("M2: serializes consecutive document tag removals so a delayed first PATCH never restores deleted tags", async () => {
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const sentPatches: Array<string[]> = [];
+    let serverTags = ["two", "One", "Roadmap"];
+
+    vi.spyOn(client, "GET").mockImplementation(async (endpoint) => {
+      if (endpoint === "/api/v1/workspace/summary") {
+        return ok({ counts: { all: 1, document: 1, table: 0 }, tags: [] });
+      }
+      return ok({});
+    });
+    vi.spyOn(client, "PATCH").mockImplementation(async (endpoint, options) => {
+      if (endpoint === "/api/v1/workspace/files/meta") {
+        const body = (options as { body: { tags?: string[] } }).body;
+        const submitted = [...(body.tags ?? [])];
+        sentPatches.push(submitted);
+        if (sentPatches.length === 1) {
+          await firstGate;
+        }
+        serverTags = submitted;
+        return ok({
+          id: "wsn_doc_serial",
+          path: "/Specs/Serial",
+          kind: "document",
+          description: "",
+          tags: [...serverTags],
+        });
+      }
+      return ok({});
+    });
+
+    const qc = makeQueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <DocumentEditor
+          initial={{
+            id: "wsn_doc_serial",
+            path: "/Specs/Serial",
+            kind: "document",
+            etag: "etag_v1",
+            content: "# Serial\n",
+            description: "",
+            tags: ["two", "One", "Roadmap"],
+            updatedAt: "2026-12-31T08:00:00Z",
+          }}
+          readOnly={false}
+          renderHeader={() => null}
+          navigate={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    const strip = document.querySelector("[data-doc-meta-strip]") as HTMLElement;
+    fireEvent.click(within(strip).getByRole("button", { name: `${shellText("Remove")} two` }));
+    await waitFor(() => expect(sentPatches).toHaveLength(1));
+    expect(sentPatches[0]).toEqual(["One", "Roadmap"]);
+
+    fireEvent.click(within(strip).getByRole("button", { name: `${shellText("Remove")} One` }));
+    expect(sentPatches).toHaveLength(1);
+    expect(within(strip).queryByText("two")).toBeNull();
+    expect(within(strip).queryByText("One")).toBeNull();
+    expect(within(strip).getByText("Roadmap")).toBeTruthy();
+
+    releaseFirst();
+    await waitFor(() => expect(sentPatches).toHaveLength(2));
+    expect(sentPatches[1]).toEqual(["Roadmap"]);
+    expect(serverTags).toEqual(["Roadmap"]);
+    expect(within(strip).queryByText("two")).toBeNull();
+    expect(within(strip).queryByText("One")).toBeNull();
+    expect(within(strip).getByText("Roadmap")).toBeTruthy();
   });
 });

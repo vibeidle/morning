@@ -28700,10 +28700,12 @@
                     }
                 },
                 "required": [
+                    "description",
                     "kind",
                     "name",
                     "nodeID",
-                    "path"
+                    "path",
+                    "tags"
                 ],
                 "type": "object"
             },

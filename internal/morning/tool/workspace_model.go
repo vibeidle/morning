@@ -7,27 +7,27 @@ import (
 )
 
 type workspaceNodeView struct {
-	ID          string                  `json:"id"`
-	Path        string                  `json:"path"`
-	Kind        string                  `json:"kind"`
-	ETag        string                  `json:"etag,omitempty"`
-	Description string                  `json:"description,omitempty"`
-	Tags        []string                `json:"tags,omitempty"`
-	UpdatedAt   time.Time               `json:"updatedAt,omitzero"`
-	SizeBytes   *int64                  `json:"sizeBytes,omitempty"`
-	ItemCount   *int64                  `json:"itemCount,omitempty"`
-	Content     *string                 `json:"content,omitempty"`
-	TotalLines  int                     `json:"totalLines,omitzero"`
-	Headings    []model.MarkdownHeading `json:"headings,omitempty"`
-	Definition  *model.TableRead        `json:"definition,omitempty"`
-	Links       []model.WorkspaceLink   `json:"links,omitempty"`
-	Refs        *model.WorkspaceRefs    `json:"refs,omitempty"`
+	ID          string                   `json:"id"`
+	Path        string                   `json:"path"`
+	Kind        string                   `json:"kind"`
+	ETag        string                   `json:"etag,omitempty"`
+	Description string                   `json:"description"`
+	Tags        []string                 `json:"tags"`
+	UpdatedAt   time.Time                `json:"updatedAt,omitzero"`
+	SizeBytes   *int64                   `json:"sizeBytes,omitempty"`
+	ItemCount   *int64                   `json:"itemCount,omitempty"`
+	Content     *string                  `json:"content,omitempty"`
+	TotalLines  *int                     `json:"totalLines,omitzero"`
+	Headings    *[]model.MarkdownHeading `json:"headings,omitzero"`
+	Definition  *model.TableRead         `json:"definition,omitempty"`
+	Links       []model.WorkspaceLink    `json:"links,omitempty"`
+	Refs        *model.WorkspaceRefs     `json:"refs,omitempty"`
 }
 
 func workspaceNodeOutput(v model.WorkspaceNodeView) workspaceNodeView {
 	tags := model.DecodeWorkspaceTags(v.Node.Tags)
-	if len(tags) == 0 {
-		tags = nil
+	if tags == nil {
+		tags = []string{}
 	}
 	out := workspaceNodeView{
 		ID:          string(v.Node.ID),

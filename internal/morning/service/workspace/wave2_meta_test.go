@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"uuid"
 
 	"github.com/vibeidle/morning/internal/base/auth"
+	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/morning/db"
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
@@ -245,6 +248,161 @@ func TestWave2TableDescriptionDisplayUpdatedAtAndSchemaSample(t *testing.T) {
 		}
 		if len(schemaPage.SampleRows) != 1 || !slices.Contains(schemaPage.SampleRows[0].TruncatedFields, "Analysis") {
 			t.Fatalf("expected 1 sample row with 512B truncated Analysis, got %+v", schemaPage.SampleRows)
+		}
+
+		delPast := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Second)
+		if err := h.Write().Model(&model.WorkspaceNode{}).Where("id = ?", tid).UpdateColumn("updated_at", delPast).Error; err != nil {
+			t.Fatal(err)
+		}
+		var beforeDelNode model.WorkspaceNode
+		if err := h.Read().First(&beforeDelNode, "id = ?", tid).Error; err != nil {
+			t.Fatal(err)
+		}
+		zeroDel, err := f.s.Delete(f.ctx, jsontext.Value(`"`+string(tid)+`"`), jsontext.Value(`{"filter":{"field":"Amount","op":"gte","value":9999},"maxRows":10}`), uuid.NewV7().String())
+		if err != nil || zeroDel.Status != "committed" {
+			t.Fatalf("DeleteWhere zero match: %+v, %v", zeroDel, err)
+		}
+		var afterZeroNode model.WorkspaceNode
+		if err := h.Read().First(&afterZeroNode, "id = ?", tid).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !afterZeroNode.UpdatedAt.Equal(delPast) || afterZeroNode.Revision != beforeDelNode.Revision {
+			t.Fatalf("zero-match deleteWhere must preserve updated_at and revision: got (%v,%d) want (%v,%d)", afterZeroNode.UpdatedAt, afterZeroNode.Revision, delPast, beforeDelNode.Revision)
+		}
+		moreIns, err := f.s.Insert(f.ctx, jsontext.Value(`"`+string(tid)+`"`), jsontext.Value(`{"rows":[{"Name":"Deal B","Amount":200},{"Name":"Deal C","Amount":300}]}`), uuid.NewV7().String())
+		if err != nil || moreIns.Status != "committed" {
+			t.Fatalf("Insert extra rows: %+v, %v", moreIns, err)
+		}
+		if err := h.Write().Model(&model.WorkspaceNode{}).Where("id = ?", tid).UpdateColumn("updated_at", delPast).Error; err != nil {
+			t.Fatal(err)
+		}
+		hitDel, err := f.s.Delete(f.ctx, jsontext.Value(`"`+string(tid)+`"`), jsontext.Value(`{"filter":{"field":"Amount","op":"gte","value":200},"maxRows":10}`), uuid.NewV7().String())
+		if err != nil || hitDel.Status != "committed" {
+			t.Fatalf("DeleteWhere multi match: %+v, %v", hitDel, err)
+		}
+		if hitDel.Items[0].Count == nil || *hitDel.Items[0].Count != 2 {
+			t.Fatalf("expected deleteWhere count=2, got %+v", hitDel.Items[0])
+		}
+		var afterHitNode model.WorkspaceNode
+		if err := h.Read().First(&afterHitNode, "id = ?", tid).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !afterHitNode.UpdatedAt.After(delPast) {
+			t.Fatalf("expected deleteWhere hit to advance updated_at > %v, got %v", delPast, afterHitNode.UpdatedAt)
+		}
+		if afterHitNode.Revision != beforeDelNode.Revision {
+			t.Fatalf("deleteWhere must not increment table node revision: %d != %d", afterHitNode.Revision, beforeDelNode.Revision)
+		}
+	})
+}
+
+func TestWave2TableSchemaIncludeSampleRespectsMaxPageBudget(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
+		f := fixture(t, store, h)
+		fields := make([]map[string]any, 0, 41)
+		fields = append(fields, map[string]any{"name": "Name", "kind": "text", "primary": true})
+		desc := strings.Repeat("d", 130)
+		for i := 1; i <= 40; i++ {
+			fields = append(fields, map[string]any{
+				"name":        fmt.Sprintf("Col%02d", i),
+				"kind":        "text",
+				"description": desc,
+			})
+		}
+		createRaw, err := json.Marshal(map[string]any{
+			"path":        "/Wide/BudgetTable",
+			"description": "Wide table for 32 KiB schema sample budget verification",
+			"fields":      fields,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := f.s.CreateTable(f.ctx, createRaw, uuid.NewV7().String())
+		if err != nil || res.Status != "committed" {
+			t.Fatalf("CreateTable: %+v, %v", res, err)
+		}
+		tid := res.Items[0].NodeID
+
+		cellVal := strings.Repeat("x", 700)
+		rows := make([]map[string]any, 0, 3)
+		for r := 1; r <= 3; r++ {
+			row := map[string]any{"Name": fmt.Sprintf("Row %d", r)}
+			for i := 1; i <= 40; i++ {
+				row[fmt.Sprintf("Col%02d", i)] = cellVal
+			}
+			rows = append(rows, row)
+		}
+		insRaw, err := json.Marshal(map[string]any{"rows": rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		insRes, err := f.s.Insert(f.ctx, jsontext.Value(`"`+string(tid)+`"`), insRaw, uuid.NewV7().String())
+		if err != nil || insRes.Status != "committed" {
+			t.Fatalf("Insert wide rows: %+v, %v", insRes, err)
+		}
+
+		const maxPage = 32 << 10
+		page1, err := f.s.TableSchema(f.ctx, jsontext.Value(`"`+string(tid)+`"`), jsontext.Value(`{"includeSample":3}`))
+		if err != nil {
+			t.Fatalf("TableSchema page 1: %v", err)
+		}
+		encoded1, err := json.Marshal(page1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(encoded1) > maxPage {
+			t.Fatalf("TableSchema page 1 encoded size = %d > maxPage %d", len(encoded1), maxPage)
+		}
+		if page1.Complete || page1.NextCursor == "" {
+			t.Fatalf("expected paginated wide schema with NextCursor, got complete=%v cursor=%q", page1.Complete, page1.NextCursor)
+		}
+		if len(page1.SampleRows) == 0 {
+			t.Fatalf("expected at least 1 sample row on page 1")
+		}
+		page1FieldNames := make(map[string]bool, len(page1.Fields))
+		for _, fld := range page1.Fields {
+			page1FieldNames[fld.Name] = true
+		}
+		hasTruncated := false
+		for _, sample := range page1.SampleRows {
+			for key := range sample.Values {
+				if !page1FieldNames[key] {
+					t.Fatalf("sample row leaked field %q not present on schema page 1", key)
+				}
+			}
+			if len(sample.TruncatedFields) > 0 {
+				hasTruncated = true
+			}
+		}
+		if !hasTruncated {
+			t.Fatalf("expected 512B cell truncation markers in page 1 sample rows")
+		}
+
+		collected := make(map[base.WorkspaceFieldID]bool)
+		for _, fld := range page1.Fields {
+			collected[fld.ID] = true
+		}
+		cursor := page1.NextCursor
+		for cursor != "" {
+			reqRaw, err := json.Marshal(map[string]any{"cursor": cursor, "includeSample": 3})
+			if err != nil {
+				t.Fatal(err)
+			}
+			nextPage, err := f.s.TableSchema(f.ctx, jsontext.Value(`"`+string(tid)+`"`), reqRaw)
+			if err != nil {
+				t.Fatalf("TableSchema continuation: %v", err)
+			}
+			if len(nextPage.SampleRows) != 0 {
+				t.Fatalf("continuation page must omit sampleRows, got %d", len(nextPage.SampleRows))
+			}
+			for _, fld := range nextPage.Fields {
+				collected[fld.ID] = true
+			}
+			cursor = nextPage.NextCursor
+		}
+		if len(collected) != 41 {
+			t.Fatalf("expected all 41 fields across schema pages, got %d", len(collected))
 		}
 	})
 }

@@ -124,8 +124,11 @@ func WorkspaceEntries(accounts Accounts, w Workspace) []agenttool.Entry {
 			if in.Mode == "outline" {
 				if out.Content != nil {
 					totalLines, headings := model.ExtractMarkdownHeadings(*out.Content)
-					out.TotalLines = totalLines
-					out.Headings = headings
+					if headings == nil {
+						headings = []model.MarkdownHeading{}
+					}
+					out.TotalLines = new(totalLines)
+					out.Headings = new(headings)
 					out.Content = nil
 					out.Links = nil
 					out.Refs = nil
@@ -134,7 +137,7 @@ func WorkspaceEntries(accounts Accounts, w Workspace) []agenttool.Entry {
 			}
 			if (in.StartLine > 0 || in.EndLine > 0) && out.Content != nil {
 				lines := strings.SplitAfter(*out.Content, "\n")
-				out.TotalLines = len(lines)
+				out.TotalLines = new(len(lines))
 				first, last := max(in.StartLine, 1), in.EndLine
 				if last == 0 || last > len(lines) {
 					last = len(lines)
@@ -173,8 +176,8 @@ func WorkspaceEntries(accounts Accounts, w Workspace) []agenttool.Entry {
 				out := make([]workspaceNodeView, 0, len(rows))
 				for _, row := range rows {
 					rowTags := row.Tags
-					if len(rowTags) == 0 {
-						rowTags = nil
+					if rowTags == nil {
+						rowTags = []string{}
 					}
 					out = append(out, workspaceNodeView{
 						ID:          string(row.NodeID),

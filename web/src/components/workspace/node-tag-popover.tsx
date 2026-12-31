@@ -8,7 +8,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { errorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { resolveOptionColorIndex } from "@/lib/workspace-fields";
-import { updateWorkspaceNodeMeta, useWorkspaceSummary, workspaceKeys } from "@/lib/workspace-listing";
+import {
+  enqueueWorkspaceNodeMetaUpdate,
+  hasPendingWorkspaceNodeMeta,
+  useWorkspaceSummary,
+  workspaceKeys,
+} from "@/lib/workspace-listing";
 import { formatMessage } from "@/locales/format-message";
 import { shellText } from "@/locales/workspace";
 
@@ -84,15 +89,21 @@ export function NodeTagPopover({
   const open = controlledOpen ?? uncontrolledOpen;
   const setOpen = controlledOnOpenChange ?? setUncontrolledOpen;
   const [query, setQuery] = useState("");
-  const [saving, setSaving] = useState(false);
   const [summaryTags, setSummaryTags] = useState<string[]>([]);
+  const [draftTags, setDraftTags] = useState<string[]>(() => [...tags]);
+  const target = useMemo(() => (nodeID ? { nodeID } : { path: nodePath }), [nodeID, nodePath]);
+
+  useEffect(() => {
+    if (hasPendingWorkspaceNodeMeta(target)) return;
+    setDraftTags([...tags]);
+  }, [tags, target]);
 
   const knownTags = useMemo(() => {
     const names = new Set<string>();
-    for (const t of tags) names.add(t);
+    for (const t of draftTags) names.add(t);
     for (const name of summaryTags) names.add(name);
     return [...names];
-  }, [tags, summaryTags]);
+  }, [draftTags, summaryTags]);
 
   const trimmed = query.trim();
   const filtered = useMemo(() => {
@@ -107,37 +118,39 @@ export function NodeTagPopover({
       !/[\r\n\t]/.test(trimmed) &&
       trimmed.length <= 32 &&
       !knownTags.includes(trimmed) &&
-      tags.length < 16,
+      draftTags.length < 16,
   );
 
-  const saveTags = async (nextTags: string[]) => {
-    if (readOnly || saving || (!nodeID && !nodePath)) return;
-    setSaving(true);
-    try {
-      const updated = await updateWorkspaceNodeMeta({
-        ...(nodeID ? { nodeID } : { path: nodePath }),
-        tags: nextTags,
-      });
-      const persisted = updated.tags ?? nextTags;
-      onSaved?.(persisted);
-      if (queryClient) {
-        void queryClient.invalidateQueries({ queryKey: workspaceKeys.summary() });
-        void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
-        void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
-        void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
-      }
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+  const saveTags = (nextTags: string[]) => {
+    if (readOnly || (!nodeID && !nodePath)) return;
+    setDraftTags(nextTags);
+    onSaved?.(nextTags);
+    enqueueWorkspaceNodeMetaUpdate(
+      target,
+      { tags: nextTags },
+      {
+        onSettled: (updated, isLatest) => {
+          if (!isLatest) return;
+          const persisted = updated.tags ?? nextTags;
+          setDraftTags(persisted);
+          onSaved?.(persisted);
+          if (queryClient) {
+            void queryClient.invalidateQueries({ queryKey: workspaceKeys.summary() });
+            void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+            void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
+            void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
+          }
+        },
+        onError: (err) => toast.error(errorMessage(err)),
+      },
+    );
   };
 
   const toggleTag = (tagName: string) => {
-    if (tags.includes(tagName)) {
-      void saveTags(tags.filter((t) => t !== tagName));
-    } else if (tags.length < 16) {
-      void saveTags([...tags, tagName]);
+    if (draftTags.includes(tagName)) {
+      saveTags(draftTags.filter((t) => t !== tagName));
+    } else if (draftTags.length < 16) {
+      saveTags([...draftTags, tagName]);
     }
   };
 
@@ -160,7 +173,6 @@ export function NodeTagPopover({
           <Input
             autoFocus
             value={query}
-            disabled={saving}
             aria-label={shellText("LibraryAddTagPlaceholder")}
             placeholder={shellText("LibraryAddTagPlaceholder")}
             className="h-7 px-2 text-xs"
@@ -169,19 +181,18 @@ export function NodeTagPopover({
               if (e.nativeEvent.isComposing) return;
               if (e.key === "Enter" && canCreate) {
                 e.preventDefault();
-                void saveTags([...tags, trimmed]);
+                saveTags([...draftTags, trimmed]);
                 setQuery("");
               }
             }}
           />
           <div className="max-h-48 overflow-y-auto py-0.5">
             {filtered.map((tagName) => {
-              const selected = tags.includes(tagName);
+              const selected = draftTags.includes(tagName);
               return (
                 <button
                   key={tagName}
                   type="button"
-                  disabled={saving}
                   onClick={() => toggleTag(tagName)}
                   className="flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs hover:bg-hover"
                 >
@@ -194,9 +205,8 @@ export function NodeTagPopover({
             {canCreate && (
               <button
                 type="button"
-                disabled={saving}
                 onClick={() => {
-                  void saveTags([...tags, trimmed]);
+                  saveTags([...draftTags, trimmed]);
                   setQuery("");
                 }}
                 className="flex h-7 w-full items-center gap-1.5 rounded-control px-2 text-left text-xs font-medium text-primary hover:bg-hover"

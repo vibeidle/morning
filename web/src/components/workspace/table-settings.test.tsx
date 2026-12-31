@@ -1398,4 +1398,99 @@ describe("TableSettingsSaveQueue", () => {
       ).toBe(true),
     );
   });
+
+  it("M4: undoing the first display change on a legacy text field sends explicit empty display to restore auto mode", async () => {
+    const user = userEvent.setup();
+    let etagNum = 1;
+    let serverTable: Table = {
+      ...makeSettingsTable(),
+      fields: makeSettingsTable().fields.map((f) => (f.id === "fld_notes" ? { ...f, config: {} } : f)),
+    };
+    const sentConfigs: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(client, "GET").mockImplementation(async () => ok(structuredClone(serverTable)));
+    vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
+      const body = (options as { body: Record<string, unknown> }).body;
+      if (String(path).includes("/rows/window")) {
+        const reqFields = (body.fields as string[] | undefined) ?? ["fld_notes"];
+        return ok({
+          kind: "rows",
+          tableID: serverTable.id,
+          definitionETag: serverTable.definitionETag,
+          fields: serverTable.fields
+            .filter((f) => reqFields.includes(f.id))
+            .map((f) => ({ id: f.id, name: f.name, kind: f.kind })),
+          items: [{ rowID: "r1", etag: "e1", values: { fld_notes: "short note" } }],
+          offset: 0,
+          hasMore: false,
+        });
+      }
+      return ok({ kind: "aggregate", items: [], pagination: { has_more_before: false, has_more_after: false } });
+    });
+
+    vi.spyOn(client, "PATCH").mockImplementation(async (path, options) => {
+      if (String(path) === "/api/v1/workspace/tables/{id}/fields/{fid}") {
+        const body = (options as { body: { config?: Record<string, unknown>; requestID?: string } }).body;
+        const cfgPatch = body.config ?? {};
+        sentConfigs.push(cfgPatch);
+        const current = serverTable.fields.find((f) => f.id === "fld_notes")!.config;
+        const merged: Record<string, unknown> = { ...current, ...cfgPatch };
+        if (merged.display === "") {
+          delete merged.display;
+        }
+        const changed = JSON.stringify(merged) !== JSON.stringify(current);
+        if (changed) etagNum++;
+        const nextETag = `d${etagNum}`;
+        serverTable = {
+          ...serverTable,
+          definitionETag: nextETag,
+          fields: serverTable.fields.map((f) =>
+            f.id === "fld_notes" ? { ...f, config: merged as Table["fields"][number]["config"] } : f,
+          ),
+        };
+        return ok({
+          requestID: String(body.requestID ?? "req_m4"),
+          status: "committed",
+          committed: true,
+          items: [{ action: "configure", nodeID: serverTable.id, fieldID: "fld_notes", definitionETag: nextETag, status: changed ? "applied" : "unchanged" }],
+        });
+      }
+      throw new Error(`Unexpected PATCH ${String(path)}`);
+    });
+
+    function UndoDisplayHarness() {
+      const [table, setTable] = useState(serverTable);
+      const tools = useTableTools(
+        table,
+        table.defaultView,
+        false,
+        async () => {
+          const copy = structuredClone(serverTable);
+          setTable(copy);
+          return copy;
+        },
+        () => {},
+      );
+      return <TableSettings table={table} view={table.defaultView} tools={tools} initialTab="fields:fld_notes" />;
+    }
+
+    render(<UndoDisplayHarness />);
+    const dialog = within(await screen.findByRole("dialog"));
+    const notesForm = within(dialog.getByTestId("field-config-form-fld_notes"));
+    const displayCombo = await notesForm.findByRole("combobox", { name: wt("TextDisplayMode") });
+    await waitFor(() => expect(displayCombo.textContent).toContain(wt("TextDisplayShortBadge")));
+
+    await user.click(displayCombo);
+    await user.click(await screen.findByRole("option", { name: wt("TextDisplayLong") }));
+    await waitFor(() => expect(sentConfigs).toHaveLength(1));
+    expect(sentConfigs[0]).toEqual({ display: "long" });
+    expect(serverTable.fields.find((f) => f.id === "fld_notes")?.config.display).toBe("long");
+
+    const undoBtn = await dialog.findByRole("button", { name: wt("SettingsUndo") });
+    await user.click(undoBtn);
+    await waitFor(() => expect(sentConfigs).toHaveLength(2));
+    expect(sentConfigs[1]).toEqual({ display: "" });
+    expect(serverTable.fields.find((f) => f.id === "fld_notes")?.config.display).toBeUndefined();
+    await waitFor(() => expect(displayCombo.textContent).toContain(wt("TextDisplayShortBadge")));
+  });
 });

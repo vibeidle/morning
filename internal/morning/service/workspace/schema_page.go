@@ -292,25 +292,96 @@ func (s *Service) TableSchema(ctx context.Context, target, raw jsontext.Value) (
 		}
 		return nil
 	})
-	if err == nil && req.IncludeSample > 0 && req.Cursor == "" && !req.Full {
+	const maxPage = 32 << 10
+	if err == nil && req.IncludeSample > 0 && req.Cursor == "" && !req.Full && len(page.Fields) > 0 {
+		sampleFieldIDs := make([]string, 0, len(page.Fields))
+		seenFields := make(map[base.WorkspaceFieldID]bool, len(page.Fields))
+		for _, f := range page.Fields {
+			if seenFields[f.ID] {
+				continue
+			}
+			seenFields[f.ID] = true
+			sampleFieldIDs = append(sampleFieldIDs, string(f.ID))
+		}
 		sampleBody := map[string]any{
 			"limit":       req.IncludeSample,
 			"keys":        "name",
 			"includeRefs": false,
+			"fields":      sampleFieldIDs,
 		}
 		if req.View != "" {
 			sampleBody["view"] = req.View
 		}
-		if len(req.Fields) > 0 {
-			sampleBody["fields"] = req.Fields
-		}
 		if sampleRaw, mErr := json.Marshal(sampleBody); mErr == nil {
-			if win, wErr := s.Window(ctx, target, sampleRaw); wErr == nil {
-				page.SampleRows = win.Items
+			if win, wErr := s.Window(ctx, target, sampleRaw); wErr == nil && len(win.Items) > 0 {
+				pageSize := func() int {
+					encoded, _ := json.Marshal(page)
+					return len(encoded)
+				}
+				fieldNames := make([]string, 0, len(page.Fields))
+				seenNames := make(map[string]bool, len(page.Fields))
+				for _, f := range page.Fields {
+					if seenNames[f.Name] {
+						continue
+					}
+					seenNames[f.Name] = true
+					fieldNames = append(fieldNames, f.Name)
+				}
+				for _, row := range win.Items {
+					page.SampleRows = append(page.SampleRows, row)
+					if pageSize() <= maxPage {
+						continue
+					}
+					page.SampleRows = page.SampleRows[:len(page.SampleRows)-1]
+					if len(page.SampleRows) == 0 {
+						trimmed := trimSampleRowToBudget(row, fieldNames, func(candidate model.TableRowValue) bool {
+							page.SampleRows = []model.TableRowValue{candidate}
+							ok := pageSize() <= maxPage
+							page.SampleRows = nil
+							return ok
+						})
+						if trimmed != nil {
+							page.SampleRows = []model.TableRowValue{*trimmed}
+						}
+					}
+					break
+				}
 			}
 		}
 	}
 	return page, err
+}
+
+func trimSampleRowToBudget(row model.TableRowValue, orderedKeys []string, fits func(model.TableRowValue) bool) *model.TableRowValue {
+	for keep := len(orderedKeys) - 1; keep >= 1; keep-- {
+		allowed := make(map[string]bool, keep)
+		for _, k := range orderedKeys[:keep] {
+			allowed[k] = true
+		}
+		values := make(map[string]jsontext.Value, keep)
+		for k, v := range row.Values {
+			if allowed[k] {
+				values[k] = v
+			}
+		}
+		var truncated []string
+		for _, tf := range row.TruncatedFields {
+			if allowed[tf] {
+				truncated = append(truncated, tf)
+			}
+		}
+		candidate := model.TableRowValue{
+			RowID:           row.RowID,
+			ETag:            row.ETag,
+			Values:          values,
+			TruncatedFields: truncated,
+			Meta:            row.Meta,
+		}
+		if fits(candidate) {
+			return &candidate
+		}
+	}
+	return nil
 }
 
 func schemaLimit(id base.WorkspaceNodeID, actual, limit int) error {

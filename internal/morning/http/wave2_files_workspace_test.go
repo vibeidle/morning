@@ -139,6 +139,61 @@ func TestWave2WorkspaceMetaSummaryAndTools(t *testing.T) {
 		if !strings.Contains(schemaRaw, `"description":"Task tracker"`) || !strings.Contains(schemaRaw, `"rowCount":1`) || !strings.Contains(schemaRaw, `"sampleRows"`) {
 			t.Fatalf("unexpected table.schema: %s", schemaRaw)
 		}
+
+		clearReq := httptest.NewRequest(http.MethodPatch, "/api/v1/workspace/files/meta", strings.NewReader(`{"path":"/Guide/Welcome","description":"","tags":[]}`))
+		clearReq.Header.Set("Content-Type", "application/json")
+		clearReq.Header.Set("Authorization", "Bearer synthetic")
+		clearRec := httptest.NewRecorder()
+		f.router.ServeHTTP(clearRec, clearReq)
+		if clearRec.Code != http.StatusOK {
+			t.Fatalf("clear meta status=%d body=%s", clearRec.Code, clearRec.Body.String())
+		}
+		if !strings.Contains(clearRec.Body.String(), `"description":""`) || !strings.Contains(clearRec.Body.String(), `"tags":[]`) {
+			t.Fatalf("cleared PATCH /files/meta must emit empty description and tags array: %s", clearRec.Body.String())
+		}
+
+		allNodesReq := httptest.NewRequest(http.MethodGet, "/api/v1/workspace/nodes?kind=document", nil)
+		allNodesReq.Header.Set("Authorization", "Bearer synthetic")
+		allNodesRec := httptest.NewRecorder()
+		f.router.ServeHTTP(allNodesRec, allNodesReq)
+		if allNodesRec.Code != http.StatusOK {
+			t.Fatalf("GET /nodes kind=document status=%d body=%s", allNodesRec.Code, allNodesRec.Body.String())
+		}
+		if !strings.Contains(allNodesRec.Body.String(), `"description":""`) || !strings.Contains(allNodesRec.Body.String(), `"tags":[]`) {
+			t.Fatalf("GET /nodes must always emit description and tags keys: %s", allNodesRec.Body.String())
+		}
+
+		docListEmptyMeta, err := f.catalog.Call(ctx, "doc.list", "", jsontext.Value(`{"kind":"document"}`))
+		if err != nil {
+			t.Fatalf("doc.list kind=document: %v", err)
+		}
+		if !strings.Contains(docListEmptyMeta, `"description":""`) || !strings.Contains(docListEmptyMeta, `"tags":[]`) || strings.Contains(docListEmptyMeta, `"etag"`) {
+			t.Fatalf("doc.list must emit empty description/tags and omit document etag: %s", docListEmptyMeta)
+		}
+
+		_, err = f.catalog.Call(ctx, "doc.write", "", jsontext.Value(`{"path":"/Guide/Empty","content":""}`))
+		if err != nil {
+			t.Fatalf("doc.write empty: %v", err)
+		}
+		emptyOutlineRaw, err := f.catalog.Call(ctx, "doc.read", "", jsontext.Value(`{"path":"/Guide/Empty","mode":"outline"}`))
+		if err != nil {
+			t.Fatalf("doc.read empty outline: %v", err)
+		}
+		if !strings.Contains(emptyOutlineRaw, `"totalLines":0`) || !strings.Contains(emptyOutlineRaw, `"headings":[]`) {
+			t.Fatalf("empty doc.read outline must emit totalLines:0 and headings:[]: %s", emptyOutlineRaw)
+		}
+
+		_, err = f.catalog.Call(ctx, "doc.write", "", jsontext.Value(`{"path":"/Guide/PlainLine","content":"Just one plain paragraph"}`))
+		if err != nil {
+			t.Fatalf("doc.write plain line: %v", err)
+		}
+		plainOutlineRaw, err := f.catalog.Call(ctx, "doc.read", "", jsontext.Value(`{"path":"/Guide/PlainLine","mode":"outline"}`))
+		if err != nil {
+			t.Fatalf("doc.read plain outline: %v", err)
+		}
+		if !strings.Contains(plainOutlineRaw, `"totalLines":1`) || !strings.Contains(plainOutlineRaw, `"headings":[]`) {
+			t.Fatalf("headingless doc.read outline must emit totalLines:1 and headings:[]: %s", plainOutlineRaw)
+		}
 	})
 }
 

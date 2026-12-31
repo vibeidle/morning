@@ -16094,7 +16094,7 @@ export interface components {
             requestID?: string;
         };
         "http.WorkspaceNodeMatchResp": {
-            description?: string;
+            description: string;
             itemCount?: number;
             kind: string;
             name: string;
@@ -16102,7 +16102,7 @@ export interface components {
             parentID?: string;
             path: string;
             sizeBytes?: number;
-            tags?: string[];
+            tags: string[];
             /** Format: date-time */
             updatedAt?: string;
         };

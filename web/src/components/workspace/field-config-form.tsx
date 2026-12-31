@@ -92,6 +92,10 @@ function stripConfigOptions(raw: FieldInfo["config"] | undefined): Config {
   };
 }
 
+function normalizeTextDisplayValue(value: unknown): "" | "long" | "short" {
+  return value === "long" || value === "short" ? value : "";
+}
+
 function mergeConfigProp(
   baseTable: Table,
   fieldID: string,
@@ -100,7 +104,9 @@ function mergeConfigProp(
 ): Config {
   const latestField = baseTable.fields.find((entry) => entry.id === fieldID);
   const merged = stripConfigOptions(latestField?.config);
-  if (value === undefined) {
+  if (prop === "display") {
+    merged.display = normalizeTextDisplayValue(value) as Config["display"];
+  } else if (value === undefined) {
     delete merged[prop];
   } else {
     (merged as Record<string, unknown>)[prop] = value;
@@ -547,8 +553,8 @@ export function FieldConfigForm({
 
   function commitConfigDetailInstant(prop: "display" | "decimals" | "currency" | "timezone", nextConfig: Config) {
     if (!saveQueue || destructive) return;
-    const prevVal = field.config[prop];
-    const submittedVal = nextConfig[prop];
+    const prevVal = prop === "display" ? normalizeTextDisplayValue(field.config.display) : field.config[prop];
+    const submittedVal = prop === "display" ? normalizeTextDisplayValue(nextConfig.display) : nextConfig[prop];
     if (sameCell(prevVal, submittedVal)) return;
     enqueueInstantFieldPatch({
       propKey: `config:${prop}`,
@@ -560,9 +566,13 @@ export function FieldConfigForm({
       buildUndoPatch: (latestTable) => ({
         config: mergeConfigProp(latestTable ?? tableRef.current, field.id, prop, prevVal),
       }),
-      readServerValue: (latest) => latest.fields.find((f) => f.id === field.id)?.config[prop],
+      readServerValue: (latest) => {
+        const rawVal = latest.fields.find((f) => f.id === field.id)?.config[prop];
+        return prop === "display" ? normalizeTextDisplayValue(rawVal) : rawVal;
+      },
       onSuccess: () => {
-        if (sameCell(configRef.current[prop], submittedVal)) {
+        const currentVal = prop === "display" ? normalizeTextDisplayValue(configRef.current.display) : configRef.current[prop];
+        if (sameCell(currentVal, submittedVal)) {
           setDirty((prev) => {
             if (!prev.configKeys.has(prop)) return prev;
             const nextKeys = new Set(prev.configKeys);

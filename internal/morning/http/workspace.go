@@ -117,9 +117,9 @@ type WorkspaceNodeResp struct {
 	// ETag guards the displayed representation. Omitted for document and dashboard entries in directory listings; read the node first before writing.
 	ETag string `json:"etag,omitempty"`
 	// Description is an optional summary shared across all node kinds.
-	Description string `json:"description,omitempty"`
+	Description string `json:"description"`
 	// Tags holds normalized tag labels for this node.
-	Tags []string `json:"tags,omitempty"`
+	Tags []string `json:"tags"`
 	// CreatedAt records host creation time.
 	CreatedAt time.Time `json:"createdAt,omitzero" format:"date-time"`
 	// UpdatedAt records last modification time.
@@ -140,8 +140,8 @@ type WorkspaceNodeResp struct {
 
 func workspaceNodeResponse(v model.WorkspaceNodeView) WorkspaceNodeResp {
 	tags := model.DecodeWorkspaceTags(v.Node.Tags)
-	if len(tags) == 0 {
-		tags = nil
+	if tags == nil {
+		tags = []string{}
 	}
 	out := WorkspaceNodeResp{
 		ID:          string(v.Node.ID),
@@ -239,8 +239,8 @@ type WorkspaceNodeMatchResp struct {
 	Path        string    `json:"path" binding:"required"`
 	Kind        string    `json:"kind" binding:"required"`
 	Name        string    `json:"name" binding:"required"`
-	Description string    `json:"description,omitempty"`
-	Tags        []string  `json:"tags,omitempty"`
+	Description string    `json:"description" binding:"required"`
+	Tags        []string  `json:"tags" binding:"required"`
 	UpdatedAt   time.Time `json:"updatedAt,omitzero" format:"date-time"`
 	SizeBytes   *int64    `json:"sizeBytes,omitempty"`
 	ItemCount   *int64    `json:"itemCount,omitempty"`
@@ -393,8 +393,8 @@ func (s *Service) handleWorkspaceNodeSearch(c *gin.Context) {
 	out := make([]WorkspaceNodeMatchResp, 0, len(matches))
 	for _, match := range matches {
 		matchTags := match.Tags
-		if len(matchTags) == 0 {
-			matchTags = nil
+		if matchTags == nil {
+			matchTags = []string{}
 		}
 		out = append(out, WorkspaceNodeMatchResp{
 			NodeID:      string(match.NodeID),
