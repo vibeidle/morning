@@ -342,12 +342,6 @@ function assertSingleBorderComposer(rules: CompiledRule[], outer: HTMLElement, t
 
 const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) });
 
-/**
- * TODO(ux-v4-integration): Remove this temporary single-file allowlist once Polish Pack 1
- * adds autoCapitalize="none" autoCorrect="off" spellCheck={false} to webhook-form.tsx:815.
- */
-const SEARCH_AUTOTEXT_TEMP_ALLOWLIST = new Set(["src/components/webhook-form.tsx"]);
-
 describe("design anti-drift contracts", () => {
   beforeEach(() => chooseLocale("en"));
   afterEach(() => {
@@ -1608,7 +1602,6 @@ async function findUndeclaredColorUtilities(files: Array<{ rel: string; content:
     for (const file of collectSourceFiles(srcRoot)) {
       if (!file.endsWith(".tsx")) continue;
       const rel = relative(webRoot, file);
-      if (SEARCH_AUTOTEXT_TEMP_ALLOWLIST.has(rel)) continue;
       const content = readFileSync(file, "utf8");
       offenders.push(...findSearchInputAutoTextOffenders(rel, content));
     }
