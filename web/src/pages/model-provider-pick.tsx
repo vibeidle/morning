@@ -6,6 +6,7 @@ import { SettingsFormShell } from "@/components/settings/settings-form-shell";
 import { Button } from "@/components/ui/button";
 import { LoadError, Skeleton } from "@/components/ui/display";
 import { modelPresetsQuery, modelProvidersQuery } from "@/lib/models";
+import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
 import { shellText } from "@/locales/workspace";
 
@@ -25,6 +26,7 @@ export default function ModelProviderPickPage() {
     <SettingsFormShell
       title={t.addProvider}
       crumbs={[{ label: shellText("ShellModels"), link: { to: "/ai/models" } }]}
+      footerLeft={<span>{formatMessage(t.stepOfTwo, { step: 1 })}</span>}
       footerRight={
         <Button type="button" variant="outline" onClick={() => void navigate({ to: "/ai/models" })}>
           {t.cancel}

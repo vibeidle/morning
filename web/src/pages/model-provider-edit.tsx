@@ -313,6 +313,8 @@ function ProviderEditForm({
                 type="text"
                 value={draft.connection.baseURL}
                 disabled={fromEnv || saving}
+                autoCapitalize="none"
+                autoCorrect="off"
                 autoComplete="off"
                 spellCheck={false}
                 onChange={(e) =>
@@ -338,6 +340,9 @@ function ProviderEditForm({
               <Input
                 {...p}
                 type="password"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 autoComplete="off"
                 value={draft.connection.apiKey}
                 disabled={fromEnv || draft.connection.clearKey || saving}
@@ -439,6 +444,7 @@ function ProviderEditForm({
             mode="edit"
             emptyMessage={t.noModelsAdded}
             expandedModelID={expandedModelID}
+            autoScrollModelID={initialExpandModel}
             onToggleExpandModel={(modelID) =>
               setExpandedModelID((prev) => (prev === modelID ? null : modelID))
             }
@@ -491,6 +497,10 @@ function ProviderEditForm({
                             placeholder="openai/gpt-4o-mini"
                             value={manualModelID}
                             disabled={saving}
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            autoComplete="off"
                             onChange={(e) => setManualModelID(e.target.value)}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" && !e.nativeEvent.isComposing) {
@@ -509,6 +519,10 @@ function ProviderEditForm({
                             placeholder={t.upstreamModelName}
                             value={manualUpstreamID}
                             disabled={saving}
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            autoComplete="off"
                             onChange={(e) => setManualUpstreamID(e.target.value)}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" && !e.nativeEvent.isComposing) {

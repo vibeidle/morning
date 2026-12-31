@@ -312,8 +312,8 @@ export default function ModelProviderNewPage() {
           </span>
         ) : dirty ? (
           <span>{t.unsavedChanges}</span>
-        ) : (
-          <span>{t.noUnsavedChanges}</span>
+        ) : error ? undefined : (
+          <span>{formatMessage(t.stepOfTwo, { step: 2 })}</span>
         )
       }
       footerRight={
@@ -460,6 +460,8 @@ export default function ModelProviderNewPage() {
                         }}
                         placeholder={activePreset?.baseURLs[0] || "https://api.example.com/v1"}
                         className="font-mono"
+                        autoCapitalize="none"
+                        autoCorrect="off"
                         autoComplete="off"
                         spellCheck={false}
                         disabled={busy}
@@ -473,6 +475,9 @@ export default function ModelProviderNewPage() {
                     <Input
                       {...p}
                       type="password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       autoComplete="off"
                       value={apiKey}
                       onChange={(e) => {
@@ -510,6 +515,8 @@ export default function ModelProviderNewPage() {
                             }}
                             placeholder={activePreset?.baseURLs[regionIndex] || ""}
                             className="font-mono"
+                            autoCapitalize="none"
+                            autoCorrect="off"
                             autoComplete="off"
                             spellCheck={false}
                             disabled={busy}

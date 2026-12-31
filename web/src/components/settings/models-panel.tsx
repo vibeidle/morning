@@ -12,7 +12,7 @@ import {
   XCircle,
   Zap,
 } from "lucide-react";
-import { useId, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ModelVendorIcon, ProviderVendorIcon } from "@/components/model-vendor-icon";
 import { ModelSelect } from "@/components/pickers";
@@ -43,11 +43,15 @@ import {
 import { groupModels, inferModelMaker, searchModels } from "@/lib/model-search";
 import {
   buildProviderUpdatePayload,
+  createProviderEditDraft,
   hasModelCapabilityOverride,
+  reduceProviderEditDraft,
+  selectProviderEditSummary,
   type ConnectionValidationErrorCode,
   type ModelBulkAction,
   type ModelCapabilityOverride,
   type ModelViewTab,
+  type ProviderEditDraft,
 } from "@/lib/provider-draft";
 import { cn, formatSpan } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
@@ -74,6 +78,7 @@ export function invalidateModelQueries(queryClient: ReturnType<typeof useQueryCl
 }
 
 export function localizedPresetName(presetID: string, preset: Preset | undefined, t: ModelsText): string {
+  if (presetID === "magpie") return t.presetMagpie;
   if (presetID === "volcengine") return t.presetVolcengine;
   if (presetID === "dashscope") return t.presetDashscope;
   if (presetID === "bedrock") return t.presetBedrock;
@@ -139,11 +144,15 @@ function InlineModelCapabilityPanel({
   effective,
   disabled,
   onChange,
+  header,
+  footer,
 }: {
   model: ProviderModel;
   effective: ReturnType<typeof inferModelCapabilities>;
   disabled?: boolean;
   onChange: (override: ModelCapabilityOverride) => void;
+  header?: ReactNode;
+  footer?: ReactNode;
 }) {
   const t = useModelsText();
   const thinkingID = useId();
@@ -189,6 +198,7 @@ function InlineModelCapabilityPanel({
       data-model-capability-panel={model.modelID}
       className="grid gap-4 border-t border-border-subtle bg-muted/25 px-4 py-3.5"
     >
+      {header}
       <div className="grid gap-1.5">
         <FormRow cols={2}>
           <Field
@@ -336,6 +346,7 @@ function InlineModelCapabilityPanel({
           ))}
         </div>
       </fieldset>
+      {footer}
     </div>
   );
 }
@@ -369,6 +380,7 @@ export function ProviderModelSelector({
   onToggle,
   onBulk,
   expandedModelID,
+  autoScrollModelID,
   onToggleExpandModel,
   onApplyOverride,
   toolbarActions,
@@ -392,6 +404,7 @@ export function ProviderModelSelector({
   onToggle: (modelID: string, nextEnabled: boolean) => void;
   onBulk: (action: ModelBulkAction, targetIDs: string[]) => void;
   expandedModelID?: string | null;
+  autoScrollModelID?: string;
   onToggleExpandModel?: (modelID: string) => void;
   onApplyOverride?: (modelID: string, override: ModelCapabilityOverride) => void;
   toolbarActions?: ReactNode;
@@ -401,6 +414,8 @@ export function ProviderModelSelector({
   listContainerClassName?: string;
 }) {
   const t = useModelsText();
+  const rowRefs = useRef<Map<string, HTMLLIElement>>(new Map());
+  const autoScrolledRef = useRef<string | undefined>(undefined);
   const totalCount = items.length;
   const enabledCount = useMemo(() => items.reduce((acc, item) => acc + (item.enabled ? 1 : 0), 0), [items]);
   const disabledCount = totalCount - enabledCount;
@@ -461,6 +476,14 @@ export function ProviderModelSelector({
   const selectedInFilter = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.enabled ? 1 : 0), 0), [filteredRows]);
   const showGroupHeaders = groups.length > 1;
 
+  useEffect(() => {
+    if (!autoScrollModelID || autoScrolledRef.current === autoScrollModelID) return;
+    const el = rowRefs.current.get(autoScrollModelID);
+    if (!el) return;
+    autoScrolledRef.current = autoScrollModelID;
+    el.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }, [autoScrollModelID, filteredRows]);
+
   const triggerBulk = (action: ModelBulkAction) => {
     if (disabled || matchedCount === 0) return;
     const targetIDs = filteredRows.map((r) => r.model.modelID);
@@ -498,7 +521,16 @@ export function ProviderModelSelector({
     const isExpanded = mode === "edit" && enabled && expandedModelID === model.modelID && Boolean(onApplyOverride);
 
     return (
-      <li key={model.modelID} data-model-row={model.modelID} className="grid">
+      <li
+        key={model.modelID}
+        ref={(el) => {
+          if (el) rowRefs.current.set(model.modelID, el);
+          else rowRefs.current.delete(model.modelID);
+        }}
+        data-model-row={model.modelID}
+        data-expanded={isExpanded ? "true" : undefined}
+        className={cn("grid", isExpanded && "bg-muted/15 ring-1 ring-inset ring-primary/20")}
+      >
         <div className="flex min-h-[52px] items-center justify-between gap-2 px-3.5 py-2.5 transition-colors hover:bg-muted/30">
           <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
             <Checkbox
@@ -609,6 +641,10 @@ export function ProviderModelSelector({
                 <Input
                   type="search"
                   value={search}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoComplete="off"
                   onChange={(e) => onSearchChange(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
@@ -779,6 +815,10 @@ export function ProviderPresetPicker({
           <Input
             type="search"
             value={search}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="off"
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -897,21 +937,150 @@ function DefaultModelCard() {
   );
 }
 
-/** Section 2: expanded Available Models view with multi-provider split and per-provider navigation to inline capability edit. */
+/** Inline capability override editor mounted directly beneath an Available Models row. */
+function AvailableModelInlineEditor({
+  provider,
+  entry,
+  catalogByID,
+  onClose,
+}: {
+  provider: ModelProvider;
+  entry: ExpandedAvailableModel;
+  catalogByID: ReadonlyMap<string, ModelInfo>;
+  onClose: () => void;
+}) {
+  const t = useModelsText();
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState<ProviderEditDraft>(() => createProviderEditDraft(provider));
+
+  const targetModel = useMemo(
+    () => draft.entries.find((item) => item.model.modelID === entry.rawModelID)?.model,
+    [draft.entries, entry.rawModelID],
+  );
+  const summary = useMemo(() => selectProviderEditSummary(draft, { provider }), [draft, provider]);
+  const fromEnv = provider.source === "env";
+
+  const effective = useMemo(() => {
+    if (!targetModel) return undefined;
+    const cat = findCatalogInfo(catalogByID, targetModel.modelID, targetModel.upstreamModelID);
+    return inferModelCapabilities(targetModel, cat, undefined, provider.protocol, entry.info);
+  }, [targetModel, catalogByID, provider.protocol, entry.info]);
+
+  const save = useMutation({
+    mutationFn: (body: Schemas["http.UpdateModelProviderReq"]) =>
+      unwrap<ModelProvider>(client.PUT("/api/v1/modelproviders/{id}", { params: { path: { id: provider.id } }, body })),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<ModelProvider[]>(modelKeys.providers(), (prev) =>
+        prev ? prev.map((item) => (item.id === updated.id ? updated : item)) : prev,
+      );
+      invalidateModelQueries(queryClient);
+      toast.success(t.providerUpdated);
+      onClose();
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+
+  if (!targetModel || !effective) return null;
+
+  const saving = save.isPending;
+  const isDirty = summary.modelsDirty;
+  const hasOverride = hasModelCapabilityOverride(targetModel);
+
+  const handleApplyOverride = (override: ModelCapabilityOverride) => {
+    setDraft((prev) =>
+      reduceProviderEditDraft(prev, {
+        type: "apply-override",
+        modelID: entry.rawModelID,
+        override,
+      }),
+    );
+  };
+
+  const handleResetAll = () => {
+    handleApplyOverride({
+      contextWindow: "",
+      maxOutputTokens: "",
+      thinking: null,
+      fast: null,
+      supportsFast: effective.supportsFast,
+      inputModalities: null,
+    });
+  };
+
+  const handleResetDraft = () => {
+    setDraft((prev) => reduceProviderEditDraft(prev, { type: "reset" }));
+  };
+
+  const handleSave = () => {
+    if (!isDirty || saving) return;
+    save.mutate(buildProviderUpdatePayload(provider, draft));
+  };
+
+  return (
+    <InlineModelCapabilityPanel
+      model={targetModel}
+      effective={effective}
+      disabled={saving}
+      onChange={handleApplyOverride}
+      header={fromEnv ? <p className="text-xs text-muted-foreground">{t.environmentProvider}</p> : undefined}
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+            {isDirty && <span>{t.unsavedChanges}</span>}
+            {hasOverride && (
+              <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={handleResetAll} className="h-7 px-2 text-xs">
+                {t.resetAllCapabilities}
+              </Button>
+            )}
+            {isDirty && (
+              <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={handleResetDraft} className="h-7 px-2 text-xs">
+                {t.resetDraft}
+              </Button>
+            )}
+            <Link
+              to="/ai/models/$providerID"
+              params={{ providerID: provider.id }}
+              search={{}}
+              className="text-xs text-muted-foreground transition-colors hover:text-foreground hover:underline"
+            >
+              {t.openProviderSettings}
+            </Link>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onClose}>
+              {t.cancel}
+            </Button>
+            <Button type="button" size="sm" disabled={!isDirty || saving} onClick={handleSave}>
+              {saving && <Spinner className="size-3.5" />}
+              {t.save}
+            </Button>
+          </div>
+        </div>
+      }
+    />
+  );
+}
+
+/** Section 2: expanded Available Models view with multi-provider split and inline capability editing. */
 function AvailableModelsSection({
+  providers,
+  catalogByID,
   defaultModelID,
   onSelectProvider,
-  onConfigureModel,
 }: {
+  providers: readonly ModelProvider[];
+  catalogByID: ReadonlyMap<string, ModelInfo>;
   defaultModelID: string;
   onSelectProvider: (providerID: string) => void;
-  onConfigureModel: (providerID: string, rawModelID: string) => void;
 }) {
   const t = useModelsText();
   const queryClient = useQueryClient();
   const models = useQuery(modelsQuery());
   const [search, setSearch] = useState("");
   const [showAll, setShowAll] = useState(false);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+
+  const providersByID = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
 
   const setDefault = useMutation({
     mutationFn: (modelID: string) => unwrap(client.PUT("/api/v1/settings", { body: { defaultModelID: modelID } })),
@@ -973,6 +1142,10 @@ function AvailableModelsSection({
             <Input
               type="search"
               value={search}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              autoComplete="off"
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -1048,101 +1221,130 @@ function AvailableModelsSection({
                 </Button>
               );
 
+              const provider = entry.providerID ? providersByID.get(entry.providerID) : undefined;
+              const targetModel = provider?.models?.find((m) => m.modelID === entry.rawModelID);
+              const canInlineEdit = Boolean(provider && targetModel);
+              const isExpanded = canInlineEdit && expandedKey === entry.key;
+              const adjusted = Boolean(targetModel && hasModelCapabilityOverride(targetModel));
+
               return (
-                <li key={entry.key} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-muted/30">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
-                        <ModelVendorIcon modelID={entry.rawModelID} modelName={entry.displayName} size={15} className="shrink-0 text-muted-foreground" />
-                        <span className={cn("truncate text-sm font-medium", entry.providerDisabled ? "text-muted-foreground" : "text-foreground")}>
-                          {entry.isMultiProvider ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => onSelectProvider(entry.providerID)}
-                                className="text-muted-foreground transition-colors hover:text-foreground hover:underline"
-                              >
-                                {entry.providerName}
-                              </button>
-                              <span className="text-muted-foreground"> /</span>{" "}
-                              {entry.displayName}
-                            </>
-                          ) : (
-                            entry.displayName
-                          )}
+                <li
+                  key={entry.key}
+                  data-available-model-row={`${entry.providerID}:${entry.rawModelID}`}
+                  data-expanded={isExpanded ? "true" : undefined}
+                  className={cn("grid", isExpanded && "bg-muted/15 ring-1 ring-inset ring-primary/20")}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-muted/30">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                          <ModelVendorIcon modelID={entry.rawModelID} modelName={entry.displayName} size={15} className="shrink-0 text-muted-foreground" />
+                          <span className={cn("truncate text-sm font-medium", entry.providerDisabled ? "text-muted-foreground" : "text-foreground")}>
+                            {entry.isMultiProvider ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectProvider(entry.providerID)}
+                                  className="text-muted-foreground transition-colors hover:text-foreground hover:underline"
+                                >
+                                  {entry.providerName}
+                                </button>
+                                <span className="text-muted-foreground"> /</span>{" "}
+                                {entry.displayName}
+                              </>
+                            ) : (
+                              entry.displayName
+                            )}
+                          </span>
                         </span>
-                      </span>
-                      {entry.providerDisabled && (
-                        <Badge tone="outline" className="font-normal text-muted-foreground">
-                          {t.disabled}
-                        </Badge>
-                      )}
-                      {ctxLabel && (
-                        <Badge tone="outline" className="font-normal tabular">
-                          {ctxLabel}
-                        </Badge>
-                      )}
-                      {info.thinking && (
-                        <Badge tone="outline" className="font-normal">
-                          {t.reasoning}
-                        </Badge>
-                      )}
-                      {hasVision && (
-                        <Badge tone="outline" className="font-normal">
-                          {t.vision}
-                        </Badge>
-                      )}
-                      {info.toolCalling === false && !isNonLLM && (
-                        <Badge tone="warning" className="font-normal">
-                          {t.noToolCalling}
-                        </Badge>
-                      )}
-                      {!entry.isMultiProvider && entry.providerID && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectProvider(entry.providerID)}
-                          className="inline-flex items-center rounded-md bg-muted/60 px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-                        >
-                          {entry.providerName}
-                        </button>
+                        {entry.providerDisabled && (
+                          <Badge tone="outline" className="font-normal text-muted-foreground">
+                            {t.disabled}
+                          </Badge>
+                        )}
+                        {adjusted && (
+                          <Badge tone="primary" className="font-normal">
+                            {t.capabilityAdjusted}
+                          </Badge>
+                        )}
+                        {ctxLabel && (
+                          <Badge tone="outline" className="font-normal tabular">
+                            {ctxLabel}
+                          </Badge>
+                        )}
+                        {info.thinking && (
+                          <Badge tone="outline" className="font-normal">
+                            {t.reasoning}
+                          </Badge>
+                        )}
+                        {hasVision && (
+                          <Badge tone="outline" className="font-normal">
+                            {t.vision}
+                          </Badge>
+                        )}
+                        {info.toolCalling === false && !isNonLLM && (
+                          <Badge tone="warning" className="font-normal">
+                            {t.noToolCalling}
+                          </Badge>
+                        )}
+                        {!entry.isMultiProvider && entry.providerID && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectProvider(entry.providerID)}
+                            className="inline-flex items-center rounded-md bg-muted/60 px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                          >
+                            {entry.providerName}
+                          </button>
+                        )}
+                      </div>
+                      {showID && (
+                        <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{displaySubID}</div>
                       )}
                     </div>
-                    {showID && (
-                      <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{displaySubID}</div>
-                    )}
-                  </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Tip content={starTooltip}>
-                      {!canSetDefault ? (
-                        <span
-                          tabIndex={0}
-                          className="inline-flex rounded-control outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Tip content={starTooltip}>
+                        {!canSetDefault ? (
+                          <span
+                            tabIndex={0}
+                            className="inline-flex rounded-control outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            {starButton}
+                          </span>
+                        ) : (
+                          starButton
+                        )}
+                      </Tip>
+                      <CheckButton
+                        modelID={entry.rawModelID}
+                        providerID={entry.providerID}
+                        ariaLabel={formatMessage(t.testModel, { id: actionTargetLabel })}
+                      />
+                      <Tip content={t.configureModelCapabilities}>
+                        <Button
+                          type="button"
+                          variant={isExpanded ? "secondary" : "ghost"}
+                          size="icon-sm"
+                          disabled={!canInlineEdit}
+                          aria-expanded={isExpanded}
+                          aria-label={formatMessage(t.configureModelCapabilitiesFor, { id: actionTargetLabel })}
+                          onClick={() => setExpandedKey((prev) => (prev === entry.key ? null : entry.key))}
+                          className={isExpanded ? "text-foreground" : "text-muted-foreground hover:text-foreground"}
                         >
-                          {starButton}
-                        </span>
-                      ) : (
-                        starButton
-                      )}
-                    </Tip>
-                    <CheckButton
-                      modelID={entry.rawModelID}
-                      providerID={entry.providerID}
-                      ariaLabel={formatMessage(t.testModel, { id: actionTargetLabel })}
-                    />
-                    <Tip content={t.configureModelCapabilities}>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={formatMessage(t.configureModelCapabilitiesFor, { id: actionTargetLabel })}
-                        onClick={() => onConfigureModel(entry.providerID, entry.rawModelID)}
-                        className="text-muted-foreground hover:text-foreground"
-                      >
-                        <SlidersHorizontal className="size-3.5" />
-                      </Button>
-                    </Tip>
+                          <SlidersHorizontal className="size-3.5" />
+                        </Button>
+                      </Tip>
+                    </div>
                   </div>
+                  {isExpanded && provider && (
+                    <AvailableModelInlineEditor
+                      key={`${entry.key}:${provider.updatedAt}`}
+                      provider={provider}
+                      entry={entry}
+                      catalogByID={catalogByID}
+                      onClose={() => setExpandedKey(null)}
+                    />
+                  )}
                 </li>
               );
             })}
@@ -1272,23 +1474,16 @@ export function ModelsPanel() {
   const providers = useQuery(modelProvidersQuery());
   const presets = useQuery(modelPresetsQuery());
   const settings = useQuery(businessSettingsQuery());
-  useQuery(modelCatalogQuery());
+  const catalog = useQuery(modelCatalogQuery());
 
   const items = useMemo(() => providers.data ?? [], [providers.data]);
   const presetList = presets.data ?? [];
   const defaultModelID = settings.data?.defaultModelID ?? "";
   const existingPresetIDs = useMemo(() => new Set(items.map((p) => p.preset)), [items]);
+  const catalogByID = useMemo(() => new Map((catalog.data ?? []).map((c) => [c.id, c])), [catalog.data]);
 
   const openProvider = (providerID: string) => {
     void navigate({ to: "/ai/models/$providerID", params: { providerID }, search: {} });
-  };
-
-  const openModelCapabilities = (providerID: string, rawModelID: string) => {
-    void navigate({
-      to: "/ai/models/$providerID",
-      params: { providerID },
-      search: { expandModel: rawModelID },
-    });
   };
 
   if (providers.error) {
@@ -1338,9 +1533,10 @@ export function ModelsPanel() {
       <DefaultModelCard />
 
       <AvailableModelsSection
+        providers={items}
+        catalogByID={catalogByID}
         defaultModelID={defaultModelID}
         onSelectProvider={openProvider}
-        onConfigureModel={openModelCapabilities}
       />
 
       <section data-section="providers" className="grid gap-3 pb-5">
