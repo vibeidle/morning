@@ -61,7 +61,7 @@ All Settings list, detail, create, and edit pages (Channels Info, Skills, Tools,
 ### List, Filter & Inline-Edit Rules
 - **2-Line Primary Cells & Whole-Row Click**:
   - Primary cells are left-aligned two-line stacks (`title` + monospace identifier, with no noisy inline descriptions).
-  - Clicking a list row or title navigates to that entity's dedicated detail/edit page across all Settings modules; bind row-level `onClick` handlers on `<tr>` (ignoring interactive descendants and text selection) and **never** use `after:inset-0` inside `<tr>`.
+  - Clicking a list row or title navigates to that entity's dedicated detail/edit page across all Settings modules; bind row-level `onClick` handlers on `<tr>` (ignoring interactive descendants and text selection) and **never** use `after:inset-0` inside `<tr>` or table-row wrappers (`MenuRow`, `TableRow`). Enforced automatically by `design-contract.test.tsx`.
   - Use flat `12px` section headings above single-layer `divide-y divide-border-subtle rounded-card border border-border-subtle bg-card` cards with `>= 52px` rows (no nested cards inside cards); collapse only large Builtin catalogs.
 - **Searchable Filter Pickers (`ChannelFilterSelect`)**:
   - Entity/channel filters with icons or `> 3` options must use searchable Popover pickers (`ChannelFilterSelect`) paired with a lightweight inline active chip—**never** narrow bare `<select>` controls or heavy grey alert banners.
@@ -70,7 +70,7 @@ All Settings list, detail, create, and edit pages (Channels Info, Skills, Tools,
 
 ### Input, Playground & Calm UI Rules
 - **macOS WKWebView / Safari Auto-Text Guard**:
-  - Every search input (`type="search"`, `SearchInput`, picker search) and identifier/tag/slug input **must** set `autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off"` to prevent macOS WKWebView/Safari auto-capitalization (e.g. `sol` → `Sol`). Enforced automatically by `design-contract.test.tsx`.
+  - Every search input (`type="search"`, `SearchInput`, picker search) and identifier/tag/slug input **must** set `autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off"` to prevent macOS WKWebView/Safari auto-capitalization (e.g. `sol` → `Sol`). `design-contract.test.tsx` automatically enforces `autoCapitalize="none"`, `autoCorrect="off"`, and `spellCheck={false}` on all `type="search"` `<input>` / `<Input>` elements.
 - **Tool Playground & Debugging Forms**:
   - Render borderless fields directly inside `<FormSection>` with a single `Form | JSON` toggle in the section header.
   - Sort required fields first, render single-line inputs for `*ID` fields, keep optional inputs visually normal, and defer validation errors until user interaction or submit (never show screaming red errors before the user interacts).
@@ -88,10 +88,10 @@ All Settings list, detail, create, and edit pages (Channels Info, Skills, Tools,
 - Every form defaults to a single-column vertical flow (`grid gap-4`) constrained to `max-w-(--doc-width)` (`896px` net width, aligned with Library documents; two-column guided routes cap combined content width at `1224px` = 896 + 32 + 296).
 - **896px Net-Width Formula**:
   - Always size Settings and form columns with `mx-auto w-[calc(100%-2rem)] max-w-(--doc-width) docked:w-[calc(100%-3rem)]` (or explicit `box-content` when padding must live on the same container).
-  - **Never** combine `px-*` / `p-*` with `max-w-(--doc-width)` on a `border-box` element—doing so silently shrinks desktop content to `832px` or `848px`. Enforced automatically by `design-contract.test.tsx`.
+  - **Never** combine non-zero horizontal padding (`px-*`, `pl-*`, `pr-*`, `ps-*`, `pe-*`, `p-*`) with `max-w-(--doc-width)` on a `border-box` element—doing so silently shrinks desktop content to `832px` or `848px`. Enforced automatically across `web/src/components/settings/` and `web/src/pages/` by `design-contract.test.tsx`.
 - **Grid Anti-Overflow (`grid-cols-[minmax(0,1fr)]`)**:
   - CSS Grid defaults an implicit single column to `minmax(auto, 1fr)`, allowing wide `<pre>`, `<table>`, or Markdown blocks to blow past `896px`.
-  - Every vertical Grid container (`SettingsPageContent`, `FormSection`, `FormAdvancedSection`, and Markdown/code preview wrappers) **must** declare `min-w-0 grid-cols-[minmax(0,1fr)]`. Enforced automatically by `design-contract.test.tsx`.
+  - Every vertical Grid container (`SettingsPageContent`, `FormSection`, `FormAdvancedSection`, and Markdown/code preview wrappers) **must** declare `min-w-0 grid-cols-[minmax(0,1fr)]`. Core primitives (`SettingsPageContent`, `FormSection`, `FormAdvancedSection`) are enforced automatically by `design-contract.test.tsx`.
 - Spacing hierarchy:
   - Between sections: `gap-6` (24px) or a top divider `border-t border-border-subtle pt-5` via `<FormSection>`.
   - Between fields within a section: `gap-4` (16px).

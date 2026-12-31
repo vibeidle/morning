@@ -1121,12 +1121,73 @@ async function findUndeclaredColorUtilities(files: Array<{ rel: string; content:
     return offenders;
   }
 
-  function findTableRowAfterInsetOffenders(relPath: string, sourceText: string): string[] {
+  const BASE_TABLE_ROW_TAGS = new Set(["tr", "td", "th", "TableRow", "MenuRow"]);
+
+  function collectTableRowWrapperNamesFromSource(relPath: string, sourceText: string): string[] {
+    const sf = ts.createSourceFile(relPath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const names: string[] = [];
+
+    const subtreeRendersTr = (root: ts.Node): boolean => {
+      let found = false;
+      const walk = (n: ts.Node) => {
+        if (found) return;
+        if (
+          (ts.isJsxElement(n) && jsxTagName(n.openingElement.tagName) === "tr") ||
+          (ts.isJsxSelfClosingElement(n) && jsxTagName(n.tagName) === "tr")
+        ) {
+          found = true;
+          return;
+        }
+        ts.forEachChild(n, walk);
+      };
+      walk(root);
+      return found;
+    };
+
+    const visit = (node: ts.Node) => {
+      if (ts.isFunctionDeclaration(node) && node.name && node.body && /^[A-Z]/.test(node.name.text)) {
+        if (subtreeRendersTr(node.body)) names.push(node.name.text);
+      } else if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        /^[A-Z]/.test(node.name.text) &&
+        node.initializer &&
+        (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
+      ) {
+        if (subtreeRendersTr(node.initializer.body)) names.push(node.name.text);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    return names;
+  }
+
+  function collectProjectTableRowTags(): Set<string> {
+    const tags = new Set(BASE_TABLE_ROW_TAGS);
+    for (const rel of ["components/ui/table.tsx", "components/object-list.tsx"]) {
+      const full = join(srcRoot, rel);
+      if (!existsSync(full)) continue;
+      for (const name of collectTableRowWrapperNamesFromSource(`src/${rel}`, readFileSync(full, "utf8"))) {
+        tags.add(name);
+      }
+    }
+    return tags;
+  }
+
+  function findTableRowAfterInsetOffenders(
+    relPath: string,
+    sourceText: string,
+    tableRowTags: ReadonlySet<string> = BASE_TABLE_ROW_TAGS,
+  ): string[] {
     const sf = ts.createSourceFile(relPath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const offenders: string[] = [];
     const visit = (node: ts.Node, inTableRow: boolean) => {
-      const nextInTableRow =
-        inTableRow || (ts.isJsxElement(node) && jsxTagName(node.openingElement.tagName) === "tr");
+      const tag = ts.isJsxElement(node)
+        ? jsxTagName(node.openingElement.tagName)
+        : ts.isJsxSelfClosingElement(node)
+          ? jsxTagName(node.tagName)
+          : "";
+      const nextInTableRow = inTableRow || tableRowTags.has(tag);
       if (nextInTableRow && (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))) {
         const tokens = extractJsxClassTokens(node);
         if (tokens.some((token) => token.includes("after:inset-0"))) {
@@ -1141,22 +1202,153 @@ async function findUndeclaredColorUtilities(files: Array<{ rel: string; content:
   }
 
   const DOC_WIDTH_TOKEN_RE = /^(?:[a-z0-9@[\]_./-]+:)*max-w-\(--doc-width\)$/;
-  const HORIZONTAL_PADDING_RE = /^(?:[a-z0-9@[\]_./-]+:)*(?:px|pl|pr|ps|pe|p)-(?!0(?:\b|$))\S+$/;
+  const HORIZONTAL_PADDING_RE = /^(?:[a-z0-9@[\]_./-]+:)*(?:px|pl|pr|ps|pe|p)-(?!(?:0(?:px)?|\[0(?:px)?\])$)\S+$/;
+
+  function isDocWidthCheckRelevantToken(token: string): boolean {
+    return DOC_WIDTH_TOKEN_RE.test(token) || token === "box-content" || HORIZONTAL_PADDING_RE.test(token);
+  }
+
+  function dedupeBranches(branches: string[][]): string[][] {
+    const seen = new Map<string, string[]>();
+    for (const branch of branches) {
+      const unique = [...new Set(branch)].sort();
+      const key = unique.join(" ");
+      if (!seen.has(key)) seen.set(key, unique);
+    }
+    return [...seen.values()];
+  }
+
+  function combineBranches(left: string[][], right: string[][]): string[][] {
+    const combined: string[][] = [];
+    for (const a of left) {
+      for (const b of right) {
+        combined.push([...a, ...b]);
+      }
+    }
+    return dedupeBranches(combined);
+  }
+
+  function tokenizeClassText(text: string, keepToken: (token: string) => boolean): string[] {
+    return text.split(/\s+/).filter((token) => token.length > 0 && keepToken(token));
+  }
+
+  function expandClassExprBranches(expr: ts.Expression, keepToken: (token: string) => boolean): string[][] {
+    if (
+      ts.isParenthesizedExpression(expr) ||
+      ts.isAsExpression(expr) ||
+      ts.isSatisfiesExpression(expr) ||
+      ts.isNonNullExpression(expr)
+    ) {
+      return expandClassExprBranches(expr.expression, keepToken);
+    }
+    if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+      return [tokenizeClassText(expr.text, keepToken)];
+    }
+    if (ts.isTemplateExpression(expr)) {
+      let branches: string[][] = [tokenizeClassText(expr.head.text, keepToken)];
+      for (const span of expr.templateSpans) {
+        branches = combineBranches(branches, expandClassExprBranches(span.expression, keepToken));
+        branches = combineBranches(branches, [tokenizeClassText(span.literal.text, keepToken)]);
+      }
+      return branches;
+    }
+    if (ts.isConditionalExpression(expr)) {
+      return dedupeBranches([
+        ...expandClassExprBranches(expr.whenTrue, keepToken),
+        ...expandClassExprBranches(expr.whenFalse, keepToken),
+      ]);
+    }
+    if (ts.isBinaryExpression(expr)) {
+      const op = expr.operatorToken.kind;
+      if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+        return dedupeBranches([[], ...expandClassExprBranches(expr.right, keepToken)]);
+      }
+      if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
+        return dedupeBranches([
+          ...expandClassExprBranches(expr.left, keepToken),
+          ...expandClassExprBranches(expr.right, keepToken),
+        ]);
+      }
+      if (op === ts.SyntaxKind.PlusToken) {
+        return combineBranches(
+          expandClassExprBranches(expr.left, keepToken),
+          expandClassExprBranches(expr.right, keepToken),
+        );
+      }
+      return [[]];
+    }
+    if (ts.isCallExpression(expr)) {
+      let branches: string[][] = [[]];
+      for (const arg of expr.arguments) {
+        const inner = ts.isSpreadElement(arg) ? arg.expression : arg;
+        branches = combineBranches(branches, expandClassExprBranches(inner, keepToken));
+      }
+      return branches;
+    }
+    if (ts.isArrayLiteralExpression(expr)) {
+      let branches: string[][] = [[]];
+      for (const el of expr.elements) {
+        const inner = ts.isSpreadElement(el) ? el.expression : el;
+        branches = combineBranches(branches, expandClassExprBranches(inner, keepToken));
+      }
+      return branches;
+    }
+    if (ts.isObjectLiteralExpression(expr)) {
+      let branches: string[][] = [[]];
+      for (const prop of expr.properties) {
+        if (ts.isPropertyAssignment(prop)) {
+          const keyText =
+            ts.isStringLiteral(prop.name) || ts.isNoSubstitutionTemplateLiteral(prop.name)
+              ? prop.name.text
+              : ts.isIdentifier(prop.name)
+                ? prop.name.text
+                : "";
+          const keyTokens = tokenizeClassText(keyText, keepToken);
+          if (keyTokens.length > 0) {
+            branches = combineBranches(branches, [[], keyTokens]);
+          }
+        }
+      }
+      return branches;
+    }
+    return [[]];
+  }
+
+  function extractJsxClassBranches(
+    opening: ts.JsxOpeningLikeElement,
+    keepToken: (token: string) => boolean,
+  ): string[][] {
+    let branches: string[][] = [[]];
+    for (const prop of opening.attributes.properties) {
+      if (!ts.isJsxAttribute(prop) || prop.name.getText() !== "className" || !prop.initializer) continue;
+      if (ts.isStringLiteral(prop.initializer)) {
+        branches = combineBranches(branches, [tokenizeClassText(prop.initializer.text, keepToken)]);
+      } else if (ts.isJsxExpression(prop.initializer) && prop.initializer.expression) {
+        branches = combineBranches(branches, expandClassExprBranches(prop.initializer.expression, keepToken));
+      }
+    }
+    return branches;
+  }
 
   function findDocWidthHorizontalPaddingOffenders(relPath: string, sourceText: string): string[] {
     const sf = ts.createSourceFile(relPath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const offenders: string[] = [];
     const visit = (node: ts.Node) => {
       if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-        const tokens = extractJsxClassTokens(node);
-        const hasDocWidth = tokens.some((token) => DOC_WIDTH_TOKEN_RE.test(token));
-        const hasBoxContent = tokens.includes("box-content");
-        if (hasDocWidth && !hasBoxContent) {
-          const badPadding = tokens.filter((token) => HORIZONTAL_PADDING_RE.test(token));
-          if (badPadding.length > 0) {
-            const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-            offenders.push(`${relPath}:${line + 1} (${badPadding.join(", ")})`);
+        const branches = extractJsxClassBranches(node, isDocWidthCheckRelevantToken);
+        const badPadding = new Set<string>();
+        for (const tokens of branches) {
+          const hasDocWidth = tokens.some((token) => DOC_WIDTH_TOKEN_RE.test(token));
+          const hasBoxContent = tokens.includes("box-content");
+          if (hasDocWidth && !hasBoxContent) {
+            for (const token of tokens) {
+              if (HORIZONTAL_PADDING_RE.test(token)) badPadding.add(token);
+            }
           }
+        }
+        if (badPadding.size > 0) {
+          const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+          offenders.push(`${relPath}:${line + 1} (${[...badPadding].join(", ")})`);
         }
       }
       ts.forEachChild(node, visit);
@@ -1248,13 +1440,15 @@ async function findUndeclaredColorUtilities(files: Array<{ rel: string; content:
     ).toEqual([]);
   });
 
-  it("forbids after:inset-0 inside table rows (<tr>) across production TSX sources", () => {
+  it("forbids after:inset-0 inside table rows (<tr> and table-row wrapper components) across production TSX sources", () => {
+    const tableRowTags = collectProjectTableRowTags();
+    expect(tableRowTags.has("MenuRow")).toBe(true);
     const offenders: string[] = [];
     for (const file of collectSourceFiles(srcRoot)) {
       if (!file.endsWith(".tsx")) continue;
       const rel = relative(webRoot, file);
       const content = readFileSync(file, "utf8");
-      offenders.push(...findTableRowAfterInsetOffenders(rel, content));
+      offenders.push(...findTableRowAfterInsetOffenders(rel, content, tableRowTags));
     }
     expect(offenders).toEqual([]);
 
@@ -1262,12 +1456,42 @@ async function findUndeclaredColorUtilities(files: Array<{ rel: string; content:
       findTableRowAfterInsetOffenders(
         "src/pages/bad-table.tsx",
         `export function T() { return <table><tbody><tr className="relative"><td><a className="after:absolute after:inset-0">Row</a></td></tr></tbody></table>; }`,
+        tableRowTags,
+      ).length,
+    ).toBe(1);
+    expect(
+      findTableRowAfterInsetOffenders(
+        "src/components/settings/bad-menu-row.tsx",
+        `export function T() { return <table><tbody><MenuRow><td><a className="after:absolute after:inset-0">Key</a></td></MenuRow></tbody></table>; }`,
+        tableRowTags,
+      ).length,
+    ).toBe(1);
+    expect(
+      findTableRowAfterInsetOffenders(
+        "src/pages/bad-table-row.tsx",
+        `export function T() { return <TableRow><a className="after:inset-0">Row</a></TableRow>; }`,
+        tableRowTags,
+      ).length,
+    ).toBe(1);
+    const discovered = new Set([
+      ...tableRowTags,
+      ...collectTableRowWrapperNamesFromSource(
+        "src/components/ui/table.tsx",
+        `export function CustomGridRow(props: any) { return <tr {...props} />; }`,
+      ),
+    ]);
+    expect(
+      findTableRowAfterInsetOffenders(
+        "src/pages/bad-custom-row.tsx",
+        `export function T() { return <CustomGridRow><a className="after:inset-0">Row</a></CustomGridRow>; }`,
+        discovered,
       ).length,
     ).toBe(1);
     expect(
       findTableRowAfterInsetOffenders(
         "src/components/ok-list.tsx",
         `export function L() { return <ul><li className="relative"><a className="after:absolute after:inset-0">Item</a></li></ul>; }`,
+        tableRowTags,
       ),
     ).toEqual([]);
   });
@@ -1296,6 +1520,42 @@ async function findUndeclaredColorUtilities(files: Array<{ rel: string; content:
         `export function X() { return <div className="mx-auto w-full max-w-(--doc-width) p-4" />; }`,
       ).length,
     ).toBe(1);
+    expect(
+      findDocWidthHorizontalPaddingOffenders(
+        "src/pages/bad-fractional-px.tsx",
+        `export function X() { return <div className="mx-auto w-full max-w-(--doc-width) px-0.5" />; }`,
+      ).length,
+    ).toBe(1);
+    expect(
+      findDocWidthHorizontalPaddingOffenders(
+        "src/pages/bad-fractional-p.tsx",
+        `export function X() { return <div className="mx-auto w-full max-w-(--doc-width) p-0.5" />; }`,
+      ).length,
+    ).toBe(1);
+    expect(
+      findDocWidthHorizontalPaddingOffenders(
+        "src/pages/bad-split-box-content.tsx",
+        `export function X({ cond }: { cond: boolean }) { return <div className={cond ? "mx-auto max-w-(--doc-width) px-6" : "mx-auto box-content max-w-(--doc-width)"} />; }`,
+      ).length,
+    ).toBe(1);
+    expect(
+      findDocWidthHorizontalPaddingOffenders(
+        "src/pages/bad-cn-branch.tsx",
+        `export function X({ compact }: { compact: boolean }) { return <div className={cn("mx-auto max-w-(--doc-width)", compact ? "px-0.5" : "box-content px-6")} />; }`,
+      ).length,
+    ).toBe(1);
+    expect(
+      findDocWidthHorizontalPaddingOffenders(
+        "src/pages/good-ternary-mutually-exclusive.tsx",
+        `export function X({ empty }: { empty: boolean }) { return <div className={empty ? "mx-auto flex w-full max-w-(--doc-width)" : "flex min-h-0 flex-1 px-4"} />; }`,
+      ),
+    ).toEqual([]);
+    expect(
+      findDocWidthHorizontalPaddingOffenders(
+        "src/pages/good-zero-padding.tsx",
+        `export function X() { return <div className="mx-auto w-full max-w-(--doc-width) px-0 p-0" />; }`,
+      ),
+    ).toEqual([]);
     expect(
       findDocWidthHorizontalPaddingOffenders(
         "src/pages/good-calc.tsx",
