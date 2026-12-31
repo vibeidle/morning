@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Copy, Download, ExternalLink, File, FileArch
 import { toast } from "sonner";
 import { StatusBadge, TechInfo } from "@/components/common";
 import { MediaLightbox } from "@/components/conversation/media/media-lightbox";
+import { BacklinksSection } from "@/components/workspace/backlinks-section";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { KeyValue, Spinner } from "@/components/ui/display";
@@ -563,6 +564,8 @@ export function FilePreviewDrawer({
               [filesText.downloadUrl, downloadURL || undefined],
             ]}
           />
+
+          {fileID && <BacklinksSection targetKind="file" targetID={fileID} compact />}
         </div>
 
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5">

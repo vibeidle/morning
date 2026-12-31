@@ -23,6 +23,7 @@ type Workspace interface {
 	Search(context.Context, model.ContentSearch) (model.ContentSearchResult, error)
 	Read(context.Context, model.WorkspaceTarget) (model.WorkspaceNodeView, error)
 	List(context.Context, model.WorkspaceTarget, string, int) ([]model.WorkspaceNodeView, error)
+	Backlinks(context.Context, model.WorkspaceBacklinksInput) (model.WorkspaceBacklinksPage, error)
 	UpdateNodeMeta(context.Context, model.WorkspaceNodeMetaUpdate) (model.WorkspaceNodeView, error)
 	ApplyPatch(context.Context, string) (model.WorkspaceWriteResult, error)
 	FindNodes(context.Context, string, int) ([]model.WorkspaceNodeMatch, error)
@@ -229,6 +230,41 @@ func WorkspaceEntries(accounts Accounts, w Workspace) []agenttool.Entry {
 				}
 			}
 			return w.Search(workspaceContext(ctx, a), model.ContentSearch{Query: in.Q, Kinds: in.Kinds, Path: in.Path, Table: in.Table, Filter: in.Filter, After: in.Cursor, Limit: in.Limit})
+		}),
+		workspaceEntry(accounts, builtin("doc.backlinks", "List incoming Library backlinks", "List Library-internal documents, table descriptions, and table rows that reference a document/table node, specific table row, or managed file. Supply either targetKind+targetID (+targetRowID when targetKind=row) or a document/table path/ref. Excludes code blocks, self-references, and chat messages.", true, false, 15, object(docTargetProperties+`,"targetKind":`+enum("node", "row", "file")+`,"targetID":{"type":"string"},"targetRowID":{"type":"string"},"after":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100}`), "backlinks", "references", "links", "graph", "incoming"), func(ctx context.Context, a Access, in struct {
+			docTarget
+			TargetKind  string `json:"targetKind"`
+			TargetID    string `json:"targetID"`
+			TargetRowID string `json:"targetRowID"`
+			After       string `json:"after"`
+			Limit       int    `json:"limit"`
+		}) (any, error) {
+			ctx = workspaceContext(ctx, a)
+			if err := validateWorkspaceTarget(in.Path, in.Ref); err != nil {
+				return nil, err
+			}
+			req := model.WorkspaceBacklinksInput{
+				TargetKind:  in.TargetKind,
+				TargetID:    in.TargetID,
+				TargetRowID: base.WorkspaceRowID(in.TargetRowID),
+				Limit:       in.Limit,
+				After:       in.After,
+			}
+			if req.TargetKind == "" && req.TargetID == "" && (in.Path != "" || in.Ref != nil) {
+				if in.Ref != nil && in.Ref.RowID != "" {
+					req.TargetKind = "row"
+					req.TargetID = string(in.Ref.NodeID)
+					req.TargetRowID = in.Ref.RowID
+				} else {
+					v, err := w.Read(ctx, model.WorkspaceTarget{Path: in.Path, Ref: in.Ref})
+					if err != nil {
+						return nil, err
+					}
+					req.TargetKind = "node"
+					req.TargetID = string(v.Node.ID)
+				}
+			}
+			return w.Backlinks(ctx, req)
 		}),
 		workspaceEntry(accounts, builtin("doc.write", "Save document", "Create a Library document (omit ifMatch; missing parent directories are created automatically; an existing document is never overwritten) or replace one whole document with the ETag from doc.read as ifMatch. mkdir:true creates an empty directory instead. The host derives the requestID; pass one only to retry a known write.", false, false, 15, object(docTargetProperties+`,"content":{"type":"string"},"mkdir":{"type":"boolean"},"ifMatch":{"type":"string"},"requestID":{"type":"string"}`), "create", "new", "save", "overwrite", "folder"), func(ctx context.Context, a Access, in struct {
 			docTarget

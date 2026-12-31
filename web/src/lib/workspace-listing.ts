@@ -18,6 +18,9 @@ export const workspaceKeys = {
   children: (path: string, id: string | undefined, pageSize: 100 | 200) => ["workspace-children", path, path === "/" ? undefined : id, pageSize] as const,
   nodesPrefix: () => ["workspace-nodes"] as const,
   summary: () => ["workspace-summary"] as const,
+  backlinksPrefix: () => ["workspace-backlinks"] as const,
+  backlinks: (targetKind: "node" | "row" | "file", targetID: string, targetRowID?: string) =>
+    ["workspace-backlinks", targetKind, targetID, targetRowID ?? ""] as const,
   railNodes: () => ["workspace-nodes", "rail"] as const,
   railDirectories: () => ["workspace-nodes", "rail", "directory"] as const,
   railDocuments: () => ["workspace-nodes", "rail", "document"] as const,
@@ -33,6 +36,8 @@ export const workspaceKeys = {
 
 export type WorkspaceNodeMatch = Schemas["http.WorkspaceNodeMatchResp"];
 export type WorkspaceSummary = Schemas["http.WorkspaceSummaryResp"];
+export type WorkspaceBacklinkItem = Schemas["http.WorkspaceBacklinkItemResp"];
+export type WorkspaceBacklinksPage = Schemas["http.WorkspaceBacklinksResp"];
 export type WorkspaceNodesQuery = {
   kind?: "directory" | "document" | "table" | "dashboard";
   nameContains?: string;
@@ -104,6 +109,44 @@ export const childContinuation = (entries: WorkspaceNode[], limit = childLimit) 
 
 export const readWorkspaceSummary = (signal?: AbortSignal) =>
   unwrap<WorkspaceSummary>(client.GET("/api/v1/workspace/summary", { signal }));
+
+export const readWorkspaceBacklinks = async (
+  params: {
+    targetKind: "node" | "row" | "file";
+    targetID: string;
+    targetRowID?: string;
+    limit?: number;
+    after?: string;
+  },
+  signal?: AbortSignal,
+): Promise<WorkspaceBacklinksPage> => {
+  const page = await unwrap<WorkspaceBacklinksPage | undefined>(
+    client.GET("/api/v1/workspace/backlinks", {
+      params: {
+        query: {
+          targetKind: params.targetKind,
+          targetID: params.targetID,
+          ...(params.targetRowID ? { targetRowID: params.targetRowID } : {}),
+          ...(params.limit ? { limit: params.limit } : {}),
+          ...(params.after ? { after: params.after } : {}),
+        },
+      },
+      signal,
+    }),
+  );
+  const items = Array.isArray(page?.items)
+    ? page.items.filter(
+        (item): item is WorkspaceBacklinkItem =>
+          Boolean(item && typeof item.sourceKind === "string" && typeof item.sourceNodeID === "string"),
+      )
+    : [];
+  return {
+    items,
+    total: typeof page?.total === "number" ? page.total : items.length,
+    hasMore: Boolean(page?.hasMore),
+    ...(page?.nextAfter ? { nextAfter: page.nextAfter } : {}),
+  };
+};
 
 export function useWorkspaceSummary(enabled = true) {
   return useQuery({

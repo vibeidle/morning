@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, Link2, Maximize2, MoreHorizontal, PanelRight, Pencil, X } from "lucide-react";
+import { useRouter } from "@tanstack/react-router";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, Maximize2, MoreHorizontal, PanelRight, Pencil, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/menu";
+import { BacklinksSection } from "@/components/workspace/backlinks-section";
 import { RecordHeaderPluginActions } from "@/components/plugins/table-plugin-actions";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { readOnly, workspaceLink } from "@/lib/workspace";
@@ -121,6 +123,7 @@ export function RecordOpenPage({
   onModeChange,
   designerPortalContainer,
 }: RowPeekProps) {
+  const router = useRouter({ warn: false });
   const { rowID, row, fieldPath, error, retry } = target;
   const { rowIDs, onClose, onFullPage, navigate, canLoadNeighbors = false, onLoadNeighbor } = navigation;
   const { deleting, addProperty, rowOperation, deleteRow, onSaveRecordPage, savingRecordPage } = actions;
@@ -659,13 +662,24 @@ export function RecordOpenPage({
             </>}
             <div className="mt-2">{addProperty}</div>
             {showBacklinks && (
-              <section data-record-backlinks="true" aria-label={wt("Backlinks")} className="mt-5 border-t pt-3">
-                <div className="flex items-center gap-1.5 px-1.5 text-xs font-medium text-muted-foreground">
-                  <Link2 className="size-3.5 shrink-0" />
-                  <span>{wt("Backlinks")}</span>
-                </div>
-                <p className="mt-1 px-1.5 text-xs text-faint">{wt("NoBacklinks")}</p>
-              </section>
+              <BacklinksSection
+                targetKind="row"
+                targetID={table.id}
+                targetRowID={row.rowID}
+                recordBacklinksAttr
+                className="mt-5"
+                onSelectItem={(item, href) => {
+                  if (item.sourceKind === "row" && item.sourceNodeID === table.id && item.sourceRowID) {
+                    navigate(item.sourceRowID);
+                    return;
+                  }
+                  if (router) {
+                    void router.navigate({ href });
+                    return;
+                  }
+                  window.location.assign(href);
+                }}
+              />
             )}
             {showPlugins && (
               <RecordDetailPluginPanels

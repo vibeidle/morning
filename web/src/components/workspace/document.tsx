@@ -28,6 +28,7 @@ import {
 } from "@/lib/workspace-listing";
 import { formatMessage } from "@/locales/format-message";
 import { shellText as t } from "@/locales/workspace";
+import { BacklinksSection } from "./backlinks-section";
 import { NodeTagPill, NodeTagPopover } from "./node-tag-popover";
 import { useWorkspaceWrite, WriteView } from "./write";
 import { extractDocumentHeadings, markdownRoundTrips } from "@/lib/markdown-roundtrip";
@@ -903,6 +904,9 @@ export function DocumentEditor({
             )}
             {error && <p role="alert">{error}</p>}
             {phase === "unknown" && <WriteView write={write} />}
+            {!isNew && !unavailable && node.id && (
+              <BacklinksSection targetKind="node" targetID={node.id} onNavigate={handleNavigate} />
+            )}
           </section>
 
           {showToc && (

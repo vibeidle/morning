@@ -34,8 +34,9 @@ it("keeps input typed after a read starts and accepts the next clean document re
   const doc = { id: "doc", path: "/data/draft.md", kind: "document", content: "original", etag: "old" };
   const updated = { ...doc, path: "/data/moved.md", content: "updated", etag: "new" };
   let reads = 0;
-  const get = vi.spyOn(client, "GET").mockImplementation(async (endpoint) => {
+  vi.spyOn(client, "GET").mockImplementation(async (endpoint) => {
     if (endpoint === "/api/v1/workspace/files/list") return reply([]) as never;
+    if (endpoint === "/api/v1/workspace/backlinks") return reply({ items: [], total: 0, hasMore: false }) as never;
     return reply(reads++ === 0 ? doc : updated) as never;
   });
   route.searchStr = "?nodeID=doc";
@@ -51,7 +52,7 @@ it("keeps input typed after a read starts and accepts the next clean document re
   const reread = () => queries.invalidateQueries({ queryKey: ["workspace-node"] });
   await act(async () => {
     const reading = reread();
-    expect(get).toHaveBeenCalledTimes(2);
+    expect(reads).toBe(2);
     fireEvent.change(source, { target: { value: "edited after GET" } });
     fireEvent.change(source, { target: { value: "original" } });
     await reading;

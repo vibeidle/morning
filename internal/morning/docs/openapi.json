@@ -23507,6 +23507,30 @@
                 ],
                 "type": "object"
             },
+            "http.SuccessResp-http_WorkspaceBacklinksResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.WorkspaceBacklinksResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
             "http.SuccessResp-http_WorkspaceNodeResp": {
                 "properties": {
                     "code": {
@@ -28383,6 +28407,82 @@
                 },
                 "required": [
                     "items"
+                ],
+                "type": "object"
+            },
+            "http.WorkspaceBacklinkItemResp": {
+                "properties": {
+                    "excerpt": {
+                        "type": "string"
+                    },
+                    "referenceKind": {
+                        "enum": [
+                            "link",
+                            "relation",
+                            "attachment"
+                        ],
+                        "type": "string"
+                    },
+                    "sourceFieldName": {
+                        "type": "string"
+                    },
+                    "sourceKind": {
+                        "type": "string"
+                    },
+                    "sourceNodeID": {
+                        "type": "string"
+                    },
+                    "sourcePath": {
+                        "type": "string"
+                    },
+                    "sourceRowID": {
+                        "type": "string"
+                    },
+                    "sourceRowTitle": {
+                        "type": "string"
+                    },
+                    "sourceTitle": {
+                        "type": "string"
+                    },
+                    "updatedAt": {
+                        "format": "date-time",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "excerpt",
+                    "referenceKind",
+                    "sourceKind",
+                    "sourceNodeID",
+                    "sourcePath",
+                    "sourceTitle",
+                    "updatedAt"
+                ],
+                "type": "object"
+            },
+            "http.WorkspaceBacklinksResp": {
+                "properties": {
+                    "hasMore": {
+                        "type": "boolean"
+                    },
+                    "items": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.WorkspaceBacklinkItemResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "nextAfter": {
+                        "type": "string"
+                    },
+                    "total": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "hasMore",
+                    "items",
+                    "total"
                 ],
                 "type": "object"
             },
@@ -59421,6 +59521,97 @@
                 "summary": "Send test webhook",
                 "tags": [
                     "Webhook"
+                ]
+            }
+        },
+        "/api/v1/workspace/backlinks": {
+            "get": {
+                "description": "Return stably paginated Library-internal incoming references for a document/table node, specific table row, or managed file. Requires administrator authority or an API key with workspaceRead.",
+                "operationId": "listWorkspaceBacklinks",
+                "parameters": [
+                    {
+                        "description": "Target type",
+                        "in": "query",
+                        "name": "targetKind",
+                        "required": true,
+                        "schema": {
+                            "enum": [
+                                "node",
+                                "row",
+                                "file"
+                            ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Target node ID (node_...) or managed file ID (file_...)",
+                        "in": "query",
+                        "name": "targetID",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Target row ID (row_...), required when targetKind=row and forbidden otherwise",
+                        "in": "query",
+                        "name": "targetRowID",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Page size (1..100)",
+                        "in": "query",
+                        "name": "limit",
+                        "schema": {
+                            "default": 50,
+                            "maximum": 100,
+                            "minimum": 1,
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "Opaque cursor from previous page nextAfter",
+                        "in": "query",
+                        "name": "after",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_WorkspaceBacklinksResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "List workspace backlinks",
+                "tags": [
+                    "Workspace"
                 ]
             }
         },

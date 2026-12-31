@@ -275,8 +275,8 @@ export const workspaceEnglish = {
   CustomizeRecordPageHint: "Customize record detail page layout",
   CustomizeRecordPageTitle: "Customize detail page",
   OtherFields: "Other fields",
-  Backlinks: "Linked from",
-  NoBacklinks: "No linked records yet.",
+  Backlinks: "Backlinks",
+  NoBacklinks: "No backlinks yet.",
   RecordPageSettings: "Page settings",
   RecordPageTitleField: "Page title",
   RecordPageTitleSize: "Title size",
@@ -620,6 +620,10 @@ export const workspaceEnglish = {
   TextDisplayShort: "Always compact short property",
   TextDisplayLongBadge: "Long text",
   TextDisplayShortBadge: "Short property",
+  BacklinksRefLink: "Link",
+  BacklinksRefRelation: "Relation",
+  BacklinksRefAttachment: "Attachment",
+  BacklinksLoadError: "Failed to load backlinks.",
 } as const;
 export const workspaceChinese: Record<keyof typeof workspaceEnglish, string> = {
   ShellChat: "聊天", ShellAutomations: "自动化", ShellRuns: "运行记录", ShellPeople: "人与群", ShellLibraryGroup: "资料", ShellFilesAttachments: "文件与附件", ShellExtensions: "插件",
@@ -890,8 +894,8 @@ export const workspaceChinese: Record<keyof typeof workspaceEnglish, string> = {
   CustomizeRecordPageHint: "自定义记录详情页的排版布局",
   CustomizeRecordPageTitle: "自定义详情页",
   OtherFields: "其他字段",
-  Backlinks: "反向关联",
-  NoBacklinks: "暂无反向关联记录。",
+  Backlinks: "被引用",
+  NoBacklinks: "暂无引用记录。",
   RecordPageSettings: "页面设置",
   RecordPageTitleField: "页面标题",
   RecordPageTitleSize: "标题字号",
@@ -1235,6 +1239,10 @@ export const workspaceChinese: Record<keyof typeof workspaceEnglish, string> = {
   TextDisplayShort: "始终按短属性显示",
   TextDisplayLongBadge: "长文",
   TextDisplayShortBadge: "短属性",
+  BacklinksRefLink: "链接",
+  BacklinksRefRelation: "关联",
+  BacklinksRefAttachment: "附件",
+  BacklinksLoadError: "加载反向引用失败。",
 };
 export type WorkspaceCopyKey = keyof typeof workspaceEnglish;
 export type WorkspaceNotice = { key: WorkspaceCopyKey } | { code: string; message?: string } | { message: string };

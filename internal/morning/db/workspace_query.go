@@ -404,6 +404,24 @@ func (w *WorkspaceTx) IncomingTableEdges(id base.WorkspaceNodeID) ([]model.Works
 	return edges, err
 }
 
+// IncomingRowRelations loads row-level strong references targeting a node (rowID == "") or specific row (rowID != ""), excluding schema-level relation definitions.
+func (w *WorkspaceTx) IncomingRowRelations(targetNodeID base.WorkspaceNodeID, targetRowID base.WorkspaceRowID) ([]model.WorkspaceRelation, error) {
+	var edges []model.WorkspaceRelation
+	err := w.tx.Where("node_id = ? AND row_id = ? AND source_id <> source_table_id", targetNodeID, targetRowID).
+		Order("source_table_id, source_id, field_id").
+		Find(&edges).Error
+	return edges, err
+}
+
+// IncomingFileMembers loads workspace_members rows matching a normalized value digest.
+func (w *WorkspaceTx) IncomingFileMembers(valueDigest string) ([]model.WorkspaceMember, error) {
+	var members []model.WorkspaceMember
+	err := w.tx.Where("value_digest = ?", valueDigest).
+		Order("table_id, row_id, field_id").
+		Find(&members).Error
+	return members, err
+}
+
 // DropWorkspaceTable removes rows and their outgoing references, retaining incoming restrictions.
 func (w *WorkspaceTx) DropWorkspaceTable(node model.WorkspaceNode) error {
 	var count int64

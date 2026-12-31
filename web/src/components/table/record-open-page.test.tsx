@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef, useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { client } from "@/lib/api";
 import { modKeyLabel } from "@/lib/platform";
@@ -1200,5 +1201,72 @@ describe("RecordOpenPage & WYSIWYG Designer (Milestone B)", () => {
     expect(container.querySelector('[data-record-long-field="fld_owner"]')).toBeTruthy();
     expect(container.querySelector('[data-record-long-field="fld_body"]')).toBeNull();
     expect(postSpy).not.toHaveBeenCalled();
+  });
+
+  it("Wave 3: renders real row backlinks via BacklinksSection and jumps directly to same-table referencing row", async () => {
+    clearRecordTextSampleCache();
+    const table = makeRichTable();
+    const navigatedRows: string[] = [];
+    const getSpy = vi.spyOn(client, "GET").mockImplementation(async (endpoint, options) => {
+      if (endpoint === "/api/v1/workspace/backlinks") {
+        const q = ((options as { params?: { query?: Record<string, unknown> } } | undefined)?.params?.query ?? {}) as Record<string, unknown>;
+        expect(q).toMatchObject({ targetKind: "row", targetID: table.id, targetRowID: sampleRow.rowID });
+        return {
+          data: {
+            code: "ok",
+            data: {
+              items: [
+                {
+                  sourceKind: "row",
+                  sourceNodeID: table.id,
+                  sourcePath: table.path,
+                  sourceTitle: table.name,
+                  sourceRowID: "row_parent",
+                  sourceRowTitle: "Parent Order",
+                  sourceFieldName: "Related",
+                  referenceKind: "relation",
+                  excerpt: "Status: Open",
+                  updatedAt: "2026-12-31T08:00:00Z",
+                },
+              ],
+              total: 1,
+              hasMore: false,
+            },
+          },
+          response: new Response(JSON.stringify({ code: "ok" })),
+        } as never;
+      }
+      throw new Error(`Unexpected GET ${String(endpoint)}`);
+    });
+    vi.spyOn(client, "POST").mockResolvedValue({
+      data: { code: "ok", data: { kind: "rows", tableID: table.id, definitionETag: table.definitionETag, fields: [], items: [], offset: 0, hasMore: false } },
+      response: new Response(JSON.stringify({ code: "ok" })),
+    } as never);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <RecordOpenPage
+          panelRef={createRef()}
+          table={table}
+          view={table.defaultView}
+          surface={makeSurface(table)}
+          target={{ rowID: sampleRow.rowID, row: sampleRow, error: false, retry: () => {} }}
+          fullPage={false}
+          navigation={{
+            rowIDs: [sampleRow.rowID, "row_parent"],
+            onClose: () => {},
+            navigate: (id) => navigatedRows.push(id),
+          }}
+          actions={{ deleting: false, addProperty: null, rowOperation: null }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const section = await screen.findByRole("region", { name: wt("Backlinks") });
+    const rowBtn = await within(section).findByRole("button", { name: /Parent Order · Orders/ });
+    fireEvent.click(rowBtn);
+    expect(navigatedRows).toEqual(["row_parent"]);
+    expect(getSpy).toHaveBeenCalled();
   });
 });

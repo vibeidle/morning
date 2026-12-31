@@ -4873,6 +4873,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/backlinks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List workspace backlinks
+         * @description Return stably paginated Library-internal incoming references for a document/table node, specific table row, or managed file. Requires administrator authority or an API key with workspaceRead.
+         */
+        get: operations["listWorkspaceBacklinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/batches": {
         parameters: {
             query?: never;
@@ -14550,6 +14570,18 @@ export interface components {
             /** @description Message is an optional result description. */
             message?: string;
         };
+        "http.SuccessResp-http_WorkspaceBacklinksResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.WorkspaceBacklinksResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
         "http.SuccessResp-http_WorkspaceNodeResp": {
             /**
              * @description Code is "ok" on success.
@@ -15984,6 +16016,26 @@ export interface components {
         "http.WorkspaceApplyReq": {
             items: components["schemas"]["http.TableApplyItem"][];
             requestID?: string;
+        };
+        "http.WorkspaceBacklinkItemResp": {
+            excerpt: string;
+            /** @enum {string} */
+            referenceKind: "link" | "relation" | "attachment";
+            sourceFieldName?: string;
+            sourceKind: string;
+            sourceNodeID: string;
+            sourcePath: string;
+            sourceRowID?: string;
+            sourceRowTitle?: string;
+            sourceTitle: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        "http.WorkspaceBacklinksResp": {
+            hasMore: boolean;
+            items: components["schemas"]["http.WorkspaceBacklinkItemResp"][];
+            nextAfter?: string;
+            total: number;
         };
         "http.WorkspaceBindingDTO": {
             /** @description AdmissionPath records where it was accepted. */
@@ -37250,6 +37302,45 @@ export interface operations {
                 };
             };
             /** @description Storage or component unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    listWorkspaceBacklinks: {
+        parameters: {
+            query: {
+                /** @description Target type */
+                targetKind: "node" | "row" | "file";
+                /** @description Target node ID (node_...) or managed file ID (file_...) */
+                targetID: string;
+                /** @description Target row ID (row_...), required when targetKind=row and forbidden otherwise */
+                targetRowID?: string;
+                /** @description Page size (1..100) */
+                limit?: number;
+                /** @description Opaque cursor from previous page nextAfter */
+                after?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_WorkspaceBacklinksResp"];
+                };
+            };
             default: {
                 headers: {
                     [name: string]: unknown;

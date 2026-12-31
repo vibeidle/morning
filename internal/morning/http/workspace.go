@@ -25,6 +25,7 @@ type WorkspaceService interface {
 	Read(context.Context, model.WorkspaceTarget) (model.WorkspaceNodeView, error)
 	List(context.Context, model.WorkspaceTarget, string, int) ([]model.WorkspaceNodeView, error)
 	Summary(context.Context) (model.WorkspaceSummary, error)
+	Backlinks(context.Context, model.WorkspaceBacklinksInput) (model.WorkspaceBacklinksPage, error)
 	UpdateNodeMeta(context.Context, model.WorkspaceNodeMetaUpdate) (model.WorkspaceNodeView, error)
 	FindNodes(context.Context, string, int) ([]model.WorkspaceNodeMatch, error)
 	FindNodesByKind(context.Context, string, string, int) ([]model.WorkspaceNodeMatch, error)
@@ -58,6 +59,7 @@ func (s *Service) initWorkspaceRouter(api *gin.RouterGroup) {
 	read.GET("/files/list", s.handleWorkspaceList)
 	read.GET("/nodes", s.handleWorkspaceNodeSearch)
 	read.GET("/summary", s.handleWorkspaceSummary)
+	read.GET("/backlinks", s.handleWorkspaceBacklinks)
 
 	write := api.Group("/workspace", s.requireAdmin, s.requireWorkspace)
 	write.POST("/files/apply-patch", s.handleWorkspacePatch)
@@ -271,6 +273,89 @@ type WorkspaceTagCountResp struct {
 type WorkspaceSummaryResp struct {
 	Counts WorkspaceSummaryCountsResp `json:"counts" binding:"required"`
 	Tags   []WorkspaceTagCountResp    `json:"tags" binding:"required"`
+}
+
+// WorkspaceBacklinkItemResp describes one incoming Library reference to a node, table row, or managed file.
+type WorkspaceBacklinkItemResp struct {
+	SourceKind      string    `json:"sourceKind" binding:"required"`
+	SourceNodeID    string    `json:"sourceNodeID" binding:"required"`
+	SourcePath      string    `json:"sourcePath" binding:"required"`
+	SourceTitle     string    `json:"sourceTitle" binding:"required"`
+	SourceRowID     string    `json:"sourceRowID,omitempty"`
+	SourceRowTitle  string    `json:"sourceRowTitle,omitempty"`
+	SourceFieldName string    `json:"sourceFieldName,omitempty"`
+	ReferenceKind   string    `json:"referenceKind" binding:"required" enums:"link,relation,attachment"`
+	Excerpt         string    `json:"excerpt" binding:"required"`
+	UpdatedAt       time.Time `json:"updatedAt" binding:"required" format:"date-time"`
+}
+
+// WorkspaceBacklinksResp holds one stably paginated page of incoming Library references.
+type WorkspaceBacklinksResp struct {
+	Items     []WorkspaceBacklinkItemResp `json:"items" binding:"required"`
+	Total     int                         `json:"total" binding:"required"`
+	HasMore   bool                        `json:"hasMore" binding:"required"`
+	NextAfter string                      `json:"nextAfter,omitempty"`
+}
+
+// handleWorkspaceBacklinks returns Library-internal incoming references for a node, table row, or managed file.
+//
+//	@Summary		List workspace backlinks
+//	@Description	Return stably paginated Library-internal incoming references for a document/table node, specific table row, or managed file. Requires administrator authority or an API key with workspaceRead.
+//	@ID				listWorkspaceBacklinks
+//	@Tags			Workspace
+//	@Param			targetKind	query	string	true	"Target type"	Enums(node,row,file)
+//	@Param			targetID	query	string	true	"Target node ID (node_...) or managed file ID (file_...)"
+//	@Param			targetRowID	query	string	false	"Target row ID (row_...), required when targetKind=row and forbidden otherwise"
+//	@Param			limit		query	int		false	"Page size (1..100)"	default(50)	minimum(1)	maximum(100)
+//	@Param			after		query	string	false	"Opaque cursor from previous page nextAfter"
+//	@Produce		json
+//	@Success		200		{object}	SuccessResp[WorkspaceBacklinksResp]
+//	@Failure		default	{object}	basehttp.Response
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/workspace/backlinks [get]
+func (s *Service) handleWorkspaceBacklinks(c *gin.Context) {
+	limit := 0
+	if raw, present := c.GetQueryArray("limit"); present {
+		value, err := strconv.Atoi(raw[0])
+		if err != nil {
+			basehttp.Fail(c, errors.ErrInvalidArgument)
+			return
+		}
+		limit = value
+	}
+	page, err := s.workspace.Backlinks(c.Request.Context(), model.WorkspaceBacklinksInput{
+		TargetKind:  c.Query("targetKind"),
+		TargetID:    c.Query("targetID"),
+		TargetRowID: base.WorkspaceRowID(c.Query("targetRowID")),
+		Limit:       limit,
+		After:       c.Query("after"),
+	})
+	if err != nil {
+		workspaceError(c, s.publicWorkspaceError(err))
+		return
+	}
+	items := make([]WorkspaceBacklinkItemResp, 0, len(page.Items))
+	for _, item := range page.Items {
+		items = append(items, WorkspaceBacklinkItemResp{
+			SourceKind:      item.SourceKind,
+			SourceNodeID:    string(item.SourceNodeID),
+			SourcePath:      item.SourcePath,
+			SourceTitle:     item.SourceTitle,
+			SourceRowID:     string(item.SourceRowID),
+			SourceRowTitle:  item.SourceRowTitle,
+			SourceFieldName: item.SourceFieldName,
+			ReferenceKind:   item.ReferenceKind,
+			Excerpt:         item.Excerpt,
+			UpdatedAt:       item.UpdatedAt,
+		})
+	}
+	basehttp.Success(c, WorkspaceBacklinksResp{
+		Items:     items,
+		Total:     page.Total,
+		HasMore:   page.HasMore,
+		NextAfter: page.NextAfter,
+	})
 }
 
 // handleWorkspaceSummary returns lightweight Library counts and tags.

@@ -424,6 +424,9 @@ it("intercepts message links in Markdown document view and DocumentEditor to ope
 it("M6: renders EntityMentionChip with avatars on first paint in normal editable DocumentEditor with 0 detail requests before hover and lossless Markdown round-trip", async () => {
   const detailCalls: string[] = [];
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/workspace/backlinks") {
+      return result({ items: [], total: 0, hasMore: false }) as never;
+    }
     detailCalls.push(path);
     throw new Error(`Unexpected GET ${path}`);
   });
@@ -891,6 +894,9 @@ it("does not trigger @ mention picker inside email addresses, inline code, fence
     const dirCalls: string[] = [];
     vi.spyOn(client, "PUT").mockResolvedValue(result({ status: "committed", items: [{ etag: "e2" }] }) as never);
     vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+      if (path === "/api/v1/workspace/backlinks") {
+        return result({ items: [], total: 0, hasMore: false }) as never;
+      }
       dirCalls.push(path);
       return result({ items: [], pagination: { has_more_after: false, has_more_before: false } }) as never;
     });

@@ -61,6 +61,7 @@ func workspaceReadAPIV1Routes() []string {
 		"GET " + ws + "/files/list",
 		"GET " + ws + "/nodes",
 		"GET " + ws + "/summary",
+		"GET " + ws + "/backlinks",
 		"POST " + ws + "/search",
 		"GET " + ws + "/tables/:id",
 		"POST " + ws + "/tables/:id/rows/query",
