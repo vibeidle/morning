@@ -15,7 +15,7 @@ import (
 	"github.com/vibeidle/morning/pkg/database"
 )
 
-func TestPluginDevUnapprovedHidesPinnedPagesUntilApproved(t *testing.T) {
+func TestPluginDevUnapprovedPreservesManagementPinsWhileHiddenFromViews(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
 		svc, accounts, plugins, _, _, _ := newViewPolicyTestEnv(t, store, h)
@@ -38,9 +38,12 @@ func TestPluginDevUnapprovedHidesPinnedPagesUntilApproved(t *testing.T) {
 			"name": "dev-exec-pin",
 			"version": "1.0.0",
 			"permissions": ["exec"],
-			"description": "Unapproved dev plugin with standalone page",
+			"description": "Unapproved dev plugin with two standalone pages",
 			"ui": {
-				"pages": [{"id": "main", "entry": "index.html", "title": "Dev Exec Board"}]
+				"pages": [
+					{"id": "main", "entry": "index.html", "title": "Dev Main"},
+					{"id": "reports", "entry": "index.html", "title": "Dev Reports"}
+				]
 			}
 		}`, map[string]string{
 			"index.html": "<!doctype html><html><body><h1>Dev Exec</h1></body></html>",
@@ -73,37 +76,57 @@ func TestPluginDevUnapprovedHidesPinnedPagesUntilApproved(t *testing.T) {
 			}
 		}
 
-		wMgmtBefore := doAdmin(http.MethodGet, "/api/v1/plugins?management=true", "")
-		if wMgmtBefore.Code != http.StatusOK {
-			t.Fatalf("GET /api/v1/plugins?management=true before approval: %d %s", wMgmtBefore.Code, wMgmtBefore.Body.String())
+		wDetailBefore := doAdmin(http.MethodGet, "/api/v1/plugins/dev-exec-pin", "")
+		if wDetailBefore.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/plugins/dev-exec-pin before approval: %d %s", wDetailBefore.Code, wDetailBefore.Body.String())
 		}
-		var mgmtBefore struct {
-			Data struct {
-				Items []PluginResp `json:"items"`
-			} `json:"data"`
+		var detailBefore struct {
+			Data PluginDetailResp `json:"data"`
 		}
-		if err := json.Unmarshal(wMgmtBefore.Body.Bytes(), &mgmtBefore); err != nil {
+		if err := json.Unmarshal(wDetailBefore.Body.Bytes(), &detailBefore); err != nil {
 			t.Fatal(err)
 		}
-		var beforeItem *PluginResp
-		for i := range mgmtBefore.Data.Items {
-			if mgmtBefore.Data.Items[i].Name == "dev-exec-pin" {
-				beforeItem = &mgmtBefore.Data.Items[i]
-				break
-			}
+		if !detailBefore.Data.ApprovalRequired {
+			t.Fatalf("expected approvalRequired=true before approval, got %+v", detailBefore.Data)
 		}
-		if beforeItem == nil {
-			t.Fatalf("expected dev-exec-pin in management list")
+		if !slices.Equal(detailBefore.Data.PinnedPages, []string{"main", "reports"}) {
+			t.Fatalf("management detail must preserve saved pinnedPages [main reports] while unapproved, got %v", detailBefore.Data.PinnedPages)
 		}
-		if !beforeItem.ApprovalRequired {
-			t.Fatalf("expected approvalRequired=true before approval, got %+v", beforeItem)
+
+		nextAfterToggleOff := slices.DeleteFunc(slices.Clone(detailBefore.Data.PinnedPages), func(id string) bool { return id == "reports" })
+		putOffBody, err := json.Marshal(map[string]any{"pinnedPages": nextAfterToggleOff})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if len(beforeItem.PinnedPages) != 0 {
-			t.Fatalf("unapproved dev plugin must not expose pinnedPages before approval, got %v", beforeItem.PinnedPages)
+		if w := doAdmin(http.MethodPut, "/api/v1/plugins/dev-exec-pin/pin", string(putOffBody)); w.Code != http.StatusOK {
+			t.Fatalf("PUT pin toggle off reports: %d %s", w.Code, w.Body.String())
+		}
+
+		wDetailMid := doAdmin(http.MethodGet, "/api/v1/plugins/dev-exec-pin", "")
+		if wDetailMid.Code != http.StatusOK {
+			t.Fatalf("GET detail after toggling off reports: %d %s", wDetailMid.Code, wDetailMid.Body.String())
+		}
+		var detailMid struct {
+			Data PluginDetailResp `json:"data"`
+		}
+		if err := json.Unmarshal(wDetailMid.Body.Bytes(), &detailMid); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(detailMid.Data.PinnedPages, []string{"main"}) {
+			t.Fatalf("expected main preserved after toggling off reports, got %v", detailMid.Data.PinnedPages)
+		}
+
+		nextAfterToggleOn := append(slices.Clone(detailMid.Data.PinnedPages), "reports")
+		putOnBody, err := json.Marshal(map[string]any{"pinnedPages": nextAfterToggleOn})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := doAdmin(http.MethodPut, "/api/v1/plugins/dev-exec-pin/pin", string(putOnBody)); w.Code != http.StatusOK {
+			t.Fatalf("PUT pin toggle on reports: %d %s", w.Code, w.Body.String())
 		}
 
 		approveBody, err := json.Marshal(map[string]any{
-			"expectedDigest": beforeItem.Digest,
+			"expectedDigest": detailBefore.Data.Digest,
 			"enable":         true,
 		})
 		if err != nil {
@@ -130,8 +153,8 @@ func TestPluginDevUnapprovedHidesPinnedPagesUntilApproved(t *testing.T) {
 				break
 			}
 		}
-		if viewItem == nil || !slices.Equal(viewItem.PinnedPages, []string{"main"}) {
-			t.Fatalf("expected approved dev plugin in /api/v1/views/plugins with pinnedPages [main], got %+v", viewItem)
+		if viewItem == nil || !slices.Equal(viewItem.PinnedPages, []string{"main", "reports"}) {
+			t.Fatalf("expected approved dev plugin in /api/v1/views/plugins with pinnedPages [main reports], got %+v", viewItem)
 		}
 
 		wMgmtAfter := doAdmin(http.MethodGet, "/api/v1/plugins?management=true", "")
@@ -153,8 +176,8 @@ func TestPluginDevUnapprovedHidesPinnedPagesUntilApproved(t *testing.T) {
 				break
 			}
 		}
-		if afterItem == nil || afterItem.ApprovalRequired || !slices.Equal(afterItem.PinnedPages, []string{"main"}) {
-			t.Fatalf("expected approved dev plugin in management list with approvalRequired=false and pinnedPages [main], got %+v", afterItem)
+		if afterItem == nil || afterItem.ApprovalRequired || !slices.Equal(afterItem.PinnedPages, []string{"main", "reports"}) {
+			t.Fatalf("expected approved dev plugin in management list with approvalRequired=false and pinnedPages [main reports], got %+v", afterItem)
 		}
 	})
 }

@@ -624,21 +624,27 @@ it("M1: does not mark local-conflict pending channel or non-admin Channels fallb
   nonAdminQuery.clear();
 });
 
-it("M2: excludes enabled dev plugins with approvalRequired=true from primary sidebar even if pinnedPages is present", async () => {
+it("M2: excludes enabled 2-page dev plugin with approvalRequired=true from primary sidebar and shows both pages once approved", async () => {
   localStorage.clear();
   chooseLocale("zh-Hans");
+  let devApproved = false;
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
     if (path === "/api/v1/me") return ok({ kind: "apikey", admin: true, channelPermissions: [] });
     if (path === "/api/v1/plugins") {
       return ok({
         items: [
           {
-            name: "unapproved-dev",
+            name: "two-page-dev",
             enabled: true,
-            approvalRequired: true,
+            approvalRequired: !devApproved,
             origin: "dev",
-            pinnedPages: ["main"],
-            ui: { pages: [{ id: "main", title: "Unapproved Dev Board" }] },
+            pinnedPages: ["main", "reports"],
+            ui: {
+              pages: [
+                { id: "main", title: "Dev Main" },
+                { id: "reports", title: "Dev Reports" },
+              ],
+            },
           },
           {
             name: "approved-dev",
@@ -671,6 +677,14 @@ it("M2: excludes enabled dev plugins with approvalRequired=true from primary sid
   const extGroup = await within(nav).findByRole("group", { name: shellText("ShellExtensions") });
 
   expect(within(extGroup).getByRole("link", { name: "Approved Dev Board" })).toBeTruthy();
-  expect(within(extGroup).queryByRole("link", { name: "Unapproved Dev Board" })).toBeNull();
+  expect(within(extGroup).queryByRole("link", { name: "Dev Main" })).toBeNull();
+  expect(within(extGroup).queryByRole("link", { name: "Dev Reports" })).toBeNull();
+
+  devApproved = true;
+  await query.invalidateQueries({ queryKey: ["plugins"] });
+  await waitFor(() => {
+    expect(within(extGroup).getByRole("link", { name: "Dev Main" })).toBeTruthy();
+    expect(within(extGroup).getByRole("link", { name: "Dev Reports" })).toBeTruthy();
+  });
   query.clear();
 });

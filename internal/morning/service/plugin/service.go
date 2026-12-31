@@ -1071,10 +1071,7 @@ func (s *Service) buildPluginSummary(ctx context.Context, row model.PluginPackag
 			forkedFrom = &decoded
 		}
 	}
-	var pinnedPages []string
-	if !approvalRequired {
-		pinnedPages = filterEffectivePinnedPages(b.Manifest.UI, decodePinnedPages(row.PinnedPagesJSON))
-	}
+	pinnedPages := filterEffectivePinnedPages(b.Manifest.UI, decodePinnedPages(row.PinnedPagesJSON))
 	acceptedMounts := filterEffectiveAcceptedMounts(b.Manifest.UI, decodeAcceptedMounts(row.AcceptedMountsJSON))
 	canUndo := row.EffectiveOrigin() == model.PluginOriginLocal && !dirMissing && gitCanUndo(ctx, pkgDir)
 	devDir := ""
