@@ -80,6 +80,7 @@ import { matchTableSkeletonQuery, matchTableValuesQuery, tableKeys } from "./win
 import { useCellWrites, useDefinitionWrites, type DeleteTarget } from "./writes";
 
 const emptyState: GridState = {};
+const EMPTY_NON_TABLE_ROW_IDS: string[] = [];
 const PROXY_SENTINEL = " \u200B";
 const MAX_UNDO_STACK = 50;
 type UndoEntry = { rowID: string; fieldID: string; before: unknown; after: unknown };
@@ -581,14 +582,39 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
   const [createDrawerInitialValues, setCreateDrawerInitialValues] = useState<Record<string, unknown> | undefined>(undefined);
   const [viewToolbarRightSlot, setViewToolbarRightSlot] = useState<HTMLDivElement | null>(null);
-  const [nonTableTotalCount, setNonTableTotalCount] = useState<number | undefined>(undefined);
-  const [nonTableRowIDs, setNonTableRowIDs] = useState<string[]>([]);
+  const viewScopeKey = `${view.view.layout}:${view.view.id}:${view.queryRev}`;
+  const [nonTableTotalState, setNonTableTotalState] = useState<{ scope: string; value: number | undefined }>({
+    scope: viewScopeKey,
+    value: undefined,
+  });
+  const [nonTableRowIDsState, setNonTableRowIDsState] = useState<{ scope: string; ids: string[] }>({
+    scope: viewScopeKey,
+    ids: EMPTY_NON_TABLE_ROW_IDS,
+  });
+  const nonTableTotalCount = nonTableTotalState.scope === viewScopeKey ? nonTableTotalState.value : undefined;
+  const nonTableRowIDs = nonTableRowIDsState.scope === viewScopeKey ? nonTableRowIDsState.ids : EMPTY_NON_TABLE_ROW_IDS;
+  const setNonTableTotalCount = useCallback(
+    (value: number | undefined) => {
+      setNonTableTotalState(prev =>
+        prev.scope === viewScopeKey && prev.value === value ? prev : { scope: viewScopeKey, value },
+      );
+    },
+    [viewScopeKey],
+  );
+  const setNonTableRowIDs = useCallback(
+    (ids: string[]) => {
+      setNonTableRowIDsState(prev =>
+        prev.scope === viewScopeKey
+        && prev.ids.length === ids.length
+        && prev.ids.every((item, index) => item === ids[index])
+          ? prev
+          : { scope: viewScopeKey, ids },
+      );
+    },
+    [viewScopeKey],
+  );
   const fieldPanelHasConfirmRef = useRef(false);
   const [pendingFieldSwitch, setPendingFieldSwitch] = useState<{ id: string; name: string; anchor?: HTMLElement }>();
-  useEffect(() => {
-    setNonTableTotalCount(undefined);
-    setNonTableRowIDs([]);
-  }, [view.view.layout, view.view.id, view.queryRev]);
   useEffect(() => {
     setPendingFieldSwitch(undefined);
   }, [tools.panel?.mode, tools.panel?.id]);

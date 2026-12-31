@@ -580,6 +580,108 @@ describe("Dogfood Rework M2, M3, M4, M7, M8, S1", () => {
     });
   });
 
+  it("M8 (cache hit round-trip): preserves grouped Gantt record position and prev/next stepping after switching Gantt -> Table -> Gantt", async () => {
+    chooseLocale("en");
+    const user = userEvent.setup();
+    const { table, views } = makeRichTable("gantt");
+    table.fields = table.fields.map((field) =>
+      field.id === "status"
+        ? {
+            ...field,
+            name: "Department",
+            config: {
+              options: [
+                { id: "dev", name: "开发", color: "blue" },
+                { id: "mkt", name: "市场", color: "green" },
+              ],
+            },
+          }
+        : field,
+    );
+    views.v_gantt.view.groupByFieldID = "status";
+    table.defaultView = views.v_gantt;
+
+    const rawRows: Row[] = [
+      { rowID: "rg_dev_1", etag: "eg1", values: { title: "开发任务 A", status: "dev", start_date: "2026-12-01", end_date: "2026-12-05" } },
+      { rowID: "rg_mkt_1", etag: "eg2", values: { title: "市场活动 B", status: "mkt", start_date: "2026-12-02", end_date: "2026-12-06" } },
+      { rowID: "rg_mkt_2", etag: "eg3", values: { title: "市场活动 C", status: "mkt", start_date: "2026-12-03", end_date: "2026-12-07" } },
+      { rowID: "rg_dev_2", etag: "eg4", values: { title: "开发任务 D", status: "dev", start_date: "2026-12-04", end_date: "2026-12-08" } },
+    ];
+
+    vi.spyOn(client, "GET").mockImplementation(async (path, options) => {
+      if (String(path) === "/api/v1/workspace/tables/{id}") return ok(table);
+      const viewID = (options as { params?: { path?: { vid?: string } } })?.params?.path?.vid ?? "v_gantt";
+      return ok(views[viewID] ?? views.v_gantt);
+    });
+    vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
+      const body = (options as { body?: { rows?: string[]; fields?: string[]; view?: string } })?.body ?? {};
+      const fields = body.fields ?? table.fields.map((f) => f.id);
+      if (String(path).endsWith("/rows/window")) {
+        const targetView = body.view === "v_table" ? views.v_table : views.v_gantt;
+        return windowReply(table, fields, rawRows, {
+          viewID: targetView.view.id,
+          viewETag: targetView.viewETag,
+          queryRev: targetView.queryRev,
+          total: 4,
+        });
+      }
+      if (Array.isArray(body.rows)) {
+        return ok({
+          kind: "exact",
+          tableID: table.id,
+          definitionETag: table.definitionETag,
+          fields: fieldHeaders(table, fields),
+          items: body.rows.map((id) => ({
+            row: rawRows.find((row) => row.rowID === id) ?? rawRows[0],
+          })),
+        });
+      }
+      return ok({ items: [] });
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <TableCoreGrid node={{ id: table.id, kind: "table", path: table.path }} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole("button", { name: "开发任务 D" });
+
+    await user.click(screen.getByRole("tab", { name: "All" }));
+    await screen.findByRole("grid");
+
+    await user.click(screen.getByRole("tab", { name: "Gantt" }));
+    const secondRenderedRowBtn = await screen.findByRole("button", { name: "开发任务 D" });
+    await user.click(secondRenderedRowBtn);
+
+    const posEl = await waitFor(() => {
+      const el = container.querySelector("[data-record-position]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(posEl.textContent?.trim()).toBe("2 / 4");
+
+    const prevBtn = screen.getByRole("button", { name: wt("PreviousRow") });
+    const nextBtn = screen.getByRole("button", { name: wt("NextRow") });
+    expect(prevBtn.hasAttribute("disabled")).toBe(false);
+    expect(nextBtn.hasAttribute("disabled")).toBe(false);
+
+    await user.click(nextBtn);
+    await waitFor(() => {
+      expect(container.querySelector("[data-record-position]")?.textContent?.trim()).toBe("3 / 4");
+      expect(container.querySelector('[data-peek-value="title"]')?.textContent).toContain("市场活动 B");
+    });
+
+    await user.click(screen.getByRole("button", { name: wt("PreviousRow") }));
+    await waitFor(() => {
+      expect(container.querySelector("[data-record-position]")?.textContent?.trim()).toBe("2 / 4");
+      expect(container.querySelector('[data-peek-value="title"]')?.textContent).toContain("开发任务 D");
+    });
+  });
+
   it("M9: applies 28px (min-h-7 / h-7) compact value containers including IdentityStack and MessageCount in RowPeek", async () => {
     chooseLocale("en");
     const user = userEvent.setup();
