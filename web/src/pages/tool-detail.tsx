@@ -1,19 +1,22 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { AlertTriangle, ArrowUpRight, Copy, Pencil, Play, Puzzle, Server, Wrench } from "lucide-react";
+import { Link, useNavigate, useParams, type LinkProps } from "@tanstack/react-router";
+import { AlertTriangle, ArrowUpRight, Copy, Info, Pencil, Play, Puzzle, Server, Wrench, type LucideIcon } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { ChannelIcon } from "@/components/channel-icon";
 import { CopyButton, StatusBadge } from "@/components/common";
-import { FunctionInput, objectInputErrors, type InputProblem, type InputSchema } from "@/components/function-input";
-import { PageHeader, type Action, type BreadcrumbSegment } from "@/components/layout/page";
+import { fieldKind, objectInputErrors, type InputProblem, type InputSchema } from "@/components/function-input";
+import { PageHeader, type BreadcrumbSegment } from "@/components/layout/page";
 import {
   SettingsEntityHeader,
+  SettingsListCard,
+  SettingsListRow,
   SettingsPageContent,
   SettingsPageShell,
 } from "@/components/settings/settings-page-layout";
 import { Button } from "@/components/ui/button";
 import { Badge, Code, EmptyState, KeyValue, LoadError, Skeleton, Spinner } from "@/components/ui/display";
-import { Field, FormAdvancedSection, FormSection, Textarea } from "@/components/ui/form";
+import { Field, FormAdvancedSection, FormSection, Input, NativeSelect, Switch, Textarea } from "@/components/ui/form";
 import { ApiError, client, errorMessage, isPlainObject, jsonObject, parseJSONObject, unwrap, type Schemas } from "@/lib/api";
 import { canWriteChannel, useCachedPrincipal } from "@/lib/auth";
 import { channelKeys, channelLabel, channelToolsQuery, readChannel, useChannelsLive } from "@/lib/channels";
@@ -22,6 +25,7 @@ import { effectiveMCPToolMode, isMCPMode, mcpServerDetailQuery } from "@/lib/mcp
 import { pluginListQuery } from "@/lib/plugins";
 import { toolsListQuery } from "@/lib/tools-query";
 import { cn, prettyJSON } from "@/lib/utils";
+import { pointer } from "@/lib/workspace";
 import { automationsText } from "@/locales/automations";
 import { channelsText } from "@/locales/channels";
 import { formatMessage } from "@/locales/format-message";
@@ -43,12 +47,19 @@ type RunOutputState = ToolCallOutcome & {
   durationMs: number;
 };
 
+type HeaderLinkAction = {
+  label: string;
+  icon: LucideIcon;
+  link: LinkProps;
+};
+
 type ToolPlaygroundSpec = {
   title: string;
   id: string;
   description?: string;
   readOnly: boolean;
   stream?: boolean;
+  channelStatus?: "online" | "offline";
   offline?: boolean;
   streamingOnly?: boolean;
   writeBlocked?: boolean;
@@ -57,13 +68,21 @@ type ToolPlaygroundSpec = {
   inputSchema?: InputSchema;
   sourceBadge: ReactNode;
   extraBadges?: ReactNode;
-  headerAction?: Action;
+  headerAction?: HeaderLinkAction;
   crumbs: BreadcrumbSegment[];
   endpointLabel: string;
   httpConfig?: Record<string, unknown>;
   techItems: [string, string][];
   execute: (argsText: string, acceptsArgs: boolean) => Promise<ToolCallOutcome>;
 };
+
+const MULTILINE_NAME_RE = /(content|message|body|text|prompt|markdown|description|note|sql|code|script)/i;
+
+function friendlyChannelToolTitle(toolName: string, apiTitle: string | undefined, text: typeof toolsEnglish): string {
+  const trimmed = apiTitle?.trim();
+  if (trimmed && trimmed !== toolName) return trimmed;
+  return text.standardToolTitles[toolName] ?? toolName;
+}
 
 function pluginToolCallName(pluginName: string, toolName: string): string {
   const prefix = `${pluginName}.`;
@@ -152,11 +171,390 @@ function schemaSummaryText(schema: InputSchema | undefined, text: typeof toolsEn
   return formatMessage(text.schemaSummary, { total, required });
 }
 
+function parseParamsRecord(params: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(params || "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function fillRequiredBooleans(schema: InputSchema | undefined, params: string): string {
+  if (!schema?.properties || !schema.required?.length) return params;
+  const parsed = parseParamsRecord(params);
+  if (!parsed) return params;
+  const requiredSet = new Set(schema.required);
+  let changed = false;
+  const next = { ...parsed };
+  for (const [key, prop] of Object.entries(schema.properties)) {
+    if (requiredSet.has(key) && fieldKind(prop) === "boolean" && next[key] === undefined) {
+      next[key] = typeof prop.default === "boolean" ? prop.default : false;
+      changed = true;
+    }
+  }
+  return changed ? JSON.stringify(next, null, 2) : params;
+}
+
+function initialParamsForSchema(schema: InputSchema | undefined, rawInput?: boolean): string {
+  if (rawInput) return "";
+  return fillRequiredBooleans(schema, "{}");
+}
+
+function findFieldValidationProblem(
+  validation: Record<string, InputProblem>,
+  propKey: string,
+  propPath: string,
+): { path: string; problem: InputProblem } | undefined {
+  if (Object.hasOwn(validation, propPath)) {
+    return { path: propPath, problem: validation[propPath] };
+  }
+  if (Object.hasOwn(validation, propKey)) {
+    return { path: propKey, problem: validation[propKey] };
+  }
+  const slashKey = `/${propKey}`;
+  if (Object.hasOwn(validation, slashKey)) {
+    return { path: slashKey, problem: validation[slashKey] };
+  }
+  for (const [errPath, problem] of Object.entries(validation)) {
+    if (
+      errPath.startsWith(`${propPath}/`) ||
+      errPath.startsWith(`${slashKey}/`) ||
+      errPath.startsWith(`${propKey}/`) ||
+      errPath.startsWith(`${propKey}.`) ||
+      errPath.startsWith(`${propKey}[`)
+    ) {
+      return { path: errPath, problem };
+    }
+  }
+  return undefined;
+}
+
+function PlaygroundSchemaForm({
+  schema,
+  params,
+  onChangeParams,
+  validation,
+  invalidFields,
+  onInvalidField,
+  submitAttempted,
+  onSwitchToJson,
+  text,
+}: {
+  schema: InputSchema;
+  params: string;
+  onChangeParams: (next: string) => void;
+  validation: Record<string, InputProblem>;
+  invalidFields: Record<string, InputProblem>;
+  onInvalidField: (path: string, problem?: InputProblem) => void;
+  submitAttempted: boolean;
+  onSwitchToJson: () => void;
+  text: typeof toolsEnglish;
+}) {
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+
+  const parsedRecord = useMemo(() => parseParamsRecord(params), [params]);
+  if (!parsedRecord) {
+    return (
+      <div className="grid gap-2">
+        <p role="alert" className="text-xs text-destructive">
+          {automationsText.enterAnObject}
+        </p>
+        <div>
+          <Button type="button" variant="outline" size="sm" onClick={onSwitchToJson}>
+            {text.jsonTab}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const properties = Object.entries(schema.properties ?? {});
+  const requiredSet = new Set(schema.required ?? []);
+
+  const updateKey = (key: string, nextValue: unknown) => {
+    const next = { ...parsedRecord };
+    if (nextValue === undefined) delete next[key];
+    else next[key] = nextValue;
+    onChangeParams(JSON.stringify(next, null, 2));
+  };
+
+  const markTouched = (key: string) => {
+    setTouched((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  };
+
+  return (
+    <div className="grid gap-4">
+      {properties.map(([key, prop]) => {
+        const path = pointer(key);
+        const isRequired = requiredSet.has(key);
+        const kind = fieldKind(prop);
+        const currentValue = parsedRecord[key];
+        const draftProblem = invalidFields[path];
+        const schemaMatch = findFieldValidationProblem(validation, key, path);
+        const showSchemaError = Boolean(schemaMatch && (touched[key] || submitAttempted));
+        const errorText = draftProblem
+          ? automationsText[draftProblem]
+          : showSchemaError && schemaMatch
+            ? schemaMatch.path !== path && schemaMatch.path !== key && schemaMatch.path !== `/${key}`
+              ? `${schemaMatch.path}: ${automationsText[schemaMatch.problem]}`
+              : automationsText[schemaMatch.problem]
+            : undefined;
+        const labelNode = (
+          <span className="font-mono text-[13px]">{key}</span>
+        );
+
+        if (kind === "boolean" && (isRequired || typeof prop.default === "boolean")) {
+          const checked = typeof currentValue === "boolean" ? currentValue : Boolean(prop.default);
+          return (
+            <SettingsListCard key={key}>
+              <SettingsListRow
+                title={<span className="font-mono text-[13px]">{key}</span>}
+                description={prop.description}
+                trailing={
+                  <Switch
+                    aria-label={key}
+                    checked={checked}
+                    onCheckedChange={(nextChecked) => {
+                      markTouched(key);
+                      updateKey(key, nextChecked);
+                    }}
+                  />
+                }
+              />
+            </SettingsListCard>
+          );
+        }
+
+        if (kind === "boolean") {
+          return (
+            <Field
+              key={key}
+              label={labelNode}
+              hint={prop.description}
+              error={errorText}
+              required={isRequired}
+              fieldKey={key}
+            >
+              {(p) => (
+                <NativeSelect
+                  {...p}
+                  value={typeof currentValue === "boolean" ? String(currentValue) : ""}
+                  onBlur={() => markTouched(key)}
+                  onChange={(e) => {
+                    markTouched(key);
+                    const raw = e.target.value;
+                    updateKey(key, raw === "" ? undefined : raw === "true");
+                  }}
+                >
+                  <option value="">{text.notSetOption}</option>
+                  <option value="true">true</option>
+                  <option value="false">false</option>
+                </NativeSelect>
+              )}
+            </Field>
+          );
+        }
+
+        if (kind === "enum" && prop.enum) {
+          const selectedIdx = prop.enum.findIndex((item) => JSON.stringify(item) === JSON.stringify(currentValue));
+          return (
+            <Field
+              key={key}
+              label={labelNode}
+              hint={prop.description}
+              error={errorText}
+              required={isRequired}
+              fieldKey={key}
+            >
+              {(p) => (
+                <NativeSelect
+                  {...p}
+                  value={selectedIdx >= 0 ? String(selectedIdx) : ""}
+                  onBlur={() => markTouched(key)}
+                  onChange={(e) => {
+                    markTouched(key);
+                    const raw = e.target.value;
+                    if (raw === "") updateKey(key, undefined);
+                    else updateKey(key, prop.enum![Number(raw)]);
+                  }}
+                >
+                  <option value="">{isRequired ? automationsText.chooseAnOption : text.notSetOption}</option>
+                  {prop.enum!.map((option, idx) => (
+                    <option key={idx} value={String(idx)}>
+                      {String(option)}
+                    </option>
+                  ))}
+                </NativeSelect>
+              )}
+            </Field>
+          );
+        }
+
+        if (kind === "integer" || kind === "number") {
+          const displayValue = Object.hasOwn(drafts, key)
+            ? drafts[key]
+            : currentValue === undefined
+              ? ""
+              : String(currentValue);
+          return (
+            <Field
+              key={key}
+              label={labelNode}
+              hint={prop.description}
+              error={errorText}
+              required={isRequired}
+              fieldKey={key}
+            >
+              {(p) => (
+                <Input
+                  {...p}
+                  type="text"
+                  inputMode={kind === "integer" ? "numeric" : "decimal"}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={!isRequired ? text.optionalPlaceholder : undefined}
+                  value={displayValue}
+                  onBlur={() => markTouched(key)}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    markTouched(key);
+                    setDrafts((prev) => ({ ...prev, [key]: raw }));
+                    const trimmed = raw.trim();
+                    if (!trimmed) {
+                      onInvalidField(path, undefined);
+                      updateKey(key, undefined);
+                      return;
+                    }
+                    const num = Number(trimmed);
+                    if (!Number.isFinite(num) || (kind === "integer" && !Number.isInteger(num))) {
+                      onInvalidField(path, kind === "integer" ? "enterAnInteger" : "enterANumber");
+                      return;
+                    }
+                    onInvalidField(path, undefined);
+                    updateKey(key, num);
+                  }}
+                />
+              )}
+            </Field>
+          );
+        }
+
+        if (kind === "object" || kind === "array" || kind === "json") {
+          const displayValue = Object.hasOwn(drafts, key)
+            ? drafts[key]
+            : currentValue === undefined
+              ? ""
+              : JSON.stringify(currentValue, null, 2);
+          return (
+            <Field
+              key={key}
+              label={labelNode}
+              hint={prop.description}
+              error={errorText}
+              required={isRequired}
+              fieldKey={key}
+            >
+              {(p) => (
+                <Textarea
+                  {...p}
+                  spellCheck={false}
+                  placeholder={!isRequired ? text.optionalPlaceholder : kind === "array" ? "[]" : "{}"}
+                  className="min-h-[84px] resize-y font-mono text-xs"
+                  value={displayValue}
+                  onBlur={() => markTouched(key)}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    markTouched(key);
+                    setDrafts((prev) => ({ ...prev, [key]: raw }));
+                    if (!raw.trim()) {
+                      onInvalidField(path, undefined);
+                      updateKey(key, undefined);
+                      return;
+                    }
+                    try {
+                      const parsed: unknown = JSON.parse(raw);
+                      onInvalidField(path, undefined);
+                      updateKey(key, parsed);
+                    } catch {
+                      onInvalidField(path, "enterValidJson");
+                    }
+                  }}
+                />
+              )}
+            </Field>
+          );
+        }
+
+        const isMultiline =
+          prop.writeOnly !== true &&
+          prop.format !== "date-time" &&
+          (MULTILINE_NAME_RE.test(key) || (prop.maxLength ?? 0) > 200);
+        const placeholder =
+          prop.format === "date-time"
+            ? "2030-01-01T09:00:00+08:00"
+            : !isRequired
+              ? text.optionalPlaceholder
+              : undefined;
+        const stringValue = typeof currentValue === "string" ? currentValue : currentValue === undefined ? "" : String(currentValue);
+
+        return (
+          <Field
+            key={key}
+            label={labelNode}
+            hint={prop.description}
+            error={errorText}
+            required={isRequired}
+            fieldKey={key}
+          >
+            {(p) =>
+              isMultiline ? (
+                <Textarea
+                  {...p}
+                  placeholder={placeholder}
+                  className="min-h-[84px] resize-y text-sm"
+                  value={stringValue}
+                  onBlur={() => markTouched(key)}
+                  onChange={(e) => {
+                    markTouched(key);
+                    const nextVal = e.target.value;
+                    updateKey(key, nextVal === "" ? undefined : nextVal);
+                  }}
+                />
+              ) : (
+                <Input
+                  {...p}
+                  type={prop.writeOnly === true ? "password" : "text"}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={placeholder}
+                  className="font-mono text-[13px]"
+                  value={stringValue}
+                  onBlur={() => markTouched(key)}
+                  onChange={(e) => {
+                    markTouched(key);
+                    const nextVal = e.target.value;
+                    updateKey(key, nextVal === "" ? undefined : nextVal);
+                  }}
+                />
+              )
+            }
+          </Field>
+        );
+      })}
+    </div>
+  );
+}
+
 function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
   const text = useText();
   const [mode, setMode] = useState<"form" | "json">("form");
-  const [params, setParams] = useState(spec.rawInput ? "" : "{}");
+  const [formSyncVersion, setFormSyncVersion] = useState(0);
+  const [params, setParams] = useState(() => initialParamsForSchema(spec.inputSchema, spec.rawInput));
   const [invalidFields, setInvalidFields] = useState<Record<string, InputProblem>>({});
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [result, setResult] = useState<RunOutputState | undefined>();
 
   const argMode = spec.rawInput ? "raw" : schemaArgMode(spec.inputSchema);
@@ -167,6 +565,10 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
     if (next === mode) return;
     setMode(next);
     setInvalidFields({});
+    if (next === "form") {
+      setParams((prev) => fillRequiredBooleans(spec.inputSchema, prev));
+      setFormSyncVersion((v) => v + 1);
+    }
   };
 
   const validation = useMemo(() => {
@@ -228,12 +630,23 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
     }
   };
 
+  const HeaderActionIcon = spec.headerAction?.icon;
+
   return (
     <SettingsPageShell>
       <PageHeader
         title={spec.id}
         crumbs={spec.crumbs}
-        secondary={spec.headerAction ? [spec.headerAction] : []}
+        status={
+          spec.headerAction && HeaderActionIcon ? (
+            <Button size="sm" variant="outline" asChild>
+              <Link {...spec.headerAction.link}>
+                <HeaderActionIcon className="size-3.5" aria-hidden />
+                {spec.headerAction.label}
+              </Link>
+            </Button>
+          ) : undefined
+        }
       />
       <SettingsPageContent>
         <SettingsEntityHeader
@@ -241,18 +654,18 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
           title={spec.title}
           meta={
             <>
-              <span className="inline-flex items-center gap-0.5 rounded-chip bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-0.5 font-mono text-xs text-muted-foreground">
                 <span>{spec.id}</span>
                 <CopyButton value={spec.id} className="size-5" />
               </span>
               {spec.sourceBadge}
               {spec.readOnly ? (
-                <Badge tone="outline">{text.readOnly}</Badge>
+                <Badge tone="neutral">{text.readOnly}</Badge>
               ) : (
-                <Badge tone="neutral">{text.writable}</Badge>
+                <Badge tone="outline">{text.writable}</Badge>
               )}
               {spec.stream && <Badge tone="outline">{text.streamable}</Badge>}
-              {spec.offline && <StatusBadge status="offline" />}
+              {spec.channelStatus && <StatusBadge status={spec.channelStatus} />}
               {spec.extraBadges}
             </>
           }
@@ -302,9 +715,9 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
           {disabledReason && (
             <div
               role="status"
-              className="flex items-start gap-2 rounded-card border border-border-subtle bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground"
+              className="flex items-start gap-2 rounded-control bg-muted px-3 py-2 text-xs leading-relaxed text-foreground"
             >
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
+              <Info className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
               <span>{disabledReason}</span>
             </div>
           )}
@@ -312,76 +725,80 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
           {!spec.readOnly && !disabledReason && (
             <div
               role="status"
-              className="flex items-start gap-2 rounded-card border border-warning/30 bg-warning-soft/60 px-3.5 py-2.5 text-xs text-foreground"
+              className="flex items-start gap-2 rounded-control bg-warning-soft px-3 py-2 text-xs leading-relaxed text-foreground"
             >
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
               <span>{text.writableWarning}</span>
             </div>
           )}
 
-          <div className="rounded-card border border-border-subtle bg-card p-4">
-            <div className="grid gap-4">
-              {spec.rawInput ? (
-                <Field label={text.rawInputLabel} hint={text.rawInputHint}>
-                  {(p) => (
-                    <Textarea
-                      {...p}
-                      value={params}
-                      onChange={(e) => setParams(e.target.value)}
-                      className="min-h-32 font-mono text-xs"
-                      spellCheck={false}
-                    />
-                  )}
-                </Field>
-              ) : effectiveMode === "form" && spec.inputSchema ? (
-                <FunctionInput
-                  schema={spec.inputSchema}
-                  text={params}
-                  onChange={setParams}
-                  errors={validation}
-                  invalid={(path, error) => {
-                    setInvalidFields((prev) => {
-                      const next = { ...prev };
-                      if (error) next[path] = error;
-                      else delete next[path];
-                      return next;
-                    });
-                  }}
+          {spec.rawInput ? (
+            <Field label={text.rawInputLabel} hint={text.rawInputHint}>
+              {(p) => (
+                <Textarea
+                  {...p}
+                  value={params}
+                  onChange={(e) => setParams(e.target.value)}
+                  className="min-h-32 font-mono text-xs"
+                  spellCheck={false}
                 />
-              ) : effectiveMode === "json" ? (
-                <div className="grid gap-2">
-                  <Textarea
-                    aria-label={automationsText.functionInputJsonObject}
-                    value={params}
-                    onChange={(e) => {
-                      setParams(e.target.value);
-                      setInvalidFields({});
-                    }}
-                    className="min-h-40 font-mono text-xs"
-                    spellCheck={false}
-                  />
-                  {Object.entries(validation).map(([path, problem]) => (
-                    <p key={path} role="alert" className="text-xs text-destructive">
-                      {path ? `${path}: ` : ""}{automationsText[problem]}
-                    </p>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">{channelsText.noParametersRequired}</p>
               )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
-                <p className="text-xs text-muted-foreground">{text.runRecordedHint}</p>
-                <Button
-                  type="button"
-                  disabled={exec.isPending || runBlocked}
-                  onClick={() => exec.mutate()}
-                >
-                  {exec.isPending ? <Spinner className="size-4" /> : <Play className="size-3.5" aria-hidden />}
-                  {spec.streamingOnly ? channelsText.streamingCallsOnly : channelsText.run}
-                </Button>
-              </div>
+            </Field>
+          ) : effectiveMode === "form" && spec.inputSchema ? (
+            <PlaygroundSchemaForm
+              key={formSyncVersion}
+              schema={spec.inputSchema}
+              params={params}
+              onChangeParams={setParams}
+              validation={validation}
+              invalidFields={invalidFields}
+              onInvalidField={(path, error) => {
+                setInvalidFields((prev) => {
+                  const next = { ...prev };
+                  if (error) next[path] = error;
+                  else delete next[path];
+                  return next;
+                });
+              }}
+              submitAttempted={submitAttempted}
+              onSwitchToJson={() => switchMode("json")}
+              text={text}
+            />
+          ) : effectiveMode === "json" ? (
+            <div className="grid gap-1.5">
+              <Textarea
+                aria-label={automationsText.functionInputJsonObject}
+                value={params}
+                onChange={(e) => {
+                  setParams(e.target.value);
+                  setInvalidFields({});
+                }}
+                className="min-h-[200px] resize-y font-mono text-[13px] leading-relaxed"
+                spellCheck={false}
+              />
+              {Object.entries(validation).map(([path, problem]) => (
+                <p key={path} role="alert" className="text-xs text-destructive">
+                  {path ? `${path}: ` : ""}{automationsText[problem]}
+                </p>
+              ))}
             </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">{channelsText.noParametersRequired}</p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <p className="text-xs text-muted-foreground">{text.runRecordedHint}</p>
+            <Button
+              type="button"
+              disabled={exec.isPending || runBlocked}
+              onClick={() => {
+                setSubmitAttempted(true);
+                if (!runBlocked) exec.mutate();
+              }}
+            >
+              {exec.isPending ? <Spinner className="size-4" /> : <Play className="size-3.5" aria-hidden />}
+              {spec.streamingOnly ? channelsText.streamingCallsOnly : channelsText.run}
+            </Button>
           </div>
         </FormSection>
 
@@ -389,46 +806,45 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
           <FormSection
             title={text.runResult}
             description={text.runResultHint}
-            action={
-              copyableOutput ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void copyResult(copyableOutput)}
-                >
-                  <Copy className="size-3.5" aria-hidden />
-                  {channelsText.copy}
-                </Button>
-              ) : undefined
-            }
           >
-            <div data-tool-run-result="" className="grid gap-2.5">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <div data-tool-run-result="" className="overflow-hidden rounded-card border border-border-subtle bg-card">
+              <div className="flex flex-wrap items-center gap-3 border-b border-border-subtle px-3.5 py-2 text-xs text-muted-foreground">
                 <Badge tone={result.ok ? "success" : "danger"}>
                   {result.ok ? text.runSucceeded : text.runFailed}
                 </Badge>
-                <span className="tabular">{formatMessage(text.durationMs, { ms: result.durationMs })}</span>
+                <span className="tabular text-foreground">{formatMessage(text.durationMs, { ms: result.durationMs })}</span>
                 {result.callID && (
                   <span className="inline-flex items-center gap-1">
                     <span>{channelsText.callId}</span>
-                    <span className="inline-flex items-center gap-0.5 rounded-chip bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                      <span>{result.callID}</span>
-                      <CopyButton value={result.callID} className="size-5" />
-                    </span>
+                    <span className="font-mono text-xs text-foreground">{result.callID}</span>
+                    <CopyButton value={result.callID} className="size-6" />
                   </span>
                 )}
+                {copyableOutput && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="ml-auto h-7 px-2 text-xs"
+                    onClick={() => void copyResult(copyableOutput)}
+                  >
+                    <Copy className="size-3.5" aria-hidden />
+                    {channelsText.copy}
+                  </Button>
+                )}
               </div>
-              {!result.ok && result.errorMessage && (
-                <div role="alert" className="rounded-card border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive">
-                  {result.errorMessage}
-                </div>
-              )}
-              {result.output ? (
-                <Code>{result.output}</Code>
-              ) : result.ok ? (
-                <p className="text-sm text-muted-foreground">{text.emptyOutput}</p>
-              ) : null}
+              <div className="grid gap-2.5 p-3.5">
+                {!result.ok && result.errorMessage && (
+                  <div role="alert" className="rounded-control bg-destructive-soft px-3 py-2 text-xs text-destructive">
+                    {result.errorMessage}
+                  </div>
+                )}
+                {result.output ? (
+                  <Code className="border-0 bg-transparent p-0">{result.output}</Code>
+                ) : result.ok ? (
+                  <p className="text-sm text-muted-foreground">{text.emptyOutput}</p>
+                ) : null}
+              </div>
             </div>
           </FormSection>
         )}
@@ -501,6 +917,7 @@ function ToolNotFoundView({ title }: { title?: string }) {
   );
 }
 
+/** ChannelToolDetailPage renders the dedicated playground and schema viewer for a Channel tool. */
 export function ChannelToolDetailPage() {
   const text = useText();
   const principal = useCachedPrincipal();
@@ -564,13 +981,15 @@ export function ChannelToolDetailPage() {
   const online = Boolean((channel?.online ?? true) && toolsQuery.data?.online !== false);
   const canWrite = principal && typeof principal.kind === "string" ? canWriteChannel(principal, channelID) : true;
   const isStreamingOnly = tool.name === "sync.pull";
+  const resolvedID = tool.name || toolName;
 
   const spec: ToolPlaygroundSpec = {
-    title: tool.title || tool.name || toolName,
-    id: tool.name || toolName,
+    title: friendlyChannelToolTitle(resolvedID, tool.title, text),
+    id: resolvedID,
     description: tool.description || undefined,
     readOnly: Boolean(tool.readOnly),
     stream: Boolean(tool.stream),
+    channelStatus: online ? "online" : "offline",
     offline: !online,
     streamingOnly: isStreamingOnly,
     writeBlocked: !tool.readOnly && !canWrite,
@@ -579,11 +998,11 @@ export function ChannelToolDetailPage() {
       <Link
         to="/channels/$channelID"
         params={{ channelID }}
-        className="inline-flex items-center gap-1 rounded-chip border border-border bg-muted/40 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-hover"
+        className="inline-flex h-[22px] items-center gap-1.5 rounded-full border border-border pr-2.5 pl-2 text-xs font-medium text-foreground transition-colors hover:bg-hover"
         data-interface-language-exempt
       >
+        <ChannelIcon type={channel?.type} icon={channel?.icon} size={13} tone="tinted" />
         <span>{chName}</span>
-        <ArrowUpRight className="size-3 text-muted-foreground" aria-hidden />
       </Link>
     ),
     headerAction: {
@@ -597,7 +1016,7 @@ export function ChannelToolDetailPage() {
     ],
     endpointLabel: `POST /api/v1/channels/${channelID}/call`,
     techItems: [
-      [text.idLabel, tool.name || toolName],
+      [text.idLabel, resolvedID],
       [text.channelLabel, channelID],
     ],
     execute: async (argsText, hasSchema) => {
@@ -609,6 +1028,7 @@ export function ChannelToolDetailPage() {
   return <ToolPlaygroundView key={`channel:${channelID}:${toolName}`} spec={spec} />;
 }
 
+/** BuiltinToolDetailPage renders the dedicated playground and schema viewer for a built-in tool. */
 export function BuiltinToolDetailPage() {
   const text = useText();
   const principal = useCachedPrincipal();
@@ -671,6 +1091,7 @@ export function BuiltinToolDetailPage() {
   return <ToolPlaygroundView key={`builtin:${tool.id}`} spec={spec} />;
 }
 
+/** CustomToolDetailPage renders the dedicated playground and schema viewer for a custom HTTP tool. */
 export function CustomToolDetailPage() {
   const text = useText();
   const principal = useCachedPrincipal();
@@ -736,6 +1157,7 @@ export function CustomToolDetailPage() {
   return <ToolPlaygroundView key={`custom:${tool.id}`} spec={spec} />;
 }
 
+/** PluginToolDetailPage renders the dedicated playground and schema viewer for a plugin tool. */
 export function PluginToolDetailPage() {
   const text = useText();
   const principal = useCachedPrincipal();
@@ -782,7 +1204,7 @@ export function PluginToolDetailPage() {
         to="/settings/plugins/installed/$name"
         params={{ name: pkg.name }}
         search={{ tab: "tools", tool: fn.name }}
-        className="inline-flex items-center gap-1 rounded-chip border border-border bg-muted/40 px-2 py-0.5 font-mono text-xs text-foreground transition-colors hover:bg-hover"
+        className="inline-flex h-[22px] items-center gap-1.5 rounded-full border border-border pr-2.5 pl-2 text-xs font-medium text-foreground transition-colors hover:bg-hover"
         data-interface-language-exempt
       >
         <Puzzle className="size-3 text-muted-foreground" aria-hidden />
@@ -813,6 +1235,7 @@ export function PluginToolDetailPage() {
   return <ToolPlaygroundView key={`plugin:${pkg.name}:${fn.name}`} spec={spec} />;
 }
 
+/** MCPToolDetailPage renders the dedicated playground and schema viewer for an MCP server tool. */
 export function MCPToolDetailPage() {
   const text = useText();
   const principal = useCachedPrincipal();
@@ -874,7 +1297,7 @@ export function MCPToolDetailPage() {
       <Link
         to="/ai/mcp/$serverID"
         params={{ serverID: server.id }}
-        className="inline-flex items-center gap-1 rounded-chip border border-border bg-muted/40 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-hover"
+        className="inline-flex h-[22px] items-center gap-1.5 rounded-full border border-border pr-2.5 pl-2 text-xs font-medium text-foreground transition-colors hover:bg-hover"
         data-interface-language-exempt
       >
         <Server className="size-3 text-muted-foreground" aria-hidden />

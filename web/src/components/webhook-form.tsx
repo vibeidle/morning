@@ -5,20 +5,26 @@ import {
   Check,
   CheckCircle2,
   Loader2,
+  Plus,
   Search,
+  Tag,
   X,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChannelSessionRulesPicker } from "@/components/channel-session-picker";
+import { ChannelIcon } from "@/components/channel-icon";
+import { SessionChipList, SessionPickerDialog } from "@/components/channel-session-picker";
 import { Button } from "@/components/ui/button";
 import { useNotifyDirty } from "@/components/ui/dirty-leave-guard";
 import { Field, FormAdvancedSection, FormSection, Input } from "@/components/ui/form";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import {
   client,
   errorMessage,
   unwrap,
   type Automation,
+  type Channel,
   type EventTypeItem,
+  type IdentityLabelsResp,
   type Page as ListPage,
   type Schemas,
   type SessionRule,
@@ -27,6 +33,7 @@ import {
   type WebhookScopeReq,
 } from "@/lib/api";
 import { useBots } from "@/lib/bots";
+import { channelLabel, channelSourceDeviceName, useChannels, useChannelsTraits } from "@/lib/channels";
 import {
   CANONICAL_DOMAINS,
   domainOf,
@@ -40,9 +47,11 @@ import {
 import { compact, CursorTracker } from "@/lib/query";
 import { cn } from "@/lib/utils";
 import { webhookHost } from "@/lib/webhooks";
+import { automationsText } from "@/locales/automations";
 import { eventDisplayLabel, eventsText } from "@/locales/events";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
+import { shared } from "@/locales/shared";
 import { webhooksText } from "@/locales/webhooks";
 import { formatMsDuration } from "./events/event-visual";
 
@@ -189,7 +198,11 @@ export function WebhookForm({
 
   useEffect(() => {
     if (!webhook) {
-      const timer = window.setTimeout(() => urlRef.current?.focus(), 30);
+      const timer = window.setTimeout(() => {
+        if (!document.activeElement || document.activeElement === document.body) {
+          urlRef.current?.focus();
+        }
+      }, 30);
       return () => window.clearTimeout(timer);
     }
   }, [webhook]);
@@ -741,10 +754,9 @@ export function WebhookForm({
                 </div>
 
                 {!channelSel.all && (
-                  <ChannelSessionRulesPicker
+                  <WebhookChannelRulesCard
                     value={channelSel.rules}
                     initialSessionNames={webhook?.sessionNames}
-                    emptyMessage={webhooksText.noChannelRulesHint}
                     onChange={(nextRules) => {
                       markDirty();
                       setChannelSel((prev) => ({ ...prev, rules: nextRules }));
@@ -1080,6 +1092,371 @@ export function WebhookForm({
         </div>
       </footer>
     </form>
+  );
+}
+
+function WebhookChannelRuleRow({
+  rule,
+  channel,
+  noSessionsTrait,
+  toolsLoading,
+  mergedKnownNames,
+  labelSuggestions,
+  onUpdate,
+  onRemove,
+  onKnownSessions,
+}: {
+  rule: SessionRule;
+  channel?: Channel;
+  noSessionsTrait: boolean;
+  toolsLoading: boolean;
+  mergedKnownNames: Record<string, string>;
+  labelSuggestions: string[];
+  onUpdate: (next: SessionRule) => void;
+  onRemove: () => void;
+  onKnownSessions: (items: Array<{ id: string; name?: string }>) => void;
+}) {
+  const [tagOpen, setTagOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const ids = rule.sessionIDs ?? [];
+  const ruleLabels = rule.labels ?? [];
+  const channelName = channel ? channelLabel(channel) : rule.channelID;
+  const sourceDevice = channel ? channelSourceDeviceName(channel) : "";
+  const existingLabels = useMemo(() => new Set(ruleLabels), [ruleLabels]);
+  const unusedSuggestions = useMemo(
+    () => labelSuggestions.filter((item) => !existingLabels.has(item)).slice(0, 8),
+    [labelSuggestions, existingLabels],
+  );
+
+  const scopeSummary = noSessionsTrait
+    ? automationsText.channelNoSessionsBadge
+    : ids.length > 0 && ruleLabels.length > 0
+      ? formatMessage(webhooksText.ruleScopeSessionsAndLabels, { sessions: ids.length, labels: ruleLabels.length })
+      : ids.length > 0
+        ? formatMessage(webhooksText.ruleScopeSessions, { count: ids.length })
+        : ruleLabels.length > 0
+          ? formatMessage(webhooksText.ruleScopeLabels, { count: ruleLabels.length })
+          : webhooksText.ruleScopeAll;
+
+  const subtitle = sourceDevice
+    ? `${scopeSummary} · ${formatMessage(webhooksText.ruleSourceDevice, { device: sourceDevice })}`
+    : scopeSummary;
+
+  const addLabel = (raw: string, preserveRaw = false) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const normalized = preserveRaw || labelSuggestions.includes(trimmed) ? trimmed : trimmed.replace(/^#/, "");
+    if (!normalized || existingLabels.has(normalized)) return;
+    onUpdate({ ...rule, labels: [...ruleLabels, normalized] });
+    setDraft("");
+  };
+
+  return (
+    <div role="group" aria-label={channelName} className="grid">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <ChannelIcon type={channel?.type} icon={channel?.icon} size={18} tone="tinted" />
+          <div className="grid min-w-0 gap-0.5">
+            <span className="truncate text-[13px] font-medium text-foreground" data-interface-language-exempt>
+              {channelName}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">{subtitle}</span>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!noSessionsTrait && (
+            <>
+              <SessionPickerDialog
+                channelID={rule.channelID}
+                channelName={channelName}
+                selectedIDs={ids}
+                disabled={toolsLoading}
+                onChange={(nextIDs) =>
+                  onUpdate({
+                    ...rule,
+                    ...(nextIDs.length > 0 ? { sessionIDs: nextIDs } : { sessionIDs: undefined }),
+                  })
+                }
+                triggerLabel={automationsText.selectSessions}
+                onKnownSessions={onKnownSessions}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-expanded={tagOpen}
+                onClick={() => setTagOpen((prev) => !prev)}
+                className="gap-1 whitespace-nowrap"
+              >
+                <Tag className="size-3.5" aria-hidden />
+                {webhooksText.labelsBtn}
+              </Button>
+            </>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={formatMessage(webhooksText.removeRuleAria, { name: channelName })}
+            onClick={onRemove}
+          >
+            <X className="size-3.5" aria-hidden />
+          </Button>
+        </div>
+      </div>
+
+      {noSessionsTrait && (
+        <p className="px-3.5 pb-2.5 pl-[42px] text-xs text-muted-foreground">
+          {automationsText.channelNoSessionsHint}
+        </p>
+      )}
+
+      {(ids.length > 0 || ruleLabels.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-3 pl-[42px]">
+          {ids.length > 0 && (
+            <SessionChipList
+              channelID={rule.channelID}
+              sessionIDs={ids}
+              knownNames={mergedKnownNames}
+              onRemove={(id) => {
+                const next = ids.filter((item) => item !== id);
+                onUpdate({ ...rule, ...(next.length > 0 ? { sessionIDs: next } : { sessionIDs: undefined }) });
+              }}
+            />
+          )}
+          {ruleLabels.map((label) => (
+            <span
+              key={label}
+              className="inline-flex max-w-full items-center gap-1 rounded-chip border bg-muted/60 px-2 py-0.5 text-xs text-foreground whitespace-nowrap"
+            >
+              {!label.startsWith("#") && <span aria-hidden className="text-muted-foreground">#</span>}
+              <span className="truncate">{label}</span>
+              <button
+                type="button"
+                aria-label={`${automationsText.remove} ${label}`}
+                onClick={() => {
+                  const next = ruleLabels.filter((item) => item !== label);
+                  onUpdate({ ...rule, labels: next.length ? next : undefined });
+                }}
+                className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3" aria-hidden />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {!noSessionsTrait && tagOpen && (
+        <div className="grid gap-1.5 px-3.5 pb-3 pl-[42px]" data-rule-labels="">
+          <div className="flex items-center gap-1.5">
+            <Input
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addLabel(draft);
+                }
+              }}
+              placeholder={webhooksText.addLabelPlaceholder}
+              aria-label={webhooksText.addLabelAria}
+              className="h-7 text-xs"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!draft.trim()}
+              onClick={() => addLabel(draft)}
+              className="h-7 shrink-0 px-2 text-xs whitespace-nowrap"
+            >
+              {automationsText.add}
+            </Button>
+          </div>
+          {unusedSuggestions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1">
+              {unusedSuggestions.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => addLabel(item, true)}
+                  className="inline-flex h-6 items-center gap-1 rounded-pill border border-dashed border-border bg-card px-2 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                >
+                  <Plus className="size-2.5" aria-hidden />
+                  <span>{item}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WebhookChannelRulesCard({
+  value,
+  onChange,
+  initialSessionNames,
+}: {
+  value: SessionRule[];
+  onChange: (next: SessionRule[]) => void;
+  initialSessionNames?: Record<string, string>;
+}) {
+  const [addOpen, setAddOpen] = useState(false);
+  const channels = useChannels();
+  const labelsQuery = useQuery({
+    queryKey: ["identity-labels"],
+    staleTime: 30_000,
+    retry: false,
+    queryFn: () => unwrap<IdentityLabelsResp>(client.GET("/api/v1/identities/labels")),
+  });
+  const labelSuggestions = useMemo(
+    () => (labelsQuery.data?.items ?? []).map((item) => item.label),
+    [labelsQuery.data?.items],
+  );
+  const options = channels.data ?? [];
+  const addedChannelIDs = useMemo(
+    () => new Set(value.map((r) => r.channelID).filter(Boolean)),
+    [value],
+  );
+  const selectedChannels = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Channel[] = [];
+    for (const rule of value) {
+      if (!rule.channelID || seen.has(rule.channelID)) continue;
+      const found = options.find((c) => c.id === rule.channelID);
+      if (found) {
+        seen.add(found.id);
+        out.push(found);
+      }
+    }
+    return out;
+  }, [options, value]);
+  const { traitsByID } = useChannelsTraits(selectedChannels);
+  const [knownNames, setKnownNames] = useState<Record<string, string>>({});
+  const mergedKnownNames = useMemo(
+    () => ({ ...(initialSessionNames ?? {}), ...knownNames }),
+    [initialSessionNames, knownNames],
+  );
+
+  const update = (index: number, nextRule: SessionRule) =>
+    onChange(value.map((r, j) => (j === index ? nextRule : r)));
+
+  const rememberSessions = (channelID: string, items: Array<{ id: string; name?: string }>) => {
+    setKnownNames((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const item of items) {
+        const key = `${channelID}:${item.id}`;
+        const label = item.name?.trim();
+        if (label && next[key] !== label) {
+          next[key] = label;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const allAdded = options.length > 0 && options.every((c) => addedChannelIDs.has(c.id));
+
+  return (
+    <div className="divide-y divide-border-subtle overflow-hidden rounded-card border border-border-subtle bg-card">
+      {value.length === 0 && (
+        <div className="px-3.5 py-3 text-xs text-muted-foreground">
+          {webhooksText.noChannelRulesHint}
+        </div>
+      )}
+      {value.map((rule, i) => {
+        const selectedChannel = options.find((c) => c.id === rule.channelID);
+        const traits = selectedChannel ? traitsByID.get(selectedChannel.id) : undefined;
+        const noSessionsTrait = Boolean(selectedChannel?.online && traits?.toolsResolved && !traits.hasSessions);
+        const toolsLoading = Boolean(selectedChannel?.online && !traits?.toolsResolved);
+        return (
+          <WebhookChannelRuleRow
+            key={`${rule.channelID}-${i}`}
+            rule={rule}
+            channel={selectedChannel}
+            noSessionsTrait={noSessionsTrait}
+            toolsLoading={toolsLoading}
+            mergedKnownNames={mergedKnownNames}
+            labelSuggestions={labelSuggestions}
+            onUpdate={(nextRule) => update(i, nextRule)}
+            onRemove={() => onChange(value.filter((_, j) => j !== i))}
+            onKnownSessions={(items) => rememberSessions(rule.channelID, items)}
+          />
+        );
+      })}
+      <div className="p-2">
+        <Popover open={addOpen} onOpenChange={setAddOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <Plus className="size-3.5" aria-hidden />
+              {webhooksText.addChannelRule}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-[280px] p-1">
+            <div role="menu" aria-label={webhooksText.chooseChannelAria} className="grid max-h-64 gap-0.5 overflow-y-auto">
+              {options.length === 0 ? (
+                <p className="px-2.5 py-4 text-center text-xs text-muted-foreground">
+                  {webhooksText.allChannelsAdded}
+                </p>
+              ) : (
+                <>
+                  {options.map((c) => {
+                    const alreadyAdded = addedChannelIDs.has(c.id);
+                    const sourceDevice = channelSourceDeviceName(c);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        role="menuitem"
+                        disabled={alreadyAdded}
+                        onClick={() => {
+                          onChange([...value, { channelID: c.id }]);
+                          setAddOpen(false);
+                        }}
+                        className="flex min-h-8 w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-[13px] text-foreground transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-50"
+                      >
+                        <ChannelIcon type={c.type} icon={c.icon} size={16} tone="tinted" />
+                        <span className="min-w-0 flex-1 truncate" data-interface-language-exempt>
+                          {sourceDevice ? `${channelLabel(c)} · ${sourceDevice}` : channelLabel(c)}
+                        </span>
+                        {alreadyAdded ? (
+                          <span className="shrink-0 text-[11px] text-muted-foreground">
+                            {webhooksText.channelAddedTag}
+                          </span>
+                        ) : c.online === false ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+                            <span className="size-1.5 rounded-full bg-muted-foreground/60" aria-hidden />
+                            {shared.statusOffline}
+                          </span>
+                        ) : (
+                          <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden />
+                        )}
+                      </button>
+                    );
+                  })}
+                  {allAdded && (
+                    <p className="border-t border-border-subtle px-2.5 pt-1.5 pb-1 text-center text-[11px] text-muted-foreground">
+                      {webhooksText.allChannelsAdded}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
+      </div>
+    </div>
   );
 }
 

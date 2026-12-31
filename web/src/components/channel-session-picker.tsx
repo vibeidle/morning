@@ -79,7 +79,7 @@ function PickerCheckBox({ checked }: { checked: boolean }) {
   );
 }
 
-function SessionPickerDialog({
+export function SessionPickerDialog({
   channelID,
   channelName,
   selectedIDs,
@@ -581,7 +581,7 @@ function SessionChip({
   );
 }
 
-function SessionChipList({
+export function SessionChipList({
   channelID,
   sessionIDs,
   knownNames,

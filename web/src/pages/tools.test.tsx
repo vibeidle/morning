@@ -245,7 +245,8 @@ it("filters tools by Channel dropdown with full standard + extension tools from 
     }
 
     const channelSelect = screen.getByRole("combobox", { name: toolsChinese.channelFilter });
-    fireEvent.change(channelSelect, { target: { value: "ch_online" } });
+    fireEvent.click(channelSelect);
+    fireEvent.click(await screen.findByRole("option", { name: /Work Feishu/ }));
     await waitFor(() => expect((router.state.location.search as { channel?: string }).channel).toBe("ch_online"));
 
     expect(await screen.findByRole("heading", { level: 2, name: toolsChinese.standardTools })).toBeTruthy();
@@ -270,7 +271,7 @@ it("filters tools by Channel dropdown with full standard + extension tools from 
   }
 });
 
-it("collapses channel and plugin groups by default when there are more than 3 groups", async () => {
+it("M6: renders channel and plugin groups as flat non-collapsible cards regardless of group count", async () => {
   const channels = [1, 2, 3, 4].map((i) => ({ id: `ch_${i}`, type: "feishu", name: `Channel ${i}`, online: i % 2 === 1 }));
   const channelTools = [1, 2, 3, 4].map((i) => ({
     channelID: `ch_${i}`,
@@ -301,21 +302,25 @@ it("collapses channel and plugin groups by default when there are more than 3 gr
   try {
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${toolsChinese.channel}`) }));
     for (const i of [1, 2, 3, 4]) {
-      expect(await screen.findByRole("button", { name: new RegExp(`Channel ${i}`), expanded: false })).toBeTruthy();
+      expect(await screen.findByRole("heading", { level: 2, name: new RegExp(`Channel ${i}`) })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: new RegExp(`Channel ${i}`), expanded: false })).toBeNull();
+      expect(screen.queryByRole("button", { name: new RegExp(`Channel ${i}`), expanded: true })).toBeNull();
     }
-    expect(screen.queryByText("ch_1.action")).toBeNull();
+    expect(screen.getByText("ch_1.action")).toBeTruthy();
 
     fireEvent.click(getSourceTab(toolsChinese.plugin));
     for (const i of [1, 2, 3, 4]) {
-      expect(await screen.findByRole("button", { name: new RegExp(`pkg_${i}`), expanded: false })).toBeTruthy();
+      expect(await screen.findByRole("heading", { level: 2, name: new RegExp(`pkg_${i}`) })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: new RegExp(`pkg_${i}`), expanded: false })).toBeNull();
+      expect(screen.queryByRole("button", { name: new RegExp(`pkg_${i}`), expanded: true })).toBeNull();
     }
-    expect(screen.queryByText("pkg_1.run")).toBeNull();
+    expect(screen.getByText("pkg_1.run")).toBeTruthy();
   } finally {
     query.clear();
   }
 });
 
-it("auto-expands matching groups during search and restores prior expand/collapse state when cleared", async () => {
+it("auto-expands builtin group during search and keeps non-builtin source groups flat non-collapsible", async () => {
   const builtinItems = [
     { id: "doc.list", name: "List docs", domain: "doc", description: "List documents", builtin: true, readOnly: true },
     { id: "notify_ops", name: "Notify ops", builtin: false, template: "httptool", description: "Ops alert", readOnly: false },
@@ -348,15 +353,15 @@ it("auto-expands matching groups during search and restores prior expand/collaps
   try {
     expect(await screen.findByText("calendar.create_event")).toBeTruthy();
     expect(screen.queryByText("doc.list")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.channel}`), expanded: true }));
-    expect(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.channel}`), expanded: false })).toBeTruthy();
-    expect(screen.queryByText("calendar.create_event")).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(`^${toolsChinese.channelExtensionTools}`), expanded: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(`^${toolsChinese.customHttpTools}`), expanded: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(`^${toolsChinese.pluginTools}`), expanded: true })).toBeNull();
+    expect(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.builtinTools}`), expanded: false })).toBeTruthy();
 
     const search = screen.getByRole("searchbox");
     fireEvent.change(search, { target: { value: "doc.list" } });
     expect(await screen.findByText("doc.list")).toBeTruthy();
-    expect(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.builtin}`), expanded: true })).toBeTruthy();
+    expect(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.builtinTools}`), expanded: true })).toBeTruthy();
     expect(screen.queryByText("notify_ops")).toBeNull();
 
     fireEvent.change(search, { target: { value: "no_such_tool_zzz" } });
@@ -364,8 +369,7 @@ it("auto-expands matching groups during search and restores prior expand/collaps
 
     fireEvent.change(search, { target: { value: "" } });
     expect(await screen.findByText("notify_ops")).toBeTruthy();
-    expect(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.builtin}`), expanded: false })).toBeTruthy();
-    expect(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.channel}`), expanded: false })).toBeTruthy();
+    expect(screen.getByRole("button", { name: new RegExp(`^${toolsChinese.builtinTools}`), expanded: false })).toBeTruthy();
   } finally {
     query.clear();
   }
@@ -679,9 +683,9 @@ it("filters out agentVisible:false plugin tools and navigates to plugin detail t
     expect(screen.getByText("push-digest")).toBeTruthy();
     expect(screen.queryByText("internal-sync")).toBeNull();
 
-    const analyzeRow = screen.getByRole("row", { name: /analyze-range/ });
+    const analyzeRow = screen.getByText("analyze-range").closest<HTMLElement>("[data-tool-row]")!;
     expect(within(analyzeRow).getByText(toolsChinese.readOnly)).toBeTruthy();
-    const pushRow = screen.getByRole("row", { name: /push-digest/ });
+    const pushRow = screen.getByText("push-digest").closest<HTMLElement>("[data-tool-row]")!;
     expect(within(pushRow).getByText(toolsChinese.writable)).toBeTruthy();
 
     const sourceBadge = within(analyzeRow).getByRole("button", { name: /daily-chat-analyst/ });
@@ -789,7 +793,7 @@ it("M2: clears stale Form draft invalidFields when switching to JSON mode and ty
 
   const { query } = mountToolsRouter("/ai/tools/builtin/doc.search");
   try {
-    const limitInput = await screen.findByRole("spinbutton", { name: /limit/i });
+    const limitInput = await screen.findByRole("textbox", { name: /limit/i });
     fireEvent.change(limitInput, { target: { value: "5" } });
     fireEvent.change(limitInput, { target: { value: "" } });
     const runBtn = screen.getByRole("button", { name: channelsText.run }) as HTMLButtonElement;
@@ -955,7 +959,7 @@ it("supports custom tool keyboard row menu (Shift+F10) and builtin title fallbac
 
   const { query, router } = mountToolsRouter("/ai/tools");
   try {
-    const row = (await screen.findByText("Notify ops")).closest("tr")!;
+    const row = (await screen.findByText("Notify ops")).closest<HTMLElement>("[data-tool-row]")!;
     fireEvent.keyDown(row, { key: "F10", shiftKey: true });
     const menu = within(await screen.findByRole("menu"));
     fireEvent.click(menu.getByRole("menuitem", { name: "删除 notify_ops" }));
@@ -972,5 +976,190 @@ it("supports custom tool keyboard row menu (Shift+F10) and builtin title fallbac
     query.clear();
     if (previousClipboard) Object.defineProperty(navigator, "clipboard", previousClipboard);
     else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+it("Pack C: Tool Playground removes FunctionInput chrome, avoids premature red errors, renders normal optional inputs, and shows labeled topbar button", async () => {
+  const chOnline = { id: "ch_tg", type: "telegram", name: "Telegram · 海外客户支持值班", online: true };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/channels/{channelID}") return ok(chOnline);
+    if (path === "/api/v1/channels/{channelID}/tools") {
+      return ok({
+        online: true,
+        items: [{
+          name: "message.send",
+          description: "向一个会话发送文字",
+          readOnly: false,
+          inputSchema: {
+            type: "object",
+            required: ["sessionID"],
+            properties: {
+              sessionID: { type: "string", description: "目标会话 ID" },
+              limit: { type: "integer", description: "数量" },
+              anchorMessageID: { type: "string", description: "引用消息 ID" },
+            },
+          },
+        }],
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+
+  const { query } = mountToolsRouter("/ai/tools/channel/ch_tg/message.send", {
+    kind: "apikey",
+    admin: true,
+    channelPermissions: [],
+  });
+  try {
+    expect(await screen.findByRole("heading", { level: 2, name: "发送消息" })).toBeTruthy();
+    const viewChannelLink = screen.getByRole("link", { name: toolsChinese.viewChannel });
+    expect(viewChannelLink.textContent).toContain(toolsChinese.viewChannel);
+
+    expect(screen.queryByRole("button", { name: automationsText.advancedJson })).toBeNull();
+    expect(screen.queryByText(automationsText.functionInput)).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(`^${automationsText.settings}`) })).toBeNull();
+
+    expect(screen.queryByText(automationsText.thisFieldIsRequired)).toBeNull();
+    const sessionInput = screen.getByLabelText(/sessionID/i);
+    expect(sessionInput.getAttribute("aria-invalid")).not.toBe("true");
+
+    const limitInput = screen.getByLabelText(/limit/i);
+    expect(limitInput.getAttribute("inputmode")).toBeTruthy();
+    fireEvent.change(limitInput, { target: { value: "not-a-number" } });
+    expect(await screen.findByText(automationsText.enterAnInteger)).toBeTruthy();
+    expect((screen.getByRole("button", { name: channelsText.run }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(limitInput, { target: { value: "" } });
+    expect(screen.queryByText(automationsText.enterAnInteger)).toBeNull();
+
+    fireEvent.blur(sessionInput);
+    expect(await screen.findByText(automationsText.thisFieldIsRequired)).toBeTruthy();
+    expect(sessionInput.getAttribute("aria-invalid")).toBe("true");
+
+    fireEvent.change(sessionInput, { target: { value: "-1002148830517" } });
+    expect(screen.queryByText(automationsText.thisFieldIsRequired)).toBeNull();
+    expect((screen.getByRole("button", { name: channelsText.run }) as HTMLButtonElement).disabled).toBe(false);
+  } finally {
+    query.clear();
+  }
+});
+
+it("M3: initializes required boolean fields to match visible Switch state so Run works immediately", async () => {
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/tools") {
+      return ok({
+        items: [{
+          id: "local_agent.set",
+          name: "Toggle local agent",
+          domain: "local_agent",
+          builtin: true,
+          readOnly: false,
+          inputSchema: {
+            type: "object",
+            required: ["enabled"],
+            properties: {
+              enabled: { type: "boolean", description: "启用或停用本地 Agent" },
+            },
+          },
+        }],
+        pagination: {},
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+  const postSpy = vi.spyOn(client, "POST").mockResolvedValue(ok({ output: JSON.stringify({ enabled: false }) }));
+
+  const { query } = mountToolsRouter("/ai/tools/builtin/local_agent.set");
+  try {
+    const enabledSwitch = await screen.findByRole("switch", { name: "enabled" });
+    expect(enabledSwitch.getAttribute("data-state")).toBe("unchecked");
+    const runBtn = screen.getByRole("button", { name: channelsText.run }) as HTMLButtonElement;
+    expect(runBtn.disabled).toBe(false);
+
+    fireEvent.click(runBtn);
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith("/api/v1/call", {
+        body: { name: "local_agent.set", args: { enabled: false } },
+      });
+    });
+  } finally {
+    query.clear();
+  }
+});
+
+it("M4: surfaces nested array/object validation errors visibly below the property textarea", async () => {
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/tools") {
+      return ok({
+        items: [{
+          id: "file.resolve",
+          name: "Resolve files",
+          domain: "file",
+          builtin: true,
+          readOnly: true,
+          inputSchema: {
+            type: "object",
+            required: ["refs"],
+            properties: {
+              refs: { type: "array", items: { type: "string" }, description: "文件引用列表" },
+            },
+          },
+        }],
+        pagination: {},
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+
+  const { query } = mountToolsRouter("/ai/tools/builtin/file.resolve");
+  try {
+    const refsArea = await screen.findByLabelText(/refs/i);
+    fireEvent.change(refsArea, { target: { value: "[123]" } });
+
+    expect(await screen.findByText(new RegExp(automationsText.enterText))).toBeTruthy();
+    expect(refsArea.getAttribute("aria-invalid")).toBe("true");
+    expect((screen.getByRole("button", { name: channelsText.run }) as HTMLButtonElement).disabled).toBe(true);
+  } finally {
+    query.clear();
+  }
+});
+
+it("M5 & M6: renders writable badge for MCP readOnlyHint=false tools and renders MCP groups as flat non-collapsible cards", async () => {
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/mcp-servers") {
+      return ok({
+        items: [{ id: "mcp_kb", name: "Knowledge Base", slug: "kb", mode: "on_demand" }],
+      });
+    }
+    if (path === "/api/v1/mcp-servers/{id}") {
+      return ok({
+        id: "mcp_kb",
+        name: "Knowledge Base",
+        slug: "kb",
+        mode: "on_demand",
+        tools: [
+          { name: "kb_read", title: "Read KB", readOnlyHint: true, effectiveMode: "enabled" },
+          { name: "kb_write", title: "Write KB", readOnlyHint: false, effectiveMode: "on_demand" },
+        ],
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+
+  const { query } = mountToolsRouter("/ai/tools");
+  try {
+    expect(await screen.findByText("mcp.kb.kb_write")).toBeTruthy();
+    const readRow = screen.getByText("mcp.kb.kb_read").closest<HTMLElement>("[data-tool-row]")!;
+    const writeRow = screen.getByText("mcp.kb.kb_write").closest<HTMLElement>("[data-tool-row]")!;
+    expect(within(readRow).getByText(toolsChinese.readOnly)).toBeTruthy();
+    expect(within(writeRow).getByText(toolsChinese.writable)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: new RegExp(`^${toolsChinese.mcpTools}`), expanded: true })).toBeNull();
+
+    fireEvent.click(getSourceTab(toolsChinese.mcp));
+    expect(await screen.findByRole("heading", { level: 2, name: /Knowledge Base/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Knowledge Base/, expanded: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Knowledge Base/, expanded: false })).toBeNull();
+  } finally {
+    query.clear();
   }
 });

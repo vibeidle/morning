@@ -1,14 +1,19 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "@tanstack/react-router";
-import { BookOpen, Copy, Eye, Pencil, Plus, Puzzle, RotateCcw, Trash2, X } from "lucide-react";
+import { Link, useRouter } from "@tanstack/react-router";
+import { ArrowUpRight, BookOpen, Copy, Eye, Pencil, Plus, Puzzle, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { LoadMore, SearchInput, Table, TableSkeleton, Td, Th } from "@/components/common";
+import { LoadMore, Table, TableSkeleton, Td, Th } from "@/components/common";
 import { ConfirmRowAction, MenuRow, RowMenu, shouldIgnoreRowClick } from "@/components/object-list";
 import { PluginDetachSkillDialog } from "@/components/plugins/plugin-dialogs";
+import {
+  ChannelFilterChipStrip,
+  ChannelFilterSelect,
+  type ChannelFilterOption,
+} from "@/components/settings/channel-filter-select";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, LoadError, Timestamp } from "@/components/ui/display";
-import { NativeSelect, Switch } from "@/components/ui/form";
+import { Input, Switch } from "@/components/ui/form";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/menu";
 import { client, errorMessage, unwrap, type Page as ListPage, type Schemas, type Skill } from "@/lib/api";
 import { channelLabel, useChannels } from "@/lib/channels";
@@ -19,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
+import { shared } from "@/locales/shared";
 import { skillsChinese, skillsEnglish } from "@/locales/skills";
 
 const useText = () => useLocale() === "zh-Hans" ? skillsChinese : skillsEnglish;
@@ -211,27 +217,38 @@ export function SkillsPanel() {
     [router],
   );
 
-  const channelOptions = useMemo(() => {
-    const map = new Map<string, string>();
+  const channelOptions = useMemo<ChannelFilterOption[]>(() => {
+    const map = new Map<string, ChannelFilterOption>();
     for (const c of channelsQuery.data ?? []) {
       if (!c?.id || typeof c.type !== "string") continue;
-      map.set(c.id, channelLabel(c) || c.id);
+      map.set(c.id, {
+        id: c.id,
+        label: channelLabel(c) || c.id,
+        type: c.type,
+        icon: c.icon,
+        online: c.online,
+      });
     }
     for (const skill of list.items) {
       if (skill.source === "channel" && skill.originID?.trim() && !map.has(skill.originID.trim())) {
-        map.set(skill.originID.trim(), skill.origin?.trim() || skill.originID.trim());
+        map.set(skill.originID.trim(), {
+          id: skill.originID.trim(),
+          label: skill.origin?.trim() || skill.originID.trim(),
+          online: skill.offline ? false : undefined,
+        });
       }
     }
     if (channelFilter && !map.has(channelFilter)) {
-      map.set(channelFilter, channelFilter);
+      map.set(channelFilter, { id: channelFilter, label: channelFilter });
     }
-    return [...map.entries()].map(([id, label]) => ({ id, label }));
+    return [...map.values()];
   }, [channelsQuery.data, list.items, channelFilter]);
 
-  const activeChannelName = useMemo(
-    () => channelOptions.find((opt) => opt.id === channelFilter)?.label ?? channelFilter,
+  const activeChannelOption = useMemo(
+    () => channelOptions.find((opt) => opt.id === channelFilter),
     [channelOptions, channelFilter],
   );
+  const activeChannelName = activeChannelOption?.label ?? channelFilter;
 
   const channelScopedItems = useMemo(() => {
     if (!channelFilter) return list.items;
@@ -303,20 +320,39 @@ export function SkillsPanel() {
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <SearchInput value={query} onChange={setQuery} className="min-w-44 flex-1 max-w-xs" delay={120} />
-        <NativeSelect
-          aria-label={text.channelFilter}
+        <div className="relative min-w-44 flex-1 max-w-xs">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={text.searchPlaceholder}
+            aria-label={text.searchPlaceholder}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="off"
+            className="pr-7 pl-8"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label={shared.clearSearch}
+              className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3.5" aria-hidden />
+            </button>
+          )}
+        </div>
+        <ChannelFilterSelect
           value={channelFilter}
-          onChange={(e) => setChannelFilter(e.target.value)}
-          className="w-auto min-w-36 max-w-64"
-        >
-          <option value="">{text.allChannels}</option>
-          {channelOptions.map((opt) => (
-            <option key={opt.id} value={opt.id}>
-              {opt.label}
-            </option>
-          ))}
-        </NativeSelect>
+          onChange={setChannelFilter}
+          options={channelOptions}
+          ariaLabel={text.channelFilter}
+          allLabel={text.allChannels}
+          offlineLabel={text.offline}
+        />
         {list.isSuccess && list.items.length > 0 && (
           <Button size="sm" className="ml-auto" onClick={openNewSkill}>
             <Plus /> {text.createSkill}
@@ -352,22 +388,26 @@ export function SkillsPanel() {
       </div>
 
       {channelFilter && (
-        <div className="flex flex-wrap items-center gap-2 rounded-card border border-border-subtle bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-            <span>{formatMessage(text.channelFilterSummary, { channel: activeChannelName })}</span>
-          </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="ml-auto h-6 gap-1 px-2 text-xs"
-            aria-label={text.clearChannelFilter}
-            onClick={() => setChannelFilter("")}
-          >
-            <X className="size-3.5" aria-hidden />
-            {text.clearChannelFilter}
-          </Button>
-        </div>
+        <ChannelFilterChipStrip
+          channelName={activeChannelName}
+          channelType={activeChannelOption?.type}
+          channelIcon={activeChannelOption?.icon}
+          summary={formatMessage(text.channelFilterCount, { count: channelScopedItems.length })}
+          clearLabel={text.clearChannelFilter}
+          onClear={() => setChannelFilter("")}
+          action={
+            router ? (
+              <Link
+                to="/channels/$channelID"
+                params={{ channelID: channelFilter }}
+                className="inline-flex items-center gap-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground hover:underline"
+              >
+                <span>{text.viewChannel}</span>
+                <ArrowUpRight className="size-3" aria-hidden />
+              </Link>
+            ) : undefined
+          }
+        />
       )}
 
       {list.error ? (

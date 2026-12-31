@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ArrowUpRight, BookOpen, Copy, Puzzle, RotateCcw, Trash2 } from "lucide-react";
 import { lazy, Suspense, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { CopyButton } from "@/components/common";
-import { PageHeader, type Action } from "@/components/layout/page";
+import { PageHeader } from "@/components/layout/page";
 import { PluginDetachSkillDialog } from "@/components/plugins/plugin-dialogs";
 import {
   SettingsEntityHeader,
@@ -26,10 +26,10 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { DirtyLeaveDialog, useDirtyLeaveGuard, useNotifyDirty } from "@/components/ui/dirty-leave-guard";
 import { Badge, EmptyState, LoadError, Skeleton, Spinner, Timestamp } from "@/components/ui/display";
 import { Field, FormRow, FormSection, Input, Switch, Textarea } from "@/components/ui/form";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/menu";
 import { client, errorMessage, unwrap, type Schemas, type Skill } from "@/lib/api";
 import { pluginKeys } from "@/lib/plugins";
 import { skillKeys } from "@/lib/tools-query";
+import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
@@ -37,6 +37,50 @@ import { skillsChinese, skillsEnglish } from "@/locales/skills";
 
 const Markdown = lazy(() => import("@/components/markdown"));
 const useText = () => useLocale() === "zh-Hans" ? skillsChinese : skillsEnglish;
+
+function stripMarkdownFrontmatter(content: string): string {
+  return content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
+}
+
+function SegmentedBodyToggle<T extends string>({
+  ariaLabel,
+  value,
+  options,
+  onChange,
+}: {
+  ariaLabel: string;
+  value: T;
+  options: Array<{ value: T; label: string }>;
+  onChange: (next: T) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className="inline-flex items-center rounded-control bg-muted p-0.5"
+    >
+      {options.map((opt) => {
+        const active = value === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(opt.value)}
+            className={cn(
+              "inline-flex h-7 items-center rounded-[5px] px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+              active
+                ? "bg-card text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 function SkillFormView({
   skill,
@@ -60,6 +104,7 @@ function SkillFormView({
   const [description, setDescription] = useState(skill?.description ?? "");
   const [content, setContent] = useState(skill?.content ?? "");
   const [disabled, setDisabled] = useState(Boolean(skill?.disabled));
+  const [bodyMode, setBodyMode] = useState<"edit" | "preview">("edit");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -277,39 +322,46 @@ function SkillFormView({
           )}
         </FormSection>
 
-        <FormSection title={text.body} description={text.bodySectionHint}>
-          <Tabs defaultValue="edit">
-            <TabsList>
-              <TabsTrigger value="edit">{text.editTab}</TabsTrigger>
-              <TabsTrigger value="preview">{text.preview}</TabsTrigger>
-            </TabsList>
-            <TabsContent value="edit">
-              <div className="grid gap-1.5">
-                <Textarea
-                  aria-label={text.content}
-                  value={content}
-                  onChange={(e) => setContent(e.target.value)}
-                  className="min-h-80 font-mono text-[13px]"
-                  placeholder={text.contentPlaceholder}
-                  required
-                />
-                <p className="text-xs text-muted-foreground tabular">
-                  {formatMessage(text.charCount, { count: content.length })}
-                </p>
-              </div>
-            </TabsContent>
-            <TabsContent value="preview">
-              <div className="min-h-80 rounded-card border border-border-subtle bg-card p-5 text-sm">
-                {content ? (
-                  <Suspense fallback={<Spinner />}>
-                    <Markdown text={content} className="prose-morning" />
-                  </Suspense>
-                ) : (
-                  <p className="text-muted-foreground">{text.noContent}</p>
-                )}
-              </div>
-            </TabsContent>
-          </Tabs>
+        <FormSection
+          title={text.body}
+          description={text.bodySectionHint}
+          action={
+            <SegmentedBodyToggle
+              ariaLabel={text.bodyViewMode}
+              value={bodyMode}
+              options={[
+                { value: "edit", label: text.editTab },
+                { value: "preview", label: text.preview },
+              ]}
+              onChange={setBodyMode}
+            />
+          }
+        >
+          {bodyMode === "edit" ? (
+            <div className="grid gap-1.5">
+              <Textarea
+                aria-label={text.content}
+                value={content}
+                onChange={(e) => setContent(e.target.value)}
+                className="min-h-80 font-mono text-[13px]"
+                placeholder={text.contentPlaceholder}
+                required
+              />
+              <p className="text-xs text-muted-foreground tabular">
+                {formatMessage(text.charCount, { count: content.length })}
+              </p>
+            </div>
+          ) : (
+            <div className="min-h-60 text-sm">
+              {content ? (
+                <Suspense fallback={<Spinner />}>
+                  <Markdown text={stripMarkdownFrontmatter(content)} className="prose-morning" />
+                </Suspense>
+              ) : (
+                <p className="text-muted-foreground">{text.noContent}</p>
+              )}
+            </div>
+          )}
         </FormSection>
       </SettingsFormShell>
 
@@ -348,6 +400,7 @@ function ReadOnlySkillDetailView({ skill }: { skill: Skill }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [detachOpen, setDetachOpen] = useState(false);
+  const [bodyMode, setBodyMode] = useState<"preview" | "raw">("preview");
 
   const pluginName = pluginNameOfSkill(skill);
   const channelID = channelIDOfSkill(skill);
@@ -369,34 +422,35 @@ function ReadOnlySkillDetailView({ skill }: { skill: Skill }) {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  const headerAction: Action | undefined =
-    skill.source === "plugin" && pluginName
-      ? {
-          label: text.viewPlugin,
-          icon: Puzzle,
-          link: {
-            to: "/settings/plugins/installed/$name",
-            params: { name: pluginName },
-            search: { tab: "skills" },
-          },
-        }
-      : skill.source === "channel" && channelID
-        ? {
-            label: text.viewChannel,
-            icon: ArrowUpRight,
-            link: {
-              to: "/channels/$channelID",
-              params: { channelID },
-            },
-          }
-        : undefined;
+  const headerStatus =
+    skill.source === "plugin" && pluginName ? (
+      <Button size="sm" variant="outline" asChild>
+        <Link
+          to="/settings/plugins/installed/$name"
+          params={{ name: pluginName }}
+          search={{ tab: "skills" }}
+        >
+          <Puzzle className="size-3.5" aria-hidden />
+          {text.viewPlugin}
+        </Link>
+      </Button>
+    ) : skill.source === "channel" && channelID ? (
+      <Button size="sm" variant="outline" asChild>
+        <Link to="/channels/$channelID" params={{ channelID }}>
+          <ArrowUpRight className="size-3.5" aria-hidden />
+          {text.viewChannel}
+        </Link>
+      </Button>
+    ) : undefined;
+
+  const previewText = stripMarkdownFrontmatter(skill.content);
 
   return (
     <SettingsPageShell>
       <PageHeader
         title={skill.name}
         crumbs={[{ label: text.title, link: { to: "/ai/skills" } }]}
-        secondary={headerAction ? [headerAction] : []}
+        status={headerStatus}
       />
       <SettingsPageContent>
         <SettingsEntityHeader
@@ -466,32 +520,39 @@ function ReadOnlySkillDetailView({ skill }: { skill: Skill }) {
           </SettingsListCard>
         </FormSection>
 
-        <FormSection title={text.body} description={text.bodySectionHint}>
-          <Tabs defaultValue="preview">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <TabsList>
-                <TabsTrigger value="preview">{text.preview}</TabsTrigger>
-                <TabsTrigger value="raw">{text.rawContent}</TabsTrigger>
-              </TabsList>
+        <FormSection
+          title={text.body}
+          description={text.bodySectionHint}
+          action={
+            <div className="flex items-center gap-1.5">
               {skill.content && <CopyButton value={skill.content} />}
+              <SegmentedBodyToggle
+                ariaLabel={text.bodyViewMode}
+                value={bodyMode}
+                options={[
+                  { value: "preview", label: text.preview },
+                  { value: "raw", label: text.rawContent },
+                ]}
+                onChange={setBodyMode}
+              />
             </div>
-            <TabsContent value="preview">
-              <div className="min-h-80 rounded-card border border-border-subtle bg-card p-5 text-sm">
-                {skill.content ? (
-                  <Suspense fallback={<Spinner />}>
-                    <Markdown text={skill.content} className="prose-morning" />
-                  </Suspense>
-                ) : (
-                  <p className="text-muted-foreground">{text.noContent}</p>
-                )}
-              </div>
-            </TabsContent>
-            <TabsContent value="raw">
-              <pre className="min-h-80 overflow-x-auto whitespace-pre-wrap rounded-card border border-border-subtle bg-card p-5 font-mono text-[13px]">
-                {skill.content || text.noContent}
-              </pre>
-            </TabsContent>
-          </Tabs>
+          }
+        >
+          {bodyMode === "preview" ? (
+            <div className="min-h-40 text-sm">
+              {previewText.trim() ? (
+                <Suspense fallback={<Spinner />}>
+                  <Markdown text={previewText} className="prose-morning" />
+                </Suspense>
+              ) : (
+                <p className="text-muted-foreground">{text.noContent}</p>
+              )}
+            </div>
+          ) : (
+            <pre className="min-h-60 overflow-x-auto whitespace-pre-wrap rounded-card border border-border-subtle bg-card px-4 py-4 font-mono text-[13px] leading-relaxed">
+              {skill.content || text.noContent}
+            </pre>
+          )}
         </FormSection>
       </SettingsPageContent>
 

@@ -212,7 +212,7 @@ it("previews Markdown headings and content on the dedicated new skill page and s
     fireEvent.change(idInput, { target: { value: "reply_brief" } });
     fireEvent.change(nameInput, { target: { value: "简短回复" } });
     fireEvent.change(bodyInput, { target: { value: "## 步骤\n\n1. 回复要简短" } });
-    fireEvent.mouseDown(screen.getByRole("tab", { name: skillsChinese.preview }));
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.preview }));
     expect(await screen.findByRole("heading", { name: "步骤", level: 2 })).toBeTruthy();
     expect(screen.getByRole("listitem").textContent).toBe("回复要简短");
 
@@ -278,7 +278,8 @@ it("renders two-line left-aligned skill names without descriptions, avoids after
     fireEvent.click(within(filterGroup).getByRole("button", { name: /^All/ }));
 
     const channelSelect = screen.getByRole("combobox", { name: skillsEnglish.channelFilter });
-    fireEvent.change(channelSelect, { target: { value: "ch_tg" } });
+    fireEvent.click(channelSelect);
+    fireEvent.click(await screen.findByRole("option", { name: /Telegram Support/ }));
     await waitFor(() => expect((router.state.location.search as { channel?: string }).channel).toBe("ch_tg"));
     expect(screen.getByText("Telegram Format")).toBeTruthy();
     expect(screen.queryByText("Channel Reply")).toBeNull();
@@ -347,8 +348,8 @@ it("filters plugin and channel skills, toggles switch without navigating, and op
     expect(await screen.findByText("Plugin · acme")).toBeTruthy();
     expect(screen.getByText(skillsEnglish.readOnlyBadge)).toBeTruthy();
     expect(screen.queryByRole("button", { name: skillsEnglish.save })).toBeNull();
-    const rawTab = screen.getByRole("tab", { name: "Raw" });
-    fireEvent.mouseDown(rawTab);
+    const rawBtn = screen.getByRole("button", { name: "Raw" });
+    fireEvent.click(rawBtn);
     expect(screen.getByText(/Check priority\./)).toBeTruthy();
   } finally {
     query.clear();
@@ -512,6 +513,44 @@ it("skills footer LoadMore count reflects active channel filter rather than unfi
     expect(screen.queryByText("自定义一")).toBeNull();
     expect(screen.getByText("已显示 1")).toBeTruthy();
     expect(screen.queryByText("已显示 5")).toBeNull();
+  } finally {
+    query.clear();
+  }
+});
+
+it("Pack C: read-only skill detail strips YAML frontmatter in preview, keeps it in raw, places toggle in section header, and shows labeled topbar button", async () => {
+  const skillWithFrontmatter: Skill = {
+    id: "acme.escalation",
+    name: "客户工单升级 SOP",
+    description: "SLA 升级处理",
+    content: "---\nname: acme-escalation\ndescription: hidden frontmatter\n---\n\n## 处理步骤\n\n1. 先查工单等级。",
+    source: "plugin",
+    origin: "acme",
+    originID: "acme",
+    readOnly: true,
+    disabled: false,
+    overridden: false,
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/skills/{id}") return reply(skillWithFrontmatter);
+    return reply({ items: [], pagination: {} });
+  });
+
+  const { query } = mountSkillsRouter("/ai/skills/acme.escalation");
+  try {
+    expect(await screen.findByRole("heading", { level: 2, name: "客户工单升级 SOP" })).toBeTruthy();
+    const pluginLink = screen.getByRole("link", { name: skillsChinese.viewPlugin });
+    expect(pluginLink.textContent).toContain(skillsChinese.viewPlugin);
+
+    expect(await screen.findByRole("heading", { level: 2, name: "处理步骤" })).toBeTruthy();
+    expect(screen.queryByText(/hidden frontmatter/)).toBeNull();
+
+    const bodyHeading = screen.getByRole("heading", { name: skillsChinese.body });
+    const bodySection = bodyHeading.closest("section")!;
+    const viewGroup = within(bodySection).getByRole("group", { name: skillsChinese.bodyViewMode });
+    fireEvent.click(within(viewGroup).getByRole("button", { name: skillsChinese.rawContent }));
+
+    expect(await screen.findByText(/hidden frontmatter/)).toBeTruthy();
   } finally {
     query.clear();
   }
