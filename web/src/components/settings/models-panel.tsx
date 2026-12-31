@@ -12,7 +12,7 @@ import {
   XCircle,
   Zap,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ModelVendorIcon, ProviderVendorIcon } from "@/components/model-vendor-icon";
 import { ModelSelect } from "@/components/pickers";
@@ -70,6 +70,89 @@ type CheckResult = Schemas["http.ModelCheckResp"];
 
 export const INPUT_MODALITY_KEYS = ["text", "image", "file", "audio", "video"] as const;
 const AVAILABLE_MODELS_PREVIEW_LIMIT = 8;
+
+const providerWriteQueues = new Map<string, Promise<void>>();
+const providerInFlightCounts = new Map<string, number>();
+const providerWriteListeners = new Set<() => void>();
+let savingProviderSnapshot: ReadonlySet<string> = new Set();
+
+function emitProviderWriteSnapshot() {
+  savingProviderSnapshot = new Set(providerInFlightCounts.keys());
+  for (const listener of providerWriteListeners) listener();
+}
+
+function subscribeProviderWrites(listener: () => void) {
+  providerWriteListeners.add(listener);
+  return () => {
+    providerWriteListeners.delete(listener);
+  };
+}
+
+function getSavingProviderSnapshot(): ReadonlySet<string> {
+  return savingProviderSnapshot;
+}
+
+function useSavingProviderIDs(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribeProviderWrites, getSavingProviderSnapshot, getSavingProviderSnapshot);
+}
+
+function enqueueProviderWrite<T>(providerID: string, task: () => Promise<T>): Promise<T> {
+  const prev = providerWriteQueues.get(providerID) ?? Promise.resolve();
+  providerInFlightCounts.set(providerID, (providerInFlightCounts.get(providerID) ?? 0) + 1);
+  emitProviderWriteSnapshot();
+
+  const run = prev.catch(() => {}).then(task);
+  const tail = run.then(
+    () => {},
+    () => {},
+  );
+  providerWriteQueues.set(providerID, tail);
+  void tail.finally(() => {
+    if (providerWriteQueues.get(providerID) === tail) {
+      providerWriteQueues.delete(providerID);
+    }
+    const nextCount = (providerInFlightCounts.get(providerID) ?? 1) - 1;
+    if (nextCount <= 0) {
+      providerInFlightCounts.delete(providerID);
+    } else {
+      providerInFlightCounts.set(providerID, nextCount);
+    }
+    emitProviderWriteSnapshot();
+  });
+  return run;
+}
+
+function sameModalities(
+  a: readonly string[] | null | undefined,
+  b: readonly string[] | null | undefined,
+): boolean {
+  if (a == null && b == null) return true;
+  if (a == null || b == null || a.length !== b.length) return false;
+  const sa = [...a].sort();
+  const sb = [...b].sort();
+  return sa.every((v, i) => v === sb[i]);
+}
+
+function mergeDirtyModelCapabilityOverride(
+  baselineModel: ProviderModel,
+  editedModel: ProviderModel,
+  latestModel: ProviderModel,
+  supportsFast: boolean,
+): ModelCapabilityOverride {
+  const contextChanged = (editedModel.contextWindow || 0) !== (baselineModel.contextWindow || 0);
+  const maxOutputChanged = (editedModel.maxOutputTokens || 0) !== (baselineModel.maxOutputTokens || 0);
+  const thinkingChanged = (editedModel.thinking ?? null) !== (baselineModel.thinking ?? null);
+  const fastChanged = supportsFast && (editedModel.fast ?? null) !== (baselineModel.fast ?? null);
+  const modalitiesChanged = !sameModalities(editedModel.inputModalities, baselineModel.inputModalities);
+  return {
+    contextWindow: contextChanged ? editedModel.contextWindow || 0 : latestModel.contextWindow || 0,
+    maxOutputTokens: maxOutputChanged ? editedModel.maxOutputTokens || 0 : latestModel.maxOutputTokens || 0,
+    thinking: thinkingChanged ? (editedModel.thinking ?? null) : (latestModel.thinking ?? null),
+    fast: fastChanged ? (editedModel.fast ?? null) : (latestModel.fast ?? null),
+    supportsFast,
+    inputModalities: modalitiesChanged ? (editedModel.inputModalities ?? null) : (latestModel.inputModalities ?? null),
+  };
+}
 
 export function invalidateModelQueries(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: modelKeys.providers() });
@@ -957,17 +1040,19 @@ function AvailableModelInlineEditor({
   entry: ExpandedAvailableModel;
   catalogByID: ReadonlyMap<string, ModelInfo>;
   providerBusy: boolean;
-  onSaveOverride: (override: ModelCapabilityOverride) => Promise<boolean>;
+  onSaveOverride: (baselineModel: ProviderModel, editedModel: ProviderModel, supportsFast: boolean) => Promise<boolean>;
   onClose: () => void;
 }) {
   const t = useModelsText();
   const [draft, setDraft] = useState<ProviderEditDraft>(() => createProviderEditDraft(provider));
   const syncedProviderRef = useRef(provider);
 
-  const targetModel = useMemo(
-    () => draft.entries.find((item) => item.model.modelID === entry.rawModelID)?.model,
+  const targetEntry = useMemo(
+    () => draft.entries.find((item) => item.model.modelID === entry.rawModelID),
     [draft.entries, entry.rawModelID],
   );
+  const targetModel = targetEntry?.model;
+  const baselineModel = targetEntry?.baselineModel ?? targetModel;
   const summary = useMemo(() => selectProviderEditSummary(draft, { provider: draft.provider }), [draft]);
   const isDirty = summary.modelsDirty;
   const fromEnv = provider.source === "env";
@@ -1019,15 +1104,8 @@ function AvailableModelInlineEditor({
   };
 
   const handleSave = () => {
-    if (readOnly || !isDirty || providerBusy) return;
-    void onSaveOverride({
-      contextWindow: targetModel.contextWindow ? String(targetModel.contextWindow) : "",
-      maxOutputTokens: targetModel.maxOutputTokens ? String(targetModel.maxOutputTokens) : "",
-      thinking: targetModel.thinking ?? null,
-      fast: targetModel.fast ?? null,
-      supportsFast: effective.supportsFast,
-      inputModalities: targetModel.inputModalities ?? null,
-    });
+    if (readOnly || !isDirty || providerBusy || !baselineModel) return;
+    void onSaveOverride(baselineModel, targetModel, effective.supportsFast);
   };
 
   return (
@@ -1361,12 +1439,20 @@ function AvailableModelsSection({
                       entry={entry}
                       catalogByID={catalogByID}
                       providerBusy={savingProviderIDs.has(provider.id)}
-                      onSaveOverride={(override) => {
+                      onSaveOverride={(baselineModel, editedModel, supportsFast) => {
                         const savedKey = entry.key;
                         return onSaveProvider(
                           provider.id,
                           provider,
                           (latest) => {
+                            const latestModel =
+                              latest.models?.find((m) => m.modelID === entry.rawModelID) ?? baselineModel;
+                            const override = mergeDirtyModelCapabilityOverride(
+                              baselineModel,
+                              editedModel,
+                              latestModel,
+                              supportsFast,
+                            );
                             const mergedDraft = reduceProviderEditDraft(createProviderEditDraft(latest), {
                               type: "apply-override",
                               modelID: entry.rawModelID,
@@ -1504,8 +1590,7 @@ export function ModelsPanel() {
   const presets = useQuery(modelPresetsQuery());
   const settings = useQuery(businessSettingsQuery());
   const catalog = useQuery(modelCatalogQuery());
-  const inFlightProvidersRef = useRef<Set<string>>(new Set());
-  const [savingProviderIDs, setSavingProviderIDs] = useState<ReadonlySet<string>>(() => new Set());
+  const savingProviderIDs = useSavingProviderIDs();
 
   const items = useMemo(() => providers.data ?? [], [providers.data]);
   const presetList = presets.data ?? [];
@@ -1513,34 +1598,29 @@ export function ModelsPanel() {
   const existingPresetIDs = useMemo(() => new Set(items.map((p) => p.preset)), [items]);
   const catalogByID = useMemo(() => new Map((catalog.data ?? []).map((c) => [c.id, c])), [catalog.data]);
 
-  const runProviderUpdate: ProviderUpdateExecutor = async (providerID, fallbackProvider, buildBody, onSaved) => {
-    if (inFlightProvidersRef.current.has(providerID)) return false;
-    inFlightProvidersRef.current.add(providerID);
-    setSavingProviderIDs(new Set(inFlightProvidersRef.current));
-    try {
-      const cached = queryClient.getQueryData<ModelProvider[]>(modelKeys.providers());
-      const latest = cached?.find((item) => item.id === providerID) ?? fallbackProvider;
-      const updated = await unwrap<ModelProvider>(
-        client.PUT("/api/v1/modelproviders/{id}", {
-          params: { path: { id: providerID } },
-          body: buildBody(latest),
-        }),
-      );
-      queryClient.setQueryData<ModelProvider[]>(modelKeys.providers(), (prev) =>
-        prev ? prev.map((item) => (item.id === updated.id ? updated : item)) : prev,
-      );
-      invalidateModelQueries(queryClient);
-      toast.success(t.providerUpdated);
-      onSaved?.(updated);
-      return true;
-    } catch (e) {
-      toast.error(errorMessage(e));
-      return false;
-    } finally {
-      inFlightProvidersRef.current.delete(providerID);
-      setSavingProviderIDs(new Set(inFlightProvidersRef.current));
-    }
-  };
+  const runProviderUpdate: ProviderUpdateExecutor = (providerID, fallbackProvider, buildBody, onSaved) =>
+    enqueueProviderWrite(providerID, async () => {
+      try {
+        const cached = queryClient.getQueryData<ModelProvider[]>(modelKeys.providers());
+        const latest = cached?.find((item) => item.id === providerID) ?? fallbackProvider;
+        const updated = await unwrap<ModelProvider>(
+          client.PUT("/api/v1/modelproviders/{id}", {
+            params: { path: { id: providerID } },
+            body: buildBody(latest),
+          }),
+        );
+        queryClient.setQueryData<ModelProvider[]>(modelKeys.providers(), (prev) =>
+          prev ? prev.map((item) => (item.id === updated.id ? updated : item)) : prev,
+        );
+        invalidateModelQueries(queryClient);
+        toast.success(t.providerUpdated);
+        onSaved?.(updated);
+        return true;
+      } catch (e) {
+        toast.error(errorMessage(e));
+        return false;
+      }
+    });
 
   const openProvider = (providerID: string) => {
     void navigate({ to: "/ai/models/$providerID", params: { providerID }, search: {} });

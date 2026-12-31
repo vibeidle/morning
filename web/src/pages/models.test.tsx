@@ -1938,3 +1938,151 @@ it("Pack B review fixes M1-M4: serializes same-provider saves without clobbering
     query.clear();
   }
 });
+
+it("Pack B M1 follow-up: serializes in-flight provider writes across unmount/remount and merges only dirty override fields onto latest cache", async () => {
+  let provider: ModelProvider = {
+    id: "openrouter",
+    name: "OpenRouter",
+    preset: "openrouter",
+    protocol: "openai-completions",
+    baseURL: "https://openrouter.ai/api/v1",
+    apiKey: "sk-or-****",
+    disabled: false,
+    weight: 1,
+    compat: {},
+    headers: [],
+    models: [
+      { modelID: "openai/gpt-4o", name: "GPT-4o" },
+      { modelID: "anthropic/claude-sonnet-4.5", name: "Claude Sonnet 4.5" },
+    ],
+    source: "",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+
+  vi.spyOn(client, "GET").mockImplementation(async (path) => {
+    if (path === "/api/v1/modelpresets") return ok({ items: fullPresets }) as never;
+    if (path === "/api/v1/modelproviders") return ok({ items: [provider] }) as never;
+    if (path === "/api/v1/models") {
+      return ok({
+        items: [
+          {
+            info: makeModelInfo("openai/gpt-4o", "GPT-4o", { contextWindow: 128000 }),
+            providers: [{ providerID: "openrouter", providerName: "OpenRouter", disabled: false, weight: 1, info: makeModelInfo("openai/gpt-4o", "GPT-4o", { contextWindow: 128000 }) }],
+          },
+          {
+            info: makeModelInfo("anthropic/claude-sonnet-4.5", "Claude Sonnet 4.5", { contextWindow: 200000 }),
+            providers: [{ providerID: "openrouter", providerName: "OpenRouter", disabled: false, weight: 1, info: makeModelInfo("anthropic/claude-sonnet-4.5", "Claude Sonnet 4.5", { contextWindow: 200000 }) }],
+          },
+        ],
+      }) as never;
+    }
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" }) as never;
+    return ok({ items: [] }) as never;
+  });
+
+  let putCount = 0;
+  let releaseFirstPut: (() => void) | undefined;
+  const put = vi.spyOn(client, "PUT").mockImplementation(async (_path, opts: unknown) => {
+    putCount += 1;
+    const body = (opts as { body: Record<string, unknown> }).body;
+    if (putCount === 1) {
+      return new Promise((resolve) => {
+        releaseFirstPut = () => {
+          provider = { ...provider, ...body, updatedAt: "2026-01-02T00:00:00Z" } as ModelProvider;
+          resolve(ok(provider) as never);
+        };
+      }) as never;
+    }
+    provider = { ...provider, ...body, updatedAt: `2026-01-0${putCount + 1}T00:00:00Z` } as ModelProvider;
+    return ok(provider) as never;
+  });
+  vi.spyOn(toast, "success").mockImplementation(() => "ok");
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container, router } = mountModelsApp(query, "/ai/models");
+  try {
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: formatMessage(modelsChinese.configureModelCapabilitiesFor, { id: "openai/gpt-4o" }),
+      }),
+    );
+    const panelA = container.querySelector<HTMLElement>('[data-model-capability-panel="openai/gpt-4o"]')!;
+    fireEvent.change(within(panelA).getByLabelText(new RegExp(`^${modelsChinese.contextWindow}`), { selector: "input" }), {
+      target: { value: "256000" },
+    });
+    fireEvent.click(within(panelA).getByRole("button", { name: modelsChinese.save }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+
+    await router.navigate({ to: "/ai/models/new" });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/models/new"));
+    await router.navigate({ to: "/ai/models" });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/models"));
+
+    const switchAfterRemount = (await screen.findByRole("switch", {
+      name: formatMessage(modelsChinese.toggleProvider, { name: "OpenRouter" }),
+    })) as HTMLButtonElement;
+    expect(switchAfterRemount.disabled).toBe(true);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: formatMessage(modelsChinese.configureModelCapabilitiesFor, { id: "anthropic/claude-sonnet-4.5" }),
+      }),
+    );
+    const panelB = container.querySelector<HTMLElement>('[data-model-capability-panel="anthropic/claude-sonnet-4.5"]')!;
+    fireEvent.change(within(panelB).getByLabelText(new RegExp(`^${modelsChinese.maxOutput}`), { selector: "input" }), {
+      target: { value: "16384" },
+    });
+    const saveBtnB = within(panelB).getByRole("button", { name: modelsChinese.save }) as HTMLButtonElement;
+    expect(saveBtnB.disabled).toBe(true);
+
+    await act(async () => {
+      releaseFirstPut?.();
+    });
+    await waitFor(() => expect(saveBtnB.disabled).toBe(false));
+    fireEvent.click(saveBtnB);
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+
+    const secondBody = (put.mock.calls[1] as unknown as [string, { body: { models: Array<Record<string, unknown>> } }])[1].body;
+    expect(secondBody.models).toEqual([
+      expect.objectContaining({ modelID: "openai/gpt-4o", contextWindow: 256000 }),
+      expect.objectContaining({ modelID: "anthropic/claude-sonnet-4.5", maxOutputTokens: 16384 }),
+    ]);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: formatMessage(modelsChinese.configureModelCapabilitiesFor, { id: "openai/gpt-4o" }),
+      }),
+    );
+    const panelA2 = container.querySelector<HTMLElement>('[data-model-capability-panel="openai/gpt-4o"]')!;
+    fireEvent.change(within(panelA2).getByLabelText(new RegExp(`^${modelsChinese.contextWindow}`), { selector: "input" }), {
+      target: { value: "512000" },
+    });
+
+    provider = {
+      ...provider,
+      updatedAt: "2026-01-05T00:00:00Z",
+      models: [
+        { modelID: "openai/gpt-4o", name: "GPT-4o", contextWindow: 256000, maxOutputTokens: 32768, thinking: true },
+        { modelID: "anthropic/claude-sonnet-4.5", name: "Claude Sonnet 4.5", maxOutputTokens: 16384 },
+      ],
+    };
+    await act(async () => {
+      await query.refetchQueries({ queryKey: ["modelproviders"] });
+    });
+
+    fireEvent.click(within(panelA2).getByRole("button", { name: modelsChinese.save }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(3));
+    const thirdBody = (put.mock.calls[2] as unknown as [string, { body: { models: Array<Record<string, unknown>> } }])[1].body;
+    expect(thirdBody.models[0]).toEqual(
+      expect.objectContaining({
+        modelID: "openai/gpt-4o",
+        contextWindow: 512000,
+        maxOutputTokens: 32768,
+        thinking: true,
+      }),
+    );
+  } finally {
+    query.clear();
+  }
+});
