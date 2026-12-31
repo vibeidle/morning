@@ -88,7 +88,7 @@ func TestBuiltinCatalogGate(t *testing.T) {
 	t.Parallel()
 	databasetest.RunConfig(t, func(t *testing.T, connection database.Config) {
 		app := startAssembledApp(t, connection)
-		want := map[string]int{"doc": 6, "table": 9, "inbox": 1, "channel": 5, "local_agent": 2, "message": 3, "identity": 6, "directory": 1, "person": 2, "outbox": 4, "file": 3, "plugin": 9, "bot": 4, "automation": 3, "run": 2, "attention": 1, "pending_action": 1, "analyze": 3, "model": 3, "skill": 2, "httptool": 2, "storage": 2, "apikey": 2, "remote": 2, "webhook": 2, "system": 3, "chat": 3, "mcp": 5}
+		want := map[string]int{"doc": 7, "table": 9, "inbox": 1, "channel": 5, "local_agent": 2, "message": 3, "identity": 6, "directory": 1, "person": 2, "outbox": 4, "file": 3, "plugin": 9, "bot": 4, "automation": 3, "run": 2, "attention": 1, "pending_action": 1, "analyze": 3, "model": 3, "skill": 2, "httptool": 2, "storage": 2, "apikey": 2, "remote": 2, "webhook": 2, "system": 3, "chat": 3, "mcp": 5}
 		got := map[string]int{}
 		var direct []string
 		byID := map[string]gateTool{}
@@ -126,8 +126,8 @@ func TestBuiltinCatalogGate(t *testing.T) {
 		for _, n := range got {
 			total += n
 		}
-		if total != 91 {
-			t.Errorf("domain tools = %d, want 91", total)
+		if total != 92 {
+			t.Errorf("domain tools = %d, want 92", total)
 		}
 		if once, ok := byID["automation.once"]; ok {
 			t.Errorf("removed legacy plugin follow-up tool automation.once must not be registered: %+v", once)
