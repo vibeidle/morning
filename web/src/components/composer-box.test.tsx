@@ -3814,4 +3814,63 @@ describe("ComposerBox", () => {
     fireEvent.click(within(tray).getByRole("button", { name: assistantText.cancel }));
     await waitFor(() => expect(onEditingChange).toHaveBeenLastCalledWith(null));
   });
+
+  it("disables remove/retry buttons for both image and file chips when attachmentsDisabled and omits retry for non-retryable items", () => {
+    const onRemove = vi.fn();
+    const onRetry = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ComposerBox
+          value=""
+          onChange={vi.fn()}
+          onSubmit={vi.fn()}
+          placeholder="Message"
+          ariaLabel="Message"
+          attachmentsDisabled
+          attachments={[
+            {
+              localID: "img-err",
+              name: "preview.png",
+              size: 12,
+              mimeType: "image/png",
+              previewURL: "blob:preview",
+              status: "error",
+              progress: 0,
+              error: "Upload failed",
+              retryable: false,
+            },
+            {
+              localID: "doc-err",
+              name: "report.pdf",
+              size: 20,
+              mimeType: "application/pdf",
+              status: "error",
+              progress: 0,
+              error: "Network error",
+              retryable: true,
+            },
+          ]}
+          onRemoveAttachment={onRemove}
+          onRetryAttachment={onRetry}
+        />
+      </QueryClientProvider>,
+    );
+
+    const removeImage = screen.getByRole("button", { name: /Remove preview\.png|移除 preview\.png/ }) as HTMLButtonElement;
+    const removeDoc = screen.getByRole("button", { name: /Remove report\.pdf|移除 report\.pdf/ }) as HTMLButtonElement;
+    expect(removeImage.disabled).toBe(true);
+    expect(removeDoc.disabled).toBe(true);
+
+    const retryButtons = screen.getAllByRole("button", { name: assistantText.retryUpload }) as HTMLButtonElement[];
+    expect(retryButtons).toHaveLength(1);
+    expect(retryButtons[0].disabled).toBe(true);
+    expect(screen.getByRole("img", { name: "Upload failed" })).toBeTruthy();
+
+    fireEvent.click(removeImage);
+    fireEvent.click(removeDoc);
+    fireEvent.click(retryButtons[0]);
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(onRetry).not.toHaveBeenCalled();
+  });
 });
