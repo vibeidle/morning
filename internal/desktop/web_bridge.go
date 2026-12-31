@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -211,12 +212,12 @@ func (b *WebBridge) issueWebSelection(ctx context.Context, windowID int, paths [
 func checkDarwinExecutableAvailable(executable func() (string, error), stat func(string) (os.FileInfo, error)) error {
 	exe, err := executable()
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return errWebUploadAppMoved
 		}
 		return nil
 	}
-	if _, err := stat(exe); errors.Is(err, os.ErrNotExist) {
+	if _, err := stat(exe); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return errWebUploadAppMoved
 	}
 	return nil
@@ -253,6 +254,9 @@ func (b *WebBridge) beginChooseFiles(windowID int) (func(), bool) {
 }
 
 func (b *WebBridge) chooseFilesForWindow(ctx context.Context, windowID int, open func() ([]string, error)) (WebUploadSelection, error) {
+	if err := ctx.Err(); err != nil {
+		return WebUploadSelection{}, err
+	}
 	if err := b.nativeOpenDialogAvailable(); err != nil {
 		return WebUploadSelection{Error: webUploadErrorCode(err)}, nil
 	}

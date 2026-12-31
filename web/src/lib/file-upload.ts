@@ -75,6 +75,7 @@ export type ComposerAttachment = {
   status: "uploading" | "ready" | "error";
   progress: number;
   error?: string;
+  retryable?: boolean;
   media?: NonNullable<Message["media"]>[number];
   source?: UploadSource;
 };
@@ -191,7 +192,8 @@ export function useComposerUploadQueue(enabled: boolean | (() => boolean), dropT
         previewURL,
         status: "uploading",
         progress: 0,
-        source: file,
+        retryable: file instanceof File,
+        source: file instanceof File ? file : undefined,
       };
       setItems(current => [...current, entry]);
       void uploadEntry(localID, file);
@@ -211,14 +213,34 @@ export function useComposerUploadQueue(enabled: boolean | (() => boolean), dropT
     });
   }
 
+  function removeMany(localIDs: readonly string[]) {
+    if (!localIDs.length) return;
+    const targets = new Set(localIDs);
+    for (const localID of targets) {
+      controllers.current.get(localID)?.abort();
+      controllers.current.delete(localID);
+    }
+    setItems(current => {
+      for (const item of current) {
+        if (targets.has(item.localID) && item.previewURL) {
+          revokePreviewURL(item.previewURL);
+          previewURLs.current.delete(item.previewURL);
+        }
+      }
+      return current.filter(item => !targets.has(item.localID));
+    });
+  }
+
   function retry(localID: string) {
     const target = items.find(item => item.localID === localID);
-    if (!target?.source || target.status === "uploading") return;
+    if (!target?.source || !(target.source instanceof File) || target.status === "uploading") return;
     setItems(current => current.map(item => (item.localID === localID ? { ...item, status: "uploading", progress: 0, error: undefined } : item)));
     void uploadEntry(localID, target.source);
   }
 
   function clear() {
+    chooseController.current?.abort();
+    chooseController.current = undefined;
     for (const controller of controllers.current.values()) controller.abort();
     controllers.current.clear();
     for (const url of previewURLs.current) revokePreviewURL(url);
@@ -272,6 +294,7 @@ export function useComposerUploadQueue(enabled: boolean | (() => boolean), dropT
     hasError,
     locked: () => controllers.current.size > 0,
     remove,
+    removeMany,
     retry,
     clear,
     replaceMedia,

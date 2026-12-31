@@ -1466,3 +1466,191 @@ it("keeps attach button interactive while desktop chooseFiles is pending and sen
     query.clear();
   }
 });
+
+it("M1/M2/M3: locks attachment removal while sending, hides retry for consumed desktop handles, and preserves new uploads across same-session jumps", async () => {
+  stored = [earlier, later];
+  const prevBridge = window.morningBridge;
+  let resolveFirstSend: ((value: unknown) => void) | undefined;
+  let sendCount = 0;
+  mockRequest("POST", (path) => {
+    if (path === `${channelPath}/messages`) {
+      sendCount += 1;
+      if (sendCount === 1) {
+        return new Promise((resolve) => {
+          resolveFirstSend = resolve;
+        });
+      }
+      return Promise.resolve(ok({ id: `sent_${sendCount}` }));
+    }
+    return unexpectedRequest("POST", path);
+  });
+
+  let uploadAttempt = 0;
+  const uploadFileMock = vi.fn(async () => {});
+  const chooseFiles = vi.fn()
+    .mockResolvedValueOnce({ files: [{ handle: "h_1", name: "photo.png", size: 12 }] })
+    .mockResolvedValueOnce({ files: [{ handle: "h_fail", name: "broken.png", size: 12 }] });
+
+  window.morningBridge = {
+    version: 1,
+    localAdministrator: true,
+    channel: <T,>() => {
+      uploadAttempt += 1;
+      const current = uploadAttempt;
+      let emitted = false;
+      return {
+        close: vi.fn(),
+        async *[Symbol.asyncIterator]() {
+          if (emitted) return;
+          emitted = true;
+          if (current === 1) {
+            yield {
+              progress: 12,
+              total: 12,
+              response: {
+                status: 200,
+                statusText: "OK",
+                headers: { "content-type": "application/json" },
+                body: btoa(JSON.stringify({
+                  code: "ok",
+                  data: {
+                    ref: "media://file_0000000000e008000000000066",
+                    name: "photo.png",
+                    mimeType: "image/png",
+                    size: 12,
+                  },
+                })),
+              },
+            } as T;
+            return;
+          }
+          yield {
+            progress: 12,
+            total: 12,
+            response: {
+              status: 503,
+              statusText: "Service Unavailable",
+              headers: { "content-type": "application/json" },
+              body: btoa('{"code":"common.unavailable","message":"upstream 503"}'),
+            },
+          } as T;
+        },
+      };
+    },
+    stream: vi.fn(),
+    events: vi.fn(),
+    request: vi.fn(),
+    chooseFiles,
+    uploadFile: uploadFileMock,
+    uploadBytes: vi.fn(),
+  };
+
+  vi.spyOn(toast, "error").mockImplementation(() => "");
+  const query = setup();
+  try {
+    await waitFor(() => expect(reads.length).toBeGreaterThan(0));
+    await act(async () => reads[0].respond());
+    expect(await screen.findByText("earlier message")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /附加文件|Attach file/ }));
+    await waitFor(() => expect(screen.getByText("photo.png")).toBeTruthy());
+
+    const sendBtn = screen.getByRole("button", { name: chatText.send });
+    fireEvent.click(sendBtn);
+    await waitFor(() => expect(sendCount).toBe(1));
+
+    const removeBtn = screen.getByRole("button", { name: /移除 photo\.png|Remove photo\.png/ });
+    expect((removeBtn as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(removeBtn);
+    expect(screen.getByText("photo.png")).toBeTruthy();
+
+    await act(async () => {
+      resolveFirstSend?.({
+        error: { code: "common.conflict", message: "conflict" },
+        response: new Response(null, { status: 409 }),
+      });
+    });
+
+    await waitFor(() => expect((screen.getByRole("button", { name: /移除 photo\.png|Remove photo\.png/ }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByText("photo.png")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: chatText.send }));
+    await waitFor(() => expect(sendCount).toBe(2));
+    await waitFor(() => expect(screen.queryByText("photo.png")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: /附加文件|Attach file/ }));
+    await waitFor(() => expect(screen.getByText("broken.png")).toBeTruthy());
+    await waitFor(() => expect(uploadFileMock).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("button", { name: assistantText.retryUpload })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /移除 broken\.png|Remove broken\.png/ }));
+    await waitFor(() => expect(screen.queryByText("broken.png")).toBeNull());
+  } finally {
+    window.morningBridge = prevBridge;
+    query.clear();
+  }
+});
+
+it("M3: keeps send lock across same-session jump and never cancels unrelated uploads on prior send success", async () => {
+  stored = [earlier, later];
+  const prevBridge = window.morningBridge;
+  let resolveSend: ((value: unknown) => void) | undefined;
+  mockRequest("GET", (path) => {
+    if (path === "/api/v1/me") return ok({ kind: "apikey", admin: true });
+    if (path === `${messagesPath}/m1`) return ok(earlier);
+    return chatGet(path);
+  });
+  mockRequest("POST", (path) => {
+    if (path === `${channelPath}/messages`) {
+      return new Promise((resolve) => {
+        resolveSend = resolve;
+      });
+    }
+    return unexpectedRequest("POST", path);
+  });
+
+  const chooseFiles = vi.fn(async () => ({ files: [{ handle: "h_jump", name: "after-jump.png", size: 12 }] }));
+  window.morningBridge = {
+    version: 1,
+    localAdministrator: true,
+    channel: vi.fn(),
+    stream: vi.fn(),
+    events: vi.fn(),
+    request: vi.fn(),
+    chooseFiles,
+    uploadFile: vi.fn(),
+    uploadBytes: vi.fn(),
+  };
+
+  const history = createMemoryHistory({ initialEntries: ["/chat/ch_1/room"] });
+  const query = setup("", history);
+
+  try {
+    await waitFor(() => expect(reads.length).toBeGreaterThan(0));
+    await act(async () => reads[0].respond());
+    expect(await screen.findByText("earlier message")).toBeTruthy();
+
+    const textbox = screen.getByRole("textbox", { name: chatText.messageContent });
+    fireEvent.change(textbox, { target: { value: "hello before jump" } });
+    fireEvent.click(screen.getByRole("button", { name: chatText.send }));
+    await waitFor(() => expect(resolveSend).toBeDefined());
+
+    await act(async () => {
+      history.push("/chat/ch_1/room?message=m1");
+    });
+    await waitFor(() => expect(reads.length).toBeGreaterThan(1));
+    await act(async () => reads[reads.length - 1].respond());
+
+    fireEvent.click(screen.getByRole("button", { name: /附加文件|Attach file/ }));
+    expect(chooseFiles).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveSend?.(ok({ id: "sent_jump" }));
+    });
+    await waitFor(() => {
+      fireEvent.click(screen.getByRole("button", { name: /附加文件|Attach file/ }));
+      expect(chooseFiles).toHaveBeenCalledTimes(1);
+    });
+  } finally {
+    window.morningBridge = prevBridge;
+    query.clear();
+  }
+});

@@ -169,6 +169,95 @@ describe("chat attachment upload media types", () => {
       window.morningBridge = prevBridge;
     }
   });
+
+  it("marks failed desktop one-time handle uploads non-retryable and removes only submitted IDs with removeMany", async () => {
+    const prevBridge = window.morningBridge;
+    vi.spyOn(toast, "error").mockImplementation(() => "");
+    const uploadFileMock = vi.fn(async () => {});
+    let attempt = 0;
+    try {
+      window.morningBridge = {
+        version: 1,
+        localAdministrator: true,
+        channel: <T,>() => {
+          attempt += 1;
+          const currentAttempt = attempt;
+          let emitted = false;
+          return {
+            close: vi.fn(),
+            async *[Symbol.asyncIterator]() {
+              if (emitted) return;
+              emitted = true;
+              if (currentAttempt === 1) {
+                yield {
+                  progress: 12,
+                  total: 12,
+                  response: {
+                    status: 503,
+                    statusText: "Service Unavailable",
+                    headers: { "content-type": "application/json" },
+                    body: btoa('{"code":"common.unavailable","message":"try again"}'),
+                  },
+                } as T;
+                return;
+              }
+              yield {
+                progress: 12,
+                total: 12,
+                response: {
+                  status: 200,
+                  statusText: "OK",
+                  headers: { "content-type": "application/json" },
+                  body: btoa(JSON.stringify({
+                    code: "ok",
+                    data: {
+                      ref: `media://file_0000000000e00800000000000${currentAttempt}`,
+                      name: `ok-${currentAttempt}.txt`,
+                      mimeType: "text/plain",
+                      size: 12,
+                    },
+                  })),
+                },
+              } as T;
+            },
+          };
+        },
+        chooseFiles: vi.fn()
+          .mockResolvedValueOnce({ files: [{ handle: "h_once", name: "fail.png", size: 12 }] })
+          .mockResolvedValueOnce({ files: [{ handle: "h_ok_1", name: "ok-2.txt", size: 12 }, { handle: "h_ok_2", name: "ok-3.txt", size: 12 }] }),
+        uploadFile: uploadFileMock,
+      } as unknown as typeof window.morningBridge;
+
+      const { result } = renderHook(() => useComposerUploadQueue(true, "[data-drop]"));
+
+      act(() => {
+        result.current.choose();
+      });
+      await waitFor(() => expect(result.current.items).toHaveLength(1));
+      await waitFor(() => expect(result.current.items[0].status).toBe("error"));
+      expect(result.current.items[0].retryable).toBe(false);
+
+      act(() => {
+        result.current.retry(result.current.items[0].localID);
+      });
+      expect(uploadFileMock).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        result.current.remove(result.current.items[0].localID);
+      });
+      act(() => {
+        result.current.choose();
+      });
+      await waitFor(() => expect(result.current.readyMedia).toHaveLength(2));
+      const [firstID, secondID] = result.current.items.map((item) => item.localID);
+      act(() => {
+        result.current.removeMany([firstID]);
+      });
+      expect(result.current.items.map((item) => item.localID)).toEqual([secondID]);
+    } finally {
+      window.morningBridge = prevBridge;
+    }
+  });
 });
 
 describe("uploadFile error handling", () => {

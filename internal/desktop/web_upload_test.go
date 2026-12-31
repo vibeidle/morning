@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -288,10 +289,30 @@ func TestWebBridgeChooseFilesGuards(t *testing.T) {
 			t.Fatalf("checkDarwinExecutableAvailable(missing) = %v, want errWebUploadAppMoved", err)
 		}
 		if err := checkDarwinExecutableAvailable(
+			func() (string, error) { return "/replaced-file/Contents/MacOS/morning", nil },
+			func(string) (os.FileInfo, error) { return nil, syscall.ENOTDIR },
+		); !errors.Is(err, errWebUploadAppMoved) {
+			t.Fatalf("checkDarwinExecutableAvailable(ENOTDIR) = %v, want errWebUploadAppMoved", err)
+		}
+		if err := checkDarwinExecutableAvailable(
 			func() (string, error) { return "/present/morning.app/Contents/MacOS/morning", nil },
 			func(string) (os.FileInfo, error) { return nil, nil },
 		); err != nil {
 			t.Fatalf("checkDarwinExecutableAvailable(present) = %v, want nil", err)
+		}
+
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+		canceledOpenCalled := false
+		canceledBridge := &WebBridge{canOpenDialog: func() error { return nil }}
+		if _, err := canceledBridge.chooseFilesForWindow(canceledCtx, 11, func() ([]string, error) {
+			canceledOpenCalled = true
+			return nil, nil
+		}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("chooseFilesForWindow(canceled) error = %v, want context.Canceled", err)
+		}
+		if canceledOpenCalled {
+			t.Fatal("open dialog was invoked for an already-canceled context")
 		}
 
 		openCalled := false

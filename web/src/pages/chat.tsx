@@ -232,11 +232,16 @@ function removeMessage(data: MessagePages | undefined, id: string): MessagePages
  * and the single top-level MediaLightbox.
  */
 export function Conversation({ channel, sessionID }: { channel: Channel; sessionID: string }) {
+  return <ConversationSession key={`${channel.id}/${sessionID}`} channel={channel} sessionID={sessionID} />;
+}
+
+function ConversationSession({ channel, sessionID }: { channel: Channel; sessionID: string }) {
   const search = useSearch({ strict: false }) as ChatSearchParams;
   const { message, at, date, start, end, sender, type } = search;
   const workspace = useChannelWorkspace();
 
   const [text, setText] = useState("");
+  const [pendingSends, setPendingSends] = useState(0);
   const composerWritableRef = useRef(false);
   const composerFiles = useComposerUploadQueue(() => composerWritableRef.current, "[data-chat-composer]");
   const [replyTarget, setReplyTarget] = useState<Message>();
@@ -276,6 +281,8 @@ export function Conversation({ channel, sessionID }: { channel: Channel; session
 
   const conversationKey = `${channel.id}/${sessionID}`;
   const windowKey = `${message ?? ""}/${at ?? ""}/${date ?? ""}/${start ?? ""}/${end ?? ""}/${sender ?? ""}/${type ?? ""}`;
+  const handleSendStart = useCallback(() => setPendingSends((count) => count + 1), []);
+  const handleSendEnd = useCallback(() => setPendingSends((count) => Math.max(0, count - 1)), []);
 
   return (
     <ConversationLightboxContext.Provider value={lightboxController}>
@@ -294,6 +301,9 @@ export function Conversation({ channel, sessionID }: { channel: Channel; session
         setText={setText}
         composerFiles={composerFiles}
         composerWritableRef={composerWritableRef}
+        isSending={pendingSends > 0}
+        onSendStart={handleSendStart}
+        onSendEnd={handleSendEnd}
         replyTarget={replyTarget}
         setReplyTarget={setReplyTarget}
         senderLabels={senderLabels}
@@ -349,6 +359,9 @@ type ConversationProps = {
   setText: Dispatch<SetStateAction<string>>;
   composerFiles: ReturnType<typeof useComposerUploadQueue>;
   composerWritableRef: React.MutableRefObject<boolean>;
+  isSending: boolean;
+  onSendStart: () => void;
+  onSendEnd: () => void;
   replyTarget?: Message;
   setReplyTarget: Dispatch<SetStateAction<Message | undefined>>;
   senderLabels: Record<string, string>;
@@ -413,6 +426,9 @@ function ConversationWindow({
   setText,
   composerFiles,
   composerWritableRef,
+  isSending,
+  onSendStart,
+  onSendEnd,
   replyTarget,
   setReplyTarget,
   senderLabels,
@@ -763,7 +779,7 @@ function ConversationWindow({
   );
 
   const send = useMutation({
-    mutationFn: ({ content: bodyText, media: attachments, anchorMessageID }: { content: string; media: Message["media"]; anchorMessageID?: string }) =>
+    mutationFn: ({ content: bodyText, media: attachments, anchorMessageID }: { content: string; media: Message["media"]; attachmentIDs: string[]; anchorMessageID?: string }) =>
       unwrap(client.POST("/api/v1/channels/{channelID}/messages", {
         params: { path: { channelID } },
         body: {
@@ -772,9 +788,12 @@ function ConversationWindow({
           contents: [{ type: "text", content: bodyText, ...(attachments?.length ? { media: attachments } : {}) }],
         },
       })),
-    onSuccess: () => {
+    onMutate: () => {
+      onSendStart();
+    },
+    onSuccess: (_data, variables) => {
       setText("");
-      composerFiles.clear();
+      composerFiles.removeMany(variables.attachmentIDs);
       setReplyTarget(undefined);
       jumpToLatest();
       if (!isFilteredOrJumped && atNewestRef.current) void queryClient.invalidateQueries({ queryKey: messagesKey(channelID, sessionID) });
@@ -792,11 +811,15 @@ function ConversationWindow({
       }
       toast.error(liveCopy(() => formatMessage(chatText.failedToSend, { error: message })), { description: liveCopy(() => chatText.theOutcomeMayBeUnknown) });
     },
+    onSettled: () => {
+      onSendEnd();
+    },
   });
 
   const readOnlyChannels = useReadOnlyChannels([channel]);
   const readOnly = localAgent || readOnlyChannels.has(channel.id) || Boolean(sessionPayload.readOnlyReason);
-  const writable = !!channel?.online && !readOnly && !send.isPending;
+  const sending = send.isPending || isSending;
+  const writable = !!channel?.online && !readOnly && !sending;
   composerWritableRef.current = writable;
 
   const [draftFilled, pulseDraftFilled] = useTransientFlag(900);
@@ -815,7 +838,16 @@ function ConversationWindow({
   );
   useChannelDraftInserter(workspace, handleInsertDraft);
   const canSend = writable && !composerFiles.attaching && !composerFiles.hasError && (!!text.trim() || composerFiles.readyMedia.length > 0);
-  const submit = () => canSend && !composerFiles.locked() && send.mutate({ content: text.trim(), media: composerFiles.readyMedia, anchorMessageID: replyTarget?.id });
+  const submit = () => {
+    if (!canSend || composerFiles.locked()) return;
+    const submittedItems = composerFiles.items.filter((item) => item.status === "ready" && item.media);
+    send.mutate({
+      content: text.trim(),
+      media: submittedItems.map((item) => item.media!),
+      attachmentIDs: submittedItems.map((item) => item.localID),
+      anchorMessageID: replyTarget?.id,
+    });
+  };
 
   const handleToggleSelect = useCallback(
     (targetID: string, shiftKey: boolean, orderedSelectableIDs: string[]) => {
@@ -1316,10 +1348,15 @@ function ConversationWindow({
                 ariaLabel={chatText.messageContent}
                 submitLabel={chatText.send}
                 attachments={composerFiles.items}
+                attachmentsDisabled={sending}
                 attaching={composerFiles.attaching}
                 onAttachClick={composerFiles.choose}
-                onRemoveAttachment={composerFiles.remove}
-                onRetryAttachment={composerFiles.retry}
+                onRemoveAttachment={(id) => {
+                  if (!sending) composerFiles.remove(id);
+                }}
+                onRetryAttachment={(id) => {
+                  if (!sending) composerFiles.retry(id);
+                }}
                 onPaste={composerFiles.paste}
                 onDrop={composerFiles.drop}
                 onEscape={replyTarget ? () => setReplyTarget(undefined) : undefined}
