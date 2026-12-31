@@ -2303,7 +2303,7 @@ export function MarkdownEditor(props: Props) {
       setPopup(undefined);
     }} />
     {dragging && <p className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-card border border-dashed border-primary bg-primary-soft/70 text-sm font-medium">{t("DocDropFile")}</p>}
-    <div ref={root} className="document-editor prose-document text-doc" />
+    <div ref={root} className="document-editor prose-document" />
     {mentionPortals.map(entry =>
       createPortal(
         <EntityMentionChip

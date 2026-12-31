@@ -331,8 +331,8 @@ test("renders the document typography and keeps the first selection toolbar clea
   await expect(title).toHaveText(name);
   const paragraph = page.getByText(opening, { exact: true });
 
-  await expect(paragraph).toHaveCSS("font-size", "16px");
-  await expect(paragraph).toHaveCSS("line-height", "28px");
+  await expect(paragraph).toHaveCSS("font-size", "14px");
+  await expect(paragraph).toHaveCSS("line-height", "24.5px");
   const quote = page.getByRole("blockquote");
   await expect(quote).toHaveCSS("color", "rgb(75, 75, 83)");
   await expect(quote).toHaveCSS("border-left-color", "rgb(229, 229, 234)");
@@ -343,7 +343,7 @@ test("renders the document typography and keeps the first selection toolbar clea
   await expect(cell).toHaveCSS("border-top-color", "rgb(236, 236, 239)");
   await expect(cell).toHaveCSS("background-color", "rgb(245, 245, 247)");
   const list = page.getByRole("list").filter({ hasText: "Content first." });
-  await expect(list).toHaveCSS("padding-left", "25.6px");
+  await expect(list).toHaveCSS("padding-left", "21px");
   const codeBlock = page.locator("pre").filter({ hasText: code });
   await expect(codeBlock.getByText("TypeScript", { exact: true })).toBeVisible();
 

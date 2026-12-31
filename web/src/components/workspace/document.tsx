@@ -719,7 +719,7 @@ export function DocumentEditor({
                             setTitleError("");
                           }
                         }}
-                        className="h-auto w-full rounded-control bg-muted px-2 py-0.5 text-[28px] leading-[1.28] font-bold tracking-[-0.02em] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring @md/doc:text-[32px]"
+                        className="h-auto w-full rounded-control bg-muted px-2 py-0.5 text-2xl leading-[1.3] font-semibold tracking-[-0.02em] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       />
                       {titleError && <p role="alert" className="text-xs text-destructive">{titleError}</p>}
                     </div>
@@ -732,14 +732,14 @@ export function DocumentEditor({
                         setTitleError("");
                         setEditingTitle(true);
                       }}
-                      className="block w-full rounded-control text-left text-[28px] leading-[1.28] font-bold tracking-[-0.02em] text-foreground transition-colors hover:bg-hover/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @md/doc:text-[32px]"
+                      className="block w-full rounded-control text-left text-2xl leading-[1.3] font-semibold tracking-[-0.02em] text-foreground transition-colors hover:bg-hover/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     >
                       {docTitle}
                     </button>
                   ) : (
                     <div
                       data-doc-page-title=""
-                      className="text-[28px] leading-[1.28] font-bold tracking-[-0.02em] text-foreground @md/doc:text-[32px]"
+                      className="text-2xl leading-[1.3] font-semibold tracking-[-0.02em] text-foreground"
                     >
                       {docTitle}
                     </div>

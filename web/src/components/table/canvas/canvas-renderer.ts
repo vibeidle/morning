@@ -140,6 +140,16 @@ function setFontIfChanged(ctx: CanvasRenderingContext2D, tracker: FontTracker, f
   }
 }
 
+function saveWithFont(ctx: CanvasRenderingContext2D, tracker: FontTracker): string {
+  ctx.save();
+  return tracker.font;
+}
+
+function restoreWithFont(ctx: CanvasRenderingContext2D, tracker: FontTracker, savedFont: string): void {
+  ctx.restore();
+  tracker.font = savedFont;
+}
+
 function isAsciiOnly(text: string): boolean {
   for (let i = 0; i < text.length; i++) {
     if (text.charCodeAt(i) > 127) return false;
@@ -620,16 +630,19 @@ function drawGutterBackground(
     }
 
     if (rowData) {
-      ctx.save();
-      ctx.globalAlpha = 0.65;
-      ctx.fillStyle = palette.mutedForeground;
-      setFontIfChanged(ctx, tracker, FONT_ROW_NUM);
-      ctx.textAlign = "center";
-      const labelX = isHovered ? (gutterWidth - 16) / 2 : gutterWidth / 2;
-      const labelY = isTall ? y + TALL_ROW_TOP_BASELINE : y + rowHeight / 2;
-      ctx.fillText(String(rowIndex + 1), labelX, labelY);
-      ctx.textAlign = "left";
-      ctx.restore();
+      const savedFont = saveWithFont(ctx, tracker);
+      try {
+        ctx.globalAlpha = 0.65;
+        ctx.fillStyle = palette.mutedForeground;
+        setFontIfChanged(ctx, tracker, FONT_ROW_NUM);
+        ctx.textAlign = "center";
+        const labelX = isHovered ? (gutterWidth - 16) / 2 : gutterWidth / 2;
+        const labelY = isTall ? y + TALL_ROW_TOP_BASELINE : y + rowHeight / 2;
+        ctx.fillText(String(rowIndex + 1), labelX, labelY);
+        ctx.textAlign = "left";
+      } finally {
+        restoreWithFont(ctx, tracker, savedFont);
+      }
     }
   }
 
@@ -793,7 +806,7 @@ function drawCellContent(
     const minOptionW = 34;
     let rowIdx = 0;
     let cursorX = x + padX;
-    ctx.save();
+    const savedFont = saveWithFont(ctx, tracker);
     ctx.beginPath();
     ctx.rect(x, y, Math.max(0, w - 1), Math.max(0, h - 1));
     ctx.clip();
@@ -887,7 +900,7 @@ function drawCellContent(
         }
       }
     } finally {
-      ctx.restore();
+      restoreWithFont(ctx, tracker, savedFont);
     }
     return;
   }
@@ -950,7 +963,7 @@ function drawCellContent(
     let rowIdx = 0;
     let cursorX = x + padX;
 
-    ctx.save();
+    const savedFont = saveWithFont(ctx, tracker);
     ctx.beginPath();
     ctx.rect(x, y, Math.max(0, w - 1), Math.max(0, h - 1));
     ctx.clip();
@@ -1129,7 +1142,7 @@ function drawCellContent(
         }
       }
     } finally {
-      ctx.restore();
+      restoreWithFont(ctx, tracker, savedFont);
     }
     return;
   }
@@ -1296,7 +1309,7 @@ function drawOptionPill(
   setFontIfChanged(ctx, tracker, FONT_PILL);
   const clipped = sharedTextCache.truncate(ctx, FONT_PILL, label, maxWidth - 14, true);
   if (!clipped.text) return 0;
-  const pillW = Math.min(maxWidth, clipped.width + 14);
+  const pillW = Math.min(maxWidth, Math.ceil(clipped.width) + 14);
   const pillH = 20;
   const py = Math.round(centerY - pillH / 2);
   drawRoundedRect(ctx, x, py, pillW, pillH, 4);
