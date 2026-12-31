@@ -191,6 +191,13 @@ export function IdentityStack({
           name: firstName,
           count: items.length,
         });
+  const [summaryPrefix, summarySuffix] =
+    items.length === 1
+      ? ["", ""]
+      : formatMessage(wt("IdentityMoreOthers"), {
+          name: "\u0000",
+          count: items.length,
+        }).split("\u0000");
 
   const avatarSize = variant === "board" ? 18 : 20;
 
@@ -241,8 +248,24 @@ export function IdentityStack({
             })}
           </span>
           {variant === "peek" ? (
-            <span className="min-w-0 truncate whitespace-nowrap text-xs font-medium text-foreground">
-              {summaryText}
+            <span className="flex min-w-0 items-center text-xs font-medium text-foreground">
+              {items.length === 1 ? (
+                <span data-identity-primary-name="" className="min-w-0 truncate">
+                  {firstName}
+                </span>
+              ) : (
+                <>
+                  {summaryPrefix && <span className="shrink-0 whitespace-pre">{summaryPrefix}</span>}
+                  <span data-identity-primary-name="" className="min-w-0 truncate">
+                    {firstName}
+                  </span>
+                  {summarySuffix && (
+                    <span data-identity-count-suffix="" className="shrink-0 whitespace-pre tabular">
+                      {summarySuffix}
+                    </span>
+                  )}
+                </>
+              )}
             </span>
           ) : (
             overflow > 0 && (
@@ -330,11 +353,7 @@ async function fetchMessagePreview(uri: string, signal: AbortSignal): Promise<Me
     messagePreviewCache.set(uri, entry);
     return entry;
   } catch {
-    const entry: MessagePreviewEntry = { status: "error" };
-    if (!signal.aborted) {
-      messagePreviewCache.set(uri, entry);
-    }
-    return entry;
+    return { status: "error" };
   }
 }
 

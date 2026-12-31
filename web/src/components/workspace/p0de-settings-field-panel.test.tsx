@@ -7,7 +7,7 @@ import { setup as setupGrid } from "@/components/table/__fixtures__/grid-test-he
 import { client } from "@/lib/api";
 import type { Table } from "@/lib/workspace-rows";
 import { formatMessage } from "@/locales/format-message";
-import { wt } from "@/locales/workspace";
+import { shellText, wt } from "@/locales/workspace";
 import { rowField, tableFixture } from "@/test/row-fixtures";
 import { useTableTools } from "./definition";
 import { clearOptionUsageCache } from "./field-config-form";
@@ -232,6 +232,72 @@ describe("P0-D TableSettings 1160px center, real table.schema preview, and moder
     expect(patchCalls[1]).toMatchObject({
       optionOps: [{ op: "merge", id: "opt_done", into: "opt_open" }],
     });
+  });
+
+  it("B3: supports adding and removing table tags in General tab and reads back persisted tags", async () => {
+    const user = userEvent.setup();
+    const table = makeRealShapeTable();
+    let persistedTags = ["核心客户", "华东"];
+    const metaPatches: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(client, "GET").mockImplementation(async (path) => {
+      if (String(path) === "/api/v1/workspace/files") {
+        return ok({ id: table.id, path: table.path, kind: "table", etag: "n1", tags: [...persistedTags] });
+      }
+      if (String(path) === "/api/v1/workspace/summary") {
+        return ok({ tags: persistedTags.map((name) => ({ name, count: 1 })) });
+      }
+      return ok(table);
+    });
+    vi.spyOn(client, "POST").mockImplementation(async () =>
+      okText({ output: JSON.stringify({ table: { id: table.id, rowCount: 10 }, text: "schema" }) }),
+    );
+    vi.spyOn(client, "PATCH").mockImplementation(async (path, options) => {
+      const body = (options as { body: { tags?: string[] } }).body;
+      if (String(path) === "/api/v1/workspace/files/meta") {
+        metaPatches.push(body);
+        persistedTags = [...(body.tags ?? [])];
+        return ok({ id: table.id, path: table.path, kind: "table", etag: "n2", tags: [...persistedTags] });
+      }
+      return ok({ status: "committed", committed: true, items: [] });
+    });
+
+    function TagHarness() {
+      const tools = useTableTools(table, table.defaultView, false, async () => table, () => {});
+      return <TableSettings table={table} view={table.defaultView} tools={tools} />;
+    }
+
+    const { unmount } = render(<TagHarness />);
+    const dialogEl = await screen.findByRole("dialog");
+    const dialog = within(dialogEl);
+
+    await dialog.findByText("核心客户");
+    const trigger = dialogEl.querySelector<HTMLButtonElement>("[data-table-tags-trigger]");
+    expect(trigger).not.toBeNull();
+    expect(trigger?.textContent).toContain(shellText("LibraryNoTags"));
+
+    await user.click(trigger!);
+    const tagInput = await screen.findByRole("textbox", { name: shellText("LibraryAddTagPlaceholder") });
+    await user.type(tagInput, "Q4重点{Enter}");
+
+    await waitFor(() => expect(metaPatches).toHaveLength(1));
+    expect(metaPatches[0]).toEqual({ nodeID: table.id, tags: ["核心客户", "华东", "Q4重点"] });
+    expect(dialog.getByText("Q4重点")).toBeTruthy();
+
+    await user.keyboard("{Escape}");
+    const removeBtn = dialog.getByRole("button", { name: `${shellText("Remove")} 华东` });
+    await user.click(removeBtn);
+
+    await waitFor(() => expect(metaPatches).toHaveLength(2));
+    expect(metaPatches[1]).toEqual({ nodeID: table.id, tags: ["核心客户", "Q4重点"] });
+    expect(dialog.queryByText("华东")).toBeNull();
+
+    unmount();
+    render(<TagHarness />);
+    const reopenedDialog = within(await screen.findByRole("dialog"));
+    await reopenedDialog.findByText("Q4重点");
+    expect(reopenedDialog.getByText("核心客户")).toBeTruthy();
+    expect(reopenedDialog.queryByText("华东")).toBeNull();
   });
 });
 

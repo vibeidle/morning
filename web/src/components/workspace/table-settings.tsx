@@ -22,6 +22,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
 import { Field, Input, Switch, Textarea } from "@/components/ui/form";
@@ -34,11 +35,12 @@ import {
   observedNode,
   parentPath,
   readNode,
+  readOnly,
   requestID,
   type Receipt,
   type WorkspaceNode,
 } from "@/lib/workspace";
-import { readAllWorkspaceDirectories, workspaceKeys } from "@/lib/workspace-listing";
+import { enqueueWorkspaceNodeMetaUpdate, readAllWorkspaceDirectories, workspaceKeys } from "@/lib/workspace-listing";
 import {
   normalizeSchemaName,
   primaryEligible,
@@ -1114,15 +1116,57 @@ export function TableSettings({
                         <span className="text-sm font-medium text-foreground">{wt("TableTagsLabel")}</span>
                         <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-control border border-border-subtle bg-background px-2.5 py-2">
                           {nodeTags.map((tag) => (
-                            <NodeTagPill key={tag} tag={tag} />
+                            <NodeTagPill
+                              key={tag}
+                              tag={tag}
+                              onRemove={
+                                !tools.busy && !readOnly(table.path)
+                                  ? () => {
+                                      const nextTags = nodeTags.filter((item) => item !== tag);
+                                      setNodeTags(nextTags);
+                                      enqueueWorkspaceNodeMetaUpdate(
+                                        { nodeID: table.id },
+                                        { tags: nextTags },
+                                        {
+                                          onSettled: (updated, isLatest) => {
+                                            if (!isLatest) return;
+                                            setNodeTags(updated.tags ?? nextTags);
+                                            if (queryClient) {
+                                              void queryClient.invalidateQueries({ queryKey: workspaceKeys.summary() });
+                                              void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodesPrefix() });
+                                              void queryClient.invalidateQueries({ queryKey: workspaceKeys.childrenPrefix() });
+                                              void queryClient.invalidateQueries({ queryKey: workspaceKeys.nodePrefix() });
+                                            }
+                                          },
+                                          onError: (err) => toast.error(errorMessage(err)),
+                                        },
+                                      );
+                                    }
+                                  : undefined
+                              }
+                            />
                           ))}
-                          <NodeTagPopover
-                            nodeID={table.id}
-                            nodePath={table.path}
-                            tags={nodeTags}
-                            readOnly={tools.busy}
-                            onSaved={setNodeTags}
-                          />
+                          {!readOnly(table.path) && (
+                            <NodeTagPopover
+                              nodeID={table.id}
+                              nodePath={table.path}
+                              tags={nodeTags}
+                              readOnly={tools.busy}
+                              onSaved={setNodeTags}
+                              trigger={
+                                <button
+                                  type="button"
+                                  data-table-tags-trigger=""
+                                  aria-label={shellText("LibraryEditTags")}
+                                  disabled={tools.busy}
+                                  className="inline-flex h-6 items-center gap-1 rounded-pill border border-dashed border-border px-2 text-xs text-muted-foreground transition-colors hover:border-border-subtle hover:bg-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                                >
+                                  <Plus className="size-3" aria-hidden />
+                                  <span>{shellText("LibraryNoTags")}</span>
+                                </button>
+                              }
+                            />
+                          )}
                         </div>
                       </div>
 

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ok, windowReply } from "@/components/table/__fixtures__/grid-test-helpers";
 import { BoardView } from "@/components/table/board-view";
 import { TableCoreGrid } from "@/components/table/grid";
+import { clearMessagePreviewCache, IdentityStack, MessageCount } from "@/components/table/reference-summary";
 import { DocumentEditor } from "@/components/workspace/document";
 import { client } from "@/lib/api";
 import type { Row, Table, View } from "@/lib/workspace-rows";
@@ -16,6 +17,7 @@ import { fieldHeaders, rowField, tableFixture } from "@/test/row-fixtures";
 
 afterEach(() => {
   cleanup();
+  clearMessagePreviewCache();
   chooseLocale("");
   vi.restoreAllMocks();
 });
@@ -835,5 +837,233 @@ describe("Dogfood Rework M2, M3, M4, M7, M8, S1", () => {
       if (origScrollHeight) Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", origScrollHeight);
       else Reflect.deleteProperty(HTMLTextAreaElement.prototype, "scrollHeight");
     }
+  });
+
+  it("B2: deduplicates moved cards, shows newly created card, and reflects RowPeek title edits in a backfilled BoardView lane", async () => {
+    chooseLocale("en");
+    const user = userEvent.setup();
+    const { table, views } = makeRichTable("board");
+    const storeRows: Row[] = [
+      { rowID: "r_todo_1", etag: "et1", values: { title: "Move Me Card", status: "todo" } },
+      { rowID: "r_done_1", etag: "ed1", values: { title: "Backfilled Alpha", status: "done" } },
+      { rowID: "r_done_2", etag: "ed2", values: { title: "Backfilled Beta", status: "done" } },
+    ];
+    let createdSeq = 0;
+    const movedOrCreatedIDs = new Set<string>(["r_todo_1"]);
+
+    vi.spyOn(client, "GET").mockImplementation(async (path, options) => {
+      if (String(path) === "/api/v1/workspace/tables/{id}") return ok(table);
+      const viewID = (options as { params?: { path?: { vid?: string } } })?.params?.path?.vid ?? "v_board";
+      return ok(views[viewID] ?? views.v_board);
+    });
+    vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
+      const body = (options as {
+        body?: {
+          aggregate?: unknown[];
+          groupBy?: string[];
+          filter?: { field?: string; value?: string };
+          rows?: Array<string | { values?: Record<string, unknown> }>;
+          fields?: string[];
+        };
+      })?.body ?? {};
+      const fields = body.fields ?? table.fields.map((f) => f.id);
+      if (String(path) === "/api/v1/workspace/tables/{id}/rows") {
+        const entry = Array.isArray(body.rows) ? (body.rows[0] as Record<string, unknown>) : undefined;
+        createdSeq += 1;
+        const newID = `r_new_${createdSeq}`;
+        storeRows.push({
+          rowID: newID,
+          etag: `en_${createdSeq}`,
+          values: { ...(entry ?? {}) },
+        });
+        movedOrCreatedIDs.add(newID);
+        return ok({
+          status: "committed",
+          committed: true,
+          items: [{ action: "createRow", status: "applied", rowID: newID }],
+        });
+      }
+      if (body.aggregate && body.groupBy) {
+        const todoCount = storeRows.filter((r) => r.values.status === "todo").length;
+        const doneCount = storeRows.filter((r) => r.values.status === "done").length;
+        return ok({
+          kind: "aggregate",
+          tableID: table.id,
+          definitionETag: table.definitionETag,
+          items: [
+            { group: { status: "todo" }, count: todoCount },
+            { group: { status: "done" }, count: doneCount },
+          ],
+          pagination: { has_more_before: false, has_more_after: false },
+        });
+      }
+      if (String(path).endsWith("/rows/window")) {
+        if (body.filter?.field === "status" && body.filter?.value === "done") {
+          const doneRows = storeRows.filter((r) => r.values.status === "done");
+          return windowReply(table, fields, doneRows, {
+            viewID: "v_board",
+            viewETag: views.v_board.viewETag,
+            queryRev: views.v_board.queryRev,
+            total: doneRows.length,
+            hasMore: false,
+          });
+        }
+        const topWindow = storeRows.filter((r) => movedOrCreatedIDs.has(r.rowID));
+        return windowReply(table, fields, topWindow, {
+          viewID: "v_board",
+          viewETag: views.v_board.viewETag,
+          queryRev: views.v_board.queryRev,
+          total: storeRows.length,
+          hasMore: true,
+        });
+      }
+      if (Array.isArray(body.rows)) {
+        return ok({
+          kind: "exact",
+          tableID: table.id,
+          definitionETag: table.definitionETag,
+          fields: fieldHeaders(table, fields),
+          items: body.rows.map((id) => ({
+            row: storeRows.find((row) => row.rowID === id) ?? storeRows[0],
+          })),
+        });
+      }
+      return ok({ items: [] });
+    });
+    vi.spyOn(client, "PATCH").mockImplementation(async (_path, options) => {
+      const body = (options as { body?: { updates?: Array<{ row: string; set?: Record<string, unknown> }> } })?.body;
+      const upd = body?.updates?.[0];
+      if (upd) {
+        const target = storeRows.find((r) => r.rowID === upd.row);
+        if (target && upd.set) {
+          target.values = { ...target.values, ...upd.set };
+          target.etag = `${target.etag}_u`;
+        }
+      }
+      return ok({
+        status: "committed",
+        committed: true,
+        items: upd ? [{ action: "updateRow", status: "applied", rowID: upd.row }] : [],
+      });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <TableCoreGrid node={{ id: table.id, kind: "table", path: table.path }} viewID="v_board" />
+      </QueryClientProvider>,
+    );
+
+    const todoLane = await screen.findByRole("region", { name: "Todo" });
+    const doneLane = await screen.findByRole("region", { name: "Done" });
+    await within(doneLane).findByText("Backfilled Alpha");
+    expect(doneLane.querySelector('[data-board-lane-count="done"]')?.textContent).toBe("2");
+
+    const moveCard = within(todoLane).getByText("Move Me Card").closest("article")!;
+    const transfer = {
+      data: {} as Record<string, string>,
+      get types() { return Object.keys(this.data); },
+      setData(k: string, v: string) { this.data[k] = v; },
+      getData(k: string) { return this.data[k] ?? ""; },
+      effectAllowed: "move",
+      dropEffect: "move",
+    };
+    fireEvent.dragStart(moveCard, { dataTransfer: transfer });
+    fireEvent.dragOver(doneLane, { dataTransfer: transfer });
+    fireEvent.drop(doneLane, { dataTransfer: transfer });
+    fireEvent.dragEnd(moveCard, { dataTransfer: transfer });
+
+    await waitFor(() => {
+      expect(doneLane.querySelector('[data-board-lane-count="done"]')?.textContent).toBe("3");
+      expect(doneLane.querySelectorAll("article")).toHaveLength(3);
+    });
+    expect(within(doneLane).getAllByText("Move Me Card")).toHaveLength(1);
+
+    await user.click(within(doneLane).getByRole("button", { name: `${wt("BoardAddCard")} · Done` }));
+    const drawer = await screen.findByRole("dialog", { name: wt("AddRecord") });
+    const titleInput = within(drawer).getByRole("textbox", { name: "Title" });
+    await user.type(titleInput, "Brand New Done Card");
+    await user.click(within(drawer).getByRole("button", { name: wt("AddRecord") }));
+
+    await waitFor(() => {
+      expect(doneLane.querySelector('[data-board-lane-count="done"]')?.textContent).toBe("4");
+      expect(within(doneLane).getByText("Brand New Done Card")).toBeTruthy();
+      expect(doneLane.querySelectorAll("article")).toHaveLength(4);
+    });
+
+    await user.click(within(doneLane).getByText("Backfilled Alpha"));
+    const peek = await screen.findByRole("region", { name: wt("Details") });
+    const titleTrigger = within(peek).getByRole("button", { name: "Backfilled Alpha" });
+    await user.click(titleTrigger);
+    const titleEditor = within(peek).getByRole("textbox");
+    await user.clear(titleEditor);
+    await user.type(titleEditor, "Renamed Backfilled Alpha{Enter}");
+
+    await waitFor(() => {
+      expect(within(doneLane).getByText("Renamed Backfilled Alpha")).toBeTruthy();
+      expect(within(doneLane).queryByText("Backfilled Alpha")).toBeNull();
+    });
+  });
+
+  it("Opus tweaks: IdentityStack truncates long name without clipping count suffix, and MessageCount retries after transient preview failure", async () => {
+    chooseLocale("zh-Hans");
+    const user = userEvent.setup();
+    const idField = rowField("owners", "参与者", "identity");
+    const captions = Array.from({ length: 33 }, (_, i) => ({
+      id: `morning://identities/u_${i + 1}`,
+      name: i === 0 ? "K8s老司机超级无敌长的测试昵称不应该把人数挤掉" : `成员${i + 1}`,
+    }));
+    const { unmount } = render(
+      <IdentityStack field={idField} captions={captions} variant="peek" compact />,
+    );
+    const nameSpan = document.querySelector("[data-identity-primary-name]") as HTMLElement;
+    const suffixSpan = document.querySelector("[data-identity-count-suffix]") as HTMLElement;
+    expect(nameSpan).not.toBeNull();
+    expect(suffixSpan).not.toBeNull();
+    expect(nameSpan.className).toContain("min-w-0");
+    expect(nameSpan.className).toContain("truncate");
+    expect(suffixSpan.className).toContain("shrink-0");
+    expect(suffixSpan.textContent?.trim()).toBe("等 33 人");
+    unmount();
+
+    let attempts = 0;
+    vi.spyOn(client, "GET").mockImplementation(async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new Error("transient network error");
+      }
+      return {
+        data: {
+          code: "ok",
+          data: {
+            id: "m_retry",
+            senderName: "林晨",
+            content: "重试成功后拉到的原文",
+            time: "2026-12-31T08:00:00Z",
+          },
+        },
+        response: new Response(null),
+      } as never;
+    });
+
+    const msgField = rowField("ev", "证据", "message");
+    render(
+      <MessageCount
+        uris={["morning://channels/ch_1/sessions/s_1/messages/m_retry"]}
+        field={msgField}
+        variant="peek"
+        compact
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: /证据/ });
+    await user.click(trigger);
+    await screen.findByText(wt("OpenSourceMessage"));
+    expect(attempts).toBe(1);
+
+    await user.keyboard("{Escape}");
+    await user.click(trigger);
+    expect(await screen.findByText("重试成功后拉到的原文")).toBeTruthy();
+    expect(attempts).toBe(2);
   });
 });
