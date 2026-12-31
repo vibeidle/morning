@@ -1,0 +1,541 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ok, windowReply } from "@/components/table/__fixtures__/grid-test-helpers";
+import { BoardView } from "@/components/table/board-view";
+import { TableCoreGrid } from "@/components/table/grid";
+import { DocumentEditor } from "@/components/workspace/document";
+import { client } from "@/lib/api";
+import type { Row, Table, View } from "@/lib/workspace-rows";
+import { formatMessage } from "@/locales/format-message";
+import { chooseLocale } from "@/locales/locale-state";
+import { shellText as t, tableText as wt } from "@/locales/workspace";
+import { fieldHeaders, rowField, tableFixture } from "@/test/row-fixtures";
+
+afterEach(() => {
+  cleanup();
+  chooseLocale("");
+  vi.restoreAllMocks();
+});
+
+function makeRichTable(initialLayout: "table" | "board" | "timeline" | "calendar" | "gantt"): {
+  table: Table;
+  views: Record<string, View>;
+} {
+  const fields = [
+    { ...rowField("title", "Title", "text"), primary: true, fullTextEligible: true, fullTextSelected: true, operators: ["eq", "contains"] },
+    {
+      ...rowField("status", "Status", "select"),
+      config: {
+        options: [
+          { id: "todo", name: "Todo", color: "blue" },
+          { id: "done", name: "Done", color: "green" },
+        ],
+      },
+      operators: ["eq", "isEmpty"],
+    },
+    { ...rowField("start_date", "Start", "date"), config: { withTime: false }, sortable: true, operators: ["eq", "gte", "lte"] },
+    { ...rowField("end_date", "End", "date"), config: { withTime: false }, sortable: true, operators: ["eq", "gte", "lte"] },
+  ];
+  const baseView = {
+    fieldOrder: fields.map((f) => f.id),
+    hidden: [],
+    sort: [],
+    widths: {},
+  };
+  const vTable: View = {
+    ...tableFixture.defaultView,
+    view: { ...baseView, id: "v_table", name: "All", layout: "table" },
+    viewETag: "ve_table",
+    queryRev: "qr_table",
+  };
+  const vBoard: View = {
+    ...tableFixture.defaultView,
+    view: { ...baseView, id: "v_board", name: "Board", layout: "board", groupByFieldID: "status" },
+    viewETag: "ve_board",
+    queryRev: "qr_board",
+  };
+  const vTimeline: View = {
+    ...tableFixture.defaultView,
+    view: { ...baseView, id: "v_timeline", name: "Timeline", layout: "timeline", dateFieldID: "start_date" },
+    viewETag: "ve_timeline",
+    queryRev: "qr_timeline",
+  };
+  const vCalendar: View = {
+    ...tableFixture.defaultView,
+    view: { ...baseView, id: "v_calendar", name: "Calendar", layout: "calendar", dateFieldID: "start_date", calendarMode: "month" },
+    viewETag: "ve_calendar",
+    queryRev: "qr_calendar",
+  };
+  const vGantt: View = {
+    ...tableFixture.defaultView,
+    view: { ...baseView, id: "v_gantt", name: "Gantt", layout: "gantt", dateFieldID: "start_date", endDateFieldID: "end_date", ganttScale: "month", ganttRowMode: "all_rows" },
+    viewETag: "ve_gantt",
+    queryRev: "qr_gantt",
+  };
+  const map: Record<string, View> = {
+    v_table: vTable,
+    v_board: vBoard,
+    v_timeline: vTimeline,
+    v_calendar: vCalendar,
+    v_gantt: vGantt,
+  };
+  const chosen =
+    initialLayout === "table"
+      ? vTable
+      : initialLayout === "board"
+        ? vBoard
+        : initialLayout === "timeline"
+          ? vTimeline
+          : initialLayout === "calendar"
+            ? vCalendar
+            : vGantt;
+  const table: Table = {
+    ...tableFixture,
+    id: "tbl_rework",
+    name: "Projects",
+    path: "/Library/Projects",
+    primary: "title",
+    fullText: ["title"],
+    fields,
+    defaultView: chosen,
+    views: [vTable, vBoard, vTimeline, vCalendar, vGantt].map((item) => ({
+      id: item.view.id,
+      name: item.view.name,
+      viewETag: item.viewETag,
+      queryRev: item.queryRev,
+      isDefault: item.view.id === chosen.view.id,
+      status: "ready" as const,
+    })),
+  };
+  return { table, views: map };
+}
+
+describe("Dogfood Rework M2, M3, M4, M7, M8, S1", () => {
+  it("M2: ignores stale BoardView lane backfill response after filter changes", async () => {
+    chooseLocale("en");
+    const { table, views } = makeRichTable("board");
+    const boardView = views.v_board;
+
+    let resolveStaleBackfill: ((value: unknown) => void) | undefined;
+    let windowCall = 0;
+
+    vi.spyOn(client, "POST").mockImplementation((path, options) => {
+      const body = (options as { body?: { aggregate?: unknown[]; filter?: { field?: string; value?: string }; fields?: string[] } })?.body ?? {};
+      if (body.aggregate) {
+        const hasFilter = Boolean(body.filter);
+        return Promise.resolve(
+          ok({
+            kind: "aggregate",
+            tableID: table.id,
+            definitionETag: table.definitionETag,
+            items: hasFilter
+              ? [{ group: { status: "todo" }, count: 1 }]
+              : [
+                  { group: { status: "todo" }, count: 1 },
+                  { group: { status: "done" }, count: 2 },
+                ],
+            pagination: { has_more_before: false, has_more_after: false },
+          }),
+        );
+      }
+      if (String(path).endsWith("/rows/window")) {
+        windowCall += 1;
+        const fields = body.fields ?? table.fields.map((f) => f.id);
+        if (body.filter?.field === "status" && body.filter?.value === "done") {
+          return new Promise((resolve) => {
+            resolveStaleBackfill = resolve;
+          }) as never;
+        }
+        return Promise.resolve(
+          windowReply(
+            table,
+            fields,
+            [{ rowID: "r_todo_1", etag: "e1", values: { title: "Active Todo", status: "todo" } }],
+            { viewID: boardView.view.id, viewETag: boardView.viewETag, queryRev: boardView.queryRev, total: 1 },
+          ),
+        );
+      }
+      return Promise.resolve(ok({ items: [] }));
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <BoardView table={table} view={boardView} readOnly={false} onOpenRow={() => {}} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Active Todo");
+    await waitFor(() => expect(resolveStaleBackfill).toBeDefined());
+    expect(windowCall).toBeGreaterThanOrEqual(2);
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <BoardView
+          table={table}
+          view={boardView}
+          filter={{ field: "status", op: "eq", value: "todo" }}
+          readOnly={false}
+          onOpenRow={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      const doneLane = screen.getByRole("region", { name: "Done" });
+      expect(within(doneLane).getByText("0")).toBeTruthy();
+    });
+
+    await act(async () => {
+      resolveStaleBackfill?.(
+        windowReply(
+          table,
+          table.fields.map((f) => f.id),
+          [{ rowID: "r_stale_1", etag: "es1", values: { title: "Stale Done Card", status: "done" } }],
+          { viewID: boardView.view.id, viewETag: boardView.viewETag, queryRev: boardView.queryRev, total: 1 },
+        ),
+      );
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText("Stale Done Card")).toBeNull();
+    const doneLaneAfter = screen.getByRole("region", { name: "Done" });
+    expect(within(doneLaneAfter).getByText("0")).toBeTruthy();
+  });
+
+  it("M3: collapses Gantt topbar controls into compact popover on narrow 640px topbar while keeping view tabs visible", async () => {
+    chooseLocale("en");
+    const user = userEvent.setup();
+    const { table, views } = makeRichTable("gantt");
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.hasAttribute?.("data-table-topbar")) {
+        return { x: 0, y: 0, top: 0, left: 0, right: 640, bottom: 44, width: 640, height: 44, toJSON: () => ({}) } as DOMRect;
+      }
+      return origRect.call(this);
+    };
+
+    try {
+      vi.spyOn(client, "GET").mockImplementation(async (path, options) => {
+        if (String(path) === "/api/v1/workspace/tables/{id}") return ok(table);
+        const viewID = (options as { params?: { path?: { vid?: string } } })?.params?.path?.vid ?? "v_gantt";
+        return ok(views[viewID] ?? views.v_gantt);
+      });
+      vi.spyOn(client, "POST").mockImplementation(async (_path, options) => {
+        const body = (options as { body?: { fields?: string[] } })?.body ?? {};
+        return windowReply(
+          table,
+          body.fields ?? table.fields.map((f) => f.id),
+          [{ rowID: "r1", etag: "e1", values: { title: "Milestone A", start_date: "2026-12-01", end_date: "2026-12-10" } }],
+          { viewID: "v_gantt", viewETag: views.v_gantt.viewETag, queryRev: views.v_gantt.queryRev, total: 1 },
+        );
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { container } = render(
+        <QueryClientProvider client={qc}>
+          <TableCoreGrid
+            node={{ id: table.id, kind: "table", path: table.path }}
+            viewID="v_gantt"
+            viewETag={views.v_gantt.viewETag}
+          />
+        </QueryClientProvider>,
+      );
+
+      const topbar = await waitFor(() => {
+        const el = container.querySelector<HTMLElement>("[data-table-topbar]");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      const compactTrigger = await waitFor(() => {
+        const el = topbar.querySelector<HTMLButtonElement>("[data-gantt-compact-controls]");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+
+      expect(within(topbar).getByRole("tab", { name: "Gantt", selected: true })).toBeTruthy();
+      expect(within(topbar).getByRole("button", { name: wt("NewView") })).toBeTruthy();
+
+      await user.click(compactTrigger);
+      expect(await screen.findByRole("button", { name: wt("GanttScaleWeek") })).toBeTruthy();
+      expect(screen.getByRole("button", { name: wt("TodayButton") })).toBeTruthy();
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+    }
+  });
+
+  it("M4: displays whole-table total on Timeline and Calendar regardless of pagination or empty month, and filtered total when filtered", async () => {
+    chooseLocale("en");
+    const { table, views } = makeRichTable("timeline");
+    const timelineRows: Row[] = [
+      { rowID: "rt_1", etag: "et_1", values: { title: "Event 1", start_date: "2026-12-01" } },
+      { rowID: "rt_2", etag: "et_2", values: { title: "Event 2", start_date: "2026-12-02" } },
+    ];
+
+    vi.spyOn(client, "GET").mockImplementation(async (path, options) => {
+      if (String(path) === "/api/v1/workspace/tables/{id}") return ok(table);
+      const viewID = (options as { params?: { path?: { vid?: string } } })?.params?.path?.vid ?? "v_timeline";
+      return ok(views[viewID] ?? views.v_timeline);
+    });
+    vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
+      const body = (options as { body?: { aggregate?: unknown[]; filter?: unknown; fields?: string[] } })?.body ?? {};
+      if (body.aggregate) {
+        return ok({
+          kind: "aggregate",
+          tableID: table.id,
+          definitionETag: table.definitionETag,
+          items: [{ count: body.filter ? 4 : 1434 }],
+          pagination: { has_more_before: false, has_more_after: false },
+        });
+      }
+      const fields = body.fields ?? table.fields.map((f) => f.id);
+      if (String(path).endsWith("/rows/window")) {
+        return windowReply(table, fields, [], {
+          viewID: "v_calendar",
+          viewETag: views.v_calendar.viewETag,
+          queryRev: views.v_calendar.queryRev,
+          total: 0,
+        });
+      }
+      return ok({
+        kind: "rows",
+        tableID: table.id,
+        definitionETag: table.definitionETag,
+        fields: fieldHeaders(table, fields),
+        items: timelineRows,
+        pagination: { has_more_before: false, has_more_after: true, after_cursor: "cur_2" },
+      });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <TableCoreGrid
+          node={{ id: table.id, kind: "table", path: table.path }}
+          viewID="v_timeline"
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Event 1");
+    await waitFor(() => {
+      expect(container.querySelector("[data-table-status-bar]")?.textContent).toContain("1,434");
+    });
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("tab", { name: "Calendar" }));
+    await waitFor(() => {
+      expect(container.querySelector("[data-table-status-bar]")?.textContent).toContain("1,434");
+    });
+
+    await user.click(screen.getByRole("button", { name: wt("SearchTable") }));
+    const searchInput = screen.getByRole("textbox", { name: wt("SearchTable") });
+    await user.type(searchInput, "alpha");
+    await waitFor(() => {
+      expect(container.querySelector("[data-table-status-bar]")?.textContent).toContain(
+        formatMessage(wt("RecordCountFiltered"), { filtered: "4", total: "1,434" }),
+      );
+    });
+  });
+
+  it("M7: expands Board layout field selector inline inside the 300px View Settings popover without opening a second Dialog", async () => {
+    chooseLocale("en");
+    const user = userEvent.setup();
+    const { table, views } = makeRichTable("table");
+    const viewPatches: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(client, "GET").mockImplementation(async (path, options) => {
+      if (String(path) === "/api/v1/workspace/tables/{id}") return ok(table);
+      const viewID = (options as { params?: { path?: { vid?: string } } })?.params?.path?.vid ?? "v_table";
+      return ok(views[viewID] ?? views.v_table);
+    });
+    vi.spyOn(client, "POST").mockImplementation(async (_path, options) => {
+      const body = (options as { body?: { fields?: string[] } })?.body ?? {};
+      return windowReply(table, body.fields ?? table.fields.map((f) => f.id), [], {
+        viewID: "v_table",
+        viewETag: views.v_table.viewETag,
+        queryRev: views.v_table.queryRev,
+        total: 0,
+      });
+    });
+    vi.spyOn(client, "PATCH").mockImplementation(async (path, options) => {
+      if (String(path).includes("/views/")) {
+        const body = (options as { body: Record<string, unknown> }).body;
+        viewPatches.push(body);
+        return ok({
+          status: "committed",
+          committed: true,
+          requestID: body.requestID,
+          items: [{ nodeID: table.id, viewID: "v_table", viewETag: "ve_table_2", action: "updateView", status: "applied" }],
+        });
+      }
+      return ok({ status: "committed", committed: true, items: [] });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <TableCoreGrid
+          node={{ id: table.id, kind: "table", path: table.path }}
+          viewID="v_table"
+          viewETag={views.v_table.viewETag}
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole("grid");
+    await user.click(screen.getByRole("button", { name: wt("ViewSettings") }));
+    const popover = await screen.findByRole("dialog", { name: wt("ViewSettings") });
+
+    const layoutGroup = within(popover).getByRole("group", { name: wt("ViewLayout") });
+    await user.click(within(layoutGroup).getByRole("button", { name: wt("LayoutBoard") }));
+
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    const inlinePanel = popover.querySelector<HTMLElement>('[data-inline-layout-switch="board"]');
+    expect(inlinePanel).not.toBeNull();
+    expect(within(inlinePanel!).getByRole("combobox", { name: wt("GroupByField") })).toBeTruthy();
+
+    await user.click(within(inlinePanel!).getByRole("button", { name: wt("Confirm") }));
+    await waitFor(() => expect(viewPatches).toHaveLength(1));
+    expect(viewPatches[0]).toMatchObject({ layout: "board", groupByFieldID: "status" });
+  });
+
+  it("M8: shows record position and supports stepping when opening RowPeek from BoardView", async () => {
+    chooseLocale("en");
+    const user = userEvent.setup();
+    const { table, views } = makeRichTable("board");
+    const boardRows: Row[] = [
+      { rowID: "rb_1", etag: "eb1", values: { title: "Card One", status: "todo" } },
+      { rowID: "rb_2", etag: "eb2", values: { title: "Card Two", status: "done" } },
+    ];
+
+    vi.spyOn(client, "GET").mockImplementation(async (path, options) => {
+      if (String(path) === "/api/v1/workspace/tables/{id}") return ok(table);
+      const viewID = (options as { params?: { path?: { vid?: string } } })?.params?.path?.vid ?? "v_board";
+      return ok(views[viewID] ?? views.v_board);
+    });
+    vi.spyOn(client, "POST").mockImplementation(async (path, options) => {
+      const body = (options as { body?: { aggregate?: unknown[]; rows?: string[]; fields?: string[] } })?.body ?? {};
+      if (body.aggregate) {
+        return ok({
+          kind: "aggregate",
+          tableID: table.id,
+          definitionETag: table.definitionETag,
+          items: [
+            { group: { status: "todo" }, count: 1 },
+            { group: { status: "done" }, count: 1 },
+          ],
+          pagination: { has_more_before: false, has_more_after: false },
+        });
+      }
+      const fields = body.fields ?? table.fields.map((f) => f.id);
+      if (String(path).endsWith("/rows/window")) {
+        return windowReply(table, fields, boardRows, {
+          viewID: "v_board",
+          viewETag: views.v_board.viewETag,
+          queryRev: views.v_board.queryRev,
+          total: 2,
+        });
+      }
+      if (Array.isArray(body.rows)) {
+        return ok({
+          kind: "exact",
+          tableID: table.id,
+          definitionETag: table.definitionETag,
+          fields: fieldHeaders(table, fields),
+          items: body.rows.map((id) => ({
+            row: boardRows.find((row) => row.rowID === id) ?? boardRows[0],
+          })),
+        });
+      }
+      return ok({ items: [] });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <TableCoreGrid
+          node={{ id: table.id, kind: "table", path: table.path }}
+          viewID="v_board"
+          viewETag={views.v_board.viewETag}
+        />
+      </QueryClientProvider>,
+    );
+
+    const cardOne = await screen.findByText("Card One");
+    await user.click(cardOne);
+
+    const posEl = await waitFor(() => {
+      const el = container.querySelector("[data-record-position]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(posEl.textContent?.trim()).toBe("1 / 2");
+
+    const nextBtn = screen.getByRole("button", { name: wt("NextRow") });
+    expect(nextBtn.hasAttribute("disabled")).toBe(false);
+    await user.click(nextBtn);
+    await waitFor(() => {
+      expect(container.querySelector("[data-record-position]")?.textContent?.trim()).toBe("2 / 2");
+    });
+  });
+
+  it("S1: auto-grows Markdown document 2-line summary textarea immediately even when CSS.supports field-sizing is true", async () => {
+    chooseLocale("en");
+    const origCSS = globalThis.CSS;
+    Object.defineProperty(globalThis, "CSS", {
+      configurable: true,
+      value: { supports: () => true },
+    });
+    const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "scrollHeight");
+    Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", {
+      configurable: true,
+      get() {
+        return this.value.length > 20 ? 52 : 28;
+      },
+    });
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <DocumentEditor
+            initial={{
+              id: "doc_s1",
+              kind: "document",
+              path: "/Library/SummaryTest.md",
+              description: "First line of a two-line document summary that must not clip or show a scrollbar on initial load.",
+              content: "# Heading\nBody text",
+              etag: "etag-s1",
+            }}
+            loadedNodes={[]}
+            navigate={() => {}}
+            renderHeader={() => null}
+          />
+        </QueryClientProvider>,
+      );
+
+      const summary = screen.getByRole("textbox", { name: t("LibrarySummaryLabel") }) as HTMLTextAreaElement;
+      await waitFor(() => {
+        expect(summary.style.height).toBe("52px");
+      });
+
+      const toggleBtn = screen.getByRole("button", { name: t("DocMetaToggleCollapse") });
+      fireEvent.click(toggleBtn);
+      expect(screen.queryByRole("textbox", { name: t("LibrarySummaryLabel") })).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: t("DocMetaToggleExpand") }));
+      const reExpanded = screen.getByRole("textbox", { name: t("LibrarySummaryLabel") }) as HTMLTextAreaElement;
+      await waitFor(() => {
+        expect(reExpanded.style.height).toBe("52px");
+      });
+    } finally {
+      Object.defineProperty(globalThis, "CSS", { configurable: true, value: origCSS });
+      if (origScrollHeight) Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", origScrollHeight);
+      else Reflect.deleteProperty(HTMLTextAreaElement.prototype, "scrollHeight");
+    }
+  });
+});

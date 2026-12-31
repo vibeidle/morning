@@ -143,6 +143,7 @@ export function ViewTabs({
   const [rename, setRename] = useState<{ id: string; name: string }>();
   const [menuViewID, setMenuViewID] = useState<string>();
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
+  const [inlineSwitchLayout, setInlineSwitchLayout] = useState<Exclude<BuiltinViewLayout, "table" | "timeline">>();
   const [viewNameDraft, setViewNameDraft] = useState(view.view.name);
   const lastSubmittedNameRef = useRef<string>(view.view.name);
   const menuTriggerRef = useRef<HTMLElement | null>(null);
@@ -329,12 +330,51 @@ export function ViewTabs({
     setSwitchDialog({ target, layout });
   }
 
+  function buildSwitchLayoutPatch(
+    target: View,
+    layout: Exclude<BuiltinViewLayout, "table" | "timeline">,
+  ): LayoutPatch {
+    if (layout === "board") {
+      return { layout: "board", groupByFieldID: chosenGroupID };
+    }
+    if (layout === "calendar") {
+      return {
+        layout: "calendar",
+        dateFieldID: chosenDateID,
+        ...(chosenEndDateID ? { endDateFieldID: chosenEndDateID } : {}),
+        calendarMode: target.view.calendarMode || "month",
+      };
+    }
+    return {
+      layout: "gantt",
+      dateFieldID: chosenDateID,
+      ...(chosenEndDateID ? { endDateFieldID: chosenEndDateID } : {}),
+      ...(chosenGroupID ? { groupByFieldID: chosenGroupID } : {}),
+      ganttScale: target.view.ganttScale || "month",
+      ganttRowMode: target.view.ganttRowMode || "all_rows",
+    };
+  }
+
   const activeDialogLayout = switchDialog?.layout ?? createDialog;
   const activeDialogSpec = activeDialogLayout ? getViewTypeSpec(activeDialogLayout) : undefined;
   const dialogDisabled =
     tools.busy ||
     (activeDialogSpec?.groupByField === "required" && !chosenGroupID) ||
     (activeDialogSpec?.dateField === "required" && !chosenDateID);
+
+  const inlineSwitchSpec = inlineSwitchLayout ? getViewTypeSpec(inlineSwitchLayout) : undefined;
+  const inlineSwitchDisabled =
+    tools.busy ||
+    blockedLeave ||
+    (inlineSwitchSpec?.groupByField === "required" && !chosenGroupID) ||
+    (inlineSwitchSpec?.dateField === "required" && !chosenDateID);
+
+  function submitInlineSwitchLayout() {
+    if (!inlineSwitchLayout || inlineSwitchDisabled) return;
+    tools.patchView(buildSwitchLayoutPatch(view, inlineSwitchLayout), view);
+    setInlineSwitchLayout(undefined);
+    setViewSettingsOpen(false);
+  }
 
   function submitCreateLens() {
     if (!createDialog || dialogDisabled) return;
@@ -369,27 +409,7 @@ export function ViewTabs({
   function submitSwitchLayout() {
     if (!switchDialog || dialogDisabled || blockedLeave) return;
     const { target, layout } = switchDialog;
-    let patch: LayoutPatch;
-    if (layout === "board") {
-      patch = { layout: "board", groupByFieldID: chosenGroupID };
-    } else if (layout === "calendar") {
-      patch = {
-        layout: "calendar",
-        dateFieldID: chosenDateID,
-        ...(chosenEndDateID ? { endDateFieldID: chosenEndDateID } : {}),
-        calendarMode: target.view.calendarMode || "month",
-      };
-    } else {
-      patch = {
-        layout: "gantt",
-        dateFieldID: chosenDateID,
-        ...(chosenEndDateID ? { endDateFieldID: chosenEndDateID } : {}),
-        ...(chosenGroupID ? { groupByFieldID: chosenGroupID } : {}),
-        ganttScale: target.view.ganttScale || "month",
-        ganttRowMode: target.view.ganttRowMode || "all_rows",
-      };
-    }
-    tools.patchView(patch, target);
+    tools.patchView(buildSwitchLayoutPatch(target, layout), target);
     setSwitchDialog(undefined);
   }
 
@@ -427,7 +447,7 @@ export function ViewTabs({
     <>
       <div
         data-view-tabs-bar=""
-        className="flex h-full min-w-0 flex-1 items-center"
+        className="flex h-full min-w-[140px] flex-1 items-center overflow-hidden"
       >
         <div
           ref={strip}
@@ -499,10 +519,13 @@ export function ViewTabs({
                       <Popover
                         open={viewSettingsOpen}
                         onOpenChange={(open) => {
-                          if (!open) commitPopoverViewName();
-                          else {
+                          if (!open) {
+                            commitPopoverViewName();
+                            setInlineSwitchLayout(undefined);
+                          } else {
                             setViewNameDraft(view.view.name);
                             lastSubmittedNameRef.current = view.view.name;
+                            setInlineSwitchLayout(undefined);
                           }
                           setViewSettingsOpen(open);
                         }}
@@ -593,24 +616,29 @@ export function ViewTabs({
                                 {ORDERED_BUILTIN_TYPES.map((spec) => {
                                   const Icon = spec.icon;
                                   const isCurrent = view.view.layout === spec.layout;
+                                  const isPendingSwitch = inlineSwitchLayout === spec.layout;
+                                  const isHighlighted = inlineSwitchLayout ? isPendingSwitch : isCurrent;
                                   return (
                                     <button
                                       key={spec.layout}
                                       type="button"
-                                      aria-pressed={isCurrent}
+                                      aria-pressed={isHighlighted}
                                       disabled={tools.busy || blockedLeave}
                                       onClick={() => {
-                                        if (isCurrent) return;
+                                        if (isCurrent) {
+                                          setInlineSwitchLayout(undefined);
+                                          return;
+                                        }
                                         if (spec.layout === "table" || spec.layout === "timeline") {
+                                          setInlineSwitchLayout(undefined);
                                           tools.patchView({ layout: spec.layout }, view);
                                         } else {
-                                          pendingCloseActionRef.current = "switchLayout";
-                                          setViewSettingsOpen(false);
-                                          openSwitchLayout(view, spec.layout);
+                                          prepareLensFieldDefaults(spec.layout, view.view);
+                                          setInlineSwitchLayout(spec.layout);
                                         }
                                       }}
                                       className={`flex flex-col items-center gap-1 rounded-control px-1.5 py-2 text-xs transition-colors ${
-                                        isCurrent
+                                        isHighlighted
                                           ? "bg-selected font-medium text-foreground ring-1 ring-border"
                                           : "text-muted-foreground hover:bg-hover hover:text-foreground"
                                       } disabled:pointer-events-none disabled:opacity-45`}
@@ -622,6 +650,117 @@ export function ViewTabs({
                                 })}
                               </div>
                             </div>
+
+                            {inlineSwitchLayout && inlineSwitchSpec && (
+                              <div
+                                data-inline-layout-switch={inlineSwitchLayout}
+                                className="grid gap-2.5 rounded-control border border-border-subtle bg-muted/30 p-2.5"
+                              >
+                                {inlineSwitchSpec.groupByField === "required" &&
+                                  (selectFields.length === 0 ? (
+                                    <p className="text-xs text-muted-foreground">{wt("NoSelectFieldsForBoard")}</p>
+                                  ) : (
+                                    <div className="grid gap-1">
+                                      <span className="text-xs font-medium text-muted-foreground">{wt("GroupByField")}</span>
+                                      <TableSelect
+                                        aria-label={wt("GroupByField")}
+                                        size="sm"
+                                        value={chosenGroupID}
+                                        options={selectFields.map((field) => ({
+                                          value: field.id,
+                                          label: field.name,
+                                          icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                                        }))}
+                                        onChange={setChosenGroupID}
+                                      />
+                                    </div>
+                                  ))}
+                                {inlineSwitchSpec.dateField !== "forbidden" &&
+                                  (inlineSwitchSpec.dateField === "required" && dateFields.length === 0 ? (
+                                    <p className="text-xs text-muted-foreground">{wt("NoDateFieldsForView")}</p>
+                                  ) : (
+                                    <div className="grid gap-1">
+                                      <span className="text-xs font-medium text-muted-foreground">
+                                        {inlineSwitchSpec.endDateField !== "forbidden" ? wt("StartDateField") : wt("DateField")}
+                                      </span>
+                                      <TableSelect
+                                        aria-label={inlineSwitchSpec.endDateField !== "forbidden" ? wt("StartDateField") : wt("DateField")}
+                                        size="sm"
+                                        value={chosenDateID}
+                                        options={[
+                                          ...(inlineSwitchSpec.dateField === "optional"
+                                            ? [{ value: "", label: wt("DateFieldDefault") }]
+                                            : []),
+                                          ...dateFields.map((field) => ({
+                                            value: field.id,
+                                            label: field.name,
+                                            icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                                          })),
+                                        ]}
+                                        onChange={setChosenDateID}
+                                      />
+                                    </div>
+                                  ))}
+                                {inlineSwitchSpec.endDateField === "optional" && dateFields.length > 0 && (
+                                  <div className="grid gap-1">
+                                    <span className="text-xs font-medium text-muted-foreground">{wt("EndDateField")}</span>
+                                    <TableSelect
+                                      aria-label={wt("EndDateField")}
+                                      size="sm"
+                                      value={chosenEndDateID}
+                                      options={[
+                                        { value: "", label: wt("EndDateFieldNone") },
+                                        ...dateFields.map((field) => ({
+                                          value: field.id,
+                                          label: field.name,
+                                          icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                                        })),
+                                      ]}
+                                      onChange={setChosenEndDateID}
+                                    />
+                                  </div>
+                                )}
+                                {inlineSwitchSpec.groupByField === "optional" && selectFields.length > 0 && (
+                                  <div className="grid gap-1">
+                                    <span className="text-xs font-medium text-muted-foreground">{wt("GroupByField")}</span>
+                                    <TableSelect
+                                      aria-label={wt("GroupByField")}
+                                      size="sm"
+                                      value={chosenGroupID}
+                                      options={[
+                                        { value: "", label: wt("GroupByFieldNone") },
+                                        ...selectFields.map((field) => ({
+                                          value: field.id,
+                                          label: field.name,
+                                          icon: <FieldIcon kind={field.kind} className="size-3.5" />,
+                                        })),
+                                      ]}
+                                      onChange={setChosenGroupID}
+                                    />
+                                  </div>
+                                )}
+                                <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 px-2 text-xs"
+                                    onClick={() => setInlineSwitchLayout(undefined)}
+                                  >
+                                    {wt("Cancel")}
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    className="h-7 px-2.5 text-xs"
+                                    disabled={inlineSwitchDisabled}
+                                    onClick={submitInlineSwitchLayout}
+                                  >
+                                    {wt("Confirm")}
+                                  </Button>
+                                </div>
+                              </div>
+                            )}
 
                             <ViewSettingsFields
                               table={table}

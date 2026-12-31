@@ -385,7 +385,8 @@ export function RecordOpenPage({
         {...fieldLocation(field.id)}
         data-record-property={field.id}
         className={cn(
-          "grid min-h-8 items-center gap-2",
+          "grid items-center gap-2",
+          compact ? "min-h-7" : "min-h-8",
           showLabel
             ? compact
               ? "grid-cols-[76px_minmax(0,1fr)]"
@@ -397,7 +398,10 @@ export function RecordOpenPage({
       >
         {showLabel && (
           <div
-            className="flex h-8 min-w-0 flex-nowrap items-center gap-1.5 text-xs text-muted-foreground"
+            className={cn(
+              "flex min-w-0 flex-nowrap items-center gap-1.5 text-xs text-muted-foreground",
+              compact ? "h-7" : "h-8",
+            )}
             title={field.name}
           >
             {showFieldIcon && <FieldIcon kind={field.kind} primary={field.id === table.primary} className="size-3.5 shrink-0" />}

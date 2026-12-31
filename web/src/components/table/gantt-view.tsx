@@ -4,6 +4,7 @@ import { keepPreviousData, useInfiniteQuery, useQueryClient } from "@tanstack/re
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { CalendarPlus, ChevronDown, ChevronRight, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { client, errorMessage, type Schemas } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { requestID, type Receipt } from "@/lib/workspace";
@@ -97,6 +98,7 @@ export function GanttView({
   toolbarPortalContainer,
   onOpenRow,
   onTotalCountChange,
+  onRowIDsChange,
   onPersistPresentation,
 }: {
   table: Table;
@@ -107,6 +109,7 @@ export function GanttView({
   toolbarPortalContainer?: HTMLElement | null;
   onOpenRow: (rowID: string) => void;
   onTotalCountChange?: (count: number | undefined) => void;
+  onRowIDsChange?: (rowIDs: string[]) => void;
   onPatchView?: (patch: LayoutPatch) => void;
   onPersistPresentation?: (patch: ViewPresentationPatch) => void;
 }) {
@@ -118,6 +121,7 @@ export function GanttView({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [scrollLeft, setScrollLeft] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(900);
+  const [topbarWidth, setTopbarWidth] = useState(0);
   const [initialCentered, setInitialCentered] = useState(false);
   const [activeDrag, setActiveDrag] = useState<ActiveDrag>();
   const [mutatingRowID, setMutatingRowID] = useState<string>();
@@ -356,6 +360,28 @@ export function GanttView({
     [rowsQuery.data?.pages],
   );
   const totalRowCount = rowsQuery.data?.pages[0]?.total ?? rows.length;
+  useEffect(() => {
+    const topbar = toolbarPortalContainer?.closest<HTMLElement>("[data-table-topbar]");
+    if (!topbar) {
+      setTopbarWidth(0);
+      return;
+    }
+    const updateTopbar = () => {
+      const width = topbar.getBoundingClientRect().width || topbar.clientWidth;
+      setTopbarWidth(prev => (Math.abs(prev - width) < 1 ? prev : width));
+    };
+    updateTopbar();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateTopbar);
+    observer.observe(topbar);
+    return () => observer.disconnect();
+  }, [toolbarPortalContainer]);
+
+  const ganttRowIDs = useMemo(() => rows.map(row => row.rowID), [rows]);
+  useEffect(() => {
+    onRowIDsChange?.(ganttRowIDs);
+  }, [ganttRowIDs, onRowIDsChange]);
+
   const ganttReportedCount = rowsQuery.data ? totalRowCount : undefined;
   useEffect(() => {
     onTotalCountChange?.(ganttReportedCount);
@@ -627,7 +653,188 @@ export function GanttView({
   const fallbackHeight = renderedItems.at(-1) ? renderedItems.at(-1)!.start + renderedItems.at(-1)!.size : 0;
   const totalHeight = Math.max(rowVirtualizer.getTotalSize(), fallbackHeight, 200);
 
-  const controlsBar = (
+  const topbarTier: "full" | "medium" | "compact" = !toolbarPortalContainer || topbarWidth === 0 || topbarWidth >= 1160
+    ? "full"
+    : topbarWidth >= 760
+      ? "medium"
+      : "compact";
+
+  const controlsBar = topbarTier === "compact" ? (
+    <div className="flex shrink-0 items-center gap-1">
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            data-gantt-compact-controls=""
+            aria-label={wt("NewGanttView")}
+            className="h-7 shrink-0 gap-1 px-2 text-xs font-medium text-muted-foreground hover:text-foreground whitespace-nowrap"
+          >
+            <span>{wt(scaleLabelKey(scale))}</span>
+            <ChevronDown className="size-3 shrink-0" aria-hidden />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" sideOffset={6} className="w-[260px] p-2.5">
+          <div className="grid gap-2.5">
+            <div role="group" aria-label={wt("NewGanttView")} className="grid grid-cols-5 gap-0.5 rounded-control border bg-muted/30 p-0.5">
+              {SCALES.map(item => (
+                <Button
+                  key={item}
+                  type="button"
+                  size="sm"
+                  variant={scale === item ? "secondary" : "ghost"}
+                  aria-pressed={scale === item}
+                  className="h-6 px-1 text-xs"
+                  onClick={() => handleScaleChange(item)}
+                >
+                  {wt(scaleLabelKey(item))}
+                </Button>
+              ))}
+            </div>
+            <div role="group" aria-label={wt("GanttRowModeAll")} className="grid grid-cols-2 gap-0.5 rounded-control border bg-muted/30 p-0.5">
+              <Button
+                type="button"
+                size="sm"
+                variant={rowMode === "all_rows" ? "secondary" : "ghost"}
+                aria-pressed={rowMode === "all_rows"}
+                className="h-6 px-2 text-xs whitespace-nowrap"
+                onClick={() => handleRowModeChange("all_rows")}
+              >
+                {wt("GanttRowModeAll")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={rowMode === "visible_horizon" ? "secondary" : "ghost"}
+                aria-pressed={rowMode === "visible_horizon"}
+                className="h-6 px-2 text-xs whitespace-nowrap"
+                onClick={() => handleRowModeChange("visible_horizon")}
+              >
+                {wt("GanttRowModeVisible")}
+              </Button>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-xs whitespace-nowrap"
+                onClick={() => scrollToX(todayX)}
+              >
+                {wt("TodayButton")}
+              </Button>
+              {rows.length > 0 && (
+                <span data-testid="gantt-row-count" className="whitespace-nowrap text-xs text-muted-foreground tabular">
+                  {`${rows.length} / ${Math.max(totalRowCount, rows.length)}`}
+                </span>
+              )}
+            </div>
+            {rowsQuery.hasNextPage && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-gantt-load-more=""
+                disabled={rowsQuery.isFetchingNextPage}
+                className="h-7 w-full text-xs whitespace-nowrap"
+                onClick={() => void rowsQuery.fetchNextPage()}
+              >
+                {wt("LoadMoreCards")}
+              </Button>
+            )}
+          </div>
+        </PopoverContent>
+      </Popover>
+      <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle" />
+    </div>
+  ) : topbarTier === "medium" ? (
+    <div className="flex shrink-0 flex-nowrap items-center gap-1">
+      <div role="group" aria-label={wt("NewGanttView")} className="inline-flex shrink-0 rounded-control border bg-muted/30 p-0.5">
+        {SCALES.map(item => (
+          <Button
+            key={item}
+            type="button"
+            size="sm"
+            variant={scale === item ? "secondary" : "ghost"}
+            aria-pressed={scale === item}
+            className="h-6 px-1.5 text-xs"
+            onClick={() => handleScaleChange(item)}
+          >
+            {wt(scaleLabelKey(item))}
+          </Button>
+        ))}
+      </div>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        className="h-6 shrink-0 px-1.5 text-xs whitespace-nowrap"
+        onClick={() => scrollToX(todayX)}
+      >
+        {wt("TodayButton")}
+      </Button>
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            data-gantt-compact-controls=""
+            aria-label={wt("GanttRowModeAll")}
+            className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <ChevronDown className="size-3.5" aria-hidden />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" sideOffset={6} className="w-[240px] p-2.5">
+          <div className="grid gap-2">
+            <div role="group" aria-label={wt("GanttRowModeAll")} className="grid grid-cols-2 gap-0.5 rounded-control border bg-muted/30 p-0.5">
+              <Button
+                type="button"
+                size="sm"
+                variant={rowMode === "all_rows" ? "secondary" : "ghost"}
+                aria-pressed={rowMode === "all_rows"}
+                className="h-6 px-2 text-xs whitespace-nowrap"
+                onClick={() => handleRowModeChange("all_rows")}
+              >
+                {wt("GanttRowModeAll")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={rowMode === "visible_horizon" ? "secondary" : "ghost"}
+                aria-pressed={rowMode === "visible_horizon"}
+                className="h-6 px-2 text-xs whitespace-nowrap"
+                onClick={() => handleRowModeChange("visible_horizon")}
+              >
+                {wt("GanttRowModeVisible")}
+              </Button>
+            </div>
+            {rows.length > 0 && (
+              <span data-testid="gantt-row-count" className="text-xs text-muted-foreground tabular">
+                {`${rows.length} / ${Math.max(totalRowCount, rows.length)}`}
+              </span>
+            )}
+            {rowsQuery.hasNextPage && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-gantt-load-more=""
+                disabled={rowsQuery.isFetchingNextPage}
+                className="h-7 w-full text-xs whitespace-nowrap"
+                onClick={() => void rowsQuery.fetchNextPage()}
+              >
+                {wt("LoadMoreCards")}
+              </Button>
+            )}
+          </div>
+        </PopoverContent>
+      </Popover>
+      <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle" />
+    </div>
+  ) : (
     <div className={cn("flex shrink-0 items-center gap-1.5", toolbarPortalContainer ? "flex-nowrap" : "flex-wrap")}>
       <div role="group" aria-label={wt("NewGanttView")} className="inline-flex shrink-0 rounded-control border bg-muted/30 p-0.5">
         {SCALES.map(item => (

@@ -22,6 +22,11 @@ afterEach(() => {
 const ok = (data: unknown) =>
   ({ data: { code: "ok", data }, response: new Response(JSON.stringify({ code: "ok", data })) }) as never;
 
+const okText = (data: unknown) => {
+  const raw = JSON.stringify({ code: "ok", data });
+  return { data: raw, response: new Response(raw, { headers: { "content-type": "application/json" } }) } as never;
+};
+
 const LONG_CJK_PATH =
   "/客户成功部/华东区重点企业客户全生命周期管理与续约跟进台账/2026年度第四季度核心大客户主数据工作表";
 
@@ -75,7 +80,7 @@ describe("P0-D TableSettings 1160px center, real table.schema preview, and moder
     const user = userEvent.setup();
     const table = makeRealShapeTable();
     const callPayloads: Array<Record<string, unknown>> = [];
-    const schemaText = `${LONG_CJK_PATH} (${table.id}) primary=客户名称\n客户名称 (text) — 签约主体全称\n阶段状态 (select: Open, In Progress, Done)`;
+    const schemaText = `${LONG_CJK_PATH} (${table.id}) primary=客户名称\n- 客户名称#fld_1 (text) — 签约主体全称\n- 阶段状态#fld_3 (select: Open, In Progress, Done)`;
 
     vi.spyOn(client, "GET").mockImplementation(async (path) => {
       if (String(path) === "/api/v1/workspace/files") {
@@ -88,7 +93,7 @@ describe("P0-D TableSettings 1160px center, real table.schema preview, and moder
       const body = (options as { body: Record<string, unknown> }).body;
       if (String(path) === "/api/v1/call") {
         callPayloads.push(body);
-        return ok({
+        return okText({
           output: JSON.stringify({
             table: {
               id: table.id,
@@ -124,9 +129,13 @@ describe("P0-D TableSettings 1160px center, real table.schema preview, and moder
     expect(await dialog.findByText(formatMessage(wt("RecordCount"), { count: 42 }))).toBeTruthy();
 
     const preview = dialog.getByLabelText(wt("TableAgentSchemaPreview"));
-    await waitFor(() => expect(preview.textContent).toContain("阶段状态 (select: Open, In Progress, Done)"));
+    await waitFor(() => expect(preview.textContent).toContain("- 阶段状态#fld_3 (select: Open, In Progress, Done)"));
+    expect(preview.querySelector("[data-agent-schema-text]")?.textContent).toContain("- 客户名称#fld_1");
+    expect(preview.querySelector("[data-agent-schema-description]")?.textContent).toContain(table.description);
     expect(preview.textContent).toContain(LONG_CJK_PATH);
     expect(preview.textContent).toContain("KB");
+    expect(preview.textContent).not.toContain("{tokens}");
+    expect(preview.textContent).not.toContain("{count}");
 
     const missingBanner = dialogEl.querySelector("[data-agent-missing-desc-banner]");
     expect(missingBanner).not.toBeNull();
@@ -137,6 +146,8 @@ describe("P0-D TableSettings 1160px center, real table.schema preview, and moder
     expect(dialog.getByRole("tab", { name: new RegExp(wt("SettingsTabFields")) }).getAttribute("aria-selected")).toBe("true");
     const filterPill = dialogEl.querySelector("[data-missing-desc-filter]") as HTMLButtonElement;
     expect(filterPill.getAttribute("aria-pressed")).toBe("true");
+    expect(filterPill.textContent).toContain(formatMessage(wt("FieldsMissingDescFilter"), { count: 7 }));
+    expect(filterPill.textContent).not.toContain("{count}");
 
     const fieldRows = dialogEl.querySelectorAll("[data-field-row]");
     expect(fieldRows).toHaveLength(7);
@@ -248,7 +259,7 @@ describe("P0-E Column header menu and 340px right FieldSidePanel", () => {
 
     const otherColBtn = screen.getByRole("button", { name: `Amount · ${wt("FieldSettings")}` });
     await user.click(otherColBtn);
-    await user.click(within(await screen.findByRole("menu", { name: "Amount" })).getByRole("menuitem", { name: wt("EditProperty") }));
+    expect(screen.queryByRole("menu", { name: "Amount" })).toBeNull();
     expect(await screen.findByRole("complementary", { name: `${wt("EditProperty")}: Amount` })).toBeTruthy();
 
     const openRowBtn = document.querySelector("[data-open-row]") as HTMLElement;
@@ -265,5 +276,36 @@ describe("P0-E Column header menu and 340px right FieldSidePanel", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(document.querySelector("[data-field-side-panel]")).toBeNull());
     expect(document.activeElement).toBe(colHeaderBtn);
+  });
+
+  it("guards unsaved inline delete confirmation when clicking another column header while FieldSidePanel is open", async () => {
+    const user = userEvent.setup();
+    setupGrid([{ rowID: "r1", etag: "e1", values: { name: "Acme Corp", score: "88", amount: 120 } }]);
+    await screen.findByRole("gridcell", { name: "Name · r1" });
+
+    const scoreColBtn = screen.getByRole("button", { name: `Score · ${wt("FieldSettings")}` });
+    await user.click(scoreColBtn);
+    await user.click(within(await screen.findByRole("menu", { name: "Score" })).getByRole("menuitem", { name: wt("EditProperty") }));
+
+    const sidePanel = await screen.findByRole("complementary", { name: `${wt("EditProperty")}: Score` });
+    await user.click(within(sidePanel).getByRole("button", { name: wt("DeleteFieldConfirm") }));
+    await waitFor(() => expect(within(sidePanel).getByText(formatMessage(wt("DeleteFieldTitle"), { name: "Score" }))).toBeTruthy());
+
+    const amountColBtn = screen.getByRole("button", { name: `Amount · ${wt("FieldSettings")}` });
+    await user.click(amountColBtn);
+
+    const guard = sidePanel.querySelector("[data-field-switch-guard]") as HTMLElement;
+    expect(guard).not.toBeNull();
+    expect(guard.textContent).toContain("Amount");
+    expect(within(sidePanel).getByText(formatMessage(wt("DeleteFieldTitle"), { name: "Score" }))).toBeTruthy();
+
+    await user.click(within(guard).getByRole("button", { name: wt("FieldPanelKeepConfirming") }));
+    expect(sidePanel.querySelector("[data-field-switch-guard]")).toBeNull();
+    expect(screen.getByRole("complementary", { name: `${wt("EditProperty")}: Score` })).toBeTruthy();
+
+    await user.click(amountColBtn);
+    const guardAgain = sidePanel.querySelector("[data-field-switch-guard]") as HTMLElement;
+    await user.click(within(guardAgain).getByRole("button", { name: wt("FieldPanelDiscardAndSwitch") }));
+    expect(await screen.findByRole("complementary", { name: `${wt("EditProperty")}: Amount` })).toBeTruthy();
   });
 });

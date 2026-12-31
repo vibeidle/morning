@@ -353,6 +353,7 @@ describe("P0-C: single-row 44px topbar and unified 300px View Settings popover",
       expect(await screen.findByRole("button", { name: morePattern })).toBeTruthy();
     } finally {
       if (origClientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", origClientWidth);
+      else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
       HTMLElement.prototype.getBoundingClientRect = origRect;
     }
   });

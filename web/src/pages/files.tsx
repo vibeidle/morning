@@ -441,13 +441,16 @@ export default function FilesPage() {
         />
 
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          {!list.isPending && !list.error && (
-            <span data-files-count="" className="text-xs text-muted-foreground tabular whitespace-nowrap">
-              {list.items.length === 1
-                ? filesText.fileCountOne
-                : formatMessage(filesText.fileCount, { count: list.items.length })}
-            </span>
-          )}
+          {!list.isPending && !list.error && (() => {
+            const totalFiles = list.total ?? list.items.length;
+            return (
+              <span data-files-count="" className="text-xs text-muted-foreground tabular whitespace-nowrap">
+                {totalFiles === 1
+                  ? filesText.fileCountOne
+                  : formatMessage(filesText.fileCount, { count: totalFiles })}
+              </span>
+            );
+          })()}
           <div className="inline-flex shrink-0 items-center rounded-control bg-seg-track p-0.5">
             <button
               type="button"

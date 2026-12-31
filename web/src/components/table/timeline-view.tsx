@@ -54,12 +54,14 @@ export function TimelineView({
   filter,
   onOpenRow,
   onTotalCountChange,
+  onRowIDsChange,
 }: {
   table: Table;
   view: View;
   filter?: TableFilter;
   onOpenRow: (rowID: string) => void;
   onTotalCountChange?: (count: number | undefined) => void;
+  onRowIDsChange?: (rowIDs: string[]) => void;
 }) {
   const dateField = useMemo(() => resolveTimelineDateField(table, view), [table, view]);
 
@@ -134,6 +136,11 @@ export function TimelineView({
 
   const rows = useMemo(() => query.data?.pages.flatMap(page => page.items) ?? [], [query.data]);
   const refs = useMemo(() => mergeWorkspaceRefs(...(query.data?.pages.map(page => page.refs) ?? [])), [query.data]);
+  const timelineRowIDs = useMemo(() => rows.map(row => row.rowID), [rows]);
+  useEffect(() => {
+    onRowIDsChange?.(timelineRowIDs);
+  }, [onRowIDsChange, timelineRowIDs]);
+
   const timelineTotalCount = query.data ? (query.data.pages[0]?.total ?? rows.length) : undefined;
   useEffect(() => {
     onTotalCountChange?.(timelineTotalCount);

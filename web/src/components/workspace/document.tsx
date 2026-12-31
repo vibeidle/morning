@@ -128,10 +128,12 @@ export function DocumentEditor({
   const metaDescriptionRef = useRef(metaDescription);
   metaDescriptionRef.current = metaDescription;
   const metaDescTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const [metaCollapsed, setMetaCollapsed] = useState(false);
   useAutogrowTextarea(metaDescTextareaRef, metaDescription, {
-    enabled: Boolean(node.id),
+    enabled: Boolean(node.id) && !metaCollapsed,
     minHeight: 28,
     maxHeight: 160,
+    forceFallback: true,
   });
   useEffect(() => {
     if (lastMetaNodeIDRef.current !== node.id) {
@@ -180,7 +182,6 @@ export function DocumentEditor({
     );
   };
   const [findOpen, setFindOpen] = useState(false);
-  const [metaCollapsed, setMetaCollapsed] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findActiveIndex, setFindActiveIndex] = useState(0);
   const [findScrollTrigger, setFindScrollTrigger] = useState(0);

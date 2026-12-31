@@ -426,3 +426,48 @@ it("Wave 2: filters by URL source/channel, shows local disk notice, groups grid 
   expect(cardA?.querySelector(".bg-muted\\/35")).not.toBeNull();
   expect(document.querySelector('[data-file-id="file_b"]')?.getAttribute("data-hash-name")).toBeNull();
 });
+
+it("displays server total count in toolbar when total exceeds the first page item count", async () => {
+  vi.resetModules();
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", (media: string) => ({ media, matches: false, addEventListener() {}, removeEventListener() {} }));
+  const NativeRequest = Request;
+  vi.stubGlobal("Request", class extends NativeRequest {
+    constructor(input: RequestInfo | URL, init?: RequestInit) {
+      super(typeof input === "string" ? new URL(input, location.origin) : input, init);
+    }
+  });
+  const items = Array.from({ length: 10 }, (_, idx) => ({
+    id: `file_page_${idx}`,
+    name: `doc-${idx}.pdf`,
+    ext: ".pdf",
+    size: 1024,
+    mimeType: "application/pdf",
+    status: "success",
+    originKind: "local",
+    storageID: "sto_local",
+    createdAt: "2026-12-31T08:00:00Z",
+  }));
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (url.pathname === "/api/v1/me") return Response.json({ code: "ok", data: { kind: "apikey", apiKeyID: "admin", admin: true } });
+    if (url.pathname === "/api/v1/plugins") return Response.json({ code: "ok", data: { items: [] } });
+    if (url.pathname === "/api/v1/channels") return Response.json({ code: "ok", data: { items: [], pagination: {} } });
+    if (url.pathname === "/api/v1/storages") return Response.json({ code: "ok", data: { items: [], pagination: {} } });
+    if (url.pathname === "/api/v1/files" && req.method === "GET") {
+      return Response.json({ code: "ok", data: { items, total: 105, pagination: { has_more_after: true, next_cursor: "c_2" } } });
+    }
+    return Response.json({ code: "ok", data: {} });
+  });
+
+  window.history.replaceState(null, "", "/uploads");
+  document.body.innerHTML = '<div id="root"></div>';
+  await act(async () => { await import("../main"); });
+
+  await screen.findByText("doc-0.pdf");
+  expect(document.querySelector("[data-files-count]")?.textContent).toBe(
+    formatMessage(filesText.fileCount, { count: 105 }),
+  );
+});

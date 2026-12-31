@@ -598,6 +598,7 @@ export function BoardView({
   onOpenRow,
   onCreateInLane,
   onTotalCountChange,
+  onRowIDsChange,
 }: {
   table: Table;
   view: View;
@@ -606,6 +607,7 @@ export function BoardView({
   onOpenRow: (rowID: string) => void;
   onCreateInLane?: (initialValues: Record<string, unknown>) => void;
   onTotalCountChange?: (count: number | undefined) => void;
+  onRowIDsChange?: (rowIDs: string[]) => void;
   onPersistPresentation?: (patch: ViewPresentationPatch) => void;
 }) {
   useLocale();
@@ -615,6 +617,8 @@ export function BoardView({
   const [moveError, setMoveError] = useState<WorkspaceNotice>();
   const [extraByLane, setExtraByLane] = useState<Record<string, { rows: Row[]; refs: WorkspaceRefs; nextOffset?: number; hasMore: boolean; loading: boolean }>>({});
   const autoBackfilledLanesRef = useRef(new Set<string>());
+  const queryEpochRef = useRef(0);
+  const laneControllersRef = useRef(new Map<string, AbortController>());
 
   const groupField = useMemo(
     () => table.fields.find(field => field.id === view.view.groupByFieldID && field.kind === "select" && !field.config.multiple),
@@ -693,8 +697,20 @@ export function BoardView({
   const fieldsKey = useMemo(() => cardFieldIDs.join(","), [cardFieldIDs]);
 
   useEffect(() => {
+    queryEpochRef.current += 1;
+    for (const controller of laneControllersRef.current.values()) {
+      controller.abort();
+    }
+    laneControllersRef.current.clear();
     setExtraByLane({});
     autoBackfilledLanesRef.current.clear();
+    return () => {
+      queryEpochRef.current += 1;
+      for (const controller of laneControllersRef.current.values()) {
+        controller.abort();
+      }
+      laneControllersRef.current.clear();
+    };
   }, [table.id, view.queryRev, filterKey, sortKey, table.definitionETag]);
 
   const batchQuery = useQuery({
@@ -787,6 +803,10 @@ export function BoardView({
 
   const loadMoreForLane = useCallback(async (lane: LaneSpec) => {
     if (!groupField) return;
+    const epoch = queryEpochRef.current;
+    laneControllersRef.current.get(lane.id)?.abort();
+    const controller = new AbortController();
+    laneControllersRef.current.set(lane.id, controller);
     const current = extraByLane[lane.id];
     const baseRows = bucketedByLane.get(lane.id) ?? [];
     const offset = current?.nextOffset ?? baseRows.length;
@@ -801,15 +821,25 @@ export function BoardView({
       },
     }));
     try {
-      const win = await readRowsWindow(table, undefined, {
-        filter: lane.filter,
-        ...(view.view.sort.length ? { sort: view.view.sort } : {}),
-        fields: cardFieldIDs,
-        offset,
-        limit: 50,
-        includeRefs: true,
-      });
+      const win = await readRowsWindow(
+        table,
+        undefined,
+        {
+          filter: lane.filter,
+          ...(view.view.sort.length ? { sort: view.view.sort } : {}),
+          fields: cardFieldIDs,
+          offset,
+          limit: 50,
+          includeRefs: true,
+        },
+        controller.signal,
+      );
+      if (queryEpochRef.current !== epoch || controller.signal.aborted) return;
+      if (laneControllersRef.current.get(lane.id) === controller) {
+        laneControllersRef.current.delete(lane.id);
+      }
       setExtraByLane(prev => {
+        if (queryEpochRef.current !== epoch || controller.signal.aborted) return prev;
         const existing = prev[lane.id];
         const seen = new Set([
           ...baseRows.map(r => r.rowID),
@@ -828,18 +858,51 @@ export function BoardView({
         };
       });
     } catch {
-      setExtraByLane(prev => ({
-        ...prev,
-        [lane.id]: {
-          rows: prev[lane.id]?.rows ?? [],
-          refs: prev[lane.id]?.refs ?? {},
-          nextOffset: prev[lane.id]?.nextOffset,
-          hasMore: prev[lane.id]?.hasMore ?? false,
-          loading: false,
-        },
-      }));
+      if (laneControllersRef.current.get(lane.id) === controller) {
+        laneControllersRef.current.delete(lane.id);
+      }
+      if (queryEpochRef.current !== epoch || controller.signal.aborted) return;
+      setExtraByLane(prev => {
+        if (queryEpochRef.current !== epoch || controller.signal.aborted) return prev;
+        return {
+          ...prev,
+          [lane.id]: {
+            rows: prev[lane.id]?.rows ?? [],
+            refs: prev[lane.id]?.refs ?? {},
+            nextOffset: prev[lane.id]?.nextOffset,
+            hasMore: prev[lane.id]?.hasMore ?? false,
+            loading: false,
+          },
+        };
+      });
     }
   }, [bucketedByLane, cardFieldIDs, extraByLane, groupField, table, view.view.sort]);
+
+  const orderedBoardRowIDs = useMemo(() => {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const lane of lanes) {
+      const baseRows = bucketedByLane.get(lane.id) ?? [];
+      const extraRows = extraByLane[lane.id]?.rows ?? [];
+      for (const row of baseRows) {
+        if (!seen.has(row.rowID)) {
+          seen.add(row.rowID);
+          ids.push(row.rowID);
+        }
+      }
+      for (const row of extraRows) {
+        if (!seen.has(row.rowID)) {
+          seen.add(row.rowID);
+          ids.push(row.rowID);
+        }
+      }
+    }
+    return ids;
+  }, [bucketedByLane, extraByLane, lanes]);
+
+  useEffect(() => {
+    onRowIDsChange?.(orderedBoardRowIDs);
+  }, [onRowIDsChange, orderedBoardRowIDs]);
 
   useEffect(() => {
     if (isLegacyMode || !batchQuery.isSuccess || !countsQuery.isSuccess) return;

@@ -253,7 +253,7 @@ test("edits a Milkdown document, toggles Markdown source, persists across reload
 
   await page.getByRole("button", { name: labels.ShellPageActions, exact: true }).click();
   await page.getByRole("menuitem", { name: labels.ViewMarkdownSource, exact: true }).click();
-  await expect(page.locator("textarea")).toHaveValue(/Persisted visual edit\./);
+  await expect(page.getByRole("textbox", { name: "Document", exact: true })).toHaveValue(/Persisted visual edit\./);
 
   await page.getByRole("button", { name: labels.ShellPageActions, exact: true }).click();
   await page.getByRole("menuitem", { name: labels.VisualEditor, exact: true }).click();
@@ -402,7 +402,7 @@ test("supports multi-view table row CRUD, duplicate, peek-to-full-page, select f
   const sortPicker = page.getByRole("combobox", { name: "Add sort" });
   await sortPicker.click();
   await page.getByRole("option", { name: "Estimate", exact: true }).click();
-  await page.getByRole("button", { name: "Descending", exact: true }).click();
+  await page.getByRole("button", { name: "9 → 1", exact: true }).click();
   await page.keyboard.press("Escape");
 
   const visibleNames = async () => grid.getByRole("gridcell", { name: /^Name · / }).locator("[data-cell-value]").allTextContents();

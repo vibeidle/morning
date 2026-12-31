@@ -106,6 +106,7 @@ export function CalendarView({
   toolbarPortalContainer,
   onOpenRow,
   onTotalCountChange,
+  onRowIDsChange,
   onPersistPresentation,
 }: {
   table: Table;
@@ -116,6 +117,7 @@ export function CalendarView({
   toolbarPortalContainer?: HTMLElement | null;
   onOpenRow: (rowID: string) => void;
   onTotalCountChange?: (count: number | undefined) => void;
+  onRowIDsChange?: (rowIDs: string[]) => void;
   onPatchView?: (patch: LayoutPatch) => void;
   onPersistPresentation?: (patch: ViewPresentationPatch) => void;
 }) {
@@ -284,6 +286,28 @@ export function CalendarView({
     () => mergeWorkspaceRefs(...(undatedQuery.data?.pages.map(page => page.refs) ?? [])),
     [undatedQuery.data?.pages],
   );
+
+  const calendarRowIDs = useMemo(() => {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const row of scheduledRows) {
+      if (!seen.has(row.rowID)) {
+        seen.add(row.rowID);
+        ids.push(row.rowID);
+      }
+    }
+    for (const row of undatedRows) {
+      if (!seen.has(row.rowID)) {
+        seen.add(row.rowID);
+        ids.push(row.rowID);
+      }
+    }
+    return ids;
+  }, [scheduledRows, undatedRows]);
+
+  useEffect(() => {
+    onRowIDsChange?.(calendarRowIDs);
+  }, [calendarRowIDs, onRowIDsChange]);
 
   const calendarTotalCount = useMemo(() => {
     if (!eventsQuery.data && !undatedQuery.data) return undefined;

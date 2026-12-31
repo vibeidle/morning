@@ -70,25 +70,50 @@ type SchemaCallPage = {
     rowCount?: number;
   };
   text?: string;
+  rawOutputBytes?: number;
 };
 
 function extractSchemaCallPage(raw: unknown): SchemaCallPage | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const record = raw as Record<string, unknown>;
+  let root: unknown = raw;
+  if (typeof root === "string") {
+    const trimmed = root.trim();
+    if (!trimmed) return undefined;
+    try {
+      root = JSON.parse(trimmed) as unknown;
+    } catch {
+      return { text: trimmed, rawOutputBytes: new TextEncoder().encode(trimmed).length };
+    }
+  }
+  if (!root || typeof root !== "object") return undefined;
+  const record = root as Record<string, unknown>;
   const nested = record.data && typeof record.data === "object"
     ? (record.data as Record<string, unknown>)
     : record;
-  if (typeof nested.text === "string") return nested as SchemaCallPage;
+  if (typeof nested.text === "string") {
+    const page = nested as SchemaCallPage;
+    return {
+      ...page,
+      rawOutputBytes: new TextEncoder().encode(JSON.stringify(nested)).length,
+    };
+  }
   const output = nested.output;
   if (typeof output === "string" && output.trim()) {
+    const rawOutputBytes = new TextEncoder().encode(output).length;
     try {
       const parsed = JSON.parse(output) as unknown;
-      if (parsed && typeof parsed === "object") return parsed as SchemaCallPage;
+      if (parsed && typeof parsed === "object") {
+        return { ...(parsed as SchemaCallPage), rawOutputBytes };
+      }
     } catch {
-      return { text: output };
+      return { text: output, rawOutputBytes };
     }
   }
-  if (output && typeof output === "object") return output as SchemaCallPage;
+  if (output && typeof output === "object") {
+    return {
+      ...(output as SchemaCallPage),
+      rawOutputBytes: new TextEncoder().encode(JSON.stringify(output)).length,
+    };
+  }
   return undefined;
 }
 
@@ -123,33 +148,13 @@ function renderLiveSchemaPreview(
   table: Table,
   effectiveName: string,
   effectiveDescription: string,
-  serverDescription: string,
   effectivePrimary: string | null,
 ): string {
   const baseText = schemaPage?.text?.trim();
-  if (!baseText) {
-    return buildFallbackSchemaText(table, effectiveName, effectiveDescription, effectivePrimary);
+  if (baseText) {
+    return baseText;
   }
-  const liveDesc = effectiveDescription.trim();
-  const prevDesc = (schemaPage?.table?.description ?? serverDescription).trim();
-  if (liveDesc && liveDesc !== prevDesc) {
-    if (prevDesc && baseText.includes(prevDesc)) {
-      return baseText.replace(prevDesc, liveDesc);
-    }
-    const newlineIndex = baseText.indexOf("\n");
-    if (newlineIndex > 0) {
-      return `${baseText.slice(0, newlineIndex)}\n${liveDesc}\n${baseText.slice(newlineIndex + 1)}`;
-    }
-    return `${baseText}\n${liveDesc}`;
-  }
-  if (liveDesc && !baseText.includes(liveDesc)) {
-    const newlineIndex = baseText.indexOf("\n");
-    if (newlineIndex > 0) {
-      return `${baseText.slice(0, newlineIndex)}\n${liveDesc}\n${baseText.slice(newlineIndex + 1)}`;
-    }
-    return `${baseText}\n${liveDesc}`;
-  }
-  return baseText;
+  return buildFallbackSchemaText(table, effectiveName, effectiveDescription, effectivePrimary);
 }
 
 function autoIndexPriorityKey(priority: number): "AutoIndexPriorityMatch" | "AutoIndexPriorityMessage" | "AutoIndexPriorityView" {
@@ -522,18 +527,21 @@ export function TableSettings({
         table,
         effectiveName,
         effectiveDescription,
-        serverDescription,
         effectivePrimary,
       ),
-    [effectiveDescription, effectiveName, effectivePrimary, schemaPage, serverDescription, table],
+    [effectiveDescription, effectiveName, effectivePrimary, schemaPage, table],
   );
 
-  const previewBytes = useMemo(
-    () => new TextEncoder().encode(renderedSchemaText).length,
-    [renderedSchemaText],
-  );
+  const previewBytes = useMemo(() => {
+    if (schemaPage?.rawOutputBytes && schemaPage.rawOutputBytes > 0) {
+      const prevDescBytes = new TextEncoder().encode((schemaPage.table?.description ?? serverDescription).trim()).length;
+      const liveDescBytes = new TextEncoder().encode(effectiveDescription.trim()).length;
+      return Math.max(1, schemaPage.rawOutputBytes - prevDescBytes + liveDescBytes);
+    }
+    return new TextEncoder().encode(renderedSchemaText).length;
+  }, [effectiveDescription, renderedSchemaText, schemaPage, serverDescription]);
   const previewKB = (previewBytes / 1024).toFixed(1);
-  const previewTokens = Math.max(1, Math.ceil(renderedSchemaText.length / 2.8));
+  const previewTokens = Math.max(1, Math.ceil(previewBytes / 4));
 
   const resolvedRowCount =
     typeof schemaPage?.table?.rowCount === "number"
@@ -1249,7 +1257,7 @@ export function TableSettings({
                         </div>
                         <div className="flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums text-muted-foreground">
                           <span className="rounded-pill border border-border-subtle bg-background px-1.5 py-0.5">
-                            {formatMessage(wt("AgentSchemaTokenEstimate"), { count: previewTokens })}
+                            {formatMessage(wt("AgentSchemaTokenEstimate"), { tokens: previewTokens })}
                           </span>
                           <span className="rounded-pill border border-border-subtle bg-background px-1.5 py-0.5">
                             {formatMessage(wt("AgentSchemaSizeEstimate"), { kb: previewKB })}
@@ -1268,6 +1276,14 @@ export function TableSettings({
                           >
                             {table.path}
                           </div>
+                          {effectiveDescription.trim() && (
+                            <p
+                              data-agent-schema-description=""
+                              className="mt-1.5 break-words whitespace-pre-wrap text-[11px] leading-4 text-muted-foreground"
+                            >
+                              {effectiveDescription.trim()}
+                            </p>
+                          )}
                         </div>
                         <pre
                           data-agent-schema-text=""
@@ -1348,14 +1364,13 @@ export function TableSettings({
                         aria-pressed={onlyMissingDesc}
                         onClick={() => setOnlyMissingDesc((current) => !current)}
                         className={cn(
-                          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control border px-2.5 text-xs font-medium transition-colors",
+                          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control border px-2.5 text-xs font-medium tabular-nums transition-colors",
                           onlyMissingDesc
                             ? "border-primary/50 bg-primary/10 text-primary"
                             : "border-border-subtle bg-background text-muted-foreground hover:bg-hover hover:text-foreground",
                         )}
                       >
-                        <span>{wt("FieldsMissingDescFilter")}</span>
-                        <span className="font-mono text-[11px] tabular-nums">{missingDescFields.length}</span>
+                        <span>{formatMessage(wt("FieldsMissingDescFilter"), { count: missingDescFields.length })}</span>
                       </button>
                       <NewFieldPopover
                         table={table}

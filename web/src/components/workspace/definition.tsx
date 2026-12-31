@@ -989,6 +989,10 @@ export function FieldSidePanel({
   rowsKey,
   returnFocusEl,
   onNavigateToSearchIndex,
+  pendingSwitchField,
+  onConfirmPendingSwitch,
+  onCancelPendingSwitch,
+  onInlineConfirmStateChange,
 }: {
   table: Table;
   view?: View;
@@ -997,6 +1001,10 @@ export function FieldSidePanel({
   rowsKey: string | number;
   returnFocusEl?: HTMLElement;
   onNavigateToSearchIndex?: () => void;
+  pendingSwitchField?: { id: string; name: string; anchor?: HTMLElement };
+  onConfirmPendingSwitch?: () => void;
+  onCancelPendingSwitch?: () => void;
+  onInlineConfirmStateChange?: (active: boolean) => void;
 }) {
   const [pendingCount, setPendingCount] = useState(0);
   const [hasInlineConfirm, setHasInlineConfirm] = useState(false);
@@ -1040,6 +1048,17 @@ export function FieldSidePanel({
     setHasInlineConfirm(false);
     panelRef.current?.focus({ preventScroll: true });
   }, [field.id]);
+
+  useEffect(() => {
+    onInlineConfirmStateChange?.(hasInlineConfirm);
+  }, [hasInlineConfirm, onInlineConfirmStateChange]);
+
+  useEffect(
+    () => () => {
+      onInlineConfirmStateChange?.(false);
+    },
+    [onInlineConfirmStateChange],
+  );
 
   const closeAndRestoreFocus = useCallback(() => {
     const target = returnFocusEl;
@@ -1131,6 +1150,37 @@ export function FieldSidePanel({
           </Button>
         </div>
       </div>
+      {pendingSwitchField && (
+        <div
+          role="alert"
+          data-field-switch-guard=""
+          className="shrink-0 space-y-2 border-b border-warning/35 bg-warning-soft/50 px-4 py-2.5 text-xs"
+        >
+          <p className="text-foreground">
+            {formatMessage(wt("FieldPanelSwitchGuard"), { name: pendingSwitchField.name })}
+          </p>
+          <div className="flex items-center justify-end gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-xs"
+              onClick={onCancelPendingSwitch}
+            >
+              {wt("FieldPanelKeepConfirming")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              className="h-7 px-2 text-xs"
+              onClick={onConfirmPendingSwitch}
+            >
+              {wt("FieldPanelDiscardAndSwitch")}
+            </Button>
+          </div>
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         <FieldConfigForm
           key={field.id}

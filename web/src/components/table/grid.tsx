@@ -27,7 +27,7 @@ import { isPrimaryModifier } from "@/lib/platform";
 import { object, parentPath, readOnly, requestID, type Receipt, type WorkspaceNode } from "@/lib/workspace";
 import { workspaceKeys } from "@/lib/workspace-listing";
 import { captionToWorkspaceRefs, emptyWorkspaceRefs, mergeWorkspaceRefs, RefsProvider, type WorkspaceRefs } from "@/lib/workspace-refs";
-import { admitView, exactNumber, readDetails, readExactMany, readRows, readTable, readView, referenceKind, rowTitle, sameCell, visibleFields, WorkspaceReadMismatch, WorkspaceRowVersionMismatch, type FieldInfo, type Row, type Table, type Update, type View } from "@/lib/workspace-rows";
+import { admitView, exactNumber, readDetails, readExactMany, readRows, readStats, readTable, readView, referenceKind, rowTitle, sameCell, visibleFields, WorkspaceReadMismatch, WorkspaceRowVersionMismatch, type FieldInfo, type Row, type Table, type Update, type View } from "@/lib/workspace-rows";
 import { copyTSV, formatPasteError, PasteError, planPaste, type PasteErrorDetail } from "@/lib/workspace-clipboard";
 import { combineTableFilters, completeOptions, kinds, moveBefore, normalizeSchemaName, type Kind, type OptionOp } from "@/lib/workspace-fields";
 import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
@@ -582,9 +582,16 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   const [createDrawerInitialValues, setCreateDrawerInitialValues] = useState<Record<string, unknown> | undefined>(undefined);
   const [viewToolbarRightSlot, setViewToolbarRightSlot] = useState<HTMLDivElement | null>(null);
   const [nonTableTotalCount, setNonTableTotalCount] = useState<number | undefined>(undefined);
+  const [nonTableRowIDs, setNonTableRowIDs] = useState<string[]>([]);
+  const fieldPanelHasConfirmRef = useRef(false);
+  const [pendingFieldSwitch, setPendingFieldSwitch] = useState<{ id: string; name: string; anchor?: HTMLElement }>();
   useEffect(() => {
     setNonTableTotalCount(undefined);
+    setNonTableRowIDs([]);
   }, [view.view.layout, view.view.id, view.queryRev]);
+  useEffect(() => {
+    setPendingFieldSwitch(undefined);
+  }, [tools.panel?.mode, tools.panel?.id]);
   const addRecordButtonRef = useRef<HTMLButtonElement>(null);
   const [search, setSearch] = useState("");
   const [searchQueryState, setSearchQueryState] = useState<{ query: string; revision: number }>({ query: "", revision: 0 });
@@ -809,17 +816,90 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   const matchedRows = useMemo(() => (searchUnmatchable ? [] : storeMatchedRows), [searchUnmatchable, storeMatchedRows]);
   const count = searchUnmatchable ? 0 : storeCount;
   const hasActiveFilter = Boolean(view.view.filter || effectiveTableFilter || searchUnmatchable);
+  const effectiveFullFilterKey = useMemo(() => JSON.stringify(effectiveFullFilter ?? null), [effectiveFullFilter]);
   const [unfilteredTableTotal, setUnfilteredTableTotal] = useState<number | undefined>(() => nodeItemCount);
   useEffect(() => {
     if (typeof nodeItemCount === "number") {
       setUnfilteredTableTotal(nodeItemCount);
     }
   }, [nodeItemCount]);
+  const needsWholeTableStats = !preview && (layout === "timeline" || layout === "calendar");
+  const wholeTableCountQuery = useQuery({
+    queryKey: [...tableKeys.statsPrefix(table.id), "whole-table-total", view.queryRev, table.definitionETag],
+    enabled: needsWholeTableStats,
+    queryFn: ({ signal }) =>
+      readStats(
+        table,
+        { aggregate: [{ name: "count", op: "count" }] },
+        signal,
+      ),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const wholeTableStatsCount = useMemo(() => {
+    const items = wholeTableCountQuery.data?.items;
+    if (!items) return undefined;
+    if (items.length === 0) return 0;
+    let total = 0;
+    let seenNumeric = false;
+    for (const item of items) {
+      if (typeof item.count === "number") {
+        total += item.count;
+        seenNumeric = true;
+      }
+    }
+    return seenNumeric ? total : undefined;
+  }, [wholeTableCountQuery.data]);
+  const filteredNonTableCountQuery = useQuery({
+    queryKey: [...tableKeys.statsPrefix(table.id), "filtered-total", view.queryRev, effectiveFullFilterKey, table.definitionETag],
+    enabled: needsWholeTableStats && hasActiveFilter && !searchUnmatchable,
+    queryFn: ({ signal }) =>
+      readStats(
+        table,
+        {
+          aggregate: [{ name: "count", op: "count" }],
+          ...(effectiveFullFilter ? { filter: effectiveFullFilter } : {}),
+        },
+        signal,
+      ),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const filteredNonTableStatsCount = useMemo(() => {
+    const items = filteredNonTableCountQuery.data?.items;
+    if (!items) return undefined;
+    if (items.length === 0) return 0;
+    let total = 0;
+    let seenNumeric = false;
+    for (const item of items) {
+      if (typeof item.count === "number") {
+        total += item.count;
+        seenNumeric = true;
+      }
+    }
+    return seenNumeric ? total : undefined;
+  }, [filteredNonTableCountQuery.data]);
+  useEffect(() => {
+    if (wholeTableStatsCount !== undefined) {
+      setUnfilteredTableTotal(wholeTableStatsCount);
+    }
+  }, [wholeTableStatsCount]);
   useEffect(() => {
     if (!hasActiveFilter && skeleton.isSuccess) {
       setUnfilteredTableTotal(count);
     }
   }, [count, hasActiveFilter, skeleton.isSuccess]);
+  const effectiveUnfilteredTotal = wholeTableStatsCount ?? unfilteredTableTotal;
+  const activeStatusCount =
+    layout === "table"
+      ? count
+      : layout === "timeline" || layout === "calendar"
+        ? hasActiveFilter
+          ? searchUnmatchable
+            ? 0
+            : (filteredNonTableStatsCount ?? nonTableTotalCount)
+          : (effectiveUnfilteredTotal ?? nonTableTotalCount)
+        : (nonTableTotalCount ?? effectiveUnfilteredTotal);
   useEffect(() => {
     if (skeleton.isSuccess) onTotalChange?.(count);
   }, [count, onTotalChange, skeleton.isSuccess]);
@@ -2883,8 +2963,8 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
     mode={activePeekMode}
     onModeChange={next => setPeekModeOverride(next)}
     navigation={{
-      rowIDs: loadedRows.map(row => row.rowID),
-      totalCount: layout === "table" ? (count > 0 ? count : unfilteredTableTotal) : (nonTableTotalCount ?? unfilteredTableTotal),
+      rowIDs: layout === "table" ? loadedRows.map(row => row.rowID) : nonTableRowIDs,
+      totalCount: layout === "table" ? (count > 0 ? count : effectiveUnfilteredTotal) : activeStatusCount,
       onClose: () => { if (!deletingPeek) { setPeekModeOverride(undefined); closePeek(); } },
       onFullPage: openRow && (() => { setPeekModeOverride(undefined); dispatch({ type: "closePeek" }); openRow(activePeekID); }),
       navigate: movePeek,
@@ -3359,6 +3439,23 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   );
   const currentPreviewFile = attachmentPreview ? activePreviewFiles[attachmentPreview.index] : undefined;
 
+  const handleInlineConfirmStateChange = useCallback((active: boolean) => {
+    fieldPanelHasConfirmRef.current = active;
+  }, []);
+  const handleColumnHeaderClick = useCallback((field: FieldInfo, anchor: HTMLElement) => {
+    if (tools.panel?.mode === "FieldSettings") {
+      if (field.id === tools.panel.id) return;
+      if (fieldPanelHasConfirmRef.current) {
+        setPendingFieldSwitch({ id: field.id, name: field.name, anchor });
+        return;
+      }
+      setPendingFieldSwitch(undefined);
+      tools.open("FieldSettings", field.id, anchor);
+      return;
+    }
+    tools.open("Field", field.id, anchor);
+  }, [tools]);
+
   if (blockingReadError) return <section aria-label={table.name} className="flex min-w-0 flex-col">
     {blocker}
     {tabs}
@@ -3383,9 +3480,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   const sidePanelField = !preview && tools.panel?.mode === "FieldSettings"
     ? table.fields.find((item) => item.id === tools.panel?.id)
     : undefined;
-  const resolvedTotalCount = layout === "table"
-    ? (count > 0 ? count : unfilteredTableTotal)
-    : (nonTableTotalCount ?? unfilteredTableTotal);
+  const settingsTotalCount = effectiveUnfilteredTotal ?? (!hasActiveFilter ? (layout === "table" ? count : activeStatusCount) : undefined);
   const inlineValidation = !activePeekID && !!state.editing && !!selectedField && canEdit(selectedField) && !(selectedField.kind === "text" && (longDraft || /[\r\n]/.test(state.editing.value))) && !!validationText;
   return <RefsProvider refs={refs}><section ref={setSectionContainer} data-table-grid="" className={`@container/row-peek relative flex min-h-0 min-w-0 flex-1 [--peek-width:min(600px,calc(100cqw-48px))] @min-[1080px]/row-peek:[--peek-width:min(600px,50cqw)] ${preview ? `${fullHeight ? "" : "max-h-72 "}flex-col` : ""}`} aria-label={table.name}>
     {blocker}
@@ -3402,10 +3497,10 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
       </div>}
       <div
         data-table-topbar=""
-        className="@container/table-bar flex h-11 min-w-0 shrink-0 items-center gap-2 border-b border-border-subtle bg-background px-3"
+        className="@container/table-bar flex h-11 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-border-subtle bg-background px-3"
       >
         {tabs}
-        <div data-view-toolbar="" className="flex shrink-0 items-center gap-1">
+        <div data-view-toolbar="" className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
           <div ref={setViewToolbarRightSlot} className="flex shrink-0 items-center gap-1 empty:hidden" />
           {preview && (
             <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => void retryRead()}>
@@ -3419,8 +3514,8 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
               tools={tools}
               request={filterRequest}
               onRequestHandled={() => setFilterRequest(undefined)}
-              totalCount={layout === "table" ? count : nonTableTotalCount}
-              unfilteredTotal={unfilteredTableTotal}
+              totalCount={activeStatusCount}
+              unfilteredTotal={effectiveUnfilteredTotal}
             />
           )}
           {!preview && <SortPopover table={table} view={view} tools={tools} />}
@@ -3623,6 +3718,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
               setCreateDrawerOpen(true);
             }}
             onTotalCountChange={setNonTableTotalCount}
+            onRowIDsChange={setNonTableRowIDs}
             onPersistPresentation={viewSession.persistViewPresentation}
           />
         ) : layout === "timeline" ? (
@@ -3632,6 +3728,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             filter={effectiveFullFilter}
             onOpenRow={showPeek}
             onTotalCountChange={setNonTableTotalCount}
+            onRowIDsChange={setNonTableRowIDs}
           />
         ) : layout === "calendar" ? (
           <CalendarView
@@ -3642,6 +3739,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             toolbarPortalContainer={viewToolbarRightSlot}
             onOpenRow={showPeek}
             onTotalCountChange={setNonTableTotalCount}
+            onRowIDsChange={setNonTableRowIDs}
             onPatchView={patch => tools.patchView(patch)}
             onPersistPresentation={viewSession.persistViewPresentation}
           />
@@ -3654,6 +3752,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             toolbarPortalContainer={viewToolbarRightSlot}
             onOpenRow={showPeek}
             onTotalCountChange={setNonTableTotalCount}
+            onRowIDsChange={setNonTableRowIDs}
             onPatchView={patch => tools.patchView(patch)}
             onPersistPresentation={viewSession.persistViewPresentation}
           />
@@ -3736,6 +3835,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             reorderColumn={reorderColumn}
             resizeColumn={resizeColumn}
             fitColumn={fitColumn}
+            onColumnHeaderClick={handleColumnHeaderClick}
             addPropertyControl={addPropertyControl()}
             onSelectAllRows={handleSelectAllRows}
             onGutterPointerDown={handleGutterPointerDown}
@@ -3931,7 +4031,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
           <span>
             {layout !== "plugin"
               ? (() => {
-                  const activeCount = layout === "table" ? count : (nonTableTotalCount ?? unfilteredTableTotal);
+                  const activeCount = activeStatusCount;
                   if (activeCount === undefined) return "";
                   const baseCount =
                     layout === "table" && preview && !hasActiveFilter && matchedRows.length < activeCount
@@ -3940,10 +4040,10 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
                           total: formatInteger(activeCount, locale),
                         })
                       : hasActiveFilter
-                        ? unfilteredTableTotal !== undefined && unfilteredTableTotal >= activeCount
+                        ? effectiveUnfilteredTotal !== undefined && effectiveUnfilteredTotal >= activeCount
                           ? formatMessage(wt("RecordCountFiltered"), {
                               filtered: formatInteger(activeCount, locale),
-                              total: formatInteger(unfilteredTableTotal, locale),
+                              total: formatInteger(effectiveUnfilteredTotal, locale),
                             })
                           : formatMessage(wt("RecordCountFilteredOnly"), {
                               count: formatInteger(activeCount, locale),
@@ -4100,6 +4200,16 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
           rowsKey={skeleton.dataUpdatedAt}
           returnFocusEl={tools.panel?.anchor}
           onNavigateToSearchIndex={() => tools.open("TableSettings", "advanced")}
+          pendingSwitchField={pendingFieldSwitch}
+          onConfirmPendingSwitch={() => {
+            if (!pendingFieldSwitch) return;
+            const target = pendingFieldSwitch;
+            setPendingFieldSwitch(undefined);
+            fieldPanelHasConfirmRef.current = false;
+            tools.open("FieldSettings", target.id, target.anchor);
+          }}
+          onCancelPendingSwitch={() => setPendingFieldSwitch(undefined)}
+          onInlineConfirmStateChange={handleInlineConfirmStateChange}
         />
       )}
       </div>
@@ -4201,7 +4311,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
         onFreezeUpTo={viewSession.freezeUpTo}
         onUnfreezeAll={viewSession.unfreezeAll}
         fieldPanelHandledExternally
-        totalCount={resolvedTotalCount}
+        totalCount={settingsTotalCount}
       />
     )}
   </section></RefsProvider>;
