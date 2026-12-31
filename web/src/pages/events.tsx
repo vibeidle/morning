@@ -571,6 +571,10 @@ export default function EventsPage() {
                 }}
                 placeholder={eventsText.searchPlaceholder}
                 aria-label={eventsText.searchAria}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoComplete="off"
                 className="h-full min-w-0 flex-1 border-0 bg-transparent text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground"
               />
             </label>

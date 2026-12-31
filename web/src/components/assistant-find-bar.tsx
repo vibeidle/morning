@@ -142,6 +142,10 @@ export function AssistantFindBar({
               type="search"
               aria-label={assistantText.searchInConversation}
               placeholder={assistantText.searchPlaceholder}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              autoComplete="off"
               value={keyword}
               onChange={(e) => {
                 const next = e.target.value;

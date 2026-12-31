@@ -191,6 +191,10 @@ export function WorkbenchTableToolbar({
           type="search"
           aria-label={searchAriaLabel ?? searchPlaceholder}
           placeholder={searchPlaceholder}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          autoComplete="off"
           value={searchValue}
           onChange={(e) => onSearchChange(e.target.value)}
           className="h-full min-w-0 flex-1 border-0 bg-transparent text-[12.5px] text-foreground outline-none placeholder:text-faint"

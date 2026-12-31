@@ -230,12 +230,12 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
         client.POST("/api/v1/plugins/install", { body }),
       );
       const standalonePageIDs = (preview.pages ?? []).filter((p) => !p.replaces).map((p) => p.id);
-      if (effectivePin && standalonePageIDs.length > 0) {
+      if (standalonePageIDs.length > 0) {
         try {
           await unwrap(
             client.PUT("/api/v1/plugins/{name}/pin", {
               params: { path: { name: installed.name } },
-              body: { pinnedPages: standalonePageIDs },
+              body: { pinnedPages: effectivePin ? standalonePageIDs : [] },
             }),
           );
         } catch (pinErr) {

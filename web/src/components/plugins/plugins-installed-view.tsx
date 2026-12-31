@@ -292,6 +292,10 @@ export default function PluginsInstalledPage() {
                 placeholder={pt("SearchPlaceholder")}
                 value={queryText}
                 onChange={(e) => setQueryText(e.target.value)}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoComplete="off"
                 className="pl-8 text-sm"
               />
             </div>

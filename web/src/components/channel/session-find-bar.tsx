@@ -219,6 +219,10 @@ function SenderFilterPopover({
                 type="search"
                 aria-label={chatText.sender}
                 placeholder={chatText.filterMembers}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoComplete="off"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 className="h-7 w-full rounded-control border border-input bg-card pr-6 pl-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -606,6 +610,10 @@ export function SessionFindBar({
               type="search"
               aria-label={chatText.searchMessages}
               placeholder={placeholder}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              autoComplete="off"
               disabled={unavailable}
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}

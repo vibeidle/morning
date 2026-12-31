@@ -330,8 +330,10 @@ function SessionPickerDialog({
                 }}
                 placeholder={automationsText.searchSessionsPlaceholder}
                 aria-label={automationsText.searchSessionsPlaceholder}
-                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
                 spellCheck={false}
+                autoComplete="off"
                 className="pl-8 text-sm"
               />
             </div>
@@ -689,6 +691,10 @@ function SessionRuleLabelsEditor({
           }}
           placeholder={automationsText.sessionLabelsPlaceholder}
           aria-label={automationsText.sessionLabels}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          autoComplete="off"
           className="h-7 text-xs"
         />
         <Button
@@ -1011,6 +1017,10 @@ export function ChannelSessionTargetsPicker({
           <p className="text-muted-foreground">{outboxText.fullSessionIdsWithinThe}</p>
           <Textarea
             aria-label={outboxText.sessionIds}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="off"
             className="font-mono text-xs"
             rows={3}
             value={sessionIDs.join("\n")}

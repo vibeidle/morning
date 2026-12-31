@@ -326,6 +326,10 @@ export function DetailToolsTab({
             placeholder={pt("ToolsSearchPlaceholder")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="off"
             className="mb-1 h-7 text-xs"
           />
         )}

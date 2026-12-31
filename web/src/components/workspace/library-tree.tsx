@@ -519,6 +519,10 @@ function LibraryTreeContent(props: TreeProps & { renameState: NonNullable<TreePr
             value={filterQuery}
             aria-label={shellText("ShellFilterLibrary")}
             placeholder={shellText("ShellFilterLibrary")}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="off"
             onChange={event => setFilterQuery(event.target.value)}
             onKeyDown={event => { if (event.key === "Escape") { setFilterQuery(""); setFilterOpen(false); } }}
             className="h-6 min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-faint outline-none"
