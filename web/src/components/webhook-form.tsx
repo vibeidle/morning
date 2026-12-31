@@ -198,12 +198,7 @@ export function WebhookForm({
 
   useEffect(() => {
     if (!webhook) {
-      const timer = window.setTimeout(() => {
-        if (!document.activeElement || document.activeElement === document.body) {
-          urlRef.current?.focus();
-        }
-      }, 30);
-      return () => window.clearTimeout(timer);
+      urlRef.current?.focus();
     }
   }, [webhook]);
 
