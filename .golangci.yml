@@ -10,13 +10,13 @@ linters:
   settings:
     depguard:
       rules:
-        workspace:
-          files: ['${base-path}/internal/morning/service/workspace/**.go', '${base-path}/internal/morning/db/workspace*.go', '!$test']
+        library:
+          files: ['${base-path}/internal/morning/service/library/**.go', '${base-path}/internal/morning/db/library*.go', '!$test']
           deny:
             - pkg: github.com/vibeidle/morning/internal/llm$
-              desc: &workspace Keep model policy outside the neutral workspace.
+              desc: &library Keep model policy outside the neutral library.
             - pkg: github.com/vibeidle/morning/internal/llm/
-              desc: *workspace
+              desc: *library
         morning-tool:
           files: ['${base-path}/internal/morning/tool/**.go', '!$test']
           deny:
@@ -249,7 +249,7 @@ linters:
           msg: Do not read real user HOME in tests; use t.TempDir() instead.
         - pattern: '^os\.(Open|OpenFile|Create|ReadFile|WriteFile|Remove|RemoveAll|Mkdir|MkdirAll|Stat|Lstat|ReadDir)$'
           pkg: '^os$'
-          msg: Workspace is virtual database storage; do not perform direct OS file I/O in internal/morning/service/workspace.
+          msg: Library is virtual database storage; do not perform direct OS file I/O in internal/morning/service/library.
     importas:
       no-unaliased: true
       alias:
@@ -298,11 +298,11 @@ linters:
         path: '^internal/desktop/probe_home_test\.go$'
         text: 'Do not read real user HOME in tests'
       - linters: [forbidigo]
-        path-except: '^internal/morning/service/workspace/.*\.go$'
-        text: 'Workspace is virtual database storage'
+        path-except: '^internal/morning/service/library/.*\.go$'
+        text: 'Library is virtual database storage'
       - linters: [forbidigo]
         path: '_test\.go$'
-        text: 'Workspace is virtual database storage'
+        text: 'Library is virtual database storage'
       - linters: [depguard]
         path: '^cmd/morning/plugin(_dx)?\.go$'
         text: "import 'github\\.com/vibeidle/morning/internal/morning/service/plugin' is not allowed from list 'cmd-morning'"

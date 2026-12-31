@@ -5,12 +5,14 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog"
 
 	"github.com/vibeidle/morning/internal/base/auth"
@@ -467,6 +469,35 @@ func TestUpgradeV6ToV7DualDB(t *testing.T) {
 			t.Fatalf("preserved row unreadable via library service: %+v %v", page, err)
 		}
 
+		libHits, err := libSvc.Search(adminCtx, model.ContentSearch{Query: "library", Kinds: []string{"document"}})
+		if err != nil {
+			t.Fatalf("search for library after v7 migration: %v", err)
+		}
+		if len(libHits.Items) != 1 || libHits.Items[0].Reference != "morning://files/"+docID {
+			t.Fatalf("search for library returned %+v, want 1 hit for doc %s", libHits.Items, docID)
+		}
+		wsHits, err := libSvc.Search(adminCtx, model.ContentSearch{Query: "workspace", Kinds: []string{"document"}})
+		if err != nil {
+			t.Fatalf("search for workspace after v7 migration: %v", err)
+		}
+		if len(wsHits.Items) != 0 {
+			t.Fatalf("search for stale workspace term returned %+v, want 0 hits", wsHits.Items)
+		}
+		guideHits, err := libSvc.Search(adminCtx, model.ContentSearch{Query: "Guide", Kinds: []string{"document"}})
+		if err != nil {
+			t.Fatalf("search for Guide after v7 migration: %v", err)
+		}
+		if len(guideHits.Items) != 1 || len(guideHits.Items[0].Hits) == 0 {
+			t.Fatalf("search for Guide returned %+v, want 1 hit with snippet", guideHits.Items)
+		}
+		joinedSnippets := ""
+		for _, hit := range guideHits.Items[0].Hits {
+			joinedSnippets += hit.Snippet + "\n"
+		}
+		if !strings.Contains(joinedSnippets, "library://Guides/Intro") || strings.Contains(joinedSnippets, "workspace://") {
+			t.Fatalf("Guide search snippets not refreshed to library://: %q", joinedSnippets)
+		}
+
 		if err := h.Write().WithContext(ctx).Model(&model.Bot{}).Where("slug = ?", "v6-bot").Update("description", "literal workspace:// after v7").Error; err != nil {
 			t.Fatal(err)
 		}
@@ -538,5 +569,172 @@ func TestV6DowngradeGuardOnFreshV7SQLiteHome(t *testing.T) {
 	}
 	if err := schema.CheckDowngrade([]schema.State{st}, 6, "v0.0.6"); !errors.Is(err, schema.ErrDatabaseTooNew) {
 		t.Fatalf("CheckDowngrade(v6 on v7) = %v, want schema.ErrDatabaseTooNew", err)
+	}
+}
+
+func TestPreMigrateV7PostgresDoesNotDropFallbackSchemaObjects(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: postgres")
+	}
+	dsn := databasetest.PostgresDSN(t)
+	ctx := t.Context()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	primary := "schema_v7_primary_" + suffix
+	fallback := "schema_v7_fallback_" + suffix
+	for _, s := range []string{primary, fallback} {
+		if _, err := conn.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{s}.Sanitize()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = conn.Exec(cleanCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{primary}.Sanitize()+" CASCADE")
+		_, _ = conn.Exec(cleanCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{fallback}.Sanitize()+" CASCADE")
+	})
+
+	withSearchPath := func(sp string) string {
+		u, parseErr := url.Parse(dsn)
+		if parseErr != nil {
+			t.Fatal(parseErr)
+		}
+		q := u.Query()
+		q.Set("search_path", sp)
+		u.RawQuery = q.Encode()
+		return u.String()
+	}
+
+	fallbackCfg := database.DefaultConfig(database.PostgreSQL)
+	fallbackCfg.Postgres.DSN = withSearchPath(fallback)
+	fallbackHandle, err := database.Open(ctx, fallbackCfg, zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrateStores(ctx, fallbackHandle, fallbackHandle); err != nil {
+		_ = fallbackHandle.Close()
+		t.Fatal(err)
+	}
+	if err := schema.Stamp(ctx, fallbackHandle, schema.CurrentVersion, version.Current(), schema.CurrentHash(database.PostgreSQL)); err != nil {
+		_ = fallbackHandle.Close()
+		t.Fatal(err)
+	}
+	downgradeFreshDBToV6Fixture(t, ctx, fallbackHandle)
+	for _, extraStmt := range []string{
+		fmt.Sprintf(`CREATE TABLE %s (id text PRIMARY KEY)`, pgx.Identifier{fallback, "workspace_row_tombstones"}.Sanitize()),
+		fmt.Sprintf(`CREATE TABLE %s (id text PRIMARY KEY)`, pgx.Identifier{fallback, "workspace_row_channels"}.Sanitize()),
+		fmt.Sprintf(`CREATE INDEX idx_workspace_rows_knowledge_key ON %s (table_id)`, pgx.Identifier{fallback, "workspace_rows"}.Sanitize()),
+	} {
+		if err := fallbackHandle.Write().WithContext(ctx).Exec(extraStmt).Error; err != nil {
+			_ = fallbackHandle.Close()
+			t.Fatalf("seed extra legacy fallback object %q: %v", extraStmt, err)
+		}
+	}
+	if err := fallbackHandle.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	combinedDSN := withSearchPath(primary + "," + fallback)
+	home := t.TempDir()
+	for pass := range 2 {
+		cfg, logs := newSchemaTestConfig(t, home)
+		cfg.Database.Backend = "postgres"
+		cfg.Database.PostgresDSN = combinedDSN
+		app, err := New(ctx, *cfg, logs, auth.Verifiers{})
+		if err != nil {
+			t.Fatalf("New() pass %d with search_path=%s,%s failed: %v", pass+1, primary, fallback, err)
+		}
+		if err := app.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	expectedTables := []string{
+		"workspace_nodes",
+		"workspace_definitions",
+		"workspace_views",
+		"workspace_rows",
+		"workspace_members",
+		"workspace_relations",
+		"workspace_identity_refs",
+		"workspace_receipts",
+		"workspace_auto_indexes",
+		"workspace_row_tombstones",
+		"workspace_row_channels",
+	}
+	for _, tbl := range expectedTables {
+		var exists bool
+		if err := conn.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM pg_class c
+				JOIN pg_namespace n ON n.oid = c.relnamespace
+				WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p')
+			)
+		`, fallback, tbl).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if !exists {
+			t.Fatalf("fallback table %s.%s was dropped or renamed during primary schema startup", fallback, tbl)
+		}
+	}
+
+	expectedIndexes := []string{
+		"idx_workspace_rows_knowledge_key",
+		"ux_workspace_sibling",
+		"ux_workspace_view_name",
+		"ux_workspace_default",
+		"idx_workspace_position",
+		"idx_workspace_member_row",
+		"idx_workspace_relation_field",
+		"idx_workspace_relation_target",
+		"idx_workspace_identity_ref_node",
+		"idx_workspace_identity_ref_field",
+		"idx_workspace_identity_ref_node_field",
+		"idx_workspace_receipts_expiry",
+		"idx_workspace_auto_indexes_table",
+		"idx_workspace_auto_indexes_lru",
+		"wsai_legacy_test_idx",
+	}
+	for _, idx := range expectedIndexes {
+		var exists bool
+		if err := conn.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM pg_indexes
+				WHERE schemaname = $1 AND indexname = $2
+			)
+		`, fallback, idx).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if !exists {
+			t.Fatalf("fallback index %s.%s was dropped during primary schema startup", fallback, idx)
+		}
+	}
+
+	var hasWSRead bool
+	if err := conn.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM pg_attribute a
+			JOIN pg_class c ON c.oid = a.attrelid
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = $1 AND c.relname = 'apikeys' AND a.attname = 'workspace_read' AND a.attnum > 0 AND NOT a.attisdropped
+		)
+	`, fallback).Scan(&hasWSRead); err != nil {
+		t.Fatal(err)
+	}
+	if !hasWSRead {
+		t.Fatalf("fallback %s.apikeys.workspace_read was renamed during primary schema startup", fallback)
+	}
+
+	var wsaiRows int64
+	if err := conn.QueryRow(ctx, `SELECT COUNT(*) FROM `+pgx.Identifier{fallback, "workspace_auto_indexes"}.Sanitize()+` WHERE name = 'wsai_legacy_test_idx'`).Scan(&wsaiRows); err != nil {
+		t.Fatal(err)
+	}
+	if wsaiRows != 1 {
+		t.Fatalf("fallback %s.workspace_auto_indexes row count = %d, want 1", fallback, wsaiRows)
 	}
 }

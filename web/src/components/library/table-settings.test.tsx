@@ -48,7 +48,7 @@ function makeSettingsTable(): Table {
     indexes: [],
     autoIndexes: [
       {
-        name: "wsai_orders_status",
+        name: "libai_orders_status",
         fieldID: "fld_status",
         priority: 3,
         lastUsedAt: "2026-12-10T10:00:00Z",
@@ -199,7 +199,7 @@ describe("Dual-Pane TableSettings, Unified FieldInspector & SaveQueue", () => {
 
     await user.click(dialog.getByRole("tab", { name: new RegExp(wt("SettingsTabSearchIndex")) }));
     const autoSection = within(dialog.getByRole("region", { name: wt("AutoIndexes") }));
-    expect(autoSection.getByText("wsai_orders_status")).toBeTruthy();
+    expect(autoSection.getByText("libai_orders_status")).toBeTruthy();
     expect(autoSection.getByText("Status")).toBeTruthy();
     expect(autoSection.getByText(wt("AutoIndexPriorityMatch"))).toBeTruthy();
 

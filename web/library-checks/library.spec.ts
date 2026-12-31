@@ -302,14 +302,16 @@ test("field removal previews dependencies, keeps rows, and retains the damaged p
   await login(page);
   await page.goto(`/library?nodeID=${node.id}`);
   await page.getByRole("button", { name: /^Company size · / }).click();
-  await page.getByRole("menuitem", { name: "删除属性…", exact: true }).click();
-  const deleteDialog = page.getByRole("dialog");
-  await expect(deleteDialog).toContainText("1");
+  await page.getByRole("menuitem", { name: "编辑字段", exact: true }).click();
+  const fieldPanel = page.getByRole("complementary", { name: "编辑字段: Company size", exact: true });
+  await expect(fieldPanel).toBeVisible();
+  await fieldPanel.getByRole("button", { name: "删除字段", exact: true }).click();
+  await expect(fieldPanel).toContainText("1");
   await shots(page, "definition-preview");
   const exact = async () =>
     (await api(request, base + "/rows/query", { rows: [inserted.items[0].rowID] })).items[0].row;
   expect((await exact()).values[size]).toBe(150);
-  await deleteDialog.getByRole("button", { name: "删除属性", exact: true }).click();
+  await fieldPanel.getByRole("button", { name: "删除字段", exact: true }).click();
   await expect.poll(async () => (await api(request, base)).fields.map((f: { id: string }) => f.id)).not.toContain(size);
   const final = await api(request, base);
   expect(final.indexes).toEqual([]);
@@ -368,7 +370,15 @@ test("formal file and row refs survive moves and stay broken after path reuse; h
   await login(page);
   await page.goto(`/library?nodeID=${node.id}&row=${inserted.items[0].rowID}`);
   await expect(page.getByRole("region", { name: "行详情" })).toBeVisible();
-  await expect(page.getByText(`move-dst-${stamp}`, { exact: true }).first()).toBeVisible();
+  const breadcrumb = page.getByRole("navigation", { name: "面包屑导航" });
+  const expandMid = breadcrumb.getByRole("button", { name: "展开中间路径", exact: true });
+  if (await expandMid.isVisible().catch(() => false)) {
+    await expandMid.click();
+    await expect(page.getByRole("menuitem", { name: `move-dst-${stamp}`, exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+  } else {
+    await expect(breadcrumb.getByText(`move-dst-${stamp}`, { exact: true }).first()).toBeVisible();
+  }
   await shots(page, "moved-ref");
   node = await api(request, "/api/v1/library/files?nodeID=" + node.id);
   const removed = await dropFixture(request, node.id);
@@ -386,7 +396,7 @@ test("formal file and row refs survive moves and stay broken after path reuse; h
     headers: { Authorization: `Bearer ${key}` },
     data: {
       requestID: requestID(),
-      path: "/plugins/forbidden.md",
+      path: "/",
       ifNoneMatch: "*",
       content: "must not persist",
     },
@@ -509,8 +519,9 @@ test("search locates the clicked off-page hidden field and evidence remains decl
   expect(target.get("row")).toBe(clicked.rowID);
   const match = details.locator('[aria-current="location"]');
   await expect(match).toBeVisible();
-  await expect(match.locator("span").first()).toHaveText(/^need$/i);
-  await expect(match.locator("code")).toHaveText(hitField);
+  await expect(match).toHaveAttribute("data-record-property", hitField);
+  await expect(match.locator("span.truncate").first()).toHaveText(/^need$/i);
+  await expect(match.locator("small")).toHaveText("命中字段");
   await expect(match).toContainText("NebulaCustomerNeed");
   await details.getByRole("button", { name: "行操作", exact: true }).click();
   await page.getByRole("menuitem", { name: "复制链接", exact: true }).click();
@@ -540,10 +551,9 @@ test("search locates the clicked off-page hidden field and evidence remains decl
   for (const { row } of exact.items) {
     await page.goto(`/library?nodeID=${node.id}&row=${row.rowID}`);
     await expect(details).toBeVisible();
-    const hiddenToggle = details.getByRole("button", { name: /隐藏属性/ });
-    if (await hiddenToggle.isVisible().catch(() => false)) {
-      await hiddenToggle.click();
-    }
+    const hiddenToggle = details.getByRole("button", { name: /隐藏字段|隐藏属性/ });
+    await expect(hiddenToggle).toBeVisible();
+    await hiddenToggle.click();
     await expect(details.locator(`[data-peek-value="${need}"]`)).toContainText(row.values[need]);
     if (row.rowID === inserted.items[1].rowID) {
       expect(row.values[payload]).toBe(payloadWithEvidence);
