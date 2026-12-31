@@ -49,7 +49,7 @@ import {
   type RightPanelState,
 } from "@/lib/conversation-state";
 import { channelOf, useEvents, type CloudEvent } from "@/lib/events";
-import { useComposerAttachments } from "@/lib/file-upload";
+import { useComposerUploadQueue } from "@/lib/file-upload";
 import { patchLive, refreshLive } from "@/lib/live-cache";
 import { isLocalAgentChannelType } from "@/lib/local-agents";
 import type { Contact, Quote } from "@/lib/message-payload";
@@ -237,7 +237,8 @@ export function Conversation({ channel, sessionID }: { channel: Channel; session
   const workspace = useChannelWorkspace();
 
   const [text, setText] = useState("");
-  const [media, setMedia] = useState<Message["media"]>([]);
+  const composerWritableRef = useRef(false);
+  const composerFiles = useComposerUploadQueue(() => composerWritableRef.current, "[data-chat-composer]");
   const [replyTarget, setReplyTarget] = useState<Message>();
   const [senderLabels, setSenderLabels] = useState<Record<string, string>>({});
   const [findState, setFindState] = useState<SessionFindState>(INITIAL_SESSION_FIND_STATE);
@@ -291,8 +292,8 @@ export function Conversation({ channel, sessionID }: { channel: Channel; session
         type={type}
         text={text}
         setText={setText}
-        media={media}
-        setMedia={setMedia}
+        composerFiles={composerFiles}
+        composerWritableRef={composerWritableRef}
         replyTarget={replyTarget}
         setReplyTarget={setReplyTarget}
         senderLabels={senderLabels}
@@ -346,8 +347,8 @@ type ConversationProps = {
   type?: string;
   text: string;
   setText: Dispatch<SetStateAction<string>>;
-  media: Message["media"];
-  setMedia: Dispatch<SetStateAction<Message["media"]>>;
+  composerFiles: ReturnType<typeof useComposerUploadQueue>;
+  composerWritableRef: React.MutableRefObject<boolean>;
   replyTarget?: Message;
   setReplyTarget: Dispatch<SetStateAction<Message | undefined>>;
   senderLabels: Record<string, string>;
@@ -410,8 +411,8 @@ function ConversationWindow({
   type,
   text,
   setText,
-  media,
-  setMedia,
+  composerFiles,
+  composerWritableRef,
   replyTarget,
   setReplyTarget,
   senderLabels,
@@ -773,7 +774,7 @@ function ConversationWindow({
       })),
     onSuccess: () => {
       setText("");
-      setMedia([]);
+      composerFiles.clear();
       setReplyTarget(undefined);
       jumpToLatest();
       if (!isFilteredOrJumped && atNewestRef.current) void queryClient.invalidateQueries({ queryKey: messagesKey(channelID, sessionID) });
@@ -796,6 +797,7 @@ function ConversationWindow({
   const readOnlyChannels = useReadOnlyChannels([channel]);
   const readOnly = localAgent || readOnlyChannels.has(channel.id) || Boolean(sessionPayload.readOnlyReason);
   const writable = !!channel?.online && !readOnly && !send.isPending;
+  composerWritableRef.current = writable;
 
   const [draftFilled, pulseDraftFilled] = useTransientFlag(900);
 
@@ -812,9 +814,8 @@ function ConversationWindow({
     [pulseDraftFilled, readOnly, setText],
   );
   useChannelDraftInserter(workspace, handleInsertDraft);
-  const composerFiles = useComposerAttachments(writable, setMedia, "[data-chat-composer]");
-  const canSend = writable && !composerFiles.attaching && (!!text.trim() || !!media?.length);
-  const submit = () => canSend && !composerFiles.locked() && send.mutate({ content: text.trim(), media, anchorMessageID: replyTarget?.id });
+  const canSend = writable && !composerFiles.attaching && !composerFiles.hasError && (!!text.trim() || composerFiles.readyMedia.length > 0);
+  const submit = () => canSend && !composerFiles.locked() && send.mutate({ content: text.trim(), media: composerFiles.readyMedia, anchorMessageID: replyTarget?.id });
 
   const handleToggleSelect = useCallback(
     (targetID: string, shiftKey: boolean, orderedSelectableIDs: string[]) => {
@@ -1314,8 +1315,11 @@ function ConversationWindow({
                 placeholder={channel?.online ? chatText.enterToSendShiftEnter : chatText.channelOffline}
                 ariaLabel={chatText.messageContent}
                 submitLabel={chatText.send}
+                attachments={composerFiles.items}
                 attaching={composerFiles.attaching}
                 onAttachClick={composerFiles.choose}
+                onRemoveAttachment={composerFiles.remove}
+                onRetryAttachment={composerFiles.retry}
                 onPaste={composerFiles.paste}
                 onDrop={composerFiles.drop}
                 onEscape={replyTarget ? () => setReplyTarget(undefined) : undefined}
@@ -1338,25 +1342,6 @@ function ConversationWindow({
                     >
                       <X className="size-3.5" aria-hidden />
                     </button>
-                  </div>
-                ) : undefined}
-                attachmentStrip={media?.length ? (
-                  <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2 text-xs">
-                    <span className="text-muted-foreground">{shellText("AssistantAttachments")}</span>
-                    {media.map((item, index) => (
-                      <Button
-                        key={`${item.url}:${index}`}
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={send.isPending}
-                        aria-label={formatMessage(shellText("AssistantRemoveAttachment"), { name: item.name || item.type || "file" })}
-                        onClick={() => setMedia((current) => current?.filter((_, position) => position !== index))}
-                        className="h-6 px-2 text-xs"
-                      >
-                        {item.name || item.type} ×
-                      </Button>
-                    ))}
                   </div>
                 ) : undefined}
               />

@@ -10,7 +10,7 @@ export type WebSaveResult = {
   body?: string;
 };
 export type WebUploadFile = { handle: string; name: string; size: number };
-export type WebUploadErrorCode = "folder" | "size" | "file";
+export type WebUploadErrorCode = "folder" | "size" | "file" | "app_moved";
 export type WebUploadSelection = { files?: WebUploadFile[]; error?: WebUploadErrorCode };
 
 export class BridgeUploadError extends Error {
@@ -28,7 +28,7 @@ type MorningBridge = {
   request: (method: string, path: string, headers: Record<string, string>, body: string, signal?: AbortSignal) => Promise<{ status: number; statusText: string; headers: Record<string, string>; body: string }>;
   stream: (path: string, headers: Record<string, string>, body: string, channel: unknown) => Promise<void>;
   events: (channel: unknown) => Promise<void>;
-  chooseFiles?: () => Promise<WebUploadSelection>;
+  chooseFiles?: (signal?: AbortSignal) => Promise<WebUploadSelection>;
   uploadFile?: (handle: string, channel: unknown, view?: string, viewScope?: string) => Promise<void>;
   uploadBytes?: (name: string, contentType: string, body: string, signal?: AbortSignal, view?: string, viewScope?: string) => Promise<BridgeResponse>;
   saveChannelFile?: (
@@ -159,10 +159,11 @@ function encode(value: ArrayBuffer): string {
 
 const responseHeaders = (values: Record<string, string>) => new Headers(values);
 
-export function chooseUploadFiles(): Promise<WebUploadFile[]> | undefined {
+export function chooseUploadFiles(signal?: AbortSignal): Promise<WebUploadFile[]> | undefined {
   const native = bridge();
   if (!native?.chooseFiles) return undefined;
-  return native.chooseFiles().then((result) => {
+  const pending = signal ? native.chooseFiles(signal) : native.chooseFiles();
+  return pending.then((result) => {
     if (result.error) throw new BridgeUploadError(result.error);
     return result.files ?? [];
   });

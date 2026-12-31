@@ -1383,3 +1383,86 @@ it("M4: removes a message immediately when message.removed arrives with {session
     query.clear();
   }
 });
+
+it("keeps attach button interactive while desktop chooseFiles is pending and sends uploaded attachments via upload queue", async () => {
+  stored = [earlier];
+  const prevBridge = window.morningBridge;
+  let resolvePick: ((value: { files?: { handle: string; name: string; size: number }[] }) => void) | undefined;
+  const chooseFiles = vi.fn(
+    () =>
+      new Promise<{ files?: { handle: string; name: string; size: number }[] }>((resolve) => {
+        resolvePick = resolve;
+      }),
+  );
+  const uploadFile = vi.fn(async () => {});
+  const sendPost = vi.fn(async () => ok({ id: "sent_1" }));
+  mockRequest("POST", (path) => {
+    if (path === `${channelPath}/messages`) return sendPost();
+    return unexpectedRequest("POST", path);
+  });
+
+  window.morningBridge = {
+    version: 1,
+    localAdministrator: true,
+    channel: <T,>() => {
+      let emitted = false;
+      return {
+        close: vi.fn(),
+        async *[Symbol.asyncIterator]() {
+          if (emitted) return;
+          emitted = true;
+          yield {
+            progress: 12,
+            total: 12,
+            response: {
+              status: 200,
+              statusText: "OK",
+              headers: { "content-type": "application/json" },
+              body: btoa(JSON.stringify({
+                code: "ok",
+                data: {
+                  ref: "media://file_0000000000e008000000000055",
+                  name: "photo.png",
+                  mimeType: "image/png",
+                  size: 12,
+                },
+              })),
+            },
+          } as T;
+        },
+      };
+    },
+    stream: vi.fn(),
+    events: vi.fn(),
+    request: vi.fn(),
+    chooseFiles,
+    uploadFile,
+    uploadBytes: vi.fn(),
+  };
+
+  const query = setup();
+  try {
+    await waitFor(() => expect(reads.length).toBeGreaterThan(0));
+    await act(async () => reads[0].respond());
+    expect(await screen.findByText("earlier message")).toBeTruthy();
+
+    const attachBtn = screen.getByRole("button", { name: /附加文件|Attach file/ });
+    fireEvent.click(attachBtn);
+    expect(chooseFiles).toHaveBeenCalledTimes(1);
+    expect((attachBtn as HTMLButtonElement).disabled).toBe(false);
+
+    await act(async () => {
+      resolvePick?.({ files: [{ handle: "h_1", name: "photo.png", size: 12 }] });
+    });
+
+    await waitFor(() => expect(screen.getByText("photo.png")).toBeTruthy());
+    const sendBtn = screen.getByRole("button", { name: chatText.send });
+    await waitFor(() => expect((sendBtn as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(sendBtn);
+    await waitFor(() => expect(sendPost).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByText("photo.png")).toBeNull());
+  } finally {
+    window.morningBridge = prevBridge;
+    query.clear();
+  }
+});

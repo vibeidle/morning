@@ -1,7 +1,7 @@
 import { filesText } from "@/locales/files";
 import { formatMessage } from "@/locales/format-message";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Middleware } from "openapi-fetch";
 import { ApiError, client, errorMessage, onUnauthorized, unwrap, type FileItem, type Message, type Principal } from "./api";
@@ -34,7 +34,15 @@ export function useFileDropHandles(handler: (detail: FileDropHandles) => void, e
 }
 
 export function uploadDropError(error: FileDropHandles["error"]) {
-  return shellText(error === "folder" ? "DropFolderRefused" : error === "size" ? "DocTooLarge" : "DocUploadFailed");
+  return shellText(
+    error === "folder"
+      ? "DropFolderRefused"
+      : error === "size"
+        ? "DocTooLarge"
+        : error === "app_moved"
+          ? "DesktopAppMoved"
+          : "DocUploadFailed",
+  );
 }
 
 export function browserDropFiles(transfer: DataTransfer): File[] {
@@ -45,13 +53,14 @@ export function browserDropFiles(transfer: DataTransfer): File[] {
   return [...transfer.files];
 }
 
-export async function chooseFiles(input: HTMLInputElement | null, accept?: string) {
+export async function chooseFiles(input: HTMLInputElement | null, accept?: string, signal?: AbortSignal) {
   try {
-    const native = chooseUploadFiles();
+    const native = chooseUploadFiles(signal);
     if (native) return await native;
     if (input && accept !== undefined) input.accept = accept;
     input?.click();
   } catch (error) {
+    if (signal?.aborted) return [];
     toast.error(error instanceof BridgeUploadError ? liveCopy(() => uploadDropError(error.code)) : liveCopy(() => errorMessage(error)));
   }
   return [];
@@ -109,16 +118,23 @@ function revokePreviewURL(url?: string) {
   }
 }
 
-export function useComposerUploadQueue(enabled: boolean, dropTarget: string) {
+export function useComposerUploadQueue(enabled: boolean | (() => boolean), dropTarget: string) {
   const chooser = useRef<HTMLInputElement>(null);
   const controllers = useRef(new Map<string, AbortController>());
+  const chooseController = useRef<AbortController | undefined>(undefined);
+  const mounted = useRef(true);
   const previewURLs = useRef(new Set<string>());
   const [items, setItems] = useState<ComposerAttachment[]>([]);
+  const isEnabled = () => (typeof enabled === "function" ? enabled() : enabled);
 
   useEffect(() => {
+    mounted.current = true;
     const active = controllers.current;
     const urls = previewURLs.current;
     return () => {
+      mounted.current = false;
+      chooseController.current?.abort();
+      chooseController.current = undefined;
       for (const controller of active.values()) controller.abort();
       active.clear();
       for (const url of urls) revokePreviewURL(url);
@@ -154,14 +170,15 @@ export function useComposerUploadQueue(enabled: boolean, dropTarget: string) {
   }
 
   async function enqueue(source: () => Promise<UploadSource[]>) {
-    if (!enabled) return;
+    if (!isEnabled()) return;
     let files: UploadSource[];
     try {
       files = await source();
     } catch (error) {
-      toast.error(liveCopy(() => errorMessage(error)));
+      if (mounted.current) toast.error(liveCopy(() => errorMessage(error)));
       return;
     }
+    if (!mounted.current || !isEnabled()) return;
     for (const file of files) {
       const localID = nextAttachmentID();
       const previewURL = createPreviewURL(file);
@@ -224,7 +241,7 @@ export function useComposerUploadQueue(enabled: boolean, dropTarget: string) {
   }
 
   useFileDropHandles(detail => {
-    if (!enabled) return;
+    if (!isEnabled()) return;
     const target = document.elementFromPoint(detail.x, detail.y);
     if (!target?.closest(dropTarget)) return;
     if (detail.error) toast.error(liveCopy(() => uploadDropError(detail.error)));
@@ -234,6 +251,19 @@ export function useComposerUploadQueue(enabled: boolean, dropTarget: string) {
   const readyMedia = items.flatMap(item => (item.status === "ready" && item.media ? [item.media] : []));
   const attaching = items.some(item => item.status === "uploading");
   const hasError = items.some(item => item.status === "error");
+
+  function choose() {
+    if (!isEnabled() || chooseController.current) return;
+    const controller = new AbortController();
+    chooseController.current = controller;
+    void enqueue(async () => {
+      try {
+        return await chooseFiles(chooser.current, undefined, controller.signal);
+      } finally {
+        if (chooseController.current === controller) chooseController.current = undefined;
+      }
+    });
+  }
 
   return {
     items,
@@ -253,7 +283,7 @@ export function useComposerUploadQueue(enabled: boolean, dropTarget: string) {
         event.currentTarget.value = "";
       },
     },
-    choose: () => void enqueue(() => chooseFiles(chooser.current)),
+    choose,
     paste(event: React.ClipboardEvent) {
       const files = [...(event.clipboardData?.files ?? [])];
       if (!files.length) return;
@@ -263,77 +293,10 @@ export function useComposerUploadQueue(enabled: boolean, dropTarget: string) {
     drop(event: React.DragEvent) {
       if (!event.dataTransfer.types.includes("Files")) return;
       event.preventDefault();
-      if (!enabled) return;
+      if (!isEnabled()) return;
       try {
         const files = browserDropFiles(event.dataTransfer);
         if (files.length) void enqueue(async () => files);
-      } catch (error) {
-        toast.error(liveCopy(() => errorMessage(error)));
-      }
-    },
-  };
-}
-
-export function useComposerAttachments(enabled: boolean, setMedia: Dispatch<SetStateAction<Message["media"]>>, dropTarget: string) {
-  const chooser = useRef<HTMLInputElement>(null);
-  const active = useRef<AbortController | undefined>(undefined);
-  const [attaching, setAttaching] = useState(false);
-  useEffect(() => () => active.current?.abort(), []);
-
-  async function attach(source: () => Promise<UploadSource[]>) {
-    if (!enabled || active.current) return;
-    const controller = new AbortController();
-    active.current = controller;
-    setAttaching(true);
-    try {
-      for (const file of await source()) {
-        controller.signal.throwIfAborted();
-        const result = await uploadFile(file, controller.signal);
-        if (controller.signal.aborted) return;
-        setMedia(current => [...(current ?? []), {
-          url: result.ref, name: file.name, mimeType: result.mimeType, size: result.size, type: mediaTypeForMime(result.mimeType || (file instanceof File ? file.type : undefined)),
-        }]);
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) toast.error(liveCopy(() => errorMessage(error)));
-    } finally {
-      active.current = undefined;
-      if (!controller.signal.aborted) setAttaching(false);
-    }
-  }
-
-  useFileDropHandles(detail => {
-    if (!enabled) return;
-    const target = document.elementFromPoint(detail.x, detail.y);
-    if (!target?.closest(dropTarget)) return;
-    if (detail.error) toast.error(liveCopy(() => uploadDropError(detail.error)));
-    else if (detail.files?.length) void attach(async () => detail.files!);
-  });
-  return {
-    attaching,
-    locked: () => !!active.current,
-    input: {
-      ref: chooser,
-      onChange(event: React.ChangeEvent<HTMLInputElement>) {
-        const files = [...(event.currentTarget.files ?? [])];
-        void attach(async () => files);
-        event.currentTarget.value = "";
-      },
-    },
-    choose: () => void attach(() => chooseFiles(chooser.current)),
-    paste(event: React.ClipboardEvent) {
-      const files = [...(event.clipboardData?.files ?? [])];
-      if (!files.length) return;
-      event.preventDefault();
-      void attach(async () => files);
-    },
-    drop(event: React.DragEvent) {
-      if (!event.dataTransfer.types.includes("Files")) return;
-      event.preventDefault();
-      if (!enabled) return;
-      try {
-        const files = browserDropFiles(event.dataTransfer);
-        if (files.length) void attach(async () => files);
       } catch (error) {
         toast.error(liveCopy(() => errorMessage(error)));
       }

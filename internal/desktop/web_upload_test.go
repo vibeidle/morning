@@ -271,9 +271,109 @@ func TestWebUploadSelectionUsesStableErrorCodes(t *testing.T) {
 	if got := webUploadErrorCode(errWebUploadFolder); got != "folder" {
 		t.Fatalf("webUploadErrorCode(errWebUploadFolder) = %q, want folder", got)
 	}
+	if got := webUploadErrorCode(errWebUploadAppMoved); got != "app_moved" {
+		t.Fatalf("webUploadErrorCode(errWebUploadAppMoved) = %q, want app_moved", got)
+	}
 	if got := webUploadErrorCode(errors.New("other")); got != "file" {
 		t.Fatalf("webUploadErrorCode(other) = %q, want file", got)
 	}
+}
+
+func TestWebBridgeChooseFilesGuards(t *testing.T) {
+	t.Run("rejects moved or deleted darwin executable before opening panel", func(t *testing.T) {
+		if err := checkDarwinExecutableAvailable(
+			func() (string, error) { return "/missing/morning.app/Contents/MacOS/morning", nil },
+			func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
+		); !errors.Is(err, errWebUploadAppMoved) {
+			t.Fatalf("checkDarwinExecutableAvailable(missing) = %v, want errWebUploadAppMoved", err)
+		}
+		if err := checkDarwinExecutableAvailable(
+			func() (string, error) { return "/present/morning.app/Contents/MacOS/morning", nil },
+			func(string) (os.FileInfo, error) { return nil, nil },
+		); err != nil {
+			t.Fatalf("checkDarwinExecutableAvailable(present) = %v, want nil", err)
+		}
+
+		openCalled := false
+		bridge := &WebBridge{
+			canOpenDialog: func() error { return errWebUploadAppMoved },
+		}
+		selection, err := bridge.chooseFilesForWindow(t.Context(), 10, func() ([]string, error) {
+			openCalled = true
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatalf("chooseFilesForWindow() error = %v, want nil", err)
+		}
+		if selection.Error != "app_moved" || len(selection.Files) != 0 {
+			t.Fatalf("chooseFilesForWindow() = %+v, want error=app_moved", selection)
+		}
+		if openCalled {
+			t.Fatal("open dialog was invoked even though executable was missing")
+		}
+	})
+
+	t.Run("deduplicates concurrent chooseFiles per window without blocking other windows", func(t *testing.T) {
+		root := t.TempDir()
+		fileA := filepath.Join(root, "a.txt")
+		fileB := filepath.Join(root, "b.txt")
+		if err := os.WriteFile(fileA, []byte("a"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fileB, []byte("b"), 0600); err != nil {
+			t.Fatal(err)
+		}
+
+		bridge := &WebBridge{
+			canOpenDialog: func() error { return nil },
+		}
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var firstResult WebUploadSelection
+		var firstErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			firstResult, firstErr = bridge.chooseFilesForWindow(t.Context(), 7, func() ([]string, error) {
+				close(started)
+				<-release
+				return []string{fileA}, nil
+			})
+		}()
+		<-started
+
+		dupCalled := false
+		dupResult, dupErr := bridge.chooseFilesForWindow(t.Context(), 7, func() ([]string, error) {
+			dupCalled = true
+			return []string{fileB}, nil
+		})
+		if dupErr != nil || dupResult.Error != "" || len(dupResult.Files) != 0 {
+			t.Fatalf("concurrent duplicate chooseFilesForWindow = %+v, %v, want empty selection", dupResult, dupErr)
+		}
+		if dupCalled {
+			t.Fatal("concurrent chooseFilesForWindow for same window invoked open dialog twice")
+		}
+
+		otherResult, otherErr := bridge.chooseFilesForWindow(t.Context(), 8, func() ([]string, error) {
+			return []string{fileB}, nil
+		})
+		if otherErr != nil || otherResult.Error != "" || len(otherResult.Files) != 1 || otherResult.Files[0].Name != "b.txt" {
+			t.Fatalf("other window chooseFilesForWindow = %+v, %v, want b.txt", otherResult, otherErr)
+		}
+
+		close(release)
+		<-done
+		if firstErr != nil || firstResult.Error != "" || len(firstResult.Files) != 1 || firstResult.Files[0].Name != "a.txt" {
+			t.Fatalf("first chooseFilesForWindow = %+v, %v, want a.txt", firstResult, firstErr)
+		}
+
+		afterResult, afterErr := bridge.chooseFilesForWindow(t.Context(), 7, func() ([]string, error) {
+			return []string{fileB}, nil
+		})
+		if afterErr != nil || afterResult.Error != "" || len(afterResult.Files) != 1 || afterResult.Files[0].Name != "b.txt" {
+			t.Fatalf("subsequent chooseFilesForWindow after release = %+v, %v, want b.txt", afterResult, afterErr)
+		}
+	})
 }
 
 func TestWebUploadCallerOrigin(t *testing.T) {
