@@ -1789,20 +1789,20 @@ it("Pack B4: normalizes lowercase magpie preset name to Magpie and renders Step 
       return el!;
     });
     expect(magpieTile.textContent).toBe("Magpie");
-    const footer1 = v1.container.querySelector<HTMLElement>("[data-settings-form-footer]")!;
+    const footer1 = v1.container.querySelector<HTMLElement>("[data-settings-sticky-footer]")!;
     expect(within(footer1).getByText("第 1 步，共 2 步")).toBeTruthy();
 
     fireEvent.click(magpieTile);
     await waitFor(() => expect(v1.router.state.location.pathname).toBe("/ai/models/new/magpie"));
     expect(await screen.findByRole("heading", { level: 1, name: "Magpie" })).toBeTruthy();
-    const footer2 = v1.container.querySelector<HTMLElement>("[data-settings-form-footer]")!;
+    const footer2 = v1.container.querySelector<HTMLElement>("[data-settings-sticky-footer]")!;
     expect(within(footer2).getByText("第 2 步，共 2 步")).toBeTruthy();
 
     act(() => chooseLocale("en"));
     expect(within(footer2).getByText("Step 2 of 2")).toBeTruthy();
     await v1.router.navigate({ to: "/ai/models/new" });
     const footerEn = await waitFor(() => {
-      const el = v1.container.querySelector<HTMLElement>("[data-settings-form-footer]");
+      const el = v1.container.querySelector<HTMLElement>("[data-settings-sticky-footer]");
       expect(el && within(el).queryByText("Step 1 of 2")).not.toBeNull();
       return el!;
     });

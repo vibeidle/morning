@@ -1,5 +1,9 @@
 import type { FormEvent, ReactNode } from "react";
+import { PageHeader, type Action, type BreadcrumbSegment } from "@/components/layout/page";
+import { DirtyLeaveDialog, type useDirtyLeaveGuard } from "@/components/ui/dirty-leave-guard";
 import { cn } from "@/lib/utils";
+
+type LeaveGuardController = ReturnType<typeof useDirtyLeaveGuard>;
 
 /**
  * SettingsPageShell provides the full-height flex column frame for dedicated
@@ -37,7 +41,7 @@ export function SettingsPageContent({
       <div
         data-settings-page-body=""
         className={cn(
-          "mx-auto grid w-[calc(100%-2rem)] min-w-0 max-w-(--doc-width) content-start gap-6 py-6 docked:w-[calc(100%-3rem)] docked:py-7",
+          "mx-auto grid w-[calc(100%-2rem)] min-w-0 max-w-(--doc-width) grid-cols-[minmax(0,1fr)] content-start gap-6 py-6 docked:w-[calc(100%-3rem)] docked:py-7",
           bodyClassName,
         )}
       >
@@ -145,6 +149,24 @@ export function SettingsListRow({
 }
 
 /**
+ * SettingsSwitchRow renders a standard >=52px switch row inside SettingsListCard,
+ * built directly on SettingsListRow.
+ */
+export function SettingsSwitchRow({
+  title,
+  description,
+  control,
+  className,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  control: ReactNode;
+  className?: string;
+}) {
+  return <SettingsListRow title={title} description={description} trailing={control} className={className} />;
+}
+
+/**
  * SettingsStickyFooter anchors the form action bar to the bottom edge of a
  * dedicated settings form page: secondary/destructive actions and dirty indicator
  * on the left, [Cancel] and primary submit action on the right.
@@ -157,7 +179,7 @@ export function SettingsStickyFooter({
 }: {
   left?: ReactNode;
   status?: ReactNode;
-  actions: ReactNode;
+  actions?: ReactNode;
   className?: string;
 }) {
   return (
@@ -174,7 +196,7 @@ export function SettingsStickyFooter({
           {left && status && <span aria-hidden="true">·</span>}
           {status}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>
+        {actions && <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
       </div>
     </div>
   );
@@ -194,7 +216,7 @@ export function SettingsFormShell({
 }: {
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   ariaLabel?: string;
-  footer: ReactNode;
+  footer?: ReactNode;
   children: ReactNode;
   className?: string;
   bodyClassName?: string;
@@ -209,5 +231,89 @@ export function SettingsFormShell({
       <SettingsPageContent bodyClassName={bodyClassName}>{children}</SettingsPageContent>
       {footer}
     </form>
+  );
+}
+
+/**
+ * SettingsDedicatedFormPage provides the declarative site-wide dedicated-route
+ * settings form skeleton: 44px PageHeader with breadcrumbs (no save action in topbar),
+ * frameless 896px (--doc-width) vertical FormSection flow with grid overflow guard,
+ * sticky bottom action bar, and DirtyLeaveDialog guard.
+ */
+export function SettingsDedicatedFormPage({
+  title,
+  crumbs,
+  headerAction,
+  headerStatus,
+  footerLeft,
+  footerRight,
+  onSubmit,
+  ariaLabel,
+  leaveGuard,
+  discardTitle,
+  discardDescription,
+  discardConfirmLabel,
+  discardCancelLabel,
+  className,
+  children,
+}: {
+  title: string;
+  crumbs?: BreadcrumbSegment[];
+  headerAction?: Action;
+  headerStatus?: ReactNode;
+  footerLeft?: ReactNode;
+  footerRight?: ReactNode;
+  onSubmit?: (event: FormEvent<HTMLFormElement>) => void;
+  ariaLabel?: string;
+  leaveGuard?: LeaveGuardController;
+  discardTitle?: string;
+  discardDescription?: string;
+  discardConfirmLabel?: string;
+  discardCancelLabel?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const footer =
+    footerLeft || footerRight ? (
+      <SettingsStickyFooter left={footerLeft} actions={footerRight} />
+    ) : null;
+
+  return (
+    <SettingsPageShell>
+      <PageHeader
+        title={title}
+        crumbs={crumbs}
+        status={headerStatus}
+        secondary={headerAction ? [headerAction] : undefined}
+      />
+
+      {onSubmit ? (
+        <SettingsFormShell
+          onSubmit={onSubmit}
+          ariaLabel={ariaLabel}
+          footer={footer}
+          bodyClassName={className}
+        >
+          {children}
+        </SettingsFormShell>
+      ) : (
+        <>
+          <SettingsPageContent bodyClassName={className}>{children}</SettingsPageContent>
+          {footer}
+        </>
+      )}
+
+      {leaveGuard && (
+        <DirtyLeaveDialog
+          open={leaveGuard.open}
+          title={discardTitle}
+          description={discardDescription}
+          confirmLabel={discardConfirmLabel}
+          cancelLabel={discardCancelLabel}
+          onConfirmLeave={leaveGuard.confirmLeave}
+          onStay={leaveGuard.stay}
+        />
+      )}
+    </SettingsPageShell>
   );
 }

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { ProviderPresetPicker, useModelsText } from "@/components/settings/models-panel";
-import { SettingsFormShell } from "@/components/settings/settings-form-shell";
+import { SettingsDedicatedFormPage } from "@/components/settings/settings-page-layout";
 import { Button } from "@/components/ui/button";
 import { LoadError, Skeleton } from "@/components/ui/display";
 import { modelPresetsQuery, modelProvidersQuery } from "@/lib/models";
@@ -23,7 +23,7 @@ export default function ModelProviderPickPage() {
   );
 
   return (
-    <SettingsFormShell
+    <SettingsDedicatedFormPage
       title={t.addProvider}
       crumbs={[{ label: shellText("ShellModels"), link: { to: "/ai/models" } }]}
       footerLeft={<span>{formatMessage(t.stepOfTwo, { step: 1 })}</span>}
@@ -57,6 +57,6 @@ export default function ModelProviderPickPage() {
           }
         />
       )}
-    </SettingsFormShell>
+    </SettingsDedicatedFormPage>
   );
 }

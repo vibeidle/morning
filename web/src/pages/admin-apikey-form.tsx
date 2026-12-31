@@ -13,11 +13,11 @@ import {
 } from "@/components/settings/api-key-dialogs";
 import { EmbeddedGatewayCheck } from "@/components/settings/embedded-gateway-check";
 import {
-  EntityIdentityHeader,
-  SettingsFormShell,
+  SettingsDedicatedFormPage,
+  SettingsEntityHeader,
   SettingsListCard,
   SettingsSwitchRow,
-} from "@/components/settings/settings-form-shell";
+} from "@/components/settings/settings-page-layout";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { useDirtyLeaveGuard } from "@/components/ui/dirty-leave-guard";
@@ -347,7 +347,7 @@ function APIKeyForm({
           : copy.presetCustom;
 
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={copy.createTitle}
         crumbs={[{ label: copy.title, link: { to: "/admin/apikeys" } }]}
         footerLeft={
@@ -364,7 +364,7 @@ function APIKeyForm({
           </>
         }
       >
-        <EntityIdentityHeader
+        <SettingsEntityHeader
           icon={<KeyRound className="size-5" />}
           title={created.name || copy.unnamed}
           meta={
@@ -429,7 +429,7 @@ function APIKeyForm({
             </div>
           </SettingsListCard>
         </FormSection>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
@@ -443,7 +443,7 @@ function APIKeyForm({
 
   return (
     <>
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={pageTitle}
         crumbs={[{ label: copy.title, link: { to: "/admin/apikeys" } }]}
         onSubmit={handleSubmit}
@@ -492,7 +492,7 @@ function APIKeyForm({
         }
       >
         {editing && apiKey && (
-          <EntityIdentityHeader
+          <SettingsEntityHeader
             icon={<KeyRound className="size-5" />}
             title={apiKey.name || copy.unnamed}
             meta={
@@ -680,7 +680,7 @@ function APIKeyForm({
             {effectivePreset === "custom" ? copy.emptyCustomPermission : copy.emptyDeviceLinkPermission}
           </p>
         )}
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
 
       {editing && apiKey && (
         <ConfirmDialog
@@ -736,18 +736,18 @@ export function AdminAPIKeyEditPage() {
 
   if (detailQuery.error) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={apiKeyID}
         crumbs={[{ label: copy.title, link: { to: "/admin/apikeys" } }]}
       >
         <LoadError resource="keys" error={detailQuery.error} onRetry={() => void detailQuery.refetch()} />
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
   if (detailQuery.isPending || (detailQuery.isFetching && !detailQuery.isFetchedAfterMount)) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={apiKeyID}
         crumbs={[{ label: copy.title, link: { to: "/admin/apikeys" } }]}
       >
@@ -755,13 +755,13 @@ export function AdminAPIKeyEditPage() {
           <Skeleton className="h-12 w-64" />
           <Skeleton className="h-48 w-full" />
         </div>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
   if (!detailQuery.data) {
     return (
-      <SettingsFormShell
+      <SettingsDedicatedFormPage
         title={copy.notFound}
         crumbs={[{ label: copy.title, link: { to: "/admin/apikeys" } }]}
       >
@@ -773,7 +773,7 @@ export function AdminAPIKeyEditPage() {
             </Button>
           </div>
         </div>
-      </SettingsFormShell>
+      </SettingsDedicatedFormPage>
     );
   }
 
