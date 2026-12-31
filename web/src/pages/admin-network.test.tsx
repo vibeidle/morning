@@ -447,3 +447,76 @@ it("prefers publicURL or lanURLs over localURL when accessed from a non-loopback
     Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
   }
 });
+
+it("drops a newly created MCP key when a subsequent apikeys refetch omits it", async () => {
+  const sharing: SharingState = {
+    enabled: false,
+    httpEnabled: true,
+    canToggleHTTP: true,
+    port: 5031,
+    readOnly: false,
+    publicURL: "http://127.0.0.1:5031",
+    localURL: "http://127.0.0.1:5031",
+    listening: true,
+  };
+  let serverKeys: {
+    id: string;
+    name: string;
+    key: string;
+    admin: boolean;
+    readOnly: boolean;
+    status: 1 | 2;
+    allChannels: boolean;
+    allChannelsReadOnly: boolean;
+    channelAccess: boolean;
+    morningAccess: boolean;
+    libraryRead: boolean;
+    channelPermissions: never[];
+  }[] = [];
+
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/system-settings") return ok({ version: "1.2.3", jwtConfigured: true, restartRequired: false, lanSharing: sharing });
+    if (path === "/api/v1/lan-sharing") return ok(sharing);
+    if (path === "/api/v1/apikeys") return ok({ items: serverKeys, pagination: { hasMoreAfter: false } });
+    return ok({});
+  });
+  vi.spyOn(client, "POST").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/apikeys") {
+      const created = {
+        id: "key_ephemeral_mcp",
+        name: "MCP",
+        key: "mk_ephemeral_secret",
+        admin: true,
+        readOnly: false,
+        status: 1 as const,
+        allChannels: false,
+        allChannelsReadOnly: false,
+        channelAccess: false,
+        morningAccess: false,
+        libraryRead: false,
+        channelPermissions: [],
+      };
+      serverKeys = [created];
+      return ok(created);
+    }
+    return ok({});
+  });
+  vi.spyOn(toast, "success").mockImplementation(() => "toast");
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderGateway(query);
+
+  fireEvent.click(await screen.findByRole("button", { name: "一键创建管理员 Key" }));
+  await waitFor(() => expect((screen.getByLabelText("管理员 API Key") as HTMLSelectElement).value).toBe("key_ephemeral_mcp"));
+  expect((screen.getByRole("button", { name: "复制配置提示词" }) as HTMLButtonElement).disabled).toBe(false);
+
+  serverKeys = [];
+  await act(async () => {
+    await query.refetchQueries({ queryKey: ["admin", "apikeys-summary"] });
+  });
+
+  await waitFor(() => expect((screen.getByLabelText("管理员 API Key") as HTMLSelectElement).value).toBe(""));
+  expect(screen.queryByRole("option", { name: "MCP" })).toBeNull();
+  expect((screen.getByRole("button", { name: "复制配置提示词" }) as HTMLButtonElement).disabled).toBe(true);
+  query.clear();
+});

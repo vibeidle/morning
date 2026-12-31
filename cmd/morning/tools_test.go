@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	morningmcp "github.com/vibeidle/morning/internal/morning/mcp"
 	scriptruntime "github.com/vibeidle/morning/internal/script"
@@ -356,6 +358,67 @@ func TestToolCommandsRemoteModeAndSkillPrint(t *testing.T) {
 	diagnostic.Reset()
 	if code := execute(t.Context(), []string{"skill", "print"}, nil, &out, &diagnostic); code != 0 || out.String() != morningmcp.SkillMarkdown() {
 		t.Fatalf("morning skill print mismatch: code=%d len=%d want=%d err=%s", code, out.Len(), len(morningmcp.SkillMarkdown()), diagnostic.String())
+	}
+}
+
+func TestToolCommandsValidateRemoteFlagsBeforeReadingStdin(t *testing.T) {
+	t.Setenv("MORNING_HOME", t.TempDir())
+	t.Setenv("MORNING_API_KEY", "")
+
+	cases := []struct {
+		name     string
+		args     []string
+		wantText string
+	}{
+		{
+			name:     "call stdin missing remote key",
+			args:     []string{"call", "doc.write", "--input-file", "-", "--url", "http://127.0.0.1:5031"},
+			wantText: "MORNING_API_KEY",
+		},
+		{
+			name:     "call stdin api-key without url",
+			args:     []string{"call", "doc.write", "--input-file", "-", "--api-key", "secret"},
+			wantText: "--api-key requires --url",
+		},
+		{
+			name:     "script stdin missing remote key",
+			args:     []string{"script", "run", "-", "--url", "http://127.0.0.1:5031"},
+			wantText: "MORNING_API_KEY",
+		},
+		{
+			name:     "script stdin api-key without url",
+			args:     []string{"script", "run", "-", "--api-key", "secret"},
+			wantText: "--api-key requires --url",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pr, pw := io.Pipe()
+			defer pw.Close()
+			defer pr.Close()
+
+			type result struct {
+				code int
+				err  string
+			}
+			done := make(chan result, 1)
+			go func() {
+				var out, diagnostic bytes.Buffer
+				code := execute(t.Context(), tc.args, pr, &out, &diagnostic)
+				done <- result{code: code, err: diagnostic.String()}
+			}()
+
+			select {
+			case res := <-done:
+				if res.code == 0 || !strings.Contains(res.err, tc.wantText) {
+					t.Fatalf("args=%v code=%d err=%q want substring %q", tc.args, res.code, res.err, tc.wantText)
+				}
+			case <-time.After(2 * time.Second):
+				_ = pw.Close()
+				t.Fatalf("args=%v blocked waiting for stdin EOF instead of failing immediately on invalid remote flags", tc.args)
+			}
+		})
 	}
 }
 

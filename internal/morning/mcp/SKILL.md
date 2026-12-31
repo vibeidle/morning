@@ -35,13 +35,13 @@ morning tools search --channel <channel-ref>
 
 # Invoke a tool with inline JSON or JSON from a file / stdin
 morning call message.search --args '{"keyword":"release","limit":20}'
-printf '{"path":"notes/summary.md","content":"# Summary\n"}' | morning call doc.write --input-file -
+printf '%s\n' '{"path":"/notes/summary.md","content":"# Summary\n"}' | morning call doc.write --input-file -
 
 # Run a multi-step JS/TS script via the sandboxed execute runtime (<= 64 KiB)
 morning script run ./analyze.ts --input '{"days":7}'
 morning script run - --input '{"limit":10}' <<'EOF'
-export default async function (input: { limit: number }) {
-  return await tools.call("inbox.unanswered_mentions", { limit: input.limit });
+export default function (input: { limit: number }) {
+  return morning.call("inbox.unanswered_mentions", { limit: input.limit });
 }
 EOF
 
@@ -63,10 +63,10 @@ Note: `MORNING_URL` is intentionally ignored by `morning tools`, `morning call`,
 
 Keep context small and fast by narrowing before reading raw message history:
 
-1. **Start from signals, not full dumps**: Check `inbox_unanswered_mentions` or `inbox_summary` for pending attention items, or list channels/sessions first.
-2. **Search and estimate before paginating**: Use `message_search` to find relevant threads and `message_estimate` to gauge volume before calling `message_list` over long time ranges.
+1. **Start from signals, not full dumps**: Check `inbox_unanswered_mentions` or `attention_list` for pending attention items, or list channels/sessions first.
+2. **Search and estimate before paginating**: Use `message_search` to find relevant threads and `message_estimate` to gauge volume before calling `message_read` over long time ranges.
 3. **Fetch schemas on demand**: In Compact mode or CLI, call `search` / `morning tools search --name <tool>` to inspect exact parameter schemas only for the tools you need.
-4. **Batch in `execute`**: When you need to paginate multiple sessions, filter messages, join contact/identity records, or compute counts, run a short script with `execute` (`morning script run -`) so only the distilled result enters your context.
+4. **Batch in `execute`**: When you need to paginate multiple sessions, filter messages, join contact/identity records, or compute counts, run a short script with `execute` (`morning script run -`) using `morning.call(name, args)` so only the distilled result enters your context.
 5. **Respect partial results**: If a tool call returns an error alongside partial output, inspect the partial output before retrying to avoid duplicate writes.
 
 ## 3. Evidence Anchors & Resources

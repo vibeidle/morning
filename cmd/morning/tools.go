@@ -105,6 +105,11 @@ func toolCommands(connect func() (*platform.Client, error), started *bool) []*co
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			*started = true
+			client, err := callRemote.connect(cmd, started, connect)
+			if err != nil {
+				return err
+			}
+			defer client.Close()
 			input := jsontext.Value(arguments)
 			if cmd.Flags().Changed("input-file") {
 				reader := cmd.InOrStdin()
@@ -128,11 +133,6 @@ func toolCommands(connect func() (*platform.Client, error), started *bool) []*co
 			} else if !input.IsValid() {
 				return cliFailure{err: errors.ErrInvalidArgument.New("--args must contain valid JSON"), code: 2}
 			}
-			client, err := callRemote.connect(cmd, started, connect)
-			if err != nil {
-				return err
-			}
-			defer client.Close()
 			result, err := client.CallFunctionWithKey(cmd.Context(), args[0], callChannel, input, requestKey)
 			if result != "" {
 				if _, writeErr := fmt.Fprintln(cmd.OutOrStdout(), result); writeErr != nil {
@@ -159,6 +159,14 @@ func toolCommands(connect func() (*platform.Client, error), started *bool) []*co
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			*started = true
+			client, err := scriptRemote.connect(cmd, started, connect)
+			if err != nil {
+				return err
+			}
+			defer client.Close()
+			if !jsontext.Value(scriptInput).IsValid() {
+				return cliFailure{err: errors.ErrInvalidArgument.New("input must be one JSON value"), code: 2}
+			}
 			filename := "stdin.ts"
 			reader := cmd.InOrStdin()
 			if args[0] != "-" {
@@ -177,9 +185,6 @@ func toolCommands(connect func() (*platform.Client, error), started *bool) []*co
 			if len(code) > 64<<10 {
 				return cliFailure{err: errors.ErrInvalidArgument.New("script exceeds 64 KiB"), code: 2}
 			}
-			if !jsontext.Value(scriptInput).IsValid() {
-				return cliFailure{err: errors.ErrInvalidArgument.New("input must be one JSON value"), code: 2}
-			}
 			payload, err := json.Marshal(struct {
 				Filename string         `json:"filename"`
 				Code     string         `json:"code"`
@@ -188,11 +193,6 @@ func toolCommands(connect func() (*platform.Client, error), started *bool) []*co
 			if err != nil {
 				return err
 			}
-			client, err := scriptRemote.connect(cmd, started, connect)
-			if err != nil {
-				return err
-			}
-			defer client.Close()
 			result, err := client.CallFunction(cmd.Context(), "execute", payload)
 			if result != "" {
 				if _, writeErr := fmt.Fprintln(cmd.OutOrStdout(), result); writeErr != nil {

@@ -111,7 +111,6 @@ export function MCPGatewaySection({ initial }: { initial: Schemas["http.LANShari
   const [mode, setMode] = useState<MCPMode>("full");
   const [selectedOrigin, setSelectedOrigin] = useState<string>("");
   const [selectedKeyID, setSelectedKeyID] = useState<string | null>(null);
-  const [createdKey, setCreatedKey] = useState<APIKey | null>(null);
   const [copyingSkill, setCopyingSkill] = useState(false);
 
   const keysQuery = useQuery({
@@ -127,7 +126,6 @@ export function MCPGatewaySection({ initial }: { initial: Schemas["http.LANShari
         }),
       ),
     onSuccess: (created) => {
-      setCreatedKey(created);
       if (created.id) {
         setSelectedKeyID(created.id);
       }
@@ -155,15 +153,7 @@ export function MCPGatewaySection({ initial }: { initial: Schemas["http.LANShari
       : defaultMCPBaseURL(sharing, candidates, hostname);
   const endpointURL = effectiveOrigin ? `${effectiveOrigin}${mode === "compact" ? "/mcp/compact" : "/mcp"}` : "";
 
-  const mergedKeys: APIKey[] = (() => {
-    const base = keysQuery.data ?? [];
-    if (!createdKey) return base;
-    if (createdKey.id && base.some((item) => item.id === createdKey.id)) {
-      return base;
-    }
-    return [createdKey, ...base];
-  })();
-  const activeAdminKeys = mergedKeys.filter((item) => Boolean(item.admin) && item.status === 1 && Boolean(item.key));
+  const activeAdminKeys = (keysQuery.data ?? []).filter((item) => Boolean(item.admin) && item.status === 1 && Boolean(item.key));
 
   const autoSelectedMCPKey = activeAdminKeys.find((item) => !item.readOnly && item.name === "MCP");
   const effectiveKey =
@@ -171,7 +161,7 @@ export function MCPGatewaySection({ initial }: { initial: Schemas["http.LANShari
       ? autoSelectedMCPKey
       : selectedKeyID === ""
         ? undefined
-        : (activeAdminKeys.find((item) => item.id === selectedKeyID) ?? autoSelectedMCPKey);
+        : activeAdminKeys.find((item) => item.id === selectedKeyID);
   const effectiveKeyID = effectiveKey?.id ?? "";
   const canCopyPrompt = httpReady && Boolean(effectiveOrigin) && Boolean(effectiveKey?.key);
 

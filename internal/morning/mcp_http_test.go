@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -630,5 +631,142 @@ func TestStreamableHTTPMCPEndToEnd(t *testing.T) {
 	revokedResp.Body.Close()
 	if revokedResp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("disabled key next POST status = %d, want 401", revokedResp.StatusCode)
+	}
+}
+
+func TestSkillMarkdownCatalogAndExamplesValid(t *testing.T) {
+	t.Parallel()
+	cfg := loadConfig(t)
+	logs, err := xlog.Open(cfg.Log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logs.Close() })
+	app, err := New(t.Context(), *cfg, logs, auth.Verifiers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+
+	ctx := t.Context()
+	adminKey, err := app.keys.Create(ctx, &model.APIKey{Name: "skill-verify-admin", Admin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(app.http.Handler())
+	t.Cleanup(ts.Close)
+	session := connectStreamableMCP(t, ts.URL+"/mcp", adminKey.Key)
+
+	skill := morningmcp.SkillMarkdown()
+	if strings.Contains(skill, "tools.call(") {
+		t.Fatal("SKILL.md must use morning.call(...), not undefined tools.call(...)")
+	}
+
+	listed, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	exposed := make(map[string]bool, len(listed.Tools))
+	for _, item := range listed.Tools {
+		exposed[item.Name] = true
+	}
+
+	dotNames := map[string]bool{}
+	inlineCodePattern := regexp.MustCompile("`([a-z][a-z0-9_]*[._][a-z0-9_]+)`")
+	for _, match := range inlineCodePattern.FindAllStringSubmatch(skill, -1) {
+		token := match[1]
+		if token == "channel.sock" || token == "no_proxy" || token == "ask_user" {
+			continue
+		}
+		if strings.Contains(token, ".") {
+			dotNames[token] = true
+			continue
+		}
+		if !exposed[token] {
+			t.Errorf("SKILL.md inline tool alias %q is not exposed by live /mcp Catalog", token)
+		}
+	}
+
+	cmdToolPattern := regexp.MustCompile(`(?:morning call |--name |morning\.call\(")([a-z][a-z0-9_.-]+)`)
+	cmdRefs := cmdToolPattern.FindAllStringSubmatch(skill, -1)
+	if len(cmdRefs) == 0 {
+		t.Fatal("expected CLI/script tool references in SKILL.md")
+	}
+	for _, match := range cmdRefs {
+		token := match[1]
+		if strings.Contains(token, ".") {
+			dotNames[token] = true
+			continue
+		}
+		if !exposed[token] {
+			t.Errorf("SKILL.md command/script tool %q is not exposed by live /mcp Catalog", token)
+		}
+	}
+
+	for name := range dotNames {
+		res, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
+			Name:      "search",
+			Arguments: map[string]any{"names": []string{name}},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("search(names=[%q]) failed: err=%v res=%+v", name, err, res)
+		}
+		var body struct {
+			Items []struct {
+				Name string `json:"name"`
+			} `json:"items"`
+			Missing []string `json:"missing"`
+		}
+		if err := json.Unmarshal([]byte(mcpResultText(res)), &body); err != nil {
+			t.Fatalf("decode search(%q): %v", name, err)
+		}
+		if len(body.Missing) > 0 || len(body.Items) != 1 || body.Items[0].Name != name {
+			t.Errorf("SKILL.md tool %q did not resolve in live Catalog: items=%+v missing=%v", name, body.Items, body.Missing)
+		}
+	}
+
+	printfPattern := regexp.MustCompile(`printf '%s\\n' '([^']+)' \| morning call doc\.write --input-file -`)
+	printfMatch := printfPattern.FindStringSubmatch(skill)
+	if len(printfMatch) != 2 {
+		t.Fatal("SKILL.md missing safe printf doc.write example")
+	}
+	docArgsRaw := jsontext.Value(printfMatch[1])
+	if !docArgsRaw.IsValid() {
+		t.Fatalf("SKILL.md doc.write JSON example is invalid: %s", printfMatch[1])
+	}
+	var docArgs map[string]any
+	if err := json.Unmarshal(docArgsRaw, &docArgs); err != nil {
+		t.Fatal(err)
+	}
+	if pathVal, _ := docArgs["path"].(string); !strings.HasPrefix(pathVal, "/") {
+		t.Fatalf("SKILL.md doc.write path must start with /, got %q", pathVal)
+	}
+	docRes, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "doc_write",
+		Arguments: docArgs,
+	})
+	if err != nil || docRes.IsError {
+		t.Fatalf("executing SKILL.md doc.write example failed: err=%v text=%q", err, mcpResultText(docRes))
+	}
+
+	scriptPattern := regexp.MustCompile("(?s)morning script run - --input '([^']+)' <<'EOF'\n(.*?)\nEOF")
+	scriptMatch := scriptPattern.FindStringSubmatch(skill)
+	if len(scriptMatch) != 3 {
+		t.Fatal("SKILL.md missing morning script run - heredoc example")
+	}
+	var scriptInput any
+	if err := json.Unmarshal([]byte(scriptMatch[1]), &scriptInput); err != nil {
+		t.Fatalf("SKILL.md script --input JSON invalid: %v", err)
+	}
+	execRes, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "execute",
+		Arguments: map[string]any{
+			"filename": "stdin.ts",
+			"code":     scriptMatch[2],
+			"input":    scriptInput,
+		},
+	})
+	if err != nil || execRes.IsError {
+		t.Fatalf("executing SKILL.md script example failed: err=%v text=%q", err, mcpResultText(execRes))
 	}
 }
