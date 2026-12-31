@@ -44,7 +44,7 @@ import {
   parsePluginSourceInput,
   PERMISSION_ORDER,
   RELEASE_SEMVER_RE,
-  sameCanonicalPluginSource,
+  classifyCatalogInstallMatch,
   specBaseOf,
   specRefOf,
 } from "@/lib/plugin-helpers";
@@ -505,12 +505,16 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
               const installed = !item.invalidError && !item.duplicateName && item.name
                 ? installedByName.get(item.name)
                 : undefined;
-              const isSameSourceInstalled = Boolean(
-                installed &&
-                (installed.origin === "installed" || !installed.origin) &&
-                sameCanonicalPluginSource(installed.source?.spec ?? "", item.spec),
-              );
-              const isCrossSourceConflict = Boolean(installed && !isSameSourceInstalled);
+              const match = classifyCatalogInstallMatch(installed, item.spec);
+              const isSameSourceInstalled = match === "installed";
+              const isLocalOrDevInstalled = match === "local_or_dev";
+              const isCrossSourceConflict = match === "source_conflict";
+              const localOrDevBadgeLabel =
+                installed?.builtin || installed?.origin === "builtin"
+                  ? pt("OriginBuiltin")
+                  : installed?.origin === "dev"
+                    ? pt("OriginDev")
+                    : pt("DiscoverInstalledLocalBadge");
               const isDisabledItem = Boolean(item.invalidError || item.duplicateName);
 
               return (
@@ -542,6 +546,11 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                       {isSameSourceInstalled && (
                         <Badge tone="success" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
                           {pt("DiscoverInstalledBadge")}
+                        </Badge>
+                      )}
+                      {isLocalOrDevInstalled && (
+                        <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+                          {localOrDevBadgeLabel}
                         </Badge>
                       )}
                       {isCrossSourceConflict && (
@@ -577,7 +586,7 @@ function PluginReviewContent({ initialSource, initialName }: { initialSource: st
                       <Button size="sm" variant="outline" disabled>
                         {pt("ReviewCollectionUnavailable")}
                       </Button>
-                    ) : isSameSourceInstalled && installed ? (
+                    ) : (isSameSourceInstalled || isLocalOrDevInstalled) && installed ? (
                       <Button
                         size="sm"
                         variant="outline"

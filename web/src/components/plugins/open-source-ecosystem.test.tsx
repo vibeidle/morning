@@ -389,6 +389,129 @@ describe("Wave M-2: PluginReviewPage collection, conflicts, fallback, and i18n",
     expect(screen.getByText("# 天气中文 README")).toBeTruthy();
   });
 
+  it("classifies collection preview cards consistently across installed, local, dev, builtin, no-source, and cross-source conflict", async () => {
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/plugins") {
+        return ok({
+          items: [
+            makeBaseDetail({
+              name: "c-same",
+              origin: "installed",
+              source: { spec: "org/suite/plugins/c-same", revision: "v1.0.0", installedAt: "2026-12-20T00:00:00Z" },
+            }),
+            makeBaseDetail({ name: "c-local", origin: "local", source: undefined }),
+            makeBaseDetail({ name: "c-dev", origin: "dev", devDirectory: "/tmp/c-dev", source: undefined }),
+            makeBaseDetail({ name: "c-nosrc", origin: "installed", source: undefined }),
+            makeBaseDetail({ name: "c-builtin", origin: "builtin", builtin: true, source: undefined }),
+            makeBaseDetail({
+              name: "c-conflict",
+              origin: "installed",
+              source: { spec: "other/repo", revision: "v1.0.0", installedAt: "2026-12-20T00:00:00Z" },
+            }),
+          ],
+        });
+      }
+      if (path === "/api/v1/plugin-settings") {
+        return ok({ checkUpdatesEnabled: true, defaultAutoUpdate: "manual", pinNewPagesDefault: true, sidebarOrder: [], replacementOrder: {} });
+      }
+      if (path === "/api/v1/plugins/catalog") return ok({ version: 1, plugins: [] });
+      if (path === "/api/v1/system-settings") return ok({ version: "0.0.4" });
+      return ok({});
+    }) as never);
+
+    vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/plugins/resolve-source") {
+        return ok({
+          kind: "collection",
+          collection: {
+            source: { spec: "github:org/suite", revision: "v1.0.0" },
+            items: [
+              { subdir: "plugins/c-same", spec: "github:org/suite/plugins/c-same", name: "c-same", title: "Card Same", riskLevel: "declarative" },
+              { subdir: "plugins/c-local", spec: "github:org/suite/plugins/c-local", name: "c-local", title: "Card Local", riskLevel: "declarative" },
+              { subdir: "plugins/c-dev", spec: "github:org/suite/plugins/c-dev", name: "c-dev", title: "Card Dev", riskLevel: "declarative" },
+              { subdir: "plugins/c-nosrc", spec: "github:org/suite/plugins/c-nosrc", name: "c-nosrc", title: "Card NoSource", riskLevel: "declarative" },
+              { subdir: "plugins/c-builtin", spec: "github:org/suite/plugins/c-builtin", name: "c-builtin", title: "Card Builtin", riskLevel: "declarative" },
+              { subdir: "plugins/c-conflict", spec: "github:org/suite/plugins/c-conflict", name: "c-conflict", title: "Card Conflict", riskLevel: "declarative" },
+            ],
+          },
+        });
+      }
+      return ok({});
+    }) as never);
+
+    chooseLocale("en");
+    const { router } = renderWithRouter(`/settings/plugins/review?source=${encodeURIComponent("github:org/suite")}`);
+
+    const sameCard = (await screen.findByText("Card Same")).closest("article")!;
+    const sameBadge = await within(sameCard).findByText("Installed");
+    expect(sameBadge.className).toContain("bg-success-soft");
+    expect(sameBadge.className).toContain("text-success");
+    expect(within(sameCard).getByRole("button", { name: pluginsEnglish.ReviewCollectionViewInstalled })).toBeTruthy();
+
+    const localCard = screen.getByText("Card Local").closest("article")!;
+    const localBadge = within(localCard).getByText("Installed locally");
+    expect(localBadge.className).toContain("bg-muted");
+    expect(localBadge.className).toContain("text-muted-foreground");
+    expect(localBadge.className).not.toContain("bg-warning-soft");
+    expect(localBadge.className).not.toContain("text-warning");
+    expect(within(localCard).queryByText(pluginsEnglish.ReviewCollectionConflictBadge)).toBeNull();
+    expect(within(localCard).getByRole("button", { name: pluginsEnglish.ReviewCollectionViewInstalled })).toBeTruthy();
+
+    const devCard = screen.getByText("Card Dev").closest("article")!;
+    const devBadge = within(devCard).getByText("Dev folder");
+    expect(devBadge.className).toContain("bg-muted");
+    expect(devBadge.className).not.toContain("bg-warning-soft");
+    expect(within(devCard).queryByText(pluginsEnglish.ReviewCollectionConflictBadge)).toBeNull();
+    expect(within(devCard).getByRole("button", { name: pluginsEnglish.ReviewCollectionViewInstalled })).toBeTruthy();
+
+    const nosrcCard = screen.getByText("Card NoSource").closest("article")!;
+    const nosrcBadge = within(nosrcCard).getByText("Installed locally");
+    expect(nosrcBadge.className).toContain("bg-muted");
+    expect(nosrcBadge.className).not.toContain("bg-warning-soft");
+    expect(within(nosrcCard).queryByText(pluginsEnglish.ReviewCollectionConflictBadge)).toBeNull();
+    expect(within(nosrcCard).getByRole("button", { name: pluginsEnglish.ReviewCollectionViewInstalled })).toBeTruthy();
+
+    const builtinCard = screen.getByText("Card Builtin").closest("article")!;
+    const builtinBadge = within(builtinCard).getByText("Built-in");
+    expect(builtinBadge.className).toContain("bg-muted");
+    expect(builtinBadge.className).not.toContain("bg-warning-soft");
+    expect(within(builtinCard).queryByText(pluginsEnglish.ReviewCollectionConflictBadge)).toBeNull();
+    expect(within(builtinCard).getByRole("button", { name: pluginsEnglish.ReviewCollectionViewInstalled })).toBeTruthy();
+
+    const conflictCard = screen.getByText("Card Conflict").closest("article")!;
+    const conflictBadge = within(conflictCard).getByText(pluginsEnglish.ReviewCollectionConflictBadge);
+    expect(conflictBadge.className).toContain("bg-warning-soft");
+    expect(conflictBadge.className).toContain("text-warning");
+    expect(within(conflictCard).getByRole("button", { name: pluginsEnglish.ReviewCollectionViewConflict })).toBeTruthy();
+
+    act(() => {
+      chooseLocale("zh-Hans");
+    });
+    expect(within(sameCard).getByText(pluginsChinese.DiscoverInstalledBadge)).toBeTruthy();
+    expect(within(localCard).getByText(pluginsChinese.DiscoverInstalledLocalBadge)).toBeTruthy();
+    expect(within(devCard).getByText(pluginsChinese.OriginDev)).toBeTruthy();
+    expect(within(nosrcCard).getByText(pluginsChinese.DiscoverInstalledLocalBadge)).toBeTruthy();
+    expect(within(builtinCard).getByText(pluginsChinese.OriginBuiltin)).toBeTruthy();
+    expect(within(conflictCard).getByText(pluginsChinese.ReviewCollectionConflictBadge)).toBeTruthy();
+
+    fireEvent.click(within(localCard).getByRole("button", { name: pluginsChinese.ReviewCollectionViewInstalled }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/settings/plugins/installed/c-local");
+    });
+
+    cleanup();
+    chooseLocale("en");
+    const conflictView = renderWithRouter(`/settings/plugins/review?source=${encodeURIComponent("github:org/suite")}`);
+    const conflictCard2 = (await screen.findByText("Card Conflict")).closest("article")!;
+    const conflictBtn = await within(conflictCard2).findByRole("button", {
+      name: pluginsEnglish.ReviewCollectionViewConflict,
+    });
+    fireEvent.click(conflictBtn);
+    await waitFor(() => {
+      expect(conflictView.router.state.location.pathname).toBe("/settings/plugins/installed/c-conflict");
+    });
+  });
+
   it("renders cross-source conflict card with disabled install button and retention details", async () => {
     vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
       if (path === "/api/v1/plugin-settings") {

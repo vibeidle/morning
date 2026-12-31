@@ -662,10 +662,14 @@ func (s *Service) changeLifecycle(ctx context.Context, name string, enabled *boo
 }
 
 func writePackageFile(name string, data []byte) error {
+	return writePackageFileWithMode(name, data, 0644)
+}
+
+func writePackageFileWithMode(name string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}
@@ -706,6 +710,15 @@ func (s *Service) stageWithApproval(row model.PluginPackage, b model.PluginBundl
 	}
 	if err := writePackageFile(filepath.Join(stage, "new", "plugin.json"), manifest.Bytes()); err != nil {
 		return "", err
+	}
+	if meta, ok := dirMetaForRow(row, cmp.Or(row.Digest, bundleDigest(b))); ok {
+		metaBytes, err := marshalDirMeta(meta)
+		if err != nil {
+			return "", err
+		}
+		if err := writePackageFileWithMode(filepath.Join(stage, "new", dirMetaFileName), metaBytes, 0600); err != nil {
+			return "", err
+		}
 	}
 	metadata, err := json.Marshal(stagedPackage{PluginPackage: row, Manifest: row.Manifest.Bytes(), ApprovedCapabilities: row.ApprovedCapabilitiesJSON.Bytes(), ExplicitInstall: explicitInstall, UpdateApproval: updateApproval})
 	if err != nil {

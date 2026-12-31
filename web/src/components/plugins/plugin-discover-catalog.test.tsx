@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { client, type Schemas } from "@/lib/api";
 import {
   buildSpecForTarget,
+  classifyCatalogInstallMatch,
   parseGitHubSpec,
   parsePluginSourceInput,
   sameCanonicalPluginSource,
@@ -479,6 +480,168 @@ describe("Plugin Discover Catalog & Review Icon", () => {
       expect(router.state.location.pathname).toBe("/settings/plugins/review");
       expect(router.state.location.search).toMatchObject({
         source: "vibeidle/morning-plugin-telegram#v0.0.1",
+      });
+    });
+  });
+
+  it("classifies Discover cards into four states (installed, local/dev/builtin/no-source, conflict) in zh-Hans and en", async () => {
+    expect(classifyCatalogInstallMatch(undefined, "vibeidle/morning-plugin-telegram")).toBe("none");
+    expect(
+      classifyCatalogInstallMatch(
+        { origin: "installed", builtin: false, source: { spec: "github:vibeidle/morning-plugin-telegram", revision: "v0.1.0", installedAt: "" } },
+        "vibeidle/morning-plugin-telegram",
+      ),
+    ).toBe("installed");
+    expect(
+      classifyCatalogInstallMatch(
+        { origin: "installed", builtin: false, source: { spec: "", revision: "", installedAt: "" } },
+        "",
+      ),
+    ).toBe("local_or_dev");
+    expect(classifyCatalogInstallMatch({ origin: "installed", builtin: false }, "vibeidle/morning-plugin-telegram")).toBe("local_or_dev");
+    expect(classifyCatalogInstallMatch({ origin: "local", builtin: false }, "vibeidle/morning-plugin-telegram")).toBe("local_or_dev");
+    expect(classifyCatalogInstallMatch({ origin: "dev", builtin: false }, "vibeidle/morning-plugin-telegram")).toBe("local_or_dev");
+    expect(classifyCatalogInstallMatch({ origin: "builtin", builtin: true }, "vibeidle/morning-plugin-telegram")).toBe("local_or_dev");
+    expect(
+      classifyCatalogInstallMatch(
+        { origin: "installed", builtin: false, source: { spec: "other/telegram", revision: "v0.1.0", installedAt: "" } },
+        "vibeidle/morning-plugin-telegram",
+      ),
+    ).toBe("source_conflict");
+
+    const catalogSix: Schemas["http.PluginCatalogEntryResp"][] = [
+      { ...SAMPLE_CATALOG[0]!, name: "p-same", spec: "vibeidle/morning-plugin-telegram", title: "Same Source", titles: undefined, description: "Catalog desc same", descriptions: undefined },
+      { ...SAMPLE_CATALOG[0]!, name: "p-local", spec: "vibeidle/p-local", title: "Catalog Local", titles: undefined, description: "Catalog desc local", descriptions: undefined },
+      { ...SAMPLE_CATALOG[0]!, name: "p-dev", spec: "vibeidle/p-dev", title: "Catalog Dev", titles: undefined, description: "Catalog desc dev", descriptions: undefined },
+      { ...SAMPLE_CATALOG[0]!, name: "p-nosrc", spec: "vibeidle/p-nosrc", title: "Catalog NoSource", titles: undefined, description: "Catalog desc nosrc", descriptions: undefined },
+      { ...SAMPLE_CATALOG[0]!, name: "p-builtin", spec: "vibeidle/p-builtin", title: "Catalog Builtin", titles: undefined, description: "Catalog desc builtin", descriptions: undefined },
+      { ...SAMPLE_CATALOG[0]!, name: "p-conflict", spec: "vibeidle/p-conflict", title: "Catalog Conflict", titles: undefined, description: "Catalog desc conflict", descriptions: undefined },
+    ];
+    const installedSix = [
+      {
+        name: "p-same",
+        title: "Local Title Should Not Override",
+        version: "0.1.0",
+        origin: "installed",
+        enabled: true,
+        builtin: false,
+        source: { spec: "github:vibeidle/morning-plugin-telegram", revision: "v0.1.0", installedAt: "2026-12-20T00:00:00Z" },
+      },
+      {
+        name: "p-local",
+        title: "Secret Local Title",
+        description: "Secret Local Desc",
+        version: "0.0.1",
+        origin: "local",
+        enabled: true,
+        builtin: false,
+      },
+      {
+        name: "p-dev",
+        title: "Secret Dev Title",
+        version: "0.0.1",
+        origin: "dev",
+        devDirectory: "/tmp/p-dev",
+        enabled: true,
+        builtin: false,
+      },
+      {
+        name: "p-nosrc",
+        title: "Secret Inline Title",
+        version: "0.0.1",
+        origin: "installed",
+        enabled: true,
+        builtin: false,
+      },
+      {
+        name: "p-builtin",
+        title: "Secret Builtin Title",
+        version: "0.1.0",
+        origin: "builtin",
+        enabled: true,
+        builtin: true,
+      },
+      {
+        name: "p-conflict",
+        title: "Other Repo Plugin",
+        version: "0.1.0",
+        origin: "installed",
+        enabled: true,
+        builtin: false,
+        source: { spec: "other/p-conflict", revision: "v0.1.0", installedAt: "2026-12-20T00:00:00Z" },
+      },
+    ];
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/system-settings") return ok({ version: "0.1.0" });
+      if (path === "/api/v1/plugins") return ok({ items: installedSix });
+      if (path === "/api/v1/plugins/catalog") return ok({ version: 1, plugins: catalogSix });
+      return ok({});
+    }) as never);
+    vi.spyOn(client, "POST").mockResolvedValue(ok({ kind: "plugin", plugin: { name: "p-conflict", title: "Catalog Conflict" } }) as never);
+
+    chooseLocale("zh-Hans");
+    const { router } = renderWithRouter("/settings/plugins/discover");
+
+    const sameCard = (await screen.findByText("Same Source")).closest("button")!;
+    const sameBadge = within(sameCard).getByText("已安装");
+    expect(sameBadge.className).toContain("bg-success-soft");
+    expect(sameBadge.className).toContain("text-success");
+    expect(within(sameCard).queryByText("同名冲突")).toBeNull();
+
+    const localCard = screen.getByText("Catalog Local").closest("button")!;
+    const localBadge = within(localCard).getByText("本地已安装");
+    expect(localBadge.className).toContain("bg-muted");
+    expect(localBadge.className).toContain("text-muted-foreground");
+    expect(localBadge.className).not.toContain("bg-warning-soft");
+    expect(localBadge.className).not.toContain("text-warning");
+    expect(within(localCard).queryByText("同名冲突")).toBeNull();
+    expect(within(localCard).queryByText("Secret Local Title")).toBeNull();
+
+    const devCard = screen.getByText("Catalog Dev").closest("button")!;
+    const devBadge = within(devCard).getByText("开发目录");
+    expect(devBadge.className).toContain("bg-muted");
+    expect(devBadge.className).not.toContain("bg-warning-soft");
+    expect(within(devCard).queryByText("同名冲突")).toBeNull();
+
+    const nosrcCard = screen.getByText("Catalog NoSource").closest("button")!;
+    const nosrcBadge = within(nosrcCard).getByText("本地已安装");
+    expect(nosrcBadge.className).toContain("bg-muted");
+    expect(nosrcBadge.className).not.toContain("bg-warning-soft");
+    expect(within(nosrcCard).queryByText("同名冲突")).toBeNull();
+
+    const builtinCard = screen.getByText("Catalog Builtin").closest("button")!;
+    const builtinBadge = within(builtinCard).getByText("内置");
+    expect(builtinBadge.className).toContain("bg-muted");
+    expect(builtinBadge.className).not.toContain("bg-warning-soft");
+    expect(within(builtinCard).queryByText("同名冲突")).toBeNull();
+
+    const conflictCard = screen.getByText("Catalog Conflict").closest("button")!;
+    const conflictBadge = within(conflictCard).getByText("同名冲突");
+    expect(conflictBadge.className).toContain("bg-warning-soft");
+    expect(conflictBadge.className).toContain("text-warning");
+
+    fireEvent.click(localCard);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/settings/plugins/installed/p-local");
+    });
+
+    cleanup();
+    chooseLocale("en");
+    const enView = renderWithRouter("/settings/plugins/discover");
+    expect(within((await screen.findByText("Same Source")).closest("button")!).getByText("Installed")).toBeTruthy();
+    expect(within(screen.getByText("Catalog Local").closest("button")!).getByText("Installed locally")).toBeTruthy();
+    expect(within(screen.getByText("Catalog Dev").closest("button")!).getByText("Dev folder")).toBeTruthy();
+    expect(within(screen.getByText("Catalog NoSource").closest("button")!).getByText("Installed locally")).toBeTruthy();
+    expect(within(screen.getByText("Catalog Builtin").closest("button")!).getByText("Built-in")).toBeTruthy();
+    expect(within(screen.getByText("Catalog Conflict").closest("button")!).getByText("Name conflict")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("Catalog Conflict").closest("button")!);
+    await waitFor(() => {
+      expect(enView.router.state.location.pathname).toBe("/settings/plugins/review");
+      expect(enView.router.state.location.search).toMatchObject({
+        source: "vibeidle/p-conflict",
+        name: "p-conflict",
       });
     });
   });
