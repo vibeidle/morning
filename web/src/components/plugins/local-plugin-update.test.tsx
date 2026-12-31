@@ -293,7 +293,7 @@ describe("local-source plugin direct update", () => {
     }) as never);
 
     renderDetailRoute("/settings/plugins");
-    fireEvent.click(await screen.findByRole("button", { name: pluginsChinese.ReviewAndUpdate }));
+    fireEvent.click(await screen.findByRole("button", { name: "可更新到 deadbeef" }));
 
     const dlg = await screen.findByRole("dialog");
     await waitFor(() =>
@@ -466,13 +466,13 @@ describe("local-source plugin direct update", () => {
     const qc = makeQueryClient();
     renderDetailRoute("/settings/plugins", qc);
 
-    fireEvent.click(await screen.findByRole("button", { name: pluginsChinese.ReviewAndUpdate }));
+    fireEvent.click(await screen.findByRole("button", { name: "可更新到 deadbeef" }));
     const firstDlg = await screen.findByRole("dialog");
     expect(await within(firstDlg).findByText(digestA)).toBeTruthy();
     fireEvent.click(within(firstDlg).getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    fireEvent.click(screen.getByRole("button", { name: pluginsChinese.ReviewAndUpdate }));
+    fireEvent.click(screen.getByRole("button", { name: "可更新到 deadbeef" }));
     const reopenedDlg = await screen.findByRole("dialog");
     await waitFor(() => expect(validateCount).toBe(2));
     expect(within(reopenedDlg).getByText(digestA)).toBeTruthy();

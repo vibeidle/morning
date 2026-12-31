@@ -1,17 +1,22 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "@tanstack/react-router";
-import { BookOpen, Copy, Eye, Pencil, Plus, Puzzle, RotateCcw, Trash2 } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, useRouter } from "@tanstack/react-router";
+import { ArrowUpRight, BookOpen, Copy, Eye, Pencil, Plus, Puzzle, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { LoadMore, SearchInput, Table, TableSkeleton, Td, Th } from "@/components/common";
-import { ConfirmRowAction, MenuRow, RowDescription, RowMenu, duplicateTitles } from "@/components/object-list";
+import { LoadMore, Table, TableSkeleton, Td, Th } from "@/components/common";
+import { ConfirmRowAction, MenuRow, RowMenu, shouldIgnoreRowClick } from "@/components/object-list";
 import { PluginDetachSkillDialog } from "@/components/plugins/plugin-dialogs";
+import {
+  ChannelFilterChipStrip,
+  ChannelFilterSelect,
+  type ChannelFilterOption,
+} from "@/components/settings/channel-filter-select";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
-import { Badge, EmptyState, LoadError, Spinner, Timestamp } from "@/components/ui/display";
-import { Field, Input, Switch, Textarea } from "@/components/ui/form";
-import { DropdownMenuItem, DropdownMenuSeparator, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/menu";
+import { Badge, EmptyState, LoadError, Timestamp } from "@/components/ui/display";
+import { Input, Switch } from "@/components/ui/form";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/menu";
 import { client, errorMessage, unwrap, type Page as ListPage, type Schemas, type Skill } from "@/lib/api";
+import { channelLabel, useChannels } from "@/lib/channels";
 import { pluginKeys } from "@/lib/plugins";
 import { useCursorList } from "@/lib/query";
 import { skillKeys } from "@/lib/tools-query";
@@ -19,9 +24,9 @@ import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
+import { shared } from "@/locales/shared";
 import { skillsChinese, skillsEnglish } from "@/locales/skills";
 
-const Markdown = lazy(() => import("@/components/markdown"));
 const useText = () => useLocale() === "zh-Hans" ? skillsChinese : skillsEnglish;
 
 type SkillSourceFilter = "all" | "builtin" | "agent" | "user" | "plugin" | "channel";
@@ -29,11 +34,7 @@ type SkillSourceFilter = "all" | "builtin" | "agent" | "user" | "plugin" | "chan
 /** Skill and tool IDs share the server rule: lowercase start, then [a-z0-9_-], at most 64 bytes. */
 export const resourceIDPattern = /^[a-z][a-z0-9_-]{0,63}$/;
 
-function skillSourceVersion(skill: Skill): string {
-  return JSON.stringify([skill.id, skill.updatedAt ?? "", skill.overridden, skill.name, skill.description, skill.content]);
-}
-
-function pluginNameOfSkill(skill: Skill): string {
+export function pluginNameOfSkill(skill: Skill): string {
   if (skill.source !== "plugin") return "";
   if (skill.originID?.trim()) return skill.originID.trim();
   if (skill.origin?.trim()) return skill.origin.trim();
@@ -41,14 +42,21 @@ function pluginNameOfSkill(skill: Skill): string {
   return dot > 0 ? skill.id.slice(0, dot) : "";
 }
 
-function SkillSourceBadges({
+export function channelIDOfSkill(skill: Skill): string {
+  if (skill.source !== "channel") return "";
+  return skill.originID?.trim() ?? "";
+}
+
+export function SkillSourceBadges({
   skill,
   text,
   onOpenPlugin,
+  onOpenChannel,
 }: {
   skill: Skill;
   text: typeof skillsEnglish;
   onOpenPlugin?: (pluginName: string) => void;
+  onOpenChannel?: (channelID: string) => void;
 }) {
   if (skill.source === "builtin") {
     return (
@@ -73,7 +81,7 @@ function SkillSourceBadges({
             onOpenPlugin(pluginName);
           }}
           title={text.viewPlugin}
-          className="relative z-10 inline-flex items-center gap-1 rounded-chip border border-border bg-muted/40 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex items-center gap-1 rounded-chip border border-border bg-muted/40 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Puzzle className="size-3 shrink-0 text-muted-foreground" aria-hidden />
           <span>{label}</span>
@@ -84,9 +92,24 @@ function SkillSourceBadges({
   }
   if (skill.source === "channel") {
     const label = skill.origin ? formatMessage(text.sourceChannelOrigin, { origin: skill.origin }) : text.sourceChannelFallback;
+    const chID = channelIDOfSkill(skill);
     return (
       <>
-        <Badge tone="outline">{label}</Badge>
+        {onOpenChannel && chID ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenChannel(chID);
+            }}
+            title={text.viewChannel}
+            className="inline-flex items-center gap-1 rounded-chip border border-border bg-muted/40 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span>{label}</span>
+          </button>
+        ) : (
+          <Badge tone="outline">{label}</Badge>
+        )}
         {skill.offline && <Badge tone="neutral">{text.offline}</Badge>}
       </>
     );
@@ -94,243 +117,10 @@ function SkillSourceBadges({
   return <Badge tone="neutral">{text.sourceUser}</Badge>;
 }
 
-function SkillDialog({
-  skill,
-  open,
-  onOpenChange,
-  onRequestCopyPluginSkill,
-  onOpenPlugin,
-}: {
-  skill?: Skill;
-  open: boolean;
-  onOpenChange: (v: boolean) => void;
-  onRequestCopyPluginSkill: (skill: Skill) => void;
-  onOpenPlugin: (pluginName: string) => void;
-}) {
-  const text = useText();
-  const queryClient = useQueryClient();
-  const editing = !!skill;
-  const detail = useQuery({
-    queryKey: skillKeys.detail(skill?.id),
-    queryFn: () => unwrap<Skill>(client.GET("/api/v1/skills/{id}", { params: { path: { id: skill!.id } } })),
-    enabled: open && editing,
-  });
-  const source = detail.data ?? skill;
-  const [id, setID] = useState("");
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [content, setContent] = useState("");
-  const [loadedFor, setLoadedFor] = useState<string | undefined>();
-  const sourceVersion = source ? skillSourceVersion(source) : undefined;
-  if (open && source && sourceVersion && loadedFor !== sourceVersion) {
-    setLoadedFor(sourceVersion);
-    setID(source.id);
-    setName(source.name);
-    setDescription(source.description);
-    setContent(source.content);
-  }
-  if (!open && loadedFor !== undefined) {
-    setLoadedFor(undefined);
-    setID("");
-    setName("");
-    setDescription("");
-    setContent("");
-  }
-  const idError = !editing && id && !resourceIDPattern.test(id) ? text.idRule : undefined;
-  const save = useMutation({
-    mutationFn: () =>
-      editing
-        ? unwrap<Skill>(client.PUT("/api/v1/skills/{id}", { params: { path: { id: skill.id } }, body: { name, description, content } }))
-        : unwrap<Skill>(client.POST("/api/v1/skills", { body: { id, name, description, content } })),
-    onSuccess: () => {
-      toast.success(editing ? text.saved : text.created);
-      void queryClient.invalidateQueries({ queryKey: skillKeys.all() });
-      void queryClient.invalidateQueries({ queryKey: skillKeys.detailPrefix() });
-      onOpenChange(false);
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
-  const resetMutation = useMutation({
-    mutationFn: () => unwrap<Skill>(client.POST("/api/v1/skills/{id}/reset", { params: { path: { id: skill!.id } } })),
-    onSuccess: (updated) => {
-      toast.success(text.resetDone);
-      queryClient.setQueryData(skillKeys.detail(updated.id), updated);
-      setLoadedFor(skillSourceVersion(updated));
-      setName(updated.name);
-      setDescription(updated.description);
-      setContent(updated.content);
-      void queryClient.invalidateQueries({ queryKey: skillKeys.all() });
-      void queryClient.invalidateQueries({ queryKey: skillKeys.detailPrefix() });
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
-  const busy = save.isPending || resetMutation.isPending;
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    save.mutate();
-  };
-  const isReadOnly = Boolean(editing && source?.readOnly);
-  const isBuiltin = editing && source?.source === "builtin";
-  const isOverridden = Boolean(isBuiltin && source?.overridden);
-  if (isReadOnly && source) {
-    const pluginName = pluginNameOfSkill(source);
-    return (
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent wide>
-          <DialogHeader
-            title={
-              <span className="inline-flex flex-wrap items-center gap-2">
-                <span>{source.name}</span>
-                <SkillSourceBadges skill={source} text={text} />
-              </span>
-            }
-            description={text.readOnlyHint}
-          />
-          {detail.isPending ? (
-            <div className="flex justify-center py-10 text-muted-foreground">
-              <Spinner />
-            </div>
-          ) : (
-            <div className="grid gap-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone="neutral" className="font-mono font-normal">/{source.id}</Badge>
-                {source.description && <p className="text-sm text-muted-foreground">{source.description}</p>}
-              </div>
-              <Tabs defaultValue="preview">
-                <TabsList>
-                  <TabsTrigger value="preview">{text.preview}</TabsTrigger>
-                  <TabsTrigger value="raw">{text.rawContent}</TabsTrigger>
-                </TabsList>
-                <TabsContent value="preview">
-                  <div className="min-h-72 rounded-md border bg-card p-4 text-sm">
-                    {source.content ? (
-                      <Suspense fallback={<Spinner />}>
-                        <Markdown text={source.content} className="prose-morning" />
-                      </Suspense>
-                    ) : (
-                      <p className="text-muted-foreground">{text.noContent}</p>
-                    )}
-                  </div>
-                </TabsContent>
-                <TabsContent value="raw">
-                  <pre className="min-h-72 overflow-x-auto whitespace-pre-wrap rounded-md border bg-card p-4 font-mono text-[13px]">
-                    {source.content || text.noContent}
-                  </pre>
-                </TabsContent>
-              </Tabs>
-              <DialogFooter>
-                {source.source === "plugin" && pluginName && (
-                  <Button
-                    variant="ghost"
-                    className="sm:mr-auto"
-                    onClick={() => {
-                      onOpenChange(false);
-                      onOpenPlugin(pluginName);
-                    }}
-                  >
-                    {text.viewPlugin}
-                  </Button>
-                )}
-                <Button variant="outline" onClick={() => onOpenChange(false)}>
-                  {text.close}
-                </Button>
-                {source.source === "plugin" && (
-                  <Button
-                    onClick={() => {
-                      onOpenChange(false);
-                      onRequestCopyPluginSkill(source);
-                    }}
-                  >
-                    {text.copyAction}
-                  </Button>
-                )}
-              </DialogFooter>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-    );
-  }
-  return (
-    <Dialog open={open} onOpenChange={(v) => !busy && onOpenChange(v)}>
-      <DialogContent wide>
-        <DialogHeader
-          title={
-            editing ? (
-              <span className="inline-flex flex-wrap items-center gap-2">
-                <span>{formatMessage(text.editSkill, { id: skill.id })}</span>
-                {isBuiltin && <Badge tone="primary">{text.sourceBuiltin}</Badge>}
-                {isOverridden && <Badge tone="warning">{text.overridden}</Badge>}
-              </span>
-            ) : (
-              text.createSkill
-            )
-          }
-          description={text.editHint}
-        />
-        {editing && detail.isPending ? (
-          <div className="flex justify-center py-10 text-muted-foreground">
-            <Spinner />
-          </div>
-        ) : (
-          <form onSubmit={submit} className="grid gap-4">
-            <div className="grid items-start gap-4 sm:grid-cols-2">
-              <Field label={text.id} required hint={editing ? text.idFixed : text.idHint} error={idError}>
-                {(p) => <Input {...p} value={id} onChange={(e) => setID(e.target.value)} disabled={editing} className="font-mono" required />}
-              </Field>
-              <Field label={text.name} required>
-                {(p) => <Input {...p} value={name} onChange={(e) => setName(e.target.value)} required />}
-              </Field>
-            </div>
-            <Field label={text.description} hint={text.descriptionHint}>
-              {(p) => <Input {...p} value={description} onChange={(e) => setDescription(e.target.value)} />}
-            </Field>
-            <Tabs defaultValue="edit">
-              <TabsList>
-                <TabsTrigger value="edit">{text.body}</TabsTrigger>
-                <TabsTrigger value="preview">{text.preview}</TabsTrigger>
-              </TabsList>
-              <TabsContent value="edit">
-                <Textarea aria-label={text.content} value={content} onChange={(e) => setContent(e.target.value)} className="min-h-72 font-mono text-[13px]" placeholder={text.contentPlaceholder} required />
-              </TabsContent>
-              <TabsContent value="preview">
-                <div className="min-h-72 rounded-md border bg-card p-4 text-sm">
-                  {content ? (
-                    <Suspense fallback={<Spinner />}>
-                      <Markdown text={content} className="prose-morning" />
-                    </Suspense>
-                  ) : (
-                    <p className="text-muted-foreground">{text.noContent}</p>
-                  )}
-                </div>
-              </TabsContent>
-            </Tabs>
-            <DialogFooter>
-              {isOverridden && (
-                <Button type="button" variant="outline" className="sm:mr-auto" disabled={busy} onClick={() => resetMutation.mutate()}>
-                  {resetMutation.isPending ? <Spinner className="size-4" /> : <RotateCcw />}
-                  {text.resetToDefault}
-                </Button>
-              )}
-              <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
-                {text.cancel}
-              </Button>
-              <Button type="submit" disabled={busy || !name.trim() || !content.trim() || (!editing && (!id || !!idError))}>
-                {save.isPending && <Spinner className="size-4" />}
-                {editing ? text.save : text.create}
-              </Button>
-            </DialogFooter>
-          </form>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 export function SkillsPanel() {
   const text = useText();
   const router = useRouter({ warn: false });
-  const subscribeEdit = useCallback(
+  const subscribeSearch = useCallback(
     (onStoreChange: () => void) => (router ? router.subscribe("onResolved", onStoreChange) : () => {}),
     [router],
   );
@@ -338,16 +128,27 @@ export function SkillsPanel() {
     const s = router?.state?.location?.search as { edit?: unknown } | undefined;
     return typeof s?.edit === "string" ? s.edit.trim() : "";
   }, [router]);
-  const editSkillID = useSyncExternalStore(subscribeEdit, getEditSnapshot, () => "");
+  const getChannelSnapshot = useCallback(() => {
+    const s = router?.state?.location?.search as { channel?: unknown } | undefined;
+    return typeof s?.channel === "string" ? s.channel.trim() : "";
+  }, [router]);
+  const editSkillID = useSyncExternalStore(subscribeSearch, getEditSnapshot, () => "");
+  const routeChannelID = useSyncExternalStore(subscribeSearch, getChannelSnapshot, () => "");
+
   const queryClient = useQueryClient();
-  const [editing, setEditing] = useState<Skill | undefined>();
-  const [dialogOpen, setInternalOpen] = useState(false);
   const [detachTarget, setDetachTarget] = useState<Skill | null>(null);
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState<SkillSourceFilter>("all");
+  const [localChannelFilter, setLocalChannelFilter] = useState("");
   const [togglingID, setTogglingID] = useState<string | undefined>();
   const handledEditRef = useRef("");
-  const list = useCursorList<Skill>(skillKeys.pagedList(), (after) => unwrap<ListPage<Skill>>(client.GET("/api/v1/skills", { params: { query: { after, limit: 100 } } })));
+
+  const channelFilter = router ? routeChannelID : localChannelFilter;
+
+  const list = useCursorList<Skill>(skillKeys.pagedList(), (after) =>
+    unwrap<ListPage<Skill>>(client.GET("/api/v1/skills", { params: { query: { after, limit: 100 } } })),
+  );
+  const channelsQuery = useChannels();
 
   useEffect(() => {
     if (!editSkillID) {
@@ -355,51 +156,114 @@ export function SkillsPanel() {
       return;
     }
     if (handledEditRef.current === editSkillID) return;
-    const fromList = list.items.find((s) => s.id === editSkillID);
-    if (fromList) {
-      handledEditRef.current = editSkillID;
-      setEditing(fromList);
-      setInternalOpen(true);
-      void router?.navigate({ to: "/ai/skills", search: {}, replace: true });
-      return;
-    }
-    if (list.isPending) return;
     handledEditRef.current = editSkillID;
-    let active = true;
-    void unwrap<Skill>(client.GET("/api/v1/skills/{id}", { params: { path: { id: editSkillID } } }))
-      .then((fetched) => {
-        if (!active) return;
-        setEditing(fetched);
-        setInternalOpen(true);
-        void queryClient.invalidateQueries({ queryKey: skillKeys.all() });
-        void router?.navigate({ to: "/ai/skills", search: {}, replace: true });
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [editSkillID, list.items, list.isPending, queryClient, router]);
-
-  const openPluginSkills = (pluginName: string) => {
     void router?.navigate({
-      to: "/settings/plugins/installed/$name",
-      params: { name: pluginName },
-      search: { tab: "skills" },
+      to: "/ai/skills/$skillID",
+      params: { skillID: editSkillID },
+      search: { edit: "1" },
+      replace: true,
     });
-  };
+  }, [editSkillID, router]);
 
-  const setDialogOpen = (next: boolean) => {
-    if (!next) setEditing(undefined);
-    setInternalOpen(next);
-  };
+  const setChannelFilter = useCallback(
+    (nextChannel: string) => {
+      const trimmed = nextChannel.trim();
+      setLocalChannelFilter(trimmed);
+      if (trimmed && sourceFilter !== "all" && sourceFilter !== "channel") {
+        setSourceFilter("all");
+      }
+      if (router) {
+        void router.navigate({
+          to: "/ai/skills",
+          search: trimmed ? { channel: trimmed } : {},
+          replace: true,
+        });
+      }
+    },
+    [router, sourceFilter],
+  );
+
+  const openNewSkill = useCallback(() => {
+    void router?.navigate({ to: "/ai/skills/new" });
+  }, [router]);
+
+  const openSkillDetail = useCallback(
+    (skillID: string, edit = false) => {
+      void router?.navigate({
+        to: "/ai/skills/$skillID",
+        params: { skillID },
+        search: edit ? { edit: "1" } : {},
+      });
+    },
+    [router],
+  );
+
+  const openPluginSkills = useCallback(
+    (pluginName: string) => {
+      void router?.navigate({
+        to: "/settings/plugins/installed/$name",
+        params: { name: pluginName },
+        search: { tab: "skills" },
+      });
+    },
+    [router],
+  );
+
+  const openChannel = useCallback(
+    (channelID: string) => {
+      void router?.navigate({
+        to: "/channels/$channelID",
+        params: { channelID },
+      });
+    },
+    [router],
+  );
+
+  const channelOptions = useMemo<ChannelFilterOption[]>(() => {
+    const map = new Map<string, ChannelFilterOption>();
+    for (const c of channelsQuery.data ?? []) {
+      if (!c?.id || typeof c.type !== "string") continue;
+      map.set(c.id, {
+        id: c.id,
+        label: channelLabel(c) || c.id,
+        type: c.type,
+        icon: c.icon,
+        online: c.online,
+      });
+    }
+    for (const skill of list.items) {
+      if (skill.source === "channel" && skill.originID?.trim() && !map.has(skill.originID.trim())) {
+        map.set(skill.originID.trim(), {
+          id: skill.originID.trim(),
+          label: skill.origin?.trim() || skill.originID.trim(),
+          online: skill.offline ? false : undefined,
+        });
+      }
+    }
+    if (channelFilter && !map.has(channelFilter)) {
+      map.set(channelFilter, { id: channelFilter, label: channelFilter });
+    }
+    return [...map.values()];
+  }, [channelsQuery.data, list.items, channelFilter]);
+
+  const activeChannelOption = useMemo(
+    () => channelOptions.find((opt) => opt.id === channelFilter),
+    [channelOptions, channelFilter],
+  );
+  const activeChannelName = activeChannelOption?.label ?? channelFilter;
+
+  const channelScopedItems = useMemo(() => {
+    if (!channelFilter) return list.items;
+    return list.items.filter((s) => s.source === "channel" && s.originID === channelFilter);
+  }, [list.items, channelFilter]);
 
   const sourceCounts = {
-    all: list.items.length,
-    builtin: list.items.filter((s) => s.source === "builtin").length,
-    agent: list.items.filter((s) => s.source === "agent").length,
-    user: list.items.filter((s) => s.source === "user").length,
-    plugin: list.items.filter((s) => s.source === "plugin").length,
-    channel: list.items.filter((s) => s.source === "channel").length,
+    all: channelScopedItems.length,
+    builtin: channelScopedItems.filter((s) => s.source === "builtin").length,
+    agent: channelScopedItems.filter((s) => s.source === "agent").length,
+    user: channelScopedItems.filter((s) => s.source === "user").length,
+    plugin: channelScopedItems.filter((s) => s.source === "plugin").length,
+    channel: channelScopedItems.filter((s) => s.source === "channel").length,
   };
   const sourceFilters: { key: SkillSourceFilter; label: string; count: number }[] = [
     { key: "all", label: text.sourceAll, count: sourceCounts.all },
@@ -411,12 +275,13 @@ export function SkillsPanel() {
   ];
 
   const normalized = query.trim().toLowerCase();
-  const items = list.items.filter((skill) => {
+  const items = channelScopedItems.filter((skill) => {
     if (sourceFilter !== "all" && skill.source !== sourceFilter) return false;
     if (!normalized) return true;
-    return [skill.name, skill.id, skill.description ?? "", skill.origin ?? ""].some((value) => value.toLowerCase().includes(normalized));
+    return [skill.name, skill.id, skill.description ?? "", skill.origin ?? ""].some((value) =>
+      value.toLowerCase().includes(normalized),
+    );
   });
-  const duplicates = duplicateTitles(items.map((skill) => skill.name));
 
   const remove = async (skill: Skill) => {
     try {
@@ -457,17 +322,64 @@ export function SkillsPanel() {
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <SearchInput value={query} onChange={setQuery} className="min-w-44 flex-1 max-w-xs" delay={120} />
+        <div className="relative min-w-44 flex-1 max-w-xs">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={text.searchPlaceholder}
+            aria-label={text.searchPlaceholder}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="off"
+            className="pr-7 pl-8"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label={shared.clearSearch}
+              className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3.5" aria-hidden />
+            </button>
+          )}
+        </div>
+        <ChannelFilterSelect
+          value={channelFilter}
+          onChange={setChannelFilter}
+          options={channelOptions}
+          ariaLabel={text.channelFilter}
+          allLabel={text.allChannels}
+          offlineLabel={text.offline}
+        />
+        {list.isSuccess && list.items.length > 0 && (
+          <Button size="sm" className="ml-auto" onClick={openNewSkill}>
+            <Plus /> {text.createSkill}
+          </Button>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label={text.sourceFilter} className="flex flex-wrap items-center gap-1">
           {sourceFilters.map((item) => (
             <button
               key={item.key}
               type="button"
               aria-pressed={sourceFilter === item.key}
-              onClick={() => setSourceFilter(item.key)}
+              onClick={() => {
+                setSourceFilter(item.key);
+                if (channelFilter && item.key !== "all" && item.key !== "channel") {
+                  setChannelFilter("");
+                }
+              }}
               className={cn(
                 "inline-flex h-7 items-center gap-1 rounded-control border px-2.5 text-xs whitespace-nowrap transition-colors",
-                sourceFilter === item.key ? "border-foreground/20 bg-hover font-medium text-foreground" : "border-transparent text-muted-foreground hover:bg-hover hover:text-foreground",
+                sourceFilter === item.key
+                  ? "border-foreground/20 bg-hover font-medium text-foreground"
+                  : "border-transparent text-muted-foreground hover:bg-hover hover:text-foreground",
               )}
             >
               <span>{item.label}</span>
@@ -475,12 +387,31 @@ export function SkillsPanel() {
             </button>
           ))}
         </div>
-        {list.isSuccess && list.items.length > 0 && (
-          <Button size="sm" className="ml-auto" onClick={() => { setEditing(undefined); setDialogOpen(true); }}>
-            <Plus /> {text.createSkill}
-          </Button>
-        )}
       </div>
+
+      {channelFilter && (
+        <ChannelFilterChipStrip
+          channelName={activeChannelName}
+          channelType={activeChannelOption?.type}
+          channelIcon={activeChannelOption?.icon}
+          summary={formatMessage(text.channelFilterCount, { count: channelScopedItems.length })}
+          clearLabel={text.clearChannelFilter}
+          onClear={() => setChannelFilter("")}
+          action={
+            router ? (
+              <Link
+                to="/channels/$channelID"
+                params={{ channelID: channelFilter }}
+                className="inline-flex items-center gap-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground hover:underline"
+              >
+                <span>{text.viewChannel}</span>
+                <ArrowUpRight className="size-3" aria-hidden />
+              </Link>
+            ) : undefined
+          }
+        />
+      )}
+
       {list.error ? (
         <LoadError resource="skills" error={list.error} onRetry={list.retry} />
       ) : (
@@ -488,10 +419,10 @@ export function SkillsPanel() {
           <Table>
             <thead>
               <tr>
-                <Th>{text.name}</Th>
+                <Th className="w-full">{text.name}</Th>
                 <Th className="whitespace-nowrap">{text.source}</Th>
                 <Th className="whitespace-nowrap">{text.status}</Th>
-                <Th className="whitespace-nowrap">{text.updated}</Th>
+                <Th className="hidden whitespace-nowrap min-[1000px]:table-cell">{text.updated}</Th>
                 <Th className="w-16" />
               </tr>
             </thead>
@@ -502,51 +433,74 @@ export function SkillsPanel() {
                 <tr>
                   <Td colSpan={5}>
                     {list.items.length === 0 ? (
-                      <EmptyState icon={<BookOpen />} title={text.empty} description={text.emptyHint} action={<Button size="sm" onClick={() => { setEditing(undefined); setDialogOpen(true); }}>{text.createSkill}</Button>} />
+                      <EmptyState
+                        icon={<BookOpen />}
+                        title={text.empty}
+                        description={text.emptyHint}
+                        action={<Button size="sm" onClick={openNewSkill}>{text.createSkill}</Button>}
+                      />
                     ) : (
-                      <EmptyState icon={<BookOpen />} title={text.noMatches} />
+                      <EmptyState
+                        icon={<BookOpen />}
+                        title={text.noMatches}
+                        action={
+                          channelFilter ? (
+                            <Button type="button" variant="outline" size="sm" onClick={() => setChannelFilter("")}>
+                              {text.clearChannelFilter}
+                            </Button>
+                          ) : undefined
+                        }
+                      />
                     )}
                   </Td>
                 </tr>
               ) : (
                 items.map((s) => (
-                  <MenuRow key={s.id}>
-                    <Td className={cn("max-w-xs", s.disabled && "opacity-60")}>
-                      <div data-row-title className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <MenuRow
+                    key={s.id}
+                    className="cursor-pointer"
+                    onClick={(event) => {
+                      if (shouldIgnoreRowClick(event)) return;
+                      openSkillDetail(s.id);
+                    }}
+                  >
+                    <Td className={cn("max-w-0 py-2.5", s.disabled && "opacity-60")}>
+                      <div data-row-title className="grid min-w-0 gap-0.5 text-left">
                         <button
                           type="button"
-                          className="font-medium after:absolute after:inset-0"
-                          aria-label={formatMessage(s.readOnly ? text.viewRow : text.editRow, { name: s.name })}
-                          onClick={() => { setEditing(s); setDialogOpen(true); }}
+                          className="block max-w-full truncate text-left font-medium text-foreground hover:underline"
+                          aria-label={formatMessage(text.viewRow, { name: s.name })}
+                          title={s.name}
+                          onClick={() => openSkillDetail(s.id)}
                         >
                           {s.name}
                         </button>
-                        <span className="font-mono text-xs text-muted-foreground">/{s.id}</span>
+                        <span className="block truncate font-mono text-xs text-muted-foreground" title={`/${s.id}`}>
+                          /{s.id}
+                        </span>
                       </div>
-                      <RowDescription description={s.description} suffix={duplicates.has(s.name) ? s.id.slice(-6) : undefined} />
                     </Td>
                     <Td className={cn("whitespace-nowrap", s.disabled && "opacity-60")}>
                       <span className="inline-flex flex-wrap items-center gap-1">
-                        <SkillSourceBadges skill={s} text={text} onOpenPlugin={openPluginSkills} />
+                        <SkillSourceBadges skill={s} text={text} onOpenPlugin={openPluginSkills} onOpenChannel={openChannel} />
                       </span>
                     </Td>
                     <Td className="whitespace-nowrap">
                       <Switch
-                        className="relative z-10"
                         aria-label={formatMessage(text.toggleSkill, { name: s.name })}
                         checked={!s.disabled}
                         disabled={togglingID === s.id}
                         onCheckedChange={(checked) => void toggleDisabled(s, !checked)}
                       />
                     </Td>
-                    <Td className={cn("whitespace-nowrap text-muted-foreground tabular", s.disabled && "opacity-60")}>
+                    <Td className={cn("hidden whitespace-nowrap text-muted-foreground tabular min-[1000px]:table-cell", s.disabled && "opacity-60")}>
                       {s.updatedAt ? <Timestamp value={s.updatedAt} /> : "—"}
                     </Td>
                     <Td className="sticky right-0 bg-card text-right whitespace-nowrap">
                       <RowMenu name={s.name}>
                         {s.readOnly ? (
                           <>
-                            <DropdownMenuItem onSelect={() => { setEditing(s); setDialogOpen(true); }}>
+                            <DropdownMenuItem onSelect={() => openSkillDetail(s.id)}>
                               <Eye />{text.viewAction}
                             </DropdownMenuItem>
                             {s.source === "plugin" && (
@@ -564,7 +518,7 @@ export function SkillsPanel() {
                           </>
                         ) : (
                           <>
-                            <DropdownMenuItem onSelect={() => { setEditing(s); setDialogOpen(true); }}>
+                            <DropdownMenuItem onSelect={() => openSkillDetail(s.id, true)}>
                               <Pencil />{text.editAction}
                             </DropdownMenuItem>
                             {s.source === "builtin" ? (
@@ -600,16 +554,9 @@ export function SkillsPanel() {
               )}
             </tbody>
           </Table>
-          <LoadMore hasNextPage={list.hasNextPage} isFetchingNextPage={list.isFetchingNextPage} fetchNextPage={list.fetchNextPage} count={list.items.length} />
+          <LoadMore hasNextPage={list.hasNextPage} isFetchingNextPage={list.isFetchingNextPage} fetchNextPage={list.fetchNextPage} count={items.length} />
         </>
       )}
-      <SkillDialog
-        skill={editing}
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        onRequestCopyPluginSkill={(skill) => setDetachTarget(skill)}
-        onOpenPlugin={openPluginSkills}
-      />
       <PluginDetachSkillDialog
         skill={
           detachTarget
@@ -630,10 +577,7 @@ export function SkillsPanel() {
           toast.success(pt("DetachDoneToast"), {
             action: {
               label: pt("DetachEditAction"),
-              onClick: () => {
-                setEditing(res.skill);
-                setDialogOpen(true);
-              },
+              onClick: () => openSkillDetail(res.skill.id, true),
             },
           });
         }}

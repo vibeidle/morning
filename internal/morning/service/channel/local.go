@@ -116,6 +116,11 @@ func (m *Service) StartLocal(ctx context.Context, config LocalConfig) (base.Chan
 		cancel()
 		return "", errors.ErrUnavailable
 	}
+	if m.deleting[id] {
+		m.mu.Unlock()
+		cancel()
+		return "", errors.ErrConflict.New("Channel is being deleted.")
+	}
 	if config.Transport != "stdio" && m.socketAddress == "" {
 		m.mu.Unlock()
 		cancel()

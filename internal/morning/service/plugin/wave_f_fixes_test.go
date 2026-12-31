@@ -559,7 +559,7 @@ func TestWaveFR2BackendM1M8M9(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PluginPackage pinned: %v", err)
 		}
-		if rowPinned.Source.Spec != "github:acme/demo#v1.0.0" || rowPinned.Source.Revision != "v1.0.0" {
+		if rowPinned.Source.Spec != "acme/demo#v1.0.0" || rowPinned.Source.Revision != "v1.0.0" {
 			t.Fatalf("installing github release tag must keep readable tag pin, got spec=%q rev=%q", rowPinned.Source.Spec, rowPinned.Source.Revision)
 		}
 		if err := f.service.Uninstall(f.ctx, "gh-pin-demo"); err != nil {
@@ -573,7 +573,7 @@ func TestWaveFR2BackendM1M8M9(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PluginPackage branch: %v", err)
 		}
-		if rowBranch.Source.Spec != "github:acme/demo#main" {
+		if rowBranch.Source.Spec != "acme/demo#main" {
 			t.Fatalf("installing github branch must stay tracking #main, got %q", rowBranch.Source.Spec)
 		}
 		if err := f.service.Uninstall(f.ctx, "gh-pin-demo"); err != nil {
@@ -619,7 +619,7 @@ func TestWaveFR2BackendM1M8M9(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PluginPackage tracking branch: %v", err)
 		}
-		if rowTrackBranch.Source.Spec != "github:acme/tree/plugins/sub#v1.2.x" {
+		if rowTrackBranch.Source.Spec != "acme/tree/plugins/sub#v1.2.x" {
 			t.Fatalf("version-prefixed branch must stay tracking ref, got %q", rowTrackBranch.Source.Spec)
 		}
 	})

@@ -276,6 +276,18 @@ it("renders the 8-category settings accordion in exact order, expands Network an
 
   await router.navigate({ to: "/admin/remotes/$remoteID", params: { remoteID: "mo_peer" } });
   await vi.waitFor(() => expect(settingsNav.getByRole("link", { name: "Remote devices" }).getAttribute("aria-current")).toBe("page"));
+
+  await router.navigate({ to: "/admin/remotes/new", search: {} });
+  await vi.waitFor(() => expect(settingsNav.getByRole("link", { name: "Remote devices" }).getAttribute("aria-current")).toBe("page"));
+
+  await router.navigate({ to: "/admin/apikeys/new", search: {} });
+  await vi.waitFor(() => expect(settingsNav.getByRole("link", { name: "API keys" }).getAttribute("aria-current")).toBe("page"));
+
+  await router.navigate({ to: "/admin/storage/new" });
+  await vi.waitFor(() => expect(settingsNav.getByRole("link", { name: "Storage" }).getAttribute("aria-current")).toBe("page"));
+
+  await router.navigate({ to: "/ai/models/new" });
+  await vi.waitFor(() => expect(settingsNav.getByRole("link", { name: "Models" }).getAttribute("aria-current")).toBe("page"));
   cleanup();
   query.clear();
 

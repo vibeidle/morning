@@ -231,6 +231,39 @@ func ReadBackupSession(ctx context.Context, h *database.Handle, id string) (mode
 	return row, lookupError(err)
 }
 
+// SearchBackupSessions searches backed-up sessions for one Channel by case-insensitive literal substring on name, id, or content.
+// When q is empty, returns the most recently active backed-up sessions.
+func SearchBackupSessions(ctx context.Context, h *database.Handle, channelID base.ChannelID, q string, limit int) ([]model.Session, bool, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	query := h.Read().WithContext(ctx).Model(&model.BackupSession{}).Where("channel_id = ?", channelID)
+	qLower := strings.ToLower(strings.TrimSpace(q))
+	if qLower != "" {
+		if h.Backend() == database.PostgreSQL {
+			query = query.Where("(strpos(lower(name), ?) > 0 OR strpos(lower(id), ?) > 0 OR strpos(lower(content), ?) > 0)", qLower, qLower, qLower)
+		} else {
+			query = query.Where("(instr(lower(name), ?) > 0 OR instr(lower(id), ?) > 0 OR instr(lower(content), ?) > 0)", qLower, qLower, qLower)
+		}
+	}
+	var rows []model.BackupSession
+	if err := query.Order("last_message_time DESC, id ASC").Limit(limit + 1).Find(&rows).Error; err != nil {
+		return nil, false, err
+	}
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+	out := make([]model.Session, 0, len(rows))
+	for _, r := range rows {
+		s := r.Session
+		s.Backup = &r.Progress
+		s.FromBackup = true
+		out = append(out, s)
+	}
+	return out, hasMore, nil
+}
+
 // SaveBackupPage atomically saves complete messages, the pending media download index, and the session checkpoint.
 // It updates progress without overwriting session metadata refreshed by an event during the page request.
 func SaveBackupPage(ctx context.Context, h *database.Handle, session model.BackupSession, rows []model.Message) error {

@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import { ChannelIcon } from "@/components/channel-icon";
 import { useRemotesCopy } from "@/components/remotes/connect-device-dialog";
 import {
-  APIKeyFormDialog,
   ChannelGrantSelector,
   SegmentedControl,
   type ChannelScope,
@@ -304,8 +303,6 @@ function InboundKeyShareSection({
 }) {
   const copy = useRemotesCopy();
   const queryClient = useQueryClient();
-  const [creatingDedicated, setCreatingDedicated] = useState(false);
-  const [editingSharedKey, setEditingSharedKey] = useState(false);
   const [draftScope, setDraftScope] = useState<ChannelScope | undefined>(undefined);
   const [reassignTarget, setReassignTarget] = useState<Channel | undefined>();
 
@@ -373,14 +370,16 @@ function InboundKeyShareSection({
       <div className="grid gap-3 rounded-card border bg-card px-4 py-6 text-center">
         <p className="text-sm text-muted-foreground">{copy.inboundKeyNoneHint}</p>
         <div className="flex justify-center">
-          <Button type="button" size="sm" variant="outline" onClick={() => setCreatingDedicated(true)}>
-            <KeyRound aria-hidden className="size-3.5" />
-            {copy.inboundKeyNoneAction}
+          <Button size="sm" variant="outline" asChild>
+            <Link
+              to="/admin/apikeys/new"
+              search={{ preset: "device_link", from: "remote-detail", remoteID: remote.id }}
+            >
+              <KeyRound aria-hidden className="size-3.5" />
+              {copy.inboundKeyNoneAction}
+            </Link>
           </Button>
         </div>
-        {creatingDedicated && (
-          <APIKeyFormDialog entry="allow_device" open onOpenChange={setCreatingDedicated} />
-        )}
       </div>
     );
   }
@@ -428,13 +427,24 @@ function InboundKeyShareSection({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {mode === "shared" && keyQuery.data && (
-              <Button type="button" variant="outline" size="sm" onClick={() => setEditingSharedKey(true)}>
-                {copy.inboundKeyEditAnyway}
+            {mode === "shared" && keyQuery.data?.id && (
+              <Button variant="outline" size="sm" asChild>
+                <Link
+                  to="/admin/apikeys/$apiKeyID"
+                  params={{ apiKeyID: keyQuery.data.id }}
+                  search={{ from: "remote-detail", remoteID: remote.id }}
+                >
+                  {copy.inboundKeyEditAnyway}
+                </Link>
               </Button>
             )}
-            <Button type="button" size="sm" variant="outline" onClick={() => setCreatingDedicated(true)}>
-              {copy.inboundKeySwitchDedicated}
+            <Button size="sm" variant="outline" asChild>
+              <Link
+                to="/admin/apikeys/new"
+                search={{ preset: "device_link", from: "remote-detail", remoteID: remote.id }}
+              >
+                {copy.inboundKeySwitchDedicated}
+              </Link>
             </Button>
           </div>
         </div>
@@ -448,22 +458,6 @@ function InboundKeyShareSection({
           onReassign={setReassignTarget}
         />
 
-        {creatingDedicated && (
-          <APIKeyFormDialog entry="allow_device" open onOpenChange={setCreatingDedicated} />
-        )}
-        {editingSharedKey && keyQuery.data && (
-          <APIKeyFormDialog
-            entry="apikeys"
-            apiKey={keyQuery.data}
-            open
-            onOpenChange={(open) => {
-              setEditingSharedKey(open);
-              if (!open) {
-                void queryClient.invalidateQueries({ queryKey: ["admin", "apikey", remote.accessor ?? ""] });
-              }
-            }}
-          />
-        )}
         <ConfirmDialog
           open={Boolean(reassignTarget)}
           onOpenChange={(open) => !open && setReassignTarget(undefined)}

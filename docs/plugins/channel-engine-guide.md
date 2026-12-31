@@ -34,13 +34,13 @@ morning-plugin-<platform>/
 | Layer | Owns | Does Not Own |
 | --- | --- | --- |
 | **Engine (`<platform>-engine`)** | Upstream protocol connection(s), local SQLite/media storage, `pkg/channel` yamux tunnel & tools, optional embedded `ui://` Channel View, local control IPC server, `ctl` CLI (including `ctl update check\|apply`) | morning host lifecycle supervision or plugin manifest packaging |
-| **Admin Plugin (`plugin/`)** | Installing and updating `<platform>-engine`, supervising the singleton daemon via `morning.exec.{startService,stopService,listServices}`, overview dashboard (engine status, connection pipeline, version, storage, account summary), account onboarding/management UI, proxy, storage cleanup, and optional `channel.header` shortcut action (only add a Doctor screen when the plugin depends on external host tools/environment) | Protocol sync loops, direct SQLite writes, or secret persistence |
+| **Admin Plugin (`plugin/`)** | Installing and updating `<platform>-engine`, supervising the singleton daemon via `morning.exec.{startService,stopService,listServices}`, overview dashboard (engine status, connection pipeline, version, storage, account summary), account onboarding/management UI, proxy, and storage cleanup (only add a Doctor screen when the plugin depends on external host tools/environment) | Protocol sync loops, direct SQLite writes, or secret persistence |
 
 ### Independent Versioning & Compatibility Floors
 
 Decouple Engine and Plugin release cadences starting from **`v0.0.1`**:
 
-- **Plugin tags**: `v<SemVer>` (for example `v0.0.1`, `v0.1.0-beta.1`) — directly consumable by `morning plugin install github:<owner>/morning-plugin-<platform>`.
+- **Plugin tags**: `v<SemVer>` (for example `v0.0.1`, `v0.1.0-beta.1`) — directly consumable by `morning plugin install <owner>/morning-plugin-<platform>`.
 - **Engine tags**: `engine/v<SemVer>` (for example `engine/v0.0.1`, `engine/v0.1.0-beta.1`) — isolated from plugin version listings.
 - **Rolling Engine pointer tag**: `engine-latest` (`--latest=false`) — hosts `engine-manifest.json` for `install.sh`, `install.ps1`, and `ctl update`.
 - **Compatibility floors**:
@@ -56,7 +56,7 @@ For open-source repositories, use **standard GitHub Releases with zero orphan br
 
 | Track | Git Tag | Recommended Release Title | GitHub Release Flags | Attached Assets | Consumer |
 | --- | --- | --- | --- | --- | --- |
-| **Plugin** | `v0.x.y` (`v0.x.y-beta.1`) | `v0.x.y` | Stable: `--latest` when no plugin Latest exists or strictly newer than current plugin Latest, else `--latest=false`; prerelease: `--prerelease --latest=false` | `morning-plugin-<platform>-v<ver>.tar.gz` + `checksums.txt` | morning host (`github:<owner>/morning-plugin-<platform>`) |
+| **Plugin** | `v0.x.y` (`v0.x.y-beta.1`) | `v0.x.y` | Stable: `--latest` when no plugin Latest exists or strictly newer than current plugin Latest, else `--latest=false`; prerelease: `--prerelease --latest=false` | `morning-plugin-<platform>-v<ver>.tar.gz` + `checksums.txt` | morning host (`<owner>/morning-plugin-<platform>`) |
 | **Engine** | `engine/v0.x.y` | `engine v0.x.y` | **Always `--latest=false`** (`--prerelease` for prereleases) | 4-target binary archives + `checksums.txt` | Users / `install.sh` / `ctl update` |
 | **Engine pointer** | `engine-latest` | `engine manifests` | **Always `--latest=false`** | `engine-manifest.json` (`latest` & `beta` channels) | `install.sh`, `install.ps1`, `internal/updater` |
 

@@ -333,6 +333,10 @@ export function ModelListbox({
             onKeyDown={handleSearchKeyDown}
             placeholder={operationsControlsText.searchIdsOrNames}
             aria-label={operationsControlsText.searchIdsOrNames}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="off"
             aria-activedescendant={
               clampedActiveIndex >= 0 ? `${listboxID}-opt-${clampedActiveIndex}` : undefined
             }

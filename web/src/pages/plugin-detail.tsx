@@ -537,13 +537,11 @@ export default function PluginDetailPage() {
           target: targetInfo.target,
           targetVersion: item.updateVersion,
           targetChannel: targetInfo.targetChannel,
-          canUnlockToChannel: targetInfo.canUnlockToChannel,
           preserveSource: targetInfo.preserveSource,
           sourceSpec: targetInfo.sourceSpec,
           currentPermissions: detail.permissions,
           approvalRequired: Boolean(item.updateRequiresApproval || detail.update?.approvalRequired),
           isUpgrade: true,
-          defaultLock: false,
         });
         return;
       }
@@ -852,6 +850,7 @@ export default function PluginDetailPage() {
                   detail={detail}
                   initialDoc={search.doc}
                   onNavigateTab={handleTabChange}
+                  onOpenSource={(file) => setSourceModalFile(file)}
                   onOpenTable={(nodeID) =>
                     void navigate({ href: `/workspace?${new URLSearchParams({ nodeID }).toString()}` })
                   }
@@ -1044,8 +1043,9 @@ export default function PluginDetailPage() {
               label: pt("DetachEditAction"),
               onClick: () =>
                 void navigate({
-                  to: "/ai/skills",
-                  search: { edit: res.skill.id },
+                  to: "/ai/skills/$skillID",
+                  params: { skillID: res.skill.id },
+                  search: { edit: "1" },
                 }),
             },
           });

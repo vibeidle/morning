@@ -396,6 +396,10 @@ export function OfferedChannelsTab({
           placeholder={copy.searchChannelsPlaceholder}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          autoComplete="off"
           className="w-56 flex-1 sm:max-w-xs"
         />
 

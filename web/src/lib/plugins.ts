@@ -36,6 +36,7 @@ export interface VisiblePluginEntry {
   descriptions?: Record<string, string>;
   version?: string;
   enabled: boolean;
+  approvalRequired?: boolean;
   permissions?: string[];
   riskLevel?: string;
   visibility?: string;
@@ -71,11 +72,20 @@ export function isPanelMountAccepted(
   );
 }
 
+/** Action placements accepted by Manifest v1 for backward compatibility but no longer rendered or shown in host UI. */
+export const DEPRECATED_ACTION_PLACEMENTS: ReadonlySet<string> = new Set(["channel.header"]);
+
+/** Reports whether an action placement is deprecated and should be excluded from host UI rendering and lists. */
+export function isDeprecatedActionPlacement(placement: string | undefined): boolean {
+  return Boolean(placement && DEPRECATED_ACTION_PLACEMENTS.has(placement));
+}
+
 /** Reports whether action is explicitly confirmed in accepted_mounts_json with matching placement and channelTypes. */
 export function isActionMountAccepted(
   pkg: Pick<VisiblePluginEntry, "acceptedMounts">,
   action: Pick<Schemas["http.PluginUIActionResp"], "id" | "placement" | "channelTypes">,
 ): boolean {
+  if (isDeprecatedActionPlacement(action.placement)) return false;
   return Boolean(
     pkg.acceptedMounts?.actions?.some(
       (m) => m.actionID === action.id && m.placement === action.placement && sameStringSet(m.channelTypes, action.channelTypes),

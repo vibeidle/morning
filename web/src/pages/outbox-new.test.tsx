@@ -399,7 +399,7 @@ describe("W3 OutboxNewPage guided 3-step compose", () => {
     fireEvent.change(screen.getByPlaceholderText("按名称或 ID 筛选会话"), { target: { value: "海外支持二线群" } });
     expect(screen.queryByRole("button", { name: "华东重点客户对接群" })).toBeNull();
     expect(screen.getByRole("button", { name: "移除 华东重点客户对接群" })).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: /加载更多会话/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /加载更多（已显示/ }));
     const page2Chip = await screen.findByRole("button", { name: /海外支持二线群/ });
     fireEvent.click(page2Chip);
 

@@ -129,6 +129,7 @@ func buildPluginPreview(bundle model.PluginBundle, digest string, source *model.
 		Visibility:           manifest.EffectiveVisibility(),
 		Description:          manifest.Description,
 		Descriptions:         maps.Clone(manifest.Descriptions),
+		Icon:                 manifest.Icon.Normalized(),
 		Readme:               extractPreviewDocText(bundle, "README.md"),
 		Readmes:              extractPreviewLocalizedReadmes(bundle),
 		Changelog:            extractPreviewDocText(bundle, "CHANGELOG.md"),

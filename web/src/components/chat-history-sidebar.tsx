@@ -622,6 +622,10 @@ export function ChatHistorySidebar({
             type="search"
             aria-label={assistantText.searchConversations}
             placeholder={assistantText.searchConversations}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="off"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             className="h-6 w-full min-w-0 rounded-control bg-transparent pr-5 pl-6 text-xs text-foreground outline-none placeholder:text-faint focus:bg-background/80"

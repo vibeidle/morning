@@ -56,6 +56,11 @@ function mountInfo(channelID: string) {
     path: "/channels/$channelID/info",
     component: ChannelInfoPage,
   });
+  const channelsList = createRoute({
+    getParentRoute: () => root,
+    path: "/channels",
+    component: () => <div data-testid="channels-list" />,
+  });
   const channel = createRoute({
     getParentRoute: () => root,
     path: "/channels/$channelID",
@@ -77,7 +82,7 @@ function mountInfo(channelID: string) {
     component: () => <div data-testid="apikeys-page" />,
   });
   const router = createRouter({
-    routeTree: root.addChildren([info, channel, remoteDetail, entities, apiKeys]),
+    routeTree: root.addChildren([channelsList, info, channel, remoteDetail, entities, apiKeys]),
     history: createMemoryHistory({ initialEntries: [`/channels/${channelID}/info`] }),
   });
   return {
@@ -395,12 +400,13 @@ describe("ChannelInfoPage Wave 2B", () => {
 
     mountInfo("ch_t6pn4");
     expect((await screen.findAllByText("ch_t6pn4")).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(channelsText.restoreIdHint)).toBeTruthy();
     expect(await screen.findByText("AlexMBP")).toBeTruthy();
     expect(screen.getByText(channelsText.viaOutboundShare)).toBeTruthy();
     expect(screen.queryByText("outbound_share")).toBeNull();
     expect(screen.getByText("报表脚本")).toBeTruthy();
 
+    fireEvent.click(screen.getByText(channelsText.techInfoSummaryTitle));
+    expect(await screen.findByText(channelsText.restoreIdHint)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: channelsText.reassignIDAction }));
     const confirmBtns = await screen.findAllByRole("button", { name: channelsText.reassignIDAction });
     fireEvent.click(confirmBtns[confirmBtns.length - 1]!);
@@ -502,6 +508,21 @@ describe("ChannelInfoPage Wave 2B", () => {
         remotesLookupCalls += 1;
         throw new ApiError(404, "Old remote gone");
       }
+      if (path === "/api/v1/channels/{channelID}/delete-preview") {
+        return ok({
+          online: false,
+          remote: true,
+          localAgent: false,
+          localAgentEnabled: false,
+          detachedReason: "source_removed",
+          hasActiveRemoteOffer: false,
+          hasBackup: false,
+          contactsCount: 350,
+          groupsCount: 12,
+          identitiesCount: 362,
+          impact: { automations: 0, webhooks: 0, pendingOutbox: 0 },
+        });
+      }
       if (path === "/api/v1/channels") return ok({ items: deleteStarted ? [] : [detachedChannel], pagination: {} });
       return ok({ items: [] });
     }) as never);
@@ -551,13 +572,13 @@ describe("ChannelInfoPage Wave 2B", () => {
     expect(await screen.findByText(channelsText.detachedSourceRemovedDesc)).toBeTruthy();
     expect(screen.queryByRole("link", { name: new RegExp(channelsText.viewDevice) })).toBeNull();
     expect(screen.queryByText(channelsText.disableSectionTitle)).toBeNull();
-    expect(screen.getByText(channelsText.removeDetachedHasLocalAliasNote)).toBeTruthy();
     expect(remotesLookupCalls).toBe(0);
 
-    fireEvent.click(screen.getByRole("button", { name: channelsText.removeDetachedAction }));
-    const confirm = within(await screen.findByRole("alertdialog"));
-    expect(confirm.getByText(/350/)).toBeTruthy();
-    fireEvent.click(confirm.getByRole("button", { name: channelsText.removeDetachedConfirmButton }));
+    fireEvent.click(screen.getByRole("button", { name: channelsText.deleteChannelAction }));
+    const confirm = within(await screen.findByRole("dialog"));
+    expect(await confirm.findByText(channelsText.removeDetachedHasLocalAliasNote)).toBeTruthy();
+    expect(confirm.getAllByText(/362/).length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(confirm.getByRole("button", { name: channelsText.deleteConfirmButton }));
 
     await waitFor(() => expect(deleteStarted).toBe(true));
 
@@ -607,6 +628,21 @@ describe("ChannelInfoPage Wave 2B", () => {
     vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
       if (path === "/api/v1/channels/{channelID}") return ok(withdrawnChannel);
       if (path === "/api/v1/channels/{channelID}/directory") return ok(withdrawnChannel.directoryState);
+      if (path === "/api/v1/channels/{channelID}/delete-preview") {
+        return ok({
+          online: false,
+          remote: true,
+          localAgent: false,
+          localAgentEnabled: false,
+          detachedReason: "withdrawn",
+          hasActiveRemoteOffer: false,
+          hasBackup: false,
+          contactsCount: 10,
+          groupsCount: 1,
+          identitiesCount: 11,
+          impact: { automations: 0, webhooks: 0, pendingOutbox: 0 },
+        });
+      }
       return ok({ items: [] });
     }) as never);
 
@@ -616,14 +652,16 @@ describe("ChannelInfoPage Wave 2B", () => {
     expect(await screen.findByText(channelsText.detachedWithdrawnDesc)).toBeTruthy();
     expect(screen.queryByRole("link", { name: new RegExp(channelsText.viewDevice) })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: channelsText.removeDetachedAction }));
-    const confirm = within(await screen.findByRole("alertdialog"));
-    fireEvent.click(confirm.getByRole("button", { name: channelsText.removeDetachedConfirmButton }));
+    fireEvent.click(screen.getByRole("button", { name: channelsText.deleteChannelAction }));
+    const confirm = within(await screen.findByRole("dialog"));
+    const submitBtn = await confirm.findByRole("button", { name: channelsText.deleteConfirmButton });
+    await waitFor(() => expect((submitBtn as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(submitBtn);
 
     await waitFor(() => expect(delSpy).toHaveBeenCalledWith("/api/v1/channels/{channelID}", {
       params: { path: { channelID: "ch_wd1" }, query: { requireDetached: true } },
     }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(router.state.location.pathname).toBe("/channels/ch_wd1/info");
   });
 
@@ -776,6 +814,21 @@ describe("ChannelInfoPage Wave 2B", () => {
       if (path === "/api/v1/channels/{channelID}/directory") {
         return ok(withdrawnCh.directoryState);
       }
+      if (path === "/api/v1/channels/{channelID}/delete-preview") {
+        return ok({
+          online: false,
+          remote: true,
+          localAgent: false,
+          localAgentEnabled: false,
+          detachedReason: "withdrawn",
+          hasActiveRemoteOffer: false,
+          hasBackup: false,
+          contactsCount: 5,
+          groupsCount: 1,
+          identitiesCount: 6,
+          impact: { automations: 0, webhooks: 0, pendingOutbox: 0 },
+        });
+      }
       if (path === "/api/v1/channels") {
         if (stage === "deleted") return ok({ items: [], pagination: {} });
         if (stage === "readmitted") return ok({ items: [readmittedCh], pagination: {} });
@@ -812,9 +865,11 @@ describe("ChannelInfoPage Wave 2B", () => {
     );
 
     expect(await screen.findByText(channelsText.detachedWithdrawnDesc)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: channelsText.removeDetachedAction }));
-    const confirm = within(await screen.findByRole("alertdialog"));
-    fireEvent.click(confirm.getByRole("button", { name: channelsText.removeDetachedConfirmButton }));
+    fireEvent.click(screen.getByRole("button", { name: channelsText.deleteChannelAction }));
+    const confirm = within(await screen.findByRole("dialog"));
+    const submitBtn = await confirm.findByRole("button", { name: channelsText.deleteConfirmButton });
+    await waitFor(() => expect((submitBtn as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(submitBtn);
     await waitFor(() => expect(router.state.location.pathname).toBe("/channels"));
     expect(detailGetsDuringDeleted).toBe(0);
 
@@ -859,8 +914,8 @@ describe("ChannelInfoPage Wave 2B", () => {
     mountInfo("ch_dis_det");
     expect(await screen.findByText(channelsText.detachedSourceRemovedDesc)).toBeTruthy();
     expect(screen.getByText(channelsText.disabled)).toBeTruthy();
-    expect(screen.getByRole("button", { name: channelsText.removeDetachedAction })).toBeTruthy();
-    expect(screen.queryByText(channelsText.localNamesSection)).toBeNull();
+    expect(screen.getByRole("button", { name: channelsText.deleteChannelAction })).toBeTruthy();
+    expect(screen.queryByText(channelsText.basicInfoSection)).toBeNull();
   });
 
   it("R2-M2 (multi-channel removal): receiving channel.removed(X) then channel.removed(Y) while viewing Y emits 0 GETs to Y detail/directory and 0 remotes lookups", async () => {
@@ -1243,5 +1298,456 @@ describe("ChannelInfoPage Wave 2B", () => {
     expect(directoryGetsYAfterDelete).toBe(0);
     expect(toolsGetsYAfterDelete).toBe(0);
     expect(remotesLookupCallsAfterDelete).toBe(0);
+  });
+
+  it("UX-v4 Pack1: offline local channel shows Danger Zone, loads delete-preview, toggles entity & backup checkboxes with dynamic CTA, and deletes with query options", async () => {
+    const offlineLocal: Channel = {
+      id: "ch_loc_off",
+      morningID: "mo_local",
+      morningName: "Workstation",
+      remote: false,
+      type: "wechat",
+      name: "微信 · 客户交付一线",
+      online: false,
+      messageBackupEnabled: true,
+      messageBackup: { status: "disabled", sessions: 12, completedSessions: 12, messageCount: 540 },
+    };
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels/{channelID}") return ok(offlineLocal);
+      if (path === "/api/v1/channels/{channelID}/access") return ok({ items: [] });
+      if (path === "/api/v1/channels/{channelID}/delete-preview") {
+        return ok({
+          online: false,
+          remote: false,
+          localAgent: false,
+          localAgentEnabled: false,
+          hasActiveRemoteOffer: false,
+          hasBackup: true,
+          backupBytes: 1503238553,
+          contactsCount: 1286,
+          groupsCount: 57,
+          identitiesCount: 142,
+          impact: { automations: 2, webhooks: 1, pendingOutbox: 0 },
+          affectedAutomations: [
+            { id: "aut_1", name: "客户工单升级" },
+            { id: "aut_2", name: "每日研发群简报" },
+          ],
+          affectedWebhooks: [{ id: "wh_1", name: "erp-sync" }],
+        });
+      }
+      return ok({ items: [] });
+    }) as never);
+
+    const delSpy = vi.spyOn(client, "DELETE").mockResolvedValue(ok({}) as never);
+
+    const { router } = mountInfo("ch_loc_off");
+    const enterLinks = await screen.findAllByRole("link", { name: channelsText.enterChannel });
+    expect(enterLinks).toHaveLength(1);
+    expect(enterLinks[0]!.getAttribute("href")).toBe("/channels/ch_loc_off");
+
+    fireEvent.click(screen.getByRole("button", { name: channelsText.deleteChannelAction }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(/2 条自动化规则将不再触发/)).toBeTruthy();
+    expect(within(dialog).getByText(/客户工单升级/)).toBeTruthy();
+    expect(within(dialog).getByText(/1 个 Webhook 不再收到这个通道的事件/)).toBeTruthy();
+
+    const entitiesCheckbox = within(dialog).getByRole("checkbox", { name: new RegExp(channelsText.deleteOptEntitiesTitle) });
+    const backupCheckbox = within(dialog).getByRole("checkbox", { name: new RegExp(channelsText.deleteOptBackupTitle) });
+    expect(entitiesCheckbox.getAttribute("aria-checked")).toBe("false");
+    expect(backupCheckbox.getAttribute("aria-checked")).toBe("false");
+    expect(within(dialog).getByRole("button", { name: channelsText.deleteConfirmButton })).toBeTruthy();
+
+    fireEvent.click(entitiesCheckbox);
+    expect(within(dialog).getByRole("button", { name: formatMessage(channelsText.deleteConfirmWithEntities, { count: "142" }) })).toBeTruthy();
+
+    fireEvent.click(backupCheckbox);
+    const submitBoth = within(dialog).getByRole("button", { name: formatMessage(channelsText.deleteConfirmWithBoth, { count: "142" }) });
+    fireEvent.click(submitBoth);
+
+    await waitFor(() =>
+      expect(delSpy).toHaveBeenCalledWith("/api/v1/channels/{channelID}", {
+        params: {
+          path: { channelID: "ch_loc_off" },
+          query: { deleteEntities: true, deleteBackup: true },
+        },
+      }),
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe("/channels"));
+  });
+
+  it("UX-v4 Pack1: hides Danger Zone delete for online local channel, and shows local-agent auto-disable warning & remote active-offer warning in delete preview", async () => {
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels/{channelID}") {
+        return ok({ id: "ch_loc_on", morningID: "mo_local", remote: false, type: "wechat", name: "在线微信", online: true });
+      }
+      return ok({ items: [] });
+    }) as never);
+    mountInfo("ch_loc_on");
+    expect(await screen.findByText("ch_loc_on")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: channelsText.deleteChannelAction })).toBeNull();
+
+    cleanup();
+    query.clear();
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels/{channelID}") {
+        return ok({ id: "ch_codex", morningID: "mo_local", remote: false, type: "codex", name: "Codex", online: false });
+      }
+      if (path === "/api/v1/local-agents") {
+        return ok({
+          items: [{ agent: "codex", channelType: "codex", title: "Codex", supported: true, available: true, sourcePath: "~/.codex", enabled: true, online: false, processState: "failed", channelID: "ch_codex" }],
+        });
+      }
+      if (path === "/api/v1/channels/{channelID}/delete-preview") {
+        return ok({
+          online: false,
+          remote: false,
+          localAgent: true,
+          localAgentEnabled: true,
+          hasActiveRemoteOffer: false,
+          hasBackup: false,
+          contactsCount: 0,
+          groupsCount: 0,
+          identitiesCount: 6,
+          impact: { automations: 0, webhooks: 0, pendingOutbox: 0 },
+        });
+      }
+      return ok({ items: [] });
+    }) as never);
+    mountInfo("ch_codex");
+    fireEvent.click(await screen.findByRole("button", { name: channelsText.deleteChannelAction }));
+    const agentDialog = await screen.findByRole("dialog");
+    expect(await within(agentDialog).findByText(formatMessage(channelsText.deleteLocalAgentEnabledWarn, { name: "Codex" }))).toBeTruthy();
+    expect(within(agentDialog).queryByRole("checkbox", { name: new RegExp(channelsText.deleteOptBackupTitle) })).toBeNull();
+
+    cleanup();
+    query.clear();
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels/{channelID}") {
+        return ok({
+          id: "ch_rem_off",
+          morningID: "mo_mac",
+          morningName: "办公室 Mac mini",
+          remote: true,
+          type: "feishu",
+          name: "飞书 · 产品研发",
+          online: false,
+          source: {
+            ownerMorningID: "mo_mac",
+            ownerMorningName: "办公室 Mac mini",
+            viaMorningID: "mo_mac",
+            viaMorningName: "办公室 Mac mini",
+            hops: 1,
+            connectionState: "disconnected",
+          },
+        });
+      }
+      if (path === "/api/v1/channels/{channelID}/delete-preview") {
+        return ok({
+          online: false,
+          remote: true,
+          localAgent: false,
+          localAgentEnabled: false,
+          hasActiveRemoteOffer: true,
+          hasBackup: false,
+          contactsCount: 100,
+          groupsCount: 10,
+          identitiesCount: 318,
+          impact: { automations: 1, webhooks: 0, pendingOutbox: 0 },
+          affectedAutomations: [{ id: "aut_r", name: "需求评审提醒" }],
+        });
+      }
+      return ok({ items: [] });
+    }) as never);
+    const delSpy = vi.spyOn(client, "DELETE").mockResolvedValue(ok({}) as never);
+    mountInfo("ch_rem_off");
+    expect(await screen.findByRole("button", { name: channelsText.disableChannelAction })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: channelsText.deleteChannelAction }));
+    const remoteDialog = await screen.findByRole("dialog");
+    expect(await within(remoteDialog).findByText(formatMessage(channelsText.deleteRemoteActiveOfferWarn, { device: "办公室 Mac mini" }))).toBeTruthy();
+    const confirmBtn = within(remoteDialog).getByRole("button", { name: channelsText.deleteConfirmButton });
+    fireEvent.click(confirmBtn);
+    await waitFor(() =>
+      expect(delSpy).toHaveBeenCalledWith("/api/v1/channels/{channelID}", {
+        params: { path: { channelID: "ch_rem_off" } },
+      }),
+    );
+  });
+
+  it("M3: resets checkboxes and errors after 409 close/reopen and disables submit while delete-preview is loading or failed", async () => {
+    const offlineLocal: Channel = {
+      id: "ch_m3",
+      morningID: "mo_local",
+      morningName: "Workstation",
+      remote: false,
+      type: "wechat",
+      name: "离线微信 M3",
+      online: false,
+      messageBackupEnabled: true,
+    };
+
+    let previewCalls = 0;
+    let resolveSecondPreview: (() => void) | undefined;
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels/{channelID}") return ok(offlineLocal);
+      if (path === "/api/v1/channels/{channelID}/delete-preview") {
+        previewCalls += 1;
+        if (previewCalls === 2) {
+          await new Promise<void>((resolve) => {
+            resolveSecondPreview = resolve;
+          });
+          throw new ApiError(500, "Preview temporarily failed");
+        }
+        return ok({
+          online: false,
+          remote: false,
+          localAgent: false,
+          localAgentEnabled: false,
+          hasActiveRemoteOffer: false,
+          hasBackup: true,
+          backupBytes: 2048,
+          contactsCount: 10,
+          groupsCount: 2,
+          identitiesCount: 12,
+          impact: { automations: 0, webhooks: 0, pendingOutbox: 0 },
+        });
+      }
+      return ok({ items: [] });
+    }) as never);
+
+    vi.spyOn(client, "DELETE").mockRejectedValueOnce(new ApiError(409, "Channel came online"));
+
+    mountInfo("ch_m3");
+    fireEvent.click(await screen.findByRole("button", { name: channelsText.deleteChannelAction }));
+    const dialog1 = await screen.findByRole("dialog");
+    const entitiesBox1 = await within(dialog1).findByRole("checkbox", { name: new RegExp(channelsText.deleteOptEntitiesTitle) });
+    const backupBox1 = within(dialog1).getByRole("checkbox", { name: new RegExp(channelsText.deleteOptBackupTitle) });
+    fireEvent.click(entitiesBox1);
+    fireEvent.click(backupBox1);
+    expect(entitiesBox1.getAttribute("aria-checked")).toBe("true");
+    expect(backupBox1.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(within(dialog1).getByRole("button", { name: formatMessage(channelsText.deleteConfirmWithBoth, { count: "12" }) }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: channelsText.deleteChannelAction }));
+    const dialog2 = await screen.findByRole("dialog");
+    const submitWhilePending = within(dialog2).getByRole("button", { name: channelsText.deleteConfirmButton }) as HTMLButtonElement;
+    expect(submitWhilePending.disabled).toBe(true);
+
+    resolveSecondPreview?.();
+    await within(dialog2).findByText("Preview temporarily failed");
+    const submitOnError = within(dialog2).getByRole("button", { name: channelsText.deleteConfirmButton }) as HTMLButtonElement;
+    expect(submitOnError.disabled).toBe(true);
+
+    fireEvent.click(within(dialog2).getByRole("button", { name: /重试|Retry/ }));
+    const entitiesBox2 = await within(dialog2).findByRole("checkbox", { name: new RegExp(channelsText.deleteOptEntitiesTitle) });
+    const backupBox2 = within(dialog2).getByRole("checkbox", { name: new RegExp(channelsText.deleteOptBackupTitle) });
+    expect(entitiesBox2.getAttribute("aria-checked")).toBe("false");
+    expect(backupBox2.getAttribute("aria-checked")).toBe("false");
+    const submitReady = within(dialog2).getByRole("button", { name: channelsText.deleteConfirmButton }) as HTMLButtonElement;
+    expect(submitReady.disabled).toBe(false);
+  });
+
+  it("M4: renders leave confirmation on dirty remote channel and never hangs navigation after disabling a dirty remote channel", async () => {
+    const remoteCh: Channel = {
+      id: "ch_m4",
+      morningID: "mo_peer",
+      morningName: "Mac Mini",
+      remote: true,
+      type: "feishu",
+      name: "飞书研发",
+      alias: "",
+      comment: "",
+      online: true,
+      effectivePermission: "read_write",
+      source: {
+        ownerMorningID: "mo_peer",
+        ownerMorningName: "Mac Mini",
+        viaMorningID: "mo_peer",
+        viaMorningName: "Mac Mini",
+        hops: 1,
+        connectionState: "connected",
+        historyReadable: true,
+      },
+      directoryState: { status: "synced", contactsCount: 10, groupsCount: 2, membersCount: 30 },
+    };
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels/{channelID}") return ok(remoteCh);
+      if (path === "/api/v1/channels/{channelID}/directory") return ok(remoteCh.directoryState);
+      return ok({ items: [] });
+    }) as never);
+    vi.spyOn(client, "PATCH").mockResolvedValue(ok({ items: [] }) as never);
+
+    const { router } = mountInfo("ch_m4");
+    const aliasInput = await screen.findByLabelText(channelsText.alias);
+    fireEvent.change(aliasInput, { target: { value: "unsaved-remote-alias" } });
+
+    void router.navigate({ to: "/channels" });
+    const leaveDialog = await screen.findByRole("alertdialog");
+    expect(within(leaveDialog).getByText(channelsText.discardChangesTitle)).toBeTruthy();
+    fireEvent.click(within(leaveDialog).getByRole("button", { name: channelsText.continueEditing }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(router.state.location.pathname).toBe("/channels/ch_m4/info");
+
+    fireEvent.click(screen.getByRole("button", { name: channelsText.disableChannelAction }));
+    await screen.findByText(channelsText.disabledBannerTitle);
+
+    await router.navigate({ to: "/channels" });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/channels"));
+  });
+
+  it("M4b: discarding unsaved remote channel edits via DirtyLeaveDialog completes navigation", async () => {
+    const remoteCh: Channel = {
+      id: "ch_m4b",
+      morningID: "mo_peer",
+      morningName: "Mac Mini",
+      remote: true,
+      type: "feishu",
+      name: "飞书研发",
+      alias: "",
+      comment: "",
+      online: true,
+      effectivePermission: "read_write",
+      source: {
+        ownerMorningID: "mo_peer",
+        ownerMorningName: "Mac Mini",
+        viaMorningID: "mo_peer",
+        viaMorningName: "Mac Mini",
+        hops: 1,
+        connectionState: "connected",
+        historyReadable: true,
+      },
+      directoryState: { status: "synced", contactsCount: 10, groupsCount: 2, membersCount: 30 },
+    };
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels/{channelID}") return ok(remoteCh);
+      if (path === "/api/v1/channels/{channelID}/directory") return ok(remoteCh.directoryState);
+      return ok({ items: [] });
+    }) as never);
+
+    const { router } = mountInfo("ch_m4b");
+    const aliasInput = await screen.findByLabelText(channelsText.alias);
+    fireEvent.change(aliasInput, { target: { value: "unsaved-remote-alias-2" } });
+
+    void router.navigate({ to: "/channels" });
+    const leaveDialog = await screen.findByRole("alertdialog");
+    expect(within(leaveDialog).getByText(channelsText.discardChangesTitle)).toBeTruthy();
+    fireEvent.click(within(leaveDialog).getByRole("button", { name: channelsText.discardChanges }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/channels"));
+  });
+
+  it("M5: preserves newer user edits typed while a names save request is in flight", async () => {
+    const localCh: Channel = {
+      id: "ch_m5",
+      morningID: "mo_local",
+      morningName: "MacBook",
+      remote: false,
+      type: "wechat",
+      name: "客服微信",
+      alias: "",
+      comment: "",
+      online: true,
+    };
+
+    let resolveSave: ((val: unknown) => void) | undefined;
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels/{channelID}") return ok(localCh);
+      return ok({ items: [] });
+    }) as never);
+    vi.spyOn(client, "PUT").mockImplementation((async () => {
+      return await new Promise((resolve) => {
+        resolveSave = resolve;
+      });
+    }) as never);
+
+    mountInfo("ch_m5");
+    const aliasInput = (await screen.findByLabelText(channelsText.alias)) as HTMLInputElement;
+    fireEvent.change(aliasInput, { target: { value: "draft-1" } });
+    fireEvent.click(screen.getByRole("button", { name: channelsText.saveButton }));
+
+    await waitFor(() => expect(resolveSave).toBeDefined());
+    fireEvent.change(aliasInput, { target: { value: "draft-2" } });
+    expect(aliasInput.value).toBe("draft-2");
+
+    resolveSave?.(ok({ ...localCh, alias: "draft-1" }));
+    await waitFor(() => expect(screen.getByText(channelsText.unsavedChangesHint)).toBeTruthy());
+    expect(aliasInput.value).toBe("draft-2");
+    expect((screen.getByRole("button", { name: channelsText.saveButton }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("M3 reopen isolation: issues a fresh preview GET on each open and ignores an abandoned prior preview response", async () => {
+    const offlineLocal: Channel = {
+      id: "ch_m3_iso",
+      morningID: "mo_local",
+      morningName: "Workstation",
+      remote: false,
+      type: "wechat",
+      name: "离线微信独立预览",
+      online: false,
+    };
+
+    const previewResolvers: Array<(val: unknown) => void> = [];
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels/{channelID}") return ok(offlineLocal);
+      if (path === "/api/v1/channels/{channelID}/delete-preview") {
+        return await new Promise((resolve) => {
+          previewResolvers.push(resolve);
+        });
+      }
+      return ok({ items: [] });
+    }) as never);
+
+    mountInfo("ch_m3_iso");
+    fireEvent.click(await screen.findByRole("button", { name: channelsText.deleteChannelAction }));
+    const dialog1 = await screen.findByRole("dialog");
+    await waitFor(() => expect(previewResolvers.length).toBe(1));
+
+    fireEvent.click(within(dialog1).getByRole("button", { name: /取消|Cancel/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: channelsText.deleteChannelAction }));
+    const dialog2 = await screen.findByRole("dialog");
+    await waitFor(() => expect(previewResolvers.length).toBe(2));
+
+    previewResolvers[0]?.(
+      ok({
+        online: false,
+        remote: false,
+        localAgent: false,
+        localAgentEnabled: false,
+        hasActiveRemoteOffer: false,
+        hasBackup: false,
+        contactsCount: 5,
+        groupsCount: 1,
+        identitiesCount: 6,
+        impact: { automations: 0, webhooks: 0, pendingOutbox: 0 },
+      }),
+    );
+
+    const submitStillPending = within(dialog2).getByRole("button", { name: channelsText.deleteConfirmButton }) as HTMLButtonElement;
+    expect(submitStillPending.disabled).toBe(true);
+
+    previewResolvers[1]?.(
+      ok({
+        online: false,
+        remote: false,
+        localAgent: false,
+        localAgentEnabled: false,
+        hasActiveRemoteOffer: false,
+        hasBackup: false,
+        contactsCount: 8,
+        groupsCount: 2,
+        identitiesCount: 10,
+        impact: { automations: 0, webhooks: 0, pendingOutbox: 0 },
+      }),
+    );
+
+    await waitFor(() => {
+      const btn = within(dialog2).getByRole("button", { name: channelsText.deleteConfirmButton }) as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+    });
   });
 });

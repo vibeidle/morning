@@ -3,9 +3,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { client, type Webhook } from "@/lib/api";
+import { automationsText } from "@/locales/automations";
 import { chooseLocale } from "@/locales/locale-state";
 import { webhooksText } from "@/locales/webhooks";
-import { WebhookFormDrawer, type WebhookBody } from "./webhook-form";
+import { WebhookForm, type WebhookBody } from "./webhook-form";
 
 vi.hoisted(() => {
   window.scrollTo = () => {};
@@ -35,8 +36,11 @@ const BUILTIN_EVENT_TYPES = [
   { type: "plugin.view_event", builtin: true, domain: "system", durable: false, webhookEligible: false, automationEligible: false },
 ];
 
-function setupApiMocks() {
-  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+function setupApiMocks(options?: { onSessionListCall?: (channelID?: string) => void }) {
+  vi.spyOn(client, "GET").mockImplementation((async (
+    path: string,
+    opts?: { params?: { path?: { channelID?: string } } },
+  ) => {
     if (path === "/api/v1/events/types") {
       return ok({
         items: [
@@ -55,8 +59,15 @@ function setupApiMocks() {
         pagination: {},
       });
     }
+    if (path === "/api/v1/channels/{channelID}/tools") {
+      return ok({ online: true, items: [{ name: "session.list" }] });
+    }
     if (path === "/api/v1/channels/{channelID}/sessions") {
+      options?.onSessionListCall?.(opts?.params?.path?.channelID);
       return ok({ items: [{ id: "s1", name: "交付大群" }], pagination: {} });
+    }
+    if (path === "/api/v1/identities/labels") {
+      return ok({ items: [{ label: "vip", count: 2 }] });
     }
     if (path === "/api/v1/bots") {
       return ok({ items: [{ id: "bot_1", name: "客户支持", enabled: true }] });
@@ -74,16 +85,26 @@ function setupApiMocks() {
   }) as never);
 }
 
-function renderDrawer(props: { webhook?: Webhook; onSubmit: (body: WebhookBody) => Promise<unknown> }) {
+function renderForm(props: {
+  webhook?: Webhook;
+  onSubmit: (body: WebhookBody) => Promise<unknown>;
+  onCancel?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={query}>
-      <WebhookFormDrawer open webhook={props.webhook} onClose={() => {}} onSubmit={props.onSubmit} />
+      <WebhookForm
+        webhook={props.webhook}
+        onCancel={props.onCancel ?? (() => {})}
+        onSubmit={props.onSubmit}
+        onDirtyChange={props.onDirtyChange}
+      />
     </QueryClientProvider>,
   );
 }
 
-describe("WebhookFormDrawer", () => {
+describe("WebhookForm (full-page)", () => {
   beforeEach(() => {
     chooseLocale("zh-Hans");
     setupApiMocks();
@@ -94,14 +115,20 @@ describe("WebhookFormDrawer", () => {
     vi.restoreAllMocks();
   });
 
-  it("shows domain scopes conditionally by patternDomains, rejects excluded patterns, and blocks empty specific scope", async () => {
+  it("renders borderless full-page form (no drawer), shows domain scopes conditionally, rejects excluded patterns, and blocks empty specific channel or automation scope", async () => {
+    const sessionCalls: Array<string | undefined> = [];
+    vi.restoreAllMocks();
+    setupApiMocks({ onSessionListCall: (chID) => sessionCalls.push(chID) });
+
     const submitted: WebhookBody[] = [];
-    const { container } = renderDrawer({
+    const { container } = renderForm({
       onSubmit: async (body) => {
         submitted.push(body);
       },
     });
 
+    expect(container.querySelector("[data-webhook-form-drawer]")).toBeNull();
+    expect(container.querySelector("[data-webhook-form]")).not.toBeNull();
     expect(container.querySelector('[data-scope-section="channel"]')).not.toBeNull();
     expect(container.querySelector('[data-scope-section="automation"]')).toBeNull();
 
@@ -115,12 +142,26 @@ describe("WebhookFormDrawer", () => {
     expect(container.querySelector('[data-scope-section="channel"]')).not.toBeNull();
     expect(container.querySelector('[data-scope-section="automation"]')).not.toBeNull();
 
-    fireEvent.change(screen.getByLabelText(webhooksText.targetUrl), {
+    fireEvent.change(screen.getByLabelText(new RegExp(webhooksText.targetUrl)), {
       target: { value: "https://hooks.example.com/v1" },
     });
+
+    const chSection = container.querySelector<HTMLElement>('[data-scope-section="channel"]')!;
+    fireEvent.click(within(chSection).getByRole("button", { name: webhooksText.specificChannelsAndSessions }));
+    const createBtn = screen.getByRole("button", { name: webhooksText.createBtn }) as HTMLButtonElement;
+    expect(createBtn.disabled).toBe(true);
+    expect(sessionCalls).toEqual([]);
+
+    fireEvent.click(within(chSection).getByRole("button", { name: webhooksText.addChannelRule }));
+    const channelMenu = await screen.findByRole("menu", { name: webhooksText.chooseChannelAria });
+    const discordItem = await within(channelMenu).findByRole("menuitem", { name: /Discord · Alice/ });
+    fireEvent.click(discordItem);
+    expect(within(chSection).getByText("Discord · Alice")).toBeTruthy();
+    expect(createBtn.disabled).toBe(false);
+    expect(sessionCalls).toEqual([]);
+
     const autoSection = container.querySelector<HTMLElement>('[data-scope-section="automation"]')!;
     fireEvent.click(within(autoSection).getByRole("button", { name: webhooksText.specificBotsOrRules }));
-    const createBtn = screen.getByRole("button", { name: webhooksText.createBtn }) as HTMLButtonElement;
     expect(createBtn.disabled).toBe(true);
 
     const botCheckbox = await within(autoSection).findByRole("checkbox", { name: "客户支持" });
@@ -132,10 +173,12 @@ describe("WebhookFormDrawer", () => {
 
     fireEvent.click(createBtn);
     await waitFor(() => expect(submitted).toHaveLength(1));
-    expect(submitted[0].scope).toEqual({});
+    expect(submitted[0].scope).toEqual({
+      channels: [{ channelID: "ch_dc" }],
+    });
   });
 
-  it("Wave 2 M2: editing an existing mixed/automation webhook preserves scope.automations intact", async () => {
+  it("editing an existing mixed/automation webhook preserves scope.automations intact", async () => {
     const existing: Webhook = {
       id: "wh_mixed",
       name: "值班告警",
@@ -161,7 +204,7 @@ describe("WebhookFormDrawer", () => {
     };
 
     const submitted: WebhookBody[] = [];
-    const { container } = renderDrawer({
+    const { container } = renderForm({
       webhook: existing,
       onSubmit: async (body) => {
         submitted.push(body);
@@ -190,7 +233,7 @@ describe("WebhookFormDrawer", () => {
     });
   });
 
-  it("Wave 3 F1 (M1): editing only name preserves multiple labeled channel rules on the same channel verbatim", async () => {
+  it("preserves multiple labeled channel rules on the same channel verbatim and removes a single label cleanly", async () => {
     const existing: Webhook = {
       id: "wh_labels",
       name: "多标签规则",
@@ -203,6 +246,10 @@ describe("WebhookFormDrawer", () => {
           { channelID: "ch_dc", sessionIDs: ["sess_B"], labels: ["staff"] },
         ],
       },
+      sessionNames: {
+        "ch_dc:sess_A": "VIP 交付群",
+        "ch_dc:sess_B": "内部协调群",
+      },
       status: "enabled",
       metadata: {},
       delivered24h: 0,
@@ -216,127 +263,31 @@ describe("WebhookFormDrawer", () => {
     };
 
     const submitted: WebhookBody[] = [];
-    renderDrawer({
+    renderForm({
       webhook: existing,
       onSubmit: async (body) => {
         submitted.push(body);
       },
     });
 
-    expect(screen.getByText("#vip")).toBeTruthy();
-    expect(screen.getByText("#staff")).toBeTruthy();
+    expect(await screen.findByText("VIP 交付群")).toBeTruthy();
+    expect(screen.getByText("内部协调群")).toBeTruthy();
+    expect(screen.getByText("vip")).toBeTruthy();
+    expect(screen.getByText("staff")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText(webhooksText.nameLabel), {
-      target: { value: "多标签规则 v2" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: "移除 vip" }));
+    expect(screen.queryByRole("button", { name: "移除 vip" })).toBeNull();
+    expect(screen.getByRole("button", { name: "移除 staff" })).toBeTruthy();
+
     fireEvent.click(screen.getByRole("button", { name: webhooksText.saveBtn }));
-
     await waitFor(() => expect(submitted).toHaveLength(1));
     expect(submitted[0].scope?.channels).toEqual([
-      { channelID: "ch_dc", sessionIDs: ["sess_A"], labels: ["vip"] },
+      { channelID: "ch_dc", sessionIDs: ["sess_A"] },
       { channelID: "ch_dc", sessionIDs: ["sess_B"], labels: ["staff"] },
     ]);
   });
 
-  it("Wave 3 F2 (M2): paginates 101+ sessions & automations and unchecking overlapping bot+rule removes both cleanly", async () => {
-    const all105Sessions = Array.from({ length: 105 }, (_, i) => ({
-      id: `sess_${i + 1}`,
-      name: `群聊 ${i + 1}`,
-    }));
-    const all105Autos = Array.from({ length: 105 }, (_, i) => ({
-      id: `atm_${i + 1}`,
-      name: `规则 ${i + 1}`,
-      botID: "bot_1",
-      trigger: "message",
-      enabled: true,
-    }));
-
-    vi.spyOn(client, "GET").mockImplementation((async (
-      path: string,
-      opts?: { params?: { query?: { after?: string } } },
-    ) => {
-      if (path === "/api/v1/events/types") return ok({ items: BUILTIN_EVENT_TYPES });
-      if (path === "/api/v1/channels") {
-        return ok({ items: [{ id: "ch_dc", type: "discord", name: "Discord · Alice", online: true }], pagination: {} });
-      }
-      if (path === "/api/v1/channels/{channelID}/sessions") {
-        if (!opts?.params?.query?.after) {
-          return ok({
-            items: all105Sessions.slice(0, 100),
-            pagination: { has_more_after: true, after_cursor: "cur_100" },
-          });
-        }
-        return ok({ items: all105Sessions.slice(100), pagination: { has_more_after: false } });
-      }
-      if (path === "/api/v1/bots") {
-        return ok({ items: [{ id: "bot_1", name: "客户支持", enabled: true }] });
-      }
-      if (path === "/api/v1/automations") {
-        if (!opts?.params?.query?.after) {
-          return ok({
-            items: all105Autos.slice(0, 100),
-            pagination: { has_more_after: true, after_cursor: "auto_100" },
-          });
-        }
-        return ok({ items: all105Autos.slice(100), pagination: { has_more_after: false } });
-      }
-      return ok({ items: [], pagination: {} });
-    }) as never);
-
-    const existing: Webhook = {
-      id: "wh_overlap",
-      name: "分页与重叠测试",
-      url: "https://paginate.example.com/hook",
-      secret: "whsec_abcdef1234567890",
-      events: ["message.created", "run.finished"],
-      scope: {
-        channels: [{ channelID: "ch_dc" }],
-        automations: { botIDs: ["bot_1"], automationIDs: ["atm_1"] },
-      },
-      status: "enabled",
-      metadata: {},
-      delivered24h: 0,
-      delivered24hCapped: false,
-      failed24h: 0,
-      failed24hCapped: false,
-      unackedDrops: 0,
-      drops: [],
-      createdAt: "2026-12-20T00:00:00Z",
-      updatedAt: "2026-12-25T00:00:00Z",
-    };
-
-    const submitted: WebhookBody[] = [];
-    const { container } = renderDrawer({
-      webhook: existing,
-      onSubmit: async (body) => {
-        submitted.push(body);
-      },
-    });
-
-    const chSection = container.querySelector<HTMLElement>('[data-scope-section="channel"]')!;
-    expect(await within(chSection).findByRole("checkbox", { name: "群聊 105" })).toBeTruthy();
-    fireEvent.click(within(chSection).getByRole("checkbox", { name: "群聊 1" }));
-
-    const autoSection = container.querySelector<HTMLElement>('[data-scope-section="automation"]')!;
-    expect(await within(autoSection).findByRole("checkbox", { name: /规则 105/ })).toBeTruthy();
-    fireEvent.click(within(autoSection).getByTitle("规则 1"));
-
-    fireEvent.click(screen.getByRole("button", { name: webhooksText.saveBtn }));
-    await waitFor(() => expect(submitted).toHaveLength(1));
-
-    const savedSessions = submitted[0].scope?.channels?.[0]?.sessionIDs ?? [];
-    expect(savedSessions).toHaveLength(104);
-    expect(savedSessions).not.toContain("sess_1");
-    expect(savedSessions).toContain("sess_105");
-
-    expect(submitted[0].scope?.automations?.botIDs).toBeUndefined();
-    const savedAutos = submitted[0].scope?.automations?.automationIDs ?? [];
-    expect(savedAutos).toHaveLength(104);
-    expect(savedAutos).not.toContain("atm_1");
-    expect(savedAutos).toContain("atm_105");
-  });
-
-  it("Wave 3 F11 (M15): tests unsaved URLs inline via POST /api/v1/webhooks/test and ignores stale results after URL edit", async () => {
+  it("tests unsaved URLs inline via POST /api/v1/webhooks/test and ignores stale results after URL edit", async () => {
     let resolveProbe: ((v: unknown) => void) | undefined;
     const probeBodies: unknown[] = [];
     vi.spyOn(client, "POST").mockImplementation(((path: string, opts?: { body?: unknown }) => {
@@ -349,9 +300,9 @@ describe("WebhookFormDrawer", () => {
       return Promise.resolve(ok({}));
     }) as never);
 
-    renderDrawer({ onSubmit: async () => {} });
+    renderForm({ onSubmit: async () => {} });
 
-    const urlInput = screen.getByLabelText(webhooksText.targetUrl);
+    const urlInput = screen.getByLabelText(new RegExp(webhooksText.targetUrl));
     const testBtn = screen.getByRole("button", { name: webhooksText.testBtn }) as HTMLButtonElement;
     expect(testBtn.disabled).toBe(true);
 
@@ -369,94 +320,12 @@ describe("WebhookFormDrawer", () => {
     expect(screen.queryByText(/200/)).toBeNull();
   });
 
-  it("Wave 3 M1: removing the last #label clears labels while preserving the channel+session rule", async () => {
-    const existing: Webhook = {
-      id: "wh_rm_label",
-      name: "标签清理测试",
-      url: "https://labels.example.com/hook",
-      secret: "whsec_abcdef1234567890",
-      events: ["message.created"],
-      scope: {
-        channels: [
-          { channelID: "ch_dc", sessionIDs: ["sess_A"], labels: ["vip"] },
-          { channelID: "ch_dc", sessionIDs: ["sess_B"], labels: ["staff"] },
-        ],
-      },
-      status: "enabled",
-      metadata: {},
-      delivered24h: 0,
-      delivered24hCapped: false,
-      failed24h: 0,
-      failed24hCapped: false,
-      unackedDrops: 0,
-      drops: [],
-      createdAt: "2026-12-20T00:00:00Z",
-      updatedAt: "2026-12-25T00:00:00Z",
-    };
-
-    const submitted: WebhookBody[] = [];
-    renderDrawer({
-      webhook: existing,
-      onSubmit: async (body) => {
-        submitted.push(body);
-      },
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "移除 vip" }));
-    expect(screen.queryByText("#vip")).toBeNull();
-    expect(screen.getByText("#staff")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: webhooksText.saveBtn }));
-    await waitFor(() => expect(submitted).toHaveLength(1));
-    expect(submitted[0].scope?.channels).toEqual([
-      { channelID: "ch_dc", sessionIDs: ["sess_A"] },
-      { channelID: "ch_dc", sessionIDs: ["sess_B"], labels: ["staff"] },
-    ]);
-  });
-
-  it("Wave 3 M2: blocks whole-channel/bot complement shrink when >20 pages truncate or X-Morning-Source is backup", async () => {
+  it("protects whole-bot automation scope when >20 pages truncate", async () => {
     vi.spyOn(client, "GET").mockImplementation((async (
       path: string,
-      opts?: { params?: { path?: { channelID?: string }; query?: { after?: string } } },
+      opts?: { params?: { query?: { after?: string } } },
     ) => {
       if (path === "/api/v1/events/types") return ok({ items: BUILTIN_EVENT_TYPES });
-      if (path === "/api/v1/channels") {
-        return ok({
-          items: [
-            { id: "ch_trunc", type: "discord", name: "超大通道", online: true },
-            { id: "ch_backup", type: "slack", name: "离线备份通道", online: false },
-          ],
-          pagination: {},
-        });
-      }
-      if (path === "/api/v1/channels/{channelID}/sessions") {
-        const chID = opts?.params?.path?.channelID;
-        if (chID === "ch_backup") {
-          return {
-            data: {
-              code: "ok",
-              data: {
-                items: [
-                  { id: "sess_A", name: "备份群 A" },
-                  { id: "sess_B", name: "备份群 B" },
-                ],
-                pagination: { has_more_after: false },
-              },
-            },
-            response: new Response(null, { headers: { "X-Morning-Source": "backup" } }),
-          };
-        }
-        const pageNum = opts?.params?.query?.after ? Number(opts.params.query.after) : 0;
-        const start = pageNum * 100;
-        const items = Array.from({ length: 100 }, (_, i) => ({
-          id: `sess_${start + i + 1}`,
-          name: `超大群 ${start + i + 1}`,
-        }));
-        return ok({
-          items,
-          pagination: { has_more_after: pageNum < 20, after_cursor: pageNum < 20 ? String(pageNum + 1) : undefined },
-        });
-      }
       if (path === "/api/v1/bots") {
         return ok({ items: [{ id: "bot_big", name: "大 Bot", enabled: true }] });
       }
@@ -483,9 +352,8 @@ describe("WebhookFormDrawer", () => {
       name: "完整保护测试",
       url: "https://incomplete.example.com/hook",
       secret: "whsec_abcdef1234567890",
-      events: ["message.created", "run.finished"],
+      events: ["run.finished"],
       scope: {
-        channels: [{ channelID: "ch_trunc" }, { channelID: "ch_backup" }],
         automations: { botIDs: ["bot_big"] },
       },
       status: "enabled",
@@ -501,7 +369,7 @@ describe("WebhookFormDrawer", () => {
     };
 
     const submitted: WebhookBody[] = [];
-    const { container } = renderDrawer({
+    const { container } = renderForm({
       webhook: existing,
       onSubmit: async (body) => {
         submitted.push(body);
@@ -509,27 +377,114 @@ describe("WebhookFormDrawer", () => {
     });
 
     await waitFor(() => {
-      expect(container.querySelector('[data-scope-incomplete="ch_trunc"]')).not.toBeNull();
-      expect(container.querySelector('[data-scope-incomplete="ch_backup"]')).not.toBeNull();
       expect(container.querySelector('[data-scope-incomplete="automations"]')).not.toBeNull();
     });
 
-    const truncChild = screen.getByTitle("超大群 1") as HTMLButtonElement;
-    const backupChild = screen.getByTitle("备份群 A") as HTMLButtonElement;
     const autoChild = screen.getByTitle("大规则 1") as HTMLButtonElement;
-    expect(truncChild.disabled).toBe(true);
-    expect(backupChild.disabled).toBe(true);
     expect(autoChild.disabled).toBe(true);
-
-    fireEvent.click(truncChild);
-    fireEvent.click(backupChild);
     fireEvent.click(autoChild);
 
     fireEvent.click(screen.getByRole("button", { name: webhooksText.saveBtn }));
     await waitFor(() => expect(submitted).toHaveLength(1));
     expect(submitted[0].scope).toEqual({
-      channels: [{ channelID: "ch_trunc" }, { channelID: "ch_backup" }],
       automations: { botIDs: ["bot_big"] },
     });
+  });
+
+  it("M3: pressing Enter inside the Bot/rule filter input does not submit the webhook form", async () => {
+    const existing: Webhook = {
+      id: "wh_auto_filter",
+      name: "自动化过滤测试",
+      url: "https://filter.example.com/hook",
+      secret: "whsec_abcdef1234567890",
+      events: ["run.finished"],
+      scope: {
+        automations: { botIDs: ["bot_1"] },
+      },
+      status: "enabled",
+      metadata: {},
+      delivered24h: 0,
+      delivered24hCapped: false,
+      failed24h: 0,
+      failed24hCapped: false,
+      unackedDrops: 0,
+      drops: [],
+      createdAt: "2026-12-20T00:00:00Z",
+      updatedAt: "2026-12-25T00:00:00Z",
+    };
+
+    const submitted: WebhookBody[] = [];
+    renderForm({
+      webhook: existing,
+      onSubmit: async (body) => {
+        submitted.push(body);
+      },
+    });
+
+    const filterInput = await screen.findByPlaceholderText(webhooksText.automationSearchPlaceholder);
+    expect(filterInput.getAttribute("autocapitalize")).toBe("none");
+    expect(filterInput.getAttribute("autocorrect")).toBe("off");
+    expect(filterInput.getAttribute("spellcheck")).toBe("false");
+    fireEvent.change(filterInput, { target: { value: "客户" } });
+    const enterEvent = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    filterInput.dispatchEvent(enterEvent);
+    expect(enterEvent.defaultPrevented).toBe(true);
+    expect(submitted).toHaveLength(0);
+  });
+
+  it("Pack C: renders prototype webhook channel scope card with add-rule popover, inline label toggle, and >6 session chip collapse", async () => {
+    const eightSessions = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"];
+    const sessionNames = Object.fromEntries(eightSessions.map((id, i) => [`ch_dc:${id}`, `交付群 ${i + 1}`]));
+    const existing: Webhook = {
+      id: "wh_cards",
+      name: "卡片测试",
+      url: "https://cards.example.com/hook",
+      secret: "whsec_abcdef1234567890",
+      events: ["message.created"],
+      scope: {
+        channels: [{ channelID: "ch_dc", sessionIDs: eightSessions }],
+      },
+      sessionNames,
+      status: "enabled",
+      metadata: {},
+      delivered24h: 0,
+      delivered24hCapped: false,
+      failed24h: 0,
+      failed24hCapped: false,
+      unackedDrops: 0,
+      drops: [],
+      createdAt: "2026-12-20T00:00:00Z",
+      updatedAt: "2026-12-25T00:00:00Z",
+    };
+
+    const { container } = renderForm({ webhook: existing, onSubmit: async () => {} });
+    const chSection = container.querySelector<HTMLElement>('[data-scope-section="channel"]')!;
+
+    expect(await within(chSection).findByText("Discord · Alice")).toBeTruthy();
+    expect(within(chSection).getByRole("button", { name: automationsText.selectSessions })).toBeTruthy();
+    expect(within(chSection).getByText("交付群 1")).toBeTruthy();
+    expect(within(chSection).getByText("交付群 6")).toBeTruthy();
+    expect(within(chSection).queryByText("交付群 7")).toBeNull();
+    fireEvent.click(within(chSection).getByRole("button", { name: "还有 2 个" }));
+    expect(within(chSection).getByText("交付群 7")).toBeTruthy();
+
+    fireEvent.click(within(chSection).getByRole("button", { name: webhooksText.labelsBtn }));
+    const labelInput = await within(chSection).findByRole("textbox", { name: webhooksText.addLabelAria });
+    expect(labelInput.getAttribute("autocapitalize")).toBe("none");
+    expect(labelInput.getAttribute("autocorrect")).toBe("off");
+    expect(labelInput.getAttribute("spellcheck")).toBe("false");
+    expect(labelInput.getAttribute("autocomplete")).toBe("off");
+    fireEvent.change(labelInput, { target: { value: "VIP" } });
+    fireEvent.keyDown(labelInput, { key: "Enter" });
+    expect(within(chSection).getByText(/VIP/)).toBeTruthy();
+
+    fireEvent.click(within(chSection).getByRole("button", { name: webhooksText.addChannelRule }));
+    const menu = await screen.findByRole("menu", { name: webhooksText.chooseChannelAria });
+    const existingItem = within(menu).getByRole("menuitem", { name: /Discord · Alice/ }) as HTMLButtonElement;
+    expect(existingItem.disabled).toBe(true);
+    const slackItem = within(menu).getByRole("menuitem", { name: /Slack 工作区/ }) as HTMLButtonElement;
+    expect(slackItem.disabled).toBe(false);
+    fireEvent.click(slackItem);
+    expect(await within(chSection).findByText("Slack 工作区")).toBeTruthy();
   });
 });

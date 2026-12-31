@@ -242,6 +242,10 @@ export function DetailActivityTab({
                 placeholder={pt("ActivityLogSearchPlaceholder")}
                 value={logQueryText}
                 onChange={(e) => setLogQueryText(e.target.value)}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoComplete="off"
                 className="h-7 w-[200px] text-xs"
               />
             </>

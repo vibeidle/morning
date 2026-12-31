@@ -155,29 +155,28 @@ test("creates API key, verifies live auth, masks in list across reload, and revo
   await loginAsAdmin(page);
   await page.goto("/admin/apikeys");
 
-  await page.getByRole("button", { name: apiKeysLabels.createKey, exact: true }).first().click();
-  const createDialog = page.getByRole("dialog");
-  await expect(createDialog).toBeVisible();
+  await page.getByRole("link", { name: apiKeysLabels.createKey, exact: true }).first().click();
+  await expect(page).toHaveURL(/\/admin\/apikeys\/new(\?|$)/);
+  const createForm = page.getByRole("main");
 
   const keyName = "E2E Audit Key";
-  await createDialog
+  await createForm
     .getByRole("radiogroup", { name: apiKeysLabels.presetLabel })
-    .getByRole("radio", { name: apiKeysLabels.presetCustom, exact: true })
+    .getByRole("radio", { name: new RegExp(`^${apiKeysLabels.presetCustom}`) })
     .click();
-  await createDialog.getByLabel(apiKeysLabels.name, { exact: true }).fill(keyName);
-  await createDialog.getByLabel(apiKeysLabels.allowWorkspaceRead).click();
+  await createForm.getByLabel(apiKeysLabels.name, { exact: true }).fill(keyName);
+  await createForm.getByLabel(apiKeysLabels.allowWorkspaceRead).click();
 
   const createKeyResponse = page.waitForResponse(
     res => new URL(res.url()).pathname === "/api/v1/apikeys" && res.request().method() === "POST",
   );
-  await createDialog.getByRole("button", { name: apiKeysLabels.create, exact: true }).click();
+  await createForm.getByRole("button", { name: apiKeysLabels.create, exact: true }).click();
   expect((await createKeyResponse).status()).toBe(201);
 
-  const secretDialog = page.getByRole("dialog");
-  const plaintextSecret = (await secretDialog.locator("code").first().textContent())?.trim() ?? "";
+  const plaintextSecret = (await createForm.locator("code").first().textContent())?.trim() ?? "";
   expect(plaintextSecret.length).toBeGreaterThan(12);
-  await secretDialog.getByRole("button", { name: apiKeysLabels.done, exact: true }).click();
-  await expect(secretDialog).toBeHidden();
+  await createForm.getByRole("button", { name: apiKeysLabels.done, exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\/apikeys(\?|$)/);
 
   const keyRow = page.locator("tbody tr").filter({ hasText: keyName });
   await expect(keyRow).toBeVisible();

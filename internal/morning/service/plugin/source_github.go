@@ -854,11 +854,7 @@ func scanGitHubArchiveCandidates(ctx context.Context, data []byte) ([]string, ma
 }
 
 func buildCollectionItemSpec(effRepo, subdir, ref string) string {
-	itemSpec := "github:" + effRepo + "/" + subdir
-	if ref != "" {
-		itemSpec += "#" + ref
-	}
-	return itemSpec
+	return formatCanonicalGitHubSpec(effRepo, subdir, ref)
 }
 
 func buildPluginCollectionPreview(spec sourceSpec, effRepo, revision, resolvedFrom string, candidates []string, manifests map[string]discoveredManifestEntry) (model.PluginCollectionPreview, []model.PluginCollectionItemPreview) {

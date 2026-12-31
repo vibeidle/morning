@@ -143,7 +143,7 @@ export function FormSection({
   return (
     <section
       className={cn(
-        "grid min-w-0 content-start gap-4",
+        "grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4",
         divided && "border-t border-border-subtle pt-5 first:border-t-0 first:pt-0",
         className,
       )}
@@ -207,7 +207,7 @@ export function FormAdvancedSection({
           </span>
         )}
       </summary>
-      <div className="mt-4 grid min-w-0 content-start gap-4 border-t border-border-subtle pt-4">
+      <div className="mt-4 grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 border-t border-border-subtle pt-4">
         {children}
       </div>
     </details>

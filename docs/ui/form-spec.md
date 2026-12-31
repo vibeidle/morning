@@ -17,19 +17,81 @@ Before implementing any form or configuration surface, evaluate it against the h
 | **Nested overlays** | Never nest a `Dialog` inside a modal; at most 1 simple Select / Popover | Popovers allowed; never nest a `Dialog` | Unrestricted (`EntityPicker` and similar dialogs open as first-layer modals) |
 | **URL & navigation** | No deep link or refresh persistence needed | No deep link, or `?peek=` only | Requires deep links (e.g. `/automations/new?botID=...`), browser back, and `useLeaveGuard` |
 | **Width contract** | `max-w-lg` (512px); `wide` restricted to single-column `max-w-readable` (720px). Bounded single exception: `TableSettingsDialog` may use a dual-pane modal up to `max-w-[1160px]` (left section nav + right single-column / master-detail field pane) with `<Field>` / `<FormRow>` / `@container` discipline and zero nested modals | `--peek-width` (600px) | Single-column form body capped at `896px` (`--doc-width`); two-column guided layout with 296px preview + 32px gap caps content width at `1224px` |
-| **morning examples** | Confirm delete/disable, rename, secret rotation, model capability override, new remote connection, Bot edit profile dialog | Automation trial run, entity peek, plugin docs | **New Send (`/outbox/new`), Create Bot (`/bots/new`), Create/Edit Automation (`/automations/new`, `/automations/$id/edit`)** |
+| **morning examples** | Confirm delete/disable/reset, rename, secret rotation, disconnect/remove device, `EntityPicker`, plugin skill detach confirm, Bot edit profile dialog | Automation trial run, entity peek, plugin docs | **All Settings forms & details** (Channels Info, Skills, Tools, Models, Webhooks, Storage, API Keys, Remotes, MCP Servers), **New Send (`/outbox/new`)**, **Create Bot (`/bots/new`)**, **Create/Edit Automation (`/automations/new`, `/automations/$id/edit`)** |
 
 ### Container Red Lines
+- **Never** use a Modal (`Dialog`) or Drawer (`Sheet`) to host Settings / configuration / creation / editing forms. All Settings forms and entity detail pages **must** use dedicated routes mounted under `settingsLayoutRoute` / `settingsAdminRoute` so the Settings sidebar keeps the active leaf highlighted.
+  - Only lightweight non-form interactions remain in `Dialog`: destructive/reset confirmations (`ConfirmDialog`), single-field rename or secret rotation (`RemoteAliasDialog`, `ReplaceKeyDialog`), device disconnect/remove confirmation, entity pickers (`EntityPicker`), and plugin skill detach confirmation (`PluginDetachSkillDialog`).
 - **Never** lay out a two-column split containing nested two-column field grids inside `DialogContent` (whether 512px or `wide` 720px). Bounded single exception: the Library multi-dimensional table settings center (`TableSettingsDialog`, `max-w-[1160px]`) may use a left-nav + right-content dual-pane modal (`Fields` master-detail), provided every field form inside obeys `<Field>` / `<FormRow>` / `@container` rules and all destructive, merge, or type-conversion confirmations expand inline without opening a second modal.
 - **Never** simulate a dedicated creation page with a `?create=1` query parameter (causes stale URLs after close, unintended reopen on refresh, and broken browser history).
 - **Never** stack a modal dialog on top of another modal dialog (Nested Modal).
+- **Never** use `after:absolute after:inset-0` inside a table `<tr>` to make rows clickable (Safari / macOS WKWebView ignores `position: relative` on `<tr>`, causing the pseudo-element to cover blank space below the table). Bind row-level `onClick` handlers on `<tr>` instead, ignoring interactive descendants and active text selections while preserving button/link keyboard reachability.
+
+## 1.1 Settings Dedicated Page & Unified Skeleton Contract
+
+All Settings list, detail, create, and edit pages (Channels Info, Skills, Tools, Models, Webhooks, Storage, API Keys, Remotes) must share one consistent visual and interaction skeleton.
+
+### Single Canonical Module (Forbid Parallel `*form-shell*` Wrappers)
+- **`web/src/components/settings/settings-page-layout.tsx` is the ONLY Settings page and form skeleton module.**
+- **Never** create parallel `*form-shell*` wrapper modules (e.g. `settings-form-shell.tsx`). Every Settings detail, create, and edit route composes from the canonical exports in `settings-page-layout.tsx`:
+  - `SettingsPageShell`, `SettingsPageContent`, `SettingsEntityHeader`, `SettingsListCard`, `SettingsListRow`, `SettingsSwitchRow`, `SettingsStickyFooter`, `SettingsFormShell`, and `SettingsDedicatedFormPage`.
+- Enforced automatically by `design-contract.test.tsx`.
+
+### Core Page, Topbar & Breadcrumb Rules
+1. **44px `PageHeader` with `设置 / ...` (`Settings / ...`) Prefix & Zero Save Buttons**:
+   - Keep the `设置 / ...` (`Settings / ...`) workspace breadcrumb prefix intact on every Settings route (`Settings / Module / Entity` or `Settings / Module / New …`).
+   - Place at most **one** labeled outlined action button in `PageHeader`'s `status` slot (e.g. `进入通道` / `Open channel`, `查看通道` / `View channel`, `查看插件` / `View plugin`, `编辑` / `Edit`).
+   - **Never** use bare icon-only `secondary` actions for primary page jumps or edit triggers, and **never** place Save / Submit buttons in `PageHeader`.
+2. **Preview-First, Edit-On-Demand Entity Detail Pattern**:
+   - Content-heavy or frequently inspected entities (e.g. Skills) default to a clean read/preview view on `/.../$id`, with a labeled topbar `Edit` button entering the edit form.
+   - Creation routes (`/new`) still open directly in the create form.
+3. **Unified Entity Header (`<SettingsEntityHeader>`)**:
+   - Existing entity detail/edit pages open with a 40px `rounded-card` icon tile, 18px semibold title (`<h2>`, `wrap-anywhere`), single-line metadata/status badges (including copyable ID where applicable), and optional one-line summary.
+   - Creation pages omit the entity header and start directly at the first `<FormSection>`.
+4. **Frameless `<FormSection>` Body (`896px` Net Width & Grid Anti-Overflow)**:
+   - Body content is constrained to `max-w-(--doc-width)` (`896px`) with **no outer card** wrapping the whole form, using the net-width formula:
+     `mx-auto w-[calc(100%-2rem)] max-w-(--doc-width) docked:w-[calc(100%-3rem)]`
+   - **Never** place horizontal padding (`px-*`, `pl-*`, `pr-*`, `p-*`) on the same border-box element as `max-w-(--doc-width)` (that silently shrinks desktop content from `896px` to `832px` / `848px`).
+   - Semantic sections stack vertically with `<FormSection>` (`border-t border-border-subtle pt-5`, 14px semibold heading + one-line 12px muted description) and `gap-6` vertical rhythm.
+   - Low-frequency technical details or schemas fold inside `<FormAdvancedSection>` with a concise live summary.
+5. **Sticky Action Footer (`<SettingsStickyFooter>`) & `useLeaveGuard`**:
+   - Create and edit routes pin a `sticky bottom-0 border-t border-border-subtle bg-background/95 backdrop-blur` footer bar: left side holds secondary/destructive actions (e.g. Delete / Reset) and unsaved-changes state; right side fixes `[Cancel]` and `[Primary Submit]`.
+   - Every create/edit dedicated route wires `useDirtyLeaveGuard` / `useLeaveGuard` to guard in-app navigation, browser history, `beforeunload`, and desktop reload.
+
+### List, Filter & Inline-Edit Rules
+- **2-Line Primary Cells & Whole-Row Click**:
+  - Primary cells are left-aligned two-line stacks (`title` + monospace identifier, with no noisy inline descriptions).
+  - Clicking a list row or title navigates to that entity's dedicated detail/edit page across all Settings modules; bind row-level `onClick` handlers on `<tr>` (ignoring interactive descendants and text selection) and **never** use `after:inset-0` inside `<tr>` or table-row wrappers (`MenuRow`, `TableRow`). Enforced automatically by `design-contract.test.tsx`.
+  - Use flat `12px` section headings above single-layer `divide-y divide-border-subtle rounded-card border border-border-subtle bg-card` cards with `>= 52px` rows (no nested cards inside cards); collapse only large Builtin catalogs.
+- **Searchable Filter Pickers (`ChannelFilterSelect`)**:
+  - Entity/channel filters with icons or `> 3` options must use searchable Popover pickers (`ChannelFilterSelect`) paired with a lightweight inline active chip—**never** narrow bare `<select>` controls or heavy grey alert banners.
+- **Inline Single-Item Parameter Tweaks**:
+  - High-frequency single-item parameter tweaks on a list (e.g. Model capabilities on `/ai/models`) expand inline instead of forcing page jumps; deep-linked `?expandModel=` parameters auto-scroll the expanded row into view.
+
+### Input, Playground & Calm UI Rules
+- **macOS WKWebView / Safari Auto-Text Guard**:
+  - Every search input (`type="search"`, `SearchInput`, picker search) and identifier/tag/slug input **must** set `autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off"` to prevent macOS WKWebView/Safari auto-capitalization (e.g. `sol` → `Sol`). `design-contract.test.tsx` automatically enforces `autoCapitalize="none"`, `autoCorrect="off"`, and `spellCheck={false}` on all `type="search"` `<input>` / `<Input>` elements.
+- **Tool Playground & Debugging Forms**:
+  - Render borderless fields directly inside `<FormSection>` with a single `Form | JSON` toggle in the section header.
+  - Sort required fields first, render single-line inputs for `*ID` fields, keep optional inputs visually normal, and defer validation errors until user interaction or submit (never show screaming red errors before the user interacts).
+- **Calm UI & Default-On Out-of-Box Ergonomics**:
+  - Strictly reuse declared tokens in `web/src/app.css` across light and dark modes with zero anxiety yellow dots or redundant warning banners.
+  - Closing optional UI placements uses Switch controls with zero anxiety indicator dots/banners.
+  - Security scans render neutral cards with label-only warning badges and a single bottom collapsible code-locations drawer.
+  - Newly installed plugins with standalone pages default-pin to the primary sidebar once enabled/approved, while explicit user unpinning persists `[]`.
 
 ---
 
 ## 2. Grid & Vertical Alignment Laws
 
-### 2.1 Default Single-Column Vertical Flow
-- Every form defaults to a single-column vertical flow (`grid gap-4`) constrained to `max-w-(--doc-width)` (896px, aligned with Library documents; two-column guided routes cap combined content width at `1224px` = 896 + 32 + 296).
+### 2.1 Default Single-Column Vertical Flow, Net Width & Grid Anti-Overflow
+- Every form defaults to a single-column vertical flow (`grid gap-4`) constrained to `max-w-(--doc-width)` (`896px` net width, aligned with Library documents; two-column guided routes cap combined content width at `1224px` = 896 + 32 + 296).
+- **896px Net-Width Formula**:
+  - Always size Settings and form columns with `mx-auto w-[calc(100%-2rem)] max-w-(--doc-width) docked:w-[calc(100%-3rem)]` (or explicit `box-content` when padding must live on the same container).
+  - **Never** combine non-zero horizontal padding (`px-*`, `pl-*`, `pr-*`, `ps-*`, `pe-*`, `p-*`) with `max-w-(--doc-width)` on a `border-box` element—doing so silently shrinks desktop content to `832px` or `848px`. Enforced automatically across `web/src/components/settings/` and `web/src/pages/` by `design-contract.test.tsx`.
+- **Grid Anti-Overflow (`grid-cols-[minmax(0,1fr)]`)**:
+  - CSS Grid defaults an implicit single column to `minmax(auto, 1fr)`, allowing wide `<pre>`, `<table>`, or Markdown blocks to blow past `896px`.
+  - Every vertical Grid container (`SettingsPageContent`, `FormSection`, `FormAdvancedSection`, and Markdown/code preview wrappers) **must** declare `min-w-0 grid-cols-[minmax(0,1fr)]`. Core primitives (`SettingsPageContent`, `FormSection`, `FormAdvancedSection`) are enforced automatically by `design-contract.test.tsx`.
 - Spacing hierarchy:
   - Between sections: `gap-6` (24px) or a top divider `border-t border-border-subtle pt-5` via `<FormSection>`.
   - Between fields within a section: `gap-4` (16px).

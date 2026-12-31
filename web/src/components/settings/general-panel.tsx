@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { CopyButton, TechInfo } from "@/components/common";
 import { useLocaleChoice } from "@/components/layout/language-menu";
-import { APIKeyFormDialog } from "@/components/settings/api-key-dialogs";
+import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Badge, ErrorState, LoadError, Skeleton } from "@/components/ui/display";
 import { Input, NativeSelect, Switch } from "@/components/ui/form";
@@ -393,7 +393,6 @@ export function BrowserAccessSection({ httpEnabled = true }: { httpEnabled?: boo
 export function NetworkSettingsPanel() {
   const copy = useSystemText();
   const settings = useQuery(adminSettingsQuery());
-  const [allowOpen, setAllowOpen] = useState(false);
   return (
     <div className="grid gap-4">
       {settings.error ? (
@@ -410,15 +409,16 @@ export function NetworkSettingsPanel() {
               title={copy.nextStepTitle}
               description={copy.nextStepHint}
               control={
-                <Button size="sm" variant="outline" onClick={() => setAllowOpen(true)}>
-                  {copy.nextStepAllowDevice}
+                <Button size="sm" variant="outline" asChild>
+                  <Link to="/admin/apikeys/new" search={{ preset: "device_link", from: "network" }}>
+                    {copy.nextStepAllowDevice}
+                  </Link>
                 </Button>
               }
             />
           </SettingsGroup>
         </>
       )}
-      {allowOpen && <APIKeyFormDialog entry="allow_device" open onOpenChange={setAllowOpen} />}
     </div>
   );
 }

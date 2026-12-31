@@ -1,18 +1,16 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { CopyButton } from "@/components/common";
-import { EmbeddedGatewayCheck } from "@/components/settings/embedded-gateway-check";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { LoadError } from "@/components/ui/display";
-import { Checkbox, Field, Input, Switch } from "@/components/ui/form";
-import { adminKeys, adminSettingsQuery } from "@/lib/admin-queries";
+import { Field, Input } from "@/components/ui/form";
+import { adminKeys } from "@/lib/admin-queries";
 import { client, errorMessage, unwrap, type APIKey, type Channel, type Principal } from "@/lib/api";
 import { meKey, useSession } from "@/lib/auth";
-import { channelLabel, useChannels } from "@/lib/channels";
-import { gatewayCheckState, gatewayReachableAddresses, isAgentSessionChannelType } from "@/lib/remotes";
+import { channelLabel } from "@/lib/channels";
+import { isAgentSessionChannelType } from "@/lib/remotes";
 import { cn } from "@/lib/utils";
 import { adminAPIKeysChinese, adminAPIKeysEnglish } from "@/locales/admin-apikeys";
 import { formatMessage } from "@/locales/format-message";
@@ -25,9 +23,35 @@ export function useAPIKeyCopy() {
   return useLocale() === "zh-Hans" ? adminAPIKeysChinese : adminAPIKeysEnglish;
 }
 
-function formatLocalKeyTimestamp(now = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+export function summarizeKeyGrants(
+  key: APIKey,
+  copy: typeof adminAPIKeysEnglish,
+  resolveChannelName: (id: string) => string,
+): string {
+  if (key.admin) return copy.administrator;
+  const parts: string[] = [];
+  if (key.allChannels) {
+    parts.push(key.allChannelsReadOnly ? copy.allReadOnlySummary : copy.allReadWriteSummary);
+  } else {
+    const perms = key.channelPermissions ?? [];
+    if (perms.length === 1) {
+      const single = perms[0];
+      const name = resolveChannelName(single.channelID);
+      parts.push(`「${name}」${single.readOnly ? copy.readOnly : copy.readWrite}`);
+    } else if (perms.length > 1) {
+      const readOnlyCount = perms.filter((grant) => grant.readOnly).length;
+      const readWriteCount = perms.length - readOnlyCount;
+      if (readWriteCount > 0) parts.push(formatMessage(copy.selectedReadWrite, { count: readWriteCount }));
+      if (readOnlyCount > 0) parts.push(formatMessage(copy.selectedReadOnly, { count: readOnlyCount }));
+    }
+  }
+  if (key.morningAccess) parts.push(copy.canShareBackSummary);
+  if (key.channelAccess) {
+    if (parts.length === 0 && !key.workspaceRead) return copy.channelRegisterSummary;
+    parts.push(copy.channelGrant);
+  }
+  if (key.workspaceRead) parts.push(copy.workspaceReadGrant);
+  return parts.join("；") || copy.noAccess;
 }
 
 /** SegmentedControl renders an accessible radio group styled with Morning's Graphite track tokens. */
@@ -78,7 +102,7 @@ export function SegmentedControl<T extends string>({
   );
 }
 
-/** SecretDialog displays a newly rotated or generated raw API key with copy action. */
+/** SecretDialog displays a rotated or stored raw API key with copy action. */
 export function SecretDialog({
   title,
   description,
@@ -186,7 +210,7 @@ export function ChannelGrantSelector({
 
       {scope === "selected" && (
         <div className="grid gap-2">
-          <div className="max-h-52 divide-y divide-border-subtle overflow-y-auto rounded-card border border-border-subtle">
+          <div className="max-h-64 divide-y divide-border-subtle overflow-y-auto rounded-card border border-border-subtle bg-card">
             {channelsError ? (
               <div className="p-2">
                 <LoadError resource="channels" error={channelsError} onRetry={() => onRetryChannels?.()} />
@@ -203,7 +227,7 @@ export function ChannelGrantSelector({
                     ? copy.agentSessionHint
                     : undefined;
                 return (
-                  <div key={channel.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                  <div key={channel.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium text-foreground">{label}</div>
                       {hint && <div className="truncate text-xs text-muted-foreground">{hint}</div>}
@@ -238,468 +262,6 @@ export function ChannelGrantSelector({
   );
 }
 
-function initialScopeOf(apiKey?: APIKey): ChannelScope {
-  if (!apiKey) return "all";
-  if (apiKey.allChannels) return "all";
-  if ((apiKey.channelPermissions?.length ?? 0) > 0) return "selected";
-  return "none";
-}
-
-/** APIKeyFormDialog is the single unified creation and editing dialog shared by AllowDevice and API Keys. */
-export function APIKeyFormDialog({
-  entry,
-  apiKey,
-  defaultPreset = "device_link",
-  open,
-  onOpenChange,
-  onCreated,
-}: {
-  entry: "allow_device" | "apikeys";
-  apiKey?: APIKey;
-  defaultPreset?: APIKeyPreset;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onCreated?: (created: APIKey) => void;
-}) {
-  const copy = useAPIKeyCopy();
-  const queryClient = useQueryClient();
-  const { user } = useSession();
-  const editing = !!apiKey;
-  const isAllowDevice = !editing && entry === "allow_device";
-  const isCurrentSession = editing && !!apiKey.id && user?.apiKeyID === apiKey.id;
-
-  const channels = useChannels();
-  const settings = useQuery(adminSettingsQuery());
-
-  const [preset, setPreset] = useState<APIKeyPreset>(isAllowDevice ? "device_link" : defaultPreset);
-  const [name, setName] = useState(apiKey?.name ?? "");
-  const [enabled, setEnabled] = useState((apiKey?.status ?? 1) === 1);
-  const [scope, setScope] = useState<ChannelScope>(() => initialScopeOf(apiKey));
-  const [allReadOnly, setAllReadOnly] = useState(apiKey ? apiKey.allChannelsReadOnly : true);
-  const [channelPermissions, setChannelPermissions] = useState<APIKey["channelPermissions"]>(apiKey?.channelPermissions ?? []);
-  const [morningAccess, setMorningAccess] = useState(apiKey ? apiKey.morningAccess : true);
-  const [channelAccess, setChannelAccess] = useState(apiKey?.channelAccess ?? false);
-  const [workspaceRead, setWorkspaceRead] = useState(apiKey?.workspaceRead ?? false);
-  const [admin, setAdmin] = useState(apiKey?.admin ?? false);
-  const [externalURL, setExternalURL] = useState("");
-  const [created, setCreated] = useState<APIKey | undefined>();
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
-
-  const initialPreset: APIKeyPreset = isAllowDevice ? "device_link" : defaultPreset;
-  const initialName = apiKey?.name ?? "";
-  const initialEnabled = (apiKey?.status ?? 1) === 1;
-  const initialScope = initialScopeOf(apiKey);
-  const initialAllReadOnly = apiKey ? apiKey.allChannelsReadOnly : true;
-  const initialPerms = apiKey?.channelPermissions ?? [];
-  const initialMorningAccess = apiKey ? apiKey.morningAccess : true;
-  const initialChannelAccess = apiKey?.channelAccess ?? false;
-  const initialWorkspaceRead = apiKey?.workspaceRead ?? false;
-  const initialAdmin = apiKey?.admin ?? false;
-
-  const permsChanged =
-    channelPermissions.length !== initialPerms.length
-    || channelPermissions.some((grant) => {
-      const match = initialPerms.find((p) => p.channelID === grant.channelID);
-      return !match || Boolean(match.readOnly) !== Boolean(grant.readOnly);
-    });
-
-  const isDirty =
-    !created
-    && (
-      preset !== initialPreset
-      || name !== initialName
-      || enabled !== initialEnabled
-      || scope !== initialScope
-      || allReadOnly !== initialAllReadOnly
-      || permsChanged
-      || morningAccess !== initialMorningAccess
-      || channelAccess !== initialChannelAccess
-      || workspaceRead !== initialWorkspaceRead
-      || admin !== initialAdmin
-      || externalURL.trim() !== ""
-    );
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (nextOpen) {
-      onOpenChange(true);
-      return;
-    }
-    if (!created && isDirty) {
-      setConfirmDiscard(true);
-      return;
-    }
-    setConfirmDiscard(false);
-    onOpenChange(false);
-  };
-
-  const effectivePreset: APIKeyPreset = editing ? "custom" : isAllowDevice ? "device_link" : preset;
-
-  const selectPreset = (next: APIKeyPreset) => {
-    setPreset(next);
-    if (next === "device_link") {
-      setAdmin(false);
-      setScope("all");
-      setAllReadOnly(true);
-      setMorningAccess(true);
-      setChannelAccess(false);
-      setWorkspaceRead(false);
-    } else if (next === "channel_register") {
-      setAdmin(false);
-      setScope("none");
-      setAllReadOnly(false);
-      setChannelPermissions([]);
-      setMorningAccess(false);
-      setChannelAccess(true);
-      setWorkspaceRead(false);
-    }
-  };
-
-  const hasChannelGrant = scope === "all" || (scope === "selected" && channelPermissions.length > 0);
-  const hasEmptyCreatePermission =
-    !editing &&
-    (effectivePreset === "device_link"
-      ? !hasChannelGrant && !morningAccess
-      : effectivePreset === "custom"
-        ? !admin && !hasChannelGrant && !morningAccess && !channelAccess && !workspaceRead
-        : false);
-
-  const buildPermissions = () => {
-    if (!editing && effectivePreset === "channel_register") {
-      return {
-        admin: false,
-        allChannels: false,
-        allChannelsReadOnly: false,
-        channelPermissions: [],
-        channelAccess: true,
-        morningAccess: false,
-        workspaceRead: false,
-      };
-    }
-    if (admin) {
-      return {
-        admin: true,
-        allChannels: false,
-        allChannelsReadOnly: false,
-        channelPermissions: [],
-        channelAccess: false,
-        morningAccess: false,
-        workspaceRead: false,
-      };
-    }
-    return {
-      admin: false,
-      allChannels: scope === "all",
-      allChannelsReadOnly: scope === "all" && allReadOnly,
-      channelPermissions: scope === "selected" ? channelPermissions : [],
-      channelAccess: effectivePreset === "device_link" ? false : channelAccess,
-      morningAccess,
-      workspaceRead: effectivePreset === "device_link" ? false : workspaceRead,
-    };
-  };
-
-  const save = useMutation({
-    mutationFn: () => {
-      const permissions = buildPermissions();
-      const rawName = isAllowDevice ? "" : name.trim();
-      const isDeviceLinkCreate = !editing && (isAllowDevice || effectivePreset === "device_link");
-      const submittedName = rawName || (isDeviceLinkCreate ? formatMessage(copy.defaultDeviceLinkKeyName, { time: formatLocalKeyTimestamp() }) : "");
-      if (editing) {
-        return unwrap<APIKey>(
-          client.PUT("/api/v1/apikeys/{apiKeyID}", {
-            params: { path: { apiKeyID: apiKey.id! } },
-            body: { ...permissions, name: submittedName, status: enabled ? 1 : 2 },
-          }),
-        );
-      }
-      return unwrap<APIKey>(
-        client.POST("/api/v1/apikeys", {
-          body: { ...permissions, name: submittedName, status: 1 },
-        }),
-      );
-    },
-    onSuccess: (result) => {
-      void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
-      void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeysSummary() });
-      if (editing) {
-        toast.success(copy.updated);
-        onOpenChange(false);
-      } else {
-        setCreated(result);
-        onCreated?.(result);
-      }
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-
-  if (created) {
-    const sharing = settings.data?.lanSharing;
-    const gwState = gatewayCheckState(sharing);
-    const reachable = gatewayReachableAddresses(sharing);
-    const displayAddress = externalURL.trim() || (gwState === "ready" ? reachable[0] ?? "" : "");
-    const showPairingCard = isAllowDevice || effectivePreset === "device_link";
-    const unavailableReason =
-      gwState === "disabled"
-        ? copy.addressUnavailableGatewayOff
-        : gwState === "local_only"
-          ? copy.addressUnavailableLocalOnly
-          : gwState === "locked_local"
-            ? copy.addressUnavailableLocked
-            : copy.addressUnavailableExternal;
-
-    return (
-      <Dialog open={open} onOpenChange={(next) => !next && onOpenChange(false)}>
-        <DialogContent>
-          <DialogHeader
-            title={isAllowDevice ? copy.allowDeviceTitle : copy.createdTitle}
-            description={showPairingCard ? copy.createdPairHint : copy.createdHint}
-          />
-          <div className="grid gap-3">
-            {showPairingCard && (
-              displayAddress ? (
-                <div className="grid gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">{copy.deviceAddress}</span>
-                  <div className="flex items-center gap-2 rounded-control border bg-muted px-3 py-2">
-                    <code className="min-w-0 flex-1 font-mono text-sm break-all">{displayAddress}</code>
-                    <CopyButton value={displayAddress} label={copy.copyAddress} />
-                  </div>
-                </div>
-              ) : (
-                <div role="alert" className="grid gap-1 rounded-card border border-warning/35 bg-warning-soft/50 p-3 text-xs">
-                  <span className="font-medium text-foreground">{copy.addressUnavailableTitle}</span>
-                  <span className="text-muted-foreground">{unavailableReason}</span>
-                </div>
-              )
-            )}
-            <div className="grid gap-1">
-              <span className="text-xs font-medium text-muted-foreground">{copy.key}</span>
-              <div className="flex items-center gap-2 rounded-control border bg-muted px-3 py-2">
-                <code className="min-w-0 flex-1 font-mono text-sm wrap-anywhere">{created.key}</code>
-                <CopyButton value={created.key ?? ""} label={copy.copied} />
-              </div>
-            </div>
-            {isAllowDevice && created.name && (
-              <p className="text-xs text-muted-foreground">
-                {formatMessage(copy.createdAutoNameHint, { name: created.name })}
-              </p>
-            )}
-            <p className="text-xs text-muted-foreground">{copy.createdPasswordHint}</p>
-            {showPairingCard && (
-              <p className="text-xs text-muted-foreground">{copy.createdWaitingPeerHint}</p>
-            )}
-          </div>
-          <DialogFooter>
-            {isAllowDevice && (
-              <Button variant="outline" asChild onClick={() => onOpenChange(false)}>
-                <Link to="/admin/apikeys">{copy.viewInAPIKeys}</Link>
-              </Button>
-            )}
-            <Button onClick={() => onOpenChange(false)}>{copy.done}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent wide>
-        <DialogHeader
-          title={editing ? copy.editTitle : isAllowDevice ? copy.allowDeviceTitle : copy.createTitle}
-          description={isAllowDevice ? copy.allowDeviceDesc : undefined}
-        />
-        {confirmDiscard && (
-          <div
-            role="alert"
-            data-discard-draft-confirm=""
-            className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-warning/35 bg-warning-soft/60 px-3 py-2 text-xs"
-          >
-            <span className="font-medium text-foreground">{copy.discardDraftPrompt}</span>
-            <div className="flex items-center gap-2">
-              <Button type="button" size="sm" variant="outline" onClick={() => setConfirmDiscard(false)}>
-                {copy.discardDraftKeepEditing}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="destructive"
-                onClick={() => {
-                  setConfirmDiscard(false);
-                  onOpenChange(false);
-                }}
-              >
-                {copy.discardDraftConfirm}
-              </Button>
-            </div>
-          </div>
-        )}
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!hasEmptyCreatePermission && !save.isPending) {
-              save.mutate();
-            }
-          }}
-          className="grid gap-4"
-        >
-          {!editing && !isAllowDevice && (
-            <div className="grid gap-1.5">
-              <span className="text-sm font-medium text-foreground">{copy.presetLabel}</span>
-              <div role="radiogroup" aria-label={copy.presetLabel} className="grid gap-2 @sm:grid-cols-3 sm:grid-cols-3">
-                {(
-                  [
-                    ["device_link", copy.presetDeviceLink],
-                    ["channel_register", copy.presetChannelRegister],
-                    ["custom", copy.presetCustom],
-                  ] as const
-                ).map(([value, label]) => {
-                  const active = preset === value;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => selectPreset(value)}
-                      className={cn(
-                        "rounded-card border px-3 py-2 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        active ? "border-primary bg-hover font-medium text-foreground" : "border-border bg-card text-muted-foreground hover:bg-hover hover:text-foreground",
-                      )}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {!isAllowDevice && (
-            <Field label={copy.name}>
-              {(props) => (
-                <Input
-                  {...props}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder={copy.namePlaceholder}
-                />
-              )}
-            </Field>
-          )}
-
-          {editing && (
-            <div className="grid gap-1.5">
-              <label className="flex items-center justify-between text-sm">
-                <span>{copy.active}</span>
-                <Switch checked={enabled} onCheckedChange={setEnabled} aria-label={copy.status} />
-              </label>
-              {isCurrentSession && !enabled && (
-                <p role="alert" className="text-xs text-destructive">
-                  {copy.disableCurrentHint}
-                </p>
-              )}
-            </div>
-          )}
-
-          {(isAllowDevice || (!editing && effectivePreset === "device_link")) && (
-            <EmbeddedGatewayCheck externalURL={externalURL} onExternalURLChange={setExternalURL} />
-          )}
-
-          {!editing && effectivePreset === "channel_register" ? (
-            <div className="grid gap-1 rounded-card border border-border-subtle bg-muted/40 p-3">
-              <p className="text-sm font-medium text-foreground">{copy.channelRegisterOnlyTitle}</p>
-              <p className="text-xs text-muted-foreground">{copy.channelRegisterOnlyHint}</p>
-            </div>
-          ) : (
-            <div className="grid gap-4">
-              {(!admin || isAllowDevice) && (
-                <ChannelGrantSelector
-                  scope={scope}
-                  onScopeChange={setScope}
-                  allReadOnly={allReadOnly}
-                  onAllReadOnlyChange={setAllReadOnly}
-                  channelPermissions={channelPermissions}
-                  onChannelPermissionsChange={setChannelPermissions}
-                  channels={channels.data}
-                  channelsLoading={channels.isPending}
-                  channelsError={channels.error}
-                  onRetryChannels={() => void channels.refetch()}
-                />
-              )}
-
-              {!admin && (
-                <label className="flex items-start gap-2.5 text-sm">
-                  <Checkbox
-                    checked={morningAccess}
-                    onCheckedChange={(checked) => setMorningAccess(Boolean(checked))}
-                    className="mt-0.5"
-                  />
-                  <span className="grid gap-0.5">
-                    <span className="font-medium text-foreground">{copy.allowPeerShare}</span>
-                    <span className="text-xs text-muted-foreground">{copy.allowPeerShareHint}</span>
-                  </span>
-                </label>
-              )}
-
-              {(editing || effectivePreset === "custom") && (
-                <div className="grid gap-3 border-t border-border-subtle pt-3">
-                  {!admin && (
-                    <>
-                      <label className="flex items-center gap-2.5 text-sm">
-                        <Checkbox
-                          checked={channelAccess}
-                          onCheckedChange={(checked) => setChannelAccess(Boolean(checked))}
-                        />
-                        <span>{copy.allowChannel}</span>
-                      </label>
-                      <label className="flex items-start gap-2.5 text-sm">
-                        <Checkbox
-                          checked={workspaceRead}
-                          onCheckedChange={(checked) => setWorkspaceRead(Boolean(checked))}
-                          className="mt-0.5"
-                        />
-                        <span className="grid gap-0.5">
-                          <span>{copy.allowWorkspaceRead}</span>
-                          <span className="text-xs text-muted-foreground">{copy.workspaceReadHint}</span>
-                        </span>
-                      </label>
-                    </>
-                  )}
-                  <label className="flex items-start gap-2.5 text-sm">
-                    <Checkbox
-                      checked={admin}
-                      onCheckedChange={(checked) => setAdmin(Boolean(checked))}
-                      className="mt-0.5"
-                    />
-                    <span className="grid gap-0.5">
-                      <span className="font-medium text-foreground">{copy.adminGrant}</span>
-                      <span className="text-xs text-muted-foreground">{copy.adminGrantHint}</span>
-                    </span>
-                  </label>
-                </div>
-              )}
-            </div>
-          )}
-
-          {hasEmptyCreatePermission && (
-            <p role="alert" className="text-xs text-destructive">
-              {effectivePreset === "custom" ? copy.emptyCustomPermission : copy.emptyDeviceLinkPermission}
-            </p>
-          )}
-
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
-              {copy.cancel}
-            </Button>
-            <Button type="submit" disabled={save.isPending || hasEmptyCreatePermission}>
-              {editing ? copy.save : copy.create}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 /** ReplaceKeyDialog rotates an existing API key secret and re-authenticates the active session if needed. */
 export function ReplaceKeyDialog({ apiKey, onClose }: { apiKey?: APIKey; onClose: () => void }) {
   const copy = useAPIKeyCopy();
@@ -728,6 +290,9 @@ export function ReplaceKeyDialog({ apiKey, onClose }: { apiKey?: APIKey; onClose
         }
       }
       void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
+      if (apiKey?.id) {
+        void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeyDetail(apiKey.id) });
+      }
       setKey("");
     },
     onError: (err) => toast.error(errorMessage(err)),

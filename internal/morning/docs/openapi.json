@@ -2375,6 +2375,72 @@
                 ],
                 "type": "object"
             },
+            "http.ChannelDeletePreviewResp": {
+                "properties": {
+                    "affectedAutomations": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.AffectedItemResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "affectedOutbox": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.AffectedItemResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "affectedWebhooks": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.AffectedItemResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "backupBytes": {
+                        "type": "integer"
+                    },
+                    "contactsCount": {
+                        "type": "integer"
+                    },
+                    "detachedReason": {
+                        "enum": [
+                            "source_removed",
+                            "withdrawn"
+                        ],
+                        "type": "string"
+                    },
+                    "groupsCount": {
+                        "type": "integer"
+                    },
+                    "hasActiveRemoteOffer": {
+                        "type": "boolean"
+                    },
+                    "hasBackup": {
+                        "type": "boolean"
+                    },
+                    "identitiesCount": {
+                        "type": "integer"
+                    },
+                    "impact": {
+                        "$ref": "#/components/schemas/http.ChannelImpactCountsResp"
+                    },
+                    "localAgent": {
+                        "type": "boolean"
+                    },
+                    "localAgentEnabled": {
+                        "type": "boolean"
+                    },
+                    "online": {
+                        "type": "boolean"
+                    },
+                    "remote": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
             "http.ChannelIconResp": {
                 "properties": {
                     "mode": {
@@ -8377,7 +8443,7 @@
                         "type": "boolean"
                     },
                     "title": {
-                        "description": "Title is the default display title for this local coding agent.",
+                        "description": "Title is the default display title for this local agent.",
                         "type": "string"
                     }
                 },
@@ -12181,6 +12247,9 @@
             },
             "http.PluginCatalogEntryResp": {
                 "properties": {
+                    "author": {
+                        "type": "string"
+                    },
                     "category": {
                         "type": "string"
                     },
@@ -12190,8 +12259,17 @@
                     "description": {
                         "type": "string"
                     },
+                    "descriptions": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "type": "object"
+                    },
                     "engines": {
                         "$ref": "#/components/schemas/http.PluginEnginesResp"
+                    },
+                    "icon": {
+                        "$ref": "#/components/schemas/http.PluginIconResp"
                     },
                     "keywords": {
                         "items": {
@@ -12203,6 +12281,9 @@
                     "name": {
                         "type": "string"
                     },
+                    "official": {
+                        "type": "boolean"
+                    },
                     "repo": {
                         "type": "string"
                     },
@@ -12211,6 +12292,15 @@
                     },
                     "stars": {
                         "type": "integer"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "titles": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "type": "object"
                     },
                     "updatedAt": {
                         "type": "string"
@@ -13677,6 +13767,10 @@
                         "type": "array",
                         "uniqueItems": false
                     },
+                    "icon": {
+                        "$ref": "#/components/schemas/http.PluginIconResp",
+                        "description": "Icon is the optional plugin icon declared in plugin.json."
+                    },
                     "ignoredFileCount": {
                         "description": "IgnoredFileCount reports how many ignored files or directories (.git, node_modules, etc.) were skipped.",
                         "type": "integer"
@@ -14244,19 +14338,51 @@
                 ],
                 "type": "object"
             },
+            "http.PluginScanFindingLocationResp": {
+                "properties": {
+                    "file": {
+                        "description": "File is the package-relative path of the occurrence.",
+                        "type": "string"
+                    },
+                    "line": {
+                        "description": "Line is the 1-indexed line number when applicable.",
+                        "type": "integer"
+                    },
+                    "snippet": {
+                        "description": "Snippet is a bounded excerpt of the matched line.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "file"
+                ],
+                "type": "object"
+            },
             "http.PluginScanFindingResp": {
                 "properties": {
                     "category": {
                         "description": "Category classifies the static finding type.",
                         "type": "string"
                     },
+                    "count": {
+                        "description": "Count is the total deduplicated occurrence count for this finding.",
+                        "type": "integer"
+                    },
                     "file": {
-                        "description": "File is the package-relative path of the finding.",
+                        "description": "File is the package-relative path of the first occurrence.",
                         "type": "string"
                     },
                     "line": {
-                        "description": "Line is the 1-indexed line number when applicable.",
+                        "description": "Line is the 1-indexed line number of the first occurrence when applicable.",
                         "type": "integer"
+                    },
+                    "locations": {
+                        "description": "Locations lists sorted, deduplicated file/line occurrences.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.PluginScanFindingLocationResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     },
                     "message": {
                         "description": "Message describes the finding.",
@@ -14271,7 +14397,11 @@
                         "type": "string"
                     },
                     "snippet": {
-                        "description": "Snippet is a bounded excerpt of the matched line.",
+                        "description": "Snippet is a bounded excerpt of the first matched line.",
+                        "type": "string"
+                    },
+                    "target": {
+                        "description": "Target is the normalized aggregation key (for example an external hostname or binary path).",
                         "type": "string"
                     }
                 },
@@ -18073,6 +18203,82 @@
                 ],
                 "type": "object"
             },
+            "http.SessionSearchItemResp": {
+                "properties": {
+                    "content": {
+                        "description": "Content is the optional latest message preview text.",
+                        "type": "string"
+                    },
+                    "id": {
+                        "description": "ID is the source session ID within the Channel.",
+                        "type": "string"
+                    },
+                    "kind": {
+                        "description": "Kind indicates whether the matched session is a group or contact chat when known.",
+                        "enum": [
+                            "group",
+                            "contact"
+                        ],
+                        "type": "string"
+                    },
+                    "lastMessageTime": {
+                        "description": "LastMessageTime is the latest known activity timestamp; zero means unknown.",
+                        "format": "date-time",
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Name is the display name from online session, backup, or directory.",
+                        "type": "string"
+                    },
+                    "remark": {
+                        "description": "Remark is the optional directory remark for the matched contact or group.",
+                        "type": "string"
+                    },
+                    "source": {
+                        "description": "Source indicates which backing store produced this item.",
+                        "enum": [
+                            "online",
+                            "backup",
+                            "directory"
+                        ],
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "source"
+                ],
+                "type": "object"
+            },
+            "http.SessionSearchResp": {
+                "properties": {
+                    "channelID": {
+                        "description": "ChannelID is the Channel resource ID searched.",
+                        "type": "string"
+                    },
+                    "hasMore": {
+                        "description": "HasMore indicates additional matching sessions may exist beyond the returned limit.",
+                        "type": "boolean"
+                    },
+                    "items": {
+                        "description": "Items contains matched sessions ordered by relevance and recency.",
+                        "items": {
+                            "$ref": "#/components/schemas/http.SessionSearchItemResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "total": {
+                        "description": "Total is the exact deduplicated match count when no backing source was truncated.",
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "channelID",
+                    "items"
+                ],
+                "type": "object"
+            },
             "http.SessionsResp": {
                 "properties": {
                     "channelID": {
@@ -19295,6 +19501,30 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.ChannelAccessResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_ChannelDeletePreviewResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.ChannelDeletePreviewResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -22607,6 +22837,30 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.SessionResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_SessionSearchResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.SessionSearchResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -33418,6 +33672,16 @@
             "post": {
                 "description": "Administrator only. Shared keys call declared tools through the Channel's call endpoint.\nResolve and reauthorize the actual target on every call, then validate function objects against their schema or raw strings with the registered parser. A Channel extension tool is named by its source name with channel set to the Channel ID, alias or name; an ambiguous alias fails with the candidate IDs and an offline Channel fails as unavailable. Standard protocol tools are not callable this way. Execute once without retries; output preserves target text or serialized JSON, including known partial results on failure. Identity and management authority come only from authentication.",
                 "operationId": "callFunction",
+                "parameters": [
+                    {
+                        "description": "Optional call_ UUIDv7 TypeID; invalid returns 400; response headers return the actual value",
+                        "in": "header",
+                        "name": "X-Call-ID",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -33440,7 +33704,15 @@
                                 }
                             }
                         },
-                        "description": "OK"
+                        "description": "OK",
+                        "headers": {
+                            "X-Call-ID": {
+                                "description": "Actual call ID",
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
                     },
                     "default": {
                         "content": {
@@ -33791,11 +34063,11 @@
         },
         "/api/v1/channels/{channelID}": {
             "delete": {
-                "description": "Administrator only. Local and online remote Channels cannot be deleted. Supports disabled and undecided remote Channels. When requireDetached=true, returns 409 Conflict unless the Channel is currently detached (no live route and no active direct-peer offer).",
+                "description": "Administrator only. Deletes an offline local or remote Channel; online Channels return 409 Conflict. For enabled managed local Agent Channels, atomically disables the Agent and stops its supervisor before deleting. By default clears L1 directory cache, freezes L2 identity snapshots, writes a tombstone, and retains L2 archived entities and local message backup; pass deleteEntities=true to deep-purge L2 entities/labels/relations and deleteBackup=true to remove local message backup files. When requireDetached=true for a remote Channel, returns 409 Conflict unless detached.",
                 "operationId": "deleteRemoteChannel",
                 "parameters": [
                     {
-                        "description": "Remote Channel ID",
+                        "description": "Channel ID",
                         "in": "path",
                         "name": "channelID",
                         "required": true,
@@ -33804,9 +34076,25 @@
                         }
                     },
                     {
-                        "description": "When true, require the Channel to be detached before deletion (returns 409 if recovered)",
+                        "description": "When true, require a remote Channel to be detached before deletion (returns 409 if recovered)",
                         "in": "query",
                         "name": "requireDetached",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "description": "When true, also permanently delete L2 identities, labels, person links, and relations for this Channel",
+                        "in": "query",
+                        "name": "deleteEntities",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "description": "When true (local Channels only), also delete the local message backup directory on disk",
+                        "in": "query",
+                        "name": "deleteBackup",
                         "schema": {
                             "type": "boolean"
                         }
@@ -33831,7 +34119,7 @@
                                 }
                             }
                         },
-                        "description": "Invalid Channel ID or local Channel cannot be deleted"
+                        "description": "Invalid Channel ID"
                     },
                     "404": {
                         "content": {
@@ -33851,7 +34139,7 @@
                                 }
                             }
                         },
-                        "description": "Channel is online or no longer detached"
+                        "description": "Channel is online, local Agent supervisor cannot be stopped, or remote Channel is no longer detached"
                     },
                     "default": {
                         "content": {
@@ -33871,7 +34159,7 @@
                         "CookieAuth": []
                     }
                 ],
-                "summary": "Delete an offline remote Channel",
+                "summary": "Delete an offline Channel",
                 "tags": [
                     "Channel"
                 ]
@@ -34583,6 +34871,96 @@
                     }
                 ],
                 "summary": "Get a contact",
+                "tags": [
+                    "Channel"
+                ]
+            }
+        },
+        "/api/v1/channels/{channelID}/delete-preview": {
+            "get": {
+                "description": "Administrator only. Returns deterministic online/remote/local-agent status, directory and identity counts, local backup footprint, and affected automations, webhooks, and pending outbox items before deleting a Channel.",
+                "operationId": "getChannelDeletePreview",
+                "parameters": [
+                    {
+                        "description": "Channel ID",
+                        "in": "path",
+                        "name": "channelID",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_ChannelDeletePreviewResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid Channel ID"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Missing or invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator permission required"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Channel not found"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Get Channel delete preview",
                 "tags": [
                     "Channel"
                 ]
@@ -36150,6 +36528,117 @@
                     }
                 ],
                 "summary": "List sessions",
+                "tags": [
+                    "Channel"
+                ]
+            }
+        },
+        "/api/v1/channels/{channelID}/sessions/search": {
+            "get": {
+                "description": "Lightweight single-channel session lookup merging local backup sessions, L1 directory contacts and groups (with remark and pinyin matching), and a bounded online first-page fallback when needed. Requires read permission on the target Channel.",
+                "operationId": "searchSourceSessions",
+                "parameters": [
+                    {
+                        "description": "morning Channel resource ID",
+                        "in": "path",
+                        "name": "channelID",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Keyword matching session name, ID, remark, pinyin, or preview; empty returns recent sessions",
+                        "in": "query",
+                        "name": "q",
+                        "schema": {
+                            "maxLength": 4096,
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Maximum number of items to return",
+                        "in": "query",
+                        "name": "limit",
+                        "schema": {
+                            "default": 50,
+                            "maximum": 100,
+                            "minimum": 1,
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_SessionSearchResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid query parameters"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Missing or invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Principal lacks resource permission"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Resource not found"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Business or storage failure"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "List matching Channel sessions",
                 "tags": [
                     "Channel"
                 ]
@@ -43289,7 +43778,7 @@
         },
         "/api/v1/local-agents": {
             "get": {
-                "description": "Administrator only. Returns the supported manageable local coding agents (claude, codex, pi, agy) in fixed order with detected source paths, persisted enabled flags, allocated Channel IDs, and live supervision state. Reading this resource never creates agent directories or indexes history.",
+                "description": "Administrator only. Returns the supported manageable local agents (claude, codex, pi, agy) in fixed order with detected source paths, persisted enabled flags, allocated Channel IDs, and live supervision state. Reading this resource never creates agent directories or indexes history.",
                 "operationId": "listLocalAgents",
                 "responses": {
                     "200": {
@@ -43351,7 +43840,7 @@
                         "CookieAuth": []
                     }
                 ],
-                "summary": "List local coding agents",
+                "summary": "List local agents",
                 "tags": [
                     "Channel"
                 ]
@@ -43359,11 +43848,11 @@
         },
         "/api/v1/local-agents/{agent}": {
             "put": {
-                "description": "Administrator only. Enables or stops the supervised collector process for one local coding agent (claude, codex, pi, or agy). Enabling allocates a dedicated Channel if absent, locks the shared local accountID on first enable, and starts a lower-priority supervised child under MORNING_HOME/agents/<agent>; re-enabling a failed child retries startup. Disabling stops only that agent's child and retains its Channel identity and index database on disk. Cookie writes require same-origin protection.",
+                "description": "Administrator only. Enables or stops the supervised collector process for one local agent (claude, codex, pi, or agy). Enabling allocates a dedicated Channel if absent, locks the shared local accountID on first enable, and starts a lower-priority supervised child under MORNING_HOME/agents/<agent>; re-enabling a failed child retries startup. Disabling stops only that agent's child and retains its Channel identity and index database on disk. Cookie writes require same-origin protection.",
                 "operationId": "updateLocalAgent",
                 "parameters": [
                     {
-                        "description": "Local coding agent key",
+                        "description": "Local agent key",
                         "in": "path",
                         "name": "agent",
                         "required": true,
@@ -43471,7 +43960,7 @@
                         "CookieAuth": []
                     }
                 ],
-                "summary": "Update a local coding agent",
+                "summary": "Update a local agent",
                 "tags": [
                     "Channel"
                 ]
@@ -48545,7 +49034,7 @@
         },
         "/api/v1/plugins/catalog": {
             "get": {
-                "description": "Administrator only. Fetches and validates the lightweight morning-plugin community catalog configured via MORNING_PLUGIN_CATALOG (or returns disabled=true when set to \"off\"). Valid HTTP(S), github:owner/repo, and npm specs are returned; unsupported schemes and local paths are filtered out.",
+                "description": "Administrator only. Fetches and validates the lightweight morning-plugin community catalog from the official catalog by default or from MORNING_PLUGIN_CATALOG (or returns disabled=true when set to \"off\"). Valid owner/repo (default GitHub), http(s)://, github:owner/repo, and npm: specs are returned; unsupported schemes, bare npm names, and local paths are filtered out.",
                 "operationId": "listPluginCatalog",
                 "responses": {
                     "200": {

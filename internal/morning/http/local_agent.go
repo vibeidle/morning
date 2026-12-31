@@ -18,10 +18,10 @@ type LocalAgentService interface {
 	IsChannelDisabled(base.ChannelID) bool
 }
 
-// handleLocalAgents lists all supported local coding agents and their runtime supervision state.
+// handleLocalAgents lists all supported local agents and their runtime supervision state.
 //
-//	@Summary		List local coding agents
-//	@Description	Administrator only. Returns the supported manageable local coding agents (claude, codex, pi, agy) in fixed order with detected source paths, persisted enabled flags, allocated Channel IDs, and live supervision state. Reading this resource never creates agent directories or indexes history.
+//	@Summary		List local agents
+//	@Description	Administrator only. Returns the supported manageable local agents (claude, codex, pi, agy) in fixed order with detected source paths, persisted enabled flags, allocated Channel IDs, and live supervision state. Reading this resource never creates agent directories or indexes history.
 //	@ID				listLocalAgents
 //	@Tags			Channel
 //	@Produce		json
@@ -50,14 +50,14 @@ func (s *Service) handleLocalAgents(c *gin.Context) {
 	basehttp.Success(c, resp)
 }
 
-// handleUpdateLocalAgent enables or disables collection for one local coding agent.
+// handleUpdateLocalAgent enables or disables collection for one local agent.
 //
-//	@Summary		Update a local coding agent
-//	@Description	Administrator only. Enables or stops the supervised collector process for one local coding agent (claude, codex, pi, or agy). Enabling allocates a dedicated Channel if absent, locks the shared local accountID on first enable, and starts a lower-priority supervised child under MORNING_HOME/agents/<agent>; re-enabling a failed child retries startup. Disabling stops only that agent's child and retains its Channel identity and index database on disk. Cookie writes require same-origin protection.
+//	@Summary		Update a local agent
+//	@Description	Administrator only. Enables or stops the supervised collector process for one local agent (claude, codex, pi, or agy). Enabling allocates a dedicated Channel if absent, locks the shared local accountID on first enable, and starts a lower-priority supervised child under MORNING_HOME/agents/<agent>; re-enabling a failed child retries startup. Disabling stops only that agent's child and retains its Channel identity and index database on disk. Cookie writes require same-origin protection.
 //	@ID				updateLocalAgent
 //	@Tags			Channel
 //	@Accept			json
-//	@Param			agent	path	string			true	"Local coding agent key"	Enums(claude,codex,pi,agy)
+//	@Param			agent	path	string			true	"Local agent key"	Enums(claude,codex,pi,agy)
 //	@Param			body	body	LocalAgentReq	true	"Required enabled flag; reject null, unknown fields and extra JSON values; at most 1 MiB"
 //	@Produce		json
 //	@Success		200		{object}	SuccessResp[LocalAgentResp]

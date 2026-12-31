@@ -1,8 +1,10 @@
+// @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { adminKeys } from "@/lib/admin-queries";
 import { client } from "@/lib/api";
 import { events } from "@/lib/events";
 import { formatMessage } from "@/locales/format-message";
@@ -10,6 +12,7 @@ import { chooseLocale } from "@/locales/locale-state";
 import { adminAPIKeysChinese as copy, adminAPIKeysEnglish } from "@/locales/admin-apikeys";
 import { operationsControlsText } from "@/locales/operations-controls";
 import AdminAPIKeysPage from "./admin-apikeys";
+import { AdminAPIKeyEditPage, AdminAPIKeyNewPage } from "./admin-apikey-form";
 
 const mounted = vi.hoisted(() => {
   window.matchMedia = ((media: string) => ({ matches: true, media, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
@@ -37,16 +40,40 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-function renderAPIKeys(query: QueryClient) {
-  const router = createRouter({
-    routeTree: createRootRoute({ component: AdminAPIKeysPage }),
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+function renderAPIKeys(query: QueryClient, initialPath = "/admin/apikeys") {
+  const root = createRootRoute();
+  const listRoute = createRoute({ getParentRoute: () => root, path: "/admin/apikeys", component: AdminAPIKeysPage });
+  const newRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/admin/apikeys/new",
+    validateSearch: (s: Record<string, unknown>) => ({
+      preset: typeof s.preset === "string" ? s.preset : undefined,
+      from: typeof s.from === "string" ? s.from : undefined,
+      remoteID: typeof s.remoteID === "string" ? s.remoteID : undefined,
+    }),
+    component: AdminAPIKeyNewPage,
   });
-  return render(
-    <QueryClientProvider client={query}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  );
+  const editRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/admin/apikeys/$apiKeyID",
+    validateSearch: (s: Record<string, unknown>) => ({
+      from: typeof s.from === "string" ? s.from : undefined,
+      remoteID: typeof s.remoteID === "string" ? s.remoteID : undefined,
+    }),
+    component: AdminAPIKeyEditPage,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([listRoute, newRoute, editRoute]),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
+  });
+  return {
+    router,
+    ...render(
+      <QueryClientProvider client={query}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 it.each([true, false])("keeps the rotated key visible and console access usable (self=%s)", async (self) => {
@@ -109,7 +136,7 @@ it.each([true, false])("keeps the rotated key visible and console access usable 
   expect(window.location.pathname).toBe("/admin/apikeys");
 });
 
-it("renders 6-column API keys layout with linked devices, registered channels, lastUsed, and connectivity summary", async () => {
+it("renders 6-column API keys layout with linked devices, registered channels, lastUsed, SecretDialog, and connectivity summary", async () => {
   window.scrollTo = () => {};
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
@@ -187,8 +214,9 @@ it("renders 6-column API keys layout with linked devices, registered channels, l
     const headers = screen.getAllByRole("columnheader").map((th) => th.textContent?.trim());
     expect(headers).toEqual(["名称", "Key", "权限", "关联", "最近使用", "状态", ""]);
 
-    const devLink = screen.getByRole("link", { name: "AlexMBP" });
-    expect(devLink.getAttribute("href")).toBe("/admin/remotes/mo_mbp5");
+    const devLinks = screen.getAllByRole("link", { name: "AlexMBP" });
+    expect(devLinks.some((el) => el.getAttribute("href") === "/admin/apikeys/key_dev")).toBe(true);
+    expect(devLinks.some((el) => el.getAttribute("href") === "/admin/remotes/mo_mbp5")).toBe(true);
 
     const chLink = screen.getByRole("link", { name: "家庭Discord" });
     expect(chLink.getAttribute("href")).toBe("/channels/ch_dc1/info");
@@ -197,12 +225,17 @@ it("renders 6-column API keys layout with linked devices, registered channels, l
     expect(screen.getByText(copy.channelRegisterSummary)).toBeTruthy();
     expect(screen.getByText("http://192.168.1.36:5031")).toBeTruthy();
     expect(screen.getByText("2 个，其中 1 个还没有设备使用")).toBeTruthy();
+
+    fireEvent.pointerDown(screen.getByRole("button", { name: formatMessage(operationsControlsText.actionsFor, { name: "AlexMBP" }) }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.viewKeyAction }));
+    const secretDlg = await screen.findByRole("dialog");
+    expect(within(secretDlg).getByText("sk-device-secret-1234")).toBeTruthy();
   } finally {
     query.clear();
   }
 });
 
-it("guards empty permission on create, supports none + morningAccess Hub mode, and handles embedded gateway states", async () => {
+it("navigates to full-page /admin/apikeys/new, guards empty permission, handles embedded gateway states, and renders receipt view with zero form modal", async () => {
   window.scrollTo = () => {};
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
@@ -226,27 +259,28 @@ it("guards empty permission on create, supports none + morningAccess Hub mode, a
   });
 
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  renderAPIKeys(query);
+  const { router } = renderAPIKeys(query);
   try {
-    fireEvent.click(await screen.findByRole("button", { name: copy.createKey }));
-    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(await screen.findByRole("link", { name: copy.createKey }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys/new"));
+    expect(screen.queryByRole("dialog")).toBeNull();
 
-    expect(await dialog.findByText("网关还没有开启")).toBeTruthy();
-    fireEvent.click(dialog.getByRole("button", { name: "开启并允许局域网访问" }));
+    expect(await screen.findByText("网关还没有开启")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "开启并允许局域网访问" }));
     await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/lan-sharing", { body: { httpEnabled: true, enabled: true } }));
-    expect(await dialog.findByText("http://192.168.1.36:5031")).toBeTruthy();
+    expect(await screen.findByText("http://192.168.1.36:5031")).toBeTruthy();
 
-    const scopeGroup = dialog.getByRole("radiogroup", { name: copy.channelScopeAria });
+    const scopeGroup = screen.getByRole("radiogroup", { name: copy.channelScopeAria });
     fireEvent.click(within(scopeGroup).getByRole("radio", { name: copy.scopeNone }));
-    const submitBtn = dialog.getByRole("button", { name: copy.create }) as HTMLButtonElement;
+    const submitBtn = screen.getByRole("button", { name: copy.create }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(false);
 
-    const shareBackCheckbox = dialog.getByRole("checkbox", { name: new RegExp(copy.allowPeerShare) });
-    fireEvent.click(shareBackCheckbox);
+    const shareBackSwitch = screen.getByRole("switch", { name: copy.allowPeerShare });
+    fireEvent.click(shareBackSwitch);
     expect(submitBtn.disabled).toBe(true);
-    expect(dialog.getByRole("alert").textContent).toContain(copy.emptyDeviceLinkPermission);
+    expect(screen.getByRole("alert").textContent).toContain(copy.emptyDeviceLinkPermission);
 
-    fireEvent.click(shareBackCheckbox);
+    fireEvent.click(shareBackSwitch);
     expect(submitBtn.disabled).toBe(false);
     fireEvent.click(submitBtn);
 
@@ -264,7 +298,9 @@ it("guards empty permission on create, supports none + morningAccess Hub mode, a
       },
     }));
     expect(await screen.findByText("sk-hub-only-secret")).toBeTruthy();
-    expect(within(screen.getByRole("dialog")).getByText("http://192.168.1.36:5031")).toBeTruthy();
+    expect(screen.getByText("http://192.168.1.36:5031")).toBeTruthy();
+    expect(screen.getByText(copy.createdPasswordHint)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
   } finally {
     query.clear();
   }
@@ -308,7 +344,7 @@ it.each([
   }
 });
 
-it("renders GatewayStates in Create API Key dialog for env-locked and Docker missing external URL", async () => {
+it("renders GatewayStates on full-page /admin/apikeys/new for env-locked and Docker missing external URL", async () => {
   window.scrollTo = () => {};
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
@@ -321,12 +357,10 @@ it("renders GatewayStates in Create API Key dialog for env-locked and Docker mis
   vi.spyOn(client, "POST").mockResolvedValue(ok({ id: "k_docker", name: "Docker", key: "sk-docker-key", status: 1 }) as never);
 
   const q1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  renderAPIKeys(q1);
-  fireEvent.click(await screen.findByRole("button", { name: copy.createKey }));
-  const lockedDialog = within(await screen.findByRole("dialog"));
-  expect(await lockedDialog.findByText("监听地址由 MORNING_HTTP_ADDR 固定")).toBeTruthy();
-  expect(lockedDialog.queryByRole("button", { name: "开启并允许局域网访问" })).toBeNull();
-  expect(lockedDialog.queryByRole("button", { name: "允许局域网访问" })).toBeNull();
+  renderAPIKeys(q1, "/admin/apikeys/new");
+  expect(await screen.findByText("监听地址由 MORNING_HTTP_ADDR 固定")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "开启并允许局域网访问" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "允许局域网访问" })).toBeNull();
   cleanup();
   q1.clear();
 
@@ -336,11 +370,10 @@ it("renders GatewayStates in Create API Key dialog for env-locked and Docker mis
   expect(await screen.findByText(copy.summaryAddressMissingBadge)).toBeTruthy();
   expect(screen.getByText(copy.summaryAddressMissingHint)).toBeTruthy();
   expect(screen.queryByText("http://172.17.0.2:5031")).toBeNull();
-  fireEvent.click(await screen.findByRole("button", { name: copy.createKey }));
-  const dockerDialog = within(await screen.findByRole("dialog"));
-  const extInput = await dockerDialog.findByLabelText("外部访问地址");
+  fireEvent.click(await screen.findByRole("link", { name: copy.createKey }));
+  const extInput = await screen.findByLabelText("外部访问地址");
   fireEvent.change(extInput, { target: { value: "https://docker.example.com" } });
-  fireEvent.click(dockerDialog.getByRole("button", { name: copy.create }));
+  fireEvent.click(screen.getByRole("button", { name: copy.create }));
   expect(await screen.findByText("https://docker.example.com")).toBeTruthy();
   expect(screen.getByText("sk-docker-key")).toBeTruthy();
   cleanup();
@@ -348,17 +381,15 @@ it("renders GatewayStates in Create API Key dialog for env-locked and Docker mis
 
   sharing = { enabled: false, httpEnabled: true, canToggleHTTP: false, port: 5031, readOnly: true, publicURL: "http://127.0.0.1:5031", lanURLs: [] };
   const q3 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  renderAPIKeys(q3);
-  fireEvent.click(await screen.findByRole("button", { name: copy.createKey }));
-  const lockedCreate = within(await screen.findByRole("dialog"));
-  fireEvent.click(lockedCreate.getByRole("button", { name: copy.create }));
+  renderAPIKeys(q3, "/admin/apikeys/new");
+  fireEvent.click(await screen.findByRole("button", { name: copy.create }));
   expect(await screen.findByText(copy.addressUnavailableTitle)).toBeTruthy();
   expect(screen.getByText("sk-docker-key")).toBeTruthy();
   expect(screen.queryByText(/127\.0\.0\.1/)).toBeNull();
   q3.clear();
 });
 
-it("M16: intercepts closing a dirty multi-field APIKeyFormDialog with inline discard confirmation and preserves draft on keep editing", async () => {
+it("M16: intercepts leaving a dirty /admin/apikeys/new page with DirtyLeaveDialog and preserves draft on keep editing", async () => {
   window.scrollTo = () => {};
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
@@ -369,20 +400,64 @@ it("M16: intercepts closing a dirty multi-field APIKeyFormDialog with inline dis
   });
 
   const q = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  renderAPIKeys(q);
-  fireEvent.click(await screen.findByRole("button", { name: copy.createKey }));
-  const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.change(dialog.getByLabelText(copy.name), { target: { value: "Unsaved Draft Key" } });
+  const { router } = renderAPIKeys(q, "/admin/apikeys/new");
+  fireEvent.change(await screen.findByLabelText(copy.name), { target: { value: "Unsaved Draft Key" } });
 
-  fireEvent.click(dialog.getByRole("button", { name: copy.cancel }));
-  expect(await dialog.findByText(copy.discardDraftPrompt)).toBeTruthy();
-  fireEvent.click(dialog.getByRole("button", { name: copy.discardDraftKeepEditing }));
-  expect((dialog.getByLabelText(copy.name) as HTMLInputElement).value).toBe("Unsaved Draft Key");
+  fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+  const confirm = await screen.findByRole("alertdialog");
+  expect(within(confirm).getByText(copy.discardDraftPrompt)).toBeTruthy();
+  fireEvent.click(within(confirm).getByRole("button", { name: copy.discardDraftKeepEditing }));
+  expect((screen.getByLabelText(copy.name) as HTMLInputElement).value).toBe("Unsaved Draft Key");
+  expect(router.state.location.pathname).toBe("/admin/apikeys/new");
 
-  fireEvent.click(dialog.getByRole("button", { name: copy.cancel }));
-  fireEvent.click(await dialog.findByRole("button", { name: copy.discardDraftConfirm }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+  const confirm2 = await screen.findByRole("alertdialog");
+  fireEvent.click(within(confirm2).getByRole("button", { name: copy.discardDraftConfirm }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys"));
   q.clear();
+});
+
+it("edits an existing API key on /admin/apikeys/$apiKeyID", async () => {
+  window.scrollTo = () => {};
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/apikeys/{apiKeyID}") {
+      return ok({
+        id: "key_edit_1",
+        name: "Office Mac",
+        key: "sk-office-1234",
+        admin: false,
+        readOnly: false,
+        status: 1,
+        allChannels: true,
+        allChannelsReadOnly: true,
+        channelPermissions: [],
+        channelAccess: false,
+        morningAccess: true,
+        workspaceRead: false,
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+  const put = vi.spyOn(client, "PUT").mockResolvedValue(ok({ id: "key_edit_1", name: "Studio Mac", status: 1 }));
+
+  const q = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { router } = renderAPIKeys(q, "/admin/apikeys/key_edit_1");
+  try {
+    expect(await screen.findByRole("heading", { level: 1, name: "Office Mac" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(copy.name), { target: { value: "Studio Mac" } });
+    fireEvent.click(screen.getByRole("button", { name: copy.save }));
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/api/v1/apikeys/{apiKeyID}", {
+        params: { path: { apiKeyID: "key_edit_1" } },
+        body: expect.objectContaining({ name: "Studio Mac", status: 1 }),
+      }),
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys"));
+  } finally {
+    q.clear();
+  }
 });
 
 it("M6/M17: updates linked devices and unused device key count live on AdminAPIKeysPage when remote.updated arrives", async () => {
@@ -488,9 +563,8 @@ it.each([
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   renderAPIKeys(query);
   try {
-    fireEvent.click(await screen.findByRole("button", { name: openLabel }));
-    const dialog = within(await screen.findByRole("dialog"));
-    fireEvent.click(dialog.getByRole("button", { name: submitLabel }));
+    fireEvent.click(await screen.findByRole("link", { name: openLabel }));
+    fireEvent.click(await screen.findByRole("button", { name: submitLabel }));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         "/api/v1/apikeys",
@@ -504,5 +578,182 @@ it.each([
   } finally {
     vi.useRealTimers();
     query.clear();
+  }
+});
+
+it("M1: preserves disabled status when cancelling edit, disabling key in list, re-entering edit, and renaming", async () => {
+  window.scrollTo = () => {};
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
+
+  let keyRecord = {
+    id: "key_m1",
+    name: "Office Key",
+    key: "sk-m1-secret-1234",
+    admin: false,
+    readOnly: false,
+    status: 1,
+    allChannels: true,
+    allChannelsReadOnly: true,
+    channelPermissions: [],
+    channelAccess: false,
+    morningAccess: true,
+    workspaceRead: false,
+  };
+
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/apikeys") return ok({ items: [{ ...keyRecord }], pagination: {} });
+    if (path === "/api/v1/apikeys/{apiKeyID}") return ok({ ...keyRecord });
+    return ok({ items: [], pagination: {} });
+  });
+  const put = vi.spyOn(client, "PUT").mockImplementation(async (_path: string, opts: unknown) => {
+    const body = (opts as { body: Partial<typeof keyRecord> }).body;
+    keyRecord = { ...keyRecord, ...body };
+    return ok({ ...keyRecord });
+  });
+
+  const q = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { router } = renderAPIKeys(q, "/admin/apikeys/key_m1");
+  try {
+    expect(await screen.findByRole("heading", { level: 1, name: "Office Key" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: copy.status }).getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys"));
+
+    fireEvent.pointerDown(
+      await screen.findByRole("button", { name: formatMessage(operationsControlsText.actionsFor, { name: "Office Key" }) }),
+      { button: 0, ctrlKey: false, pointerType: "mouse" },
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.disable }));
+    await waitFor(() => expect(keyRecord.status).toBe(2));
+
+    fireEvent.click(await screen.findByRole("link", { name: "Office Key" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys/key_m1"));
+    await waitFor(() => expect(screen.getByRole("switch", { name: copy.status }).getAttribute("aria-checked")).toBe("false"));
+
+    fireEvent.change(screen.getByLabelText(copy.name), { target: { value: "Office Key Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: copy.save }));
+    await waitFor(() =>
+      expect(put).toHaveBeenLastCalledWith("/api/v1/apikeys/{apiKeyID}", {
+        params: { path: { apiKeyID: "key_m1" } },
+        body: expect.objectContaining({ name: "Office Key Renamed", status: 2 }),
+      }),
+    );
+    expect(keyRecord.status).toBe(2);
+  } finally {
+    q.clear();
+  }
+});
+
+it("M7: navigates to API key edit page when clicking a non-interactive cell on an editable row, while ignoring buttons and read-only env rows", async () => {
+  window.scrollTo = () => {};
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
+  const editableKey = {
+    id: "key_click_1",
+    name: "Clickable Key",
+    key: "sk-click-secret-1234",
+    admin: false,
+    readOnly: false,
+    status: 1,
+    allChannels: false,
+    allChannelsReadOnly: false,
+    channelPermissions: [],
+    channelAccess: true,
+    morningAccess: false,
+    workspaceRead: false,
+  };
+  const envKey = {
+    id: "key_env_1",
+    name: "Env Key",
+    key: "sk-env-secret-9999",
+    admin: true,
+    readOnly: true,
+    status: 1,
+    allChannels: false,
+    allChannelsReadOnly: false,
+    channelPermissions: [],
+    channelAccess: false,
+    morningAccess: false,
+    workspaceRead: false,
+  };
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/apikeys") return ok({ items: [editableKey, envKey], pagination: {} });
+    if (path === "/api/v1/apikeys/{apiKeyID}") return ok(editableKey);
+    return ok({ items: [], pagination: {} });
+  });
+
+  const q = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { router } = renderAPIKeys(q);
+  try {
+    const envRow = (await screen.findByText("Env Key")).closest("tr")!;
+    fireEvent.click(within(envRow).getAllByRole("cell")[2]);
+    expect(router.state.location.pathname).toBe("/admin/apikeys");
+
+    const editableRow = screen.getByText("Clickable Key").closest("tr")!;
+    fireEvent.click(within(editableRow).getAllByRole("cell")[2]);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/apikeys/key_click_1"));
+  } finally {
+    q.clear();
+  }
+});
+
+it("syncs background detail refetches when API key edit form is clean, and preserves unsaved edits and leave guard when dirty", async () => {
+  window.scrollTo = () => {};
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const ok = (data: unknown) => ({ data: { code: "ok", data }, response: new Response(null) }) as never;
+
+  let serverRecord = {
+    id: "key_bg",
+    name: "Initial Name",
+    key: "sk-bg-secret-1234",
+    admin: false,
+    readOnly: false,
+    status: 1,
+    allChannels: true,
+    allChannelsReadOnly: true,
+    channelPermissions: [],
+    channelAccess: false,
+    morningAccess: true,
+    workspaceRead: false,
+  };
+
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/apikeys/{apiKeyID}") return ok({ ...serverRecord });
+    return ok({ items: [], pagination: {} });
+  });
+
+  const q = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { router } = renderAPIKeys(q, "/admin/apikeys/key_bg");
+  try {
+    expect(await screen.findByRole("heading", { level: 1, name: "Initial Name" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: copy.status }).getAttribute("aria-checked")).toBe("true");
+
+    serverRecord = { ...serverRecord, status: 2 };
+    await act(async () => {
+      await q.invalidateQueries({ queryKey: adminKeys.apiKeyDetail("key_bg") });
+    });
+    await waitFor(() => expect(screen.getByRole("switch", { name: copy.status }).getAttribute("aria-checked")).toBe("false"));
+
+    const nameInput = screen.getByLabelText(copy.name) as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: "Unsaved Local Edit" } });
+    expect(nameInput.value).toBe("Unsaved Local Edit");
+
+    serverRecord = { ...serverRecord, name: "Remote Changed Name", status: 1 };
+    await act(async () => {
+      await q.invalidateQueries({ queryKey: adminKeys.apiKeyDetail("key_bg") });
+    });
+    await waitFor(() => expect(q.isFetching({ queryKey: adminKeys.apiKeyDetail("key_bg") })).toBe(0));
+
+    expect((screen.getByLabelText(copy.name) as HTMLInputElement).value).toBe("Unsaved Local Edit");
+    expect(screen.getByRole("switch", { name: copy.status }).getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(within(confirm).getByText(copy.discardDraftPrompt)).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/admin/apikeys/key_bg");
+  } finally {
+    q.clear();
   }
 });

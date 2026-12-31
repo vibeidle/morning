@@ -676,6 +676,7 @@ type PluginPreview struct {
 	Visibility           string                      `json:"visibility,omitempty"`
 	Description          string                      `json:"description"`
 	Descriptions         map[string]string           `json:"descriptions,omitempty"`
+	Icon                 *PluginIcon                 `json:"icon,omitempty"`
 	Readme               string                      `json:"readme,omitempty"`
 	Readmes              map[string]string           `json:"readmes,omitempty"`
 	Changelog            string                      `json:"changelog,omitempty"`
@@ -905,8 +906,9 @@ type PluginViewReference struct {
 
 // PluginBundle is the complete immutable installation input; file bytes use JSON base64.
 type PluginBundle struct {
-	Manifest PluginManifest    `json:"manifest"`
-	Files    map[string][]byte `json:"files"`
+	Manifest    PluginManifest    `json:"manifest"`
+	ManifestRaw []byte            `json:"-"`
+	Files       map[string][]byte `json:"files"`
 }
 
 const MaxPluginBundleBytes = 32 << 20
@@ -1589,17 +1591,23 @@ type PluginExportResult struct {
 
 // PluginCatalogEntry describes one validated community plugin entry discovered from the catalog feed.
 type PluginCatalogEntry struct {
-	Name        string         `json:"name"`
-	Repo        string         `json:"repo,omitempty"`
-	Spec        string         `json:"spec"`
-	Description string         `json:"description,omitempty"`
-	Version     string         `json:"version,omitempty"`
-	Category    string         `json:"category,omitempty"`
-	Keywords    []string       `json:"keywords,omitempty"`
-	UpdatedAt   string         `json:"updatedAt,omitempty"`
-	Engines     *PluginEngines `json:"engines,omitempty"`
-	Stars       int            `json:"stars,omitempty"`
-	Changelog   string         `json:"changelog,omitempty"`
+	Name         string            `json:"name"`
+	Repo         string            `json:"repo,omitempty"`
+	Spec         string            `json:"spec"`
+	Title        string            `json:"title,omitempty"`
+	Titles       map[string]string `json:"titles,omitempty"`
+	Description  string            `json:"description,omitempty"`
+	Descriptions map[string]string `json:"descriptions,omitempty"`
+	Icon         *PluginIcon       `json:"icon,omitempty"`
+	Author       string            `json:"author,omitempty"`
+	Official     bool              `json:"official,omitempty"`
+	Version      string            `json:"version,omitempty"`
+	Category     string            `json:"category,omitempty"`
+	Keywords     []string          `json:"keywords,omitempty"`
+	UpdatedAt    string            `json:"updatedAt,omitempty"`
+	Engines      *PluginEngines    `json:"engines,omitempty"`
+	Stars        int               `json:"stars,omitempty"`
+	Changelog    string            `json:"changelog,omitempty"`
 }
 
 // PluginCatalog holds validated community plugins aggregated from the configured morning-plugin catalog feed.

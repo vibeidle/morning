@@ -70,15 +70,8 @@ test("manages installed plugin, pins sidebar view, renders sandboxed iframe acro
 
   await settingsTab.click();
   await expect(settingsTab).toHaveAttribute("aria-selected", "true");
-  await activityTab.click();
-  await expect(activityTab).toHaveAttribute("aria-selected", "true");
-  await introTab.click();
-  await expect(introTab).toHaveAttribute("aria-selected", "true");
-
-  await page.goto("/settings/plugins");
-  const installedRow = page.locator("tbody tr").filter({ hasText: PLUGIN_NAME });
-  const pinSwitch = installedRow.getByRole("switch", {
-    name: formatMessage(pluginsLabels.ShowInPrimaryMenuLabel, { name: PLUGIN_NAME }),
+  const pinSwitch = page.getByRole("switch", {
+    name: formatMessage(pluginsLabels.ShowInPrimaryMenuLabel, { name: PAGE_TITLE }),
     exact: true,
   });
   await expect(pinSwitch).toBeVisible();
@@ -93,10 +86,16 @@ test("manages installed plugin, pins sidebar view, renders sandboxed iframe acro
   }
   await expect(pinSwitch).toHaveAttribute("aria-checked", "true");
 
+  await activityTab.click();
+  await expect(activityTab).toHaveAttribute("aria-selected", "true");
+  await introTab.click();
+  await expect(introTab).toHaveAttribute("aria-selected", "true");
+
   await page.reload();
+  await page.getByRole("tab", { name: pluginsLabels.TabSettings, exact: true }).click();
   await expect(
-    page.locator("tbody tr").filter({ hasText: PLUGIN_NAME }).getByRole("switch", {
-      name: formatMessage(pluginsLabels.ShowInPrimaryMenuLabel, { name: PLUGIN_NAME }),
+    page.getByRole("switch", {
+      name: formatMessage(pluginsLabels.ShowInPrimaryMenuLabel, { name: PAGE_TITLE }),
       exact: true,
     }),
   ).toHaveAttribute("aria-checked", "true");

@@ -10,6 +10,7 @@ import { readLastRemovedReceipt, writeLastRemovedReceipt } from "@/lib/remotes";
 import { chooseLocale } from "@/locales/locale-state";
 import { formatMessage } from "@/locales/format-message";
 import { remotesChinese as copy } from "@/locales/remotes";
+import { RemoteConnectPage } from "./remote-connect";
 import RemoteDetailPage from "./remote-detail";
 
 vi.hoisted(() => {
@@ -40,8 +41,14 @@ function mountDetail(remoteID = "mo_hub", initialPath = `/admin/remotes/${remote
   const root = createRootRoute();
   const listRoute = createRoute({ getParentRoute: () => root, path: "/admin/remotes", component: () => <div>LIST_PAGE</div> });
   const detailRoute = createRoute({ getParentRoute: () => root, path: "/admin/remotes/$remoteID", component: RemoteDetailPage });
+  const connectRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/admin/remotes/$remoteID/connect",
+    validateSearch: (s: Record<string, unknown>) => ({ mode: typeof s.mode === "string" ? s.mode : undefined }),
+    component: RemoteConnectPage,
+  });
   const router = createRouter({
-    routeTree: root.addChildren([listRoute, detailRoute]),
+    routeTree: root.addChildren([listRoute, detailRoute, connectRoute]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   return {
@@ -320,14 +327,22 @@ it.each(["dedicated", "shared", "admin", "readonly"] as const)(
     } else if (keyMode === "shared") {
       expect(await screen.findByText(/与其他设备共用/)).toBeTruthy();
       expect(screen.getByText(/客厅电脑/)).toBeTruthy();
-      expect(screen.getByRole("button", { name: copy.inboundKeyEditAnyway })).toBeTruthy();
-      expect(screen.getByRole("button", { name: copy.inboundKeySwitchDedicated })).toBeTruthy();
+      expect(screen.getByRole("link", { name: copy.inboundKeyEditAnyway }).getAttribute("href")).toBe(
+        "/admin/apikeys/key_in_1?from=remote-detail&remoteID=mo_in",
+      );
+      expect(screen.getByRole("link", { name: copy.inboundKeySwitchDedicated }).getAttribute("href")).toBe(
+        "/admin/apikeys/new?preset=device_link&from=remote-detail&remoteID=mo_in",
+      );
     } else if (keyMode === "admin") {
       expect(await screen.findByText(/管理员 API Key/)).toBeTruthy();
-      expect(screen.getByRole("button", { name: copy.inboundKeySwitchDedicated })).toBeTruthy();
+      expect(screen.getByRole("link", { name: copy.inboundKeySwitchDedicated }).getAttribute("href")).toBe(
+        "/admin/apikeys/new?preset=device_link&from=remote-detail&remoteID=mo_in",
+      );
     } else {
       expect(await screen.findByText(copy.inboundKeyReadOnlyTitle)).toBeTruthy();
-      expect(screen.getByRole("button", { name: copy.inboundKeySwitchDedicated })).toBeTruthy();
+      expect(screen.getByRole("link", { name: copy.inboundKeySwitchDedicated }).getAttribute("href")).toBe(
+        "/admin/apikeys/new?preset=device_link&from=remote-detail&remoteID=mo_in",
+      );
     }
     expect(screen.getByText(copy.inboundAckStatusTitle)).toBeTruthy();
     expect(screen.getByText(/等待 AlexMBP 确认/)).toBeTruthy();
@@ -771,8 +786,8 @@ it("M7/M8/M12/M13/M14: covers shared-key share request ignore, 30-pick-2 statefu
 
   const shareBanner = (await screen.findByText(/共用同一个 API Key/)).closest("section")!;
   expect(within(shareBanner).queryByRole("button", { name: copy.shareRequestAllow })).toBeNull();
-  expect(await within(shareBanner).findByRole("button", { name: copy.shareRequestEditKey })).toBeTruthy();
-  expect(within(shareBanner).getByRole("button", { name: copy.shareRequestSwitchDedicated })).toBeTruthy();
+  expect(await within(shareBanner).findByRole("link", { name: copy.shareRequestEditKey })).toBeTruthy();
+  expect(within(shareBanner).getByRole("link", { name: copy.shareRequestSwitchDedicated })).toBeTruthy();
   fireEvent.click(within(shareBanner).getByRole("button", { name: copy.shareRequestIgnore }));
   await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/remotes/{ref}/allow-shares", {
     params: { path: { ref: "mo_hub" } },
@@ -854,9 +869,10 @@ it("M7/M8/M12/M13/M14: covers shared-key share request ignore, 30-pick-2 statefu
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Team Hub" }));
   await user.click(await screen.findByRole("menuitem", { name: copy.updateKey }));
-  const keyDlg = within(await screen.findByRole("dialog"));
-  fireEvent.change(keyDlg.getByLabelText(copy.keyLabel), { target: { value: "sk-new-key" } });
-  fireEvent.click(keyDlg.getByRole("button", { name: copy.connectAction }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/remotes/mo_hub/connect"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.change(await screen.findByLabelText(new RegExp(copy.keyLabel)), { target: { value: "sk-new-key" } });
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
   await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/remotes", {
     body: { url: "https://hub.example.com", key: "sk-new-key", updateKey: true, remoteID: "mo_hub" },
   }));
@@ -1079,10 +1095,11 @@ it("navigates to new device and keeps unverifiable counts separate on keep_separ
 
   const { router } = mountDetail("mo_hub");
   await screen.findByRole("heading", { level: 2, name: "Team Hub" });
-  fireEvent.click(screen.getByRole("button", { name: copy.updateKey }));
-  const keyDlg = within(await screen.findByRole("dialog"));
-  fireEvent.change(keyDlg.getByLabelText(copy.keyLabel), { target: { value: "sk-new-key" } });
-  fireEvent.click(keyDlg.getByRole("button", { name: copy.connectAction }));
+  fireEvent.click(screen.getByRole("link", { name: copy.updateKey }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/remotes/mo_hub/connect"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.change(await screen.findByLabelText(new RegExp(copy.keyLabel)), { target: { value: "sk-new-key" } });
+  fireEvent.click(screen.getByRole("button", { name: copy.connectAction }));
   expect(await screen.findByText(copy.identityChangedTitle)).toBeTruthy();
   expect(screen.getByText(/1 个通道类型、账号一致；另有 2 个无法核对/)).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: new RegExp(copy.identitySeparateTitle) }));
@@ -1417,8 +1434,14 @@ it("Case 9 (multi-tab): two simultaneous old-device detail views emit zero 404 G
     const root = createRootRoute();
     const listRoute = createRoute({ getParentRoute: () => root, path: "/admin/remotes", component: () => <div>LIST_PAGE</div> });
     const detailRoute = createRoute({ getParentRoute: () => root, path: "/admin/remotes/$remoteID", component: RemoteDetailPage });
+    const connectRoute = createRoute({
+      getParentRoute: () => root,
+      path: "/admin/remotes/$remoteID/connect",
+      validateSearch: (s: Record<string, unknown>) => ({ mode: typeof s.mode === "string" ? s.mode : undefined }),
+      component: RemoteConnectPage,
+    });
     const router = createRouter({
-      routeTree: root.addChildren([listRoute, detailRoute]),
+      routeTree: root.addChildren([listRoute, detailRoute, connectRoute]),
       history: createMemoryHistory({ initialEntries: ["/admin/remotes/mo_old"] }),
     });
     const view = render(
@@ -1440,21 +1463,21 @@ it("Case 9 (multi-tab): two simultaneous old-device detail views emit zero 404 G
     expect(within(tab1.view.container).queryByText(copy.statusPending)).toBeNull();
     expect(document.body.textContent).not.toContain("error [link.identity_changed]");
 
-    fireEvent.click(within(tab1.view.container).getByRole("button", { name: copy.confirmAndReplaceDevice }));
+    fireEvent.click(within(tab1.view.container).getByRole("link", { name: copy.confirmAndReplaceDevice }));
     await waitFor(() => expect(postSpy).toHaveBeenCalledWith("/api/v1/remotes/{ref}/replace-preview", {
       params: { path: { ref: "mo_old" } },
       body: {},
     }));
 
-    const dialog = within(await screen.findByRole("dialog"));
-    expect(dialog.getByText(copy.previousHasInboundNote)).toBeTruthy();
-    expect(dialog.getByText(/同账号新通道：新通道 1 \(ch_new_1\)/)).toBeTruthy();
-    expect(dialog.getByText(copy.cleanableDisabledBadge)).toBeTruthy();
-    expect(dialog.getByText(copy.cleanableAliasCommentWarning)).toBeTruthy();
-    expect(dialog.getByText(/1 个自动化/)).toBeTruthy();
-    expect(dialog.getByText(/3 个有备注\/标签对象归档保留/)).toBeTruthy();
+    const tab1Scope = within(tab1.view.container);
+    expect(await tab1Scope.findByText(copy.previousHasInboundNote)).toBeTruthy();
+    expect(tab1Scope.getByText(/同账号新通道：新通道 1 \(ch_new_1\)/)).toBeTruthy();
+    expect(tab1Scope.getByText(copy.cleanableDisabledBadge)).toBeTruthy();
+    expect(tab1Scope.getByText(copy.cleanableAliasCommentWarning)).toBeTruthy();
+    expect(tab1Scope.getByText(/1 个自动化/)).toBeTruthy();
+    expect(tab1Scope.getByText(/3 个有备注\/标签对象归档保留/)).toBeTruthy();
 
-    fireEvent.click(dialog.getByRole("button", { name: copy.identityReplaceAction }));
+    fireEvent.click(tab1Scope.getByRole("button", { name: copy.identityReplaceAction }));
     await waitFor(() => expect(replaceStarted).toBe(true));
 
     const wsEvents = [
@@ -1648,49 +1671,52 @@ it("handles all 4 preview states (identityUnchanged, auth_failed inline reprobe,
     return ok({});
   }) as never);
 
-  mountDetail("mo_old", "/admin/remotes/mo_old");
+  const { router } = mountDetail("mo_old", "/admin/remotes/mo_old");
 
-  fireEvent.click(await screen.findByRole("button", { name: copy.confirmAndReplaceDevice }));
-  let dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText(copy.identityUnchangedTitle)).toBeTruthy();
-  fireEvent.click(dialog.getByRole("button", { name: copy.reconnect }));
+  fireEvent.click(await screen.findByRole("link", { name: copy.confirmAndReplaceDevice }));
+  expect(await screen.findByRole("heading", { level: 1, name: copy.identityUnchangedTitle })).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: copy.reconnect }));
   await waitFor(() => expect(postSpy).toHaveBeenCalledWith("/api/v1/remotes/{ref}/connect", {
     params: { path: { ref: "mo_old" } },
     body: { direction: "both" },
   }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/remotes/mo_old"));
 
   previewStage = "auth_failed";
-  fireEvent.click(screen.getByRole("button", { name: copy.confirmAndReplaceDevice }));
-  dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText(copy.probeAuthFailedTitle)).toBeTruthy();
-  expect(dialog.getByRole("checkbox", { name: "鉴权失败未勾选通道" }).getAttribute("aria-checked")).toBe("false");
-  fireEvent.change(dialog.getByLabelText(copy.newKeyLabel), { target: { value: "sk-fresh-key" } });
-  fireEvent.click(dialog.getByRole("button", { name: copy.probeReprobeAction }));
-  await waitFor(() => expect(dialog.getByText(copy.probeUnreachableTitle)).toBeTruthy());
-  expect(dialog.getByRole("checkbox", { name: "离线旧通道" }).getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(await screen.findByRole("link", { name: copy.confirmAndReplaceDevice }));
+  expect(await screen.findByText(copy.probeAuthFailedTitle)).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "鉴权失败未勾选通道" }).getAttribute("aria-checked")).toBe("false");
+  fireEvent.change(screen.getByLabelText(copy.newKeyLabel), { target: { value: "sk-fresh-key" } });
+  fireEvent.click(screen.getByRole("button", { name: copy.probeReprobeAction }));
+  await waitFor(() => expect(screen.getByText(copy.probeUnreachableTitle)).toBeTruthy());
+  expect(screen.getByRole("checkbox", { name: "离线旧通道" }).getAttribute("aria-checked")).toBe("false");
 
-  fireEvent.click(dialog.getByRole("button", { name: copy.probeRetryAction }));
-  await waitFor(() => expect(dialog.getByText(/原设备「WorkstationA」仍在线/)).toBeTruthy());
-  const replaceRadio = dialog.getByRole("radio", { name: new RegExp(copy.identityReplaceTitle) }) as HTMLButtonElement;
+  fireEvent.click(screen.getByRole("button", { name: copy.probeRetryAction }));
+  await waitFor(() => expect(screen.getByText(/原设备「WorkstationA」仍在线/)).toBeTruthy());
+  const replaceRadio = screen.getByRole("radio", { name: new RegExp(copy.identityReplaceTitle) }) as HTMLButtonElement;
   expect(replaceRadio.disabled).toBe(true);
-  expect(dialog.getByRole("radio", { name: new RegExp(copy.identitySeparateTitle) }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("radio", { name: new RegExp(copy.identitySeparateTitle) }).getAttribute("aria-checked")).toBe("true");
 
-  fireEvent.click(dialog.getByRole("button", { name: copy.cancel }));
+  fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+  const discardConfirm = await screen.findByRole("alertdialog");
+  fireEvent.click(within(discardConfirm).getByRole("button", { name: "放弃并离开" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/remotes/mo_old"));
+
   previewStage = "ok_ready";
-  fireEvent.click(screen.getByRole("button", { name: copy.confirmAndReplaceDevice }));
-  dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText(/将在新设备详情页生成待确认归属请求/)).toBeTruthy();
-  expect(dialog.getByText(copy.cleanableUndecidedBadge)).toBeTruthy();
-  expect(dialog.getByText(copy.cleanableDisabledBadge)).toBeTruthy();
-  expect(dialog.getByText(copy.identityMatchMismatch)).toBeTruthy();
-  expect(dialog.getByText(copy.identityMatchTypeMismatch)).toBeTruthy();
-  expect(dialog.getByRole("checkbox", { name: "账号不符通道" }).getAttribute("aria-checked")).toBe("false");
-  expect(dialog.getByRole("checkbox", { name: "类型不符通道" }).getAttribute("aria-checked")).toBe("false");
-  expect(dialog.getByText(/2 个外部推送、1 条待发送消息/)).toBeTruthy();
+  fireEvent.click(await screen.findByRole("link", { name: copy.confirmAndReplaceDevice }));
+  expect(await screen.findByText(/将在新设备详情页生成待确认归属请求/)).toBeTruthy();
+  expect(screen.getByText(copy.cleanableUndecidedBadge)).toBeTruthy();
+  expect(screen.getByText(copy.cleanableDisabledBadge)).toBeTruthy();
+  expect(screen.getByText(copy.identityMatchMismatch)).toBeTruthy();
+  expect(screen.getByText(copy.identityMatchTypeMismatch)).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "账号不符通道" }).getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByRole("checkbox", { name: "类型不符通道" }).getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByText(/2 个外部推送、1 条待发送消息/)).toBeTruthy();
 
-  fireEvent.click(dialog.getByRole("button", { name: copy.identityReplaceAction }));
-  expect(await dialog.findByText(copy.replaceConflictError)).toBeTruthy();
-  expect(dialog.getByRole("button", { name: copy.probeRefreshAction })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: copy.identityReplaceAction }));
+  expect(await screen.findByText(copy.replaceConflictError)).toBeTruthy();
+  expect(screen.getByRole("button", { name: copy.probeRefreshAction })).toBeTruthy();
 });
 
 it("M7: renders distinct restricted-key visibility notice vs admin empty-list notice when 0 channels are returned", async () => {
@@ -1742,23 +1768,22 @@ it("M7: renders distinct restricted-key visibility notice vs admin empty-list no
     return ok({});
   }) as never);
 
-  mountDetail("mo_old_m7", "/admin/remotes/mo_old_m7");
+  const { router } = mountDetail("mo_old_m7", "/admin/remotes/mo_old_m7");
 
-  fireEvent.click(await screen.findByRole("button", { name: copy.confirmAndReplaceDevice }));
-  let dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText(copy.probeKeyRestrictedTitle)).toBeTruthy();
-  expect(dialog.getByText(copy.probeKeyRestrictedDesc)).toBeTruthy();
-  expect(dialog.getByText(copy.identityReplaceRestrictedEmptyHint)).toBeTruthy();
-  expect(dialog.queryByText(copy.probeKeyValidNotice)).toBeNull();
-  expect(dialog.getByRole("checkbox", { name: "旧通道" }).getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(await screen.findByRole("link", { name: copy.confirmAndReplaceDevice }));
+  expect(await screen.findByText(copy.probeKeyRestrictedTitle)).toBeTruthy();
+  expect(screen.getByText(copy.probeKeyRestrictedDesc)).toBeTruthy();
+  expect(screen.getByText(copy.identityReplaceRestrictedEmptyHint)).toBeTruthy();
+  expect(screen.queryByText(copy.probeKeyValidNotice)).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "旧通道" }).getAttribute("aria-checked")).toBe("false");
 
-  fireEvent.click(dialog.getByRole("button", { name: copy.cancel }));
+  fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/remotes/mo_old_m7"));
   keyRestricted = false;
-  fireEvent.click(screen.getByRole("button", { name: copy.confirmAndReplaceDevice }));
-  dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText(copy.probeKeyValidNotice)).toBeTruthy();
-  expect(dialog.getByText(copy.identityReplaceEmptyHint)).toBeTruthy();
-  expect(dialog.queryByText(copy.probeKeyRestrictedTitle)).toBeNull();
+  fireEvent.click(await screen.findByRole("link", { name: copy.confirmAndReplaceDevice }));
+  expect(await screen.findByText(copy.probeKeyValidNotice)).toBeTruthy();
+  expect(screen.getByText(copy.identityReplaceEmptyHint)).toBeTruthy();
+  expect(screen.queryByText(copy.probeKeyRestrictedTitle)).toBeNull();
 });
 
 it("R2-M5: restricted key with likelyReplacedBy keeps checkbox unchecked and direct confirm issues zero DELETEs", async () => {
@@ -1820,14 +1845,85 @@ it("R2-M5: restricted key with likelyReplacedBy keeps checkbox unchecked and dir
 
   mountDetail("mo_old_r2m5", "/admin/remotes/mo_old_r2m5");
 
-  fireEvent.click(await screen.findByRole("button", { name: copy.confirmAndReplaceDevice }));
-  const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText(copy.probeKeyRestrictedTitle)).toBeTruthy();
-  expect(dialog.getByText(copy.probeKeyRestrictedDesc)).toBeTruthy();
-  expect(dialog.getByText(/新可见通道/)).toBeTruthy();
-  expect(dialog.getByRole("checkbox", { name: "旧受限通道" }).getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(await screen.findByRole("link", { name: copy.confirmAndReplaceDevice }));
+  expect(await screen.findByText(copy.probeKeyRestrictedTitle)).toBeTruthy();
+  expect(screen.getByText(copy.probeKeyRestrictedDesc)).toBeTruthy();
+  expect(screen.getByText(/新可见通道/)).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "旧受限通道" }).getAttribute("aria-checked")).toBe("false");
 
-  fireEvent.click(dialog.getByRole("button", { name: copy.identityReplaceAction }));
+  fireEvent.click(screen.getByRole("button", { name: copy.identityReplaceAction }));
   await waitFor(() => expect(postSpy).toHaveBeenCalledWith("/api/v1/remotes/{ref}/replace", expect.anything()));
   expect(deleteSpy).not.toHaveBeenCalled();
+});
+
+it("M5: triggers dirty leave guard in identity replace preview after toggling cleanable channels or switching replace mode", async () => {
+  const idChangedRemote: Schemas["http.RemoteResp"] = {
+    ...baseRemote,
+    id: "mo_old_m5",
+    name: "WorkstationM5",
+    enabled: false,
+    outboundConnected: false,
+    inboundConnected: false,
+    lastErrorCode: "link.identity_changed",
+  };
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/remotes/{ref}") return ok(idChangedRemote);
+    if (path === "/api/v1/remotes/{ref}/channels") return ok({ items: [] });
+    if (path === "/api/v1/channel-claims") return ok({ items: [] });
+    return ok({ items: [] });
+  }) as never);
+  vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/remotes/{ref}/replace-preview") {
+      return ok({
+        previousMorningID: "mo_old_m5",
+        previousMorningName: "WorkstationM5",
+        newMorningID: "mo_new_m5",
+        newMorningName: "WorkstationM5-New",
+        url: "https://hub.example.com",
+        keyValid: true,
+        keyRestricted: false,
+        probeStatus: "ok",
+        matchedChannels: [],
+        cleanableChannels: [
+          {
+            channelID: "ch_old_m5",
+            name: "旧清理通道",
+            type: "discord",
+            ownedByPrevious: true,
+            enablement: "enabled",
+            cleanableReason: "unmatched",
+            defaultChecked: true,
+            contactsCount: 5,
+            groupsCount: 1,
+            membersCount: 10,
+            archivedCount: 0,
+          },
+        ],
+      });
+    }
+    return ok({});
+  }) as never);
+
+  const { router } = mountDetail("mo_old_m5", "/admin/remotes/mo_old_m5/connect?mode=replace");
+
+  const checkbox = await screen.findByRole("checkbox", { name: "旧清理通道" });
+  expect(checkbox.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(checkbox);
+  expect(checkbox.getAttribute("aria-checked")).toBe("false");
+
+  fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+  const confirm1 = await screen.findByRole("alertdialog");
+  expect(within(confirm1).getByText(copy.discardTitle)).toBeTruthy();
+  fireEvent.click(within(confirm1).getByRole("button", { name: "取消" }));
+  expect(router.state.location.pathname).toBe("/admin/remotes/mo_old_m5/connect");
+
+  fireEvent.click(checkbox);
+  const separateRadio = screen.getByRole("radio", { name: new RegExp(copy.identitySeparateTitle) });
+  fireEvent.click(separateRadio);
+  expect(separateRadio.getAttribute("aria-checked")).toBe("true");
+
+  fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
+  const confirm2 = await screen.findByRole("alertdialog");
+  fireEvent.click(within(confirm2).getByRole("button", { name: "放弃并离开" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin/remotes/mo_old_m5"));
 });

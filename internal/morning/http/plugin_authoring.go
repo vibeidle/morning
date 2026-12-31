@@ -158,16 +158,7 @@ func (s *Service) handleForkPlugin(c *gin.Context) {
 		},
 		Warnings: res.Warnings,
 	}
-	for _, f := range res.Findings {
-		resp.Findings = append(resp.Findings, PluginScanFindingResp{
-			Severity: f.Severity,
-			Category: f.Category,
-			File:     f.File,
-			Line:     f.Line,
-			Snippet:  f.Snippet,
-			Message:  f.Message,
-		})
-	}
+	resp.Findings = pluginScanFindingsResp(res.Findings)
 	basehttp.Success(c, resp)
 }
 

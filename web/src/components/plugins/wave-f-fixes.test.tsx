@@ -25,6 +25,7 @@ import {
 import PluginsInstalledView from "@/components/plugins/plugins-installed-view";
 import { PluginSourceDialog } from "@/components/plugins/plugin-source-dialog";
 import { SkillsPanel } from "@/components/settings/skills-panel";
+import { SkillDetailPage } from "@/pages/skill-detail";
 import { outboxSenderDisplay } from "@/components/automations/outbox-detail-view";
 import { client, type Principal, type Schemas } from "@/lib/api";
 import { automationKeys } from "@/lib/automations";
@@ -41,6 +42,16 @@ import PluginDetailPage from "@/pages/plugin-detail";
 import PluginsDiscoverPage from "@/pages/plugins-discover";
 import PluginsGlobalSettingsPage from "@/pages/plugins-global-settings";
 import PluginsReviewPage from "@/pages/plugins-review";
+
+vi.hoisted(() => {
+  if (typeof globalThis.ResizeObserver === "undefined") {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as never;
+  }
+});
 
 vi.mock("@/lib/auth", () => ({
   useSession: () => ({
@@ -128,8 +139,14 @@ function renderWithRouter(initialPath: string, queryClient = makeQueryClient()) 
     path: "/ai/skills",
     validateSearch: (s: Record<string, unknown>) => ({
       edit: typeof s.edit === "string" ? s.edit : undefined,
+      channel: typeof s.channel === "string" ? s.channel : undefined,
     }),
     component: SkillsPanel,
+  });
+  const skillDetail = createRoute({
+    getParentRoute: () => root,
+    path: "/ai/skills/$skillID",
+    component: SkillDetailPage,
   });
   const app = createRoute({ getParentRoute: () => root, id: "app", component: () => <Outlet /> });
   const bots = createRoute({
@@ -176,6 +193,7 @@ function renderWithRouter(initialPath: string, queryClient = makeQueryClient()) 
     settings,
     detail,
     skills,
+    skillDetail,
     app.addChildren([bots, botDetail, outbox, outboxDetail]),
   ]);
   const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [initialPath] }) });
@@ -473,8 +491,10 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     );
 
     expect(screen.getByText("morning >=0.2.0")).toBeTruthy();
-    expect(screen.getByText("hooks/prepare.js:12")).toBeTruthy();
     expect(screen.getByText("Intercepts agent.prepare lifecycle")).toBeTruthy();
+    expect(screen.queryByText("hooks/prepare.js:12")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: formatMessage(pluginsChinese.ScanViewCodeLocations, { count: 1 }) }));
+    expect(screen.getByText("hooks/prepare.js:12")).toBeTruthy();
     expect(screen.queryByText(pluginsChinese.IntroTechScanClean)).toBeNull();
 
     const detailMissingScan = makeBaseDetail({ configurable: false, scanFindings: undefined });
@@ -560,10 +580,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       </QueryClientProvider>,
     );
     const select = await screen.findByLabelText(pluginsChinese.TrackSelectLabel);
-    fireEvent.change(select, { target: { value: "pinned" } });
-    expect(onReqSwitch).toHaveBeenCalledWith(
-      expect.objectContaining({ target: "0.2.0", defaultLock: true }),
-    );
+    expect(within(select).queryByRole("option", { name: /固定/ })).toBeNull();
 
     const qc = makeQueryClient();
     cleanup();
@@ -845,7 +862,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     });
   });
 
-  it("M13: navigating to /ai/skills?edit=<id> auto-opens the detached skill editor dialog", async () => {
+  it("M13: navigating to /ai/skills?edit=<id> redirects to the full-page skill editor", async () => {
     const copiedSkill: Schemas["http.SkillResp"] = {
       id: "summary_2",
       name: "对话摘要副本",
@@ -864,9 +881,57 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       return ok({});
     }) as never);
 
-    renderWithRouter("/ai/skills?edit=summary_2");
-    const dlg = await screen.findByRole("dialog");
-    expect(await within(dlg).findByDisplayValue("对话摘要副本")).toBeTruthy();
+    const { router } = renderWithRouter("/ai/skills?edit=summary_2");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills/summary_2"));
+    expect(await screen.findByDisplayValue("对话摘要副本")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("M4: detaching a plugin skill on PluginDetailPage and clicking toast Edit navigates to /ai/skills/<id>?edit=1 in edit mode", async () => {
+    const pkg = makeBaseDetail({
+      name: "acme",
+      title: "Acme",
+      skills: [{ id: "acme.triage", name: "Triage", description: "Sort issues", disabled: false, pluginReferenceCount: 0 }],
+    });
+    const copiedSkill: Schemas["http.SkillResp"] = {
+      id: "triage_copy",
+      name: "Triage Copy",
+      description: "Sort issues",
+      content: "# Triage",
+      source: "user",
+      readOnly: false,
+      disabled: false,
+      overridden: false,
+    };
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/plugins/{name}") return ok(pkg);
+      if (path === "/api/v1/plugins/jobs") return ok({ items: [] });
+      if (path === "/api/v1/plugins/{name}/docs") return ok({ name: "acme", documents: [] });
+      if (path === "/api/v1/skills/{id}") return ok(copiedSkill);
+      return ok({ items: [], pagination: {} });
+    }) as never);
+    vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/skills/{id}/detach") {
+        return ok({ skill: copiedSkill, disabledOriginalID: "acme.triage" });
+      }
+      return ok({});
+    }) as never);
+    let capturedAction: (() => void) | undefined;
+    vi.spyOn(toast, "success").mockImplementation(((_msg: unknown, opts?: { action?: { onClick?: () => void } }) => {
+      capturedAction = opts?.action?.onClick;
+      return "toast-id";
+    }) as never);
+
+    const { router } = renderWithRouter("/settings/plugins/installed/acme?tab=skills");
+    fireEvent.click(await screen.findByRole("button", { name: "复制" }));
+    const confirmDlg = await screen.findByRole("dialog");
+    fireEvent.click(within(confirmDlg).getByRole("button", { name: "复制" }));
+    await waitFor(() => expect(capturedAction).toBeDefined());
+
+    capturedAction!();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills/triage_copy"));
+    expect((router.state.location.search as { edit?: string }).edit).toBe("1");
+    expect(await screen.findByDisplayValue("Triage Copy")).toBeTruthy();
   });
 
   it("M15: package names 'discover', 'review', and 'settings' route to PluginDetailPage without colliding with static routes", async () => {
@@ -1333,7 +1398,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
         <RouterProvider router={router} />
       </QueryClientProvider>,
     );
-    const updateBtns = await screen.findAllByRole("button", { name: pluginsChinese.Update });
+    const updateBtns = await screen.findAllByRole("button", { name: "可更新到 bbbbbbbb" });
     fireEvent.click(updateBtns[0]!);
     const listDlg = await screen.findByRole("dialog");
     await waitFor(() =>
@@ -1433,9 +1498,9 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     expect(postCalls.some((c) => c.path === "/api/v1/plugins/{name}/switch-version")).toBe(false);
   });
 
-  it("R2 M9: selecting a GitHub release from repo URL or shorthand previews and installs readable github:o/r#tag", async () => {
+  it("R2 M9: selecting a GitHub release from repo URL or shorthand previews and installs readable owner/repo#tag", async () => {
     const relSha = "f".repeat(40);
-    for (const startSource of ["https://github.com/acme/demo", "github:acme/demo"]) {
+    for (const startSource of ["https://github.com/acme/demo", "github:acme/demo", "acme/demo"]) {
       cleanup();
       const validateSpecs: string[] = [];
       const installBodies: unknown[] = [];
@@ -1451,7 +1516,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
         if (path === "/api/v1/plugins/resolve-source") {
           const src = (opts?.body as { source?: string })?.source ?? "";
           validateSpecs.push(src);
-          const isRel = src === "github:acme/demo#v1.0.0";
+          const isRel = src === "acme/demo#v1.0.0";
           return ok({
             kind: "plugin",
             plugin: {
@@ -1480,13 +1545,13 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       fireEvent.click(screen.getByRole("button", { name: new RegExp(pluginsChinese.TrackDefaultBranch) }));
       fireEvent.click(screen.getByRole("option", { name: /v1\.0\.0/ }));
       expect(await screen.findByText("Release v1.0.0")).toBeTruthy();
-      expect(validateSpecs).toContain("github:acme/demo#v1.0.0");
+      expect(validateSpecs).toContain("acme/demo#v1.0.0");
       expect(validateSpecs.some((s) => s.startsWith("https://github.com/acme/demo#"))).toBe(false);
 
       fireEvent.click(screen.getByRole("button", { name: pluginsChinese.Install }));
       await waitFor(() =>
         expect(installBodies).toContainEqual({
-          source: "github:acme/demo#v1.0.0",
+          source: "acme/demo#v1.0.0",
           approvedDigest: "1".repeat(64),
         }),
       );
@@ -1742,7 +1807,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
         <RouterProvider router={router} />
       </QueryClientProvider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: pluginsChinese.ReviewAndUpdate }));
+    fireEvent.click(await screen.findByRole("button", { name: "可更新到 dddddddd" }));
     const listDlg = await screen.findByRole("dialog");
     const listAgree = await within(listDlg).findByRole("checkbox");
     const listConfirm = within(listDlg).getByRole("button", { name: pluginsChinese.Update }) as HTMLButtonElement;
@@ -1774,7 +1839,7 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
       if (path === "/api/v1/plugins/resolve-source") {
         const src = (opts?.body as { source?: string })?.source ?? "";
         validateSpecs.push(src);
-        const isRel = src === "github:acme/tree/plugins/sub#2.0.0";
+        const isRel = src === "acme/tree/plugins/sub#2.0.0";
         return ok({
           kind: "plugin",
           plugin: {
@@ -1803,13 +1868,13 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     fireEvent.click(screen.getByRole("button", { name: /release\/v2/ }));
     fireEvent.click(screen.getByRole("option", { name: /2\.0\.0/ }));
     expect(await screen.findByText("Release 2.0.0")).toBeTruthy();
-    expect(validateSpecs).toContain("github:acme/tree/plugins/sub#2.0.0");
-    expect(validateSpecs).not.toContain("github:acme/tree#2.0.0");
+    expect(validateSpecs).toContain("acme/tree/plugins/sub#2.0.0");
+    expect(validateSpecs).not.toContain("acme/tree#2.0.0");
 
     fireEvent.click(screen.getByRole("button", { name: pluginsChinese.Install }));
     await waitFor(() =>
       expect(installBodies).toContainEqual({
-        source: "github:acme/tree/plugins/sub#2.0.0",
+        source: "acme/tree/plugins/sub#2.0.0",
         approvedDigest: "5".repeat(64),
       }),
     );
@@ -1892,8 +1957,11 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     const detailsEl = container.querySelector("details");
     expect(detailsEl).toBeTruthy();
     expect(detailsEl?.hasAttribute("open")).toBe(false);
-    const scanSummary = screen.getByText(formatMessage(pluginsChinese.IntroTechScanFindingsCount, { count: 1 }));
-    expect(scanSummary.className).not.toContain("text-warning");
+    const noteCard = screen.getByRole("group", { name: pluginsChinese.ScanSectionTitle });
+    expect(noteCard.className).toContain("bg-card");
+    expect(noteCard.className).not.toContain("bg-warning-soft");
+    expect(within(noteCard).getByText(pluginsChinese.ScanNoWarningsNote)).toBeTruthy();
+    expect(within(noteCard).queryByText(pluginsChinese.ScanWarnBadge)).toBeNull();
 
     const detailWithWarn = makeBaseDetail({
       configurable: false,
@@ -1907,9 +1975,12 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
         <DetailIntroTab detail={detailWithWarn} onNavigateTab={vi.fn()} onOpenTable={vi.fn()} />
       </QueryClientProvider>,
     );
-    expect(container.querySelector("details")?.hasAttribute("open")).toBe(true);
-    const warnSummary = screen.getByText(formatMessage(pluginsChinese.IntroTechScanFindingsCount, { count: 2 }));
-    expect(warnSummary.className).toContain("text-warning");
+    const warnCard = screen.getByRole("group", { name: pluginsChinese.ScanSectionTitle });
+    expect(warnCard.className).toContain("bg-card");
+    expect(warnCard.className).not.toContain("bg-warning-soft");
+    const warnHeaderBadge = within(warnCard).getByText(formatMessage(pluginsChinese.ScanWarnCountBadge, { count: 1 }));
+    expect(warnHeaderBadge.className).toContain("bg-warning-soft");
+    expect(warnHeaderBadge.className).toContain("text-warning");
 
     cleanup();
     vi.spyOn(client, "POST").mockImplementation((async (path: string) => {
@@ -1934,14 +2005,17 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     }) as never);
 
     renderWithRouter(`/settings/plugins/review?source=${encodeURIComponent("https://example.com/pkg/manifest.json")}`);
-    const noteText = await screen.findByText(pluginsChinese.ScanFindingSkills);
-    const warnText = screen.getByText("Executes binary helper");
+    const reviewScanCard = await screen.findByRole("group", { name: pluginsChinese.ScanSectionTitle });
+    expect(reviewScanCard.className).toContain("bg-card");
+    expect(reviewScanCard.className).not.toContain("bg-warning-soft");
+    const noteText = within(reviewScanCard).getByText(pluginsChinese.ScanFindingSkills);
+    const warnText = within(reviewScanCard).getByText("Executes binary helper");
     const noteLi = noteText.closest("li");
     const warnLi = warnText.closest("li");
-    expect(noteText.className).toContain("text-muted-foreground");
-    expect(noteLi?.querySelector("svg")?.getAttribute("class")).not.toContain("text-warning");
-    expect(warnText.className).toContain("text-foreground");
-    expect(warnLi?.querySelector("svg")?.getAttribute("class")).toContain("text-warning");
+    expect(noteLi).toBeTruthy();
+    expect(warnLi).toBeTruthy();
+    expect(within(noteLi!).queryByText(pluginsChinese.ScanWarnBadge)).toBeNull();
+    expect(within(warnLi!).getByText(pluginsChinese.ScanWarnBadge).className).toContain("bg-warning-soft");
   });
 
   it("Gatekeeper R1/C4/C5: update confirm shows note findings neutrally, loadError renders numbered snippet, and standard risk says 标准插件", async () => {
@@ -2011,7 +2085,6 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
             targetVersion: "1.1.0",
             fromVersion: "1.0.0",
             isUpgrade: true,
-            defaultLock: false,
             approvalRequired: true,
           }}
           onClose={vi.fn()}
@@ -2021,7 +2094,10 @@ describe("Wave F plugin UX review fixes (M1-M18 + polish)", () => {
     );
     const noteInDialog = await screen.findByText(pluginsChinese.ScanFindingSkills);
     expect(noteInDialog).toBeTruthy();
-    expect(noteInDialog.closest("div.flex")?.querySelector("svg")?.getAttribute("class")).not.toContain("text-warning");
+    const noteRow = noteInDialog.closest("li");
+    expect(noteRow).toBeTruthy();
+    expect(within(noteRow!).queryByText(pluginsChinese.ScanWarnBadge)).toBeNull();
+    expect(noteRow?.querySelector("svg")?.getAttribute("class")).not.toContain("text-warning");
   });
 
   it("skips Go pseudo-versions in isIncompatibleMorningVersion, classifies local installed paths as local, shows empty Discover state, and keeps table overflow relative", async () => {

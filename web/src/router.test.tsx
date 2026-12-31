@@ -7,6 +7,8 @@ import { events } from "@/lib/events";
 import { channelsText } from "@/locales/channels";
 import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
+import { settingsLeaf } from "@/components/settings/settings-context";
+import { channelPlatformActions } from "@/components/channel/channel-platform-actions";
 import { createAppRouter } from "./router";
 
 const chatPageMounts = vi.fn();
@@ -344,10 +346,149 @@ it("redirects legacy /outbox attention and sending query params in router before
     ["/outbox?status=__actions__", "/attention", { bucket: "action" }],
     ["/outbox?status=__attention__", "/attention", { bucket: "attention" }],
     ["/outbox?view=sending", "/outbox", { status: "scheduled,pending,running" }],
+    ["/ai/skills?edit=reply_style", "/ai/skills/reply_style", { edit: "1" }],
+    ["/ai/skills/reply_style/edit", "/ai/skills/reply_style", { edit: "1" }],
+    ["/channels/ch_1/tools", "/ai/tools", { channel: "ch_1" }],
+    ["/channels/ch_1/tools?tool=message.send", "/ai/tools/channel/ch_1/message.send", {}],
   ] as const) {
     const router = createAppRouter(query, createMemoryHistory({ initialEntries: [from] }));
     await router.load();
     expect(router.state.location.pathname).toBe(expectedPath);
     expect(router.state.location.search).toMatchObject(expectedSearch);
   }
+});
+
+it("routes the Channel overflow menu Tools action directly to /ai/tools?channel=<channelID>", () => {
+  const actions = channelPlatformActions("ch_demo", undefined, { isAdmin: true });
+  const toolsAction = actions.find((a) => a.label === channelsText.tools);
+  expect(toolsAction).toBeTruthy();
+  expect(toolsAction && "link" in toolsAction ? toolsAction.link : undefined).toEqual({
+    to: "/ai/tools",
+    search: { channel: "ch_demo" },
+  });
+});
+
+it("maps /channels/$channelID/info to the Settings channels leaf and renders under SettingsShell for admins and non-admin API keys", async () => {
+  expect(settingsLeaf("/channels/ch_abc/info")).toBe("channels");
+  expect(settingsLeaf("/channels/ch_abc")).toBeUndefined();
+
+  chooseLocale("zh-Hans");
+  vi.spyOn(events, "subscribe").mockImplementation(() => () => {});
+  vi.spyOn(events, "onResync").mockImplementation(() => () => {});
+  vi.spyOn(client, "GET").mockImplementation(((path: string) => {
+    if (path === "/api/v1/me") {
+      return Promise.resolve({ data: { code: "ok", data: { kind: "apikey", admin: true, channelPermissions: [] } }, response: new Response(null) });
+    }
+    if (path === "/api/v1/channels/{channelID}") {
+      return Promise.resolve({
+        data: { code: "ok", data: { id: "ch_abc", morningID: "mo_local", type: "wechat", name: "微信客服", online: false } },
+        response: new Response(null),
+      });
+    }
+    return Promise.resolve({ data: { code: "ok", data: { items: [], pagination: {} } }, response: new Response(null) });
+  }) as never);
+
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const history = createMemoryHistory({ initialEntries: ["/channels/ch_abc/info"] });
+  const router = createAppRouter(queryClient, history);
+  render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
+
+  const settingsNav = await screen.findByRole("navigation", { name: "设置" });
+  const channelsNavLink = settingsNav.querySelector('a[aria-current="page"]');
+  expect(channelsNavLink?.textContent).toContain("通道");
+  expect(await screen.findByRole("link", { name: channelsText.enterChannel })).toBeTruthy();
+
+  cleanup();
+  queryClient.clear();
+  vi.spyOn(client, "GET").mockImplementation(((path: string) => {
+    if (path === "/api/v1/me") {
+      return Promise.resolve({
+        data: {
+          code: "ok",
+          data: {
+            kind: "apikey",
+            apiKeyID: "key_ro",
+            admin: false,
+            channelAccess: true,
+            allChannels: false,
+            channelPermissions: [{ channelID: "ch_abc", readOnly: true }],
+          },
+        },
+        response: new Response(null),
+      });
+    }
+    if (path === "/api/v1/channels/{channelID}") {
+      return Promise.resolve({
+        data: { code: "ok", data: { id: "ch_abc", morningID: "mo_local", type: "wechat", name: "微信客服", online: true } },
+        response: new Response(null),
+      });
+    }
+    return Promise.resolve({ data: { code: "ok", data: { items: [], pagination: {} } }, response: new Response(null) });
+  }) as never);
+
+  const roQuery = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const roHistory = createMemoryHistory({ initialEntries: ["/channels/ch_abc/info"] });
+  const roRouter = createAppRouter(roQuery, roHistory);
+  render(<QueryClientProvider client={roQuery}><RouterProvider router={roRouter} /></QueryClientProvider>);
+  expect(await screen.findByRole("link", { name: channelsText.enterChannel })).toBeTruthy();
+  expect(screen.queryByRole("navigation", { name: "设置" })).toBeNull();
+});
+
+it("allows non-admin API keys to view authorized channel tools and details while blocking unauthorized or admin tool routes", async () => {
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/me") {
+      return {
+        data: {
+          code: "ok",
+          data: {
+            kind: "apikey",
+            apiKeyID: "key_ch",
+            admin: false,
+            channelAccess: true,
+            allChannels: false,
+            channelPermissions: [{ channelID: "ch_allowed", readOnly: true }],
+          },
+        },
+        response: new Response(null),
+      };
+    }
+    return { data: { code: "ok", data: { items: [], pagination: {} } }, response: new Response(null) };
+  }) as never);
+
+  const allowedList = createAppRouter(query, createMemoryHistory({ initialEntries: ["/ai/tools?channel=ch_allowed"] }));
+  await allowedList.load();
+  expect(allowedList.state.location.pathname).toBe("/ai/tools");
+  expect((allowedList.state.location.search as { channel?: string }).channel).toBe("ch_allowed");
+
+  const allowedDetail = createAppRouter(query, createMemoryHistory({ initialEntries: ["/ai/tools/channel/ch_allowed/message.list"] }));
+  await allowedDetail.load();
+  expect(allowedDetail.state.location.pathname).toBe("/ai/tools/channel/ch_allowed/message.list");
+
+  for (const blockedPath of [
+    "/ai/tools",
+    "/ai/tools?channel=ch_denied",
+    "/ai/tools/channel/ch_denied/message.list",
+    "/ai/tools/new",
+    "/ai/tools/builtin/doc.list",
+    "/ai/skills/new",
+  ]) {
+    const blocked = createAppRouter(query, createMemoryHistory({ initialEntries: [blockedPath] }));
+    await blocked.load();
+    expect(blocked.state.location.pathname).toBe("/channels");
+  }
+});
+
+it("keeps Settings sidebar leaf highlighted for nested Skills and Tools routes", async () => {
+  expect(settingsLeaf("/ai/skills")).toBe("skills");
+  expect(settingsLeaf("/ai/skills/new")).toBe("skills");
+  expect(settingsLeaf("/ai/skills/reply_style")).toBe("skills");
+  expect(settingsLeaf("/ai/tools")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/new")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/channel/ch_1/message.send")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/builtin/doc.list")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/custom/notify_ops")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/custom/notify_ops/edit")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/plugin/acme/run")).toBe("tools");
+  expect(settingsLeaf("/ai/tools/mcp/srv_1/search")).toBe("tools");
 });

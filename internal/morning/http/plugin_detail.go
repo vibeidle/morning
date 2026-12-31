@@ -266,20 +266,7 @@ func (s *Service) handleGetPluginDetail(c *gin.Context) {
 			PluginReferenceCount: sk.PluginReferenceCount,
 		})
 	}
-	var scanFindings []PluginScanFindingResp
-	if detail.ScanFindings != nil {
-		scanFindings = make([]PluginScanFindingResp, 0, len(detail.ScanFindings))
-		for _, f := range detail.ScanFindings {
-			scanFindings = append(scanFindings, PluginScanFindingResp{
-				Severity: f.Severity,
-				Category: f.Category,
-				File:     f.File,
-				Line:     f.Line,
-				Snippet:  f.Snippet,
-				Message:  f.Message,
-			})
-		}
-	}
+	scanFindings := pluginScanFindingsResp(detail.ScanFindings)
 	summary := pluginSummaryToResp(detail.Summary)
 	basehttp.Success(c, PluginDetailResp{
 		Name:               summary.Name,

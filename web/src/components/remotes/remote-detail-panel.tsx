@@ -1,18 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { CheckCircle2, KeyRound, Link2, MoreHorizontal, PlugZap, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page";
-import { ConnectDeviceDialog, RemoteAliasDialog, useRemotesCopy } from "@/components/remotes/connect-device-dialog";
+import { RemoteAliasDialog, useRemotesCopy } from "@/components/remotes/connect-device-dialog";
 import { DisconnectDialog } from "@/components/remotes/disconnect-dialog";
 import { OfferedChannelsTab } from "@/components/remotes/offered-channels-tab";
 import { OwnershipClaimsPanel } from "@/components/remotes/ownership-claims-panel";
 import { RemoveDeviceDialog } from "@/components/remotes/remove-device-dialog";
 import { SharedChannelsTab } from "@/components/remotes/shared-channels-tab";
-import { APIKeyFormDialog } from "@/components/settings/api-key-dialogs";
 import { Button } from "@/components/ui/button";
-import { Badge, LoadError, Skeleton, Spinner, type Tone } from "@/components/ui/display";
+import { Badge, LoadError, Skeleton, type Tone } from "@/components/ui/display";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
 import { adminKeys } from "@/lib/admin-queries";
 import { client, errorMessage, isPlainObject, unwrap, type APIKey } from "@/lib/api";
@@ -25,7 +24,6 @@ import {
   isRemoteIdentityChanged,
   isRemotePaused,
   markRemoteReplaced,
-  previewRemoteReplace,
   remoteChannelsQuery,
   remoteDetailQuery,
   remoteDisplayName,
@@ -34,7 +32,6 @@ import {
   remoteVisualStatus,
   sharedToPeerSummary,
   useRemoteGuard,
-  type IdentityChangeCandidate,
   type RemoteDevice,
   type RemoteVisualStatus,
 } from "@/lib/remotes";
@@ -88,20 +85,14 @@ export function RemoteDetailPanel({
   const [tab, setTab] = useState<RemoteDetailTab>(initialTab);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
-  const [updateKeyOpen, setUpdateKeyOpen] = useState(false);
-  const [replacePreviewCandidate, setReplacePreviewCandidate] = useState<IdentityChangeCandidate | undefined>();
   const [aliasOpen, setAliasOpen] = useState(false);
   const [justAllowedShares, setJustAllowedShares] = useState(false);
-  const [editingShareKey, setEditingShareKey] = useState(false);
-  const [creatingDedicatedKey, setCreatingDedicatedKey] = useState(false);
   const [removed, setRemoved] = useState(false);
   const removedRef = useRef(false);
   const [removing, setRemoving] = useState(false);
   const removingRef = useRef(false);
   const [replaced, setReplaced] = useState(false);
   const replacedRef = useRef(false);
-  const [replacing, setReplacing] = useState(false);
-  const replacingRef = useRef(false);
   const remoteGuard = useRemoteGuard(remoteID);
 
   useEffect(() => {
@@ -111,25 +102,21 @@ export function RemoteDetailPanel({
     setRemoving(false);
     replacedRef.current = false;
     setReplaced(false);
-    replacingRef.current = false;
-    setReplacing(false);
-    setReplacePreviewCandidate(undefined);
   }, [remoteID]);
 
   useEffect(() => {
     if (!removed && !replaced && remoteGuard !== "replaced") return;
-    if (replacingRef.current) return;
     queryClient.removeQueries({ queryKey: remoteKeys.detail(remoteID), type: "inactive" });
     queryClient.removeQueries({ queryKey: remoteKeys.channels(remoteID), type: "inactive" });
     queryClient.removeQueries({ queryKey: remoteKeys.removalPreview(remoteID), type: "inactive" });
   }, [queryClient, remoteID, removed, replaced, remoteGuard]);
 
-  const inactive = removed || removing || replaced || replacing || remoteGuard !== null;
+  const inactive = removed || removing || replaced || remoteGuard !== null;
   const detail = useQuery({
     ...remoteDetailQuery(remoteID),
     enabled: !inactive,
     refetchInterval: (q) => {
-      if (removedRef.current || removingRef.current || replacedRef.current || replacingRef.current || isRemoteGuarded(queryClient, remoteID)) {
+      if (removedRef.current || removingRef.current || replacedRef.current || isRemoteGuarded(queryClient, remoteID)) {
         return false;
       }
       const data = q.state.data;
@@ -156,7 +143,7 @@ export function RemoteDetailPanel({
   });
 
   const refreshLive = useCallback(() => {
-    if (removedRef.current || removingRef.current || replacedRef.current || replacingRef.current || isRemoteGuarded(queryClient, remoteID)) {
+    if (removedRef.current || removingRef.current || replacedRef.current || isRemoteGuarded(queryClient, remoteID)) {
       return;
     }
     void queryClient.invalidateQueries({ queryKey: remoteKeys.channels(remoteID) });
@@ -183,18 +170,16 @@ export function RemoteDetailPanel({
         void queryClient.cancelQueries({ queryKey: remoteKeys.detail(remoteID) });
         void queryClient.cancelQueries({ queryKey: remoteKeys.channels(remoteID) });
         void queryClient.cancelQueries({ queryKey: remoteKeys.removalPreview(remoteID) });
-        if (!replacingRef.current) {
-          markRemoteReplaced(queryClient, remoteID);
-          setReplaced(true);
-          void queryClient.invalidateQueries({ queryKey: remoteKeys.list() });
-          void queryClient.invalidateQueries({ queryKey: remoteKeys.claims() });
-          void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeysSummary() });
-          void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
-          if (nextRemoteID && nextRemoteID !== remoteID) {
-            void navigate({ to: "/admin/remotes/$remoteID", params: { remoteID: nextRemoteID }, replace: true });
-          } else {
-            void navigate({ to: "/admin/remotes", replace: true });
-          }
+        markRemoteReplaced(queryClient, remoteID);
+        setReplaced(true);
+        void queryClient.invalidateQueries({ queryKey: remoteKeys.list() });
+        void queryClient.invalidateQueries({ queryKey: remoteKeys.claims() });
+        void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeysSummary() });
+        void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
+        if (nextRemoteID && nextRemoteID !== remoteID) {
+          void navigate({ to: "/admin/remotes/$remoteID", params: { remoteID: nextRemoteID }, replace: true });
+        } else {
+          void navigate({ to: "/admin/remotes", replace: true });
         }
         return;
       }
@@ -218,7 +203,7 @@ export function RemoteDetailPanel({
         }
         return;
       }
-      if (removedRef.current || removingRef.current || replacedRef.current || replacingRef.current || isRemoteGuarded(queryClient, remoteID)) {
+      if (removedRef.current || removingRef.current || replacedRef.current || isRemoteGuarded(queryClient, remoteID)) {
         return;
       }
       if (
@@ -232,14 +217,6 @@ export function RemoteDetailPanel({
     },
     refreshLive,
   );
-
-  const replacePreview = useMutation({
-    mutationFn: () => previewRemoteReplace(remoteID),
-    onSuccess: (candidate) => {
-      setReplacePreviewCandidate(candidate);
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
 
   const reconnect = useMutation({
     mutationFn: () =>
@@ -355,9 +332,15 @@ export function RemoteDetailPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <p role="alert" className="text-xs text-destructive">{remote.lastError}</p>
                 {remote.url && status !== "needs_attention" && (
-                  <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => setUpdateKeyOpen(true)}>
-                    <KeyRound aria-hidden className="size-3" />
-                    {copy.updateKey}
+                  <Button size="sm" variant="outline" className="h-6 px-2 text-xs" asChild>
+                    <Link
+                      to="/admin/remotes/$remoteID/connect"
+                      params={{ remoteID: remote.id }}
+                      search={{}}
+                    >
+                      <KeyRound aria-hidden className="size-3" />
+                      {copy.updateKey}
+                    </Link>
                   </Button>
                 )}
               </div>
@@ -366,19 +349,25 @@ export function RemoteDetailPanel({
 
           <div className="flex flex-wrap items-center gap-2">
             {identityChanged ? (
-              <Button
-                type="button"
-                size="sm"
-                disabled={replacePreview.isPending}
-                onClick={() => replacePreview.mutate()}
-              >
-                {replacePreview.isPending && <Spinner className="size-3.5" />}
-                {copy.confirmAndReplaceDevice}
+              <Button size="sm" asChild>
+                <Link
+                  to="/admin/remotes/$remoteID/connect"
+                  params={{ remoteID: remote.id }}
+                  search={{ mode: "replace" }}
+                >
+                  {copy.confirmAndReplaceDevice}
+                </Link>
               </Button>
             ) : remote.url && status === "needs_attention" ? (
-              <Button type="button" size="sm" onClick={() => setUpdateKeyOpen(true)}>
-                <KeyRound aria-hidden className="size-3.5" />
-                {copy.updateKey}
+              <Button size="sm" asChild>
+                <Link
+                  to="/admin/remotes/$remoteID/connect"
+                  params={{ remoteID: remote.id }}
+                  search={{}}
+                >
+                  <KeyRound aria-hidden className="size-3.5" />
+                  {copy.updateKey}
+                </Link>
               </Button>
             ) : null}
             {paused ? (
@@ -405,7 +394,17 @@ export function RemoteDetailPanel({
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => setAliasOpen(true)}>{copy.setAlias}</DropdownMenuItem>
                 {remote.url && (
-                  <DropdownMenuItem onSelect={() => setUpdateKeyOpen(true)}>{copy.updateKey}</DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      void navigate({
+                        to: "/admin/remotes/$remoteID/connect",
+                        params: { remoteID: remote.id },
+                        search: {},
+                      })
+                    }
+                  >
+                    {copy.updateKey}
+                  </DropdownMenuItem>
                 )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem className="text-destructive" onSelect={() => setRemoveOpen(true)}>
@@ -466,22 +465,24 @@ export function RemoteDetailPanel({
                 </Button>
               ) : (
                 <>
-                  {keyMode === "shared" && inboundKeyQuery.data && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setEditingShareKey(true)}
-                    >
-                      {copy.shareRequestEditKey}
+                  {keyMode === "shared" && inboundKeyQuery.data?.id && (
+                    <Button variant="outline" size="sm" asChild>
+                      <Link
+                        to="/admin/apikeys/$apiKeyID"
+                        params={{ apiKeyID: inboundKeyQuery.data.id }}
+                        search={{ from: "remote-detail", remoteID: remote.id }}
+                      >
+                        {copy.shareRequestEditKey}
+                      </Link>
                     </Button>
                   )}
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => setCreatingDedicatedKey(true)}
-                  >
-                    {copy.shareRequestSwitchDedicated}
+                  <Button size="sm" asChild>
+                    <Link
+                      to="/admin/apikeys/new"
+                      search={{ preset: "device_link", from: "remote-detail", remoteID: remote.id }}
+                    >
+                      {copy.shareRequestSwitchDedicated}
+                    </Link>
                   </Button>
                 </>
               )}
@@ -590,84 +591,12 @@ export function RemoteDetailPanel({
           }}
         />
       )}
-      {updateKeyOpen && (
-        <ConnectDeviceDialog
-          remote={remote}
-          open
-          onOpenChange={setUpdateKeyOpen}
-          onReplacingChange={(next) => {
-            replacingRef.current = next;
-            setReplacing(next);
-          }}
-          onReplaced={(updated) => {
-            replacedRef.current = true;
-            setReplaced(true);
-            if (updated.id && updated.id !== remoteID) {
-              void navigate({ to: "/admin/remotes/$remoteID", params: { remoteID: updated.id }, replace: true });
-            } else {
-              void navigate({ to: "/admin/remotes", replace: true });
-            }
-          }}
-          onConnected={(updated) => {
-            if (updated.id && updated.id !== remoteID) {
-              void navigate({ to: "/admin/remotes/$remoteID", params: { remoteID: updated.id }, replace: true });
-            }
-          }}
-        />
-      )}
-      {replacePreviewCandidate && (
-        <ConnectDeviceDialog
-          remote={remote}
-          initialCandidate={replacePreviewCandidate}
-          open
-          onOpenChange={(open) => {
-            if (!open) setReplacePreviewCandidate(undefined);
-          }}
-          onReplacingChange={(next) => {
-            replacingRef.current = next;
-            setReplacing(next);
-          }}
-          onReplaced={(updated) => {
-            replacedRef.current = true;
-            setReplaced(true);
-            if (updated.id && updated.id !== remoteID) {
-              void navigate({ to: "/admin/remotes/$remoteID", params: { remoteID: updated.id }, replace: true });
-            } else {
-              void navigate({ to: "/admin/remotes", replace: true });
-            }
-          }}
-          onConnected={(updated) => {
-            if (updated.id && updated.id !== remoteID) {
-              void navigate({ to: "/admin/remotes/$remoteID", params: { remoteID: updated.id }, replace: true });
-            }
-          }}
-        />
-      )}
       {aliasOpen && (
         <RemoteAliasDialog
           remote={remote}
           open
           onOpenChange={setAliasOpen}
         />
-      )}
-      {editingShareKey && inboundKeyQuery.data && (
-        <APIKeyFormDialog
-          entry="apikeys"
-          apiKey={inboundKeyQuery.data}
-          open
-          onOpenChange={(open) => {
-            setEditingShareKey(open);
-            if (!open) {
-              void queryClient.invalidateQueries({ queryKey: ["admin", "apikey", accessorID] });
-              void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeysSummary() });
-              void queryClient.invalidateQueries({ queryKey: remoteKeys.detail(remoteID) });
-              void queryClient.invalidateQueries({ queryKey: remoteKeys.list() });
-            }
-          }}
-        />
-      )}
-      {creatingDedicatedKey && (
-        <APIKeyFormDialog entry="allow_device" open onOpenChange={setCreatingDedicatedKey} />
       )}
     </>
   );

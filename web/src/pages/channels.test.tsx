@@ -485,3 +485,49 @@ it("M3: admin requests includeDetached=true, badges disabled/undecided detached 
   await waitFor(() => expect(seenIncludeDetached.length).toBeGreaterThan(0));
   expect(seenIncludeDetached.every((v) => v === undefined)).toBe(true);
 });
+
+it("UX-v4 Pack1: renders LocalAgentsControl without outer Section box, uses '本机 Agent' copy, and unifies row click -> /info + ArrowUpRight -> /channels/$id across all rows", async () => {
+  const agents = makeAgents({
+    claude: { enabled: true, online: true, processState: "online", channelID: "ch_claude" },
+    codex: { enabled: false, online: false, processState: "stopped", channelID: "" },
+  });
+  vi.spyOn(client, "GET").mockImplementation(((path: string) => {
+    if (path === "/api/v1/local-agents") return Promise.resolve(ok({ items: agents }));
+    if (path === "/api/v1/channels") {
+      return Promise.resolve(ok({
+        items: [
+          { id: "ch_wx", morningID: "mo_local", type: "wechat", name: "微信客服", online: true, messageBackupEnabled: true },
+        ],
+        pagination: {},
+      }));
+    }
+    if (path === "/api/v1/morning") return Promise.resolve(ok({ id: "mo_local", name: "MacBook", alias: "" }));
+    return Promise.resolve(ok({ items: [], pagination: {} }));
+  }) as never);
+
+  const { container } = mount();
+  await screen.findByText("微信客服");
+
+  expect(screen.getByText("本机 Agent")).toBeTruthy();
+  expect(container.textContent).not.toContain("本机编程 Agent");
+
+  const localAgentsGroup = container.querySelector('[data-channels-group="local-agents"]');
+  expect(localAgentsGroup).toBeTruthy();
+  expect(localAgentsGroup?.querySelectorAll(".rounded-card")).toHaveLength(1);
+
+  const wxInfoLink = screen.getByRole("link", { name: "微信客服" });
+  expect(wxInfoLink.getAttribute("href")).toBe("/channels/ch_wx/info");
+  const wxOpenLink = screen.getByRole("link", { name: formatMessage(channelsText.openChannelAction, { name: "微信客服" }) });
+  expect(wxOpenLink.getAttribute("href")).toBe("/channels/ch_wx");
+  expect(screen.queryByRole("link", { name: `${channelsText.channelInfo}: 微信客服` })).toBeNull();
+
+  const claudeInfoLink = screen.getByRole("link", { name: "Claude Code" });
+  expect(claudeInfoLink.getAttribute("href")).toBe("/channels/ch_claude/info");
+  const claudeOpenLink = screen.getByRole("link", { name: formatMessage(channelsText.openChannelAction, { name: "Claude Code" }) });
+  expect(claudeOpenLink.getAttribute("href")).toBe("/channels/ch_claude");
+  expect(screen.queryByRole("link", { name: channelsText.openChannel })).toBeNull();
+
+  expect(screen.queryByRole("link", { name: "Codex" })).toBeNull();
+  expect(screen.getByText("Codex")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: formatMessage(channelsText.openChannelAction, { name: "Codex" }) })).toBeNull();
+});

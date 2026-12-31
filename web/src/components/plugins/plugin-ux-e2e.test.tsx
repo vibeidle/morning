@@ -16,6 +16,7 @@ import { ChatPluginPeekContext } from "@/components/chat-plugin-peek";
 import { useComposerAutocomplete } from "@/components/composer-autocomplete";
 import { DashboardWidgetCard } from "@/components/dashboard/widget-card";
 import Markdown from "@/components/markdown";
+import PluginDetailPage from "@/pages/plugin-detail";
 import PluginsInstalledPage from "@/pages/plugins-installed";
 import PluginReviewPage from "@/pages/plugins-review";
 import { client, type Message, type Schemas } from "@/lib/api";
@@ -81,7 +82,15 @@ describe("Plugin Install UX & Chat Authoring E2E regressions", () => {
 
     vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
       if (path === "/api/v1/plugins") return ok({ items: [devPkg, localPkg] });
+      if (path === "/api/v1/plugins/{name}") {
+        return ok({ ...localPkg, automationGroups: [], standaloneRules: [], skills: [] });
+      }
+      if (path === "/api/v1/plugins/{name}/docs") return ok({ name: "my-local-app", documents: [] });
       if (path === "/api/v1/plugins/jobs") return ok({ items: [] });
+      if (path === "/api/v1/plugin-services") return ok({ items: [] });
+      if (path === "/api/v1/plugins/{name}/in-use") {
+        return ok({ acceptedMounts: 0, activeAutomations: 0, ownTables: 0, pinnedPages: 0 });
+      }
       if (path === "/api/v1/plugins/catalog") return ok({ version: 1, disabled: true, plugins: [] });
       return ok({});
     }) as never);
@@ -153,7 +162,15 @@ describe("Plugin Install UX & Chat Authoring E2E regressions", () => {
       }),
       component: PluginReviewPage,
     });
-    const detailRoute = createRoute({ getParentRoute: () => root, path: "/settings/plugins/installed/$name", component: () => <div>Detail</div> });
+    const detailRoute = createRoute({
+      getParentRoute: () => root,
+      path: "/settings/plugins/installed/$name",
+      validateSearch: (s: Record<string, unknown>): { tab?: string; doc?: string } => ({
+        tab: typeof s.tab === "string" ? s.tab : undefined,
+        doc: typeof s.doc === "string" ? s.doc : undefined,
+      }),
+      component: PluginDetailPage,
+    });
     const router = createRouter({
       routeTree: root.addChildren([installedRoute, reviewRoute, detailRoute]),
       history: createMemoryHistory({ initialEntries: ["/settings/plugins"] }),
@@ -167,10 +184,10 @@ describe("Plugin Install UX & Chat Authoring E2E regressions", () => {
 
     expect(await screen.findByText("my-local-app")).toBeTruthy();
     const table = within(screen.getByRole("table"));
-    expect(table.getByText(pt("OriginDev"))).toBeTruthy();
+    expect(table.getByText(new RegExp(pt("OriginDev")))).toBeTruthy();
     expect(table.getByText(pt("OriginLocal"))).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: pt("ApproveAndEnable") }));
+    fireEvent.click(screen.getByRole("button", { name: pt("StatusPendingApproval") }));
     const approveDialog = await screen.findByRole("dialog");
     fireEvent.click(within(approveDialog).getByRole("button", { name: pt("ApproveConfirm") }));
     await waitFor(() =>
@@ -181,7 +198,8 @@ describe("Plugin Install UX & Chat Authoring E2E regressions", () => {
       }),
     );
 
-    fireEvent.keyDown(screen.getByRole("button", { name: `More actions for my-local-app` }), { key: "ArrowDown" });
+    await router.navigate({ to: "/settings/plugins/installed/$name", params: { name: "my-local-app" }, search: {} });
+    fireEvent.keyDown(await screen.findByRole("button", { name: pt("MoreActions") }), { key: "ArrowDown" });
     const uninstallItem = await screen.findByRole("menuitem", { name: pt("Uninstall") });
     fireEvent.click(uninstallItem);
     const uninstallDialog = await screen.findByRole("dialog");
@@ -302,7 +320,7 @@ describe("Plugin Install UX & Chat Authoring E2E regressions", () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: pt("ApproveAndEnable") }));
+    fireEvent.click(await screen.findByRole("button", { name: pt("StatusPendingApproval") }));
     const primaryDialog = await screen.findByRole("dialog");
 
     currentDigest = "a".repeat(64);
