@@ -466,7 +466,11 @@ function ToolRowsList({
                 )}
                 <Badge tone={scope.tone}>{scope.label}</Badge>
                 {row.isOverridden && <Badge tone="outline">{text.mcpScopeOverride}</Badge>}
-                {row.tool.readOnlyHint && <Badge tone="neutral">{text.readOnly}</Badge>}
+                {row.tool.readOnlyHint === true ? (
+                  <Badge tone="neutral">{text.readOnly}</Badge>
+                ) : row.tool.readOnlyHint === false ? (
+                  <Badge tone="outline">{text.writable}</Badge>
+                ) : null}
               </div>
             </div>
           );
@@ -929,10 +933,6 @@ export function ToolsPanel() {
     );
   }, [channelFilter, mcpRows, normalized]);
 
-  const totalChannelGroupCount = useMemo(() => new Set(channelRows.map((r) => r.tool.channelID ?? "")).size, [channelRows]);
-  const totalPluginGroupCount = useMemo(() => new Set(pluginRows.map((r) => r.fn.pluginName)).size, [pluginRows]);
-  const totalMCPGroupCount = useMemo(() => new Set(mcpRows.map((r) => r.server.id)).size, [mcpRows]);
-
   const builtinDomainGroups = useMemo(() => {
     const buckets = new Map<string, BuiltinRow[]>();
     for (const row of matchedBuiltin) {
@@ -1132,12 +1132,12 @@ export function ToolsPanel() {
     }
 
     if (filter === "all") {
-      const sourceGroups: { key: string; title: string; rows: UnifiedRow[]; defaultOpen: boolean }[] = [
-        { key: "all:channel", title: text.channelExtensionTools, rows: matchedChannel, defaultOpen: true },
-        { key: "all:custom", title: text.customHttpTools, rows: matchedCustom, defaultOpen: true },
-        { key: "all:plugin", title: text.pluginTools, rows: matchedPlugin, defaultOpen: true },
-        { key: "all:mcp", title: text.mcpTools, rows: matchedMCP, defaultOpen: true },
-        { key: "all:builtin", title: text.builtinTools, rows: matchedBuiltin, defaultOpen: false },
+      const sourceGroups: { key: string; title: string; rows: UnifiedRow[]; collapsible: boolean; defaultOpen: boolean }[] = [
+        { key: "all:channel", title: text.channelExtensionTools, rows: matchedChannel, collapsible: false, defaultOpen: true },
+        { key: "all:custom", title: text.customHttpTools, rows: matchedCustom, collapsible: false, defaultOpen: true },
+        { key: "all:plugin", title: text.pluginTools, rows: matchedPlugin, collapsible: false, defaultOpen: true },
+        { key: "all:mcp", title: text.mcpTools, rows: matchedMCP, collapsible: false, defaultOpen: true },
+        { key: "all:builtin", title: text.builtinTools, rows: matchedBuiltin, collapsible: true, defaultOpen: false },
       ].filter((g) => g.rows.length > 0);
 
       if (sourceGroups.length === 0) {
@@ -1154,10 +1154,10 @@ export function ToolsPanel() {
             <ToolSectionGroup
               key={group.key}
               title={group.title}
-              count={group.rows.length}
-              collapsible
-              open={isGroupOpen(group.key, group.defaultOpen)}
-              onToggle={() => toggleGroup(group.key, group.defaultOpen)}
+              count={group.collapsible ? group.rows.length : undefined}
+              collapsible={group.collapsible}
+              open={group.collapsible ? isGroupOpen(group.key, group.defaultOpen) : true}
+              onToggle={group.collapsible ? () => toggleGroup(group.key, group.defaultOpen) : undefined}
             >
               <ToolRowsList
                 rows={group.rows}
@@ -1211,7 +1211,6 @@ export function ToolsPanel() {
           </div>
         );
       }
-      const defaultOpen = totalChannelGroupCount <= 3;
       return (
         <div className="grid gap-5">
           {channelGroups.map((group) => {
@@ -1220,10 +1219,6 @@ export function ToolsPanel() {
               <ToolSectionGroup
                 key={key}
                 title={group.channelName}
-                count={group.rows.length}
-                collapsible
-                open={isGroupOpen(key, defaultOpen)}
-                onToggle={() => toggleGroup(key, defaultOpen)}
                 exemptTitle
                 badge={group.online ? undefined : <Badge tone="neutral">{text.offlineSnapshot}</Badge>}
               >
@@ -1252,7 +1247,6 @@ export function ToolsPanel() {
           </div>
         );
       }
-      const defaultOpen = totalPluginGroupCount <= 3;
       return (
         <div className="grid gap-5">
           {pluginGroups.map((group) => {
@@ -1261,10 +1255,6 @@ export function ToolsPanel() {
               <ToolSectionGroup
                 key={key}
                 title={group.pluginName}
-                count={group.rows.length}
-                collapsible
-                open={isGroupOpen(key, defaultOpen)}
-                onToggle={() => toggleGroup(key, defaultOpen)}
                 leading={<PluginIconTile name={group.pluginName} icon={group.icon} size="sm" className="size-4 rounded-[4px] [&>svg]:size-2.5" />}
                 action={
                   <button
@@ -1311,7 +1301,6 @@ export function ToolsPanel() {
           </div>
         );
       }
-      const defaultOpen = totalMCPGroupCount <= 5;
       return (
         <div className="grid gap-5">
           {mcpGroups.map((group) => {
@@ -1324,10 +1313,6 @@ export function ToolsPanel() {
               <ToolSectionGroup
                 key={key}
                 title={group.server.name}
-                count={group.rows.length}
-                collapsible
-                open={isGroupOpen(key, defaultOpen)}
-                onToggle={() => toggleGroup(key, defaultOpen)}
                 leading={<Server className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
                 badge={<Badge tone={serverScope.tone}>{serverScope.label}</Badge>}
                 action={

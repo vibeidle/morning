@@ -80,4 +80,26 @@ describe("ChannelFilterSelect", () => {
     fireEvent.click(screen.getByRole("button", { name: "清除通道筛选" }));
     expect(onClear).toHaveBeenCalledTimes(1);
   });
+
+  it("M2: selects the focused option when Tabbing to a channel option and pressing Enter", () => {
+    const onChange = vi.fn();
+    render(
+      <ChannelFilterSelect
+        value=""
+        onChange={onChange}
+        options={sampleOptions}
+        ariaLabel="按通道筛选"
+        allLabel="全部通道"
+        offlineLabel="离线"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("combobox", { name: "按通道筛选" }));
+    const listbox = screen.getByRole("listbox", { name: "按通道筛选" });
+    const telegramOption = within(listbox).getByRole("option", { name: /Telegram · 海外客户支持值班/ });
+
+    telegramOption.focus();
+    fireEvent.keyDown(telegramOption, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith("ch_tg");
+  });
 });

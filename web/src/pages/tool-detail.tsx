@@ -181,6 +181,56 @@ function parseParamsRecord(params: string): Record<string, unknown> | null {
   }
 }
 
+function fillRequiredBooleans(schema: InputSchema | undefined, params: string): string {
+  if (!schema?.properties || !schema.required?.length) return params;
+  const parsed = parseParamsRecord(params);
+  if (!parsed) return params;
+  const requiredSet = new Set(schema.required);
+  let changed = false;
+  const next = { ...parsed };
+  for (const [key, prop] of Object.entries(schema.properties)) {
+    if (requiredSet.has(key) && fieldKind(prop) === "boolean" && next[key] === undefined) {
+      next[key] = typeof prop.default === "boolean" ? prop.default : false;
+      changed = true;
+    }
+  }
+  return changed ? JSON.stringify(next, null, 2) : params;
+}
+
+function initialParamsForSchema(schema: InputSchema | undefined, rawInput?: boolean): string {
+  if (rawInput) return "";
+  return fillRequiredBooleans(schema, "{}");
+}
+
+function findFieldValidationProblem(
+  validation: Record<string, InputProblem>,
+  propKey: string,
+  propPath: string,
+): { path: string; problem: InputProblem } | undefined {
+  if (Object.hasOwn(validation, propPath)) {
+    return { path: propPath, problem: validation[propPath] };
+  }
+  if (Object.hasOwn(validation, propKey)) {
+    return { path: propKey, problem: validation[propKey] };
+  }
+  const slashKey = `/${propKey}`;
+  if (Object.hasOwn(validation, slashKey)) {
+    return { path: slashKey, problem: validation[slashKey] };
+  }
+  for (const [errPath, problem] of Object.entries(validation)) {
+    if (
+      errPath.startsWith(`${propPath}/`) ||
+      errPath.startsWith(`${slashKey}/`) ||
+      errPath.startsWith(`${propKey}/`) ||
+      errPath.startsWith(`${propKey}.`) ||
+      errPath.startsWith(`${propKey}[`)
+    ) {
+      return { path: errPath, problem };
+    }
+  }
+  return undefined;
+}
+
 function PlaygroundSchemaForm({
   schema,
   params,
@@ -243,10 +293,15 @@ function PlaygroundSchemaForm({
         const kind = fieldKind(prop);
         const currentValue = parsedRecord[key];
         const draftProblem = invalidFields[path];
-        const schemaProblem = validation[path];
-        const showSchemaError = Boolean(schemaProblem && (touched[key] || submitAttempted));
-        const activeProblem = draftProblem ?? (showSchemaError ? schemaProblem : undefined);
-        const errorText = activeProblem ? automationsText[activeProblem] : undefined;
+        const schemaMatch = findFieldValidationProblem(validation, key, path);
+        const showSchemaError = Boolean(schemaMatch && (touched[key] || submitAttempted));
+        const errorText = draftProblem
+          ? automationsText[draftProblem]
+          : showSchemaError && schemaMatch
+            ? schemaMatch.path !== path && schemaMatch.path !== key && schemaMatch.path !== `/${key}`
+              ? `${schemaMatch.path}: ${automationsText[schemaMatch.problem]}`
+              : automationsText[schemaMatch.problem]
+            : undefined;
         const labelNode = (
           <span className="font-mono text-[13px]">{key}</span>
         );
@@ -497,7 +552,7 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
   const text = useText();
   const [mode, setMode] = useState<"form" | "json">("form");
   const [formSyncVersion, setFormSyncVersion] = useState(0);
-  const [params, setParams] = useState(spec.rawInput ? "" : "{}");
+  const [params, setParams] = useState(() => initialParamsForSchema(spec.inputSchema, spec.rawInput));
   const [invalidFields, setInvalidFields] = useState<Record<string, InputProblem>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [result, setResult] = useState<RunOutputState | undefined>();
@@ -511,6 +566,7 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
     setMode(next);
     setInvalidFields({});
     if (next === "form") {
+      setParams((prev) => fillRequiredBooleans(spec.inputSchema, prev));
       setFormSyncVersion((v) => v + 1);
     }
   };

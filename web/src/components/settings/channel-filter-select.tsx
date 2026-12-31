@@ -109,7 +109,11 @@ export function ChannelFilterSelect({
       setActiveIndex(entries.length - 1);
     } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      const target = entries[clampedIndex];
+      const optionEl =
+        event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[role="option"]') : null;
+      const optionIdx = optionEl?.dataset.optionIndex ? Number(optionEl.dataset.optionIndex) : Number.NaN;
+      const targetIndex = Number.isInteger(optionIdx) && optionIdx >= 0 && optionIdx < entries.length ? optionIdx : clampedIndex;
+      const target = entries[targetIndex];
       if (target) commitSelection(target.id);
     }
   };
@@ -194,10 +198,12 @@ export function ChannelFilterSelect({
                     type="button"
                     role="option"
                     aria-selected={isSelected}
+                    data-option-index={idx}
                     onMouseEnter={() => setActiveIndex(idx)}
+                    onFocus={() => setActiveIndex(idx)}
                     onClick={() => commitSelection("")}
                     className={cn(
-                      "flex min-h-[32px] w-full items-center gap-2 rounded-control px-2 py-1 text-left text-[13px] transition-colors outline-none",
+                      "flex min-h-[32px] w-full items-center gap-2 rounded-control px-2 py-1 text-left text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       isActive ? "bg-hover text-foreground" : "text-foreground hover:bg-hover",
                     )}
                   >
@@ -214,10 +220,12 @@ export function ChannelFilterSelect({
                   type="button"
                   role="option"
                   aria-selected={isSelected}
+                  data-option-index={idx}
                   onMouseEnter={() => setActiveIndex(idx)}
+                  onFocus={() => setActiveIndex(idx)}
                   onClick={() => commitSelection(opt.id)}
                   className={cn(
-                    "flex min-h-[32px] w-full items-center gap-2 rounded-control px-2 py-1 text-left text-[13px] transition-colors outline-none",
+                    "flex min-h-[32px] w-full items-center gap-2 rounded-control px-2 py-1 text-left text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     isActive ? "bg-hover text-foreground" : "text-foreground hover:bg-hover",
                   )}
                 >
