@@ -9,7 +9,11 @@ import { Badge, LoadError, Skeleton } from "@/components/ui/display";
 import { Input } from "@/components/ui/form";
 import type { Schemas } from "@/lib/api";
 import { adminSettingsQuery } from "@/lib/admin-queries";
-import { isIncompatibleMorningVersion, parsePluginSourceInput, sameCanonicalPluginSource } from "@/lib/plugin-helpers";
+import {
+  classifyCatalogInstallMatch,
+  isIncompatibleMorningVersion,
+  parsePluginSourceInput,
+} from "@/lib/plugin-helpers";
 import { localizePluginText, localizePluginTitle, pluginCatalogQuery, pluginListQuery } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
@@ -229,14 +233,16 @@ export default function PluginsDiscoverPage() {
           <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr))]">
             {cards.map(({ entry }, idx) => {
               const installed = installedByName.get(entry.name);
-              const isSameSourceInstalled = Boolean(
-                installed &&
-                (installed.origin === "installed" || !installed.origin) &&
-                installed.source?.spec &&
-                entry.spec &&
-                sameCanonicalPluginSource(installed.source.spec, entry.spec),
-              );
-              const isCrossSourceConflict = Boolean(installed && !isSameSourceInstalled);
+              const match = classifyCatalogInstallMatch(installed, entry.spec);
+              const isSameSourceInstalled = match === "installed";
+              const isLocalOrDevInstalled = match === "local_or_dev";
+              const isCrossSourceConflict = match === "source_conflict";
+              const localOrDevBadgeLabel =
+                installed?.builtin || installed?.origin === "builtin"
+                  ? pt("OriginBuiltin")
+                  : installed?.origin === "dev"
+                    ? pt("OriginDev")
+                    : pt("DiscoverInstalledLocalBadge");
               const cardTitle = localizePluginTitle(
                 entry.title || (isSameSourceInstalled ? installed?.title : undefined) || entry.name,
                 entry.titles ?? (isSameSourceInstalled ? installed?.titles : undefined),
@@ -258,7 +264,7 @@ export default function PluginsDiscoverPage() {
                   key={entry.name}
                   type="button"
                   onClick={() => {
-                    if (isSameSourceInstalled && installed) {
+                    if ((isSameSourceInstalled || isLocalOrDevInstalled) && installed) {
                       void navigate({
                         to: "/settings/plugins/installed/$name",
                         params: { name: installed.name },
@@ -303,6 +309,11 @@ export default function PluginsDiscoverPage() {
                       {isSameSourceInstalled && (
                         <Badge tone="success" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
                           {pt("DiscoverInstalledBadge")}
+                        </Badge>
+                      )}
+                      {isLocalOrDevInstalled && (
+                        <Badge tone="neutral" className="rounded-[4px] border-0 px-1.5 py-0 text-xs font-normal">
+                          {localOrDevBadgeLabel}
                         </Badge>
                       )}
                       {isCrossSourceConflict && (

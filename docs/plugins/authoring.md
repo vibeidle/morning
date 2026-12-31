@@ -516,9 +516,11 @@ morning plugin shot my-plugin --page main --theme dark --out preview.png
 
 ### Automatic Management under `$MORNING_HOME/plugins/`
 
-morning automatically discovers every direct subdirectory under `$MORNING_HOME/plugins/` containing a regular `plugin.json` (`origin: "local"`):
+morning automatically discovers every direct subdirectory under `$MORNING_HOME/plugins/` containing a regular `plugin.json`:
 
-- Newly discovered local plugins are registered with `enabled: false` and `approvedBy: ""`—disk code is never executed silently.
+- Host-managed directories under `$MORNING_HOME/plugins/<name>/` store a dot-prefixed provenance file `.morning-meta.json` (mode `0600`, ignored by `bundleDigest`, `export`, `fork`, `/files`, and local `.git/info/exclude`). External `dev` directories are never modified.
+- When rebuilding from an empty database (stop the server before copying plugin directories), morning verifies `.morning-meta.json` (`schemaVersion`, package name match, `bundleDigest`, source grammar, and absence of a root `.git` entry): intact `installed` snapshots restore `origin: "installed"` and `source` provenance, forked `local` packages restore `forkedFrom`, and missing, tampered, or `.git`-backed directories safely register as `origin: "local"`.
+- Newly discovered or recovered plugins are always registered with `enabled: false` and `approvedBy: ""`—disk code is never executed silently and capabilities still require administrator approval.
 - Invalid or syntactically broken `plugin.json` directories are still registered with a live `loadError` so administrators can inspect files, fix them on disk (metadata refreshes automatically without restarting), or uninstall them.
 - There is no unmanaged/adopt workflow: uninstalling a managed plugin (`local` or `installed`) removes its database state and deletes `$MORNING_HOME/plugins/<name>` (use Disable to keep files). Uninstalling a `dev` mount only removes the registration and watcher without deleting your external working directory.
 

@@ -106,9 +106,13 @@ func (s *Service) clearDiscoveryWarn(dirName string) {
 }
 
 // reconcileDiskPackages automatically discovers direct subdirectories containing a regular plugin.json
-// under $MORNING_HOME/plugins/ and inserts them into plugin_packages as origin="local", enabled=false, approved_by=""
-// without touching Library or creating pools (M1).
-// When tryLock is true (ManagementList, GetPluginDetail, watcher), skips immediately if s.transitions is held.
+// under $MORNING_HOME/plugins/ and inserts them into plugin_packages as enabled=false, approved_by=""
+// without touching Library or creating pools (M1). Verified .morning-meta.json metadata restores
+// origin="installed" (with source) or forkedFrom provenance on origin="local" rows; invalid or
+// tampered metadata degrades safely to origin="local". When tryLock is false (startup Initialize),
+// it also converges .morning-meta.json for existing managed DB rows; when tryLock is true
+// (ManagementList, GetPluginDetail, watcher), it skips immediately if s.transitions is held and
+// never writes metadata to disk.
 func (s *Service) reconcileDiskPackages(ctx context.Context, tryLock bool) error {
 	if s == nil || s.store == nil || s.directory == "" {
 		return nil
@@ -192,12 +196,17 @@ func (s *Service) reconcileDiskPackages(ctx context.Context, tryLock bool) error
 		digest := ""
 		var secretKeys sqltype.JSON
 		var pinnedPages sqltype.JSON
+		origin := model.PluginOriginLocal
+		var source model.PluginSource
+		var forkedFromJSON sqltype.JSON
+		warnReason := ""
 		if b, readErr := ReadDirectory(fullPath); readErr == nil && b.Manifest.Name == dirName {
 			if encoded, encErr := sqltype.EncodeJSON(b.Manifest); encErr == nil {
 				manifestJSON = encoded
 				digest = bundleDigest(b)
 				_, secretKeys, _, _ = reconcileSecretKeys(nil, b.Manifest.ConfigSchema, sqltype.JSON{}, sqltype.JSON{})
 				pinnedPages, _ = s.defaultPinnedPagesJSON(ctx, b.Manifest.UI)
+				origin, source, forkedFromJSON, warnReason = recoverDirMeta(fullPath, dirName, digest)
 			}
 		}
 		if len(manifestJSON.Bytes()) == 0 {
@@ -210,22 +219,32 @@ func (s *Service) reconcileDiskPackages(ctx context.Context, tryLock bool) error
 			Name:            dirName,
 			Epoch:           uuid.NewV7().String(),
 			Enabled:         false,
-			Origin:          model.PluginOriginLocal,
+			Origin:          origin,
 			Manifest:        manifestJSON,
 			Digest:          digest,
 			PinnedPagesJSON: pinnedPages,
 			SecretKeysJSON:  secretKeys,
+			ForkedFromJSON:  forkedFromJSON,
+			Source:          source,
 			CreatedAt:       now,
 			UpdatedAt:       now,
 		}
+		var inserted bool
 		if insertErr := s.store.WorkspaceWrite(ctx, func(tx *db.WorkspaceTx) error {
-			_, err := tx.InsertDiscoveredLocalPlugin(row)
+			var err error
+			inserted, err = tx.InsertDiscoveredLocalPlugin(row)
 			return err
 		}); insertErr != nil {
 			xlog.WithError(zerolog.Ctx(ctx).Warn(), insertErr).Str("plugin", dirName).Msg("Auto-register discovered local plugin failed")
 			continue
 		}
+		if inserted && warnReason != "" {
+			zerolog.Ctx(ctx).Warn().Str("plugin", dirName).Str("reason", warnReason).Msg("Degraded discovered plugin directory to local due to invalid .morning-meta.json")
+		}
 		existingNames[dirName] = true
+	}
+	if !tryLock {
+		s.convergeDirMetas(ctx, rows, reservedBuiltins, devDirs)
 	}
 	s.checkActiveServicesForDigestDrift(ctx)
 	return nil

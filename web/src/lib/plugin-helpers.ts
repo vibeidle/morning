@@ -431,6 +431,34 @@ export function sameCanonicalPluginSource(a: string, b: string): boolean {
   return canonicalPluginSourceKey(a) === canonicalPluginSourceKey(b);
 }
 
+export type CatalogInstallMatch = "none" | "installed" | "local_or_dev" | "source_conflict";
+
+/**
+ * Classifies how an installed plugin matches a catalog/collection candidate spec.
+ * Checks builtin/local/dev/untracked-source BEFORE sameCanonicalPluginSource because
+ * sameCanonicalPluginSource("", "") returns true.
+ */
+export function classifyCatalogInstallMatch(
+  installed: Pick<PluginPackage, "origin" | "builtin" | "source"> | undefined,
+  candidateSpec: string | undefined,
+): CatalogInstallMatch {
+  if (!installed) return "none";
+  if (
+    installed.builtin ||
+    installed.origin === "builtin" ||
+    installed.origin === "local" ||
+    installed.origin === "dev" ||
+    !installed.source?.spec?.trim()
+  ) {
+    return "local_or_dev";
+  }
+  const candidate = candidateSpec?.trim() ?? "";
+  if (candidate && sameCanonicalPluginSource(installed.source.spec, candidate)) {
+    return "installed";
+  }
+  return "source_conflict";
+}
+
 export function specBaseOf(spec: string, kind?: PluginSourceKind): string {
   const trimmed = spec.trim();
   const effectiveKind = kind ?? (/^npm:/i.test(trimmed) ? "npm" : "https");
