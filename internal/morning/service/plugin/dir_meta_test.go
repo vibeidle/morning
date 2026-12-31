@@ -1015,3 +1015,93 @@ func TestDirMetaM2_LongHTTPSourceForkRecovery(t *testing.T) {
 		}
 	})
 }
+
+func TestDirMetaM2_RevisionLengthBoundary(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
+		f := setup(t, handle)
+		pluginsDir := f.service.directory
+
+		ver2048 := "1.2.3+" + strings.Repeat("x", 2042)
+		ver2049 := "1.2.3+" + strings.Repeat("x", 2043)
+		if len(ver2048) != 2048 || len(ver2049) != 2049 {
+			t.Fatalf("unexpected test version lengths: %d %d", len(ver2048), len(ver2049))
+		}
+
+		b2048 := makeSkillBundle("rev-2048", ver2048, "Revision 2048")
+		b2049 := makeSkillBundle("rev-2049", ver2049, "Revision 2049")
+		tar2048 := buildTestTarGz(t, "", b2048, 0)
+		tar2049 := buildTestTarGz(t, "", b2049, 0)
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/r2048.tar.gz":
+				_, _ = w.Write(tar2048)
+			case "/r2049.tar.gz":
+				_, _ = w.Write(tar2049)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		tr := newPluginHTTPTransport()
+		tr.Proxy = nil
+		f.service.sources = sourceResolver{githubAPI: srv.URL, githubArchive: srv.URL, githubWeb: srv.URL, transport: tr}
+
+		url2048 := srv.URL + "/r2048.tar.gz"
+		url2049 := srv.URL + "/r2049.tar.gz"
+		if _, err := f.service.InstallSource(f.ctx, url2048); err != nil {
+			t.Fatalf("InstallSource(rev-2048): %v", err)
+		}
+		if _, err := f.service.InstallSource(f.ctx, url2049); err != nil {
+			t.Fatalf("InstallSource(rev-2049): %v", err)
+		}
+
+		verifyRecovery := func(phase string) {
+			t.Helper()
+			freshHandle := databasetest.Open(t, handle.Backend())
+			fresh := setupAtDir(t, freshHandle, pluginsDir)
+			var logBuf bytes.Buffer
+			logCtx := zerolog.New(&logBuf).WithContext(fresh.ctx)
+			if err := fresh.service.Initialize(logCtx); err != nil {
+				t.Fatalf("%s fresh Initialize: %v", phase, err)
+			}
+
+			rec2048, err := fresh.store.PluginPackage(fresh.ctx, "rev-2048")
+			if err != nil {
+				t.Fatalf("%s rev-2048 lookup: %v", phase, err)
+			}
+			if rec2048.Origin != model.PluginOriginInstalled || rec2048.Enabled || rec2048.Source.Spec != url2048 || rec2048.Source.Revision != ver2048 {
+				t.Fatalf("%s rev-2048 mismatch: origin=%q enabled=%v spec=%q revLen=%d", phase, rec2048.Origin, rec2048.Enabled, rec2048.Source.Spec, len(rec2048.Source.Revision))
+			}
+
+			rec2049, err := fresh.store.PluginPackage(fresh.ctx, "rev-2049")
+			if err != nil {
+				t.Fatalf("%s rev-2049 lookup: %v", phase, err)
+			}
+			if rec2049.Origin != model.PluginOriginLocal || rec2049.Enabled || rec2049.Source.Spec != "" || rec2049.Source.Revision != "" {
+				t.Fatalf("%s rev-2049 must degrade to disabled local with empty source, got origin=%q enabled=%v source=%+v", phase, rec2049.Origin, rec2049.Enabled, rec2049.Source)
+			}
+			logs := logBuf.String()
+			if !strings.Contains(logs, `"plugin":"rev-2049"`) || !strings.Contains(logs, `"reason":"invalid_source"`) {
+				t.Fatalf("%s rev-2049 expected invalid_source warn log, got:\n%s", phase, logs)
+			}
+		}
+
+		verifyRecovery("initial-publish")
+
+		for _, name := range []string{"rev-2048", "rev-2049"} {
+			if err := os.Remove(filepath.Join(pluginsDir, name, ".morning-meta.json")); err != nil {
+				t.Fatalf("remove meta %s: %v", name, err)
+			}
+		}
+		restarted := setupAtDir(t, handle, pluginsDir)
+		if err := restarted.service.Initialize(restarted.ctx); err != nil {
+			t.Fatalf("restarted Initialize backfill: %v", err)
+		}
+		assertMetaMode0600(t, filepath.Join(pluginsDir, "rev-2048"))
+		assertMetaMode0600(t, filepath.Join(pluginsDir, "rev-2049"))
+
+		verifyRecovery("startup-convergence")
+	})
+}

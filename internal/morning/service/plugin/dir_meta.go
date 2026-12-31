@@ -86,17 +86,15 @@ func dirMetaForRow(row model.PluginPackage, digest string) (dirMeta, bool) {
 			Digest:        digest,
 		}
 		if row.Source.Spec != "" {
-			if _, pErr := parseSource(row.Source.Spec); pErr == nil && validDirMetaText(row.Source.Revision) && validDirMetaText(row.Source.Integrity) {
-				src := &dirMetaSource{
-					Spec:      row.Source.Spec,
-					Revision:  row.Source.Revision,
-					Integrity: row.Source.Integrity,
-				}
-				if !row.Source.InstalledAt.IsZero() {
-					src.InstalledAt = sqltype.NormalizeTime(row.Source.InstalledAt)
-				}
-				meta.Source = src
+			src := &dirMetaSource{
+				Spec:      row.Source.Spec,
+				Revision:  row.Source.Revision,
+				Integrity: row.Source.Integrity,
 			}
+			if !row.Source.InstalledAt.IsZero() {
+				src.InstalledAt = sqltype.NormalizeTime(row.Source.InstalledAt)
+			}
+			meta.Source = src
 		}
 		return meta, true
 	case model.PluginOriginLocal:
