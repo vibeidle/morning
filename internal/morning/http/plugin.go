@@ -307,6 +307,13 @@ type PluginToolResp struct {
 	RedactInput  bool              `json:"redactInput"`
 }
 
+func normalizeVisibilityOverrideResp(override string) string {
+	if override == model.PluginVisibilityAdmin {
+		return model.PluginVisibilityAdmin
+	}
+	return ""
+}
+
 func pluginSummaryToResp(row model.PluginSummary) PluginResp {
 	tools := make([]PluginToolResp, 0, len(row.Tools))
 	for _, t := range row.Tools {
@@ -348,7 +355,7 @@ func pluginSummaryToResp(row model.PluginSummary) PluginResp {
 		Permissions:        row.Permissions,
 		RiskLevel:          row.RiskLevel,
 		Visibility:         row.Visibility,
-		VisibilityOverride: row.VisibilityOverride,
+		VisibilityOverride: normalizeVisibilityOverrideResp(row.VisibilityOverride),
 		AutoUpdatePolicy:   row.AutoUpdatePolicy,
 		Origin:             row.Origin,
 		DevDirectory:       row.DevDirectory,

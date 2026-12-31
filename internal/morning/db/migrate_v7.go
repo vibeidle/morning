@@ -255,7 +255,7 @@ func (s *Store) dropLegacyWorkspaceAutoIndexes(ctx context.Context, schemaName s
 //   - renames kv_store key people_groups_workspace_refs_v1 -> people_groups_library_refs_v1
 //   - rewrites workspace:// -> library:// in bots, automations, and library_nodes documents
 //   - migrates plugin settings replacementOrder["workspace"] -> "library" (merging & deduplicating)
-//   - migrates plugin_packages visibility_override and approved_capabilities_json.visibility "workspace" -> "all"
+//   - normalizes plugin_packages visibility_override "workspace" -> "" and migrates approved_capabilities_json.visibility "workspace" -> "all"
 func (s *Store) postMigrateV7(ctx context.Context) error {
 	done, err := s.migrationDone(ctx, settingV7WorkspaceToLibraryMigrated)
 	if err != nil {
@@ -457,7 +457,7 @@ func migratePluginVisibilityTx(tx *gorm.DB, now time.Time) error {
 	if err := tx.Model(&model.PluginPackage{}).
 		Where("visibility_override = ?", "workspace").
 		Updates(map[string]any{
-			"visibility_override": model.PluginVisibilityAll,
+			"visibility_override": "",
 			"updated_at":          now,
 		}).Error; err != nil {
 		return err

@@ -15,6 +15,8 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/rs/zerolog"
+
 	"github.com/vibeidle/morning/internal/base/auth"
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/morning/db"
@@ -22,6 +24,7 @@ import (
 	"github.com/vibeidle/morning/pkg/database/sqltype"
 	"github.com/vibeidle/morning/pkg/errors"
 	"github.com/vibeidle/morning/pkg/id"
+	"github.com/vibeidle/morning/pkg/xlog"
 )
 
 type boardDocument struct {
@@ -1585,4 +1588,223 @@ func (s *Service) MigrateLegacyDashboard(ctx context.Context, nodeID base.Librar
 		UIDigest:     uiSnap.digest,
 		NeedsConfig:  needsConfig,
 	}, nil
+}
+
+func isDeclarativeBoardOnlyManifest(m model.PluginManifest) bool {
+	if len(m.Permissions) > 0 || m.HasBackendCapabilities() || len(m.Skills) > 0 || len(m.Templates) > 0 {
+		return false
+	}
+	if m.UI == nil || len(m.UI.Panels) > 0 || len(m.UI.Actions) > 0 || len(m.UI.Pages) == 0 {
+		return false
+	}
+	for _, p := range m.UI.Pages {
+		if strings.TrimSpace(p.Board) == "" || strings.TrimSpace(p.Entry) != "" || strings.TrimSpace(p.Replaces) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func rewriteLegacyBoardManifestVisibility(raw []byte) ([]byte, bool, error) {
+	var doc map[string]jsontext.Value
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return nil, false, err
+	}
+	rawVis, ok := doc["visibility"]
+	if !ok || len(rawVis) == 0 {
+		return nil, false, nil
+	}
+	var vis string
+	if err := json.Unmarshal(rawVis, &vis); err != nil || vis != "workspace" {
+		return nil, false, nil
+	}
+	encodedVis, err := json.Marshal(model.PluginVisibilityAll)
+	if err != nil {
+		return nil, false, err
+	}
+	doc["visibility"] = encodedVis
+	encoded, err := json.Marshal(doc, jsontext.WithIndent("  "), json.Deterministic(true))
+	if err != nil {
+		return nil, false, err
+	}
+	return append(encoded, '\n'), true, nil
+}
+
+func overwriteFileAtomic(targetPath string, data []byte) error {
+	dir := filepath.Dir(targetPath)
+	tmp, err := os.CreateTemp(dir, ".plugin-upgrade-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
+}
+
+// upgradeLegacyBoardPlugins migrates host-generated declarative board plugins created under
+// schema v6 (origin=local, declarative board-only pages, visibility="workspace") to "all"
+// across disk plugin.json and persisted DB manifest/digest/approval records during startup.
+func (s *Service) upgradeLegacyBoardPlugins(ctx context.Context) error {
+	if s.store == nil {
+		return nil
+	}
+	s.transitions.Lock()
+	defer s.transitions.Unlock()
+
+	rows, err := s.packages(ctx)
+	if err != nil {
+		return err
+	}
+	_, reserved, _, err := s.builtins()
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.Builtin || row.EffectiveOrigin() != model.PluginOriginLocal || row.DevDirectory != "" {
+			continue
+		}
+		var dbManifest model.PluginManifest
+		dbNeedsUpgrade := false
+		if len(row.Manifest.Bytes()) > 0 {
+			if decErr := json.Unmarshal(row.Manifest.Bytes(), &dbManifest); decErr == nil &&
+				dbManifest.Visibility == "workspace" &&
+				isDeclarativeBoardOnlyManifest(dbManifest) {
+				dbNeedsUpgrade = true
+			}
+		}
+
+		pkgDir := ""
+		manifestPath := ""
+		var diskRaw []byte
+		diskExists := false
+		diskNeedsUpgrade := false
+		if s.directory != "" {
+			pkgDir = filepath.Join(s.directory, row.Name)
+			manifestPath = filepath.Join(pkgDir, "plugin.json")
+			if raw, readErr := os.ReadFile(manifestPath); readErr == nil {
+				diskExists = true
+				diskRaw = raw
+				var diskManifest model.PluginManifest
+				if decErr := json.Unmarshal(raw, &diskManifest); decErr == nil &&
+					diskManifest.Visibility == "workspace" &&
+					isDeclarativeBoardOnlyManifest(diskManifest) {
+					diskNeedsUpgrade = true
+				}
+			}
+		}
+		if !dbNeedsUpgrade && !diskNeedsUpgrade {
+			continue
+		}
+
+		if diskNeedsUpgrade {
+			rewritten, changed, rwErr := rewriteLegacyBoardManifestVisibility(diskRaw)
+			if rwErr != nil {
+				xlog.WithError(zerolog.Ctx(ctx).Warn(), rwErr).Str("plugin", row.Name).Msg("Upgrade legacy board plugin.json failed")
+				continue
+			}
+			if changed {
+				if err := overwriteFileAtomic(manifestPath, rewritten); err != nil {
+					xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Str("plugin", row.Name).Msg("Write upgraded legacy board plugin.json failed")
+					continue
+				}
+			}
+		}
+
+		if diskExists {
+			b, readErr := ReadDirectory(pkgDir)
+			if readErr != nil || b.Manifest.Name != row.Name {
+				continue
+			}
+			if valErr := s.validatePackage(ctx, b, ""); valErr != nil {
+				xlog.WithError(zerolog.Ctx(ctx).Warn(), valErr).Str("plugin", row.Name).Msg("Validate upgraded legacy board plugin failed")
+				continue
+			}
+			digest := bundleDigest(b)
+			manifestJSON, encErr := sqltype.EncodeJSON(b.Manifest)
+			if encErr != nil {
+				continue
+			}
+			if err := s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
+				persisted, pErr := tx.PluginPackage(row.Name)
+				if pErr != nil {
+					return pErr
+				}
+				if persisted.Enabled {
+					if err := tx.ReloadPlugin(persisted, b, digest, reserved); err != nil {
+						return err
+					}
+				} else {
+					if err := tx.RefreshDisabledPluginMetadata(persisted.Name, manifestJSON, digest); err != nil {
+						return err
+					}
+				}
+				if persisted.ApprovedBy != "" && len(persisted.ApprovedCapabilitiesJSON.Bytes()) > 0 {
+					if approved, decErr := persisted.ApprovedCapabilitiesJSON.Decode[model.PluginApprovedCapabilities](); decErr == nil && approved.Visibility == "workspace" {
+						approved.Visibility = model.PluginVisibilityAll
+						approvedJSON, encErr := sqltype.EncodeJSON(approved)
+						if encErr != nil {
+							return encErr
+						}
+						if err := tx.SavePluginApproval(persisted.Name, persisted.ApprovedBy, approvedJSON, manifestJSON, digest, "", persisted.Enabled); err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			}); err != nil {
+				xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Str("plugin", row.Name).Msg("Persist upgraded legacy board plugin failed")
+				continue
+			}
+			s.evictBundle(row.Name)
+			continue
+		}
+
+		if dbNeedsUpgrade {
+			rewritten, changed, rwErr := rewriteLegacyBoardManifestVisibility(row.Manifest.Bytes())
+			if rwErr != nil || !changed {
+				continue
+			}
+			parsed, parseErr := sqltype.ParseJSON(rewritten)
+			if parseErr != nil {
+				continue
+			}
+			_ = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
+				persisted, pErr := tx.PluginPackage(row.Name)
+				if pErr != nil {
+					return pErr
+				}
+				if !persisted.Enabled {
+					return tx.RefreshDisabledPluginMetadata(persisted.Name, parsed, persisted.Digest)
+				}
+				persisted.Manifest = parsed
+				persisted.UpdatedAt = sqltype.NormalizeTime(time.Now())
+				return tx.SavePlugin(persisted, model.PluginBundle{}, reserved)
+			})
+			s.evictBundle(row.Name)
+		}
+	}
+	return nil
 }

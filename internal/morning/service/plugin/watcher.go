@@ -464,8 +464,10 @@ func (s *Service) syncWatchedPackage(ctx context.Context, name string, sig dirSi
 		var writeErr error
 		if len(b.Manifest.Templates) == 0 {
 			writeErr = s.store.LibraryWrite(ctx, func(tx *db.LibraryTx) error {
-				if _, err := installedPool(tx, row, false); err != nil {
-					return err
+				if packageRequiresPool(row, b.Manifest) {
+					if _, err := installedPool(tx, row, false); err != nil {
+						return err
+					}
 				}
 				return reloadDB(tx)
 			})

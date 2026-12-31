@@ -287,7 +287,7 @@ func (s *Service) handleGetPluginDetail(c *gin.Context) {
 		Permissions:        summary.Permissions,
 		RiskLevel:          summary.RiskLevel,
 		Visibility:         summary.Visibility,
-		VisibilityOverride: summary.VisibilityOverride,
+		VisibilityOverride: normalizeVisibilityOverrideResp(summary.VisibilityOverride),
 		AutoUpdatePolicy:   summary.AutoUpdatePolicy,
 		Origin:             summary.Origin,
 		DevDirectory:       summary.DevDirectory,

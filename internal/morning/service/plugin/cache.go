@@ -409,8 +409,10 @@ func (s *Service) reloadDevPackage(ctx context.Context, row model.PluginPackage)
 			}
 			if len(b.Manifest.Templates) == 0 {
 				err = s.store.LibraryWrite(reloadCtx, func(tx *db.LibraryTx) error {
-					if _, err := installedPool(tx, latestRow, false); err != nil {
-						return err
+					if packageRequiresPool(latestRow, b.Manifest) {
+						if _, err := installedPool(tx, latestRow, false); err != nil {
+							return err
+						}
 					}
 					return reloadAndReconcile(tx)
 				})

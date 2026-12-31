@@ -330,6 +330,9 @@ func (s *Service) Initialize(ctx context.Context) error {
 	if err := s.cleanupRemovedBuiltins(ctx); err != nil {
 		return err
 	}
+	if err := s.upgradeLegacyBoardPlugins(ctx); err != nil {
+		return err
+	}
 	if err := s.reconcileDiskPackages(ctx, false); err != nil {
 		return err
 	}

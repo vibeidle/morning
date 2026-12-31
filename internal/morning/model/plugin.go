@@ -1042,6 +1042,14 @@ func (p PluginPackage) EffectiveAutoUpdatePolicy() string {
 	}
 }
 
+// EffectiveVisibilityOverride returns the normalized host visibility tightening override ("" | "admin").
+func (p PluginPackage) EffectiveVisibilityOverride() string {
+	if p.VisibilityOverride == PluginVisibilityAdmin {
+		return PluginVisibilityAdmin
+	}
+	return ""
+}
+
 // EffectiveVisibility returns the runtime visibility tier accounting for host visibility_override and capability approval.
 func (p PluginPackage) EffectiveVisibility(m PluginManifest) string {
 	if p.VisibilityOverride == PluginVisibilityAdmin {

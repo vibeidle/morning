@@ -168,7 +168,7 @@ func (s *Service) UpdatePluginPreferences(ctx context.Context, name string, in m
 		}
 		nextAutoUpdate = v
 	}
-	nextVisOverride := row.VisibilityOverride
+	nextVisOverride := row.EffectiveVisibilityOverride()
 	if in.VisibilityOverride != nil {
 		v := strings.TrimSpace(*in.VisibilityOverride)
 		switch v {

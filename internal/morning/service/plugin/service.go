@@ -1097,7 +1097,7 @@ func (s *Service) buildPluginSummary(ctx context.Context, row model.PluginPackag
 		Permissions:        b.Manifest.SortedPermissions(),
 		RiskLevel:          b.Manifest.RiskLevel(),
 		Visibility:         row.EffectiveVisibility(b.Manifest),
-		VisibilityOverride: row.VisibilityOverride,
+		VisibilityOverride: row.EffectiveVisibilityOverride(),
 		AutoUpdatePolicy:   row.EffectiveAutoUpdatePolicy(),
 		Origin:             row.EffectiveOrigin(),
 		DevDirectory:       devDir,

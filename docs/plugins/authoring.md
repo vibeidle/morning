@@ -139,7 +139,7 @@ Package-relative `.data` table schema JSON files initialized automatically under
   - String shorthand (`"ui/server.ts"`) or object (`{ "entry": "ui/server.ts", "handlers": { ... } }`).
   - Must export at least one **named function** (`export function getStatus(...) {}` or hyphenated `export { fn as "channel-prepare" }`).
   - **`export *` is forbidden**, and `"default"` is not callable as a handler.
-  - Optional `handlers.<name>` metadata: `description`, `readOnly`, `viewerCallable` (explicitly allows non-admin viewers on `workspace`-visible plugins), `inputSchema`, `outputSchema`, `redactInput`.
+  - Optional `handlers.<name>` metadata: `description`, `readOnly`, `viewerCallable` (explicitly allows non-admin viewers on `all`-visible plugins), `inputSchema`, `outputSchema`, `redactInput`.
 
 ## 4. Validatable Examples
 
