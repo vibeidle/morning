@@ -763,7 +763,14 @@ it("M2: clicking Cancel on a dirty edit form prompts confirmation, keeps draft o
   }
 });
 
-it("M3: a delayed Preview enable/disable PUT resolving after entering Edit and typing does not wipe unsaved edits", async () => {
+it.each([
+  { label: "enable->disable", initialDisabled: false, toggledDisabled: true, expectedCheckedState: "unchecked" },
+  { label: "disable->enable", initialDisabled: true, toggledDisabled: false, expectedCheckedState: "checked" },
+])("M3 ($label): delayed Preview toggle PUT preserves unsaved body draft and submits updated disabled state on Save", async ({
+  initialDisabled,
+  toggledDisabled,
+  expectedCheckedState,
+}) => {
   const initialSkill: Skill = {
     id: "reply_style",
     name: "回复风格",
@@ -771,22 +778,33 @@ it("M3: a delayed Preview enable/disable PUT resolving after entering Edit and t
     content: "# 原正文",
     source: "user",
     readOnly: false,
-    disabled: false,
+    disabled: initialDisabled,
     overridden: false,
     updatedAt: "2026-12-13T08:00:00Z",
   };
   let resolveTogglePut: ((value: unknown) => void) | undefined;
   let currentSkill = initialSkill;
+  let putCalls = 0;
+  const savedPayloads: unknown[] = [];
   vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
     if (path === "/api/v1/skills/{id}") return reply(currentSkill);
     return reply({ items: [currentSkill], pagination: {} });
   });
-  vi.spyOn(client, "PUT").mockImplementation(
-    () =>
-      new Promise((resolve) => {
+  vi.spyOn(client, "PUT").mockImplementation(((_path: string, init?: { body?: Record<string, unknown> }) => {
+    putCalls += 1;
+    if (putCalls === 1) {
+      return new Promise((resolve) => {
         resolveTogglePut = resolve;
-      }) as never,
-  );
+      });
+    }
+    savedPayloads.push(init?.body);
+    currentSkill = {
+      ...currentSkill,
+      ...(init?.body ?? {}),
+      updatedAt: "2026-12-13T08:10:00Z",
+    };
+    return Promise.resolve(reply(currentSkill));
+  }) as never);
 
   const { query } = mountSkillsRouter("/ai/skills/reply_style");
   try {
@@ -802,7 +820,7 @@ it("M3: a delayed Preview enable/disable PUT resolving after entering Edit and t
 
     currentSkill = {
       ...initialSkill,
-      disabled: true,
+      disabled: toggledDisabled,
       updatedAt: "2026-12-13T08:05:00Z",
     };
     resolveTogglePut!(reply(currentSkill));
@@ -811,6 +829,20 @@ it("M3: a delayed Preview enable/disable PUT resolving after entering Edit and t
     expect((screen.getByRole("textbox", { name: skillsChinese.content }) as HTMLTextAreaElement).value).toBe(
       "# 用户正在输入的未保存正文",
     );
+
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.save }));
+    await waitFor(() => expect(savedPayloads).toHaveLength(1));
+    expect(savedPayloads[0]).toEqual({
+      name: "回复风格",
+      description: "保持简洁",
+      content: "# 用户正在输入的未保存正文",
+      disabled: toggledDisabled,
+    });
+
+    const previewSwitch = await screen.findByRole("switch", {
+      name: formatMessage(skillsChinese.toggleSkill, { name: "回复风格" }),
+    });
+    expect(previewSwitch.getAttribute("data-state")).toBe(expectedCheckedState);
   } finally {
     query.clear();
   }

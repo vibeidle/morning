@@ -121,26 +121,31 @@ function SkillFormView({
       disabled !== baseline.disabled
     : Boolean(id.trim() || name.trim() || description.trim() || content.trim());
 
-  if (editing && skill && !dirty) {
+  if (editing && skill) {
     const serverName = skill.name ?? "";
     const serverDescription = skill.description ?? "";
     const serverContent = skill.content ?? "";
     const serverDisabled = Boolean(skill.disabled);
-    if (
-      serverName !== baseline.name ||
-      serverDescription !== baseline.description ||
-      serverContent !== baseline.content ||
-      serverDisabled !== baseline.disabled
-    ) {
-      setBaseline({
-        name: serverName,
-        description: serverDescription,
-        content: serverContent,
-        disabled: serverDisabled,
-      });
-      setName(serverName);
-      setDescription(serverDescription);
-      setContent(serverContent);
+    if (!dirty) {
+      if (
+        serverName !== baseline.name ||
+        serverDescription !== baseline.description ||
+        serverContent !== baseline.content ||
+        serverDisabled !== baseline.disabled
+      ) {
+        setBaseline({
+          name: serverName,
+          description: serverDescription,
+          content: serverContent,
+          disabled: serverDisabled,
+        });
+        setName(serverName);
+        setDescription(serverDescription);
+        setContent(serverContent);
+        setDisabled(serverDisabled);
+      }
+    } else if (disabled === baseline.disabled && serverDisabled !== baseline.disabled) {
+      setBaseline((prev) => ({ ...prev, disabled: serverDisabled }));
       setDisabled(serverDisabled);
     }
   }
