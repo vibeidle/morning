@@ -187,10 +187,11 @@ export function SkillsPanel() {
   }, [router]);
 
   const openSkillDetail = useCallback(
-    (skillID: string) => {
+    (skillID: string, edit = false) => {
       void router?.navigate({
         to: "/ai/skills/$skillID",
         params: { skillID },
+        search: edit ? { edit: "1" } : {},
       });
     },
     [router],
@@ -467,7 +468,7 @@ export function SkillsPanel() {
                         <button
                           type="button"
                           className="block max-w-full truncate text-left font-medium text-foreground hover:underline"
-                          aria-label={formatMessage(s.readOnly ? text.viewRow : text.editRow, { name: s.name })}
+                          aria-label={formatMessage(text.viewRow, { name: s.name })}
                           title={s.name}
                           onClick={() => openSkillDetail(s.id)}
                         >
@@ -516,7 +517,7 @@ export function SkillsPanel() {
                           </>
                         ) : (
                           <>
-                            <DropdownMenuItem onSelect={() => openSkillDetail(s.id)}>
+                            <DropdownMenuItem onSelect={() => openSkillDetail(s.id, true)}>
                               <Pencil />{text.editAction}
                             </DropdownMenuItem>
                             {s.source === "builtin" ? (
@@ -575,7 +576,7 @@ export function SkillsPanel() {
           toast.success(pt("DetachDoneToast"), {
             action: {
               label: pt("DetachEditAction"),
-              onClick: () => openSkillDetail(res.skill.id),
+              onClick: () => openSkillDetail(res.skill.id, true),
             },
           });
         }}

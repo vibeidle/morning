@@ -8,6 +8,7 @@ import { channelsText } from "@/locales/channels";
 import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
 import { settingsLeaf } from "@/components/settings/settings-context";
+import { channelPlatformActions } from "@/components/channel/channel-platform-actions";
 import { createAppRouter } from "./router";
 
 const chatPageMounts = vi.fn();
@@ -354,6 +355,16 @@ it("redirects legacy /outbox attention and sending query params in router before
     expect(router.state.location.pathname).toBe(expectedPath);
     expect(router.state.location.search).toMatchObject(expectedSearch);
   }
+});
+
+it("routes the Channel overflow menu Tools action directly to /ai/tools?channel=<channelID>", () => {
+  const actions = channelPlatformActions("ch_demo", undefined, { isAdmin: true });
+  const toolsAction = actions.find((a) => a.label === channelsText.tools);
+  expect(toolsAction).toBeTruthy();
+  expect(toolsAction && "link" in toolsAction ? toolsAction.link : undefined).toEqual({
+    to: "/ai/tools",
+    search: { channel: "ch_demo" },
+  });
 });
 
 it("maps /channels/$channelID/info to the Settings channels leaf and renders under SettingsShell for admins and non-admin API keys", async () => {

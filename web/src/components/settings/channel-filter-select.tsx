@@ -3,6 +3,7 @@ import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } 
 import { ChannelIcon, type ChannelIconSpec } from "@/components/channel-icon";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { cn } from "@/lib/utils";
+import { useLocale } from "@/locales/runtime";
 import { shared } from "@/locales/shared";
 
 /** ChannelFilterOption describes one selectable channel row inside ChannelFilterSelect. */
@@ -31,6 +32,7 @@ export function ChannelFilterSelect({
   allLabel,
   allowAll = true,
   searchPlaceholder,
+  emptyLabel,
   offlineLabel,
   className,
 }: {
@@ -41,9 +43,11 @@ export function ChannelFilterSelect({
   allLabel: string;
   allowAll?: boolean;
   searchPlaceholder?: string;
+  emptyLabel?: string;
   offlineLabel?: string;
   className?: string;
 }) {
+  useLocale();
   const listboxID = useId();
   const searchRef = useRef<HTMLInputElement>(null);
   const listboxRef = useRef<HTMLDivElement>(null);
@@ -58,6 +62,7 @@ export function ChannelFilterSelect({
   );
 
   const resolvedSearchPlaceholder = searchPlaceholder ?? shared.search;
+  const resolvedEmptyLabel = emptyLabel ?? shared.noMatchingChannels;
   const resolvedOfflineLabel = offlineLabel ?? shared.statusOffline;
 
   const entries = useMemo<ListEntry[]>(() => {
@@ -198,7 +203,7 @@ export function ChannelFilterSelect({
         >
           {entries.length === 0 ? (
             <div className="px-2.5 py-4 text-center text-xs text-muted-foreground">
-              {allLabel}
+              {resolvedEmptyLabel}
             </div>
           ) : (
             entries.map((entry, idx) => {

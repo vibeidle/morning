@@ -152,6 +152,7 @@ export const toolsEnglish = {
   rawInputLabel: "Arguments",
   rawInputHint: "This tool accepts plain text arguments.",
   runRecordedHint: "Arguments and results are recorded in the call log.",
+  runOnceHint: "Runs once and returns the live result without automatic retries.",
 };
 
 export const toolsChinese: typeof toolsEnglish = {
@@ -308,4 +309,5 @@ export const toolsChinese: typeof toolsEnglish = {
   rawInputLabel: "参数",
   rawInputHint: "此工具接收纯文本参数。",
   runRecordedHint: "参数和结果会记录在工具调用日志中。",
+  runOnceHint: "只执行一次并返回实时结果，不自动重试。",
 };

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { chooseLocale } from "@/locales/locale-state";
 import { ChannelFilterChipStrip, ChannelFilterSelect, type ChannelFilterOption } from "./channel-filter-select";
 
 vi.hoisted(() => {
@@ -126,5 +127,40 @@ describe("ChannelFilterSelect", () => {
     expect(document.activeElement).toBe(telegramOption);
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Enter" });
     expect(onChange).toHaveBeenCalledWith("ch_tg");
+  });
+
+  it("C8: shows 'No matching channels' / '没有匹配的通道' instead of allLabel when search yields zero matches", () => {
+    chooseLocale("zh-Hans");
+    const { rerender } = render(
+      <ChannelFilterSelect
+        value=""
+        onChange={vi.fn()}
+        options={sampleOptions}
+        ariaLabel="按通道筛选"
+        allLabel="全部通道"
+        offlineLabel="离线"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("combobox", { name: "按通道筛选" }));
+    const searchInput = screen.getByRole("textbox", { name: /搜索/i });
+    fireEvent.change(searchInput, { target: { value: "does-not-exist" } });
+
+    const listbox = screen.getByRole("listbox", { name: "按通道筛选" });
+    expect(within(listbox).getByText("没有匹配的通道")).toBeTruthy();
+    expect(within(listbox).queryByText("全部通道")).toBeNull();
+
+    chooseLocale("en");
+    rerender(
+      <ChannelFilterSelect
+        value=""
+        onChange={vi.fn()}
+        options={sampleOptions}
+        ariaLabel="Filter by channel"
+        allLabel="All channels"
+        offlineLabel="Offline"
+      />,
+    );
+    expect(within(screen.getByRole("listbox", { name: "Filter by channel" })).getByText("No matching channels")).toBeTruthy();
   });
 });

@@ -1290,4 +1290,80 @@ describe("Wave M-2: DetailVersionsTab GitHub release pin/unlock, explicit branch
       vi.restoreAllMocks();
     }
   });
+
+  it("C2: shows auto-update pause notice in rollback confirmation dialog and omits it on tracking channel upgrade", async () => {
+    chooseLocale("zh-Hans");
+    const detail = makeBaseDetail({
+      name: "acme-plugin",
+      title: "Acme",
+      version: "2.0.0",
+      permissions: [],
+      riskLevel: "declarative",
+      source: { spec: "npm:acme-plugin@latest", revision: "2.0.0", installedAt: "2026-12-20T00:00:00Z" },
+    });
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/plugins/{name}/versions") {
+        return ok({
+          name: "acme-plugin",
+          supportsVersions: true,
+          currentVersion: "2.0.0",
+          currentRevision: "2.0.0",
+          tracking: "latest",
+          pinned: false,
+          sourceKind: "npm",
+          channels: { latest: "2.1.0" },
+          versions: [
+            { version: "2.1.0", current: false, channels: ["latest"], publishedAt: "2026-12-30T00:00:00Z" },
+            { version: "2.0.0", current: true, publishedAt: "2026-12-20T00:00:00Z" },
+            { version: "1.9.0", current: false, publishedAt: "2026-12-10T00:00:00Z" },
+          ],
+        });
+      }
+      return ok({});
+    }) as never);
+
+    vi.spyOn(client, "POST").mockImplementation((async (path: string, opts?: { body?: { target?: string } }) => {
+      if (path === "/api/v1/plugins/{name}/switch-version") {
+        const target = opts?.body?.target ?? "";
+        return ok({
+          name: "acme-plugin",
+          dryRun: true,
+          switched: false,
+          fromVersion: "2.0.0",
+          toVersion: target === "latest" ? "2.1.0" : target,
+          target,
+          digest: "e".repeat(64),
+          approvalRequired: false,
+          preview: { name: "acme-plugin", version: target, digest: "e".repeat(64), permissions: [], findings: [] },
+        });
+      }
+      return ok({});
+    }) as never);
+
+    function Harness() {
+      const [req, setReq] = useState<VersionSwitchRequest | null>(null);
+      return (
+        <>
+          <DetailVersionsTab detail={detail} onRequestSwitch={setReq} />
+          <PluginSwitchVersionDialog request={req} onClose={() => setReq(null)} onSwitched={vi.fn()} />
+        </>
+      );
+    }
+
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <Harness />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "回滚" }));
+    const rollbackDlg = await screen.findByRole("dialog");
+    expect(within(rollbackDlg).getByText("回滚到历史版本后不会自动更新，可在版本页重新选择跟踪渠道。")).toBeTruthy();
+
+    fireEvent.click(within(rollbackDlg).getByRole("button", { name: "取消" }));
+    fireEvent.click(await screen.findByRole("button", { name: "更新" }));
+    const updateDlg = await screen.findByRole("dialog");
+    expect(within(updateDlg).queryByText("回滚到历史版本后不会自动更新，可在版本页重新选择跟踪渠道。")).toBeNull();
+  });
 });

@@ -1163,3 +1163,42 @@ it("M5 & M6: renders writable badge for MCP readOnlyHint=false tools and renders
     query.clear();
   }
 });
+
+it("C8: shows call-log recording hint only for channel tools and concise run-once hint for non-channel tools", async () => {
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/channels/{channelID}") {
+      return ok({ id: "ch_tg", type: "telegram", name: "Telegram Support", online: true });
+    }
+    if (path === "/api/v1/channels/{channelID}/tools") {
+      return ok({ online: true, items: [{ name: "message.list", readOnly: true }] });
+    }
+    if (path === "/api/v1/tools") {
+      return ok({
+        items: [{ id: "doc.read", name: "Read doc", domain: "doc", builtin: true, readOnly: true }],
+        pagination: {},
+      });
+    }
+    return ok({ items: [], pagination: {} });
+  });
+
+  const channelView = mountToolsRouter("/ai/tools/channel/ch_tg/message.list", {
+    kind: "apikey",
+    admin: true,
+    channelPermissions: [],
+  });
+  try {
+    expect(await screen.findByText(toolsChinese.runRecordedHint)).toBeTruthy();
+    expect(screen.queryByText("只执行一次并返回实时结果，不自动重试。")).toBeNull();
+  } finally {
+    channelView.query.clear();
+    cleanup();
+  }
+
+  const builtinView = mountToolsRouter("/ai/tools/builtin/doc.read");
+  try {
+    expect(await screen.findByText("只执行一次并返回实时结果，不自动重试。")).toBeTruthy();
+    expect(screen.queryByText(toolsChinese.runRecordedHint)).toBeNull();
+  } finally {
+    builtinView.query.clear();
+  }
+});

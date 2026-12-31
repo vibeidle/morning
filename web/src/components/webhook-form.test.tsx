@@ -422,6 +422,9 @@ describe("WebhookForm (full-page)", () => {
     });
 
     const filterInput = await screen.findByPlaceholderText(webhooksText.automationSearchPlaceholder);
+    expect(filterInput.getAttribute("autocapitalize")).toBe("none");
+    expect(filterInput.getAttribute("autocorrect")).toBe("off");
+    expect(filterInput.getAttribute("spellcheck")).toBe("false");
     fireEvent.change(filterInput, { target: { value: "客户" } });
     const enterEvent = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
     filterInput.dispatchEvent(enterEvent);
@@ -467,6 +470,10 @@ describe("WebhookForm (full-page)", () => {
 
     fireEvent.click(within(chSection).getByRole("button", { name: webhooksText.labelsBtn }));
     const labelInput = await within(chSection).findByRole("textbox", { name: webhooksText.addLabelAria });
+    expect(labelInput.getAttribute("autocapitalize")).toBe("none");
+    expect(labelInput.getAttribute("autocorrect")).toBe("off");
+    expect(labelInput.getAttribute("spellcheck")).toBe("false");
+    expect(labelInput.getAttribute("autocomplete")).toBe("off");
     fireEvent.change(labelInput, { target: { value: "VIP" } });
     fireEvent.keyDown(labelInput, { key: "Enter" });
     expect(within(chSection).getByText(/VIP/)).toBeTruthy();

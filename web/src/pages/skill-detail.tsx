@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowUpRight, BookOpen, Copy, Puzzle, RotateCcw, Trash2 } from "lucide-react";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { ArrowUpRight, BookOpen, Copy, Pencil, Puzzle, RotateCcw, Trash2 } from "lucide-react";
 import { lazy, Suspense, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { CopyButton } from "@/components/common";
@@ -338,7 +338,7 @@ function SkillFormView({
           }
         >
           {bodyMode === "edit" ? (
-            <div className="grid gap-1.5">
+            <div className="grid min-w-0 gap-1.5">
               <Textarea
                 aria-label={text.content}
                 value={content}
@@ -352,10 +352,13 @@ function SkillFormView({
               </p>
             </div>
           ) : (
-            <div className="min-h-60 text-sm">
-              {content ? (
+            <div
+              data-skill-markdown-preview=""
+              className="min-h-60 min-w-0 max-w-full overflow-x-auto text-sm [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_table]:max-w-full"
+            >
+              {stripMarkdownFrontmatter(content).trim() ? (
                 <Suspense fallback={<Spinner />}>
-                  <Markdown text={stripMarkdownFrontmatter(content)} className="prose-morning" />
+                  <Markdown text={stripMarkdownFrontmatter(content)} className="prose-morning min-w-0 max-w-full" />
                 </Suspense>
               ) : (
                 <p className="text-muted-foreground">{text.noContent}</p>
@@ -395,7 +398,13 @@ function SkillFormView({
   );
 }
 
-function ReadOnlySkillDetailView({ skill }: { skill: Skill }) {
+function SkillDetailPreviewView({
+  skill,
+  onEdit,
+}: {
+  skill: Skill;
+  onEdit?: () => void;
+}) {
   const text = useText();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -422,40 +431,44 @@ function ReadOnlySkillDetailView({ skill }: { skill: Skill }) {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  const headerStatus =
-    skill.source === "plugin" && pluginName ? (
-      <Button size="sm" variant="outline" asChild>
-        <Link
-          to="/settings/plugins/installed/$name"
-          params={{ name: pluginName }}
-          search={{ tab: "skills" }}
-        >
-          <Puzzle className="size-3.5" aria-hidden />
-          {text.viewPlugin}
-        </Link>
-      </Button>
-    ) : skill.source === "channel" && channelID ? (
-      <Button size="sm" variant="outline" asChild>
-        <Link to="/channels/$channelID" params={{ channelID }}>
-          <ArrowUpRight className="size-3.5" aria-hidden />
-          {text.viewChannel}
-        </Link>
-      </Button>
-    ) : undefined;
+  const headerStatus = !skill.readOnly && onEdit ? (
+    <Button size="sm" variant="outline" onClick={onEdit}>
+      <Pencil className="size-3.5" aria-hidden />
+      {text.editAction}
+    </Button>
+  ) : skill.source === "plugin" && pluginName ? (
+    <Button size="sm" variant="outline" asChild>
+      <Link
+        to="/settings/plugins/installed/$name"
+        params={{ name: pluginName }}
+        search={{ tab: "skills" }}
+      >
+        <Puzzle className="size-3.5" aria-hidden />
+        {text.viewPlugin}
+      </Link>
+    </Button>
+  ) : skill.source === "channel" && channelID ? (
+    <Button size="sm" variant="outline" asChild>
+      <Link to="/channels/$channelID" params={{ channelID }}>
+        <ArrowUpRight className="size-3.5" aria-hidden />
+        {text.viewChannel}
+      </Link>
+    </Button>
+  ) : undefined;
 
   const previewText = stripMarkdownFrontmatter(skill.content);
 
   return (
     <SettingsPageShell>
       <PageHeader
-        title={skill.name}
+        title={skill.name || skill.id}
         crumbs={[{ label: text.title, link: { to: "/ai/skills" } }]}
         status={headerStatus}
       />
       <SettingsPageContent>
         <SettingsEntityHeader
           icon={<BookOpen />}
-          title={skill.name}
+          title={skill.name || skill.id}
           meta={
             <>
               <span className="inline-flex items-center gap-0.5 rounded-chip bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
@@ -479,7 +492,7 @@ function ReadOnlySkillDetailView({ skill }: { skill: Skill }) {
                   })
                 }
               />
-              <Badge tone="neutral">{text.readOnlyBadge}</Badge>
+              {skill.readOnly && <Badge tone="neutral">{text.readOnlyBadge}</Badge>}
               {skill.updatedAt && (
                 <span className="inline-flex items-center gap-1">
                   <span>{text.updatedAt}</span>
@@ -539,17 +552,20 @@ function ReadOnlySkillDetailView({ skill }: { skill: Skill }) {
           }
         >
           {bodyMode === "preview" ? (
-            <div className="min-h-40 text-sm">
+            <div
+              data-skill-markdown-preview=""
+              className="min-h-40 min-w-0 max-w-full overflow-x-auto text-sm [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_table]:max-w-full"
+            >
               {previewText.trim() ? (
                 <Suspense fallback={<Spinner />}>
-                  <Markdown text={previewText} className="prose-morning" />
+                  <Markdown text={previewText} className="prose-morning min-w-0 max-w-full" />
                 </Suspense>
               ) : (
                 <p className="text-muted-foreground">{text.noContent}</p>
               )}
             </div>
           ) : (
-            <pre className="min-h-60 overflow-x-auto whitespace-pre-wrap rounded-card border border-border-subtle bg-card px-4 py-4 font-mono text-[13px] leading-relaxed">
+            <pre className="min-h-60 min-w-0 max-w-full overflow-x-auto whitespace-pre-wrap rounded-card border border-border-subtle bg-card px-4 py-4 font-mono text-[13px] leading-relaxed">
               {skill.content || text.noContent}
             </pre>
           )}
@@ -577,6 +593,7 @@ function ReadOnlySkillDetailView({ skill }: { skill: Skill }) {
           void navigate({
             to: "/ai/skills/$skillID",
             params: { skillID: res.skill.id },
+            search: { edit: "1" },
           });
         }}
       />
@@ -621,8 +638,18 @@ export function SkillDetailPage() {
   const text = useText();
   const navigate = useNavigate();
   const { skillID } = useParams({ strict: false }) as { skillID: string };
+  const search = useSearch({ strict: false }) as { edit?: unknown };
+  const wantsEdit = search.edit === "1" || search.edit === 1 || search.edit === true;
+  const routeModeKey = `${skillID}:${wantsEdit ? "1" : "0"}`;
+  const [modeOverride, setModeOverride] = useState<{ key: string; mode: "preview" | "edit" } | null>(null);
+  const mode: "preview" | "edit" =
+    modeOverride?.key === routeModeKey ? modeOverride.mode : (wantsEdit ? "edit" : "preview");
+  const setMode = (next: "preview" | "edit") => {
+    setModeOverride({ key: routeModeKey, mode: next });
+  };
+
   const [dirty, setDirty] = useState(false);
-  const leaveGuard = useDirtyLeaveGuard(dirty);
+  const leaveGuard = useDirtyLeaveGuard(mode === "edit" && dirty);
 
   const detail = useQuery({
     queryKey: skillKeys.detail(skillID),
@@ -688,9 +715,28 @@ export function SkillDetailPage() {
     );
   }
 
-  if (skill.readOnly) {
-    return <ReadOnlySkillDetailView skill={skill} />;
+  if (skill.readOnly || mode === "preview") {
+    return (
+      <SkillDetailPreviewView
+        skill={skill}
+        onEdit={skill.readOnly ? undefined : () => setMode("edit")}
+      />
+    );
   }
+
+  const exitEditMode = (targetID: string) => {
+    setDirty(false);
+    setMode("preview");
+    if (wantsEdit) {
+      leaveGuard.allowNextNavigation();
+      void navigate({
+        to: "/ai/skills/$skillID",
+        params: { skillID: targetID },
+        search: {},
+        replace: true,
+      });
+    }
+  };
 
   return (
     <SettingsPageShell>
@@ -702,8 +748,8 @@ export function SkillDetailPage() {
         key={`${skill.id}:${skill.updatedAt ?? ""}:${skill.overridden ? "1" : "0"}`}
         skill={skill}
         onDirtyChange={setDirty}
-        onCancel={() => void navigate({ to: "/ai/skills" })}
-        onSaved={() => {}}
+        onCancel={() => exitEditMode(skill.id)}
+        onSaved={(saved) => exitEditMode(saved.id)}
         onDeleted={() => {
           leaveGuard.allowNextNavigation();
           void navigate({ to: "/ai/skills", replace: true });

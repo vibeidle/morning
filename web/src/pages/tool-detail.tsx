@@ -54,6 +54,7 @@ type HeaderLinkAction = {
 };
 
 type ToolPlaygroundSpec = {
+  source: "channel" | "builtin" | "custom" | "plugin" | "mcp";
   title: string;
   id: string;
   description?: string;
@@ -793,7 +794,9 @@ function ToolPlaygroundView({ spec }: { spec: ToolPlaygroundSpec }) {
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <p className="text-xs text-muted-foreground">{text.runRecordedHint}</p>
+            <p className="text-xs text-muted-foreground">
+              {spec.source === "channel" ? text.runRecordedHint : text.runOnceHint}
+            </p>
             <Button
               type="button"
               disabled={exec.isPending || runBlocked}
@@ -990,6 +993,7 @@ export function ChannelToolDetailPage() {
   const resolvedID = tool.name || toolName;
 
   const spec: ToolPlaygroundSpec = {
+    source: "channel",
     title: friendlyChannelToolTitle(resolvedID, tool.title, text),
     id: resolvedID,
     description: tool.description || undefined,
@@ -1069,6 +1073,7 @@ export function BuiltinToolDetailPage() {
 
   const rawInput = tool.kind === "custom";
   const spec: ToolPlaygroundSpec = {
+    source: "builtin",
     title: shared.toolTitles[tool.id] ?? tool.name ?? tool.id,
     id: tool.id,
     description: tool.description || undefined,
@@ -1132,6 +1137,7 @@ export function CustomToolDetailPage() {
 
   const rawInput = tool.kind === "custom";
   const spec: ToolPlaygroundSpec = {
+    source: "custom",
     title: tool.name || tool.id,
     id: tool.id,
     description: tool.description || undefined,
@@ -1199,6 +1205,7 @@ export function PluginToolDetailPage() {
 
   const callName = pluginToolCallName(pkg.name, fn.name);
   const spec: ToolPlaygroundSpec = {
+    source: "plugin",
     title: fn.name,
     id: callName,
     description: fn.description || undefined,
@@ -1293,6 +1300,7 @@ export function MCPToolDetailPage() {
         : "neutral";
 
   const spec: ToolPlaygroundSpec = {
+    source: "mcp",
     title: tool.title || canonicalName,
     id: canonicalName,
     description: tool.description || undefined,

@@ -268,7 +268,6 @@ const channelInfoRoute = createRoute({
 const channelToolsRoute = createRoute({
   getParentRoute: () => channelWorkspaceRoute,
   path: "/channels/$channelID/tools",
-  staticData: { channelSubnav: "tools" as const },
   validateSearch: (s: Record<string, unknown>): { tool?: string } => ({ tool: str(s.tool) }),
   beforeLoad: ({ params, search }) => {
     if (search.tool) {
@@ -284,7 +283,6 @@ const channelToolsRoute = createRoute({
       replace: true,
     });
   },
-  component: lazyRouteComponent(() => import("@/pages/channel-tools")),
 });
 const channelEventsRoute = createRoute({
   getParentRoute: () => channelWorkspaceRoute,
@@ -747,6 +745,9 @@ const skillNewRoute = createRoute({
 const skillDetailRoute = createRoute({
   getParentRoute: () => settingsLayoutRoute,
   path: "/ai/skills/$skillID",
+  validateSearch: (s: Record<string, unknown>): { edit?: string } => ({
+    edit: s.edit === 1 || str(s.edit) === "1" ? "1" : undefined,
+  }),
   component: lazyRouteComponent(() => import("@/pages/skill-detail"), "SkillDetailPage"),
 });
 const workspaceRoute = createRoute({ getParentRoute: () => libraryLayoutRoute, path: "/workspace", component: lazyRouteComponent(() => import("@/pages/workspace")) });

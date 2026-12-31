@@ -141,6 +141,9 @@ function mountSkillsRouter(initialEntry = "/ai/skills") {
   const skillDetailRoute = createRoute({
     getParentRoute: () => root,
     path: "/ai/skills/$skillID",
+    validateSearch: (s: Record<string, unknown>) => ({
+      edit: s.edit === 1 || s.edit === "1" ? "1" : undefined,
+    }),
     component: SkillDetailPage,
   });
   const pluginRoute = createRoute({
@@ -249,7 +252,7 @@ it("renders two-line left-aligned skill names without descriptions, avoids after
     expect(screen.queryByText("Built-in methodology")).toBeNull();
     expect(screen.queryByText("User custom rule")).toBeNull();
 
-    const nameBtn = screen.getByRole("button", { name: formatMessage(skillsEnglish.editRow, { name: "Analyze Summary" }) });
+    const nameBtn = screen.getByRole("button", { name: formatMessage(skillsEnglish.viewRow, { name: "Analyze Summary" }) });
     expect(nameBtn.className).toContain("text-left");
     expect(nameBtn.className).toContain("truncate");
     expect(nameBtn.className).not.toContain("after:inset-0");
@@ -395,10 +398,11 @@ it("resets overridden builtin skill from row menu and from full-page editor with
 
     detailSkill = sampleSkills[0];
     postSpy.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: formatMessage(skillsEnglish.editRow, { name: "Analyze Summary" }) }));
+    fireEvent.click(screen.getByRole("button", { name: formatMessage(skillsEnglish.viewRow, { name: "Analyze Summary" }) }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills/analyze-summary"));
     expect(await screen.findByText("Customized")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Reset to default" }));
+    fireEvent.click(screen.getByRole("button", { name: skillsEnglish.editAction }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reset to default" }));
     const pageConfirm = await screen.findByRole("alertdialog");
     fireEvent.click(within(pageConfirm).getByRole("button", { name: /^Reset/ }));
     await waitFor(() => {
@@ -551,6 +555,96 @@ it("Pack C: read-only skill detail strips YAML frontmatter in preview, keeps it 
     fireEvent.click(within(viewGroup).getByRole("button", { name: skillsChinese.rawContent }));
 
     expect(await screen.findByText(/hidden frontmatter/)).toBeTruthy();
+  } finally {
+    query.clear();
+  }
+});
+
+it("Polish Pack 1: editable skill opens Preview-first with overflow guards, enters edit on demand, returns to Preview on Cancel/Save, and supports ?edit=1 from row menu", async () => {
+  let currentSkill: Skill = {
+    id: "reply_style",
+    name: "回复风格",
+    description: "保持简洁",
+    content: "---\nname: reply_style\n---\n\n## 核心原则\n\n```txt\nhttps://example.com/very-long-unbroken-line-for-overflow-protection\n```",
+    source: "user",
+    readOnly: false,
+    disabled: false,
+    overridden: false,
+    createdAt: "2026-12-13T08:00:00Z",
+    updatedAt: "2026-12-13T08:30:00Z",
+  };
+
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/skills/{id}") return reply(currentSkill);
+    if (path === "/api/v1/channels") return reply({ items: [], pagination: {} });
+    return reply({ items: [currentSkill], pagination: {} });
+  });
+  const putSpy = vi.spyOn(client, "PUT").mockImplementation(async (_path: string, init?: { body?: { name?: string; description?: string; content?: string; disabled?: boolean } }) => {
+    currentSkill = {
+      ...currentSkill,
+      ...(init?.body ?? {}),
+      updatedAt: "2026-12-13T09:00:00Z",
+    };
+    return reply(currentSkill);
+  });
+
+  const { query, router, container } = mountSkillsRouter("/ai/skills");
+  try {
+    const titleBtn = await screen.findByRole("button", { name: formatMessage(skillsChinese.viewRow, { name: "回复风格" }) });
+    fireEvent.click(titleBtn);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills/reply_style"));
+
+    expect(await screen.findByRole("heading", { level: 2, name: "核心原则" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: skillsChinese.content })).toBeNull();
+    expect(screen.queryByText(skillsChinese.readOnlyBadge)).toBeNull();
+
+    const previewContainer = container.querySelector<HTMLElement>("[data-skill-markdown-preview]");
+    expect(previewContainer).not.toBeNull();
+    expect(previewContainer!.className).toContain("min-w-0");
+    expect(previewContainer!.className).toContain("max-w-full");
+    expect(previewContainer!.className).toContain("overflow-x-auto");
+    expect(previewContainer!.className).toContain("[&_pre]:max-w-full");
+    expect(previewContainer!.className).toContain("[&_pre]:overflow-x-auto");
+    expect(previewContainer!.className).toContain("[&_table]:max-w-full");
+
+    const editBtn = screen.getByRole("button", { name: skillsChinese.editAction });
+    fireEvent.click(editBtn);
+    const bodyTextarea = await screen.findByRole("textbox", { name: skillsChinese.content });
+    expect((bodyTextarea as HTMLTextAreaElement).value).toContain("## 核心原则");
+
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.preview }));
+    const editPreviewContainer = container.querySelector<HTMLElement>("[data-skill-markdown-preview]");
+    expect(editPreviewContainer).not.toBeNull();
+    expect(editPreviewContainer!.className).toContain("min-w-0");
+    expect(editPreviewContainer!.className).toContain("overflow-x-auto");
+
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.cancel }));
+    expect(router.state.location.pathname).toBe("/ai/skills/reply_style");
+    expect(screen.queryByRole("textbox", { name: skillsChinese.content })).toBeNull();
+    expect(await screen.findByRole("button", { name: skillsChinese.editAction })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.editAction }));
+    const textareaAgain = await screen.findByRole("textbox", { name: skillsChinese.content });
+    fireEvent.change(textareaAgain, { target: { value: "## 更新后的原则\n\n更清晰。" } });
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.save }));
+    await waitFor(() => expect(putSpy).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: skillsChinese.content })).toBeNull());
+    expect(router.state.location.pathname).toBe("/ai/skills/reply_style");
+    expect(await screen.findByRole("heading", { level: 2, name: "更新后的原则" })).toBeTruthy();
+
+    await router.navigate({ to: "/ai/skills" });
+    await screen.findByText("回复风格");
+    const menuBtn = screen.getByRole("button", { name: "回复风格 的操作" });
+    fireEvent.pointerDown(menuBtn, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: skillsChinese.editAction }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ai/skills/reply_style"));
+    expect((router.state.location.search as { edit?: string }).edit).toBe("1");
+    expect(await screen.findByRole("textbox", { name: skillsChinese.content })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: skillsChinese.cancel }));
+    await waitFor(() => expect((router.state.location.search as { edit?: string }).edit).toBeUndefined());
+    expect(screen.queryByRole("textbox", { name: skillsChinese.content })).toBeNull();
+    expect(await screen.findByRole("button", { name: skillsChinese.editAction })).toBeTruthy();
   } finally {
     query.clear();
   }

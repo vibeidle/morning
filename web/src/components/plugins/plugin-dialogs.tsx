@@ -662,6 +662,7 @@ function PluginSwitchVersionDialogBody({
   const toVersion = preview?.toVersion || request.targetVersion || request.target;
   const fromVersion = preview?.fromVersion || request.fromVersion || "";
   const isTrackingOnlySwitch = Boolean(!usePreserveSource && fromVersion && toVersion && fromVersion === toVersion);
+  const isRollback = !usePreserveSource && !isTrackingOnlySwitch && !request.isUpgrade && !request.targetChannel;
   const verb = isTrackingOnlySwitch
     ? pt("SwitchVersionFollowAction")
     : (request.isUpgrade ? pt("Update") : pt("Rollback"));
@@ -738,6 +739,12 @@ function PluginSwitchVersionDialogBody({
             <span className="text-xs tabular text-muted-foreground">{request.publishedAt.slice(0, 10)}</span>
           )}
         </div>
+
+        {isRollback && (
+          <p className="text-sm text-muted-foreground">
+            {pt("SwitchVersionRollbackAutoUpdateNotice")}
+          </p>
+        )}
 
         {notes.length > 0 && (
           <ul className="grid gap-1 pl-5 text-sm text-foreground list-disc">

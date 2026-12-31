@@ -2,7 +2,6 @@ import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-q
 import { Outlet, useMatches, useNavigate, useParams, useRouter, useRouterState, useSearch, type LinkProps } from "@tanstack/react-router";
 import { PanelRight, Settings, X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ChannelToolsList } from "@/components/channel/channel-tools-list";
 import { DirectoryList } from "@/components/channel/directory-list";
 import { SessionSidebar } from "@/components/channel/session-sidebar";
 import { RegisterSubnavToggleContext } from "@/components/layout/page";
@@ -42,11 +41,10 @@ import { formatMessage } from "@/locales/format-message";
 import { pt } from "@/locales/plugins";
 import { useLocale } from "@/locales/runtime";
 
-export type ChannelSubnavSlot = "view" | "tools";
+export type ChannelSubnavSlot = "view";
 
 const STORAGE_KEYS: Record<ChannelSubnavSlot, string> = {
   view: "morning-channel-sessions-open",
-  tools: "morning-channel-tools-open",
 };
 
 const subnavMediaQuery = "(min-width: 960px)";
@@ -261,7 +259,6 @@ export function ChannelWorkspace() {
   const params = useParams({ strict: false });
   const location = useRouterState({ select: (state) => state.resolvedLocation ?? state.location });
   const search = useSearch({ strict: false }) as {
-    tool?: string;
     tab?: string;
     dir?: "contacts" | "groups";
     contact?: string;
@@ -326,7 +323,7 @@ export function ChannelWorkspace() {
     select: (list) => (channelID && !channelDeleteGuarded ? list.find((c) => c.id === channelID) : undefined),
   }).data;
   const channel = channelQuery.isError || deleteGuard === "deleted" ? undefined : (channelQuery.data ?? cachedListChannel);
-  const { traits, toolsQuery } = useChannelTraits(channelDeleteGuarded ? undefined : channel, { includeOffline: subnavSlot === "tools" });
+  const { traits, toolsQuery } = useChannelTraits(channelDeleteGuarded ? undefined : channel);
   const view = useMemo(() => deriveChannelView(channel, traits), [channel, traits]);
   const activeMode = useMemo(() => channelNavMode(location.pathname, search, view), [location.pathname, search, view]);
 
@@ -359,10 +356,9 @@ export function ChannelWorkspace() {
     channelID
     && channel
     && !channelQuery.isError
-    && (
-      (subnavSlot === "view" && view.surface === "builtin" && view.showSubnav)
-      || (subnavSlot === "tools" && (toolsQuery.data?.items?.length ?? 0) > 0)
-    ),
+    && subnavSlot === "view"
+    && view.surface === "builtin"
+    && view.showSubnav,
   );
   const showSubnavControl = showSidebar || Boolean(
     channelID
@@ -376,7 +372,6 @@ export function ChannelWorkspace() {
   const subnavDocked = useSyncExternalStore(subscribeSubnavDocked, isSubnavDocked);
   const [dockedBySlot, setDockedBySlot] = useState<Record<ChannelSubnavSlot, boolean>>(() => ({
     view: readInitialOpen("view"),
-    tools: readInitialOpen("tools"),
   }));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const drawerRef = useRef<HTMLElement>(null);
@@ -480,11 +475,11 @@ export function ChannelWorkspace() {
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
   const subnavControl = useMemo(() => ({
-    label: () => (subnavSlot === "tools" ? channelsText.toggleTools : channelsText.toggleList),
+    label: () => channelsText.toggleList,
     open: subnavOpen,
     toggle: toggleSubnav,
     closeDrawer,
-  }), [subnavSlot, subnavOpen, toggleSubnav, closeDrawer]);
+  }), [subnavOpen, toggleSubnav, closeDrawer]);
 
   useEffect(() => {
     registerSubnav(showSubnavControl ? subnavControl : undefined);
@@ -785,29 +780,12 @@ export function ChannelWorkspace() {
     invokeContextAction,
   ]);
 
-  const sidebarAriaLabel = subnavSlot === "tools"
-    ? channelsText.tools
-    : activeMode === "directory"
-      ? channelsText.directory
-      : chatText.conversations;
+  const sidebarAriaLabel = activeMode === "directory"
+    ? channelsText.directory
+    : chatText.conversations;
 
   const renderSidebar = (onNavigate?: () => void) => {
     if (!channelID) return null;
-    if (subnavSlot === "tools") {
-      return (
-        <ChannelToolsList
-          channelID={channelID}
-          online={Boolean(channel?.online && toolsQuery.data?.online !== false)}
-          tools={toolsQuery.data?.items}
-          toolsError={toolsQuery.data?.toolsError}
-          isPending={toolsQuery.isPending}
-          error={toolsQuery.error}
-          onRetry={() => void toolsQuery.refetch()}
-          selectedTool={typeof search.tool === "string" ? search.tool : undefined}
-          onNavigate={onNavigate}
-        />
-      );
-    }
     if (view.surface !== "builtin") return null;
     const hasSessionsMode = view.modes.includes("sessions");
     const hasDirectoryMode = view.modes.includes("directory");

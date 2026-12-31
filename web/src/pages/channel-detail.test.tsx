@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { channelsText } from "@/locales/channels";
-import { automationsText } from "@/locales/automations";
 import { chatText } from "@/locales/chat";
 import { formatMessage } from "@/locales/format-message";
 import { pluginsChinese } from "@/locales/plugins";
@@ -17,7 +16,6 @@ import { client, type Schemas } from "@/lib/api";
 import { events } from "@/lib/events";
 import ChannelDetailPage from "./channel-detail";
 import ChannelInfoPage, { ChannelNamesSection } from "./channel-info";
-import ChannelToolsPage from "./channel-tools";
 
 beforeEach(() => chooseLocale("zh-Hans"));
 
@@ -63,9 +61,8 @@ function mount(
   const app = createRoute({ getParentRoute: () => root, id: "app", component: ChannelWorkspace });
   const detail = createRoute({ getParentRoute: () => app, path: "/channels/$channelID", staticData: { channelSubnav: "view" as const }, component: ChannelDetailPage });
   const info = createRoute({ getParentRoute: () => app, path: "/channels/$channelID/info", component: ChannelInfoPage });
-  const toolsRoute = createRoute({ getParentRoute: () => app, path: "/channels/$channelID/tools", staticData: { channelSubnav: "tools" as const }, component: ChannelToolsPage });
   const router = createRouter({
-    routeTree: root.addChildren([app.addChildren([detail, info, toolsRoute])]),
+    routeTree: root.addChildren([app.addChildren([detail, info])]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);
@@ -104,33 +101,6 @@ it("shows running and pending tasks and polls progress only while visible", asyn
 it("shows an empty state when the Channel reports no tasks", async () => {
   mount(() => [], false, true, undefined, undefined, "/channels/ch_tasks/info");
   expect(await screen.findByText(channelsText.noTasks)).toBeTruthy();
-});
-
-it("runs an empty object-schema tool inline with an empty object and no arguments editor", async () => {
-  const post = vi.spyOn(client, "POST").mockResolvedValue(ok({ result: { status: "ok" } }) as never);
-  mount(() => [], false, true, undefined, [{ name: "example.empty", readOnly: true, inputSchema: { type: "object", properties: {}, additionalProperties: false } }], "/channels/ch_tasks/tools");
-  fireEvent.click(await screen.findByRole("link", { name: /example\.empty/ }));
-  await screen.findByText(channelsText.noParametersRequired);
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("example.empty");
-  expect(screen.queryByRole("textbox")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: channelsText.run }));
-  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/channels/{channelID}/call", expect.objectContaining({ body: expect.objectContaining({ name: "example.empty", arguments: {} }) })));
-});
-
-it("validates optional tool fields against parsed objects and explains invalid JSON", async () => {
-  const post = vi.spyOn(client, "POST").mockResolvedValue(ok({ result: { status: "ok" } }) as never);
-  mount(() => [], false, true, undefined, [{ name: "example.optional", readOnly: true, inputSchema: { type: "object", properties: { query: { type: "string" } }, additionalProperties: false } }], "/channels/ch_tasks/tools");
-  fireEvent.click(await screen.findByRole("link", { name: /example\.optional/ }));
-  const run = await screen.findByRole<HTMLButtonElement>("button", { name: channelsText.run });
-  expect(run.disabled).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: automationsText.advancedJson }));
-  const input = screen.getByRole("textbox", { name: automationsText.functionInputJsonObject });
-  fireEvent.change(input, { target: { value: "{" } });
-  expect(screen.getByRole("alert").textContent).toContain(automationsText.enterValidJson);
-  expect(run.disabled).toBe(true);
-  fireEvent.change(input, { target: { value: "{}" } });
-  fireEvent.click(run);
-  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/channels/{channelID}/call", expect.objectContaining({ body: { name: "example.optional", arguments: {}, stream: false } })));
 });
 
 it("sorts named directory contacts before blank names and shows a muted fallback", async () => {

@@ -504,6 +504,7 @@ export const pluginsEnglish = {
 
   SwitchVersionUpdateTitle: "Update {name}",
   SwitchVersionRollbackTitle: "Rollback {name}",
+  SwitchVersionRollbackAutoUpdateNotice: "Automatic updates pause after rolling back to a specific version; select a tracking channel on the Versions tab to resume.",
   SwitchVersionFollowTitle: "Switch {name} tracking",
   SwitchVersionFollowAction: "Switch tracking",
   SwitchVersionImpactGroup: "Impact",
@@ -1135,6 +1136,7 @@ export const pluginsChinese: Record<keyof typeof pluginsEnglish, string> = {
 
   SwitchVersionUpdateTitle: "更新 {name}",
   SwitchVersionRollbackTitle: "回滚 {name}",
+  SwitchVersionRollbackAutoUpdateNotice: "回滚到历史版本后不会自动更新，可在版本页重新选择跟踪渠道。",
   SwitchVersionFollowTitle: "切换 {name} 跟踪方式",
   SwitchVersionFollowAction: "确认切换",
   SwitchVersionImpactGroup: "影响",

@@ -821,6 +821,10 @@ export function WebhookForm({
                         }}
                         placeholder={webhooksText.automationSearchPlaceholder}
                         aria-label={webhooksText.automationSearchPlaceholder}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        autoComplete="off"
                         className="h-full min-w-0 flex-1 border-0 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
                       />
                     </label>
@@ -1257,6 +1261,10 @@ function WebhookChannelRuleRow({
               }}
               placeholder={webhooksText.addLabelPlaceholder}
               aria-label={webhooksText.addLabelAria}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              autoComplete="off"
               className="h-7 text-xs"
             />
             <Button
