@@ -644,19 +644,19 @@ func (c *Catalog) Search(ctx context.Context, in model.ToolQuery) (model.ToolSea
 		}
 		items = slices.DeleteFunc(items, func(item model.CatalogTool) bool { return item.Channel != string(channel.ID) })
 	}
-	items = slices.DeleteFunc(items, func(item model.CatalogTool) bool {
+	unfiltered := items
+	items = slices.DeleteFunc(slices.Clone(items), func(item model.CatalogTool) bool {
 		return in.Domain != "" && item.Domain != in.Domain || in.Kind == "read" && !item.ReadOnly || in.Kind == "write" && item.ReadOnly
 	})
 	if len(in.Names) > 0 {
 		for _, rawName := range in.Names {
 			lookup := rawName
-			index := slices.IndexFunc(items, func(item model.CatalogTool) bool { return item.Name == lookup })
-			if index < 0 && in.Channel == "" {
+			if in.Channel == "" && !slices.ContainsFunc(unfiltered, func(item model.CatalogTool) bool { return item.Name == rawName }) {
 				if aliasTarget := c.NormalizeBuiltinName(rawName); aliasTarget != rawName {
 					lookup = aliasTarget
-					index = slices.IndexFunc(items, func(item model.CatalogTool) bool { return item.Name == lookup })
 				}
 			}
+			index := slices.IndexFunc(items, func(item model.CatalogTool) bool { return item.Name == lookup })
 			if index < 0 {
 				out.Missing = append(out.Missing, rawName)
 				continue
@@ -902,11 +902,15 @@ func (c *Catalog) resolveBuiltin(ctx context.Context, a Access, name string) (ag
 func (c *Catalog) ResolveTarget(ctx context.Context, name, channel string) (agenttool.ResolvedTool, error) {
 	ctx = withDiscoveryPhase(ctx)
 	if channel == "" {
-		name = c.NormalizeCallName(ctx, name)
 		if strings.HasPrefix(name, "channel.") && (c.registry == nil || !c.registry.Contains(name)) {
 			return agenttool.ResolvedTool{}, agenttool.Correctable(errors.ErrInvalidArgument.New("Pass the Channel in channel and the source tool name in name"))
 		}
 		t, err := c.Resolve(ctx, name)
+		if err != nil && errors.Is(err, errors.ErrNotFound) {
+			if aliasTarget := c.NormalizeBuiltinName(name); aliasTarget != name {
+				t, err = c.Resolve(ctx, aliasTarget)
+			}
+		}
 		return t, catalogFailure(err)
 	}
 	if c.registry != nil && c.registry.Contains(name) && !channelclient.IsStandardTool(name) {
@@ -1124,9 +1128,6 @@ func (c *Catalog) ResolveCall(ctx context.Context, selected agenttool.ResolvedTo
 
 // Call is the shared JSON entry point for HTTP/CLI and direct dispatch calls; channel selects a Channel extension tool.
 func (c *Catalog) Call(ctx context.Context, name, channel string, args jsontext.Value) (string, error) {
-	if channel == "" {
-		name = c.NormalizeCallName(ctx, name)
-	}
 	t, err := c.ResolveTarget(ctx, name, channel)
 	if err != nil {
 		return "", err

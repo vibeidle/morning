@@ -248,17 +248,10 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 	if err != nil {
 		return runtime.Operation{}, err
 	}
-	channel := runtime.CallChannel(ctx)
-	if channel == "" {
-		name = s.NormalizeCallName(ctx, name)
-	}
 	if name == "ask_user" || name == "call" {
 		return runtime.Operation{}, errors.ErrPermissionDenied.New("Runtime calls must select a concrete capability; ask_user is unavailable")
 	}
-	if ephemeralExecuteBlockedTools[name] && isEphemeralExecute(ctx) {
-		return runtime.Operation{}, agenttool.Correctable(errors.ErrInvalidArgument.New(errEphemeralExecuteBlockedTool(name)))
-	}
-	if channel != "" && name != "execute" {
+	if channel := runtime.CallChannel(ctx); channel != "" && name != "execute" {
 		target, err := s.catalog.ResolveTarget(ctx, name, channel)
 		if err != nil {
 			return runtime.Operation{}, err
@@ -284,9 +277,20 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 	if name != "execute" && name != "search" && !model.HostToolName(name) {
 		target, err := s.catalog.ResolveTarget(ctx, name, "")
 		if err != nil {
+			if target.ID != "" {
+				op.CanonicalName = target.ID
+			}
 			return op, err
 		}
-		return s.catalogOperation(ctx, target, args)
+		if target.ID == "ask_user" || target.ID == "call" {
+			return runtime.Operation{CanonicalName: target.ID}, errors.ErrPermissionDenied.New("Runtime calls must select a concrete capability; ask_user is unavailable")
+		}
+		if ephemeralExecuteBlockedTools[target.ID] && isEphemeralExecute(ctx) {
+			return runtime.Operation{CanonicalName: target.ID}, agenttool.Correctable(errors.ErrInvalidArgument.New(errEphemeralExecuteBlockedTool(target.ID)))
+		}
+		op, err = s.catalogOperation(ctx, target, args)
+		op.CanonicalName = target.ID
+		return op, err
 	}
 	switch name {
 	case "table.outputSchema":
@@ -452,30 +456,25 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 		selected := []agenttool.ResolvedTool{}
 		var callable []agenttool.ResolvedTool
 		for _, id := range in.Tools {
-			id = s.NormalizeCallName(ctx, id)
 			if id == "ask_user" || id == "call" || id == "execute" || id == "search" {
 				return op, errors.ErrPermissionDenied.New("Agent tools must be concrete background capabilities")
 			}
-			if ephemeralExecuteBlockedTools[id] && isEphemeralExecute(ctx) {
-				return op, agenttool.Correctable(errors.ErrInvalidArgument.New(errEphemeralExecuteBlockedTool(id)))
+			t, err := s.catalog.ResolveTarget(ctx, id, "")
+			if err != nil {
+				return op, err
 			}
-			if base.ToolID(id).Validate() != nil {
-				t, err := s.catalog.ResolveTarget(ctx, id, "")
-				if err != nil {
-					return op, err
-				}
-				if ephemeralExecuteBlockedTools[t.ID] && isEphemeralExecute(ctx) {
-					return op, agenttool.Correctable(errors.ErrInvalidArgument.New(errEphemeralExecuteBlockedTool(t.ID)))
-				}
+			if t.ID == "ask_user" || t.ID == "call" || t.ID == "execute" || t.ID == "search" {
+				return op, errors.ErrPermissionDenied.New("Agent tools must be concrete background capabilities")
+			}
+			if ephemeralExecuteBlockedTools[t.ID] && isEphemeralExecute(ctx) {
+				return op, agenttool.Correctable(errors.ErrInvalidArgument.New(errEphemeralExecuteBlockedTool(t.ID)))
+			}
+			if base.ToolID(t.ID).Validate() != nil {
 				if slices.ContainsFunc(callable, func(c agenttool.ResolvedTool) bool { return c.ID == t.ID }) {
 					return op, agenttool.Correctable(errors.ErrInvalidArgument.New("Duplicate tool ID"))
 				}
 				callable = append(callable, t)
 				continue
-			}
-			t, err := s.catalog.Resolve(ctx, id)
-			if err != nil {
-				return op, err
 			}
 			selected = append(selected, t)
 		}
@@ -768,13 +767,21 @@ func (h *agentHost) ResolveCall(ctx context.Context, selected agenttool.Resolved
 	if err := json.Unmarshal(args, &in, json.RejectUnknownMembers(true)); err != nil {
 		return selected, args, agenttool.Correctable(errors.ErrInvalidArgument.Wrap(err, "Invalid call arguments"))
 	}
-	normalizedName := h.service.NormalizeCallName(ctx, in.Name)
 	names := make([]string, 0, len(h.callable))
 	for _, t := range h.callable {
-		if t.ID == normalizedName {
+		if t.ID == in.Name {
 			return h.service.catalog.ResolveCall(ctx, selected, args)
 		}
 		names = append(names, t.ID)
+	}
+	if normalizer, ok := h.service.catalog.(interface{ NormalizeBuiltinName(string) string }); ok {
+		if aliasTarget := normalizer.NormalizeBuiltinName(in.Name); aliasTarget != in.Name {
+			for _, t := range h.callable {
+				if t.ID == aliasTarget {
+					return h.service.catalog.ResolveCall(ctx, selected, args)
+				}
+			}
+		}
 	}
 	return selected, args, agenttool.Correctable(errors.ErrInvalidArgument.New("This Agent may call only: " + strings.Join(names, ", ")))
 }

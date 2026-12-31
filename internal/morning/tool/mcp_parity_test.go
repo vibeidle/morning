@@ -485,3 +485,73 @@ func TestHTTPToolListExcludesMCPToolsWhenExcludeExternalMCP(t *testing.T) {
 		t.Fatalf("httptool.list toolID=mcp.resource_read without ExcludeExternalMCP failed: %v", err)
 	}
 }
+
+func TestCatalogSearchExactPrecedenceBeforeKindAndDomainFilter(t *testing.T) {
+	t.Parallel()
+	noop := func(context.Context, agenttool.ResolvedTool, jsontext.Value) (string, error) {
+		return `{"ok":true}`, nil
+	}
+	reg, err := agenttool.NewRegistry([]agenttool.Entry{
+		{
+			Definition: agenttool.ToolDefinition{ID: "message.search", Domain: "message", Name: "Search messages", Description: "Built-in read-only", ReadOnly: true, TimeoutSeconds: 10, InputSchema: jsontext.Value(`{"type":"object"}`)},
+			Execute:    noop,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminPrincipal := auth.NewAPIKeyPrincipal(auth.APIKeyGrant{ID: "key_admin_filter", Admin: true})
+	accounts := &testAccounts{user: *adminPrincipal}
+	resStore := customPrecedenceResources{
+		reg: reg,
+		customTool: agenttool.ResolvedTool{
+			ID:             "message_search",
+			DefinitionID:   "httptool",
+			Name:           "Writable custom message_search",
+			InputSchema:    jsontext.Value(`{"type":"object"}`),
+			ReadOnly:       false,
+			TimeoutSeconds: 10,
+		},
+		customRow: model.ToolResource{
+			Tool:        model.Tool{ID: "message_search", Name: "Writable custom message_search", Description: "Custom writable HTTP tool"},
+			Builtin:     false,
+			Domain:      "",
+			ReadOnly:    false,
+			InputSchema: jsontext.Value(`{"type":"object"}`),
+		},
+	}
+	cat := NewCatalog(accounts, resStore, reg, nil)
+	ctx := WithAccess(t.Context(), Access{Subject: adminPrincipal.Subject, Management: true, ExecutionID: adminPrincipal.Subject})
+
+	readFiltered, err := cat.Search(ctx, model.ToolQuery{Names: []string{"message_search"}, Kind: "read"})
+	if err != nil {
+		t.Fatalf("Search(names=[message_search], kind=read): %v", err)
+	}
+	if len(readFiltered.Items) != 0 || len(readFiltered.Missing) != 1 || readFiltered.Missing[0] != "message_search" {
+		t.Fatalf("Search(names=[message_search], kind=read) = %+v, want empty items + missing=[message_search] (must not fall back to built-in message.search)", readFiltered)
+	}
+
+	domainFiltered, err := cat.Search(ctx, model.ToolQuery{Names: []string{"message_search"}, Domain: "message"})
+	if err != nil {
+		t.Fatalf("Search(names=[message_search], domain=message): %v", err)
+	}
+	if len(domainFiltered.Items) != 0 || len(domainFiltered.Missing) != 1 || domainFiltered.Missing[0] != "message_search" {
+		t.Fatalf("Search(names=[message_search], domain=message) = %+v, want empty items + missing=[message_search]", domainFiltered)
+	}
+
+	writeFiltered, err := cat.Search(ctx, model.ToolQuery{Names: []string{"message_search"}, Kind: "write"})
+	if err != nil {
+		t.Fatalf("Search(names=[message_search], kind=write): %v", err)
+	}
+	if len(writeFiltered.Items) != 1 || writeFiltered.Items[0].Name != "message_search" || writeFiltered.Items[0].Builtin {
+		t.Fatalf("Search(names=[message_search], kind=write) = %+v, want custom message_search", writeFiltered)
+	}
+
+	builtinExact, err := cat.Search(ctx, model.ToolQuery{Names: []string{"message.search"}, Kind: "read"})
+	if err != nil {
+		t.Fatalf("Search(names=[message.search], kind=read): %v", err)
+	}
+	if len(builtinExact.Items) != 1 || builtinExact.Items[0].Name != "message.search" || !builtinExact.Items[0].Builtin {
+		t.Fatalf("Search(names=[message.search], kind=read) = %+v, want built-in message.search", builtinExact)
+	}
+}

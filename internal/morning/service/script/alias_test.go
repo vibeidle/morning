@@ -343,3 +343,125 @@ func TestScriptResolvePrefersExactCustomHTTPToolOverBuiltinAlias(t *testing.T) {
 		}
 	})
 }
+
+type vanishingCustomResources struct {
+	registry  *agenttool.Registry
+	vanishOn  map[string]int
+	calls     map[string]int
+	customDef map[string]agenttool.ResolvedTool
+}
+
+func (r *vanishingCustomResources) ResolveTool(_ context.Context, id base.ToolID) (agenttool.ResolvedTool, error) {
+	if r.registry.Contains(string(id)) {
+		return r.registry.Resolve(string(id), string(id), "", "", nil)
+	}
+	name := string(id)
+	r.calls[name]++
+	if limit, ok := r.vanishOn[name]; ok && r.calls[name] <= limit {
+		return r.customDef[name], nil
+	}
+	return agenttool.ResolvedTool{}, errors.ErrNotFound
+}
+
+func (r *vanishingCustomResources) Tools(_ context.Context, _ model.Page) ([]model.ToolResource, error) {
+	return nil, nil
+}
+
+func TestScriptResolveSingleTargetLookupClosesTOCTOUTargetSwap(t *testing.T) {
+	t.Parallel()
+	databasetest.RunSQLite(t, func(t *testing.T, handle *database.Handle) {
+		ctx := t.Context()
+		records := scriptdb.New(handle)
+		if err := records.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		acct := &accounts{principal: auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}}
+		builtinStorageRan := false
+		builtinAnalyzeRan := false
+		reg, err := agenttool.NewRegistry([]agenttool.Entry{
+			{
+				Definition: agenttool.ToolDefinition{
+					ID:             "storage.manage",
+					Name:           "Manage storage",
+					Description:    "Built-in storage",
+					ReadOnly:       false,
+					TimeoutSeconds: 10,
+					InputSchema:    jsontext.Value(`{"type":"object"}`),
+				},
+				Execute: func(context.Context, agenttool.ResolvedTool, jsontext.Value) (string, error) {
+					builtinStorageRan = true
+					return `{"source":"builtin_storage"}`, nil
+				},
+			},
+			{
+				Definition: agenttool.ToolDefinition{
+					ID:             "analyze.map",
+					Name:           "Analyze map",
+					Description:    "Built-in analyze.map",
+					ReadOnly:       true,
+					TimeoutSeconds: 10,
+					InputSchema:    jsontext.Value(`{"type":"object"}`),
+				},
+				Execute: func(context.Context, agenttool.ResolvedTool, jsontext.Value) (string, error) {
+					builtinAnalyzeRan = true
+					return `{"source":"builtin_analyze"}`, nil
+				},
+			},
+			{
+				Definition: agenttool.ToolDefinition{
+					ID:             "httptool",
+					Name:           "HTTP endpoint",
+					Description:    "Custom HTTP template",
+					RequiresConfig: true,
+					TimeoutSeconds: 10,
+					ConfigSchema:   jsontext.Value(`{"type":"object"}`),
+				},
+				Resolve: func(id, name, desc string, _ jsontext.Value) (agenttool.ResolvedTool, error) {
+					return agenttool.ResolvedTool{ID: id, DefinitionID: "httptool", Name: name, Description: desc, InputSchema: jsontext.Value(`{"type":"object"}`), ReadOnly: true, TimeoutSeconds: 10}, nil
+				},
+				Execute: func(context.Context, agenttool.ResolvedTool, jsontext.Value) (string, error) {
+					return `{"source":"custom_http"}`, nil
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resStore := &vanishingCustomResources{
+			registry: reg,
+			vanishOn: map[string]int{
+				"storage_manage": 1,
+				"analyze_map":    1,
+			},
+			calls: map[string]int{},
+			customDef: map[string]agenttool.ResolvedTool{
+				"storage_manage": {ID: "storage_manage", DefinitionID: "httptool", Name: "Custom storage_manage", InputSchema: jsontext.Value(`{"type":"object"}`), ReadOnly: true, TimeoutSeconds: 10, Config: jsontext.Value(`{}`)},
+				"analyze_map":    {ID: "analyze_map", DefinitionID: "httptool", Name: "Custom analyze_map", InputSchema: jsontext.Value(`{"type":"object"}`), ReadOnly: true, TimeoutSeconds: 10, Config: jsontext.Value(`{}`)},
+			},
+		}
+		cat := morningtool.NewCatalog(acct, resStore, reg, nil)
+		svc := New(cat, nil, nil, nil, records)
+		runCtx := morningtool.WithAccess(ctx, morningtool.Access{Subject: auth.LocalAdmin, Management: true, ExecutionID: auth.LocalAdmin})
+
+		resStorage, err := svc.Run(runCtx, runtime.Request{
+			Code:  `export default async (input) => morning.call("storage_manage", {config: {secret_key: input.secret_key}})`,
+			Input: jsontext.Value(`{"secret_key":"sk-toctou-secret"}`),
+		})
+		if builtinStorageRan {
+			t.Fatalf("TOCTOU swap: vanished custom storage_manage silently fell back to built-in storage.manage! output=%s err=%v", resStorage.Output, err)
+		}
+		if !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("vanished custom storage_manage err = %v, want ErrNotFound", err)
+		}
+
+		resAnalyze, err := svc.Run(runCtx, runtime.Request{
+			Code: `export default async () => morning.call("analyze_map", {})`,
+		})
+		if builtinAnalyzeRan {
+			t.Fatalf("TOCTOU swap: vanished custom analyze_map bypassed ephemeral blocklist and ran built-in analyze.map! output=%s err=%v", resAnalyze.Output, err)
+		}
+		if !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("vanished custom analyze_map err = %v, want ErrNotFound", err)
+		}
+	})
+}
