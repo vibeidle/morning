@@ -301,7 +301,7 @@ export function registerGridTestHooks() {
 
 export const numberedRows = (count: number) => Array.from({ length: count }, (_, index) => ({ rowID: `order-${index + 1}`, etag: `e${index + 1}`, values: { name: `Order ${index + 1}` } }));
 export const countLabel = (count: string) => count === "1" ? wt("RecordCountOne") : formatMessage(wt("RecordCount"), { count });
-export const loadedCountLabel = (loaded: string, total: string) => formatMessage(wt("RecordCountFiltered"), { loaded, total });
+export const loadedCountLabel = (loaded: string, total: string) => formatMessage(wt("RecordCountLoaded"), { loaded, total });
 
 export function withOptions(table: typeof tableFixture) {
   const options = (id: string, name: string, color = "default") => ({ id, name, color });

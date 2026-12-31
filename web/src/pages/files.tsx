@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { Copy, Download, FileText, HardDrive, HelpCircle, Info, LayoutGrid, LayoutList, Link2, MessageSquare, Trash2, Upload } from "lucide-react";
+import { Copy, Download, FileText, HardDrive, HelpCircle, LayoutGrid, LayoutList, Link2, MessageSquare, Trash2, Upload } from "lucide-react";
 import { useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { toast } from "sonner";
 import { LoadMore, SearchInput, StatusBadge, TableSkeleton, Td, Th } from "@/components/common";
@@ -242,12 +242,6 @@ export default function FilesPage() {
     retry: false,
   });
   const channels = useChannels();
-  const isLocalStorageOnly = Boolean(
-    isAdmin &&
-      storages.isSuccess &&
-      (storages.data?.items?.length ?? 0) > 0 &&
-      storages.data?.items?.every((item) => item.type === "local"),
-  );
 
   useFileDropHandles((detail) => {
     if (detail.error) {
@@ -476,17 +470,6 @@ export default function FilesPage() {
           </button>
         </div>
       </div>
-
-      {isLocalStorageOnly && (
-        <div
-          data-local-storage-notice=""
-          role="note"
-          className="flex shrink-0 items-center gap-2 border-b bg-sidebar/60 px-3 py-1.5 text-xs text-muted-foreground sm:px-4"
-        >
-          <Info className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span>{filesText.localStorageOnlyNotice}</span>
-        </div>
-      )}
 
       {dropError && (
         <div className="shrink-0 border-b bg-destructive/5 px-4 py-2">

@@ -238,48 +238,16 @@ export function LibraryShell() {
     retry: false,
   });
 
-  const railDocumentsQuery = useQuery({
-    queryKey: workspaceKeys.railDocuments(),
-    queryFn: ({ signal }) => readWorkspaceNodes({ kind: "document", sort: "updated_desc", limit: 200 }, signal),
-    enabled: canReadWorkspace,
-    staleTime: 10_000,
-    retry: false,
-  });
-
-  const railTablesQuery = useQuery({
-    queryKey: workspaceKeys.railTables(),
-    queryFn: ({ signal }) => readWorkspaceNodes({ kind: "table", sort: "updated_desc", limit: 200 }, signal),
-    enabled: canReadWorkspace,
-    staleTime: 10_000,
-    retry: false,
-  });
-
-  const railDocs = useMemo(
-    () => (Array.isArray(railDocumentsQuery.data) ? railDocumentsQuery.data : []).filter((node) => node.kind === "document"),
-    [railDocumentsQuery.data],
-  );
-  const railTables = useMemo(
-    () => (Array.isArray(railTablesQuery.data) ? railTablesQuery.data : []).filter((node) => node.kind === "table"),
-    [railTablesQuery.data],
-  );
-
-  const counts = useMemo(() => {
-    if (summaryQuery.data?.counts) {
-      return {
-        all: String(summaryQuery.data.counts.all),
-        document: String(summaryQuery.data.counts.document),
-        table: String(summaryQuery.data.counts.table),
-      };
+  const counts = useMemo((): { all?: string; document?: string; table?: string } => {
+    if (!summaryQuery.data?.counts) {
+      return {};
     }
-    const docsCapped = railDocs.length >= 200;
-    const tablesCapped = railTables.length >= 200;
-    const total = railDocs.length + railTables.length;
     return {
-      all: docsCapped || tablesCapped ? "200+" : String(total),
-      document: docsCapped ? "200+" : String(railDocs.length),
-      table: tablesCapped ? "200+" : String(railTables.length),
+      all: String(summaryQuery.data.counts.all),
+      document: String(summaryQuery.data.counts.document),
+      table: String(summaryQuery.data.counts.table),
     };
-  }, [summaryQuery.data?.counts, railDocs.length, railTables.length]);
+  }, [summaryQuery.data?.counts]);
 
   const summaryTags = summaryQuery.data?.tags ?? [];
 

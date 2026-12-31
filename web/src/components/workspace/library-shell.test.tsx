@@ -68,6 +68,15 @@ describe("LibraryShell 216px subnav rail", () => {
     chooseLocale("zh-Hans");
     localStorage.clear();
     vi.spyOn(client, "GET").mockImplementation(async (endpoint: string) => {
+      if (endpoint === "/api/v1/workspace/summary") {
+        return {
+          data: {
+            code: "ok",
+            data: { counts: { all: 2, document: 1, table: 1 }, tags: [] },
+          },
+          response: new Response(null),
+        } as never;
+      }
       if (endpoint === "/api/v1/workspace/nodes") {
         return {
           data: {
@@ -349,27 +358,22 @@ describe("LibraryShell 216px subnav rail", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: shellText("CheckReceipt") })).toBeNull());
   });
 
-  it("caps sidebar counts at 200+, resolves missing pinned folders, and searches folders on server in Move dialog", async () => {
+  it("reads exact sidebar counts from /workspace/summary without legacy nodes queries, resolves missing pinned folders, and searches folders on server in Move dialog", async () => {
     localStorage.setItem(PINNED_FOLDERS_STORAGE_KEY, JSON.stringify(["dir_missing_pin"]));
     const nodeQueries: Array<Record<string, unknown>> = [];
     vi.spyOn(client, "GET").mockImplementation(async (endpoint: string, options?: unknown) => {
       const q = (options as { params?: { query?: Record<string, unknown> } })?.params?.query ?? {};
+      if (endpoint === "/api/v1/workspace/summary") {
+        return {
+          data: {
+            code: "ok",
+            data: { counts: { all: 250, document: 240, table: 10 }, tags: [] },
+          },
+          response: new Response(null),
+        } as never;
+      }
       if (endpoint === "/api/v1/workspace/nodes") {
         nodeQueries.push(q);
-        if (q.kind === "document") {
-          const docs = Array.from({ length: 200 }, (_, i) => ({
-            nodeID: `doc_${i}`,
-            parentID: "root",
-            path: `/Doc ${i}`,
-            kind: "document",
-            name: `Doc ${i}`,
-            updatedAt: "2026-12-30T10:00:00Z",
-          }));
-          return { data: { code: "ok", data: docs }, response: new Response(null) } as never;
-        }
-        if (q.kind === "table") {
-          return { data: { code: "ok", data: [] }, response: new Response(null) } as never;
-        }
         if (q.kind === "directory" && q.nameContains === "Archive") {
           return {
             data: {
@@ -417,9 +421,10 @@ describe("LibraryShell 216px subnav rail", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: new RegExp(shellText("LibraryDocuments")) }).textContent).toContain("200+");
+      expect(screen.getByRole("button", { name: new RegExp(shellText("LibraryDocuments")) }).textContent).toContain("240");
     });
-    expect(screen.getByRole("button", { name: new RegExp(shellText("LibraryAllItems")) }).textContent).toContain("200+");
+    expect(screen.getByRole("button", { name: new RegExp(shellText("LibraryAllItems")) }).textContent).toContain("250");
+    expect(nodeQueries.some(q => q.kind === "document" || q.kind === "table")).toBe(false);
     expect(await screen.findByRole("button", { name: "PinnedDeep" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Open Move" }));

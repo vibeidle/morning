@@ -30,7 +30,7 @@ import { LocalizedError } from "@/locales/localized-error";
 import { tableFieldTerm, tableText, wt } from "@/locales/workspace";
 import { optionClasses } from "@/components/table/editor-ui";
 import { FieldIcon } from "@/components/table/field-icon";
-import { classifyTextFieldDisplay } from "@/components/table/record-page";
+import { AUTO_LONG_TEXT_SAMPLE_LIMIT, classifyTextFieldDisplay } from "@/components/table/record-page";
 import { TableSelect } from "@/components/table/table-select";
 import { ConfigInputs, LossyChangeSamples, type Tools } from "./definition";
 import type { TableSettingsSaveQueue } from "./table-settings-queue";
@@ -317,7 +317,7 @@ export function FieldConfigForm({
       return;
     }
     const controller = new AbortController();
-    void readRowsWindow(table, undefined, { fields: [field.id], limit: 25 }, controller.signal)
+    void readRowsWindow(table, undefined, { fields: [field.id], limit: AUTO_LONG_TEXT_SAMPLE_LIMIT }, controller.signal)
       .then((win) => {
         if (controller.signal.aborted) return;
         const values = win.items.map((row) => row.values[field.id]);
@@ -1439,7 +1439,7 @@ export function FieldConfigForm({
                 discardPreview();
                 setKind(field.kind as Kind);
                 setConfig(stripConfigOptions(field.config));
-                setDirty((prev) => ({ ...prev, config: false }));
+                setDirty((prev) => ({ ...prev, kind: false, configKeys: new Set() }));
               }}
             >
               {tableText("Cancel")}

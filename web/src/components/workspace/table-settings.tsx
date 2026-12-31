@@ -34,7 +34,8 @@ import {
   tableSettingsRequest,
   type Settings,
 } from "@/lib/workspace-fields";
-import { readTable, sameCell, type FieldInfo, type Table, type View } from "@/lib/workspace-rows";
+import { readTable, readView, sameCell, type FieldInfo, type Table, type View } from "@/lib/workspace-rows";
+import { tableKeys } from "@/components/table/window";
 import { rawResponse, unwrapWorkspace } from "@/lib/workspace-values";
 import { formatMessage } from "@/locales/format-message";
 import { tableFieldTerm, wt } from "@/locales/workspace";
@@ -255,6 +256,48 @@ export function TableSettings({
     () => (dirty.fullText ? sanitizeFullTextDraft(fullText, table.fields, table.fullText) : table.fullText),
     [dirty.fullText, fullText, table.fields, table.fullText],
   );
+
+  const [viewLayoutsByID, setViewLayoutsByID] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const known: Record<string, string> = {
+      [table.defaultView.view.id]: table.defaultView.view.layout,
+    };
+    if (view) known[view.view.id] = view.view.layout;
+    const missing: Table["views"] = [];
+    for (const summary of table.views) {
+      if (known[summary.id]) continue;
+      const cached = queryClient?.getQueryData<View>(tableKeys.view(table.id, summary.id, summary.viewETag));
+      if (cached?.view?.layout) {
+        known[summary.id] = cached.view.layout;
+      } else {
+        missing.push(summary);
+      }
+    }
+    setViewLayoutsByID((prev) => ({ ...prev, ...known }));
+    if (missing.length === 0) return;
+    const controller = new AbortController();
+    void Promise.all(
+      missing.map(async (summary) => {
+        try {
+          const loaded = await readView(table, summary.id, controller.signal, false);
+          return [summary.id, loaded.view.layout] as const;
+        } catch {
+          return undefined;
+        }
+      }),
+    ).then((entries) => {
+      if (controller.signal.aborted) return;
+      const resolved: Record<string, string> = {};
+      for (const entry of entries) {
+        if (entry) resolved[entry[0]] = entry[1];
+      }
+      if (Object.keys(resolved).length > 0) {
+        setViewLayoutsByID((prev) => ({ ...prev, ...resolved }));
+      }
+    });
+    return () => controller.abort();
+  }, [queryClient, table, view]);
 
   const fieldByID = useMemo(() => new Map(table.fields.map((field) => [field.id, field])), [table.fields]);
   const selectedField = selectedFieldID ? fieldByID.get(selectedFieldID) : undefined;
@@ -974,12 +1017,18 @@ export function TableSettings({
 
                   <div className="grid divide-y divide-border-subtle rounded-card border border-border-subtle">
                     {table.views.map((summary) => {
-                      const LayoutIcon = viewLayoutIcon(summary.id === view?.view.id ? view.view.layout : undefined);
+                      const summaryLayout =
+                        summary.id === view?.view.id
+                          ? view.view.layout
+                          : summary.id === table.defaultView.view.id
+                            ? table.defaultView.view.layout
+                            : viewLayoutsByID[summary.id];
+                      const LayoutIcon = viewLayoutIcon(summaryLayout);
                       const isRenaming = renamingViewID === summary.id;
                       const isDeleting = deletingViewID === summary.id;
                       const isCurrentView = view?.view.id === summary.id;
                       return (
-                        <div key={summary.id} className="grid gap-2 px-3.5 py-2.5">
+                        <div key={summary.id} data-settings-view-layout={summaryLayout ?? "table"} className="grid gap-2 px-3.5 py-2.5">
                           <div className="flex items-center gap-2.5">
                             <LayoutIcon className="size-4 shrink-0 text-muted-foreground" />
                             <div className="min-w-0 flex-1">

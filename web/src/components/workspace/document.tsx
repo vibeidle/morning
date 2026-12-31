@@ -28,6 +28,7 @@ import {
 } from "@/lib/workspace-listing";
 import { formatMessage } from "@/locales/format-message";
 import { shellText as t } from "@/locales/workspace";
+import { useAutogrowTextarea } from "@/lib/use-autogrow-textarea";
 import { BacklinksSection } from "./backlinks-section";
 import { NodeTagPill, NodeTagPopover } from "./node-tag-popover";
 import { useWorkspaceWrite, WriteView } from "./write";
@@ -126,6 +127,12 @@ export function DocumentEditor({
   const savedMetaDescRef = useRef(node.description ?? "");
   const metaDescriptionRef = useRef(metaDescription);
   metaDescriptionRef.current = metaDescription;
+  const metaDescTextareaRef = useRef<HTMLTextAreaElement>(null);
+  useAutogrowTextarea(metaDescTextareaRef, metaDescription, {
+    enabled: Boolean(node.id),
+    minHeight: 28,
+    maxHeight: 160,
+  });
   useEffect(() => {
     if (lastMetaNodeIDRef.current !== node.id) {
       lastMetaNodeIDRef.current = node.id;
@@ -826,8 +833,9 @@ export function DocumentEditor({
                     )}
                   </div>
                   {!locked && node.id ? (
-                    <input
-                      type="text"
+                    <textarea
+                      ref={metaDescTextareaRef}
+                      rows={1}
                       aria-label={t("LibrarySummaryLabel")}
                       placeholder={t("LibrarySummaryPlaceholder")}
                       value={metaDescription}
@@ -836,15 +844,15 @@ export function DocumentEditor({
                       onBlur={() => void commitMetaDescription()}
                       onKeyDown={(e) => {
                         if (e.nativeEvent.isComposing) return;
-                        if (e.key === "Enter") {
+                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                           e.preventDefault();
                           e.currentTarget.blur();
                         }
                       }}
-                      className="h-7 w-full rounded-control bg-transparent px-1.5 text-xs text-muted-foreground transition-colors outline-none placeholder:text-faint hover:bg-hover/60 focus:bg-muted/60 focus:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                      className="min-h-7 w-full resize-none rounded-control bg-transparent px-1.5 py-1 text-xs leading-5 text-muted-foreground transition-colors outline-none placeholder:text-faint hover:bg-hover/60 focus:bg-muted/60 focus:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
                     />
                   ) : metaDescription ? (
-                    <p className="text-xs text-muted-foreground">{metaDescription}</p>
+                    <p className="whitespace-pre-wrap text-xs leading-5 text-muted-foreground">{metaDescription}</p>
                   ) : null}
                 </div>
               )}

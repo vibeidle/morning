@@ -543,7 +543,7 @@ export function TableCoreGridWithWrites({ node, editNewTable, viewID, viewETag, 
     cache.setQueryData(tableKeys.view(tableID, activeView!, latest.views.find(item => item.id === activeView)?.viewETag), current);
     if (entry && router) await replaceViewPin(router, entry, latest, activeView!, current.viewETag);
     else onViewETagChange?.(activeView!, current.viewETag);
-  }} renameNewView={renameNewView} setRenameNewView={setRenameNewView} preview={preview} fullHeight={fullHeight} pageSize={pageSize} tabsID={tabsID} focusFirstRow={newTableID === tableID && !rowID ? () => {
+  }} nodeItemCount={node.itemCount} renameNewView={renameNewView} setRenameNewView={setRenameNewView} preview={preview} fullHeight={fullHeight} pageSize={pageSize} tabsID={tabsID} focusFirstRow={newTableID === tableID && !rowID ? () => {
     if (!router || router.state.location.state.newTableID !== tableID) return false;
     const current = router.state.location;
     void router.navigate({ href: current.href, state: { ...current.state, newTableID: undefined }, replace: true, ignoreBlocker: true });
@@ -551,7 +551,7 @@ export function TableCoreGridWithWrites({ node, editNewTable, viewID, viewETag, 
   } : undefined} />;
 }
 
-function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath, openRow, closeRow, onRowTitleChange, onTotalChange, selectView, propertiesChanged, reloadProperties, onViewPresentationSync, readmitVersion, renameNewView, setRenameNewView, preview, fullHeight, pageSize, tabsID, focusFirstRow }: { table: Table; view: Table["defaultView"]; tools: ReturnType<typeof useDefinitionWrites>; writes: ReturnType<typeof useCellWrites>; inserts: OptimisticInsertsHandle; initialRow?: string; fieldPath?: string; openRow?: (rowID: string) => void; closeRow?: () => void; onRowTitleChange?: (title: string) => void; onTotalChange?: (total: number) => void; selectView: (id: string) => void; propertiesChanged: boolean; reloadProperties: () => void | Promise<void>; onViewPresentationSync: (event: ViewPresentationSyncEvent) => Promise<void>; readmitVersion: (read: (table: Table, view: View, fields: string[], filter: Parameters<typeof readRows>[2]["filter"]) => Promise<unknown>, fields: string[], filter: Parameters<typeof readRows>[2]["filter"], resetSelection: () => void) => Promise<void>; renameNewView?: string; setRenameNewView: (value?: string) => void; preview: boolean; fullHeight: boolean; pageSize: number; tabsID: string; focusFirstRow?: () => boolean }) {
+function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath, openRow, closeRow, onRowTitleChange, onTotalChange, selectView, propertiesChanged, reloadProperties, onViewPresentationSync, readmitVersion, nodeItemCount, renameNewView, setRenameNewView, preview, fullHeight, pageSize, tabsID, focusFirstRow }: { table: Table; view: Table["defaultView"]; tools: ReturnType<typeof useDefinitionWrites>; writes: ReturnType<typeof useCellWrites>; inserts: OptimisticInsertsHandle; initialRow?: string; fieldPath?: string; openRow?: (rowID: string) => void; closeRow?: () => void; onRowTitleChange?: (title: string) => void; onTotalChange?: (total: number) => void; selectView: (id: string) => void; propertiesChanged: boolean; reloadProperties: () => void | Promise<void>; onViewPresentationSync: (event: ViewPresentationSyncEvent) => Promise<void>; readmitVersion: (read: (table: Table, view: View, fields: string[], filter: Parameters<typeof readRows>[2]["filter"]) => Promise<unknown>, fields: string[], filter: Parameters<typeof readRows>[2]["filter"], resetSelection: () => void) => Promise<void>; nodeItemCount?: number; renameNewView?: string; setRenameNewView: (value?: string) => void; preview: boolean; fullHeight: boolean; pageSize: number; tabsID: string; focusFirstRow?: () => boolean }) {
   useLocale();
   const locale = workspaceLocale();
   const cache = useQueryClient();
@@ -792,6 +792,18 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
   const loadedRows = useMemo(() => (searchUnmatchable ? [] : storeLoadedRows), [searchUnmatchable, storeLoadedRows]);
   const matchedRows = useMemo(() => (searchUnmatchable ? [] : storeMatchedRows), [searchUnmatchable, storeMatchedRows]);
   const count = searchUnmatchable ? 0 : storeCount;
+  const hasActiveFilter = Boolean(view.view.filter || effectiveTableFilter || searchUnmatchable);
+  const [unfilteredTableTotal, setUnfilteredTableTotal] = useState<number | undefined>(() => nodeItemCount);
+  useEffect(() => {
+    if (typeof nodeItemCount === "number") {
+      setUnfilteredTableTotal(nodeItemCount);
+    }
+  }, [nodeItemCount]);
+  useEffect(() => {
+    if (!hasActiveFilter && skeleton.isSuccess) {
+      setUnfilteredTableTotal(count);
+    }
+  }, [count, hasActiveFilter, skeleton.isSuccess]);
   useEffect(() => {
     if (skeleton.isSuccess) onTotalChange?.(count);
   }, [count, onTotalChange, skeleton.isSuccess]);
@@ -2850,6 +2862,7 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
     onModeChange={next => setPeekModeOverride(next)}
     navigation={{
       rowIDs: loadedRows.map(row => row.rowID),
+      totalCount: layout === "table" ? (count > 0 ? count : unfilteredTableTotal) : (nonTableTotalCount ?? unfilteredTableTotal),
       onClose: () => { if (!deletingPeek) { setPeekModeOverride(undefined); closePeek(); } },
       onFullPage: openRow && (() => { setPeekModeOverride(undefined); dispatch({ type: "closePeek" }); openRow(activePeekID); }),
       navigate: movePeek,
@@ -3870,14 +3883,23 @@ function LoadedGrid({ table, view, tools, writes, inserts, initialRow, fieldPath
             {layout === "table"
               ? (() => {
                   const baseCount =
-                    matchedRows.length < count
-                      ? formatMessage(wt("RecordCountFiltered"), {
+                    preview && !hasActiveFilter && matchedRows.length < count
+                      ? formatMessage(wt("RecordCountLoaded"), {
                           loaded: formatInteger(matchedRows.length, locale),
                           total: formatInteger(count, locale),
                         })
-                      : count === 1
-                        ? wt("RecordCountOne")
-                        : formatMessage(wt("RecordCount"), { count: formatInteger(count, locale) });
+                      : hasActiveFilter
+                        ? unfilteredTableTotal !== undefined && unfilteredTableTotal >= count
+                          ? formatMessage(wt("RecordCountFiltered"), {
+                              filtered: formatInteger(count, locale),
+                              total: formatInteger(unfilteredTableTotal, locale),
+                            })
+                          : formatMessage(wt("RecordCountFilteredOnly"), {
+                              count: formatInteger(count, locale),
+                            })
+                        : count === 1
+                          ? wt("RecordCountOne")
+                          : formatMessage(wt("RecordCount"), { count: formatInteger(count, locale) });
                   return selectedFullRows.length > 0
                     ? `${baseCount} · ${formatMessage(wt("SelectedRows"), { count: selectedFullRows.length })}`
                     : baseCount;

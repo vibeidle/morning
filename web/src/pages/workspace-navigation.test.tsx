@@ -226,9 +226,15 @@ it.each([false, true])("opens the view named by the create receipt after its nam
   expect(screen.queryByText("Rows of namesake")).toBeNull();
   const queries = vi.mocked(client.POST).mock.calls as unknown as [string, { body: { view?: string } }][];
   expect(new Set(queries.filter(([endpoint, { body }]) => (endpoint.endsWith("/rows/query") || endpoint.endsWith("/rows/window")) && body.view).map(([, { body }]) => body.view))).toEqual(new Set(["default", "created"]));
-  expect(writes).toEqual([{ name: formatMessage(tableText("NewViewDefault"), { n: 3 }), requestID: expect.any(String), ...(duplicate ? {
-    fieldOrder: table.defaultView.view.fieldOrder, hidden: table.defaultView.view.hidden, widths: { amount: 320 }, sort: [{ field: "amount", desc: true }],
-  } : {}) }]);
+  expect(writes).toEqual([{
+    name: formatMessage(tableText("NewViewDefault"), { n: 3 }),
+    requestID: expect.any(String),
+    fieldOrder: table.defaultView.view.fieldOrder,
+    hidden: table.defaultView.view.hidden,
+    ...(duplicate ? {
+      widths: { amount: 320 }, sort: [{ field: "amount", desc: true }],
+    } : {}),
+  }]);
 });
 
 it("copies a Chat preview row link that opens independently in Library", async () => {

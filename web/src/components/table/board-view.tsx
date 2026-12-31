@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, Calendar, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,8 +15,11 @@ import { useLocale } from "@/locales/runtime";
 import { tableText as wt, workspaceNoticeText, type WorkspaceNotice } from "@/locales/workspace";
 import { attachmentIDs } from "./attachment-cell";
 import { displayCellValue } from "./cell-surface";
+import { dateDraft } from "./date";
 import { optionClasses, OptionChip } from "./editor-ui";
-import { referenceCaptions, ReferenceChips, referenceIDs } from "./references";
+import type { ReferenceCaption } from "./machine";
+import { dedupeMessageReferences, IdentityStack, MessageCount } from "./reference-summary";
+import { referenceCaptions, referenceIDs } from "./references";
 import type { ViewPresentationPatch } from "./view-session";
 import { matchTableSkeletonQuery, matchTableValuesQuery, tableKeys, useSyncTableOptionsRev } from "./window";
 
@@ -66,6 +69,19 @@ function resolveBoardCover(
   return undefined;
 }
 
+function formatShortBoardDate(field: FieldInfo, value: unknown): string {
+  const { day } = dateDraft(field, value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (match) {
+    const [, year, month, date] = match;
+    if (Number(year) === new Date().getFullYear()) {
+      return `${month}/${date}`;
+    }
+    return `${year}/${month}/${date}`;
+  }
+  return displayCellValue(field, value);
+}
+
 function BoardCard({
   table,
   row,
@@ -110,6 +126,51 @@ function BoardCard({
   const [coverFailedURL, setCoverFailedURL] = useState<string>();
   const showCover = Boolean(cover && coverFailedURL !== cover.url);
 
+  const optionPills: Array<{ key: string; field: FieldInfo; optionID: string }> = [];
+  let dateLabelText = "";
+  let primaryIdentityField: FieldInfo | undefined;
+  const identityCaptions: ReferenceCaption[] = [];
+  const seenIdentityIDs = new Set<string>();
+
+  for (const field of chipFields) {
+    const value = row.values[field.id];
+    if (value == null || value === "" || (Array.isArray(value) && value.length === 0)) continue;
+    if (field.kind === "select" && typeof value === "string") {
+      optionPills.push({ key: `${field.id}:${value}`, field, optionID: value });
+    } else if (field.kind === "multiSelect" && Array.isArray(value)) {
+      for (const id of value) {
+        if (typeof id === "string" && id) {
+          optionPills.push({ key: `${field.id}:${id}`, field, optionID: id });
+        }
+      }
+    } else if (field.kind === "date" && !dateLabelText) {
+      dateLabelText = formatShortBoardDate(field, value);
+    } else if (field.kind === "identity") {
+      const ids = referenceIDs(field, value);
+      if (ids.length > 0) {
+        if (!primaryIdentityField) primaryIdentityField = field;
+        for (const caption of referenceCaptions(field, ids, refs)) {
+          if (!seenIdentityIDs.has(caption.id)) {
+            seenIdentityIDs.add(caption.id);
+            identityCaptions.push(caption);
+          }
+        }
+      }
+    }
+  }
+
+  const shownOptions = optionPills.slice(0, 3);
+  const extraOptionCount = optionPills.length - shownOptions.length;
+
+  const rawMessageURIs: string[] = [];
+  for (const field of messageFields) {
+    for (const id of referenceIDs(field, row.values[field.id])) {
+      rawMessageURIs.push(id);
+    }
+  }
+  const mergedMessageURIs = dedupeMessageReferences(rawMessageURIs);
+  const hasFooterMeta = Boolean(dateLabelText || mergedMessageURIs.length > 0 || (primaryIdentityField && identityCaptions.length > 0));
+
   return (
     <article
       draggable={!readOnly && !moving}
@@ -123,7 +184,7 @@ function BoardCard({
       onDragEnd={onDragEnd}
       data-board-card={row.rowID}
       className={cn(
-        "group overflow-hidden rounded-card border bg-card text-sm shadow-xs transition-colors hover:border-primary/40 hover:bg-accent/30",
+        "group overflow-hidden rounded-card border border-border-subtle bg-card text-sm shadow-xs transition-colors hover:border-border hover:bg-card",
         !readOnly && !moving && "cursor-grab active:cursor-grabbing",
         moving && "opacity-60",
       )}
@@ -131,7 +192,7 @@ function BoardCard({
       {showCover && cover && (
         <div
           data-board-cover={row.rowID}
-          className="aspect-video w-full overflow-hidden border-b bg-muted"
+          className="aspect-video w-full overflow-hidden border-b border-border-subtle bg-muted"
           onClick={() => onOpenRow(row.rowID)}
         >
           <img
@@ -144,11 +205,11 @@ function BoardCard({
         </div>
       )}
       <div className="p-2.5">
-        <div className="flex items-start gap-1.5">
+        <div className="flex items-start gap-1">
           <button
             type="button"
             onClick={() => onOpenRow(row.rowID)}
-            className="min-w-0 flex-1 text-left font-medium text-foreground hover:text-primary focus-visible:underline"
+            className="min-w-0 flex-1 text-left text-[13px] leading-[1.4] font-medium text-foreground hover:text-primary focus-visible:underline"
           >
             <span className="line-clamp-2 break-words">{title}</span>
           </button>
@@ -162,7 +223,7 @@ function BoardCard({
                   disabled={moving}
                   aria-label={`${wt("MoveToLane")} · ${title}`}
                   title={wt("MoveToLane")}
-                  className="size-6 shrink-0 text-muted-foreground"
+                  className="size-6 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                   onClick={event => event.stopPropagation()}
                 >
                   <ArrowRightLeft className="size-3.5" aria-hidden />
@@ -185,59 +246,52 @@ function BoardCard({
         </div>
 
         {summaryText && (
-          <p className="mt-1.5 line-clamp-2 text-xs leading-[1.45] text-muted-foreground">
+          <p className="mt-1 line-clamp-2 text-xs leading-[1.45] text-muted-foreground">
             {summaryText}
           </p>
         )}
 
-        {chipFields.length > 0 && (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            {chipFields.map(field => {
-              const value = row.values[field.id];
-              if (value == null || value === "" || (Array.isArray(value) && value.length === 0)) return null;
-              if (field.kind === "identity") {
-                const ids = referenceIDs(field, value);
-                if (!ids.length) return null;
-                const captions = referenceCaptions(field, ids, refs);
-                return (
-                  <div key={field.id} onClick={event => event.stopPropagation()}>
-                    <ReferenceChips field={field} captions={captions} refs={refs} follow />
-                  </div>
-                );
-              }
-              if (field.kind === "select" && typeof value === "string") {
-                return <OptionChip key={field.id} field={field} id={value} />;
-              }
-              if (field.kind === "multiSelect" && Array.isArray(value)) {
-                return (
-                  <span key={field.id} className="inline-flex flex-wrap items-center gap-1">
-                    {value.filter((id): id is string => typeof id === "string").slice(0, 3).map(id => (
-                      <OptionChip key={id} field={field} id={id} />
-                    ))}
-                  </span>
-                );
-              }
-              if (field.kind === "date") {
-                return (
-                  <span key={field.id} className="inline-flex h-5 items-center gap-1 rounded-chip bg-muted px-1.5 text-xs text-muted-foreground">
-                    <Calendar className="size-3 shrink-0" aria-hidden />
-                    <span>{displayCellValue(field, value)}</span>
-                  </span>
-                );
-              }
-              return null;
-            })}
+        {shownOptions.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-1">
+            {shownOptions.map((pill) => (
+              <OptionChip key={pill.key} field={pill.field} id={pill.optionID} />
+            ))}
+            {extraOptionCount > 0 && (
+              <span className="shrink-0 text-[11px] font-medium text-muted-foreground tabular">
+                +{extraOptionCount}
+              </span>
+            )}
           </div>
         )}
 
-        {messageFields.length > 0 && (
-          <div className="mt-2 flex flex-wrap items-center gap-1" onClick={event => event.stopPropagation()}>
-            {messageFields.map(field => {
-              const ids = referenceIDs(field, row.values[field.id]);
-              if (!ids.length) return null;
-              const captions = referenceCaptions(field, ids, refs);
-              return <ReferenceChips key={field.id} field={field} captions={captions} refs={refs} follow />;
-            })}
+        {hasFooterMeta && (
+          <div
+            data-board-card-meta=""
+            className="mt-2 flex h-5 items-center justify-between gap-2 text-[11px] text-muted-foreground"
+            onClick={event => event.stopPropagation()}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              {dateLabelText && (
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground tabular">
+                  <Calendar className="size-3 shrink-0" aria-hidden />
+                  <span>{dateLabelText}</span>
+                </span>
+              )}
+              {mergedMessageURIs.length > 0 && (
+                <MessageCount uris={mergedMessageURIs} refs={refs} variant="board" />
+              )}
+            </div>
+            {primaryIdentityField && identityCaptions.length > 0 && (
+              <div className="ml-auto shrink-0">
+                <IdentityStack
+                  field={primaryIdentityField}
+                  captions={identityCaptions}
+                  refs={refs}
+                  variant="board"
+                  maxAvatars={3}
+                />
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -332,11 +386,11 @@ function BoardLaneShell({
         if (payload) onDropOnLane(payload, lane);
       }}
       className={cn(
-        "flex h-full w-72 shrink-0 flex-col rounded-card border bg-muted/25 transition-colors",
-        dragOver && "border-primary bg-primary-soft/40",
+        "flex h-full w-[264px] shrink-0 flex-col rounded-card bg-sidebar transition-colors",
+        dragOver && "ring-2 ring-primary/50 bg-primary-soft/40",
       )}
     >
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2">
+      <header className="flex shrink-0 items-center justify-between gap-2 px-2.5 pt-2.5 pb-1.5">
         <span className={cn("inline-flex h-5 max-w-48 items-center truncate rounded-chip px-2 text-xs font-medium", lane.colorClass)}>
           {lane.label}
         </span>
@@ -560,6 +614,7 @@ export function BoardView({
   const [movingRowID, setMovingRowID] = useState<string>();
   const [moveError, setMoveError] = useState<WorkspaceNotice>();
   const [extraByLane, setExtraByLane] = useState<Record<string, { rows: Row[]; refs: WorkspaceRefs; nextOffset?: number; hasMore: boolean; loading: boolean }>>({});
+  const autoBackfilledLanesRef = useRef(new Set<string>());
 
   const groupField = useMemo(
     () => table.fields.find(field => field.id === view.view.groupByFieldID && field.kind === "select" && !field.config.multiple),
@@ -639,6 +694,7 @@ export function BoardView({
 
   useEffect(() => {
     setExtraByLane({});
+    autoBackfilledLanesRef.current.clear();
   }, [table.id, view.queryRev, filterKey, sortKey, table.definitionETag]);
 
   const batchQuery = useQuery({
@@ -785,6 +841,18 @@ export function BoardView({
     }
   }, [bucketedByLane, cardFieldIDs, extraByLane, groupField, table, view.view.sort]);
 
+  useEffect(() => {
+    if (isLegacyMode || !batchQuery.isSuccess || !countsQuery.isSuccess) return;
+    for (const lane of lanes) {
+      const statsCount = countsByLane.get(lane.id) ?? 0;
+      const baseRows = bucketedByLane.get(lane.id) ?? [];
+      if (statsCount > 0 && baseRows.length === 0 && !extraByLane[lane.id] && !autoBackfilledLanesRef.current.has(lane.id)) {
+        autoBackfilledLanesRef.current.add(lane.id);
+        void loadMoreForLane(lane);
+      }
+    }
+  }, [batchQuery.isSuccess, bucketedByLane, countsByLane, countsQuery.isSuccess, extraByLane, isLegacyMode, lanes, loadMoreForLane]);
+
   if (!groupField) {
     return (
       <div role="alert" className="p-4 text-sm text-muted-foreground">
@@ -816,6 +884,7 @@ export function BoardView({
         setMoveError(receipt.error ? { code: receipt.error.code ?? "", message: receipt.error.message } : { key: "WriteFailed" });
       }
       setExtraByLane({});
+      autoBackfilledLanesRef.current.clear();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: tableKeys.boardPrefix(table.id) }),
         queryClient.invalidateQueries({ queryKey: tableKeys.statsPrefix(table.id) }),
@@ -855,6 +924,23 @@ export function BoardView({
           const laneRefs = mergeWorkspaceRefs(batchQuery.data?.refs, extra?.refs);
           const statsCount = countsByLane.get(lane.id);
           const total = statsCount !== undefined ? Math.max(statsCount, laneRows.length) : laneRows.length;
+          if (
+            lane.id === UNSET_LANE_ID &&
+            !isLegacyMode &&
+            !dragging &&
+            !batchQuery.isPending &&
+            !countsQuery.isPending &&
+            total === 0
+          ) {
+            return null;
+          }
+          const needsInitialBackfill =
+            !isLegacyMode &&
+            batchQuery.isSuccess &&
+            countsQuery.isSuccess &&
+            (statsCount ?? 0) > 0 &&
+            laneRows.length === 0 &&
+            (!extra || extra.loading);
           const hasMore = extra
             ? extra.hasMore
             : Boolean(batchQuery.data?.__source === "window" && (batchQuery.data.hasMore && total > laneRows.length));
@@ -871,7 +957,7 @@ export function BoardView({
               batchRows={laneRows}
               batchRefs={laneRefs}
               batchTotal={total}
-              batchLoading={batchQuery.isPending}
+              batchLoading={batchQuery.isPending || needsInitialBackfill}
               batchError={batchQuery.error}
               batchHasMore={hasMore}
               extraLoading={Boolean(extra?.loading)}

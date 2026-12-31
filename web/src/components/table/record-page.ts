@@ -1,6 +1,8 @@
 import type { Schemas } from "@/lib/api";
 import type { FieldInfo, Table } from "@/lib/workspace-rows";
 
+export const AUTO_LONG_TEXT_SAMPLE_LIMIT = 50;
+
 export type RecordPageMode = "side_peek" | "center_modal" | "full_page";
 export type RecordPagePreset = "single_column" | "two_column" | "doc_first" | "grouped";
 export type RecordPageTitleSize = "default" | "large";

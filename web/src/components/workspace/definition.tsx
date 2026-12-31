@@ -341,10 +341,24 @@ export function useTableTools(
     const requestedLayout = options?.layout ?? (duplicate ? layout : undefined);
     const propose = (latest: Table) => {
       const proposed = name ?? nextViewName(latest, requestedLayout ?? "table");
+      const liveFieldIDs = new Set(latest.fields.map((field) => field.id));
+      const inheritedFieldOrder = [
+        ...fieldOrder.filter((id) => liveFieldIDs.has(id)),
+        ...latest.fields.map((field) => field.id).filter((id) => !fieldOrder.includes(id)),
+      ];
+      const requiredVisible = new Set(
+        [
+          latest.primary,
+          options?.groupByFieldID,
+          options?.dateFieldID,
+          options?.endDateFieldID,
+        ].filter((id): id is string => Boolean(id)),
+      );
+      const inheritedHidden = hidden.filter((id) => liveFieldIDs.has(id) && !requiredVisible.has(id));
       const extra: Partial<Schemas["http.TableCreateViewReq"]> = duplicate
         ? {
-            fieldOrder,
-            hidden,
+            fieldOrder: inheritedFieldOrder,
+            hidden: hidden.filter((id) => liveFieldIDs.has(id)),
             widths,
             sort,
             filter,
@@ -362,6 +376,8 @@ export function useTableTools(
             ...(frozenFieldID ? { frozenFieldID } : {}),
           }
         : {
+            fieldOrder: inheritedFieldOrder,
+            hidden: inheritedHidden,
             ...(options?.layout ? { layout: options.layout } : {}),
             ...(options?.pluginPackage ? { pluginPackage: options.pluginPackage } : {}),
             ...(options?.pluginPanelID ? { pluginPanelID: options.pluginPanelID } : {}),

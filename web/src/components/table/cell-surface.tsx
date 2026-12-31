@@ -22,6 +22,7 @@ import { CellPopover, OptionChip, optionClasses } from "./editor-ui";
 import type { Cell, GridEvent, GridState, ReferenceCaption } from "./machine";
 import { OptionList } from "./option-list";
 import { formatRecordLongTextForMarkdown } from "./record-page";
+import { IdentityStack, MessageCount } from "./reference-summary";
 import { IdentityPicker, PageLinkPicker, ReferenceChips, referenceCaptions, referenceIDs, RelationPicker, URIRefPicker } from "./references";
 import type { OptimisticInsert } from "./use-optimistic-inserts";
 import type { PendingCell } from "./writes";
@@ -615,14 +616,20 @@ export function CellSurface({
   const { pending, editor, optionPopover, content, value } = buildCellControls(surface, row, field, active ? surface.editing : undefined, true, isProseText);
   const editable = canClear(field) || auditKind(field);
   const rendered = content && field.kind !== "checkbox" && (!optionKind(field) && !referenceKind(field.kind) || value != null) ? content : displayCellValue(field, value, surface.locale);
+  const refIDs = referenceKind(field.kind) ? referenceIDs(field, value) : [];
+  const isSummaryIdentity = !editor && field.kind === "identity" && refIDs.length > 0;
+  const isSummaryMessage = !editor && (field.kind === "message" || field.kind === "session") && refIDs.length > 0;
+  const isSummaryReference = isSummaryIdentity || isSummaryMessage;
   const valueLayout = !title && field.kind === "text" && rendered
     ? isProseText
       ? "block min-h-[72px] py-1.5 text-sm leading-[1.65]"
-      : "block min-h-[34px] pt-[7px] pb-1 leading-[1.55]"
+      : "block min-h-8 pt-1.5 pb-1 leading-5"
     : isProseText
       ? "block min-h-[72px] py-1.5 text-sm leading-[1.65]"
       : "flex min-h-8 items-center";
-  const followsReference = (referenceKind(field.kind) && referenceIDs(field, value).length > 0) || (field.kind === "attachment" && Array.isArray(value) && value.length > 0);
+  const followsReference =
+    !isSummaryReference &&
+    ((referenceKind(field.kind) && refIDs.length > 0) || (field.kind === "attachment" && Array.isArray(value) && value.length > 0));
   const href = field.kind === "url" ? webHref(value) : undefined;
   const rawProseText = isProseText && typeof value === "string" ? value : "";
   const titleClass = title
@@ -631,10 +638,34 @@ export function CellSurface({
       : "mb-4 text-[24px] leading-tight font-bold tracking-tight"
     : "min-h-8";
 
-  return <div className={`group relative min-w-0 rounded-control ${titleClass} ${pending?.state === "rejected" ? "ring-1 ring-inset ring-destructive" : ""} ${writeIndicator(pending)} ${!editor && followsReference ? "flex items-start" : ""}`}>
-    {!editor && followsReference && <div className="min-h-8 min-w-0 content-center px-2 py-1">{rendered}</div>}
+  return <div className={`group relative min-w-0 rounded-control ${titleClass} ${pending?.state === "rejected" ? "ring-1 ring-inset ring-destructive" : ""} ${writeIndicator(pending)} ${!editor && followsReference ? "flex items-center" : ""}`}>
+    {!editor && followsReference && <div className="min-h-8 min-w-0 content-center px-1.5 py-0.5">{rendered}</div>}
     {editor ? (
       <div key="editor" className={`min-h-8 rounded-control px-2 outline outline-2 ${active && surface.validationText ? "outline-destructive" : "outline-primary"}`}>{editor}</div>
+    ) : isSummaryIdentity ? (
+      <div data-peek-value={field.id} className="flex h-8 min-w-0 items-center">
+        <IdentityStack
+          field={field}
+          captions={referenceCaptions(field, refIDs, surface.refs)}
+          refs={surface.refs}
+          variant="peek"
+          maxAvatars={4}
+          editable={editable || !!pending}
+          onEdit={editable || pending ? (trigger) => surface.activatePeekCell(row, field, trigger) : undefined}
+        />
+      </div>
+    ) : isSummaryMessage ? (
+      <div data-peek-value={field.id} className="flex h-8 min-w-0 items-center">
+        <MessageCount
+          uris={refIDs}
+          field={field}
+          refs={surface.refs}
+          variant="peek"
+          singleField={!field.config.multiple}
+          editable={editable || !!pending}
+          onEdit={editable || pending ? (trigger) => surface.activatePeekCell(row, field, trigger) : undefined}
+        />
+      </div>
     ) : field.kind === "checkbox" && !pending ? (
       content
     ) : isProseText && rawProseText ? (
@@ -671,9 +702,9 @@ export function CellSurface({
         </Suspense>
       </div>
     ) : editable || pending ? (
-      <button type="button" data-peek-value={field.id} className={`rounded-control px-2 text-left whitespace-pre-wrap wrap-anywhere hover:bg-hover ${valueLayout} ${followsReference ? "shrink-0 text-sm text-muted-foreground" : "w-full"} ${href ? "pe-12" : ""}`} onClick={event => surface.activatePeekCell(row, field, event.currentTarget)} aria-label={surface.preview || followsReference ? `${wt("Edit")} ${field.name}` : undefined}>{followsReference ? wt("Edit") : rendered || <span className="text-muted-foreground">{wt(title ? "Untitled" : "NotSet")}</span>}</button>
+      <button type="button" data-peek-value={field.id} className={`rounded-control px-2 text-left whitespace-pre-wrap wrap-anywhere hover:bg-hover ${valueLayout} ${followsReference ? "shrink-0 text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100" : "w-full"} ${href ? "pe-12" : ""}`} onClick={event => surface.activatePeekCell(row, field, event.currentTarget)} aria-label={surface.preview || followsReference ? `${wt("Edit")} ${field.name}` : undefined}>{followsReference ? wt("Edit") : rendered || <span className="text-muted-foreground">{wt(title ? "Untitled" : "NotSet")}</span>}</button>
     ) : (
-      !followsReference && <div className="px-2 py-1 whitespace-pre-wrap break-words">{rendered}</div>
+      !followsReference && <div className="flex min-h-8 items-center px-2 py-1 whitespace-pre-wrap break-words">{rendered}</div>
     )}
     {!editor && href && <a href={href} target="_blank" rel="noopener noreferrer" className="absolute right-1 top-1 rounded-control bg-background p-1 text-xs text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-hover">{wt("Open")}</a>}
     {optionPopover}

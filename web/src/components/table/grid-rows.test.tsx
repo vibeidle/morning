@@ -10,7 +10,6 @@ import { fieldHeaders } from "@/test/row-fixtures";
 import type { Row } from "@/lib/workspace-rows";
 import {
   countLabel,
-  loadedCountLabel,
   mockGet,
   mockPost,
   numberedRows,
@@ -64,7 +63,7 @@ it.each([
   });
   const add = await screen.findByRole<HTMLButtonElement>("button", { name: wt("NewRow") });
   await waitFor(() => expect(add.disabled).toBe(false));
-  if (view === "multi-page") expect(screen.getByText(loadedCountLabel("500", "502"))).toBeTruthy();
+  if (view === "multi-page") expect(screen.getByText(countLabel("502"))).toBeTruthy();
   if (gesture === "repeated Enter") {
     add.focus();
     await user.keyboard("{Enter>3/}");

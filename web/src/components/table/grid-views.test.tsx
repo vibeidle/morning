@@ -10,6 +10,7 @@ import { fieldHeaders, tableFixture, gridNode } from "@/test/row-fixtures";
 import type { Row, Table } from "@/lib/workspace-rows";
 import { TableCoreGrid } from "./grid";
 import {
+  countLabel,
   loadedCountLabel,
   numberedRows,
   ok,
@@ -42,7 +43,7 @@ it.each([[501, "501"], [10_000, "10,000"]])("shows the server total of %i indepe
     return reply(body);
   });
   await screen.findByText("Order 1");
-  expect(screen.getByText(loadedCountLabel("500", formatted))).toBeTruthy();
+  expect(screen.getByText(countLabel(formatted))).toBeTruthy();
   expect(requests[0]).toBe(true);
   await act(async () => { release(); });
 });
@@ -466,8 +467,7 @@ it("renders singular 1 row count, preserves duplicate relation chip name width, 
   expect(within(peek).getByText("Gamma")).toBeTruthy();
   expect(within(peek).queryByText("+1")).toBeNull();
   const dueHeaderIcon = screen.getByRole("columnheader", { name: /^Due/ }).querySelector("svg")?.getAttribute("class");
-  const duePeekIcon = within(peek).getByTitle("Due").querySelector("svg")?.getAttribute("class");
-  expect(duePeekIcon?.includes("lucide-calendar") && !duePeekIcon?.includes("lucide-calendar-days")).toBe(true);
+  expect(within(peek).getByTitle("Due").querySelector("svg")).toBeNull();
   expect(dueHeaderIcon?.includes("lucide-calendar")).toBe(true);
 });
 

@@ -401,7 +401,7 @@ it("Wave 2: filters by URL source/channel, shows local disk notice, groups grid 
 
   await screen.findByText("roadmap.pdf");
   expect(fileQueries.some((q) => q.get("source") === "channel" && q.get("originChannelID") === "ch_feishu")).toBe(true);
-  expect(document.querySelector("[data-local-storage-notice]")?.textContent).toContain(filesText.localStorageOnlyNotice);
+  expect(document.querySelector("[data-local-storage-notice]")).toBeNull();
 
   const headerTexts = [...document.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
   expect(headerTexts).toContain(filesText.fileColumn);

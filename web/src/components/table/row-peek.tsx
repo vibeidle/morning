@@ -14,10 +14,11 @@ import { readRowsWindow, referenceKind, rowTitle, type FieldInfo, type Row, type
 import { cn, formatRelative } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { tableText as wt } from "@/locales/workspace";
-import { CellSurface, displayCellValue, displayedValue, type CellSurfaceHandle } from "./cell-surface";
+import { CellSurface, displayCellValue, displayedValue, formatInteger, type CellSurfaceHandle } from "./cell-surface";
 import { FieldIcon } from "./field-icon";
 import { RecordDetailPluginPanels } from "./record-detail-plugin-panels";
 import {
+  AUTO_LONG_TEXT_SAMPLE_LIMIT,
   classifyTextFieldDisplay,
   effectiveRecordPageMode,
   resolveRecordPageLayout,
@@ -71,6 +72,7 @@ export type RowPeekTarget = {
 
 export type RowPeekNavigation = {
   rowIDs: string[];
+  totalCount?: number;
   onClose: () => void;
   onFullPage?: () => void;
   navigate: (id: string) => void;
@@ -125,7 +127,7 @@ export function RecordOpenPage({
 }: RowPeekProps) {
   const router = useRouter({ warn: false });
   const { rowID, row, fieldPath, error, retry } = target;
-  const { rowIDs, onClose, onFullPage, navigate, canLoadNeighbors = false, onLoadNeighbor } = navigation;
+  const { rowIDs, totalCount, onClose, onFullPage, navigate, canLoadNeighbors = false, onLoadNeighbor } = navigation;
   const { deleting, addProperty, rowOperation, deleteRow, onSaveRecordPage, savingRecordPage } = actions;
   const [showHidden, setShowHidden] = useState(false);
   const [showEmptyFields, setShowEmptyFields] = useState(false);
@@ -209,7 +211,7 @@ export function RecordOpenPage({
     }
     const controller = new AbortController();
     const fieldIDs = autoTextFields.map((field) => field.id);
-    void readRowsWindow(table, undefined, { fields: fieldIDs, limit: 50 }, controller.signal)
+    void readRowsWindow(table, undefined, { fields: fieldIDs, limit: AUTO_LONG_TEXT_SAMPLE_LIMIT }, controller.signal)
       .then((win) => {
         if (controller.signal.aborted) return;
         const map = new Map<string, "long" | "short">();
@@ -280,6 +282,7 @@ export function RecordOpenPage({
   const shownShortFields = shouldCollapseEmptyShort ? populatedShortFields : defaultShortFields;
 
   const index = rowIDs.indexOf(rowID);
+  const displayTotal = totalCount !== undefined ? Math.max(totalCount, rowIDs.length) : rowIDs.length;
   const previous = index > 0 ? rowIDs[index - 1] : undefined;
   const next = index >= 0 ? rowIDs[index + 1] : undefined;
   const canStepPrevious = !!previous || (canLoadNeighbors && !!onLoadNeighbor);
@@ -318,6 +321,7 @@ export function RecordOpenPage({
       showFieldName?: boolean;
       showFieldIcon?: boolean;
       horizontal?: boolean;
+      spanFull?: boolean;
     } = {},
   ) => {
     if (!row) return null;
@@ -327,6 +331,7 @@ export function RecordOpenPage({
       showFieldName = true,
       showFieldIcon = true,
       horizontal = false,
+      spanFull = false,
     } = options;
     const isStacked = labelPosition === "top";
     const showLabel = showFieldName || showFieldIcon;
@@ -378,17 +383,21 @@ export function RecordOpenPage({
       <div
         key={field.id}
         {...fieldLocation(field.id)}
-        className={`grid min-h-[34px] ${
+        data-record-property={field.id}
+        className={cn(
+          "grid min-h-8 items-center gap-2",
           showLabel
             ? compact
-              ? "grid-cols-[min(112px,38%)_minmax(0,1fr)]"
-              : "grid-cols-[min(150px,42%)_minmax(0,1fr)]"
-            : "grid-cols-1"
-        } items-start gap-1.5 ${field.id === fieldPath ? "border-l-2 border-primary pl-2" : ""}`}
+              ? "grid-cols-[76px_minmax(0,1fr)]"
+              : "grid-cols-[min(140px,38%)_minmax(0,1fr)]"
+            : "grid-cols-1",
+          spanFull && "col-span-full",
+          field.id === fieldPath && "border-l-2 border-primary pl-2",
+        )}
       >
         {showLabel && (
           <div
-            className="flex min-h-[34px] min-w-0 flex-nowrap items-center gap-1.5 px-1.5 text-xs font-medium text-muted-foreground"
+            className="flex h-8 min-w-0 flex-nowrap items-center gap-1.5 text-xs text-muted-foreground"
             title={field.name}
           >
             {showFieldIcon && <FieldIcon kind={field.kind} primary={field.id === table.primary} className="size-3.5 shrink-0" />}
@@ -491,6 +500,14 @@ export function RecordOpenPage({
       <header className={cn("flex h-10 shrink-0 items-center gap-1 border-b border-border/50 px-2 [--titlebar-right-pad:0.5rem]", activeMode === "side_peek" && "max-sm:titlebar-inset-right")}>
         <Button size="icon-sm" variant="ghost" aria-label={wt("PreviousRow")} title={wt("PreviousRow")} disabled={!canStepPrevious || deleting} onClick={() => step("previous")}><ArrowUp /></Button>
         <Button size="icon-sm" variant="ghost" aria-label={wt("NextRow")} title={wt("NextRow")} disabled={!canStepNext || deleting} onClick={() => step("next")}><ArrowDown /></Button>
+        {index >= 0 && displayTotal > 0 && (
+          <span data-record-position="" className="px-1 text-xs font-medium text-muted-foreground tabular">
+            {formatMessage(wt("RecordPosition"), {
+              current: formatInteger(index + 1, surface.locale),
+              total: formatInteger(displayTotal, surface.locale),
+            })}
+          </span>
+        )}
         {!fullPage && (
           <div className="ml-1 flex items-center gap-0.5" role="group" aria-label={wt("RecordPageMode")}>
             <Button
@@ -592,11 +609,17 @@ export function RecordOpenPage({
                     data-record-section="properties"
                     aria-label={wt("RecordPageDefaultSection")}
                     className={cn(
-                      "grid grid-cols-1 gap-x-5 gap-y-1.5 rounded-card border border-border-subtle/80 bg-sidebar/35 p-3 @min-[440px]/record:grid-cols-2",
+                      "mt-3.5 grid grid-cols-1 gap-x-5 gap-y-0.5 @min-[440px]/record:grid-cols-2",
                       activeMode === "full_page" && "@min-[700px]/record:grid-cols-3",
                     )}
                   >
-                    {shownShortFields.map(field => property(field, { compact: true }))}
+                    {shownShortFields.map(field =>
+                      property(field, {
+                        compact: true,
+                        showFieldIcon: false,
+                        spanFull: Boolean(field.config.multiple && (field.kind === "message" || field.kind === "session")),
+                      }),
+                    )}
                   </section>
                 )}
 
@@ -620,11 +643,17 @@ export function RecordOpenPage({
                       <div
                         data-record-section="empty-properties"
                         className={cn(
-                          "mt-1.5 grid grid-cols-1 gap-x-5 gap-y-1.5 rounded-card border border-border-subtle/60 bg-background p-3 @min-[440px]/record:grid-cols-2",
+                          "mt-1 grid grid-cols-1 gap-x-5 gap-y-0.5 @min-[440px]/record:grid-cols-2",
                           activeMode === "full_page" && "@min-[700px]/record:grid-cols-3",
                         )}
                       >
-                        {emptyShortFields.map(field => property(field, { compact: true }))}
+                        {emptyShortFields.map(field =>
+                          property(field, {
+                            compact: true,
+                            showFieldIcon: false,
+                            spanFull: Boolean(field.config.multiple && (field.kind === "message" || field.kind === "session")),
+                          }),
+                        )}
                       </div>
                     )}
                   </div>
