@@ -80,6 +80,7 @@ func invocationDefinition(limits *Limits, targets jsontext.Value) (string, error
 
 // Operation is resolved by the host on every call; Definition is frozen before invocation.
 type Operation struct {
+	CanonicalName       string
 	ReadOnly            bool
 	Script              bool
 	ModelContinuation   bool
@@ -275,6 +276,12 @@ type Host interface {
 // InputRedactor is optionally implemented by Host to redact nested call arguments before saving script receipts.
 type InputRedactor interface {
 	RedactInput(name string, raw jsontext.Value) jsontext.Value
+}
+
+// CallNameNormalizer is optionally implemented by Host to canonicalize tool aliases
+// before admission checks, secret redaction, and script receipt recording.
+type CallNameNormalizer interface {
+	NormalizeCallName(ctx context.Context, name string) string
 }
 
 type Records interface {
@@ -490,6 +497,9 @@ func (s *State) perform(ctx context.Context, parent, name string, args jsontext.
 		return nil, s.rejected(ctx, parent, name, args, agenttool.Correctable(err))
 	}
 	op, resolveErr := resolve(safe)
+	if op.CanonicalName != "" {
+		name = op.CanonicalName
+	}
 	r := model.Record{ID: string(base.NewToolCallID()), RootID: s.root, ParentID: parent, Owner: s.owner, Name: name, Input: s.formatAuditInput(name, safe, op.AuditInput), Definition: string(op.Definition), Status: "running", StartedAt: sqltype.NormalizeTime(time.Now())}
 	if err := s.save(ctx, r); err != nil {
 		return nil, err
@@ -617,6 +627,9 @@ func (s *State) perform(ctx context.Context, parent, name string, args jsontext.
 
 // rejected retains admission failures without invoking a target or inventing a write attempt.
 func (s *State) rejected(ctx context.Context, parent, name string, args jsontext.Value, err error) error {
+	if normalizer, ok := s.host.(CallNameNormalizer); ok && normalizer != nil {
+		name = normalizer.NormalizeCallName(ctx, name)
+	}
 	now := sqltype.NormalizeTime(time.Now())
 	row := model.Record{ID: string(base.NewToolCallID()), RootID: s.root, ParentID: parent, Owner: s.owner, Name: name, Input: s.formatAuditInput(name, args, nil), Status: "failed", Error: errors.Describe(err).Message, StartedAt: now, FinishedAt: now}
 	if errors.Describe(err).Kind == errors.Canceled {

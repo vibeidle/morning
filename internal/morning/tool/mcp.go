@@ -341,7 +341,7 @@ func ResolveMCPScope(ctx context.Context, a Access, provider MCPProvider) (MCPSc
 		BySlug:  map[string]*MCPScopedServer{},
 		ByID:    map[base.MCPServerID]*MCPScopedServer{},
 	}
-	if provider == nil {
+	if provider == nil || a.ExcludeExternalMCP {
 		return empty, nil
 	}
 	if a.principal == nil || !a.principal.IsAdmin() || a.viewerCallable {
@@ -577,6 +577,9 @@ func mcpServerSummary(description, instructions string) string {
 }
 
 func resolveResourceServer(ctx context.Context, a Access, provider MCPProvider, serverRef string) (*MCPScopedServer, error) {
+	if a.ExcludeExternalMCP {
+		return nil, agenttool.Deny("External MCP resources are not available from this entry point.")
+	}
 	if provider == nil {
 		return nil, errors.ErrUnavailable.New("MCP service is unavailable.")
 	}
@@ -1915,7 +1918,10 @@ func MCPEntries(accounts Accounts, provider MCPProvider) []agenttool.Entry {
 		35,
 		mcpManageSchema,
 		"mcp", "server", "configure", "add", "update", "delete", "sync", "probe", "magpie", "connect", "disable", "tool", "discover",
-	), func(ctx context.Context, _ Access, in mcpManageInput) (any, error) {
+	), func(ctx context.Context, a Access, in mcpManageInput) (any, error) {
+		if a.ExcludeExternalMCP {
+			return nil, errors.ErrPermissionDenied
+		}
 		if err := CanManageMCP(ctx); err != nil {
 			return nil, err
 		}
@@ -2187,6 +2193,9 @@ func MCPEntries(accounts Accounts, provider MCPProvider) []agenttool.Entry {
 			object(`"server":{"type":"string"},"includeAll":{"type":"boolean"}`),
 			"mcp", "servers", "tools", "instructions", "resources",
 		), func(ctx context.Context, a Access, in mcpListInput) (any, error) {
+			if a.ExcludeExternalMCP {
+				return nil, errors.ErrPermissionDenied
+			}
 			if provider == nil {
 				return nil, errors.ErrUnavailable.New("MCP service is unavailable.")
 			}

@@ -41,6 +41,8 @@ type Access struct {
 	Subject string
 	// Management is true only for trusted management entry points, never ordinary Automations.
 	Management bool
+	// ExcludeExternalMCP is a host-only flag that hides and denies all downstream external MCP servers and mcp.* tools.
+	ExcludeExternalMCP bool
 
 	// Sessions contains concrete sessions already frozen by business execution; empty does not mean all sessions.
 	Sessions []model.SessionRef
@@ -153,7 +155,7 @@ func (a Access) session(ctx context.Context, channels interface {
 	if !base.ValidKey(ref.SessionID) {
 		return errors.ErrInvalidArgument.New("A source session ID is required")
 	}
-	if a.principal != nil && a.principal.Kind == auth.APIKey {
+	if a.principal != nil && a.principal.Kind == auth.APIKey && !a.principal.IsAdmin() {
 		_, err := channels.GetChannel(ctx, string(ref.ChannelID))
 		if err != nil {
 			return err

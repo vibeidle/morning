@@ -195,6 +195,64 @@ func NewCatalog(accounts Accounts, resources CatalogResources, registry *agentto
 	return &Catalog{accounts: accounts, resources: resources, registry: registry, channels: channels, consumedCallIDs: map[base.ToolCallID]struct{}{}}
 }
 
+// BuiltinDefinitions returns all executable built-in tool definitions from the underlying registry.
+func (c *Catalog) BuiltinDefinitions() []agenttool.ToolDefinition {
+	if c == nil || c.registry == nil {
+		return nil
+	}
+	defs := c.registry.Definitions()
+	out := make([]agenttool.ToolDefinition, 0, len(defs))
+	for _, d := range defs {
+		if d.RequiresConfig {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// BuiltinAlias returns the underscore alias for a registered built-in tool ID.
+func (c *Catalog) BuiltinAlias(internal string) (string, bool) {
+	if c == nil || c.registry == nil {
+		return "", false
+	}
+	return c.registry.BuiltinAlias(internal)
+}
+
+// NormalizeBuiltinName maps a built-in underscore alias to its canonical dotted internal name; exact internal names win.
+func (c *Catalog) NormalizeBuiltinName(name string) string {
+	if c == nil || c.registry == nil {
+		return name
+	}
+	return c.registry.NormalizeBuiltinName(name)
+}
+
+// NormalizeCallName maps a built-in underscore alias to its canonical dotted internal name
+// only when no exact-name built-in, custom HTTP tool, or installed plugin tool exists.
+func (c *Catalog) NormalizeCallName(ctx context.Context, name string) string {
+	if c == nil || c.registry == nil || name == "" {
+		return name
+	}
+	if c.registry.Contains(name) {
+		return name
+	}
+	internal, ok := c.registry.ResolveBuiltinAlias(name)
+	if !ok {
+		return name
+	}
+	if c.resources != nil && base.ToolID(name).Validate() == nil {
+		if _, err := c.resources.ResolveTool(ctx, base.ToolID(name)); err == nil || !errors.Is(err, errors.ErrNotFound) {
+			return name
+		}
+	}
+	if model.PluginToolName(name) && c.installed != nil {
+		if _, err := c.installed.Resolve(ctx, name); err == nil || !errors.Is(err, errors.ErrNotFound) {
+			return name
+		}
+	}
+	return internal
+}
+
 // SetInstalledFunctions injects the live source before serving calls.
 func (c *Catalog) SetInstalledFunctions(source InstalledFunctions) {
 	c.installed = source
@@ -331,6 +389,9 @@ func Administrator(ctx context.Context, accounts Accounts) (Access, error) {
 
 func allowedTarget(a Access, t agenttool.ResolvedTool) bool {
 	if t.ID == "ask_user" && a.ChatSessionID == "" {
+		return false
+	}
+	if a.ExcludeExternalMCP && strings.HasPrefix(t.ID, "mcp.") {
 		return false
 	}
 	return !t.ManagementOnly || a.Management && a.global
@@ -583,18 +644,25 @@ func (c *Catalog) Search(ctx context.Context, in model.ToolQuery) (model.ToolSea
 		}
 		items = slices.DeleteFunc(items, func(item model.CatalogTool) bool { return item.Channel != string(channel.ID) })
 	}
-	items = slices.DeleteFunc(items, func(item model.CatalogTool) bool {
+	unfiltered := items
+	items = slices.DeleteFunc(slices.Clone(items), func(item model.CatalogTool) bool {
 		return in.Domain != "" && item.Domain != in.Domain || in.Kind == "read" && !item.ReadOnly || in.Kind == "write" && item.ReadOnly
 	})
 	if len(in.Names) > 0 {
-		for _, name := range in.Names {
-			index := slices.IndexFunc(items, func(item model.CatalogTool) bool { return item.Name == name })
+		for _, rawName := range in.Names {
+			lookup := rawName
+			if in.Channel == "" && !slices.ContainsFunc(unfiltered, func(item model.CatalogTool) bool { return item.Name == rawName }) {
+				if aliasTarget := c.NormalizeBuiltinName(rawName); aliasTarget != rawName {
+					lookup = aliasTarget
+				}
+			}
+			index := slices.IndexFunc(items, func(item model.CatalogTool) bool { return item.Name == lookup })
 			if index < 0 {
-				out.Missing = append(out.Missing, name)
+				out.Missing = append(out.Missing, rawName)
 				continue
 			}
 			for _, item := range items[index:] {
-				if item.Name == name && len(out.Items) < 5 {
+				if item.Name == lookup && len(out.Items) < 5 {
 					out.Items = append(out.Items, item)
 				}
 			}
@@ -838,6 +906,11 @@ func (c *Catalog) ResolveTarget(ctx context.Context, name, channel string) (agen
 			return agenttool.ResolvedTool{}, agenttool.Correctable(errors.ErrInvalidArgument.New("Pass the Channel in channel and the source tool name in name"))
 		}
 		t, err := c.Resolve(ctx, name)
+		if err != nil && errors.Is(err, errors.ErrNotFound) {
+			if aliasTarget := c.NormalizeBuiltinName(name); aliasTarget != name {
+				t, err = c.Resolve(ctx, aliasTarget)
+			}
+		}
 		return t, catalogFailure(err)
 	}
 	if c.registry != nil && c.registry.Contains(name) && !channelclient.IsStandardTool(name) {

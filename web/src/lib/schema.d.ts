@@ -8547,6 +8547,10 @@ export interface components {
             httpEnabled: boolean;
             /** @description LANURLs lists currently reachable LAN access origins when HTTP gateway and LAN sharing are enabled. */
             lanURLs?: string[];
+            /** @description Listening reports whether an active TCP HTTP listener is currently bound without a bind error. */
+            listening?: boolean;
+            /** @description LocalURL is the bound IPv4 loopback origin without trailing slash when reachable on loopback. */
+            localURL?: string;
             /** @description Port is the effective TCP port for the HTTP listener. */
             port: number;
             /** @description PublicURL is the effective origin for newly generated file and console links. */
@@ -38104,7 +38108,7 @@ export interface operations {
                 name?: string;
                 /** @description running, succeeded, failed */
                 status?: string;
-                /** @description local_admin, apikey, internal, agent_run, direct_send, task, chat */
+                /** @description local_admin, apikey, internal, agent_run, direct_send, task, chat, mcp */
                 callerKind?: string;
                 /** @description Non-secret caller ID */
                 callerID?: string;

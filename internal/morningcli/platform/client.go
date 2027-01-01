@@ -47,10 +47,11 @@ const (
 
 // Client accesses only the configured morning origin; APIKey appears only in the Authorization header.
 type Client struct {
-	origin string
-	apiKey string
-	local  bool
-	http   *http.Client
+	origin    string
+	apiKey    string
+	local     bool
+	remoteCLI bool
+	http      *http.Client
 }
 
 // New validates the origin and creates a client; an empty APIKey immediately returns ErrMissingAPIKey.
@@ -73,6 +74,33 @@ func New(origin, apiKey string) (*Client, error) {
 		http: &http.Client{
 			Transport: transport,
 
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Timeout:       requestTimeout,
+		},
+	}, nil
+}
+
+// NewRemote creates an HTTP client for explicit CLI --url invocations with CLI-oriented error guidance.
+// Trailing slashes are stripped before origin validation, and redirects are never followed.
+func NewRemote(origin, apiKey string) (*Client, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(origin), "/")
+	normalized, err := config.ValidateOrigin(trimmed)
+	if err != nil {
+		return nil, ErrInvalid.New("Invalid --url origin; use http://host[:port] or https://host[:port].")
+	}
+	if strings.HasPrefix(normalized, "unix://") {
+		return nil, ErrInvalid.New("--url must use http or https.")
+	}
+	if strings.TrimSpace(apiKey) == "" {
+		return nil, ErrRemoteMissingAPIKey
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	return &Client{
+		origin:    normalized,
+		apiKey:    apiKey,
+		remoteCLI: true,
+		http: &http.Client{
+			Transport:     transport,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Timeout:       requestTimeout,
 		},
@@ -439,6 +467,9 @@ func (c *Client) get(ctx context.Context, path string, query url.Values) (jsonte
 // invalidates a success response but does not replace an upstream error.
 func (c *Client) request(ctx context.Context, method, path string, query url.Values, body io.Reader) (jsontext.Value, bool, error) {
 	if c == nil || (!c.local && c.apiKey == "") {
+		if c != nil && c.remoteCLI {
+			return nil, false, ErrRemoteMissingAPIKey
+		}
 		return nil, false, ErrMissingAPIKey
 	}
 	endpoint := c.origin + path
@@ -458,16 +489,16 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, false, transportError(err)
+		return nil, false, c.transportError(err)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, false, transportError(err)
+		return nil, false, c.transportError(err)
 	}
 	if len(raw) > maxResponseBytes {
-		return nil, false, failure(http.StatusBadGateway, "response_too_large", ErrUpstream, "morning response exceeds 4 MiB")
+		return nil, false, failure(http.StatusBadGateway, "response_too_large", c.upstreamDefinition(), "morning response exceeds 4 MiB")
 	}
 	fromBackup := strings.EqualFold(resp.Header.Get("X-Morning-Source"), "backup")
 
@@ -480,20 +511,20 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return nil, fromBackup, c.remoteFailure(resp.StatusCode, "", "", nil)
 		}
-		return nil, fromBackup, ErrInvalidResponse.New("morning returned an invalid or incomplete JSON container")
+		return nil, fromBackup, c.invalidResponseDefinition().New("morning returned an invalid or incomplete JSON container")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || *wire.Code != "ok" {
 		return wire.Data, fromBackup, c.remoteFailure(resp.StatusCode, *wire.Code, wire.Message, wire.Data)
 	}
 	if media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type")); err == nil && media != "application/json" {
-		return nil, fromBackup, ErrInvalidResponse.New("morning returned a non-JSON success response")
+		return nil, fromBackup, c.invalidResponseDefinition().New("morning returned a non-JSON success response")
 	}
 	return wire.Data, fromBackup, nil
 }
 
 // remoteFailure maps morning error envelopes to public categories, retaining only the safe reason field.
 func (c *Client) remoteFailure(status int, code string, message string, data jsontext.Value) error {
-	definition := definitionFor(status, code)
+	definition := c.definitionFor(status, code)
 	reason := dataReason(data)
 	detail := c.redact(strings.TrimSpace(message))
 	if detail == "" {
@@ -514,16 +545,36 @@ func (c *Client) redact(text string) string {
 	return strings.ReplaceAll(text, c.apiKey, "[redacted]")
 }
 
+func (c *Client) upstreamDefinition() *errors.Definition {
+	if c != nil && c.remoteCLI {
+		return ErrRemoteUpstream
+	}
+	return ErrUpstream
+}
+
+func (c *Client) invalidResponseDefinition() *errors.Definition {
+	if c != nil && c.remoteCLI {
+		return ErrRemoteInvalidResponse
+	}
+	return ErrInvalidResponse
+}
+
 // definitionFor selects the public error category by HTTP status; channel.tool_not_found is treated as not found.
-func definitionFor(status int, code string) *errors.Definition {
+func (c *Client) definitionFor(status int, code string) *errors.Definition {
 	switch {
 	case code == "channel.tool_not_found" && (status == 0 || status == http.StatusNotFound):
 		return ErrNotFound
 	case status == http.StatusBadRequest, status == http.StatusUnprocessableEntity:
 		return ErrInvalid
 	case status == http.StatusUnauthorized:
+		if c != nil && c.remoteCLI {
+			return ErrRemoteUnauthenticated
+		}
 		return ErrUnauthenticated
 	case status == http.StatusForbidden:
+		if c != nil && c.remoteCLI {
+			return ErrRemoteForbidden
+		}
 		return ErrForbidden
 	case status == http.StatusNotFound:
 		return ErrNotFound
@@ -538,9 +589,9 @@ func definitionFor(status int, code string) *errors.Definition {
 	case status == http.StatusGatewayTimeout:
 		return ErrUpstreamTimeout
 	case status >= 500:
-		return ErrUpstream
+		return c.upstreamDefinition()
 	default:
-		return ErrUpstream
+		return c.upstreamDefinition()
 	}
 }
 
@@ -576,14 +627,14 @@ func decodeData(data jsontext.Value, target any) error {
 }
 
 // transportError classifies transport failures without retaining raw error text that might contain a URL.
-func transportError(err error) error {
+func (c *Client) transportError(err error) error {
 	if stderrors.Is(err, context.Canceled) {
 		return errors.ErrCanceled
 	}
 	if e, ok := stderrors.AsType[net.Error](err); ok && e.Timeout() || stderrors.Is(err, context.DeadlineExceeded) {
 		return ErrUpstreamTimeout.New("morning request timed out")
 	}
-	return ErrUpstream.New("Cannot reach the morning instance")
+	return c.upstreamDefinition().New("Cannot reach the morning instance")
 }
 
 // pageQuery creates an explicit limit and directional cursors; after and before are mutually exclusive.

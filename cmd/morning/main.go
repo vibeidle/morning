@@ -335,7 +335,7 @@ func newRootCommand(out io.Writer, started *bool, rawArgs []string) *cobra.Comma
 		return err
 	}})
 	root.AddCommand(keys, remoteCommand(connect))
-	for _, cmd := range toolCommands(connect) {
+	for _, cmd := range toolCommands(connect, started) {
 		if cmd.Name() == "plugin" {
 			cmd.PersistentPreRun = func(*cobra.Command, []string) { *started = true }
 		}
@@ -373,7 +373,7 @@ func newRootCommand(out io.Writer, started *bool, rawArgs []string) *cobra.Comma
 		},
 	}
 	versionCmd.Flags().BoolVar(&all, "all", false, "include module build information")
-	root.AddCommand(versionCmd, updateCommand(started), installCommand(started), uninstallCommand(started), mcpCommand(connect, started))
+	root.AddCommand(versionCmd, skillCommand(started), updateCommand(started), installCommand(started), uninstallCommand(started))
 	return root
 }
 

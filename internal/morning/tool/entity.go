@@ -256,7 +256,7 @@ func denyNonAdminOrLink(a Access) error {
 	if err := denyInstanceLink(a); err != nil {
 		return err
 	}
-	if a.principal.Kind == auth.APIKey || !a.principal.IsAdmin() {
+	if !a.principal.IsAdmin() {
 		return errors.ErrPermissionDenied
 	}
 	return nil

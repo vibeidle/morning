@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/vibeidle/morning/internal/llm"
@@ -36,11 +37,18 @@ type Entry struct {
 }
 
 // Registry stores capabilities registered during assembly and is read-only at runtime; implementation order matches display order.
-type Registry struct{ entries []Entry }
+type Registry struct {
+	entries         []Entry
+	internalToAlias map[string]string
+	aliasToInternal map[string]string
+}
 
 // NewRegistry checks duplicate IDs and required metadata; runtime changes are forbidden after registration.
 func NewRegistry(entries []Entry) (*Registry, error) {
-	r := &Registry{}
+	r := &Registry{
+		internalToAlias: map[string]string{},
+		aliasToInternal: map[string]string{},
+	}
 	if err := r.Register(entries...); err != nil {
 		return nil, err
 	}
@@ -51,16 +59,30 @@ func NewRegistry(entries []Entry) (*Registry, error) {
 // Modify the catalog only after the entire batch passes validation; runtime registration and replacement are unsupported.
 func (r *Registry) Register(entries ...Entry) error {
 	seen := make(map[string]bool)
+	seenAliases := make(map[string]string)
 	for _, entry := range r.entries {
 		seen[entry.Definition.ID] = true
+		if !entry.Definition.RequiresConfig {
+			alias := strings.ReplaceAll(entry.Definition.ID, ".", "_")
+			seenAliases[alias] = entry.Definition.ID
+		}
 	}
 	validated := make([]Entry, 0, len(entries))
+	newAliases := make(map[string]string, len(entries))
 	for _, entry := range entries {
 		d := entry.Definition
 		if !id.ValidToolName(d.ID) || d.ID == llm.SchemaToolName || seen[d.ID] || d.TimeoutSeconds <= 0 || entry.Execute == nil {
 			return errors.ErrInvalidArgument.New("Invalid or duplicate tool definition")
 		}
 		seen[d.ID] = true
+		if !d.RequiresConfig {
+			alias := strings.ReplaceAll(d.ID, ".", "_")
+			if existing, ok := seenAliases[alias]; ok && existing != d.ID {
+				return errors.ErrInvalidArgument.New("Tool alias collision between " + existing + " and " + d.ID)
+			}
+			seenAliases[alias] = d.ID
+			newAliases[d.ID] = alias
+		}
 		if d.Kind != "" && d.Kind != llm.ToolFunction && d.Kind != llm.ToolCustom {
 			return errors.ErrInvalidArgument.New("Invalid tool kind")
 		}
@@ -83,7 +105,49 @@ func (r *Registry) Register(entries ...Entry) error {
 		validated = append(validated, entry)
 	}
 	r.entries = append(r.entries, validated...)
+	if r.internalToAlias == nil {
+		r.internalToAlias = map[string]string{}
+	}
+	if r.aliasToInternal == nil {
+		r.aliasToInternal = map[string]string{}
+	}
+	for internal, alias := range newAliases {
+		r.internalToAlias[internal] = alias
+		r.aliasToInternal[alias] = internal
+	}
 	return nil
+}
+
+// BuiltinAlias returns the underscore alias for a registered built-in tool ID.
+func (r *Registry) BuiltinAlias(internal string) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	alias, ok := r.internalToAlias[internal]
+	return alias, ok
+}
+
+// ResolveBuiltinAlias maps an underscore alias back to its registered built-in tool ID.
+func (r *Registry) ResolveBuiltinAlias(alias string) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	internal, ok := r.aliasToInternal[alias]
+	return internal, ok
+}
+
+// NormalizeBuiltinName resolves a built-in underscore alias to its canonical internal name; exact internal names win.
+func (r *Registry) NormalizeBuiltinName(name string) string {
+	if r == nil || name == "" {
+		return name
+	}
+	if r.Contains(name) {
+		return name
+	}
+	if internal, ok := r.aliasToInternal[name]; ok {
+		return internal
+	}
+	return name
 }
 
 // Definitions returns the display catalog without instance configuration or credentials.

@@ -2,10 +2,12 @@ package http
 
 import (
 	"context"
+	json "encoding/json/v2"
 	stderrors "errors"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -16,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/vibeidle/morning/internal/base/auth"
 	baseconf "github.com/vibeidle/morning/internal/base/conf"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/pkg/database/databasetest"
@@ -314,6 +317,117 @@ func TestListenerPortChangeStopAndRestart(t *testing.T) {
 		t.Fatal("Listening() false after restart Rebind")
 	}
 	checkHealth(secondAddr)
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+type lanAccountsStub struct{ AccountService }
+type lanKeysStub struct{ APIKeyService }
+type lanJWTStub struct{ JWTService }
+
+type stubSystemSettings struct{ SettingService }
+
+func (stubSystemSettings) System(context.Context) (model.SystemSettings, error) {
+	return model.SystemSettings{}, nil
+}
+func (stubSystemSettings) RestartRequired(model.SystemSettings) bool { return false }
+
+func TestLANSharingAndSettingsExposeLocalURLAndListeningWithoutDeadlock(t *testing.T) {
+	databasetest.Serial("binds loopback TCP listener for LANSharingResp verification")
+	admin := auth.NewAPIKeyPrincipal(auth.APIKeyGrant{ID: "key_admin_net", Admin: true})
+	authentication, err := auth.New(baseconf.AuthConfig{CookieName: "net-state-test"}, "", auth.Verifiers{
+		Bearer: func(_ context.Context, token string) (*auth.Principal, error) {
+			if token == "admin-token" {
+				return admin, nil
+			}
+			return nil, errors.ErrUnauthenticated
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	netState := &stubNetworkState{state: model.LANSharing{HTTPEnabled: false, CanToggleHTTP: true, Port: 5031}}
+	s := &Service{
+		engine:     gin.New(),
+		auth:       authentication,
+		accounts:   lanAccountsStub{},
+		keys:       lanKeysStub{},
+		jwt:        lanJWTStub{},
+		settings:   stubSystemSettings{},
+		network:    netState,
+		rebindable: true,
+		logs:       &xlog.Loggers{Service: zerolog.Nop()},
+		cfg:        baseconf.HTTPConfig{Addr: "127.0.0.1:0", ShutdownTimeoutSeconds: 2},
+	}
+	s.initAPIRouter()
+
+	readLAN := func() LANSharingResp {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/lan-sharing", nil)
+		req.Header.Set("Authorization", "Bearer admin-token")
+		rec := httptest.NewRecorder()
+		s.engine.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/lan-sharing status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Data LANSharingResp `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Data
+	}
+	readSettings := func() SettingsResp {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/system-settings", nil)
+		req.Header.Set("Authorization", "Bearer admin-token")
+		rec := httptest.NewRecorder()
+		s.engine.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/system-settings status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Data SettingsResp `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Data
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ready, done := make(chan struct{}), make(chan error, 1)
+	go func() { done <- s.RunDesktop(ctx, func() { close(ready) }) }()
+	<-ready
+
+	if lan := readLAN(); lan.Listening || lan.LocalURL != "" {
+		t.Fatalf("HTTP off lan-sharing = %+v, want listening=false localURL empty", lan)
+	}
+	if set := readSettings(); set.LANSharing.Listening || set.LANSharing.LocalURL != "" {
+		t.Fatalf("HTTP off system-settings = %+v, want listening=false localURL empty", set.LANSharing)
+	}
+
+	if err := s.Rebind(t.Context(), "127.0.0.1:0", func() error {
+		netState.state.HTTPEnabled = true
+		return nil
+	}); err != nil {
+		t.Fatalf("Rebind: %v", err)
+	}
+	wantURL := "http://" + s.listener.Addr().String()
+	if strings.HasSuffix(wantURL, "/") {
+		t.Fatalf("unexpected trailing slash: %q", wantURL)
+	}
+	if lan := readLAN(); !lan.Listening || lan.LocalURL != wantURL {
+		t.Fatalf("HTTP on lan-sharing = %+v, want listening=true localURL=%q", lan, wantURL)
+	}
+	if set := readSettings(); !set.LANSharing.Listening || set.LANSharing.LocalURL != wantURL {
+		t.Fatalf("HTTP on system-settings = %+v, want listening=true localURL=%q", set.LANSharing, wantURL)
+	}
 
 	cancel()
 	if err := <-done; err != nil {

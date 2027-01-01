@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json/jsontext"
+	"strings"
 	"time"
 
 	agenttool "github.com/vibeidle/morning/internal/agent/tool"
@@ -25,7 +26,7 @@ type ToolResources interface {
 // HTTPToolEntries provides template discovery and configured-tool CRUD; built-in tools are selected directly without copying.
 func HTTPToolEntries(accounts Accounts, resources ToolResources) []agenttool.Entry {
 	return []agenttool.Entry{
-		entry(accounts, builtin("httptool.list", "List configured tools", "kind tools (default) pages built-in and configured executable tools by ID without config; with toolID read one tool's full configuration and call schema (credentialRef only names a deployment secret). kind templates lists configurable templates; with template, read its configSchema before httptool.save.", true, true, 15, object(`"kind":`+enum("tools", "templates")+`,"toolID":{"type":"string"},"template":{"type":"string"},`+page), "http", "api", "template", "integration", "endpoint"), func(ctx context.Context, _ Access, in resourceInput) (any, error) {
+		entry(accounts, builtin("httptool.list", "List configured tools", "kind tools (default) pages built-in and configured executable tools by ID without config; with toolID read one tool's full configuration and call schema (credentialRef only names a deployment secret). kind templates lists configurable templates; with template, read its configSchema before httptool.save.", true, true, 15, object(`"kind":`+enum("tools", "templates")+`,"toolID":{"type":"string"},"template":{"type":"string"},`+page), "http", "api", "template", "integration", "endpoint"), func(ctx context.Context, a Access, in resourceInput) (any, error) {
 			if in.Kind == "templates" {
 				if in.ToolID != "" || in.Cursor != "" {
 					return nil, agenttool.ArgumentFailure("templates takes an optional template only")
@@ -50,10 +51,15 @@ func HTTPToolEntries(accounts Accounts, resources ToolResources) []agenttool.Ent
 				return nil, agenttool.ArgumentFailure("template applies to kind templates")
 			}
 			if in.ToolID != "" {
+				if a.ExcludeExternalMCP && strings.HasPrefix(string(in.ToolID), "mcp.") {
+					return nil, errors.ErrNotFound
+				}
 				row, err := resources.Tool(ctx, in.ToolID)
 				return resourceOutput(row), err
 			}
-			rows, pagination, err := discoveryList("resources", in.Cursor, "", in.Limit, func(page model.Page) ([]model.ToolResource, error) { return resources.Tools(ctx, page) }, func(v model.ToolResource) string { return string(v.Tool.ID) })
+			rows, pagination, err := discoveryList("resources", in.Cursor, "", in.Limit, func(page model.Page) ([]model.ToolResource, error) {
+				return listVisibleToolResources(ctx, resources, page, a.ExcludeExternalMCP)
+			}, func(v model.ToolResource) string { return string(v.Tool.ID) })
 			out := []resourceView{}
 			for _, row := range rows {
 				value := resourceOutput(row)
@@ -105,6 +111,66 @@ func HTTPToolEntries(accounts Accounts, resources ToolResources) []agenttool.Ent
 			return nil, invalidOp(in.Op)
 		}), resources, "create", "update", "delete"),
 	}
+}
+
+func listVisibleToolResources(ctx context.Context, resources ToolResources, page model.Page, excludeExternalMCP bool) ([]model.ToolResource, error) {
+	if !excludeExternalMCP {
+		return resources.Tools(ctx, page)
+	}
+	limit, err := page.PageSize()
+	if err != nil {
+		return nil, err
+	}
+	batchSize := max(limit, 20)
+	if page.Before != "" {
+		before := page.Before
+		kept := []model.ToolResource{}
+		for len(kept) < limit {
+			batch, err := resources.Tools(ctx, model.Page{Before: before, Limit: batchSize})
+			if err != nil {
+				return nil, err
+			}
+			if len(batch) == 0 {
+				break
+			}
+			visible := make([]model.ToolResource, 0, len(batch))
+			for _, row := range batch {
+				if !strings.HasPrefix(string(row.Tool.ID), "mcp.") {
+					visible = append(visible, row)
+				}
+			}
+			kept = append(visible, kept...)
+			if len(batch) < batchSize {
+				break
+			}
+			before = string(batch[0].Tool.ID)
+		}
+		return kept[max(0, len(kept)-limit):], nil
+	}
+	after := page.After
+	kept := make([]model.ToolResource, 0, limit)
+	for len(kept) < limit {
+		batch, err := resources.Tools(ctx, model.Page{After: after, Limit: batchSize})
+		if err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, row := range batch {
+			if !strings.HasPrefix(string(row.Tool.ID), "mcp.") {
+				kept = append(kept, row)
+				if len(kept) == limit {
+					return kept, nil
+				}
+			}
+		}
+		if len(batch) < batchSize {
+			break
+		}
+		after = string(batch[len(batch)-1].Tool.ID)
+	}
+	return kept, nil
 }
 
 type resourceInput struct {

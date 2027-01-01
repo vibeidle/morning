@@ -58,6 +58,8 @@ type Service struct {
 	storages      StorageService
 	catalog       CatalogService
 	mcp           MCPService
+	mcpOnce       sync.Once
+	mcpHandler    http.Handler
 	library       LibraryService
 	plugins       PluginService
 	pluginViews   PluginViewService

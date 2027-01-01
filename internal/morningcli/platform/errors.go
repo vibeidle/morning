@@ -87,6 +87,41 @@ var (
 		"morning returned an invalid response",
 		"Check that MORNING_AGENT_SESSION_SERVER points at a compatible morning instance.",
 	)
+	// ErrRemoteMissingAPIKey means an explicit --url remote CLI invocation lacked --api-key and MORNING_API_KEY.
+	ErrRemoteMissingAPIKey = errors.Define(
+		"morningcli.remote_missing_api_key",
+		errors.Unauthenticated,
+		"Missing API key for remote morning request",
+		"Pass --api-key or set MORNING_API_KEY when using --url.",
+	)
+	// ErrRemoteUnauthenticated means the remote morning HTTP gateway rejected the provided Bearer API key.
+	ErrRemoteUnauthenticated = errors.Define(
+		"morningcli.remote_unauthenticated",
+		errors.Unauthenticated,
+		"morning rejected the API key",
+		"Verify the administrator API key passed via --api-key or MORNING_API_KEY.",
+	)
+	// ErrRemoteForbidden means the provided API key lacks administrator permission for the remote CLI operation.
+	ErrRemoteForbidden = errors.Define(
+		"morningcli.remote_forbidden",
+		errors.PermissionDenied,
+		"morning denied access to the requested resource",
+		"Use an administrator API key with permission for this operation.",
+	)
+	// ErrRemoteUpstream means the remote morning HTTP gateway failed or could not be reached.
+	ErrRemoteUpstream = errors.Define(
+		"morningcli.remote_failed",
+		errors.Upstream,
+		"morning request failed",
+		"Check --url and confirm the target morning HTTP gateway is reachable; requests are not retried.",
+	)
+	// ErrRemoteInvalidResponse means the remote morning HTTP gateway returned a non-contract response.
+	ErrRemoteInvalidResponse = errors.Define(
+		"morningcli.remote_invalid_response",
+		errors.Upstream,
+		"morning returned an invalid response",
+		"Check that --url points at a compatible morning HTTP gateway.",
+	)
 )
 
 // RemoteError retains the failure status and safe source reason for the CLI to display unchanged.

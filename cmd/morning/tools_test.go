@@ -5,13 +5,19 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	morningmcp "github.com/vibeidle/morning/internal/morning/mcp"
 	scriptruntime "github.com/vibeidle/morning/internal/script"
 	scriptmodel "github.com/vibeidle/morning/internal/script/model"
 )
@@ -31,13 +37,20 @@ func TestToolCommandsSerializeJSONAndPreserveResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const rawInput = "中文\n引号\"反斜杠\\结尾\n"
-	rawCalls := 0
+	const jsonFileInput = `{"text":"中文\n引号\"反斜杠\\结尾","count":3}`
+	fileCalls := 0
 	arguments := `{"text":"quote: \"hello\"\n$(literal)","number":42}`
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/toolcatalog":
+			if names := r.URL.Query()["names"]; len(names) > 0 {
+				if !slices.Equal(names, []string{"doc.read", "message.search"}) {
+					t.Errorf("names query = %v", names)
+				}
+				_, _ = w.Write([]byte(`{"code":"ok","data":{"items":[{"name":"doc.read"},{"name":"message.search"}],"truncated":false}}`))
+				return
+			}
 			if r.URL.Query().Get("q") != "fixture write" {
 				t.Error("query changed", r.URL.RawQuery)
 			}
@@ -53,13 +66,16 @@ func TestToolCommandsSerializeJSONAndPreserveResults(t *testing.T) {
 				w.WriteHeader(400)
 				return
 			}
-			if input.Name == "fs_apply_patch" {
-				var text string
-				if err := json.Unmarshal(input.Args, &text); err != nil || text != rawInput {
-					t.Errorf("raw input changed: %q %v", text, err)
+			if input.Name == "doc.write" {
+				var parsed struct {
+					Text  string `json:"text"`
+					Count int    `json:"count"`
 				}
-				rawCalls++
-				_, _ = w.Write([]byte(`{"code":"ok","data":{"output":"raw receipt"}}`))
+				if err := json.Unmarshal(input.Args, &parsed); err != nil || parsed.Text != "中文\n引号\"反斜杠\\结尾" || parsed.Count != 3 {
+					t.Errorf("json input file changed: %s %v", string(input.Args), err)
+				}
+				fileCalls++
+				_, _ = w.Write([]byte(`{"code":"ok","data":{"output":"json file receipt"}}`))
 				return
 			}
 			if input.Name != "fixture.write" && input.Name != "fixture.partial" || string(input.Args) != arguments {
@@ -94,6 +110,7 @@ func TestToolCommandsSerializeJSONAndPreserveResults(t *testing.T) {
 		output string
 	}{
 		{[]string{"tools", "search", "fixture", "write"}, `"name":"fixture.write"`},
+		{[]string{"tools", "search", "--name", "doc.read", "--name", "message.search"}, `"name":"doc.read"`},
 		{[]string{"call", "fixture.write", "--args", arguments, "--request-key", "accepted-call"}, `{"written":42}`},
 	} {
 		var out, diagnostic bytes.Buffer
@@ -101,24 +118,28 @@ func TestToolCommandsSerializeJSONAndPreserveResults(t *testing.T) {
 			t.Fatal(tc.args, code, out.String(), diagnostic.String())
 		}
 	}
-	file := filepath.Join(home, "raw.txt")
-	if err := os.WriteFile(file, []byte(rawInput), 0600); err != nil {
+	file := filepath.Join(home, "args.json")
+	if err := os.WriteFile(file, []byte(jsonFileInput), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{file, "-"} {
 		var out, diagnostic bytes.Buffer
-		if code := execute(t.Context(), []string{"call", "fs_apply_patch", "--input-file", name}, strings.NewReader(rawInput), &out, &diagnostic); code != 0 || !strings.Contains(out.String(), "raw receipt") {
+		if code := execute(t.Context(), []string{"call", "doc.write", "--input-file", name}, strings.NewReader(jsonFileInput), &out, &diagnostic); code != 0 || !strings.Contains(out.String(), "json file receipt") {
 			t.Fatal(name, code, out.String(), diagnostic.String())
 		}
 	}
-	for _, args := range [][]string{{"call", "fs_apply_patch", "--args", "{}", "--input-file", file}, {"call", "fs_apply_patch", "--input-file", file + ".missing"}} {
+	for _, args := range [][]string{
+		{"call", "doc.write", "--args", "{}", "--input-file", file},
+		{"call", "doc.write", "--input-file", file + ".missing"},
+		{"call", "doc.write", "--input-file", "-"},
+	} {
 		var out, diagnostic bytes.Buffer
-		if code := execute(t.Context(), args, nil, &out, &diagnostic); code == 0 {
-			t.Fatal("invalid raw arguments accepted", args)
+		if code := execute(t.Context(), args, strings.NewReader("not valid json"), &out, &diagnostic); code == 0 {
+			t.Fatal("invalid json arguments accepted", args)
 		}
 	}
-	if rawCalls != 2 {
-		t.Fatalf("raw calls=%d", rawCalls)
+	if fileCalls != 2 {
+		t.Fatalf("file calls=%d", fileCalls)
 	}
 	var partial, failure bytes.Buffer
 	if code := execute(t.Context(), []string{"call", "fixture.partial", "--args", arguments}, nil, &partial, &failure); code == 0 || !strings.Contains(partial.String(), `{"written":1}`) {
@@ -209,6 +230,195 @@ func TestLocalScriptFixAndRerunUsesHost(t *testing.T) {
 	diagnostic.Reset()
 	if code := execute(t.Context(), args, nil, &out, &diagnostic); code != 0 || !strings.Contains(out.String(), `"output":42`) {
 		t.Fatal(code, out.String(), diagnostic.String())
+	}
+	out.Reset()
+	diagnostic.Reset()
+	stdinScript := "export default function(input: { n: number }) { return input.n * 2; }"
+	if code := execute(t.Context(), []string{"script", "run", "-", "--input", `{"n":21}`}, strings.NewReader(stdinScript), &out, &diagnostic); code != 0 || !strings.Contains(out.String(), `"output":42`) {
+		t.Fatalf("script run - failed: code=%d out=%s err=%s", code, out.String(), diagnostic.String())
+	}
+	out.Reset()
+	diagnostic.Reset()
+	if code := execute(t.Context(), []string{"script", "run", "-"}, strings.NewReader(strings.Repeat("a", (64<<10)+1)), &out, &diagnostic); code == 0 || !strings.Contains(diagnostic.String(), "64 KiB") {
+		t.Fatalf("oversized stdin script accepted: code=%d err=%s", code, diagnostic.String())
+	}
+}
+
+func TestToolCommandsRemoteModeAndSkillPrint(t *testing.T) {
+	home, err := os.MkdirTemp("", "mremote-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(home)
+	t.Setenv("MORNING_HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "run"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", filepath.Join(home, "run", "channel.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var localHits atomic.Int64
+	localServer := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		localHits.Add(1)
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("local socket request unexpectedly carried Authorization: %q", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":"ok","data":{"items":[{"name":"local.tool"}],"truncated":false}}`))
+	})}
+	localDone := make(chan error, 1)
+	go func() { localDone <- localServer.Serve(listener) }()
+	t.Cleanup(func() {
+		_ = localServer.Close()
+		<-localDone
+	})
+
+	var remoteAuth string
+	remoteServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remoteAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		if remoteAuth != "Bearer admin-key" && remoteAuth != "Bearer env-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"code":"common.unauthenticated","message":"invalid token"}`))
+			return
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/toolcatalog":
+			_, _ = w.Write([]byte(`{"code":"ok","data":{"items":[{"name":"remote.tool"}],"truncated":false}}`))
+		case "POST /api/v1/call":
+			_, _ = w.Write([]byte(`{"code":"ok","data":{"output":"{\"remote\":true}"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer remoteServer.Close()
+
+	t.Setenv("MORNING_URL", remoteServer.URL)
+	t.Setenv("MORNING_API_KEY", "env-key")
+
+	var out, diagnostic bytes.Buffer
+	if code := execute(t.Context(), []string{"tools", "search", "local"}, nil, &out, &diagnostic); code != 0 || !strings.Contains(out.String(), `"local.tool"`) {
+		t.Fatalf("MORNING_URL must be ignored without --url: code=%d out=%s err=%s", code, out.String(), diagnostic.String())
+	}
+	if localHits.Load() != 1 {
+		t.Fatalf("expected local socket hit, got %d", localHits.Load())
+	}
+
+	out.Reset()
+	diagnostic.Reset()
+	if code := execute(t.Context(), []string{"tools", "search", "--api-key", "admin-key", "local"}, nil, &out, &diagnostic); code == 0 || !strings.Contains(diagnostic.String(), "--api-key requires --url") || strings.Contains(diagnostic.String(), "Invalid command or arguments") {
+		t.Fatalf("--api-key without --url: code=%d err=%s", code, diagnostic.String())
+	}
+	if localHits.Load() != 1 {
+		t.Fatalf("--api-key without --url must not fall back to socket: hits=%d", localHits.Load())
+	}
+
+	t.Setenv("MORNING_API_KEY", "")
+	out.Reset()
+	diagnostic.Reset()
+	if code := execute(t.Context(), []string{"tools", "search", "--url", remoteServer.URL + "/", "--name", "doc.read"}, nil, &out, &diagnostic); code == 0 || strings.Contains(diagnostic.String(), "Invalid command or arguments") || strings.Contains(diagnostic.String(), "MORNING_AGENT_SESSION_API_KEY") {
+		t.Fatalf("--url missing key should return clear cliFailure: code=%d err=%s", code, diagnostic.String())
+	}
+	if localHits.Load() != 1 {
+		t.Fatalf("--url missing key must not fall back to socket: hits=%d", localHits.Load())
+	}
+
+	t.Setenv("MORNING_API_KEY", "env-key")
+	out.Reset()
+	diagnostic.Reset()
+	if code := execute(t.Context(), []string{"tools", "search", "--url", remoteServer.URL + "///", "--name", "remote.tool"}, nil, &out, &diagnostic); code != 0 || !strings.Contains(out.String(), `"remote.tool"`) || remoteAuth != "Bearer env-key" {
+		t.Fatalf("--url with trailing slash + env key: code=%d out=%s err=%s auth=%q", code, out.String(), diagnostic.String(), remoteAuth)
+	}
+
+	out.Reset()
+	diagnostic.Reset()
+	if code := execute(t.Context(), []string{"call", "doc.read", "--url", remoteServer.URL + "/", "--api-key", "admin-key", "--input-file", "-"}, strings.NewReader(`{"id":"1"}`), &out, &diagnostic); code != 0 || !strings.Contains(out.String(), `"remote":true`) || remoteAuth != "Bearer admin-key" {
+		t.Fatalf("remote call with --api-key precedence: code=%d out=%s err=%s auth=%q", code, out.String(), diagnostic.String(), remoteAuth)
+	}
+
+	out.Reset()
+	diagnostic.Reset()
+	if code := execute(t.Context(), []string{"script", "run", "-", "--url", remoteServer.URL + "/", "--api-key", "admin-key"}, strings.NewReader("export default () => 1"), &out, &diagnostic); code != 0 || !strings.Contains(out.String(), `"remote":true`) {
+		t.Fatalf("remote script run -: code=%d out=%s err=%s", code, out.String(), diagnostic.String())
+	}
+
+	out.Reset()
+	diagnostic.Reset()
+	if code := execute(t.Context(), []string{"tools", "search", "--url", remoteServer.URL, "--api-key", "wrong-key", "--name", "remote.tool"}, nil, &out, &diagnostic); code == 0 || strings.Contains(diagnostic.String(), "MORNING_AGENT_SESSION_API_KEY") || strings.Contains(diagnostic.String(), "agent-session") {
+		t.Fatalf("remote 401 guidance leaked collector hints: code=%d err=%s", code, diagnostic.String())
+	}
+	if localHits.Load() != 1 {
+		t.Fatalf("remote error must never fall back to local socket: hits=%d", localHits.Load())
+	}
+
+	emptyHome := t.TempDir()
+	t.Setenv("MORNING_HOME", emptyHome)
+	out.Reset()
+	diagnostic.Reset()
+	if code := execute(t.Context(), []string{"skill", "print"}, nil, &out, &diagnostic); code != 0 || out.String() != morningmcp.SkillMarkdown() {
+		t.Fatalf("morning skill print mismatch: code=%d len=%d want=%d err=%s", code, out.Len(), len(morningmcp.SkillMarkdown()), diagnostic.String())
+	}
+}
+
+func TestToolCommandsValidateRemoteFlagsBeforeReadingStdin(t *testing.T) {
+	t.Setenv("MORNING_HOME", t.TempDir())
+	t.Setenv("MORNING_API_KEY", "")
+
+	cases := []struct {
+		name     string
+		args     []string
+		wantText string
+	}{
+		{
+			name:     "call stdin missing remote key",
+			args:     []string{"call", "doc.write", "--input-file", "-", "--url", "http://127.0.0.1:5031"},
+			wantText: "MORNING_API_KEY",
+		},
+		{
+			name:     "call stdin api-key without url",
+			args:     []string{"call", "doc.write", "--input-file", "-", "--api-key", "secret"},
+			wantText: "--api-key requires --url",
+		},
+		{
+			name:     "script stdin missing remote key",
+			args:     []string{"script", "run", "-", "--url", "http://127.0.0.1:5031"},
+			wantText: "MORNING_API_KEY",
+		},
+		{
+			name:     "script stdin api-key without url",
+			args:     []string{"script", "run", "-", "--api-key", "secret"},
+			wantText: "--api-key requires --url",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pr, pw := io.Pipe()
+			defer pw.Close()
+			defer pr.Close()
+
+			type result struct {
+				code int
+				err  string
+			}
+			done := make(chan result, 1)
+			go func() {
+				var out, diagnostic bytes.Buffer
+				code := execute(t.Context(), tc.args, pr, &out, &diagnostic)
+				done <- result{code: code, err: diagnostic.String()}
+			}()
+
+			select {
+			case res := <-done:
+				if res.code == 0 || !strings.Contains(res.err, tc.wantText) {
+					t.Fatalf("args=%v code=%d err=%q want substring %q", tc.args, res.code, res.err, tc.wantText)
+				}
+			case <-time.After(2 * time.Second):
+				_ = pw.Close()
+				t.Fatalf("args=%v blocked waiting for stdin EOF instead of failing immediately on invalid remote flags", tc.args)
+			}
+		})
 	}
 }
 

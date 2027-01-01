@@ -81,6 +81,7 @@ type Authentication interface {
 	CheckOrigin(*http.Request) error
 	Middleware() gin.HandlerFunc
 	Revalidate(*http.Request) (*auth.Principal, error)
+	VerifyBearer(context.Context, string) (*auth.Principal, error)
 }
 
 // SettingService is the capability required by system settings HTTP endpoints, without generic settings-table reads or writes.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -39,6 +40,10 @@ type LANSharingResp struct {
 	PublicURLExplicit bool `json:"publicURLExplicit"`
 	// LANURLs lists currently reachable LAN access origins when HTTP gateway and LAN sharing are enabled.
 	LANURLs []string `json:"lanURLs,omitempty"`
+	// LocalURL is the bound IPv4 loopback origin without trailing slash when reachable on loopback.
+	LocalURL string `json:"localURL"`
+	// Listening reports whether an active TCP HTTP listener is currently bound without a bind error.
+	Listening bool `json:"listening"`
 }
 
 // UpdateLANSharingReq updates one or more HTTP gateway fields; null values and empty objects are rejected.
@@ -69,7 +74,11 @@ func (r *UpdateLANSharingReq) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*fields)(r), json.RejectUnknownMembers(true))
 }
 
-func lanSharingResp(state model.LANSharing) LANSharingResp {
+func (s *Service) lanSharingResp(state model.LANSharing) LANSharingResp {
+	var localURL string
+	if u, err := s.LoopbackURL(); err == nil {
+		localURL = strings.TrimRight(u, "/")
+	}
 	return LANSharingResp{
 		Enabled:           state.Enabled,
 		HTTPEnabled:       state.HTTPEnabled,
@@ -80,6 +89,8 @@ func lanSharingResp(state model.LANSharing) LANSharingResp {
 		PublicURL:         state.PublicURL,
 		PublicURLExplicit: state.PublicURLExplicit,
 		LANURLs:           state.LANURLs,
+		LocalURL:          localURL,
+		Listening:         s.Listening(),
 	}
 }
 
@@ -102,7 +113,7 @@ func (s *Service) handleLANSharing(c *gin.Context) {
 		basehttp.Fail(c, errors.ErrUnavailable.New("LAN sharing is not configured."))
 		return
 	}
-	basehttp.Success(c, lanSharingResp(s.network.State()))
+	basehttp.Success(c, s.lanSharingResp(s.network.State()))
 }
 
 // handleUpdateLANSharing applies and persists HTTP gateway and sharing settings.

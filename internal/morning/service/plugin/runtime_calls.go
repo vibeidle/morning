@@ -323,11 +323,11 @@ func isAgentRestrictedToolCaller(ctx context.Context, access morningtool.Access,
 	if scope := activePluginScopeFrom(ctx); scope != nil && !scope.agentRule {
 		return scope.pkg != pkg
 	}
-	if access.ChatSessionID != "" || agent.EntryIDFrom(ctx) != "" {
+	if access.ChatSessionID != "" || access.ExcludeExternalMCP || agent.EntryIDFrom(ctx) != "" {
 		return true
 	}
 	kind := model.ToolCallerFrom(ctx).Kind
-	return kind == "agent_run" || kind == "agent_entry"
+	return kind == "agent_run" || kind == "agent_entry" || kind == "mcp"
 }
 
 func callableForCaller(ctx context.Context, access morningtool.Access, m model.PluginManifest, name, surface string) bool {

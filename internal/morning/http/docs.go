@@ -9,9 +9,10 @@ import (
 
 	"github.com/vibeidle/morning/internal/base/scalar"
 	"github.com/vibeidle/morning/internal/morning/docs"
+	morningmcp "github.com/vibeidle/morning/internal/morning/mcp"
 )
 
-// initDocsRouter registers the embedded Scalar page, scripts, and instance OpenAPI.
+// initDocsRouter registers the embedded Scalar page, scripts, SKILL.md, and instance OpenAPI.
 func (s *Service) initDocsRouter() {
 	s.engine.GET("/docs", s.handleDocs)
 	s.engine.HEAD("/docs", s.handleDocs)
@@ -19,6 +20,8 @@ func (s *Service) initDocsRouter() {
 	s.engine.HEAD("/docs/", s.handleDocs)
 	s.engine.GET("/docs/openapi.json", s.handleOpenAPI)
 	s.engine.HEAD("/docs/openapi.json", s.handleOpenAPI)
+	s.engine.GET("/SKILL.md", s.handleSkillMarkdown)
+	s.engine.HEAD("/SKILL.md", s.handleSkillMarkdown)
 	s.engine.StaticFileFS("/docs/scalar-init.js", "scalar-init.js", http.FS(docs.Assets()))
 	for _, name := range []string{"scalar.js", "scalar-reference.js", "scalar.LICENSE"} {
 		s.engine.StaticFileFS("/docs/"+name, name, http.FS(scalar.Assets()))
@@ -41,4 +44,13 @@ func (s *Service) handleOpenAPI(c *gin.Context) {
 	c.Header("Content-Type", "application/json")
 	c.Header("Cache-Control", "no-cache")
 	http.ServeContent(c.Writer, c.Request, "openapi.json", time.Time{}, bytes.NewReader(s.openapi))
+}
+
+// handleSkillMarkdown serves the embedded official SKILL.md as plain Markdown without authentication.
+func (s *Service) handleSkillMarkdown(c *gin.Context) {
+	c.Header("Content-Type", "text/markdown; charset=utf-8")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("X-Content-Type-Options", "nosniff")
+	http.ServeContent(c.Writer, c.Request, "SKILL.md", time.Time{}, bytes.NewReader([]byte(morningmcp.SkillMarkdown())))
 }

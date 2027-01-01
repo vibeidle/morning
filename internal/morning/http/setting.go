@@ -36,7 +36,7 @@ func (s *Service) writeSettings(c *gin.Context) {
 	}
 	resp := SettingsResp{Version: version.Current(), JWTConfigured: value.JWTPrivateKey != "", RestartRequired: s.settings.RestartRequired(value)}
 	if s.network != nil {
-		resp.LANSharing = lanSharingResp(s.network.State())
+		resp.LANSharing = s.lanSharingResp(s.network.State())
 	}
 	basehttp.Success(c, resp)
 }

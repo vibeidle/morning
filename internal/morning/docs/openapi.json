@@ -8336,6 +8336,14 @@
                         "type": "array",
                         "uniqueItems": false
                     },
+                    "listening": {
+                        "description": "Listening reports whether an active TCP HTTP listener is currently bound without a bind error.",
+                        "type": "boolean"
+                    },
+                    "localURL": {
+                        "description": "LocalURL is the bound IPv4 loopback origin without trailing slash when reachable on loopback.",
+                        "type": "string"
+                    },
                     "port": {
                         "description": "Port is the effective TCP port for the HTTP listener.",
                         "maximum": 65535,
@@ -60750,7 +60758,7 @@
                         }
                     },
                     {
-                        "description": "local_admin, apikey, internal, agent_run, direct_send, task, chat",
+                        "description": "local_admin, apikey, internal, agent_run, direct_send, task, chat, mcp",
                         "in": "query",
                         "name": "callerKind",
                         "schema": {

@@ -370,6 +370,9 @@ func (traceTestAuth) Middleware() gin.HandlerFunc {
 func (traceTestAuth) Revalidate(*http.Request) (*auth.Principal, error) {
 	return &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}, nil
 }
+func (traceTestAuth) VerifyBearer(context.Context, string) (*auth.Principal, error) {
+	return &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}, nil
+}
 
 type traceTestChannels struct{ morninghttp.ChannelService }
 
