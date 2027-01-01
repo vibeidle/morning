@@ -218,7 +218,7 @@ export default function AdminNotificationsPage() {
 
   useNotificationHealthEvents(true);
 
-  const configReady = configQuery.isSuccess && configQuery.data?.config !== undefined;
+  const configReady = configQuery.data?.config !== undefined;
 
   const savedConfig = useMemo(
     () => cloneNotificationConfig(configQuery.data?.config),
@@ -507,7 +507,7 @@ export default function AdminNotificationsPage() {
           </div>
         </FormSection>
 
-        {configQuery.isPending ? (
+        {!configReady && configQuery.isPending ? (
           <div
             role="status"
             data-notifications-config-loading=""
@@ -519,7 +519,7 @@ export default function AdminNotificationsPage() {
               </div>
             </SettingsListCard>
           </div>
-        ) : configQuery.isError ? (
+        ) : !configReady && configQuery.isError ? (
           <div
             role="alert"
             data-notifications-config-error=""
@@ -543,6 +543,20 @@ export default function AdminNotificationsPage() {
           onSubmit={handleSave}
           className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-6 border-t border-border-subtle pt-5"
         >
+          {configQuery.isError && (
+            <div
+              role="alert"
+              data-notifications-config-refetch-error=""
+              className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+            >
+              <span>
+                {formatMessage(nt("configLoadFailed"), { error: errorMessage(configQuery.error) })}
+              </span>
+              <Button variant="outline" size="sm" onClick={() => void configQuery.refetch()}>
+                {nt("retry")}
+              </Button>
+            </div>
+          )}
           {saveErrorRaw && (
             <div
               role="alert"

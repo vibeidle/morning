@@ -369,13 +369,16 @@ func (s *Service) OnWebhookDropAcked(ctx context.Context, webhookID base.Webhook
 	s.resolveOpsState(ctx, webhookDropKey(webhookID), false)
 }
 
-// Sweep reconciles active operational states against live source existence/health,
-// drives 6h/24h sustained fault backoff, reconciles pending IM receipts, and cancels expired IM tasks (>30m).
+// Sweep reconciles pending IM receipts and expired IM tasks (>30m), reconciles active operational states
+// against live source existence/health, and drives 6h/24h sustained fault backoff.
 func (s *Service) Sweep(ctx context.Context) error {
 	if s.store == nil {
 		return nil
 	}
 	now := s.now()
+	if err := s.reconcilePendingDeliveries(ctx, now); err != nil {
+		return err
+	}
 	states, err := s.store.ListNotificationStates(ctx)
 	if err != nil {
 		return err
@@ -398,8 +401,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 			s.notifyAndStampState(ctx, st, now)
 		}
 	}
-
-	return s.reconcilePendingDeliveries(ctx, now)
+	return nil
 }
 
 // reconcileOpsState returns true if st was deleted (source gone/disabled or fault condition recovered).
@@ -615,16 +617,17 @@ func (s *Service) notifyAndStampState(ctx context.Context, st model.Notification
 }
 
 func (s *Service) effectiveLastNotified(st model.NotificationState) time.Time {
-	if st.LastNotifiedAt != nil {
-		return *st.LastNotifiedAt
+	ref := st.FirstTriggeredAt
+	if st.LastNotifiedAt != nil && st.LastNotifiedAt.After(ref) {
+		ref = *st.LastNotifiedAt
 	}
 	s.mu.Lock()
 	attempted, ok := s.backoffAttempted[st.DedupKey]
 	s.mu.Unlock()
-	if ok {
-		return attempted
+	if ok && attempted.After(ref) {
+		ref = attempted
 	}
-	return st.FirstTriggeredAt
+	return ref
 }
 
 func shouldSendBackoff(firstTriggeredAt, lastNotifiedAt, now time.Time) bool {

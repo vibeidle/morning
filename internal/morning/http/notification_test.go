@@ -215,3 +215,84 @@ func TestNotificationHTTPConfigIMTargetValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestNotificationHTTPDisableIMWithInvalidOrDeletedTargets(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		ctx := t.Context()
+		m, _ := store.EnsureMorning(ctx)
+		primaryCh, _ := store.SaveInfo(ctx, model.Channel{ID: base.NewChannelID(), MorningID: m.ID, Name: "primary-bot", ChannelType: "slack", AccountID: "p1"})
+		fallbackCh, _ := store.SaveInfo(ctx, model.Channel{ID: base.NewChannelID(), MorningID: m.ID, Name: "fallback-bot", ChannelType: "feishu", AccountID: "f1"})
+
+		stubCh := &stubNotifyChannels{
+			online: map[base.ChannelID]bool{primaryCh.ID: true, fallbackCh.ID: true},
+			sessions: map[string]model.Session{
+				string(primaryCh.ID) + ":s1":   {ID: "s1", Name: "Primary"},
+				string(fallbackCh.ID) + ":s52": {ID: "s52", Name: "Fallback"},
+			},
+		}
+		notifySvc := notify.New(store, nil, notify.Options{DisableTimers: true})
+		notifySvc.SetChannels(stubCh)
+
+		gin.SetMode(gin.TestMode)
+		router := gin.New()
+		svc := &Service{notifications: notifySvc, callTimeout: 5 * time.Second}
+		api := router.Group("/api/v1", func(c *gin.Context) {
+			c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}))
+			c.Next()
+		})
+		svc.initNotificationRouter(api)
+
+		putCfg := func(cfg NotificationConfigDTO) *httptest.ResponseRecorder {
+			body, _ := json.Marshal(cfg)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPut, "/api/v1/notifications/config", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(rec, req)
+			return rec
+		}
+
+		initial := notificationConfigResp(model.NotificationConfigView{Config: model.DefaultNotificationConfig()}).Config
+		initial.DesktopEnabled = false
+		initial.WebhookEnabled = false
+		initial.IMEnabled = true
+		initial.IMPrimary = &NotificationIMTargetDTO{ChannelID: string(primaryCh.ID), SessionID: "s1"}
+		initial.IMFallback = &NotificationIMTargetDTO{ChannelID: string(fallbackCh.ID), SessionID: "s52"}
+		if rec := putCfg(initial); rec.Code != http.StatusOK {
+			t.Fatalf("initial valid IM PUT = %d (%s), want 200", rec.Code, rec.Body.String())
+		}
+
+		delete(stubCh.sessions, string(primaryCh.ID)+":s1")
+
+		disableReq := initial
+		disableReq.IMEnabled = false
+		if rec := putCfg(disableReq); rec.Code != http.StatusOK {
+			t.Fatalf("disable IM with missing online session PUT = %d (%s), want 200", rec.Code, rec.Body.String())
+		}
+		saved, err := notifySvc.Config(ctx)
+		if err != nil || saved.IMEnabled || saved.IMPrimary == nil || saved.IMPrimary.SessionID != "s1" {
+			t.Fatalf("saved config after disable = (%+v, %v), want imEnabled=false preserving target", saved, err)
+		}
+		if res, err := notifySvc.SendCustom(ctx, "plugin.monitor", model.NotificationSendInput{Title: "Silent check"}); err != nil || res.Sent || res.Dispatched != 0 {
+			t.Fatalf("SendCustom while IM disabled = (%+v, %v), want Sent=false Dispatched=0", res, err)
+		}
+
+		if rec := putCfg(initial); rec.Code != http.StatusBadRequest {
+			t.Fatalf("re-enable IM with missing online session PUT = %d (%s), want 400", rec.Code, rec.Body.String())
+		}
+
+		stubCh.sessions[string(primaryCh.ID)+":s1"] = model.Session{ID: "s1", Name: "Primary"}
+		if rec := putCfg(initial); rec.Code != http.StatusOK {
+			t.Fatalf("re-enable IM with restored session PUT = %d (%s), want 200", rec.Code, rec.Body.String())
+		}
+		if err := handle.Write().WithContext(ctx).Delete(&model.Channel{}, "id = ?", primaryCh.ID).Error; err != nil {
+			t.Fatalf("delete primary channel: %v", err)
+		}
+		if rec := putCfg(disableReq); rec.Code != http.StatusOK {
+			t.Fatalf("disable IM after primary channel deleted PUT = %d (%s), want 200", rec.Code, rec.Body.String())
+		}
+		if rec := putCfg(initial); rec.Code != http.StatusBadRequest {
+			t.Fatalf("re-enable IM after primary channel deleted PUT = %d (%s), want 400", rec.Code, rec.Body.String())
+		}
+	})
+}

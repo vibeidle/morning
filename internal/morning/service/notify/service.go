@@ -368,14 +368,16 @@ func (s *Service) UpdateConfig(ctx context.Context, cfg model.NotificationConfig
 	if err := cfg.Validate(); err != nil {
 		return model.NotificationConfigView{}, err
 	}
-	if cfg.IMPrimary != nil {
-		if err := s.validateIMTarget(ctx, *cfg.IMPrimary, "Primary"); err != nil {
-			return model.NotificationConfigView{}, err
+	if cfg.IMEnabled {
+		if cfg.IMPrimary != nil {
+			if err := s.validateIMTarget(ctx, *cfg.IMPrimary, "Primary"); err != nil {
+				return model.NotificationConfigView{}, err
+			}
 		}
-	}
-	if cfg.IMFallback != nil {
-		if err := s.validateIMTarget(ctx, *cfg.IMFallback, "Fallback"); err != nil {
-			return model.NotificationConfigView{}, err
+		if cfg.IMFallback != nil {
+			if err := s.validateIMTarget(ctx, *cfg.IMFallback, "Fallback"); err != nil {
+				return model.NotificationConfigView{}, err
+			}
 		}
 	}
 	raw, err := json.Marshal(cfg)

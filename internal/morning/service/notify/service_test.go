@@ -1136,3 +1136,124 @@ func TestOfflineIMTargetResolvesSavedGroupName(t *testing.T) {
 		}
 	})
 }
+
+func TestSkippedSixHourBackoffDoesNotRetryUntilNextWindow(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		chSvc := &fakeChannels{}
+		caller := &spyChannelCaller{}
+		realOutbox := outbox.New(store, caller, 5*time.Second, ev)
+
+		faultCh := createTestChannel(t, store, "Fault A", "telegram")
+		notifyCh := createTestChannel(t, store, "Notify B", "slack")
+
+		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
+		svc.SetChannels(chSvc)
+		svc.SetOutbox(realOutbox)
+
+		cfg := model.DefaultNotificationConfig()
+		cfg.DesktopEnabled = false
+		cfg.WebhookEnabled = false
+		cfg.IMEnabled = true
+		cfg.IMPrimary = &model.NotificationIMTarget{ChannelID: notifyCh.ID, SessionID: "s_ops"}
+		if _, err := svc.UpdateConfig(ctx, cfg); err != nil {
+			t.Fatalf("UpdateConfig: %v", err)
+		}
+
+		chSvc.SetOnline(notifyCh.ID, true)
+		caller.SetOnline(notifyCh.ID, true)
+
+		svc.HandleEvent(ctx, event.Event{
+			Type:      event.ChannelOffline,
+			ChannelID: string(faultCh.ID),
+			Data:      mustJSON(t, map[string]any{"since": clk.Now()}),
+		})
+		claimed0, err := store.ClaimOutboxNext(ctx, string(notifyCh.ID))
+		if err != nil || claimed0 == nil {
+			t.Fatalf("0h ClaimOutboxNext = (%+v, %v), want initial task", claimed0, err)
+		}
+		claimed0.Status = model.OutboxTargetStatusDone
+		claimed0.MessageIDs = sqltype.StringList{"m0"}
+		if _, err := store.FinishOutboxTarget(ctx, *claimed0); err != nil {
+			t.Fatalf("FinishOutboxTarget 0h: %v", err)
+		}
+		svc.HandleEvent(ctx, event.Event{
+			Type: event.OutboxFinished,
+			Data: mustJSON(t, model.OutboxFinished{
+				OutboxID:   claimed0.OutboxID,
+				Status:     model.OutboxStatusDone,
+				AuthorKind: model.OutboxAuthorPrincipal,
+				AuthorID:   model.NotificationOutboxAuthorID,
+			}),
+		})
+
+		page, _ := svc.Deliveries(ctx, "", 20)
+		if len(page.Items) != 1 || page.Items[0].Status != model.NotificationStatusSent {
+			t.Fatalf("0h deliveries = %+v, want 1 sent", page.Items)
+		}
+		h0, _ := svc.Health(ctx)
+		if h0.ActiveCount != 1 || h0.Items[0].LastNotifiedAt == nil || !h0.Items[0].LastNotifiedAt.Equal(clk.Now()) {
+			t.Fatalf("0h health = %+v, want LastNotifiedAt=0h", h0)
+		}
+
+		chSvc.SetOnline(notifyCh.ID, false)
+		caller.SetOnline(notifyCh.ID, false)
+		clk.Advance(6 * time.Hour)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep +6h: %v", err)
+		}
+		page, _ = svc.Deliveries(ctx, "", 20)
+		if len(page.Items) != 2 || page.Items[0].Status != model.NotificationStatusSkipped || page.Items[0].Error != model.NotificationErrorIMTargetOffline {
+			t.Fatalf("+6h deliveries = %+v, want 2 with newest skipped/im_target_offline", page.Items)
+		}
+
+		clk.Advance(15 * time.Minute)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep +6h15m: %v", err)
+		}
+		page, _ = svc.Deliveries(ctx, "", 20)
+		if len(page.Items) != 2 {
+			t.Fatalf("+6h15m deliveries = %d, want 2", len(page.Items))
+		}
+
+		clk.Advance(15 * time.Minute)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep +6h30m: %v", err)
+		}
+		page, _ = svc.Deliveries(ctx, "", 20)
+		if len(page.Items) != 2 {
+			t.Fatalf("+6h30m deliveries = %d, want 2", len(page.Items))
+		}
+
+		clk.Advance(15 * time.Minute)
+		chSvc.SetOnline(notifyCh.ID, true)
+		caller.SetOnline(notifyCh.ID, true)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep +6h45m: %v", err)
+		}
+		claimedReconnect, err := store.ClaimOutboxNext(ctx, string(notifyCh.ID))
+		if err != nil || claimedReconnect != nil {
+			t.Fatalf("+6h45m reconnect claimed = (%+v, %v), want nil", claimedReconnect, err)
+		}
+		page, _ = svc.Deliveries(ctx, "", 20)
+		if len(page.Items) != 2 {
+			t.Fatalf("+6h45m deliveries = %d, want 2", len(page.Items))
+		}
+
+		clk.Advance(23*time.Hour + 15*time.Minute)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep +30h: %v", err)
+		}
+		claimed24h, err := store.ClaimOutboxNext(ctx, string(notifyCh.ID))
+		if err != nil || claimed24h == nil {
+			t.Fatalf("+30h ClaimOutboxNext = (%+v, %v), want 24h reminder task", claimed24h, err)
+		}
+		page, _ = svc.Deliveries(ctx, "", 20)
+		if len(page.Items) != 3 || page.Items[0].Status != model.NotificationStatusPending {
+			t.Fatalf("+30h deliveries = %+v, want 3 with newest pending", page.Items)
+		}
+	})
+}

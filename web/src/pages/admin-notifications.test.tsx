@@ -444,4 +444,41 @@ describe("AdminNotificationsPage", () => {
     await vi.waitFor(() => expect(webhookSwitch.disabled).toBe(false));
     expect(webhookSwitch.getAttribute("aria-checked")).toBe("true");
   });
+
+  it("preserves form, unsaved draft, and dirty leave guard when background config refetch fails", async () => {
+    let failConfig = false;
+    const { container, queryClient, router } = renderNotificationsPage();
+    const baseGetImpl = vi.mocked(client.GET).getMockImplementation() as (
+      path: string,
+      init?: unknown,
+    ) => Promise<unknown>;
+    vi.mocked(client.GET).mockImplementation(async (path: string, init?: unknown) => {
+      if (path === "/api/v1/notifications/config" && failConfig) {
+        return {
+          error: { code: "unavailable", message: "503" },
+          response: new Response(null, { status: 503 }),
+        } as never;
+      }
+      return (await baseGetImpl(path, init)) as never;
+    });
+
+    const silentSwitch = await screen.findByRole("switch", { name: "静音通知" });
+    fireEvent.click(silentSwitch);
+    expect(screen.getByText("有未保存的更改")).toBeTruthy();
+    expect(silentSwitch.getAttribute("aria-checked")).toBe("true");
+
+    failConfig = true;
+    await queryClient.refetchQueries({ queryKey: ["notifications", "config"] });
+
+    await vi.waitFor(() =>
+      expect(container.querySelector("[data-notifications-config-refetch-error]")).not.toBeNull(),
+    );
+    expect(container.querySelector("form")).not.toBeNull();
+    expect(screen.getByRole("switch", { name: "静音通知" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("有未保存的更改")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("link", { name: /管理 Webhook/ }));
+    expect(await screen.findByText("放弃未保存的更改？")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/admin/notifications");
+  });
 });
