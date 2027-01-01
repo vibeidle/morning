@@ -3,6 +3,7 @@ package script
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -56,6 +57,68 @@ func TestInlineReportReferencesCoversReferenceFormsAndTitles(t *testing.T) {
 	for _, unwanted := range []string{"[k1]:", "[k2]:", "[k3]:", "[k4]:"} {
 		if strings.Contains(got, unwanted) {
 			t.Fatalf("inlineReportReferences left definition %q in:\n%s", unwanted, got)
+		}
+	}
+}
+
+func TestMarkdownLinksPreservesQueryAmpersands(t *testing.T) {
+	t.Parallel()
+	const source = "[搜索](https://example.org/?a=1&b=2) <https://example.org/?a=1&b=2> [参考][k]\n\n[k]: https://example.org/?a=1&b=2\n"
+	invoke := func(text string, inline bool) []byte {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"text": text, "inlineReferences": inline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		op, err := markdownLinks(raw)
+		if err != nil || !op.ReadOnly {
+			t.Fatalf("markdownLinks(inline=%v): err=%v", inline, err)
+		}
+		out, err := op.Invoke(t.Context(), nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	var links []string
+	if err := json.Unmarshal(invoke(source, false), &links); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"https://example.org/?a=1&b=2",
+		"https://example.org/?a=1&b=2",
+		"https://example.org/?a=1&b=2",
+	}
+	if !slices.Equal(links, want) {
+		t.Fatalf("markdownLinks(inline=false) = %v, want %v", links, want)
+	}
+	for i, rawURL := range links {
+		parsed, err := url.Parse(rawURL)
+		if err != nil || parsed.Query().Get("a") != "1" || parsed.Query().Get("b") != "2" {
+			t.Fatalf("link[%d] %q query = %v (err=%v), want a=1&b=2", i, rawURL, parsed.Query(), err)
+		}
+	}
+
+	var inlined string
+	if err := json.Unmarshal(invoke(source, true), &inlined); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(inlined, "[参考](<https://example.org/?a=1&amp;b=2>)") || strings.Contains(inlined, "&amp;amp;") {
+		t.Fatalf("markdownLinks(inline=true) = %q", inlined)
+	}
+
+	var reparsed []string
+	if err := json.Unmarshal(invoke(inlined, false), &reparsed); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(reparsed, want) {
+		t.Fatalf("re-parsed inlined links = %v, want %v", reparsed, want)
+	}
+	for i, rawURL := range reparsed {
+		parsed, err := url.Parse(rawURL)
+		if err != nil || parsed.Query().Get("b") != "2" {
+			t.Fatalf("re-parsed link[%d] %q query = %v (err=%v), want b=2", i, rawURL, parsed.Query(), err)
 		}
 	}
 }

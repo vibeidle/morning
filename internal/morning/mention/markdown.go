@@ -3,14 +3,80 @@ package mention
 import (
 	"bytes"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark/v2/ast"
 	"github.com/yuin/goldmark/v2/parser"
 	"github.com/yuin/goldmark/v2/text"
 	"github.com/yuin/goldmark/v2/util"
 )
+
+// EscapeMarkdownURI percent-encodes spaces and disallowed URI bytes while
+// preserving RFC 3986 unreserved/reserved ASCII (including '&') and valid %XX
+// escapes, without emitting HTML entities such as &amp;.
+func EscapeMarkdownURI(raw []byte) string {
+	var out strings.Builder
+	limit := len(raw)
+	n := 0
+	copied := false
+	for i := 0; i < limit; {
+		c := raw[i]
+		if isUnescapedMarkdownURIByte(c) {
+			i++
+			continue
+		}
+		if c == '%' && i+2 < limit && util.IsHexDecimal(raw[i+1]) && util.IsHexDecimal(raw[i+2]) {
+			i += 3
+			continue
+		}
+		if c == ' ' {
+			if !copied {
+				out.Grow(limit + 16)
+				copied = true
+			}
+			out.Write(raw[n:i])
+			out.WriteString("%20")
+			i++
+			n = i
+			continue
+		}
+		r, size := utf8.DecodeRune(raw[i:])
+		if r == utf8.RuneError && size == 1 {
+			i++
+			continue
+		}
+		if !copied {
+			out.Grow(limit + 16)
+			copied = true
+		}
+		out.Write(raw[n:i])
+		out.WriteString(url.QueryEscape(string(raw[i : i+size])))
+		i += size
+		n = i
+	}
+	if !copied {
+		return string(raw)
+	}
+	if n < limit {
+		out.Write(raw[n:])
+	}
+	return out.String()
+}
+
+func isUnescapedMarkdownURIByte(c byte) bool {
+	if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+		return true
+	}
+	switch c {
+	case '!', '#', '$', '&', '\'', '(', ')', '*', '+', ',', '-', '.', '/', ':', ';', '=', '?', '@', '_', '~':
+		return true
+	default:
+		return false
+	}
+}
 
 // MarkdownHrefSpan describes the exact destination byte span and escaped target
 // of a CommonMark inline link/image or link reference definition parsed by Goldmark.
@@ -142,7 +208,7 @@ func (p *linkParser) Parse(n ast.Node, r text.Reader, c parser.Context) ast.Node
 		return node
 	}
 	src := r.Source()
-	escapedValue := string(util.URLEscape([]byte(dest.Value(src))))
+	escapedValue := EscapeMarkdownURI([]byte(dest.Value(src)))
 	idx := dest.Index()
 	if !dest.IsOwned() && idx.Start >= before.Start && idx.Stop <= after.Start && idx.Start < idx.Stop {
 		start := idx.Start
@@ -201,7 +267,7 @@ func (p *channelAutoLinkParser) Parse(n ast.Node, r text.Reader, c parser.Contex
 	*p.spans = append(*p.spans, MarkdownHrefSpan{
 		Start: before.Start,
 		End:   after.Start,
-		Value: string(util.URLEscape(rawURL)),
+		Value: EscapeMarkdownURI(rawURL),
 		Angle: true,
 	})
 	return node
@@ -251,7 +317,7 @@ func parseMarkdownHrefs(content string, collectText bool, strict bool) ([]Markdo
 			spans = append(spans, MarkdownHrefSpan{
 				Start: start,
 				End:   destEnd,
-				Value: string(util.URLEscape([]byte(node.Destination.Value(source)))),
+				Value: EscapeMarkdownURI([]byte(node.Destination.Value(source))),
 				Angle: angle,
 			})
 			return ast.WalkSkipChildren, nil

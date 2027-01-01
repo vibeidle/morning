@@ -21,6 +21,7 @@ import (
 	agenttool "github.com/vibeidle/morning/internal/agent/tool"
 	"github.com/vibeidle/morning/internal/base/auth"
 	base "github.com/vibeidle/morning/internal/base/model"
+	"github.com/vibeidle/morning/internal/morning/mention"
 	"github.com/vibeidle/morning/internal/morning/model"
 	runtime "github.com/vibeidle/morning/internal/script"
 	"github.com/vibeidle/morning/pkg/errors"
@@ -94,9 +95,9 @@ func markdownLinks(args jsontext.Value) (runtime.Operation, error) {
 			if entering {
 				switch link := node.(type) {
 				case *ast.Link:
-					links = append(links, string(util.URLEscape([]byte(link.Destination.Value(source)))))
+					links = append(links, mention.EscapeMarkdownURI([]byte(link.Destination.Value(source))))
 				case *ast.AutoLink:
-					links = append(links, string(link.Label.Bytes(source)))
+					links = append(links, mention.EscapeMarkdownURI(link.Label.Bytes(source)))
 				}
 			}
 			return ast.WalkContinue, nil
@@ -165,7 +166,7 @@ func (links *reportLinkParser) Parse(parent ast.Node, reader text.Reader, contex
 			}
 		}
 	}
-	suffix := "(<" + html.EscapeString(string(util.URLEscape([]byte(destination.Value(source))))) + ">"
+	suffix := "(<" + html.EscapeString(mention.EscapeMarkdownURI([]byte(destination.Value(source)))) + ">"
 	if !title.IsEmpty() {
 		value := title.Value(source)
 		suffix += ` "` + strings.ReplaceAll(html.EscapeString(value), `\`, `\\`) + `"`

@@ -164,3 +164,67 @@ func TestLinksFallbackPreflightDetectsForwardDependency(t *testing.T) {
 		}
 	})
 }
+
+func TestLinksBindAmpersandFilesAndSpacesToExactNodes(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
+		f := fixture(t, store, h)
+
+		writeDoc := func(p, body string) model.LibraryNodeView {
+			t.Helper()
+			res, err := f.s.WriteFile(f.ctx, model.LibraryFileWrite{
+				RequestID:   uuid.NewV7().String(),
+				Path:        p,
+				IfNoneMatch: "*",
+				Content:     body,
+			})
+			if err != nil || res.Status != "committed" {
+				t.Fatalf("WriteFile(%s): %+v %v", p, res, err)
+			}
+			v, err := f.s.Read(f.ctx, model.LibraryTarget{Path: p})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+
+		storedContent := func(id base.LibraryNodeID) string {
+			t.Helper()
+			var content string
+			if err := store.LibrarySnapshot(f.ctx, func(tx *db.LibraryTx) error {
+				node, err := tx.Node(model.LibraryTarget{Ref: &model.LibraryBinding{NodeID: id}})
+				if err != nil {
+					return err
+				}
+				content = node.Content
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return content
+		}
+
+		docAmp := writeDoc("/R&D.md", "amp target")
+		docSpace := writeDoc("/R&D 计划.md", "space amp target")
+		docEntity := writeDoc("/R&amp;D.md", "literal entity target")
+
+		const body = "[内联](/R&D.md) [空格](/R&D 计划.md) [引用][k] [转义](/R&amp;D.md)\n\n[k]: /R&D.md\n"
+		note := writeDoc("/index.md", body)
+		raw := storedContent(note.Node.ID)
+
+		wantAmpURI := "morning://files/" + string(docAmp.Node.ID)
+		wantSpaceURI := "morning://files/" + string(docSpace.Node.ID)
+		wrongEntityURI := "morning://files/" + string(docEntity.Node.ID)
+
+		if strings.Contains(raw, wrongEntityURI) {
+			t.Fatalf("ampersand links misbound to /R&amp;D.md (%s):\n%s", wrongEntityURI, raw)
+		}
+		wantStored := fmt.Sprintf("[内联](%s) [空格](%s) [引用][k] [转义](%s)\n\n[k]: %s\n", wantAmpURI, wantSpaceURI, wantAmpURI, wantAmpURI)
+		if raw != wantStored {
+			t.Fatalf("stored content mismatch:\ngot:\n%s\nwant:\n%s", raw, wantStored)
+		}
+		if !strings.Contains(note.Node.Content, "[内联](/R&D.md)") || !strings.Contains(note.Node.Content, "[空格](/R&D%20%E8%AE%A1%E5%88%92.md)") {
+			t.Fatalf("displayed content mismatch:\n%s", note.Node.Content)
+		}
+	})
+}

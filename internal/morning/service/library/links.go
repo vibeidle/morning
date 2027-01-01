@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/yuin/goldmark/v2/util"
+	"github.com/yuin/goldmark/v2/text"
 
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/base/uri"
@@ -164,7 +164,7 @@ func fallbackMarkdownHrefs(source []byte, runStart, runEnd int, resolvePath func
 		for _, destEnd := range slices.Backward(candidates) {
 
 			unescaped := unescapeFallbackDest(string(source[destStart:destEnd]))
-			escaped := string(util.URLEscape([]byte(unescaped)))
+			escaped := mention.EscapeMarkdownURI(text.NewDecoder().Decode([]byte(unescaped)))
 			u, err := url.Parse(escaped)
 			if err != nil || u.Scheme != "" || u.Host != "" || u.RawQuery != "" || u.Path == "" {
 				continue
