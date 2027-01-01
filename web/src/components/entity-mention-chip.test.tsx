@@ -479,7 +479,7 @@ describe("EntityMentionChip", () => {
         "morning://channels/ch_1/contacts/u_1": { kind: "contact", name: "Alice", channelID: "ch_1", sourceID: "u_1" },
       },
       sessions: {
-        "morning://channels/ch_1/sessions/s_1": { name: "General" },
+        "morning://channels/ch_1/sessions/s_1": { channelID: "ch_1", sessionID: "s_1", name: "General" },
       },
       rows: {
         row_1: { tableID: "tbl_1", title: "Order #1" },

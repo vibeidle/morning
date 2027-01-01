@@ -12,6 +12,7 @@ import { KeyValue, Spinner } from "@/components/ui/display";
 import type { Channel, FileItem, Schemas } from "@/lib/api";
 import { channelLabel } from "@/lib/channels";
 import { copyTextToClipboard } from "@/lib/clipboard";
+import { shareableFileURL } from "@/lib/library";
 import { cn, formatBytes, formatDateTime } from "@/lib/utils";
 import { filesText } from "@/locales/files";
 import { formatMessage } from "@/locales/format-message";
@@ -272,7 +273,7 @@ export function FilePreviewDrawer({
 
   const storageName = storageDisplayName(file.storageID, storages);
   const sourceLabel = fileOriginLabel(file, channels);
-  const downloadURL = fileID ? `${location.origin}/files/${encodeURIComponent(fileID)}` : "";
+  const downloadURL = fileID ? shareableFileURL(fileID) : "";
 
   const renderPreviewBody = () => {
     if (!isSuccess) {

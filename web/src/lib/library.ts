@@ -129,6 +129,55 @@ export function parseRouterTarget(href: string): { to: string; search?: Record<s
   }
 }
 
+/** isInternalDesktopOrigin detects the embedded desktop WebView origin where raw mygo:// URLs must not be shared. */
+export function isInternalDesktopOrigin(origin?: string): boolean {
+  const value = (origin ?? (typeof location !== "undefined" ? location.origin : "")).trim().toLowerCase();
+  return value === "mygo://localhost" || value === "http://mygo.localhost";
+}
+
+/** shareableLibraryURL formats a shareable URL for Web origins or a canonical morning:// URI on desktop internal origins. */
+export function shareableLibraryURL(
+  target: { id?: string; path?: string; kind?: string; view?: string; row?: string },
+  origin?: string,
+): string {
+  const resolvedOrigin = origin ?? (typeof location !== "undefined" ? location.origin : "");
+  if (isInternalDesktopOrigin(resolvedOrigin)) {
+    if (target.id) {
+      const encodedID = encodeURIComponent(target.id);
+      if (target.row) {
+        return `morning://tables/${encodedID}/rows/${encodeURIComponent(target.row)}`;
+      }
+      if (target.view) {
+        return `morning://tables/${encodedID}/views/${encodeURIComponent(target.view)}`;
+      }
+      if (target.kind === "table") {
+        return `morning://tables/${encodedID}`;
+      }
+      return `morning://files/${encodedID}`;
+    }
+    return `morning://library?${new URLSearchParams({ path: target.path ?? "/" })}`;
+  }
+  const params = new URLSearchParams();
+  if (target.id) {
+    params.set("nodeID", target.id);
+  } else {
+    params.set("path", target.path ?? "/");
+  }
+  if (target.view) params.set("view", target.view);
+  if (target.row) params.set("row", target.row);
+  return `${resolvedOrigin}/library?${params}`;
+}
+
+/** shareableFileURL formats a Web /files/<id> URL or a canonical morning://uploads/<id> URI on desktop internal origins. */
+export function shareableFileURL(fileID: string, origin?: string): string {
+  const resolvedOrigin = origin ?? (typeof location !== "undefined" ? location.origin : "");
+  const encodedID = encodeURIComponent(fileID);
+  if (isInternalDesktopOrigin(resolvedOrigin)) {
+    return `morning://uploads/${encodedID}`;
+  }
+  return `${resolvedOrigin}/files/${encodedID}`;
+}
+
 export function libraryLink(reference: string): string | undefined {
   const pluginPage = /^\/plugins\/([^/?#]+)\/([^/?#]+)$/.exec(reference);
   if (pluginPage) {
@@ -158,6 +207,24 @@ export function libraryLink(reference: string): string | undefined {
     u = new URL(reference);
     p = u.pathname.slice(1).split("/").map(decodeURIComponent);
   } catch { return undefined; }
+  if (
+    u.hostname === "library" &&
+    !u.username &&
+    !u.password &&
+    !u.port &&
+    !u.hash &&
+    (u.pathname === "" || u.pathname === "/")
+  ) {
+    const allowed = new URLSearchParams();
+    for (const key of ["nodeID", "path", "view", "row"] as const) {
+      const value = u.searchParams.get(key);
+      if (value) allowed.set(key, value);
+    }
+    if (allowed.has("nodeID") || allowed.has("path")) {
+      return `/library?${allowed}`;
+    }
+    return undefined;
+  }
   if (u.search || u.hash || !p[0]) return undefined;
   if (
     u.host === "plugins" &&
@@ -185,13 +252,21 @@ export function libraryLink(reference: string): string | undefined {
   )
     return `/bots/${encodeURIComponent(p[0])}`;
   if (
-    (u.hostname === "files" && p.length === 1) ||
-    (u.hostname === "tables" && (p.length === 1 || (p.length === 3 && p[1] === "rows")))
-  )
-    return (
-      "/library?" +
-      new URLSearchParams({ nodeID: p[0], ...(p[2] ? { row: p[2] } : {}) })
-    );
+    (u.hostname === "files" && !u.username && !u.password && !u.port && p.length === 1) ||
+    (u.hostname === "tables" &&
+      !u.username &&
+      !u.password &&
+      !u.port &&
+      (p.length === 1 || (p.length === 3 && (p[1] === "rows" || p[1] === "views") && Boolean(p[2]))))
+  ) {
+    const params = new URLSearchParams({ nodeID: p[0] });
+    if (p.length === 3 && p[1] === "rows" && p[2]) params.set("row", p[2]);
+    if (p.length === 3 && p[1] === "views" && p[2]) params.set("view", p[2]);
+    return `/library?${params}`;
+  }
+  if (u.hostname === "uploads" && !u.username && !u.password && !u.port && p.length === 1 && p[0]) {
+    return `/files/${encodeURIComponent(p[0])}`;
+  }
   if (u.hostname === "plugins" && !u.username && !u.password && !u.port && p.length === 3 && p[1] === "docs" && p[2])
     return `/settings/plugins/installed/${encodeURIComponent(p[0])}?` + new URLSearchParams({ tab: "intro", doc: p[2] });
   if (

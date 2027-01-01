@@ -9,7 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { LoadError } from "@/components/ui/display";
 import { client, errorMessage, unwrap, type Schemas } from "@/lib/api";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import { basename, libraryName, moveTarget, moveLibraryNode, observedNode, parentPath, readNode, libraryLink, type Receipt, type LibraryNode } from "@/lib/library";
+import { basename, libraryName, moveTarget, moveLibraryNode, observedNode, parentPath, readNode, libraryLink, shareableLibraryURL, type Receipt, type LibraryNode } from "@/lib/library";
 import { useLibraryChildren, libraryKeys } from "@/lib/library-listing";
 import { useLibraryWrite, WriteView, type LibraryWriteRegistry } from "@/components/library/write";
 import { formatMessage } from "@/locales/format-message";
@@ -684,8 +684,7 @@ function Branch(props: BranchProps) {
             <DropdownMenuItem onSelect={() => handoff.select(() => props.startRename(entry))}><SquarePen />{shellText("Rename")}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => props.startAction("move", entry)}><Move />{shellText("MoveTo")}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void (async () => {
-              const query = new URLSearchParams(entry.id ? { nodeID: entry.id } : { path });
-              await copyTextToClipboard(`${location.origin}/library?${query}`);
+              await copyTextToClipboard(shareableLibraryURL({ id: entry.id, path, kind: entry.kind }));
             })().catch(() => props.fail(new LocalizedError(() => shellText("CopyPageLinkFailed"), "CopyPageLinkFailed")))}><Link />{shellText("CopyLink")}</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem destructive onSelect={() => props.startAction("delete", entry)}><Trash2 />{shellText("DeleteEllipsis")}</DropdownMenuItem>

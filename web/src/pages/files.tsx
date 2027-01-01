@@ -20,6 +20,7 @@ import { useSession } from "@/lib/auth";
 import { useChannels } from "@/lib/channels";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { browserDropFiles, chooseFiles, filesKey, uploadDropError, useFileDropHandles, useFileUpload } from "@/lib/file-upload";
+import { shareableFileURL } from "@/lib/library";
 import { compact, useNewestList } from "@/lib/query";
 import { cn, formatBytes } from "@/lib/utils";
 import { filesText } from "@/locales/files";
@@ -715,7 +716,7 @@ export default function FilesPage() {
                                     <Copy />{filesText.copyRef}
                                   </DropdownMenuItem>
                                 )}
-                                <DropdownMenuItem onSelect={() => void copyText(`${window.location.origin}/files/${f.id}`, () => filesText.copied)}>
+                                <DropdownMenuItem onSelect={() => { if (f.id) void copyText(shareableFileURL(f.id), () => filesText.copied); }}>
                                   <Link2 />{filesText.copyDownloadLink}
                                 </DropdownMenuItem>
                                 {f.status === "success" && (

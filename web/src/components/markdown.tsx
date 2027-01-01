@@ -450,7 +450,7 @@ function InternalLink({
     };
     return <a href={href} className={className} onClick={handleClick}>{children}</a>;
   }
-  if (router) {
+  if (router && !href.startsWith("/files/")) {
     const target = parseRouterTarget(href);
     return (
       <Link to={target.to as never} search={target.search as never} hash={target.hash} className={className}>
