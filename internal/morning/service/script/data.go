@@ -97,7 +97,7 @@ func markdownLinks(args jsontext.Value) (runtime.Operation, error) {
 				case *ast.Link:
 					links = append(links, mention.EscapeMarkdownURI([]byte(link.Destination.Value(source))))
 				case *ast.AutoLink:
-					links = append(links, mention.EscapeMarkdownURI(link.Label.Bytes(source)))
+					links = append(links, string(link.Label.Bytes(source)))
 				}
 			}
 			return ast.WalkContinue, nil

@@ -123,6 +123,46 @@ func TestMarkdownLinksPreservesQueryAmpersands(t *testing.T) {
 	}
 }
 
+func TestMarkdownLinksPreservesIPv6AutoLinks(t *testing.T) {
+	t.Parallel()
+	const source = "<http://[::1]:8080/mcp> <http://[::1]:8080/mcp?a=1&b=2>"
+	raw, err := json.Marshal(map[string]any{"text": source, "inlineReferences": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, err := markdownLinks(raw)
+	if err != nil || !op.ReadOnly {
+		t.Fatalf("markdownLinks(): err=%v", err)
+	}
+	out, err := op.Invoke(t.Context(), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var links []string
+	if err := json.Unmarshal(out, &links); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"http://[::1]:8080/mcp",
+		"http://[::1]:8080/mcp?a=1&b=2",
+	}
+	if !slices.Equal(links, want) {
+		t.Fatalf("markdownLinks(ipv6 autolinks) = %v, want %v", links, want)
+	}
+	for i, rawURL := range links {
+		parsed, err := url.Parse(rawURL)
+		if err != nil {
+			t.Fatalf("url.Parse(%q) failed: %v", rawURL, err)
+		}
+		if parsed.Host != "[::1]:8080" || parsed.Path != "/mcp" {
+			t.Fatalf("link[%d] parsed host=%q path=%q, want [::1]:8080 /mcp", i, parsed.Host, parsed.Path)
+		}
+		if i == 1 && (parsed.Query().Get("a") != "1" || parsed.Query().Get("b") != "2") {
+			t.Fatalf("link[1] query = %v, want a=1&b=2", parsed.Query())
+		}
+	}
+}
+
 func TestMethodDataValidationAndUnicode(t *testing.T) {
 	s := &Service{tables: library.New(nil, nil)}
 	op, err := s.dataOperation("schema.validate", jsontext.Value(`{"schema":{"type":"array","maxItems":2,"items":{"type":"string","minLength":1}},"values":[["Go","SQL"],["Go",3],["a","b","c"]]}`))
