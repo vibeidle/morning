@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Plus, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, Plus, Search, X } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { PageBreadcrumbTitle } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { shared } from "@/locales/shared";
 import { workbenchText } from "@/locales/workbench";
 
 /**
- * DetailBackBreadcrumb renders the prototype's `← <listLabel> / <title>` breadcrumb inside PageHeader.
+ * DetailBackBreadcrumb renders the unified `<listLabel> / <title>` breadcrumb inside PageHeader aligned to the 52px title baseline.
  */
 export function DetailBackBreadcrumb({
   listLabel,
@@ -22,19 +22,20 @@ export function DetailBackBreadcrumb({
 }) {
   useLocale();
   return (
-    <nav aria-label={workbenchText.breadcrumbAria} className="app-no-drag flex min-w-0 items-center gap-1.5 text-[13px]">
+    <nav aria-label={workbenchText.breadcrumbAria} className="app-no-drag flex min-w-0 items-center gap-0.5 text-sm">
       <button
         type="button"
         onClick={onBack}
-        className="-ml-0.5 inline-flex h-[26px] shrink-0 items-center gap-0.5 rounded-control px-1.5 pl-0.5 text-[13px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap"
+        className="inline-flex h-[26px] shrink-0 items-center rounded-control px-1.5 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap"
       >
-        <ChevronLeft aria-hidden className="size-3.5 shrink-0" />
         <span>{listLabel}</span>
       </button>
       <span aria-hidden className="shrink-0 text-faint">
         /
       </span>
-      <PageBreadcrumbTitle title={title} className="max-w-[520px] text-[13px] leading-normal" />
+      <span aria-current="page" className="inline-flex h-[26px] min-w-0 items-center px-1.5">
+        <PageBreadcrumbTitle title={title} className="max-w-[520px] text-sm leading-normal" />
+      </span>
     </nav>
   );
 }

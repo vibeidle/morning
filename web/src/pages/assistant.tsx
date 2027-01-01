@@ -1090,7 +1090,7 @@ export default function AssistantPage() {
           {dockedOpen && !drawerOpen && (
             <aside
               aria-label={assistantText.conversationHistory}
-              className="hidden w-[var(--subnav-width-wide)] shrink-0 flex-col border-r bg-sidebar subnav:flex wide:w-subnav"
+              className="hidden w-subnav shrink-0 flex-col border-r border-border-subtle bg-sidebar text-sidebar-foreground subnav:flex"
             >
               <ChatHistorySidebar
                 selected={sessionID}
@@ -1113,7 +1113,7 @@ export default function AssistantPage() {
                 role="dialog"
                 aria-label={assistantText.conversationHistory}
                 aria-description={assistantText.chooseAPreviousAssistantConversation}
-                className="absolute inset-y-0 left-0 z-40 flex w-subnav max-w-[85%] flex-col border-r bg-sidebar text-sidebar-foreground shadow-peek subnav:hidden"
+                className="absolute inset-y-0 left-0 z-40 flex w-subnav max-w-[85%] flex-col border-r border-border-subtle bg-sidebar text-sidebar-foreground shadow-peek subnav:hidden"
               >
                 <ChatHistorySidebar
                   selected={sessionID}

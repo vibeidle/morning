@@ -8,7 +8,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { ChannelIcon } from "@/components/channel-icon";
 import { LoadMore, Th } from "@/components/common";
@@ -42,6 +42,7 @@ import {
   type DirectorySort,
   type DirectoryView,
 } from "@/lib/entities";
+import { isPrimaryModifier } from "@/lib/platform";
 import { compact, useCursorList } from "@/lib/query";
 import { cn } from "@/lib/utils";
 import { entitiesText } from "@/locales/entities";
@@ -78,9 +79,38 @@ export type EntitiesWorkbenchState = {
   sort: DirectorySort;
 };
 
+const ENTITIES_RAIL_STORAGE_KEY = "morning-entities-rail-open";
+const ENTITIES_SUBNAV_MEDIA_QUERY = "(min-width: 960px)";
+
+function readStoredEntitiesRailOpen(): boolean {
+  try {
+    return localStorage.getItem(ENTITIES_RAIL_STORAGE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+function writeStoredEntitiesRailOpen(open: boolean) {
+  try {
+    localStorage.setItem(ENTITIES_RAIL_STORAGE_KEY, String(open));
+  } catch {
+    return;
+  }
+}
+
+function isEntitiesSubnavWide(): boolean {
+  return typeof window !== "undefined" ? Boolean(window.matchMedia?.(ENTITIES_SUBNAV_MEDIA_QUERY).matches) : true;
+}
+
+function subscribeEntitiesSubnavWide(onChange: () => void): () => void {
+  const media = typeof window !== "undefined" ? window.matchMedia?.(ENTITIES_SUBNAV_MEDIA_QUERY) : undefined;
+  media?.addEventListener("change", onChange);
+  return () => media?.removeEventListener("change", onChange);
+}
+
 export function createInitialWorkbenchState(): EntitiesWorkbenchState {
   return {
-    railOpen: true,
+    railOpen: readStoredEntitiesRailOpen(),
     view: "all",
     channelFilter: "",
     morningFilter: "",
@@ -128,6 +158,8 @@ export function EntitiesWorkbench({
   const updateState = onChangeWorkbenchState;
 
   const { railOpen, view, channelFilter, morningFilter, archiveReason, selectedLabels, keyword, sort } = state;
+  const isWide = useSyncExternalStore(subscribeEntitiesSubnavWide, isEntitiesSubnavWide, () => true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [debouncedKeyword, setDebouncedKeyword] = useState(() => keyword.trim());
   const [cursorIndex, setCursorIndex] = useState(0);
   const [selectedURIs, setSelectedURIs] = useState<Set<string>>(() => new Set());
@@ -137,14 +169,50 @@ export function EntitiesWorkbench({
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
+  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+
   useEffect(() => {
-    registerSubnav({
-      label: () => (railOpen ? entitiesText.collapseSidebar : entitiesText.expandSidebar),
-      open: railOpen,
-      toggle: () => updateState((prev) => ({ ...prev, railOpen: !prev.railOpen })),
-    });
+    if (isWide) setDrawerOpen(false);
+  }, [isWide]);
+
+  const toggleRail = useCallback(() => {
+    if (isEntitiesSubnavWide()) {
+      updateState((prev) => {
+        const next = !prev.railOpen;
+        writeStoredEntitiesRailOpen(next);
+        return { ...prev, railOpen: next };
+      });
+    } else {
+      setDrawerOpen((prev) => !prev);
+    }
+  }, [updateState]);
+
+  const subnavOpen = isWide ? railOpen : drawerOpen;
+  const subnavControl = useMemo(
+    () => ({
+      label: () => (subnavOpen ? entitiesText.collapseSidebar : entitiesText.expandSidebar),
+      open: subnavOpen,
+      toggle: toggleRail,
+      closeDrawer,
+    }),
+    [subnavOpen, toggleRail, closeDrawer],
+  );
+
+  useEffect(() => {
+    registerSubnav(subnavControl);
     return () => registerSubnav(undefined);
-  }, [registerSubnav, railOpen, updateState]);
+  }, [registerSubnav, subnavControl]);
+
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if (!isPrimaryModifier(event) || !event.shiftKey || event.altKey || event.isComposing) return;
+      if (event.code !== "Backslash" && event.key !== "\\" && event.key !== "|") return;
+      event.preventDefault();
+      toggleRail();
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [toggleRail]);
 
   useEffect(() => {
     const trimmed = keyword.trim();
@@ -235,6 +303,11 @@ export function EntitiesWorkbench({
       if (event.metaKey || event.ctrlKey || event.altKey) return;
 
       if (event.key === "Escape") {
+        if (drawerOpen) {
+          event.preventDefault();
+          setDrawerOpen(false);
+          return;
+        }
         if (peekURI) {
           event.preventDefault();
           setPeekURI(null);
@@ -256,7 +329,7 @@ export function EntitiesWorkbench({
       }
       if (event.key === "[") {
         event.preventDefault();
-        updateState((prev) => ({ ...prev, railOpen: !prev.railOpen }));
+        toggleRail();
         return;
       }
       if (view === "merge" || items.length === 0) return;
@@ -298,7 +371,7 @@ export function EntitiesWorkbench({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view, items, clampedCursor, peekURI, selectedURIs.size, onOpenEntity, updateState]);
+  }, [view, items, clampedCursor, drawerOpen, peekURI, selectedURIs.size, onOpenEntity, toggleRail]);
 
   const duplicates = duplicateTitles(items.map((item) => item.name || entitiesText.unknownName));
 
@@ -418,38 +491,65 @@ export function EntitiesWorkbench({
   const selectedList = items.filter((item) => selectedURIs.has(item.identityURI));
   const peekItem = peekURI ? items.find((item) => item.identityURI === peekURI) : undefined;
 
+  const renderRail = (asDrawer: boolean) => (
+    <DirectoryRail
+      summary={summaryQuery.data}
+      channelList={channels}
+      isAdmin={isAdmin}
+      view={view}
+      channelFilter={channelFilter}
+      morningFilter={morningFilter}
+      selectedLabels={selectedLabels}
+      isDrawer={asDrawer}
+      onCloseDrawer={asDrawer ? closeDrawer : undefined}
+      onSelectView={(next) => {
+        updateState((prev) => ({
+          ...prev,
+          view: next,
+          archiveReason: next === "archived" ? prev.archiveReason : "",
+        }));
+        setCursorIndex(0);
+        setPeekURI(null);
+        if (asDrawer) closeDrawer();
+      }}
+      onSelectChannel={(next) => {
+        updateState((prev) => ({ ...prev, channelFilter: next, morningFilter: next ? "" : prev.morningFilter }));
+        setCursorIndex(0);
+        if (asDrawer) closeDrawer();
+      }}
+      onSelectMorning={(next) => {
+        updateState((prev) => ({ ...prev, morningFilter: next, channelFilter: next ? "" : prev.channelFilter }));
+        setCursorIndex(0);
+        if (asDrawer) closeDrawer();
+      }}
+      onToggleLabel={(label) => {
+        toggleLabel(label);
+        if (asDrawer) closeDrawer();
+      }}
+      onClearLabels={() => {
+        updateState((prev) => ({ ...prev, selectedLabels: [] }));
+        if (asDrawer) closeDrawer();
+      }}
+      onOpenEntity={(uri) => {
+        if (asDrawer) closeDrawer();
+        onOpenEntity(uri, items.map((entry) => entry.identityURI));
+      }}
+    />
+  );
+
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
-      {railOpen && (
-        <DirectoryRail
-          summary={summaryQuery.data}
-          channelList={channels}
-          isAdmin={isAdmin}
-          view={view}
-          channelFilter={channelFilter}
-          morningFilter={morningFilter}
-          selectedLabels={selectedLabels}
-          onSelectView={(next) => {
-            updateState((prev) => ({
-              ...prev,
-              view: next,
-              archiveReason: next === "archived" ? prev.archiveReason : "",
-            }));
-            setCursorIndex(0);
-            setPeekURI(null);
-          }}
-          onSelectChannel={(next) => {
-            updateState((prev) => ({ ...prev, channelFilter: next, morningFilter: next ? "" : prev.morningFilter }));
-            setCursorIndex(0);
-          }}
-          onSelectMorning={(next) => {
-            updateState((prev) => ({ ...prev, morningFilter: next, channelFilter: next ? "" : prev.channelFilter }));
-            setCursorIndex(0);
-          }}
-          onToggleLabel={toggleLabel}
-          onClearLabels={() => updateState((prev) => ({ ...prev, selectedLabels: [] }))}
-          onOpenEntity={(uri) => onOpenEntity(uri, items.map((entry) => entry.identityURI))}
-        />
+      {railOpen && !drawerOpen && renderRail(false)}
+      {drawerOpen && (
+        <>
+          <div
+            aria-hidden
+            data-directory-rail-backdrop=""
+            onClick={closeDrawer}
+            className="absolute inset-0 z-30 bg-scrim subnav:hidden"
+          />
+          {renderRail(true)}
+        </>
       )}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">

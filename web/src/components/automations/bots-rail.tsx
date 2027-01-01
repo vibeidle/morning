@@ -24,21 +24,21 @@ export function BotsFilterRail({
     <RailSection title={workbenchText.botsRailSectionStatus}>
       <RailItem
         label={workbenchText.botsRailAll}
-        icon={<Layers className="size-[15px]" aria-hidden />}
+        icon={<Layers className="size-3.5" aria-hidden />}
         active={statusFilter === "all"}
         count={counts?.all}
         onClick={() => onSelectStatus("all")}
       />
       <RailItem
         label={workbenchText.botsRailEnabled}
-        icon={<CheckCircle2 className="size-[15px]" aria-hidden />}
+        icon={<CheckCircle2 className="size-3.5" aria-hidden />}
         active={statusFilter === "enabled"}
         count={counts?.enabled}
         onClick={() => onSelectStatus("enabled")}
       />
       <RailItem
         label={workbenchText.botsRailDisabled}
-        icon={<CircleOff className="size-[15px]" aria-hidden />}
+        icon={<CircleOff className="size-3.5" aria-hidden />}
         active={statusFilter === "disabled"}
         count={counts?.disabled}
         onClick={() => onSelectStatus("disabled")}

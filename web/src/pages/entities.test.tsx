@@ -2178,6 +2178,64 @@ it("shows clean empty state without live or unbacked notice when switching a 0-g
   expect(document.querySelector("[data-coverage-notice]")).toBeNull();
 });
 
+it("persists People & Groups rail state to morning-entities-rail-open, toggles with Cmd+Shift+\\, and opens overlay drawer below 960px", async () => {
+  localStorage.clear();
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/channels") return ok({ items: [], pagination: {} });
+    if (path === "/api/v1/directory/summary") {
+      return ok({ counts: { all: 1, recorded: 0, friends: 0, contact: 1, group: 0, pendingMerge: 0, archived: 0 }, channels: [], labels: [], pinned: [] });
+    }
+    if (path === "/api/v1/directory") return ok({ items: [], pagination: {} });
+    return ok({ items: [] });
+  }) as never);
+
+  const prevMatchMedia = window.matchMedia;
+  let wide = true;
+  const listeners = new Set<() => void>();
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes("min-width: 960px") ? wide : query.includes("reduce"),
+    media: query,
+    onchange: null,
+    addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+    removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+
+  try {
+    setup("/entities");
+    await waitFor(() => expect(document.querySelector("[data-directory-rail]")).not.toBeNull());
+
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(document.querySelector("[data-directory-rail]")).toBeNull());
+    expect(localStorage.getItem("morning-entities-rail-open")).toBe("false");
+
+    fireEvent.keyDown(window, { key: "[" });
+    await waitFor(() => expect(document.querySelector("[data-directory-rail]")).not.toBeNull());
+    expect(localStorage.getItem("morning-entities-rail-open")).toBe("true");
+
+    wide = false;
+    act(() => {
+      for (const fn of listeners) fn();
+    });
+    expect(document.querySelector("[data-directory-rail-drawer]")).toBeNull();
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
+    const drawer = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[data-directory-rail-drawer]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(drawer.className).toContain("w-subnav");
+    expect(document.querySelector("[data-directory-rail-backdrop]")).not.toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(document.querySelector("[data-directory-rail-drawer]")).toBeNull());
+  } finally {
+    window.matchMedia = prevMatchMedia;
+    localStorage.clear();
+  }
+});
+
 it("awaits pending sessions before navigating on Open Chat, hydrates pending 30d stats, renders recent-message skeletons, and uses compact directory column breakpoints", async () => {
   let resolveSessions!: (value: unknown) => void;
   let resolveMessages!: (value: unknown) => void;
@@ -2259,7 +2317,10 @@ it("awaits pending sessions before navigating on Open Chat, hydrates pending 30d
   await screen.findByText("林疏影");
 
   const rail = document.querySelector("[data-directory-rail]") as HTMLElement;
-  expect(rail.className).toContain("w-[208px]");
+  expect(rail.className).toContain("w-subnav");
+  expect(rail.className).toContain("bg-sidebar");
+  expect(rail.className).not.toContain("bg-sidebar/60");
+  expect(rail.className).toContain("border-border-subtle");
   const ths = Array.from(document.querySelectorAll("thead th"));
   expect(ths.some((th) => th.className.includes("@[500px]/entities-table:table-cell"))).toBe(true);
   expect(ths.some((th) => th.className.includes("@[600px]/entities-table:table-cell"))).toBe(true);

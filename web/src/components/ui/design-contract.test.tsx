@@ -479,10 +479,11 @@ describe("design anti-drift contracts", () => {
     view.unmount();
   });
 
-  it("sets v5 slim sidebar and subnav width tokens", () => {
+  it("sets v5 slim sidebar and unified 228px subnav width tokens", () => {
     const light = parseBlockTokens(cssSource, ":root");
     expect(light.get("--sidebar-width")).toBe("200px");
-    expect(light.get("--subnav-width")).toBe("260px");
+    expect(light.get("--subnav-width")).toBe("228px");
+    expect(light.get("--subnav-width-wide")).toBe("228px");
     expect(light.get("--topbar-height")).toBe("44px");
   });
 
@@ -1627,5 +1628,23 @@ async function findUndeclaredColorUtilities(files: Array<{ rel: string; content:
         `export function S() { return <Input type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} />; }`,
       ),
     ).toEqual([]);
+  });
+
+  it("enforces unified 228px subnav token (w-subnav), bg-sidebar, and border-border-subtle across all five secondary navigation rails", () => {
+    const subnavFiles = [
+      "components/automations/automation-shell.tsx",
+      "components/library/library-shell.tsx",
+      "components/entities/directory-rail.tsx",
+      "components/settings/settings-surface.tsx",
+      "pages/assistant.tsx",
+    ];
+    for (const rel of subnavFiles) {
+      const content = readFileSync(join(srcRoot, rel), "utf8");
+      expect(content, `${rel} must consume w-subnav`).toContain("w-subnav");
+      expect(content, `${rel} must use border-border-subtle`).toContain("border-border-subtle");
+      expect(content, `${rel} must not hardcode legacy 216px rail width`).not.toContain("w-[216px]");
+      expect(content, `${rel} must not hardcode legacy 208px rail width`).not.toContain("w-[208px]");
+      expect(content, `${rel} must not use translucent bg-sidebar/60 on subnav`).not.toContain("bg-sidebar/60");
+    }
   });
 });

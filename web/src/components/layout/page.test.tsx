@@ -204,3 +204,40 @@ it("renders ShellNavCluster with matching geometry in sidebar and collapsed Page
   expect(nonAdminHeader.querySelector('button[aria-label="Search Ctrl+K"]')).toBeNull();
   chooseLocale("");
 });
+
+it("aligns PageHeader title baseline to 52px consistently with or without breadcrumbs, compact flag, and DetailBackBreadcrumb", async () => {
+  vi.resetModules();
+  const { chooseLocale } = await import("@/locales/locale-state");
+  chooseLocale("en");
+  const { PageHeader, SubnavToggleContext } = await import("./page");
+  const { DetailBackBreadcrumb } = await import("@/components/automations/workbench-ui");
+  const toggle = { label: () => "Toggle rail", open: true, toggle: () => {} };
+
+  const root = render(
+    <SubnavToggleContext.Provider value={toggle}>
+      <PageHeader title="People & Groups" />
+    </SubnavToggleContext.Provider>,
+  );
+  const rootHeader = screen.getByRole("region", { name: libraryEnglish.ShellPageHeader });
+  expect(rootHeader.className).toContain("pl-3");
+  expect(rootHeader.className).toContain("gap-1.5");
+  expect(rootHeader.className).not.toContain("pl-5");
+  const rootHeading = screen.getByRole("heading", { level: 1, name: "People & Groups" });
+  expect(rootHeading.parentElement?.className).toContain("px-1.5");
+  root.unmount();
+
+  const detail = render(
+    <SubnavToggleContext.Provider value={toggle}>
+      <PageHeader
+        title="New Bot"
+        breadcrumb={<DetailBackBreadcrumb listLabel="Bots" title="New Bot" onBack={() => {}} />}
+      />
+    </SubnavToggleContext.Provider>,
+  );
+  const detailBtn = screen.getByRole("button", { name: "Bots" });
+  expect(detailBtn.className).toContain("px-1.5");
+  expect(detailBtn.className).not.toContain("-ml-0.5");
+  expect(detailBtn.querySelector("svg")).toBeNull();
+  detail.unmount();
+  chooseLocale("");
+});

@@ -63,7 +63,7 @@ function mountShell(initialEntry = "/library", isLeaf = false) {
   };
 }
 
-describe("LibraryShell 216px subnav rail", () => {
+describe("LibraryShell 228px subnav rail", () => {
   beforeEach(() => {
     chooseLocale("zh-Hans");
     localStorage.clear();
@@ -100,17 +100,19 @@ describe("LibraryShell 216px subnav rail", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders fixed 216px subnav with views & types counts, no drag resize handle, and no dashboard nav item", async () => {
-    expect(LIBRARY_SUBNAV_WIDTH).toBe(216);
+  it("renders fixed 228px subnav with views & types counts, 12px items, no drag resize handle, and no dashboard nav item", async () => {
+    expect(LIBRARY_SUBNAV_WIDTH).toBe(228);
     mountShell();
     const aside = await screen.findByRole("complementary", { name: shellText("ShellLibrary") });
-    expect(aside.className).toContain("w-[216px]");
+    expect(aside.className).toContain("w-subnav");
     expect(aside.className).toContain("shrink-0");
     expect(screen.queryByRole("separator")).toBeNull();
     expect(aside.querySelector("[data-subnav-resize-handle]")).toBeNull();
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: new RegExp(shellText("LibraryAllItems")) }).textContent).toContain("2");
+      const allBtn = screen.getByRole("button", { name: new RegExp(shellText("LibraryAllItems")) });
+      expect(allBtn.textContent).toContain("2");
+      expect(allBtn.className).toContain("text-xs");
     });
     expect(screen.getByRole("button", { name: new RegExp(shellText("LibraryDocuments")) }).textContent).toContain("1");
     expect(screen.getByRole("button", { name: new RegExp(shellText("LibraryTables")) }).textContent).toContain("1");

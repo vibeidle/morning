@@ -147,7 +147,17 @@ it("opens the Settings library via Cmd+, and navigates Channels + to Channel set
   expect(nav.queryByRole("link", { name: "Claude Code" })).toBeNull();
 
   fireEvent.keyDown(window, { key: ",", metaKey: true });
-  const settingsNav = within(await screen.findByRole("navigation", { name: shellText("ShellSettings") }));
+  const settingsAside = await screen.findByRole("complementary", { name: shellText("ShellSettings") });
+  expect(settingsAside.className).toContain("w-subnav");
+  expect(settingsAside.className).toContain("border-border-subtle");
+  const settingsNav = within(settingsAside);
+  expect(settingsNav.getByRole("link", { name: "General" }).className).toContain("text-xs");
+  fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
+  expect(screen.queryByRole("complementary", { name: shellText("ShellSettings") })).toBeNull();
+  expect(localStorage.getItem("morning-settings-sidebar-open")).toBe("false");
+  fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
+  expect(await screen.findByRole("complementary", { name: shellText("ShellSettings") })).toBeTruthy();
+  expect(localStorage.getItem("morning-settings-sidebar-open")).toBe("true");
   expect(settingsNav.getAllByRole("link").map(el => el.textContent)).toEqual([
     "General", "Channels", "Storage", "Models", "About",
   ]);

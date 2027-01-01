@@ -46,14 +46,14 @@ export function OutboxFilterRail({
       <RailSection title={workbenchText.navOutbox}>
         <RailItem
           label={workbenchText.outboxRailAll}
-          icon={<Layers aria-hidden className="size-[15px]" />}
+          icon={<Layers aria-hidden className="size-3.5" />}
           count={counts?.all}
           active={activeTab === "all"}
           onClick={() => onSelectTab("all")}
         />
         <RailItem
           label={workbenchText.outboxRailDraft}
-          icon={<Pencil aria-hidden className="size-[15px]" />}
+          icon={<Pencil aria-hidden className="size-3.5" />}
           count={counts?.draft}
           countTone={counts && counts.draft > 0 ? "warning" : "plain"}
           active={activeTab === "draft"}
@@ -61,7 +61,7 @@ export function OutboxFilterRail({
         />
         <RailItem
           label={workbenchText.outboxRailFailed}
-          icon={<AlertTriangle aria-hidden className="size-[15px]" />}
+          icon={<AlertTriangle aria-hidden className="size-3.5" />}
           count={counts?.failed}
           countTone={counts && counts.failed > 0 ? "danger" : "plain"}
           active={activeTab === "failed"}
@@ -69,21 +69,21 @@ export function OutboxFilterRail({
         />
         <RailItem
           label={workbenchText.outboxRailActive}
-          icon={<Loader2 aria-hidden className="size-[15px]" />}
+          icon={<Loader2 aria-hidden className="size-3.5" />}
           count={counts?.active}
           active={activeTab === "active"}
           onClick={() => onSelectTab("active")}
         />
         <RailItem
           label={workbenchText.outboxRailDone}
-          icon={<CheckCircle2 aria-hidden className="size-[15px]" />}
+          icon={<CheckCircle2 aria-hidden className="size-3.5" />}
           count={counts?.done}
           active={activeTab === "done"}
           onClick={() => onSelectTab("done")}
         />
         <RailItem
           label={workbenchText.outboxRailCanceled}
-          icon={<XCircle aria-hidden className="size-[15px]" />}
+          icon={<XCircle aria-hidden className="size-3.5" />}
           count={counts?.canceled}
           active={activeTab === "canceled"}
           onClick={() => onSelectTab("canceled")}

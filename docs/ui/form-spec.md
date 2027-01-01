@@ -111,7 +111,24 @@ All five conditions must hold before placing fields side by side:
 
 ### 2.3 Control Geometry Consistency
 - Single-line form controls (`Input`, `NativeSelect`, `ModelSelect`, `Button`) keep `h-8` (32px) and `rounded-control` (6px), continuously guarded by `control-geometry.test.tsx`.
-- The 44px `PageHeader` contains zero Tabs; below `960px`, the automation workbench drawer anchors directly below `PageHeader` (`y = 44`).
+- The 44px `PageHeader` contains zero Tabs; below `960px`, all secondary navigation rails anchor as overlay drawers directly below `PageHeader` (`inset-y-0`).
+
+### 2.4 Unified Five-Page Secondary Navigation & 52px Topbar Contract
+The five workspace secondary navigation rails (**Chat**, **Automations**, **Library**, **People & Groups**, **Settings**) share a single geometry, surface, and interaction contract (Channel workspace keeps its independent `240px` conversation list):
+
+- **Container**: fixed `228px` width via `--subnav-width: 228px` / `--subnav-width-wide: 228px` (`w-subnav`), opaque `bg-sidebar`, right divider `border-border-subtle`, scroll container padding `px-2 pt-3 pb-6`, section gap `gap-5` (`20px`), item gap `gap-0.5` (`2px`).
+- **Items**: height `h-7` (`28px`), radius `rounded-control` (`6px`), label `text-xs` (`12px`), `size-3.5` (`14px`) icons or `18px` avatars centered in a `16px` (`size-4`) slot; active state uses `sidebar-active font-medium text-foreground`, resting state uses `text-sidebar-foreground hover:bg-hover hover:text-foreground`.
+- **Section headings & counts**: `11px` (`text-[11px]`) in `text-muted-foreground` (never `text-faint`), section heading `font-medium`, right counts `font-mono tabular`.
+- **Responsive & keyboard parity**: below `960px` (`subnav`), every rail collapses to an overlay drawer with `bg-scrim` backdrop (`Escape` and backdrop click dismiss); docked open/closed state persists in `localStorage` and toggles via `Cmd/Ctrl+Shift+\` (`morning-chat-history-open`, `morning-automation-workbench-subnav-open`, `morning-library-sidebar-open`, `morning-entities-rail-open`, `morning-settings-sidebar-open`).
+- **52px Topbar Title Baseline**: `PageHeader` uses `pl-3` (`12px`) left padding (with `pl-1 docked:pl-2` when the primary sidebar is collapsed behind `ShellNavCluster`), `gap-1.5` (`6px`) spacing after the `28px` subnav toggle button, and `px-1.5` (`6px`) horizontal padding on both breadcrumb links and single-level title wrappers. All custom breadcrumbs (`DetailBackBreadcrumb`, entity detail breadcrumbs) omit negative offsets or extra back-arrow shifts so the title text origin remains fixed at **`52px`** (`12 + 28 + 6 + 6`) across all pages and subviews.
+
+### 2.5 Bot Avatar Preset Protocol (`preset:<mascot>/<color>`)
+Bot avatars reuse `bots.avatar` (string) without backend schema changes:
+
+- **Built-in preset format**: `preset:<mascot>/<color>` (e.g. `preset:fox/sky`), composed from 16 flat geometric cartoon SVG mascots (`fox`, `cat`, `bear`, `rabbit`, `dog`, `koala`, `penguin`, `duck`, `owl`, `frog`, `octopus`, `ghost`, `cloud`, `sun`, `mushroom`, `robot`) and 10 theme-paired soft background colors (`sand`, `peach`, `rose`, `lavender`, `sky`, `teal`, `mint`, `slate`, `cocoa`, `charcoal`). No SVG filter effects (e.g. `feGaussianBlur`) are allowed.
+- **Append-only stability**: Both mascot and color preset ID tables are strictly **append-only**. Never rename, reorder, delete, or overwrite the silhouette of an existing preset ID.
+- **Deterministic fallback & URL compatibility**: External/plugin URLs (`https://`, `http://`, `/`) render as `<img>` with `object-cover` and fall back to the deterministic preset on load error; empty or unrecognized values hash `bot.id` (falling back to `name` only when `id` is unavailable) with FNV-1a (`mascot = MASCOTS[h % 16]`, `color = COLORS[(h >>> 8) % 10]`) so renaming a Bot never changes its default face.
+- **Size scale**: `xs` (`18px`, `rounded-[5px]`), `sm` (`20px`, `rounded-[5px]`), `md` (`28px`, `rounded-[7px]`), `lg` (`52px`, `rounded-[14px]`). Disabled Bots apply `grayscale opacity-50`. Small sizes (`xs`, `sm`) hide fine eye-glint/blush accents for crisp legibility.
 
 ---
 

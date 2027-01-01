@@ -49,35 +49,35 @@ export function AutomationsFilterRail({
           label={workbenchText.rulesRailAll}
           active={filter === "all"}
           count={counts?.all}
-          icon={<Layers className="size-[15px]" aria-hidden />}
+          icon={<Layers className="size-3.5" aria-hidden />}
           onClick={() => onSelectFilter("all")}
         />
         <RailItem
           label={workbenchText.rulesRailTrigger}
           active={filter === "reactive"}
           count={counts?.reactive}
-          icon={<MessageSquareReply className="size-[15px]" aria-hidden />}
+          icon={<MessageSquareReply className="size-3.5" aria-hidden />}
           onClick={() => onSelectFilter("reactive")}
         />
         <RailItem
           label={workbenchText.rulesRailSchedule}
           active={filter === "scheduled"}
           count={counts?.scheduled}
-          icon={<CalendarClock className="size-[15px]" aria-hidden />}
+          icon={<CalendarClock className="size-3.5" aria-hidden />}
           onClick={() => onSelectFilter("scheduled")}
         />
         <RailItem
           label={workbenchText.rulesRailOnce}
           active={filter === "once"}
           count={counts?.once}
-          icon={<Clock className="size-[15px]" aria-hidden />}
+          icon={<Clock className="size-3.5" aria-hidden />}
           onClick={() => onSelectFilter("once")}
         />
         <RailItem
           label={workbenchText.rulesRailInactive}
           active={filter === "inactive"}
           count={counts?.inactive}
-          icon={<CircleOff className="size-[15px]" aria-hidden />}
+          icon={<CircleOff className="size-3.5" aria-hidden />}
           onClick={() => onSelectFilter("inactive")}
         />
       </RailSection>
@@ -88,21 +88,21 @@ export function AutomationsFilterRail({
             label={workbenchText.rulesRailSourceAll}
             active={sourceFilter === "all"}
             count={counts?.all}
-            icon={<Layers className="size-[15px]" aria-hidden />}
+            icon={<Layers className="size-3.5" aria-hidden />}
             onClick={() => onSelectSource("all")}
           />
           <RailItem
             label={workbenchText.rulesRailSourcePlugin}
             active={sourceFilter === "plugin"}
             count={counts?.sourcePlugin}
-            icon={<Puzzle className="size-[15px]" aria-hidden />}
+            icon={<Puzzle className="size-3.5" aria-hidden />}
             onClick={() => onSelectSource(sourceFilter === "plugin" ? "all" : "plugin")}
           />
           <RailItem
             label={workbenchText.rulesRailSourceCustom}
             active={sourceFilter === "custom"}
             count={counts?.sourceCustom}
-            icon={<Pencil className="size-[15px]" aria-hidden />}
+            icon={<Pencil className="size-3.5" aria-hidden />}
             onClick={() => onSelectSource(sourceFilter === "custom" ? "all" : "custom")}
           />
         </RailSection>
@@ -113,21 +113,21 @@ export function AutomationsFilterRail({
           label={workbenchText.permReadOnly}
           active={permissionFilter === "read_only"}
           count={counts?.readOnly}
-          icon={<Shield className="size-[15px]" aria-hidden />}
+          icon={<Shield className="size-3.5" aria-hidden />}
           onClick={() => onSelectPermission(permissionFilter === "read_only" ? "" : "read_only")}
         />
         <RailItem
           label={workbenchText.permStandard}
           active={permissionFilter === "standard"}
           count={counts?.standard}
-          icon={<ShieldCheck className="size-[15px]" aria-hidden />}
+          icon={<ShieldCheck className="size-3.5" aria-hidden />}
           onClick={() => onSelectPermission(permissionFilter === "standard" ? "" : "standard")}
         />
         <RailItem
           label={workbenchText.permFullAccess}
           active={permissionFilter === "full_access"}
           count={counts?.fullAccess}
-          icon={<ShieldAlert className="size-[15px]" aria-hidden />}
+          icon={<ShieldAlert className="size-3.5" aria-hidden />}
           onClick={() => onSelectPermission(permissionFilter === "full_access" ? "" : "full_access")}
         />
       </RailSection>
@@ -136,7 +136,7 @@ export function AutomationsFilterRail({
         <RailItem
           label={workbenchText.rulesStandalone}
           active={botFilter === "__standalone__"}
-          icon={<Wrench className="size-[15px]" aria-hidden />}
+          icon={<Wrench className="size-3.5" aria-hidden />}
           onClick={() => onSelectBot(botFilter === "__standalone__" ? "" : "__standalone__")}
         />
         {bots.map((bot) => (
