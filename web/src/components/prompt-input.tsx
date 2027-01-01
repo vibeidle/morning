@@ -26,7 +26,8 @@ import {
   type AutocompleteDismissedSite,
   type AutocompleteItem,
 } from "@/components/composer-autocomplete";
-import { formatPromptPlainText } from "@/lib/prompt-mentions";
+import { botKeys, type Bot } from "@/lib/bots";
+import { formatPromptPlainText, parseBotMentionURI } from "@/lib/prompt-mentions";
 import { cn } from "@/lib/utils";
 
 export const LazyAssistantPromptEditor = lazy(() =>
@@ -90,6 +91,7 @@ export function usePromptAutocomplete({
         mentionMetaRef.current.set(attrs.uri, {
           label: attrs.label,
           kind: "bot",
+          avatarURL: item.bot.avatar || undefined,
           sourceID: item.bot.id,
         });
       }
@@ -131,6 +133,22 @@ export function usePromptAutocomplete({
     (uri: string): PromptMentionMetadata | undefined => {
       const local = mentionMetaRef.current.get(uri);
       if (local) return local;
+      const parsedBot = parseBotMentionURI(uri);
+      if (parsedBot) {
+        const cachedBots = queryClient.getQueryData<Bot[]>(botKeys.list());
+        const matchedBot =
+          cachedBots?.find((entry) => entry.id === parsedBot.botID) ??
+          queryClient.getQueryData<Bot>(botKeys.detail(parsedBot.botID));
+        if (matchedBot) {
+          return {
+            label: matchedBot.name,
+            kind: "bot",
+            avatarURL: matchedBot.avatar || undefined,
+            sourceID: matchedBot.id,
+          };
+        }
+        return undefined;
+      }
       const cached = queryClient.getQueryData<{
         identities?: Record<
           string,

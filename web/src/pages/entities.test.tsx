@@ -2253,6 +2253,11 @@ it("persists People & Groups rail state to morning-entities-rail-open, toggles w
 
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(document.querySelector("[data-directory-rail-drawer]")).toBeNull());
+
+    fireEvent.keyDown(window, { key: "[" });
+    await waitFor(() => expect(document.querySelector("[data-directory-rail-drawer]")).not.toBeNull());
+    fireEvent.keyDown(window, { key: "[" });
+    await waitFor(() => expect(document.querySelector("[data-directory-rail-drawer]")).toBeNull());
   } finally {
     window.matchMedia = prevMatchMedia;
     localStorage.clear();

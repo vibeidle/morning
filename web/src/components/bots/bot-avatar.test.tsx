@@ -10,6 +10,7 @@ import { BotAvatar } from "@/components/bots/bot-avatar";
 import { BotAvatarPicker } from "@/components/bots/bot-avatar-picker";
 import { autocompleteMentionAttrs } from "@/components/composer-autocomplete";
 import { PluginBotAvatar } from "@/components/plugins/plugin-ui-meta";
+import { PromptInput } from "@/components/prompt-input";
 import { client } from "@/lib/api";
 import {
   BOT_AVATAR_COLORS,
@@ -20,6 +21,7 @@ import {
   resolveBotAvatar,
 } from "@/lib/bot-avatar";
 import { botKeys } from "@/lib/bots";
+import { parsePromptSegments } from "@/lib/prompt-mentions";
 import { chooseLocale } from "@/locales/locale-state";
 
 describe("BotAvatar & BotAvatarPicker", () => {
@@ -178,6 +180,51 @@ describe("BotAvatar & BotAvatarPicker", () => {
     expect(avatar?.getAttribute("data-bot-avatar-bg")).toBe("mint");
     expect(avatar?.querySelector("svg")).not.toBeNull();
     expect(avatar?.textContent).toBe("");
+  });
+
+  it("M5 follow-up: preserves preset avatarURL when parsing or pasting @Bot tokens via bots cache metadataLookup", async () => {
+    const token = "@[巡检助手](morning://bots/bot_east)";
+    const parsed = parsePromptSegments(token, (uri) =>
+      uri === "morning://bots/bot_east" ? { kind: "bot", label: "巡检助手", avatarURL: "preset:owl/mint", sourceID: "bot_east" } : undefined,
+    );
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].type).toBe("mention");
+    if (parsed[0].type === "mention") {
+      expect(parsed[0].attrs.avatarURL).toBe("preset:owl/mint");
+    }
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(botKeys.list(), [
+      {
+        id: "bot_east",
+        slug: "east",
+        name: "巡检助手",
+        avatar: "preset:owl/mint",
+        enabled: true,
+        createdAt: "",
+        updatedAt: "",
+      },
+    ]);
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <PromptInput
+          value={`请 ${token} 巡检`}
+          onChange={() => {}}
+          ariaLabel="Bot prompt"
+          placeholder="Ask"
+        />
+      </QueryClientProvider>,
+    );
+
+    const avatar = await waitFor(() => {
+      const el = view.container.querySelector<HTMLElement>('[data-mention-pill][data-mention-kind="bot"] [data-mention-avatar]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(avatar.getAttribute("data-bot-avatar-preset")).toBe("owl/mint");
+    expect(avatar.getAttribute("data-bot-avatar-bg")).toBe("mint");
+    expect(avatar.querySelector("svg")).not.toBeNull();
   });
 
   it("M6: subscribes UserBubble @Bot mentions to useBots so avatar updates reactively from empty cache", async () => {

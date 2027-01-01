@@ -329,6 +329,17 @@ export function EntitiesWorkbench({
         return;
       }
 
+      if (event.key === "[" && !isEditableElement(event.target)) {
+        const hasOtherDialog = Array.from(
+          document.querySelectorAll('[role="dialog"], [role="alertdialog"]'),
+        ).some((el) => !el.hasAttribute("data-directory-rail-drawer"));
+        if (!hasOtherDialog && !peekURI) {
+          event.preventDefault();
+          toggleRail();
+          return;
+        }
+      }
+
       if (drawerOpen) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       if (isEditableElement(event.target)) return;
@@ -337,11 +348,6 @@ export function EntitiesWorkbench({
       if (event.key === "/") {
         event.preventDefault();
         searchInputRef.current?.focus();
-        return;
-      }
-      if (event.key === "[") {
-        event.preventDefault();
-        toggleRail();
         return;
       }
       if (view === "merge" || items.length === 0) return;

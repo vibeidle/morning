@@ -1399,3 +1399,78 @@ it("M2: cancels in-flight initial Bot recent query on DELETE so a late pre-delet
     queryClient.clear();
   }
 });
+
+it("M1 follow-up: refreshes mixedSessions when message.created hits a 101st session cached only in search results", async () => {
+  const first100: ChatSessionItem[] = Array.from({ length: 100 }, (_, i) => ({
+    id: `sess_${i + 1}`,
+    name: `会话 ${i + 1}`,
+    content: `msg ${i + 1}`,
+    lastMessageTime: `2026-12-20T09:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}Z`,
+  }));
+  const session101: ChatSessionItem = {
+    id: "x101",
+    name: "第 101 条归档会话",
+    content: "old 101",
+    lastMessageTime: "2026-12-18T08:00:00Z",
+  };
+  let promoted101 = false;
+  let mixedCalls = 0;
+
+  vi.spyOn(client, "GET").mockImplementation((async (path: string, opts?: { params?: { query?: Record<string, unknown> } }) => {
+    if (path === "/api/v1/bots") return ok({ items: [] });
+    if (path === "/api/v1/chat/config") return ok({ modelID: "", reasoning: "", recentMessages: 20, maxSteps: 32, timeoutSeconds: 1800 });
+    if (path === "/api/v1/models" || path === "/api/v1/skills") return ok({ items: [], pagination: {} });
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" });
+    if (path === "/api/v1/chat/sessions") {
+      const q = opts?.params?.query ?? {};
+      if (q.keyword) return ok({ items: [session101], pagination: {} });
+      mixedCalls += 1;
+      const items = promoted101
+        ? [{ ...session101, content: "刚收到新消息", lastMessageTime: "2026-12-20T14:00:00Z" }, ...first100]
+        : first100;
+      return ok({ items, pagination: { has_more_after: true, after_cursor: "cur_100" } });
+    }
+    return ok({ items: [], pagination: {} });
+  }) as never);
+
+  const { queryClient } = setup("/assistant");
+  try {
+    const aside = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("aside");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await waitFor(() => expect(aside.querySelector('[data-chat-session-row="sess_1"]')).not.toBeNull());
+    expect(aside.querySelector('[data-chat-session-row="x101"]')).toBeNull();
+
+    queryClient.setQueryData(chatKeys.searchSessions("101"), {
+      pages: [{ items: [session101], pagination: { has_more_after: false } }],
+      pageParams: [undefined],
+    });
+
+    const mixedCallsBefore = mixedCalls;
+    promoted101 = true;
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          id: "ev-x101",
+          source: "/chat/sessions/x101",
+          type: "message.created",
+          data: {
+            id: "m_101",
+            sessionID: "x101",
+            type: "text",
+            isSelf: true,
+            content: "刚收到新消息",
+            time: "2026-12-20T14:00:00Z",
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => expect(mixedCalls).toBeGreaterThan(mixedCallsBefore));
+    expect(await within(aside).findByRole("link", { name: /第 101 条归档会话/ })).toBeTruthy();
+  } finally {
+    queryClient.clear();
+  }
+});

@@ -1035,7 +1035,7 @@ export default function AssistantPage() {
         const shouldPromote = Boolean(data?.time);
         let matchedMixed = false;
         let matchedBotID: string | undefined;
-        patchLive<ChatSessionPages>(queryClient, { queryKey: chatKeys.sessionsPrefix() }, (current) => {
+        patchLive<ChatSessionPages>(queryClient, { queryKey: chatKeys.mixedSessions(), exact: true }, (current) => {
           const result = updateSessionInPages(current, targetSessionID, sessionPatch, shouldPromote);
           if (result.matched) {
             matchedMixed = true;
@@ -1043,6 +1043,20 @@ export default function AssistantPage() {
           }
           return result.next;
         });
+        patchLive<ChatSessionPages>(
+          queryClient,
+          {
+            queryKey: chatKeys.sessionsPrefix(),
+            predicate: (query) => query.queryKey[1] !== "mixed",
+          },
+          (current) => {
+            const result = updateSessionInPages(current, targetSessionID, sessionPatch, shouldPromote);
+            if (result.matched && result.botID && !matchedBotID) {
+              matchedBotID = result.botID;
+            }
+            return result.next;
+          },
+        );
         const knownBotID =
           matchedBotID || queryClient.getQueryData<ChatSessionItem>(chatKeys.library(targetSessionID))?.botID;
         if (!matchedMixed) {
