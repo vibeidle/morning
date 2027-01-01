@@ -45,6 +45,7 @@ export function mount(selector, url) {
     showDeveloperTools: 'never',
     agent: { disabled: true },
     mcp: { disabled: true },
+    hideOpenInAiLinks: true,
     hideClientButton: true,
     // Send same-origin calls directly to this service without a third-party request proxy.
     customFetch: (input, init) => fetch(input, { ...init, credentials: 'same-origin' }),
