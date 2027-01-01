@@ -1684,6 +1684,9 @@ async function findUndeclaredColorUtilities(files: Array<{ rel: string; content:
       expect(cssSource, `missing light swatch rule for ${color}`).toContain(`[data-bot-avatar-bg="${color}"]`);
       expect(cssSource, `missing dark swatch rule for ${color}`).toContain(`.dark [data-bot-avatar-bg="${color}"]`);
     }
+    expect(cssSource).toContain("[data-bot-avatar-bg]::after");
+    expect(cssSource).toContain(".dark [data-bot-avatar-bg]::after");
+    expect(cssSource).not.toContain("bot-avatar-detail");
     const avatarSource = readFileSync(join(srcRoot, "components/bots/bot-avatar.tsx"), "utf8");
     const shapesSource = readFileSync(join(srcRoot, "lib/bot-avatar-shapes.ts"), "utf8");
     expect(avatarSource).not.toContain("feGaussianBlur");

@@ -20,6 +20,12 @@ import {
   parseBotAvatarPreset,
   resolveBotAvatar,
 } from "@/lib/bot-avatar";
+import {
+  BOT_AVATAR_PILL_VIEWBOX,
+  BOT_AVATAR_SHAPES,
+  BOT_AVATAR_VIEWBOX,
+  BOT_AVATAR_XS_VIEWBOX,
+} from "@/lib/bot-avatar-shapes";
 import { botKeys } from "@/lib/bots";
 import { parsePromptSegments } from "@/lib/prompt-mentions";
 import { chooseLocale } from "@/locales/locale-state";
@@ -52,9 +58,20 @@ describe("BotAvatar & BotAvatarPicker", () => {
     expect(beforeRename).toEqual({ kind: "preset", preset: { mascot: "owl", color: "rose" } });
     expect(resolveBotAvatar({ id: "bot_east" })).toEqual({ kind: "preset", preset: { mascot: "mushroom", color: "sand" } });
     expect(defaultBotAvatarPreset("bot_east")).toEqual({ mascot: "mushroom", color: "sand" });
+
+    let totalShapes = 0;
+    for (const mascot of BOT_AVATAR_MASCOTS) {
+      const shapes = BOT_AVATAR_SHAPES[mascot];
+      expect(shapes.length).toBeGreaterThan(0);
+      totalShapes += shapes.length;
+      for (const shape of shapes) {
+        expect(shape.tag === "path" || shape.tag === "rect").toBe(true);
+      }
+    }
+    expect(totalShapes).toBe(108);
   });
 
-  it("renders cartoon SVG presets across all 4 size tiers, disabled grayscale state, and external URL fallback", () => {
+  it("renders Style D SVG presets across all 4 size tiers with integer-grid viewBoxes, disabled grayscale state, and external URL fallback", () => {
     const view = render(
       <div>
         <BotAvatar id="bot_1" name="Fox" avatar="preset:fox/sky" size="xs" />
@@ -69,27 +86,33 @@ describe("BotAvatar & BotAvatarPicker", () => {
     const xs = view.container.querySelector<HTMLElement>('[data-bot-avatar="Fox"]')!;
     expect(xs.className).toContain("size-[18px]");
     expect(xs.className).toContain("rounded-[5px]");
+    expect(xs.className).toContain("overflow-hidden");
     expect(xs.getAttribute("data-bot-avatar-preset")).toBe("fox/sky");
     expect(xs.getAttribute("data-bot-avatar-bg")).toBe("sky");
-    expect(xs.getAttribute("data-bot-avatar-detail")).toBe("hide");
-    expect(xs.querySelector("svg")).not.toBeNull();
+    expect(xs.hasAttribute("data-bot-avatar-detail")).toBe(false);
+    expect(xs.querySelector("svg")?.getAttribute("viewBox")).toBe(BOT_AVATAR_XS_VIEWBOX);
+    expect(xs.querySelector("svg")?.getAttribute("viewBox")).toBe("1 1 18 18");
     expect(xs.querySelector("feGaussianBlur")).toBeNull();
 
     const sm = view.container.querySelector<HTMLElement>('[data-bot-avatar="Cat"]')!;
     expect(sm.className).toContain("size-5");
     expect(sm.className).toContain("rounded-[5px]");
-    expect(sm.getAttribute("data-bot-avatar-detail")).toBe("hide");
+    expect(sm.hasAttribute("data-bot-avatar-detail")).toBe(false);
+    expect(sm.querySelector("svg")?.getAttribute("viewBox")).toBe(BOT_AVATAR_VIEWBOX);
+    expect(sm.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 20 20");
 
     const md = view.container.querySelector<HTMLElement>('[data-bot-avatar="Bear"]')!;
     expect(md.className).toContain("size-7");
     expect(md.className).toContain("rounded-[7px]");
-    expect(md.getAttribute("data-bot-avatar-detail")).toBe("show");
+    expect(md.hasAttribute("data-bot-avatar-detail")).toBe(false);
+    expect(md.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 20 20");
 
     const lg = view.container.querySelector<HTMLElement>('[data-bot-avatar="Owl"]')!;
     expect(lg.className).toContain("size-[52px]");
     expect(lg.className).toContain("rounded-[14px]");
     expect(lg.className).toContain("grayscale");
     expect(lg.className).toContain("opacity-50");
+    expect(lg.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 20 20");
 
     const ext = view.container.querySelector<HTMLElement>('[data-bot-avatar="Ext"]')!;
     const img = ext.querySelector("img");
@@ -101,7 +124,7 @@ describe("BotAvatar & BotAvatarPicker", () => {
 
     const plugin = view.container.querySelector<HTMLElement>('[data-bot-avatar="Plugin Bot"]')!;
     expect(plugin.getAttribute("data-bot-avatar-preset")).toBe("robot/sand");
-    expect(plugin.querySelector("svg")).not.toBeNull();
+    expect(plugin.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 20 20");
   });
 
   it("opens BotAvatarPicker popover and lets user pick mascot, background color, or randomize", async () => {
@@ -178,7 +201,9 @@ describe("BotAvatar & BotAvatarPicker", () => {
     expect(avatar).not.toBeNull();
     expect(avatar?.getAttribute("data-bot-avatar-preset")).toBe("owl/mint");
     expect(avatar?.getAttribute("data-bot-avatar-bg")).toBe("mint");
-    expect(avatar?.querySelector("svg")).not.toBeNull();
+    expect(avatar?.hasAttribute("data-bot-avatar-detail")).toBe(false);
+    expect(avatar?.querySelector("svg")?.getAttribute("viewBox")).toBe(BOT_AVATAR_PILL_VIEWBOX);
+    expect(avatar?.querySelector("svg")?.getAttribute("viewBox")).toBe("2 2 16 16");
     expect(avatar?.textContent).toBe("");
   });
 

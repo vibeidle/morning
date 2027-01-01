@@ -19,7 +19,7 @@ import {
 } from "react";
 import { avatarSrc } from "@/components/source-avatar";
 import { resolveBotAvatar } from "@/lib/bot-avatar";
-import { buildMascotSvgElement } from "@/lib/bot-avatar-shapes";
+import { BOT_AVATAR_PILL_VIEWBOX, buildMascotSvgElement } from "@/lib/bot-avatar-shapes";
 import {
   decodeLibraryMentionPath,
   formatPromptPlainText,
@@ -408,12 +408,11 @@ class MentionNodeView implements NodeView {
       avatar.setAttribute("data-mention-avatar", "");
       avatar.setAttribute("data-bot-avatar", label || attrs.sourceID || "");
       avatar.setAttribute("data-bot-avatar-preset", `${preset.mascot}/${preset.color}`);
-      avatar.setAttribute("data-bot-avatar-detail", "hide");
       avatar.setAttribute("aria-hidden", "true");
       avatar.className = "inline-flex size-4 shrink-0 select-none items-center justify-center overflow-hidden rounded-[4px]";
       const mountPresetSvg = () => {
         avatar.setAttribute("data-bot-avatar-bg", preset.color);
-        avatar.appendChild(buildMascotSvgElement(preset.mascot));
+        avatar.appendChild(buildMascotSvgElement(preset.mascot, BOT_AVATAR_PILL_VIEWBOX));
       };
       if (resolved.kind === "image") {
         const img = document.createElement("img");
