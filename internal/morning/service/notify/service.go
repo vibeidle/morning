@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog"
 
@@ -95,20 +96,21 @@ type Service struct {
 	desktopSupported bool
 	disableTimers    bool
 
-	mu             sync.Mutex
-	started        bool
-	closed         bool
-	ctx            context.Context
-	cancel         context.CancelFunc
-	sub            *event.Subscription
-	wg             sync.WaitGroup
-	outboxTimer    *time.Timer
-	outboxBatch    outboxFailureBatch
-	outboxKnownCnt int
-	attTimer       *time.Timer
-	attBatch       map[string]attentionPendingItem
-	customDedup    map[string]time.Time
-	customRate     map[string][]time.Time
+	mu               sync.Mutex
+	started          bool
+	closed           bool
+	ctx              context.Context
+	cancel           context.CancelFunc
+	sub              *event.Subscription
+	wg               sync.WaitGroup
+	outboxTimer      *time.Timer
+	outboxBatch      outboxFailureBatch
+	outboxKnownCnt   int
+	attTimer         *time.Timer
+	attBatch         map[string]attentionPendingItem
+	customDedup      map[string]time.Time
+	customRate       map[string][]time.Time
+	backoffAttempted map[string]time.Time
 }
 
 // New constructs a notification engine without subscribing or starting background workers.
@@ -147,6 +149,7 @@ func New(store *db.Store, events Events, opts Options) *Service {
 		attBatch:         map[string]attentionPendingItem{},
 		customDedup:      map[string]time.Time{},
 		customRate:       map[string][]time.Time{},
+		backoffAttempted: map[string]time.Time{},
 	}
 }
 
@@ -334,7 +337,7 @@ func (s *Service) resolveIMTargetInfo(ctx context.Context, target model.Notifica
 			info.ChannelType = ch.ChannelType
 		}
 		if names, err := s.store.ResolveSessionNames(ctx, []model.SessionRef{{ChannelID: target.ChannelID, SessionID: target.SessionID}}); err == nil {
-			if name := strings.TrimSpace(names[string(target.ChannelID)+"/"+target.SessionID]); name != "" {
+			if name := strings.TrimSpace(names[string(target.ChannelID)+":"+target.SessionID]); name != "" {
 				info.SessionName = name
 			}
 		}
@@ -365,19 +368,13 @@ func (s *Service) UpdateConfig(ctx context.Context, cfg model.NotificationConfig
 	if err := cfg.Validate(); err != nil {
 		return model.NotificationConfigView{}, err
 	}
-	if cfg.IMEnabled && cfg.IMPrimary != nil && s.store != nil {
-		if _, err := s.store.Channel(ctx, string(cfg.IMPrimary.ChannelID)); err != nil {
-			if errors.Is(err, errors.ErrNotFound) {
-				return model.NotificationConfigView{}, errors.ErrInvalidArgument.New("Primary IM channel was not found.")
-			}
+	if cfg.IMPrimary != nil {
+		if err := s.validateIMTarget(ctx, *cfg.IMPrimary, "Primary"); err != nil {
 			return model.NotificationConfigView{}, err
 		}
 	}
-	if cfg.IMFallback != nil && s.store != nil {
-		if _, err := s.store.Channel(ctx, string(cfg.IMFallback.ChannelID)); err != nil {
-			if errors.Is(err, errors.ErrNotFound) {
-				return model.NotificationConfigView{}, errors.ErrInvalidArgument.New("Fallback IM channel was not found.")
-			}
+	if cfg.IMFallback != nil {
+		if err := s.validateIMTarget(ctx, *cfg.IMFallback, "Fallback"); err != nil {
 			return model.NotificationConfigView{}, err
 		}
 	}
@@ -389,6 +386,28 @@ func (s *Service) UpdateConfig(ctx context.Context, cfg model.NotificationConfig
 		return model.NotificationConfigView{}, err
 	}
 	return s.ConfigView(ctx)
+}
+
+func (s *Service) validateIMTarget(ctx context.Context, target model.NotificationIMTarget, role string) error {
+	if s.store != nil {
+		if _, err := s.store.Channel(ctx, string(target.ChannelID)); err != nil {
+			if errors.Is(err, errors.ErrNotFound) {
+				return errors.ErrInvalidArgument.Newf("%s IM channel was not found.", role)
+			}
+			return err
+		}
+	}
+	s.mu.Lock()
+	channels := s.channels
+	s.mu.Unlock()
+	if channels != nil && channels.IsOnline(target.ChannelID) {
+		if _, err := channels.GetSession(ctx, target.ChannelID, target.SessionID); err != nil {
+			if errors.Is(err, errors.ErrNotFound) {
+				return errors.ErrInvalidArgument.Newf("%s IM session was not found on the online channel.", role)
+			}
+		}
+	}
+	return nil
 }
 
 // Health returns the current snapshot of active operational faults.
@@ -441,11 +460,12 @@ func (s *Service) Dismiss(ctx context.Context, dedupKey string) (bool, error) {
 		return false, err
 	}
 	if deleted {
+		s.mu.Lock()
+		delete(s.backoffAttempted, key)
 		if key == outboxFailedDedupKey {
-			s.mu.Lock()
 			s.outboxKnownCnt = 0
-			s.mu.Unlock()
 		}
+		s.mu.Unlock()
 		s.publishHealth(ctx)
 	}
 	return deleted, nil
@@ -474,8 +494,8 @@ func (s *Service) Test(ctx context.Context, channel string) (model.NotificationT
 	if err != nil {
 		return model.NotificationTestResult{}, err
 	}
-	title := "测试通知"
-	summary := "这是一条来自 morning 的测试通知，用于验证出口配置。"
+	title := "Test notification"
+	summary := "This is a test notification from morning to verify your delivery settings."
 	link := "/admin/notifications"
 	dedupKey := "test:" + channel
 
@@ -576,13 +596,18 @@ func (s *Service) SendCustom(ctx context.Context, callerID string, in model.Noti
 
 	rawDedup := strings.TrimSpace(in.DedupKey)
 	prefix := fmt.Sprintf("custom:%s:", caller)
-	fullDedup := prefix
+	suffixBudget := model.NotificationMaxDedupKeyRunes - utf8.RuneCountInString(prefix)
 	hasExplicitDedup := rawDedup != ""
+	suffix := "default"
 	if hasExplicitDedup {
-		fullDedup = truncateRunes(prefix+model.SanitizeNotificationText(rawDedup, model.NotificationMaxDedupKeyRunes), model.NotificationMaxDedupKeyRunes)
-	} else {
-		fullDedup = truncateRunes(prefix+"default", model.NotificationMaxDedupKeyRunes)
+		suffix = rawDedup
 	}
+	if suffixBudget > 0 {
+		suffix = model.SanitizeNotificationText(suffix, suffixBudget)
+	} else {
+		suffix = ""
+	}
+	fullDedup := prefix + suffix
 
 	now := s.now()
 	s.mu.Lock()
@@ -633,13 +658,5 @@ func sanitizeCallerID(caller string) string {
 			b.WriteRune(r)
 		}
 	}
-	return truncateRunes(b.String(), 48)
-}
-
-func truncateRunes(s string, maxRunes int) string {
-	runes := []rune(s)
-	if len(runes) <= maxRunes {
-		return s
-	}
-	return string(runes[:maxRunes])
+	return b.String()
 }

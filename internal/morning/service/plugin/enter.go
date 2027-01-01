@@ -326,7 +326,7 @@ func requirePluginPerm(scope *activePluginScope, op string, perms ...string) err
 	return nil
 }
 
-// checkPluginOperationPermission enforces the 11-permission matrix from SPEC 2.2A.
+// checkPluginOperationPermission enforces the 12-permission matrix from SPEC 2.2A.
 // All denials return agenttool.Deny(...) so scripts can try/catch without triggering State.stop.
 func checkPluginOperationPermission(ctx context.Context, scope *activePluginScope, op string, opReadOnly bool) error {
 	switch op {
@@ -350,7 +350,7 @@ func checkPluginOperationPermission(ctx context.Context, scope *activePluginScop
 		return requirePluginPerm(scope, op, model.PluginPermEventsRead)
 	case "events.emit":
 		return requirePluginPerm(scope, op, model.PluginPermEventsWrite)
-	case "notify.send":
+	case "system.notify":
 		return requirePluginPerm(scope, op, model.PluginPermNotify)
 	case "llm.generate", "agent.run", "bot.ask":
 		if p := auth.FromContext(ctx); p != nil && !p.IsAdmin() {

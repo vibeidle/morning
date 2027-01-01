@@ -81,7 +81,7 @@ func (s *Service) handleChannelOffline(ctx context.Context, ev event.Event) {
 	}
 	chName, chType := s.channelDisplay(ctx, chID)
 	title := formatChannelOfflineTitle(chType, chName)
-	summary := fmt.Sprintf("%s 已持续离线", chName)
+	summary := fmt.Sprintf("%s has been offline", chName)
 	link := fmt.Sprintf("/channels/%s/info", chID)
 
 	state := model.NotificationState{
@@ -159,8 +159,8 @@ func (s *Service) handleRunFinished(ctx context.Context, ev event.Event) {
 			DedupKey:         key,
 			Kind:             model.NotificationKindAutomationFailures,
 			SourceID:         payload.AutomationID,
-			Title:            model.SanitizeNotificationText(fmt.Sprintf("规则「%s」连续失败", autoName), model.NotificationMaxTitleRunes),
-			Summary:          model.SanitizeNotificationText(fmt.Sprintf("%s 已连续 %d 次运行失败", autoName, consecutiveFailMin), model.NotificationMaxSummaryRunes),
+			Title:            model.SanitizeNotificationText(fmt.Sprintf("Rule %q failed repeatedly", autoName), model.NotificationMaxTitleRunes),
+			Summary:          model.SanitizeNotificationText(fmt.Sprintf("%s failed %d consecutive runs", autoName, consecutiveFailMin), model.NotificationMaxSummaryRunes),
 			Link:             fmt.Sprintf("/automations/%s", payload.AutomationID),
 			FirstTriggeredAt: now,
 			UpdatedAt:        now,
@@ -290,10 +290,10 @@ func (s *Service) FlushOutboxWindow(ctx context.Context) {
 	totalCount := s.outboxKnownCnt
 	s.mu.Unlock()
 
-	title := fmt.Sprintf("发件箱有 %d 条发送失败", totalCount)
-	summary := fmt.Sprintf("最近 %d 条发送失败", len(batch.outboxIDs))
+	title := fmt.Sprintf("%d outbox deliveries failed", totalCount)
+	summary := fmt.Sprintf("%d recent deliveries failed", len(batch.outboxIDs))
 	if batch.lastChannel != "" {
-		summary = fmt.Sprintf("最近 %d 条发往 %s", len(batch.outboxIDs), batch.lastChannel)
+		summary = fmt.Sprintf("%d recent deliveries to %s failed", len(batch.outboxIDs), batch.lastChannel)
 	}
 
 	if errors.Is(err, errors.ErrNotFound) {
@@ -343,8 +343,8 @@ func (s *Service) OnWebhookDropRecorded(ctx context.Context, webhookID base.Webh
 		DedupKey:         webhookDropKey(webhookID),
 		Kind:             model.NotificationKindWebhookDrop,
 		SourceID:         string(webhookID),
-		Title:            model.SanitizeNotificationText(fmt.Sprintf("Webhook「%s」发生丢包", whName), model.NotificationMaxTitleRunes),
-		Summary:          model.SanitizeNotificationText("事件队列已满，部分事件未能投递", model.NotificationMaxSummaryRunes),
+		Title:            model.SanitizeNotificationText(fmt.Sprintf("Webhook %q dropped events", whName), model.NotificationMaxTitleRunes),
+		Summary:          model.SanitizeNotificationText("Event queue was full and some events could not be delivered", model.NotificationMaxSummaryRunes),
 		Link:             fmt.Sprintf("/webhooks/%s", webhookID),
 		FirstTriggeredAt: now,
 		UpdatedAt:        now,
@@ -393,7 +393,8 @@ func (s *Service) Sweep(ctx context.Context) error {
 		if isMuted(st.MutedUntil, now) {
 			continue
 		}
-		if shouldSendBackoff(st.FirstTriggeredAt, st.LastNotifiedAt, now) {
+		lastRef := s.effectiveLastNotified(st)
+		if shouldSendBackoff(st.FirstTriggeredAt, lastRef, now) {
 			s.notifyAndStampState(ctx, st, now)
 		}
 	}
@@ -472,20 +473,33 @@ func (s *Service) reconcileOpsState(ctx context.Context, st model.NotificationSt
 }
 
 func (s *Service) reconcilePendingDeliveries(ctx context.Context, now time.Time) error {
-	pending, err := s.store.ListPendingNotificationDeliveries(ctx)
-	if err != nil {
-		return err
-	}
-	if len(pending) == 0 {
-		return nil
-	}
 	s.mu.Lock()
 	obSvc := s.outbox
 	s.mu.Unlock()
 
+	handledOutbox := map[string]bool{}
+	expiredTasks, err := s.store.ListExpiredNotificationOutboxTasks(ctx, now.Add(-s.imExpireDuration))
+	if err != nil {
+		return err
+	}
+	for _, task := range expiredTasks {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		handledOutbox[task.ID] = true
+		s.expireNotificationOutboxTask(ctx, obSvc, task.ID)
+	}
+
+	pending, err := s.store.ListPendingNotificationDeliveries(ctx)
+	if err != nil {
+		return err
+	}
 	for _, d := range pending {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if handledOutbox[d.OutboxID] {
+			continue
 		}
 		var task *model.Outbox
 		if obSvc != nil {
@@ -504,13 +518,39 @@ func (s *Service) reconcilePendingDeliveries(ctx context.Context, now time.Time)
 			continue
 		}
 		if now.Sub(d.CreatedAt) >= s.imExpireDuration {
-			_, _ = s.store.UpdateNotificationDeliveryByOutboxID(ctx, d.OutboxID, model.NotificationStatusSkipped, model.NotificationErrorIMExpired)
-			if obSvc != nil {
-				_, _, _ = obSvc.CancelTask(ctx, d.OutboxID)
-			}
+			s.expireNotificationOutboxTask(ctx, obSvc, d.OutboxID)
 		}
 	}
 	return nil
+}
+
+func (s *Service) expireNotificationOutboxTask(ctx context.Context, obSvc Outbox, outboxID string) {
+	if obSvc == nil || outboxID == "" {
+		return
+	}
+	_, canceledTask, err := obSvc.CancelTask(ctx, outboxID)
+	if err != nil {
+		live, getErr := obSvc.GetTask(ctx, outboxID)
+		if getErr == nil && live != nil && model.IsTerminalOutboxStatus(live.Status) {
+			if live.Status == model.OutboxStatusCanceled {
+				_, _ = s.store.UpdateNotificationDeliveryExpired(ctx, outboxID)
+			} else {
+				s.syncIMDeliveryFromOutbox(ctx, outboxID, live.Status)
+			}
+			return
+		}
+		if errors.Is(err, errors.ErrNotFound) {
+			_, _ = s.store.UpdateNotificationDeliveryByOutboxID(ctx, outboxID, model.NotificationStatusFailed, "outbox_not_found")
+			return
+		}
+		xlog.WithError(zerolog.Ctx(ctx).Warn().Str("outboxID", outboxID), err).Msg("Failed to cancel expired notification outbox task; will retry on next sweep")
+		return
+	}
+	if canceledTask != nil && model.IsTerminalOutboxStatus(canceledTask.Status) && canceledTask.Status != model.OutboxStatusCanceled {
+		s.syncIMDeliveryFromOutbox(ctx, outboxID, canceledTask.Status)
+		return
+	}
+	_, _ = s.store.UpdateNotificationDeliveryExpired(ctx, outboxID)
 }
 
 func (s *Service) resolveOpsState(ctx context.Context, dedupKey string, sendRecovery bool) {
@@ -518,6 +558,9 @@ func (s *Service) resolveOpsState(ctx context.Context, dedupKey string, sendReco
 	if err != nil || !deleted {
 		return
 	}
+	s.mu.Lock()
+	delete(s.backoffAttempted, dedupKey)
+	s.mu.Unlock()
 	s.publishHealth(ctx)
 	if !sendRecovery || prev.LastNotifiedAt == nil {
 		return
@@ -527,7 +570,7 @@ func (s *Service) resolveOpsState(ctx context.Context, dedupKey string, sendReco
 		Category: model.NotificationCategoryOps,
 		Kind:     prev.Kind,
 		Title:    model.SanitizeNotificationText(recoveryTitle(prev), model.NotificationMaxTitleRunes),
-		Summary:  model.SanitizeNotificationText("故障已恢复正常", model.NotificationMaxSummaryRunes),
+		Summary:  model.SanitizeNotificationText("Fault recovered", model.NotificationMaxSummaryRunes),
 		Link:     prev.Link,
 		Recovery: true,
 	})
@@ -536,13 +579,13 @@ func (s *Service) resolveOpsState(ctx context.Context, dedupKey string, sendReco
 func recoveryTitle(prev model.NotificationState) string {
 	switch prev.Kind {
 	case model.NotificationKindChannelOffline:
-		return strings.TrimSuffix(prev.Title, "持续离线") + "已恢复在线"
+		return strings.TrimSuffix(prev.Title, " is offline") + " is back online"
 	case model.NotificationKindAutomationFailures:
-		return strings.TrimSuffix(prev.Title, "连续失败") + "已恢复成功"
+		return strings.TrimSuffix(prev.Title, " failed repeatedly") + " succeeded"
 	case model.NotificationKindWebhookDrop:
-		return strings.TrimSuffix(prev.Title, "发生丢包") + "丢包已清除"
+		return strings.TrimSuffix(prev.Title, " dropped events") + " drops cleared"
 	default:
-		return prev.Title + "（已恢复）"
+		return prev.Title + " (recovered)"
 	}
 }
 
@@ -560,19 +603,36 @@ func (s *Service) notifyAndStampState(ctx context.Context, st model.Notification
 		return
 	}
 	if dispatched > 0 {
+		s.mu.Lock()
+		delete(s.backoffAttempted, st.DedupKey)
+		s.mu.Unlock()
 		_ = s.store.UpdateNotificationStateLastNotified(ctx, st.DedupKey, now, now)
+		return
 	}
+	s.mu.Lock()
+	s.backoffAttempted[st.DedupKey] = now
+	s.mu.Unlock()
 }
 
-func shouldSendBackoff(firstTriggeredAt time.Time, lastNotifiedAt *time.Time, now time.Time) bool {
-	if lastNotifiedAt == nil {
-		return true
+func (s *Service) effectiveLastNotified(st model.NotificationState) time.Time {
+	if st.LastNotifiedAt != nil {
+		return *st.LastNotifiedAt
 	}
+	s.mu.Lock()
+	attempted, ok := s.backoffAttempted[st.DedupKey]
+	s.mu.Unlock()
+	if ok {
+		return attempted
+	}
+	return st.FirstTriggeredAt
+}
+
+func shouldSendBackoff(firstTriggeredAt, lastNotifiedAt, now time.Time) bool {
 	elapsed := now.Sub(firstTriggeredAt)
 	if elapsed >= backoffFirstDelay && lastNotifiedAt.Sub(firstTriggeredAt) < backoffFirstDelay {
 		return true
 	}
-	if elapsed >= backoffRepeatDelay && now.Sub(*lastNotifiedAt) >= backoffRepeatDelay {
+	if elapsed >= backoffRepeatDelay && now.Sub(lastNotifiedAt) >= backoffRepeatDelay {
 		return true
 	}
 	return false
@@ -597,7 +657,7 @@ func (s *Service) handleOutboxDrafted(_ context.Context, ev event.Event) {
 		key:     "outbox:" + payload.OutboxID,
 		kind:    "outbox",
 		id:      payload.OutboxID,
-		summary: "有 1 条新的发件箱草稿待确认",
+		summary: "1 new outbox draft needs confirmation",
 	})
 }
 
@@ -606,20 +666,25 @@ func (s *Service) handlePendingActionUpdated(_ context.Context, ev event.Event) 
 		return
 	}
 	var payload struct {
+		ActionID  string `json:"actionID"`
 		ID        string `json:"id"`
 		State     string `json:"state"`
 		ToolTitle string `json:"toolTitle"`
 		ToolID    string `json:"toolID"`
 	}
-	if json.Unmarshal(ev.Data, &payload) != nil || payload.ID == "" || payload.State != model.PendingActionStatePending {
+	if json.Unmarshal(ev.Data, &payload) != nil || payload.State != model.PendingActionStatePending {
 		return
 	}
-	label := cmp.Or(strings.TrimSpace(payload.ToolTitle), strings.TrimSpace(payload.ToolID), "敏感操作")
+	actionID := cmp.Or(strings.TrimSpace(payload.ActionID), strings.TrimSpace(payload.ID))
+	if actionID == "" {
+		return
+	}
+	label := cmp.Or(strings.TrimSpace(payload.ToolTitle), strings.TrimSpace(payload.ToolID), "Sensitive action")
 	s.enqueueAttention(attentionPendingItem{
-		key:     "pending_action:" + payload.ID,
+		key:     "pending_action:" + actionID,
 		kind:    "pending_action",
-		id:      payload.ID,
-		summary: fmt.Sprintf("「%s」等待人工批准", label),
+		id:      actionID,
+		summary: fmt.Sprintf("%q awaits approval", label),
 	})
 }
 
@@ -641,13 +706,13 @@ func (s *Service) handleChatApprovalUpdated(_ context.Context, ev event.Event) {
 			key:     "chat:" + payload.EntryID,
 			kind:    "chat_question",
 			id:      payload.EntryID,
-			summary: "对话中有 1 条新的提问等待回复",
+			summary: "1 new chat question awaits a reply",
 		})
 		return
 	}
-	summary := "对话中有 1 项工具操作等待批准"
+	summary := "1 chat tool action awaits approval"
 	if toolID := strings.TrimSpace(payload.ToolID); toolID != "" {
-		summary = fmt.Sprintf("对话中「%s」等待批准", toolID)
+		summary = fmt.Sprintf("%q in chat awaits approval", toolID)
 	}
 	s.enqueueAttention(attentionPendingItem{
 		key:     "chat:" + payload.EntryID,
@@ -714,7 +779,8 @@ func (s *Service) FlushAttentionWindow(ctx context.Context) {
 
 	stillPending := make([]attentionPendingItem, 0, len(items))
 	for _, it := range items {
-		if s.isAttentionItemStillPending(ctx, it, activeChatIDs) {
+		if ok, summary := s.verifyAttentionItemPending(ctx, it, activeChatIDs); ok {
+			it.summary = summary
 			stillPending = append(stillPending, it)
 		}
 	}
@@ -724,11 +790,11 @@ func (s *Service) FlushAttentionWindow(ctx context.Context) {
 
 	var title, summary string
 	if len(stillPending) == 1 {
-		title = "有 1 条新的待确认事项"
+		title = "1 new item needs attention"
 		summary = stillPending[0].summary
 	} else {
-		title = fmt.Sprintf("有 %d 条新的待确认事项", len(stillPending))
-		summary = "请前往待确认列表处理审批、草稿或提问"
+		title = fmt.Sprintf("%d new items need attention", len(stillPending))
+		summary = "Review pending approvals, drafts, or questions in Attention"
 	}
 
 	_, _ = s.dispatch(ctx, dispatchItem{
@@ -741,24 +807,28 @@ func (s *Service) FlushAttentionWindow(ctx context.Context) {
 	})
 }
 
-func (s *Service) isAttentionItemStillPending(ctx context.Context, it attentionPendingItem, activeChatIDs map[string]bool) bool {
+func (s *Service) verifyAttentionItemPending(ctx context.Context, it attentionPendingItem, activeChatIDs map[string]bool) (bool, string) {
 	switch it.kind {
 	case "outbox":
 		if s.store == nil {
-			return false
+			return false, ""
 		}
 		ob, err := s.store.OutboxTask(ctx, it.id)
-		return err == nil && ob != nil && ob.Status == model.OutboxStatusDraft
+		return err == nil && ob != nil && ob.Status == model.OutboxStatusDraft, it.summary
 	case "pending_action":
 		if s.store == nil {
-			return false
+			return false, ""
 		}
 		pa, err := s.store.PendingAction(ctx, base.PendingActionID(it.id))
-		return err == nil && pa.State == model.PendingActionStatePending
+		if err != nil || pa.State != model.PendingActionStatePending {
+			return false, ""
+		}
+		label := cmp.Or(strings.TrimSpace(pa.ToolTitle), strings.TrimSpace(pa.ToolID), "Sensitive action")
+		return true, fmt.Sprintf("%q awaits approval", label)
 	case "chat_approval", "chat_question":
-		return activeChatIDs[it.id]
+		return activeChatIDs[it.id], it.summary
 	default:
-		return false
+		return false, ""
 	}
 }
 
@@ -773,7 +843,7 @@ func (s *Service) channelDisplay(ctx context.Context, channelID string) (name st
 
 func parseExistingOutboxCount(title string) int {
 	var n int
-	if _, err := fmt.Sscanf(title, "发件箱有 %d 条发送失败", &n); err == nil && n > 0 {
+	if _, err := fmt.Sscanf(title, "%d outbox deliveries failed", &n); err == nil && n > 0 {
 		return n
 	}
 	return 1
@@ -782,21 +852,21 @@ func parseExistingOutboxCount(title string) int {
 func formatChannelOfflineTitle(chType, chName string) string {
 	switch strings.ToLower(strings.TrimSpace(chType)) {
 	case "telegram":
-		return "Telegram 通道持续离线"
+		return "Telegram channel is offline"
 	case "slack":
-		return "Slack 通道持续离线"
+		return "Slack channel is offline"
 	case "feishu", "lark":
-		return "飞书通道持续离线"
+		return "Feishu channel is offline"
 	case "dingtalk":
-		return "钉钉通道持续离线"
+		return "DingTalk channel is offline"
 	case "discord":
-		return "Discord 通道持续离线"
+		return "Discord channel is offline"
 	case "wechat", "wecom":
-		return "微信通道持续离线"
+		return "WeChat channel is offline"
 	default:
 		if chName != "" {
-			return fmt.Sprintf("%s 通道持续离线", chName)
+			return fmt.Sprintf("%s channel is offline", chName)
 		}
-		return "通道持续离线"
+		return "Channel is offline"
 	}
 }

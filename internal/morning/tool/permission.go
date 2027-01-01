@@ -376,7 +376,7 @@ var standardWriteAllowlist = map[string]bool{
 	"kv.delete":                 true,
 	"events.emit":               true,
 	"http.fetch":                true,
-	"notify.send":               true,
+	"system.notify":             true,
 }
 
 // CheckChatPermission enforces Morning's 3-tier Chat permission mode (read_only / standard / full_access).

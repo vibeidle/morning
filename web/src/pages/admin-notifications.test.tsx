@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { AppLayout } from "@/components/layout/app-layout";
 import { SettingsShell } from "@/components/settings/settings-surface";
 import { client } from "@/lib/api";
@@ -19,10 +20,12 @@ const reply = (data: unknown) => ({ data: { code: "ok", data }, response: new Re
 
 function renderNotificationsPage({
   configResp,
+  configPromise,
   healthResp,
   deliveriesResp,
 }: {
   configResp?: NotificationConfigResp;
+  configPromise?: Promise<NotificationConfigResp>;
   healthResp?: NotificationHealthResp;
   deliveriesResp?: NotificationDeliveriesResp;
 } = {}) {
@@ -33,9 +36,12 @@ function renderNotificationsPage({
   const health: NotificationHealthResp = healthResp ?? { activeCount: 0, items: [] };
   const deliveries: NotificationDeliveriesResp = deliveriesResp ?? { items: [], hasMore: false };
 
-  const getSpy = vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+  const getSpy = vi.spyOn(client, "GET").mockImplementation(async (path: string, init?: unknown) => {
     if (path === "/api/v1/me") return reply({ kind: "apikey", admin: true, channelPermissions: [] });
-    if (path === "/api/v1/notifications/config") return reply(cfg);
+    if (path === "/api/v1/notifications/config") {
+      if (configPromise) return reply(await configPromise);
+      return reply(cfg);
+    }
     if (path === "/api/v1/notifications/health") return reply(health);
     if (path === "/api/v1/notifications/deliveries") return reply(deliveries);
     if (path === "/api/v1/channels") {
@@ -53,6 +59,25 @@ function renderNotificationsPage({
           { id: "s_dm", name: "Ops 私人备忘", contactID: "c_1" },
         ],
       });
+    }
+    if (path === "/api/v1/channels/{channelID}/sessions/search") {
+      const params = (init as { params?: { path?: { channelID?: string }; query?: { q?: string } } } | undefined)?.params;
+      const q = (params?.query?.q ?? "").toLowerCase();
+      if (params?.path?.channelID === "ch_feishu" && (q.includes("运维专线") || q.includes("华东备注"))) {
+        return reply({
+          channelID: "ch_feishu",
+          items: [
+            {
+              id: "s52",
+              name: "运维专线",
+              remark: "华东备注",
+              kind: "group",
+              source: "directory",
+            },
+          ],
+        });
+      }
+      return reply({ channelID: params?.path?.channelID ?? "", items: [] });
     }
     return reply({ items: [], pagination: {} });
   });
@@ -104,12 +129,15 @@ describe("AdminNotificationsPage", () => {
   it("renders Ops Health above <form> and Recent Deliveries below <form> with calm empty defaults", async () => {
     const { container } = renderNotificationsPage();
     expect(await screen.findByText("当前运行正常")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "保存" })).toBeTruthy();
     expect(screen.getByText("还没有投递记录")).toBeTruthy();
 
     const form = container.querySelector("form");
     const health = container.querySelector("[data-notifications-health]");
     const deliveries = container.querySelector("[data-notifications-deliveries]");
     expect(form).not.toBeNull();
+    expect(form!.className).toContain("border-t");
+    expect(form!.className).toContain("pt-5");
     expect(health).not.toBeNull();
     expect(deliveries).not.toBeNull();
     expect(form!.contains(health!)).toBe(false);
@@ -123,6 +151,7 @@ describe("AdminNotificationsPage", () => {
   it("disables Send test when dirty, preserves routing values when disabling channels, and validates primary IM chat", async () => {
     renderNotificationsPage();
     await screen.findByText("当前运行正常");
+    await screen.findByRole("switch", { name: "IM 提醒会话" });
 
     expect(screen.getByText("出口未启用")).toBeTruthy();
     const opsIMSwitch = screen.getByRole("switch", { name: "运维健康：IM" });
@@ -167,6 +196,7 @@ describe("AdminNotificationsPage", () => {
 
     renderNotificationsPage();
     await screen.findByText("当前运行正常");
+    await screen.findByRole("switch", { name: "桌面通知" });
 
     const desktopTestBtn = screen.getAllByRole("button", { name: "发送测试" })[0]!;
     fireEvent.click(desktopTestBtn);
@@ -254,5 +284,164 @@ describe("AdminNotificationsPage", () => {
     expect(deliveriesSection.getByText(/主、备会话均离线/)).toBeTruthy();
     expect(deliveriesSection.getByText("已派发")).toBeTruthy();
     expect(deliveriesSection.getByText("已跳过")).toBeTruthy();
+  });
+
+  it("reports failed and skipped test responses truthfully and humanizes outbox_not_found", async () => {
+    const errToast = vi.spyOn(toast, "error").mockImplementation(() => "");
+    const okToast = vi.spyOn(toast, "success").mockImplementation(() => "");
+    vi.spyOn(client, "POST").mockResolvedValueOnce(
+      reply({ channel: "im", status: "failed", error: "outbox_failed" }),
+    );
+
+    const { container } = renderNotificationsPage({
+      configResp: {
+        desktopSupported: true,
+        config: {
+          ...DEFAULT_NOTIFICATION_CONFIG,
+          imEnabled: true,
+          imPrimary: { channelID: "ch_feishu", sessionID: "s_ops" },
+        },
+        imPrimaryInfo: {
+          channelID: "ch_feishu",
+          channelName: "飞书-售后协同",
+          online: true,
+          sessionID: "s_ops",
+          sessionName: "值班运维 On-call",
+        },
+      },
+      deliveriesResp: {
+        hasMore: false,
+        items: [
+          {
+            id: "ntf_missing",
+            dedupKey: "test:im",
+            category: "test",
+            kind: "test",
+            channelKind: "im",
+            status: "failed",
+            title: "测试通知",
+            error: "outbox_not_found",
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      },
+    });
+
+    await screen.findByText("当前运行正常");
+    await screen.findByRole("switch", { name: "IM 提醒会话" });
+
+    const testButtons = screen.getAllByRole("button", { name: "发送测试" });
+    fireEvent.click(testButtons[1]!);
+    await vi.waitFor(() => expect(errToast).toHaveBeenCalled());
+    expect(okToast).not.toHaveBeenCalled();
+    expect(errToast.mock.calls[0]?.[0]).toContain("发送失败");
+
+    const deliveriesSection = within(container.querySelector("[data-notifications-deliveries]")! as HTMLElement);
+    expect(await deliveriesSection.findByText(/未找到对应的发件箱任务/)).toBeTruthy();
+  });
+
+  it("searches sessions beyond the first 50 via server search endpoint and selects match", async () => {
+    const putSpy = vi.spyOn(client, "PUT").mockImplementation(async (_path, init) => {
+      const body = (init as { body?: NotificationConfigResp["config"] } | undefined)?.body;
+      return reply({ desktopSupported: true, config: body ?? DEFAULT_NOTIFICATION_CONFIG });
+    });
+
+    const { getSpy } = renderNotificationsPage();
+    await screen.findByText("当前运行正常");
+    await screen.findByRole("switch", { name: "IM 提醒会话" });
+
+    fireEvent.click(screen.getByRole("switch", { name: "IM 提醒会话" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "主提醒会话" }));
+
+    const searchInput = await screen.findByPlaceholderText("搜索群名、人名、备注或会话 ID");
+    fireEvent.change(searchInput, { target: { value: "运维专线" } });
+
+    const option = await screen.findByRole("option", { name: /运维专线/ });
+    expect(getSpy).toHaveBeenCalledWith(
+      "/api/v1/channels/{channelID}/sessions/search",
+      expect.objectContaining({
+        params: expect.objectContaining({
+          path: { channelID: "ch_feishu" },
+          query: expect.objectContaining({ q: "运维专线" }),
+        }),
+      }),
+    );
+
+    fireEvent.click(option);
+    expect(screen.getByRole("combobox", { name: "主提醒会话" }).textContent).toContain("运维专线");
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await vi.waitFor(() =>
+      expect(putSpy).toHaveBeenCalledWith(
+        "/api/v1/notifications/config",
+        expect.objectContaining({
+          body: expect.objectContaining({
+            imEnabled: true,
+            imPrimary: { channelID: "ch_feishu", sessionID: "s52" },
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("blocks editing before initial config GET completes and locks controls during in-flight PUT", async () => {
+    let resolveConfig!: (v: NotificationConfigResp) => void;
+    const pendingConfig = new Promise<NotificationConfigResp>((resolve) => {
+      resolveConfig = resolve;
+    });
+
+    const { container } = renderNotificationsPage({ configPromise: pendingConfig });
+    expect(await screen.findByText("正在加载通知设置…")).toBeTruthy();
+    expect(container.querySelector("form")).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+
+    resolveConfig({
+      desktopSupported: true,
+      config: {
+        ...DEFAULT_NOTIFICATION_CONFIG,
+        imEnabled: true,
+        imPrimary: { channelID: "ch_feishu", sessionID: "s_ops" },
+      },
+      imPrimaryInfo: {
+        channelID: "ch_feishu",
+        channelName: "飞书-售后协同",
+        online: true,
+        sessionID: "s_ops",
+        sessionName: "值班运维 On-call",
+      },
+    });
+
+    const silentSwitch = await screen.findByRole("switch", { name: "静音通知" });
+    expect(screen.getByRole("switch", { name: "IM 提醒会话" }).getAttribute("aria-checked")).toBe("true");
+
+    let resolvePut!: (v: unknown) => void;
+    vi.spyOn(client, "PUT").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePut = resolve;
+        }) as never,
+    );
+
+    fireEvent.click(silentSwitch);
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    const webhookSwitch = screen.getByRole("switch", { name: "Webhook 联动" }) as HTMLButtonElement;
+    await vi.waitFor(() => expect(webhookSwitch.disabled).toBe(true));
+    expect((screen.getByRole("combobox", { name: "主提醒会话" }) as HTMLButtonElement).disabled).toBe(true);
+
+    resolvePut(
+      reply({
+        desktopSupported: true,
+        config: {
+          ...DEFAULT_NOTIFICATION_CONFIG,
+          desktopSilent: true,
+          imEnabled: true,
+          imPrimary: { channelID: "ch_feishu", sessionID: "s_ops" },
+        },
+      }),
+    );
+
+    await vi.waitFor(() => expect(webhookSwitch.disabled).toBe(false));
+    expect(webhookSwitch.getAttribute("aria-checked")).toBe("true");
   });
 });

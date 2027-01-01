@@ -150,6 +150,11 @@ func (s *Store) CreateNotificationDelivery(ctx context.Context, row model.Notifi
 	}
 	row.CreatedAt = sqltype.NormalizeTime(row.CreatedAt)
 	err := s.writeTx(ctx, func(tx *gorm.DB) error {
+		if tx.Dialector != nil && tx.Dialector.Name() == "postgres" {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "morning:notification_deliveries_prune").Error; err != nil {
+				return err
+			}
+		}
 		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
@@ -184,6 +189,38 @@ func (s *Store) UpdateNotificationDeliveryByOutboxID(ctx context.Context, outbox
 			"error":  errMsg,
 		})
 	return res.RowsAffected, res.Error
+}
+
+// UpdateNotificationDeliveryExpired marks a pending or freshly canceled notification IM receipt as im_expired.
+func (s *Store) UpdateNotificationDeliveryExpired(ctx context.Context, outboxID string) (int64, error) {
+	if outboxID == "" {
+		return 0, nil
+	}
+	res := s.handle.Write().WithContext(ctx).
+		Model(&model.NotificationDelivery{}).
+		Where("outbox_id = ? AND (status = ? OR (status = ? AND error = ?))", outboxID, model.NotificationStatusPending, model.NotificationStatusSkipped, "outbox_canceled").
+		Updates(map[string]any{
+			"status": model.NotificationStatusSkipped,
+			"error":  model.NotificationErrorIMExpired,
+		})
+	return res.RowsAffected, res.Error
+}
+
+// ListExpiredNotificationOutboxTasks returns non-terminal system:notify Outbox tasks created at or before olderThan,
+// independent of the 200-row delivery receipt retention cap.
+func (s *Store) ListExpiredNotificationOutboxTasks(ctx context.Context, olderThan time.Time) ([]model.Outbox, error) {
+	cutoff := sqltype.NormalizeTime(olderThan)
+	rows := []model.Outbox{}
+	err := s.handle.Read().WithContext(ctx).
+		Where("author_kind = ? AND author_id = ? AND status IN ? AND created_at <= ?",
+			model.OutboxAuthorPrincipal,
+			model.NotificationOutboxAuthorID,
+			[]string{model.OutboxStatusDraft, model.OutboxStatusScheduled, model.OutboxStatusPending, model.OutboxStatusRunning},
+			cutoff,
+		).
+		Order("created_at ASC, id ASC").
+		Find(&rows).Error
+	return rows, err
 }
 
 // ListPendingNotificationDeliveries returns all IM receipts still awaiting terminal reconciliation.

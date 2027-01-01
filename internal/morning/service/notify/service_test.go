@@ -16,6 +16,9 @@ import (
 	"github.com/vibeidle/morning/internal/morning/db/dbtest"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/notify"
+	"github.com/vibeidle/morning/internal/morning/service/outbox"
+	"github.com/vibeidle/morning/internal/morning/service/pendingaction"
+	morningtool "github.com/vibeidle/morning/internal/morning/tool"
 	"github.com/vibeidle/morning/pkg/database"
 	"github.com/vibeidle/morning/pkg/database/databasetest"
 	"github.com/vibeidle/morning/pkg/database/sqltype"
@@ -764,6 +767,372 @@ func TestCustomSendPrefixRateLimitDedupAndLinkValidation(t *testing.T) {
 		clk.Advance(61 * time.Second)
 		if _, err := svc.SendCustom(ctx, "sla-plugin", model.NotificationSendInput{Title: "Allowed again"}); err != nil {
 			t.Fatalf("after rate window reset: %v", err)
+		}
+	})
+}
+
+type spyChannelCaller struct {
+	mu       sync.Mutex
+	online   map[base.ChannelID]bool
+	sentMsgs int
+}
+
+func (c *spyChannelCaller) IsOnline(id base.ChannelID) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.online[id]
+}
+func (c *spyChannelCaller) SetOnline(id base.ChannelID, v bool) {
+	c.mu.Lock()
+	if c.online == nil {
+		c.online = map[base.ChannelID]bool{}
+	}
+	c.online[id] = v
+	c.mu.Unlock()
+}
+func (c *spyChannelCaller) CallTool(_ context.Context, _ model.ToolInvocation, _ func(model.ToolFrame) error) (jsontext.Value, error) {
+	c.mu.Lock()
+	c.sentMsgs++
+	c.mu.Unlock()
+	return jsontext.Value(`{"messageIDs":["m1"]}`), nil
+}
+
+type flakyCancelOutbox struct {
+	inner       notify.Outbox
+	mu          sync.Mutex
+	failFirst   int
+	cancelCalls int
+}
+
+func (f *flakyCancelOutbox) CreateTask(ctx context.Context, d model.OutboxDraft) (*model.Outbox, error) {
+	return f.inner.CreateTask(ctx, d)
+}
+func (f *flakyCancelOutbox) GetTask(ctx context.Context, id string) (*model.Outbox, error) {
+	return f.inner.GetTask(ctx, id)
+}
+func (f *flakyCancelOutbox) CancelTask(ctx context.Context, id string) (int64, *model.Outbox, error) {
+	f.mu.Lock()
+	f.cancelCalls++
+	shouldFail := f.cancelCalls <= f.failFirst
+	f.mu.Unlock()
+	if shouldFail {
+		return 0, nil, context.DeadlineExceeded
+	}
+	return f.inner.CancelTask(ctx, id)
+}
+
+func TestPendingActionAttentionEndToEnd(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 11, 30, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		paSvc := pendingaction.New(store, nil, nil, ev)
+		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
+
+		_, _, err := paSvc.EnqueuePendingAction(ctx, morningtool.PendingActionEnqueueInput{
+			RunID:            base.NewRunID(),
+			AutomationID:     base.NewTaskID(),
+			ToolID:           "exec.start",
+			ToolTitle:        "Backlog tool",
+			DescriptorDigest: "d0",
+			Args:             jsontext.Value(`{"command":"echo old"}`),
+			ArgsDigest:       "a0",
+		})
+		if err != nil {
+			t.Fatalf("enqueue backlog: %v", err)
+		}
+		ev.reset()
+
+		decided, _, err := paSvc.EnqueuePendingAction(ctx, morningtool.PendingActionEnqueueInput{
+			RunID:            base.NewRunID(),
+			AutomationID:     base.NewTaskID(),
+			ToolID:           "exec.start",
+			ToolTitle:        "Already decided",
+			DescriptorDigest: "d1",
+			Args:             jsontext.Value(`{"command":"echo done"}`),
+			ArgsDigest:       "a1",
+		})
+		if err != nil {
+			t.Fatalf("enqueue decided: %v", err)
+		}
+		if _, _, err := store.RejectPendingAction(ctx, db.PendingActionDecisionTxInput{
+			ID:           decided.ID,
+			DecidedBy:    "admin",
+			RejectReason: "no",
+			Now:          clk.Now(),
+		}); err != nil {
+			t.Fatalf("reject decided: %v", err)
+		}
+
+		pendingRow, created, err := paSvc.EnqueuePendingAction(ctx, morningtool.PendingActionEnqueueInput{
+			RunID:            base.NewRunID(),
+			AutomationID:     base.NewTaskID(),
+			ToolID:           "webhook.send",
+			ToolTitle:        "Send External Alert",
+			DescriptorDigest: "d2",
+			Args:             jsontext.Value(`{"token":"super-secret-xyz","body":"private"}`),
+			ArgsDigest:       "a2",
+		})
+		if err != nil || !created {
+			t.Fatalf("enqueue pending = (%+v, %v, %v)", pendingRow, created, err)
+		}
+
+		paEvents := ev.ofType(event.PendingActionUpdated)
+		if len(paEvents) != 2 {
+			t.Fatalf("captured pending_action.updated events = %d, want 2", len(paEvents))
+		}
+		ev.reset()
+
+		for _, e := range paEvents {
+			svc.HandleEvent(ctx, e)
+		}
+		svc.FlushAttentionWindow(ctx)
+
+		desktopEvs := ev.ofType(event.SystemNotificationDesktop)
+		if len(desktopEvs) != 1 {
+			t.Fatalf("desktop events = %d, want 1", len(desktopEvs))
+		}
+		var payload model.NotificationEventPayload
+		if err := json.Unmarshal(desktopEvs[0].Data, &payload); err != nil {
+			t.Fatalf("unmarshal payload: %v", err)
+		}
+		if payload.Link != "/attention" {
+			t.Fatalf("link = %q, want /attention", payload.Link)
+		}
+		if !strings.Contains(payload.Title, "1") || !strings.Contains(payload.Summary, "Send External Alert") {
+			t.Fatalf("unexpected payload title/summary: %+v", payload)
+		}
+		if strings.Contains(payload.Summary, "super-secret-xyz") {
+			t.Fatalf("sensitive argument leaked into summary: %q", payload.Summary)
+		}
+	})
+}
+
+func TestExpiredIMCleanupIndependentOfReceiptCapAndRetriesCancel(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Now().UTC())
+		ev := &fakeEvents{}
+		chSvc := &fakeChannels{}
+		caller := &spyChannelCaller{}
+		realOutbox := outbox.New(store, caller, 5*time.Second, ev)
+
+		ch := createTestChannel(t, store, "Ops IM", "slack")
+		chSvc.SetOnline(ch.ID, true)
+		caller.SetOnline(ch.ID, false)
+
+		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
+		svc.SetChannels(chSvc)
+		svc.SetOutbox(realOutbox)
+
+		cfg := model.DefaultNotificationConfig()
+		cfg.IMEnabled = true
+		cfg.IMPrimary = &model.NotificationIMTarget{ChannelID: ch.ID, SessionID: "s_ops"}
+		chSvc.SetOnline(ch.ID, false)
+		if _, err := svc.UpdateConfig(ctx, cfg); err != nil {
+			t.Fatalf("UpdateConfig: %v", err)
+		}
+		chSvc.SetOnline(ch.ID, true)
+
+		res, err := svc.Test(ctx, model.NotificationChannelIM)
+		if err != nil || res.Status != model.NotificationStatusPending || res.OutboxID == "" {
+			t.Fatalf("IM test = (%+v, %v), want pending", res, err)
+		}
+
+		for range model.NotificationMaxDeliveries + 5 {
+			if _, err := svc.Test(ctx, model.NotificationChannelWebhook); err != nil {
+				t.Fatalf("flood webhook test: %v", err)
+			}
+		}
+		pendingReceipts, err := store.ListPendingNotificationDeliveries(ctx)
+		if err != nil || len(pendingReceipts) != 0 {
+			t.Fatalf("expected original IM receipt pruned, got %d (%v)", len(pendingReceipts), err)
+		}
+
+		clk.Advance(31 * time.Minute)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep after receipt prune: %v", err)
+		}
+		task, err := store.OutboxTask(ctx, res.OutboxID)
+		if err != nil || task.Status != model.OutboxStatusCanceled {
+			t.Fatalf("pruned-receipt expired task = (%+v, %v), want canceled", task, err)
+		}
+
+		caller.SetOnline(ch.ID, true)
+		claimed, err := store.ClaimOutboxNext(ctx, string(ch.ID))
+		if err != nil || claimed != nil {
+			t.Fatalf("ClaimOutboxNext after reconnect = (%+v, %v), want nil", claimed, err)
+		}
+		if caller.sentMsgs != 0 {
+			t.Fatalf("sentMsgs = %d, want 0", caller.sentMsgs)
+		}
+
+		flaky := &flakyCancelOutbox{inner: realOutbox, failFirst: 1}
+		svc.SetOutbox(flaky)
+		caller.SetOnline(ch.ID, false)
+		res2, err := svc.Test(ctx, model.NotificationChannelIM)
+		if err != nil || res2.Status != model.NotificationStatusPending || res2.OutboxID == "" {
+			t.Fatalf("IM test 2 = (%+v, %v), want pending", res2, err)
+		}
+
+		clk.Advance(31 * time.Minute)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep +31m: %v", err)
+		}
+		task2, _ := store.OutboxTask(ctx, res2.OutboxID)
+		if task2.Status != model.OutboxStatusPending {
+			t.Fatalf("task2 status after failed cancel = %s, want pending", task2.Status)
+		}
+		page, _ := svc.Deliveries(ctx, "", 5)
+		if page.Items[0].Status != model.NotificationStatusPending {
+			t.Fatalf("receipt status after failed cancel = %s, want pending", page.Items[0].Status)
+		}
+
+		clk.Advance(15 * time.Minute)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep +46m: %v", err)
+		}
+		if flaky.cancelCalls != 2 {
+			t.Fatalf("cancelCalls = %d, want 2", flaky.cancelCalls)
+		}
+		task2, _ = store.OutboxTask(ctx, res2.OutboxID)
+		if task2.Status != model.OutboxStatusCanceled {
+			t.Fatalf("task2 status after retry cancel = %s, want canceled", task2.Status)
+		}
+		page, _ = svc.Deliveries(ctx, "", 5)
+		if page.Items[0].Status != model.NotificationStatusSkipped || page.Items[0].Error != model.NotificationErrorIMExpired {
+			t.Fatalf("receipt after retry cancel = %+v, want skipped/im_expired", page.Items[0])
+		}
+	})
+}
+
+func TestCustomSendLongPackageNamesIsolatedDedupAndRateLimit(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 15, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
+
+		callerA := "plugin." + strings.Repeat("x", 41) + "a"
+		callerB := "plugin." + strings.Repeat("x", 41) + "b"
+
+		resA, err := svc.SendCustom(ctx, callerA, model.NotificationSendInput{Title: "From A", DedupKey: "ticket"})
+		if err != nil || !resA.Sent || resA.Deduped {
+			t.Fatalf("callerA first send = (%+v, %v)", resA, err)
+		}
+		resB, err := svc.SendCustom(ctx, callerB, model.NotificationSendInput{Title: "From B", DedupKey: "ticket"})
+		if err != nil || !resB.Sent || resB.Deduped {
+			t.Fatalf("callerB first send = (%+v, %v), must not collide with callerA", resB, err)
+		}
+		if resA.DedupKey == resB.DedupKey {
+			t.Fatalf("dedupKeys collided: %q", resA.DedupKey)
+		}
+		if !strings.HasPrefix(resA.DedupKey, "custom:"+callerA+":") || !strings.HasPrefix(resB.DedupKey, "custom:"+callerB+":") {
+			t.Fatalf("full caller prefix not preserved: A=%q B=%q", resA.DedupKey, resB.DedupKey)
+		}
+
+		for i := range 9 {
+			if _, err := svc.SendCustom(ctx, callerA, model.NotificationSendInput{
+				Title:    "Burst A",
+				DedupKey: string(rune('a' + i)),
+			}); err != nil {
+				t.Fatalf("callerA burst %d: %v", i, err)
+			}
+		}
+		if _, err := svc.SendCustom(ctx, callerA, model.NotificationSendInput{Title: "Over A"}); !errors.Is(err, errors.ErrResourceExhausted) {
+			t.Fatalf("callerA 11th call = %v, want ErrResourceExhausted", err)
+		}
+		if resB2, err := svc.SendCustom(ctx, callerB, model.NotificationSendInput{Title: "Still allowed B", DedupKey: "other"}); err != nil || !resB2.Sent {
+			t.Fatalf("callerB should have independent rate quota: (%+v, %v)", resB2, err)
+		}
+	})
+}
+
+func TestSkippedAndFailedDeliveriesNotCountedAndNoSpuriousRecovery(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 16, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		chSvc := &fakeChannels{}
+		obSvc := newFakeOutbox()
+		ch := createTestChannel(t, store, "Slack", "slack")
+
+		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
+		svc.SetChannels(chSvc)
+		svc.SetOutbox(obSvc)
+
+		cfg := model.DefaultNotificationConfig()
+		cfg.DesktopEnabled = false
+		cfg.WebhookEnabled = false
+		cfg.IMEnabled = true
+		cfg.IMPrimary = &model.NotificationIMTarget{ChannelID: ch.ID, SessionID: "s_ops"}
+		if _, err := svc.UpdateConfig(ctx, cfg); err != nil {
+			t.Fatalf("UpdateConfig: %v", err)
+		}
+
+		res, err := svc.SendCustom(ctx, "plugin.monitor", model.NotificationSendInput{Title: "Ping"})
+		if err != nil || res.Sent || res.Dispatched != 0 {
+			t.Fatalf("offline SendCustom = (%+v, %v), want Sent=false Dispatched=0", res, err)
+		}
+
+		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch.ID)})
+		h, _ := svc.Health(ctx)
+		if h.ActiveCount != 1 || h.Items[0].LastNotifiedAt != nil {
+			t.Fatalf("skipped offline alert must not stamp last_notified_at: %+v", h)
+		}
+		beforePage, _ := svc.Deliveries(ctx, "", 20)
+		clk.Advance(15 * time.Minute)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep +15m: %v", err)
+		}
+		afterPage, _ := svc.Deliveries(ctx, "", 20)
+		if len(afterPage.Items) != len(beforePage.Items) {
+			t.Fatalf("offline skipped alert retried on 15m sweep: before=%d after=%d", len(beforePage.Items), len(afterPage.Items))
+		}
+
+		chSvc.SetOnline(ch.ID, true)
+		svc.HandleEvent(ctx, event.Event{
+			Type:      event.ChannelStatus,
+			ChannelID: string(ch.ID),
+			Data:      mustJSON(t, map[string]any{"online": true}),
+		})
+		if len(obSvc.drafts) != 0 {
+			t.Fatalf("unnotified fault sent spurious recovery outbox: %d drafts", len(obSvc.drafts))
+		}
+	})
+}
+
+func TestOfflineIMTargetResolvesSavedGroupName(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		chSvc := &fakeChannels{}
+		ch := createTestChannel(t, store, "Ops Slack", "slack")
+		if err := store.SaveGroup(ctx, model.Group{
+			ID:          "g1",
+			ChannelID:   ch.ID,
+			Name:        "On-call",
+			DisplayName: "On-call",
+		}, nil); err != nil {
+			t.Fatalf("SaveGroup: %v", err)
+		}
+
+		svc := notify.New(store, nil, notify.Options{DisableTimers: true})
+		svc.SetChannels(chSvc)
+
+		cfg := model.DefaultNotificationConfig()
+		cfg.IMEnabled = true
+		cfg.IMPrimary = &model.NotificationIMTarget{ChannelID: ch.ID, SessionID: "g1"}
+		view, err := svc.UpdateConfig(ctx, cfg)
+		if err != nil {
+			t.Fatalf("UpdateConfig: %v", err)
+		}
+		if view.IMPrimaryInfo == nil || view.IMPrimaryInfo.SessionName != "On-call" {
+			t.Fatalf("offline IMPrimaryInfo = %+v, want SessionName=On-call", view.IMPrimaryInfo)
 		}
 	})
 }

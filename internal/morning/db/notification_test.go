@@ -2,6 +2,8 @@ package db_test
 
 import (
 	"fmt"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,6 +152,97 @@ func TestNotificationDeliveriesBoundedAndPaginated(t *testing.T) {
 		pendingAfter, err := store.ListPendingNotificationDeliveries(ctx)
 		if err != nil || len(pendingAfter) != 0 {
 			t.Fatalf("ListPendingNotificationDeliveries after update = (%+v, %v), want 0", pendingAfter, err)
+		}
+	})
+}
+
+func TestNotificationDeliveriesConcurrentPruneBounds(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		ctx := t.Context()
+		t0 := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+
+		allIDs := make([]base.NotificationDeliveryID, 0, model.NotificationMaxDeliveries+10)
+		for i := range model.NotificationMaxDeliveries {
+			row, err := store.CreateNotificationDelivery(ctx, model.NotificationDelivery{
+				DedupKey:    fmt.Sprintf("custom:seed:%d", i),
+				Category:    model.NotificationCategoryCustom,
+				Kind:        model.NotificationKindCustom,
+				ChannelKind: model.NotificationChannelDesktop,
+				Status:      model.NotificationStatusDispatched,
+				Title:       fmt.Sprintf("Seed %d", i),
+				CreatedAt:   t0.Add(time.Duration(i) * time.Millisecond),
+			})
+			if err != nil {
+				t.Fatalf("seed %d: %v", i, err)
+			}
+			allIDs = append(allIDs, row.ID)
+		}
+
+		const workers = 10
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		errs := make([]error, 0)
+
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				row, err := store.CreateNotificationDelivery(ctx, model.NotificationDelivery{
+					DedupKey:    fmt.Sprintf("custom:concurrent:%d", idx),
+					Category:    model.NotificationCategoryCustom,
+					Kind:        model.NotificationKindCustom,
+					ChannelKind: model.NotificationChannelWebhook,
+					Status:      model.NotificationStatusDispatched,
+					Title:       fmt.Sprintf("Concurrent %d", idx),
+					CreatedAt:   t0.Add(time.Hour + time.Duration(idx)*time.Millisecond),
+				})
+				mu.Lock()
+				if err != nil {
+					errs = append(errs, err)
+				} else {
+					allIDs = append(allIDs, row.ID)
+				}
+				mu.Unlock()
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+
+		if len(errs) > 0 {
+			t.Fatalf("concurrent CreateNotificationDelivery errors: %v", errs)
+		}
+
+		var rawCount int64
+		if err := handle.Read().WithContext(ctx).Model(&model.NotificationDelivery{}).Count(&rawCount).Error; err != nil {
+			t.Fatalf("raw count: %v", err)
+		}
+		if rawCount != model.NotificationMaxDeliveries {
+			t.Fatalf("raw COUNT(*) = %d, want exactly %d", rawCount, model.NotificationMaxDeliveries)
+		}
+
+		slices.SortFunc(allIDs, func(a, b base.NotificationDeliveryID) int {
+			if a > b {
+				return -1
+			}
+			if a < b {
+				return 1
+			}
+			return 0
+		})
+		wantIDs := allIDs[:model.NotificationMaxDeliveries]
+
+		var gotIDs []base.NotificationDeliveryID
+		if err := handle.Read().WithContext(ctx).
+			Model(&model.NotificationDelivery{}).
+			Order("id DESC").
+			Pluck("id", &gotIDs).Error; err != nil {
+			t.Fatalf("pluck ids: %v", err)
+		}
+		if !slices.Equal(gotIDs, wantIDs) {
+			t.Fatalf("retained IDs mismatch: got len=%d first=%s last=%s, want first=%s last=%s", len(gotIDs), gotIDs[0], gotIDs[len(gotIDs)-1], wantIDs[0], wantIDs[len(wantIDs)-1])
 		}
 	})
 }

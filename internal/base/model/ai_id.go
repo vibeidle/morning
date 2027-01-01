@@ -15,7 +15,7 @@ var BuiltinDomains = []string{"doc", "table", "inbox", "channel", "local_agent",
 func HostToolNamespace(name string) bool {
 	segment, _, _ := strings.Cut(name, ".")
 	switch segment {
-	case "llm", "agent", "method", "schema", "text", "exec", "run", "table", "views", "http", "kv", "events", "notify":
+	case "llm", "agent", "method", "schema", "text", "exec", "run", "table", "views", "http", "kv", "events":
 		return true
 	}
 	return false

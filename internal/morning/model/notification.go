@@ -157,16 +157,16 @@ func (c *NotificationConfig) Validate() error {
 		if err := c.IMPrimary.ChannelID.Validate(); err != nil {
 			return errors.ErrInvalidArgument.New("Primary IM target requires a valid channelID.")
 		}
-		if c.IMPrimary.SessionID == "" {
-			return errors.ErrInvalidArgument.New("Primary IM target requires a sessionID.")
+		if !base.ValidKey(c.IMPrimary.SessionID) {
+			return errors.ErrInvalidArgument.New("Primary IM target requires a valid sessionID.")
 		}
 	}
 	if c.IMFallback != nil {
 		if err := c.IMFallback.ChannelID.Validate(); err != nil {
 			return errors.ErrInvalidArgument.New("Fallback IM target requires a valid channelID.")
 		}
-		if c.IMFallback.SessionID == "" {
-			return errors.ErrInvalidArgument.New("Fallback IM target requires a sessionID.")
+		if !base.ValidKey(c.IMFallback.SessionID) {
+			return errors.ErrInvalidArgument.New("Fallback IM target requires a valid sessionID.")
 		}
 	}
 	if c.IMEnabled && c.IMPrimary == nil {

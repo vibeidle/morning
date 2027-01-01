@@ -281,7 +281,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 		if name == "exec.start" || name == "exec.kill" || name == "exec.startService" || name == "exec.stopService" {
 			return runtime.Operation{}, errors.ErrPermissionDenied.New("Agent hooks cannot start or kill subprocesses")
 		}
-		if name == "notify.send" {
+		if name == "system.notify" {
 			return runtime.Operation{}, agenttool.Deny("Hooks cannot call morning.notify.send")
 		}
 	}
@@ -398,7 +398,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 			return op, errors.ErrPermissionDenied.New("events operations require an installed plugin function or hook")
 		}
 		return resolver.ResolveEvents(ctx, name, args)
-	case "notify.send":
+	case "system.notify":
 		if runtime.InHook(ctx) {
 			return op, agenttool.Deny("Hooks cannot call morning.notify.send")
 		}
@@ -414,7 +414,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 			if checker, ok := s.catalog.(interface {
 				CheckCall(context.Context, string, bool) error
 			}); ok {
-				if err := checker.CheckCall(ctx, "notify.send", false); err != nil {
+				if err := checker.CheckCall(ctx, "system.notify", false); err != nil {
 					return op, err
 				}
 			}
@@ -427,7 +427,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 			if checker, ok := s.catalog.(interface {
 				CheckCall(context.Context, string, bool) error
 			}); ok {
-				if err := checker.CheckCall(ctx, "notify.send", false); err != nil {
+				if err := checker.CheckCall(ctx, "system.notify", false); err != nil {
 					return op, err
 				}
 			}
@@ -435,7 +435,7 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 		}
 		var in model.NotificationSendInput
 		if err := json.Unmarshal(args, &in, json.RejectUnknownMembers(true)); err != nil {
-			return op, agenttool.Correctable(errors.ErrInvalidArgument.New("Invalid notify.send arguments"))
+			return op, agenttool.Correctable(errors.ErrInvalidArgument.New("Invalid morning.notify.send arguments"))
 		}
 		return runtime.Operation{
 			ReadOnly: false,

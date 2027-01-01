@@ -2,9 +2,11 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,7 +20,21 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/notify"
 	"github.com/vibeidle/morning/pkg/database"
+	"github.com/vibeidle/morning/pkg/errors"
 )
+
+type stubNotifyChannels struct {
+	online   map[base.ChannelID]bool
+	sessions map[string]model.Session
+}
+
+func (s *stubNotifyChannels) IsOnline(id base.ChannelID) bool { return s.online[id] }
+func (s *stubNotifyChannels) GetSession(_ context.Context, id base.ChannelID, key string) (model.Session, error) {
+	if sess, ok := s.sessions[string(id)+":"+key]; ok {
+		return sess, nil
+	}
+	return model.Session{}, errors.ErrNotFound
+}
 
 func TestNotificationHTTPAPI(t *testing.T) {
 	t.Parallel()
@@ -129,6 +145,73 @@ func TestNotificationHTTPAPI(t *testing.T) {
 		snap, _ := notifySvc.Health(ctx)
 		if snap.ActiveCount != 0 {
 			t.Fatalf("activeCount after dismiss = %d, want 0", snap.ActiveCount)
+		}
+	})
+}
+
+func TestNotificationHTTPConfigIMTargetValidation(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		m, _ := store.EnsureMorning(ctx)
+		onlineCh, _ := store.SaveInfo(ctx, model.Channel{ID: base.NewChannelID(), MorningID: m.ID, Name: "online-bot", ChannelType: "slack", AccountID: "a1"})
+		offlineCh, _ := store.SaveInfo(ctx, model.Channel{ID: base.NewChannelID(), MorningID: m.ID, Name: "offline-bot", ChannelType: "telegram", AccountID: "a2"})
+
+		stubCh := &stubNotifyChannels{
+			online: map[base.ChannelID]bool{onlineCh.ID: true},
+			sessions: map[string]model.Session{
+				string(onlineCh.ID) + ":s_valid": {ID: "s_valid", Name: "Ops"},
+			},
+		}
+		notifySvc := notify.New(store, nil, notify.Options{DisableTimers: true})
+		notifySvc.SetChannels(stubCh)
+
+		gin.SetMode(gin.TestMode)
+		router := gin.New()
+		svc := &Service{notifications: notifySvc, callTimeout: 5 * time.Second}
+		api := router.Group("/api/v1", func(c *gin.Context) {
+			c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}))
+			c.Next()
+		})
+		svc.initNotificationRouter(api)
+
+		putCfg := func(cfg NotificationConfigDTO) *httptest.ResponseRecorder {
+			body, _ := json.Marshal(cfg)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPut, "/api/v1/notifications/config", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(rec, req)
+			return rec
+		}
+
+		valid := notificationConfigResp(model.NotificationConfigView{Config: model.DefaultNotificationConfig()}).Config
+		valid.IMEnabled = true
+		valid.IMPrimary = &NotificationIMTargetDTO{ChannelID: string(onlineCh.ID), SessionID: "s_valid"}
+		if rec := putCfg(valid); rec.Code != http.StatusOK {
+			t.Fatalf("valid online session PUT = %d (%s), want 200", rec.Code, rec.Body.String())
+		}
+
+		tooLong := valid
+		tooLong.IMPrimary = &NotificationIMTargetDTO{ChannelID: string(onlineCh.ID), SessionID: strings.Repeat("a", 513)}
+		if rec := putCfg(tooLong); rec.Code != http.StatusBadRequest {
+			t.Fatalf("513-char sessionID PUT = %d (%s), want 400", rec.Code, rec.Body.String())
+		}
+
+		unknownOnline := valid
+		unknownOnline.IMPrimary = &NotificationIMTargetDTO{ChannelID: string(onlineCh.ID), SessionID: "s_unknown"}
+		if rec := putCfg(unknownOnline); rec.Code != http.StatusBadRequest {
+			t.Fatalf("online NotFound session PUT = %d (%s), want 400", rec.Code, rec.Body.String())
+		}
+
+		saved, err := notifySvc.Config(ctx)
+		if err != nil || saved.IMPrimary == nil || saved.IMPrimary.SessionID != "s_valid" {
+			t.Fatalf("rejected PUTs mutated previous config: %+v (%v)", saved, err)
+		}
+
+		offlineAllowed := valid
+		offlineAllowed.IMPrimary = &NotificationIMTargetDTO{ChannelID: string(offlineCh.ID), SessionID: "s_cached"}
+		if rec := putCfg(offlineAllowed); rec.Code != http.StatusOK {
+			t.Fatalf("offline channel session PUT = %d (%s), want 200", rec.Code, rec.Body.String())
 		}
 	})
 }

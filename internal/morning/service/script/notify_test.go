@@ -98,7 +98,7 @@ func TestMorningNotifySendAccessBoundaries(t *testing.T) {
 
 		svc.SetExecResolver(fakePluginCaller{pkg: "sla-plugin"})
 		noPermCtx := morningtool.WithPluginCallGuard(ctx, func(_ context.Context, op string, _ bool) error {
-			if op == "notify.send" {
+			if op == "system.notify" {
 				return agenttool.Deny("missing notify permission")
 			}
 			return nil

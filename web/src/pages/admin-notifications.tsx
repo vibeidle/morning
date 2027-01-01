@@ -178,7 +178,12 @@ function humanizeDeliveryError(code?: string): string {
       return nt("errOutboxFailed");
     case "outbox_unavailable":
       return nt("errOutboxUnavailable");
+    case "outbox_not_found":
+      return nt("errOutboxNotFound");
     default:
+      if (/^[a-z0-9_]+$/.test(code)) {
+        return formatMessage(nt("errUnknownCode"), { code });
+      }
       return code;
   }
 }
@@ -213,6 +218,8 @@ export default function AdminNotificationsPage() {
 
   useNotificationHealthEvents(true);
 
+  const configReady = configQuery.isSuccess && configQuery.data?.config !== undefined;
+
   const savedConfig = useMemo(
     () => cloneNotificationConfig(configQuery.data?.config),
     [configQuery.data?.config],
@@ -226,7 +233,7 @@ export default function AdminNotificationsPage() {
   const [testingChannel, setTestingChannel] = useState<NotificationChannelKind | null>(null);
 
   const effectiveDraft = draft ?? savedConfig;
-  const isDirty = draft !== null && !isSameNotificationConfig(draft, savedConfig);
+  const isDirty = configReady && draft !== null && !isSameNotificationConfig(draft, savedConfig);
 
   const leaveGuard = useDirtyLeaveGuard(isDirty);
 
@@ -247,11 +254,6 @@ export default function AdminNotificationsPage() {
 
   const hasMoreDeliveries = Boolean(deliveriesQuery.hasNextPage);
 
-  const updateDraft = (updater: (prev: NotificationConfigDTO) => NotificationConfigDTO) => {
-    setSaveErrorRaw(undefined);
-    setDraft((prev) => updater(cloneNotificationConfig(prev ?? savedConfig)));
-  };
-
   const saveMutation = useMutation({
     mutationFn: updateNotificationConfig,
     onSuccess: (resp) => {
@@ -266,6 +268,14 @@ export default function AdminNotificationsPage() {
       setSaveErrorRaw(errorMessage(err));
     },
   });
+
+  const isSaving = saveMutation.isPending;
+
+  const updateDraft = (updater: (prev: NotificationConfigDTO) => NotificationConfigDTO) => {
+    if (!configReady || isSaving) return;
+    setSaveErrorRaw(undefined);
+    setDraft((prev) => updater(cloneNotificationConfig(prev ?? savedConfig)));
+  };
 
   const muteMutation = useMutation({
     mutationFn: ({ dedupKey, hours }: { dedupKey: string; hours: number }) =>
@@ -288,6 +298,7 @@ export default function AdminNotificationsPage() {
 
   const handleSave = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!configReady || isSaving) return;
     setSaveErrorRaw(undefined);
 
     if (effectiveDraft.imEnabled && !effectiveDraft.imPrimary) {
@@ -311,6 +322,7 @@ export default function AdminNotificationsPage() {
   };
 
   const handleCancel = () => {
+    if (isSaving) return;
     setDraft(null);
     setImPrimaryInvalid(false);
     setImFallbackDuplicate(false);
@@ -318,6 +330,7 @@ export default function AdminNotificationsPage() {
   };
 
   const handleReset = () => {
+    if (!configReady || isSaving) return;
     setImPrimaryInvalid(false);
     setImFallbackDuplicate(false);
     setSaveErrorRaw(undefined);
@@ -325,7 +338,7 @@ export default function AdminNotificationsPage() {
   };
 
   const handleTest = async (channel: NotificationChannelKind) => {
-    if (isDirty || testingChannel !== null) return;
+    if (!configReady || isDirty || isSaving || testingChannel !== null) return;
     setTestingChannel(channel);
     if (channel === "desktop") setDesktopDenied(false);
     try {
@@ -340,24 +353,42 @@ export default function AdminNotificationsPage() {
           return;
         }
         if (bridgeRes?.status === "failed") {
-          toast.error(bridgeRes.error || nt("statusFailed"));
+          toast.error(bridgeRes.error || nt("testFailedUnknown"));
           return;
         }
       }
       const res = await sendNotificationTest(channel);
       void queryClient.invalidateQueries({ queryKey: notificationKeys.deliveries() });
-      if (channel === "desktop") {
-        toast.success(hasDesktopNotificationBridge() ? nt("desktopTestSent") : nt("desktopTestBrowserHint"));
-      } else if (channel === "im") {
-        if (res.status === "skipped" && res.error === "im_target_offline") {
-          toast.error(nt("imTestSkippedOffline"));
-        } else if (res.status === "sent") {
-          toast.success(nt("imTestSent"));
+      if (res.status === "failed") {
+        toast.error(
+          formatMessage(nt("testFailedReason"), {
+            reason: humanizeDeliveryError(res.error) || nt("testFailedUnknown"),
+          }),
+        );
+      } else if (res.status === "skipped") {
+        toast.error(
+          formatMessage(nt("testSkippedReason"), {
+            reason: humanizeDeliveryError(res.error) || nt("statusSkipped"),
+          }),
+        );
+      } else if (res.status === "pending") {
+        toast.success(nt("imTestQueued"));
+      } else if (res.status === "sent") {
+        toast.success(nt("imTestSent"));
+      } else if (res.status === "dispatched") {
+        if (channel === "desktop") {
+          toast.success(hasDesktopNotificationBridge() ? nt("desktopTestSent") : nt("desktopTestBrowserHint"));
+        } else if (channel === "webhook") {
+          toast.success(nt("webhookTestDispatched"));
         } else {
-          toast.success(nt("imTestQueued"));
+          toast.success(nt("imTestSent"));
         }
       } else {
-        toast.success(nt("webhookTestDispatched"));
+        toast.error(
+          formatMessage(nt("testFailedReason"), {
+            reason: humanizeDeliveryError(res.error) || nt("testFailedUnknown"),
+          }),
+        );
       }
     } catch (err) {
       toast.error(errorMessage(err));
@@ -476,11 +507,41 @@ export default function AdminNotificationsPage() {
           </div>
         </FormSection>
 
+        {configQuery.isPending ? (
+          <div
+            role="status"
+            data-notifications-config-loading=""
+            className="border-t border-border-subtle pt-5"
+          >
+            <SettingsListCard>
+              <div className="flex min-h-[120px] items-center px-3.5 py-4 text-sm text-muted-foreground">
+                {nt("configLoading")}
+              </div>
+            </SettingsListCard>
+          </div>
+        ) : configQuery.isError ? (
+          <div
+            role="alert"
+            data-notifications-config-error=""
+            className="border-t border-border-subtle pt-5"
+          >
+            <SettingsListCard>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3 text-sm text-destructive">
+                <span>
+                  {formatMessage(nt("configLoadFailed"), { error: errorMessage(configQuery.error) })}
+                </span>
+                <Button variant="outline" size="sm" onClick={() => void configQuery.refetch()}>
+                  {nt("retry")}
+                </Button>
+              </div>
+            </SettingsListCard>
+          </div>
+        ) : (
         <form
           aria-label={nt("pageTitle")}
           noValidate
           onSubmit={handleSave}
-          className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6"
+          className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-6 border-t border-border-subtle pt-5"
         >
           {saveErrorRaw && (
             <div
@@ -518,7 +579,7 @@ export default function AdminNotificationsPage() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        disabled={isDirty || testingChannel !== null}
+                        disabled={isDirty || isSaving || testingChannel !== null}
                         loading={testingChannel === "desktop"}
                         onClick={() => void handleTest("desktop")}
                       >
@@ -527,6 +588,7 @@ export default function AdminNotificationsPage() {
                     )}
                     <Switch
                       aria-label={nt("desktopTitle")}
+                      disabled={isSaving}
                       checked={Boolean(effectiveDraft.desktopEnabled)}
                       onCheckedChange={(checked) => {
                         setDesktopDenied(false);
@@ -544,6 +606,7 @@ export default function AdminNotificationsPage() {
                   control={
                     <Switch
                       aria-label={nt("silentTitle")}
+                      disabled={isSaving}
                       checked={Boolean(effectiveDraft.desktopSilent)}
                       onCheckedChange={(checked) =>
                         updateDraft((prev) => ({ ...prev, desktopSilent: checked }))
@@ -563,7 +626,7 @@ export default function AdminNotificationsPage() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={isDirty || testingChannel !== null}
+                          disabled={isDirty || isSaving || testingChannel !== null}
                           loading={testingChannel === "im"}
                           onClick={() => void handleTest("im")}
                         >
@@ -572,6 +635,7 @@ export default function AdminNotificationsPage() {
                       )}
                       <Switch
                         aria-label={nt("imTitle")}
+                        disabled={isSaving}
                         checked={Boolean(effectiveDraft.imEnabled)}
                         onCheckedChange={(checked) => {
                           setImPrimaryInvalid(false);
@@ -584,7 +648,7 @@ export default function AdminNotificationsPage() {
                 />
 
                 {effectiveDraft.imEnabled && (
-                  <div className="px-3.5 pt-1 pb-3.5">
+                  <div className="px-3.5 pt-1 pb-4">
                     <FormRow cols={2}>
                       <Field
                         label={nt("imPrimaryLabel")}
@@ -597,6 +661,7 @@ export default function AdminNotificationsPage() {
                           <NotificationSessionSelect
                             ref={primarySelectRef}
                             {...props}
+                            disabled={isSaving}
                             ariaLabel={nt("imPrimaryLabel")}
                             value={effectiveDraft.imPrimary}
                             fallbackInfo={configQuery.data?.imPrimaryInfo}
@@ -628,6 +693,7 @@ export default function AdminNotificationsPage() {
                           <NotificationSessionSelect
                             {...props}
                             allowClear
+                            disabled={isSaving}
                             ariaLabel={nt("imFallbackLabel")}
                             value={effectiveDraft.imFallback}
                             fallbackInfo={configQuery.data?.imFallbackInfo}
@@ -672,7 +738,7 @@ export default function AdminNotificationsPage() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        disabled={isDirty || testingChannel !== null}
+                        disabled={isDirty || isSaving || testingChannel !== null}
                         loading={testingChannel === "webhook"}
                         onClick={() => void handleTest("webhook")}
                       >
@@ -681,6 +747,7 @@ export default function AdminNotificationsPage() {
                     )}
                     <Switch
                       aria-label={nt("webhookTitle")}
+                      disabled={isSaving}
                       checked={Boolean(effectiveDraft.webhookEnabled)}
                       onCheckedChange={(checked) =>
                         updateDraft((prev) => ({ ...prev, webhookEnabled: checked }))
@@ -697,54 +764,51 @@ export default function AdminNotificationsPage() {
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[540px] border-collapse text-left">
                   <thead>
-                    <tr className="border-b border-border-subtle text-xs font-medium text-muted-foreground">
-                      <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 font-medium">
+                    <tr className="border-b border-border-subtle text-xs text-muted-foreground">
+                      <th scope="col" className="whitespace-nowrap px-3.5 py-2 align-top font-medium">
                         {nt("colSource")}
                       </th>
                       <th
                         scope="col"
-                        className="w-[72px] whitespace-nowrap border-r border-border-subtle px-2 py-2.5 text-center font-medium"
+                        className="w-[72px] whitespace-nowrap px-2 py-2 text-center align-top font-medium"
                       >
                         {nt("colMaster")}
                       </th>
                       <th
                         scope="col"
-                        className={cn(
-                          "w-[84px] whitespace-nowrap px-2 py-2.5 text-center font-medium",
-                          effectiveDraft.desktopEnabled ? "text-foreground" : "text-muted-foreground/70",
-                        )}
+                        className="w-[84px] whitespace-nowrap border-l border-border-subtle px-2 py-2 text-center align-top font-medium"
                       >
-                        <span>{nt("colDesktop")}</span>
+                        <span className={effectiveDraft.desktopEnabled ? "text-foreground" : ""}>
+                          {nt("colDesktop")}
+                        </span>
                         {!effectiveDraft.desktopEnabled && (
-                          <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">
+                          <span className="block text-[11px] font-normal whitespace-nowrap">
                             {nt("colChannelOff")}
                           </span>
                         )}
                       </th>
                       <th
                         scope="col"
-                        className={cn(
-                          "w-[84px] whitespace-nowrap px-2 py-2.5 text-center font-medium",
-                          effectiveDraft.imEnabled ? "text-foreground" : "text-muted-foreground/70",
-                        )}
+                        className="w-[84px] whitespace-nowrap px-2 py-2 text-center align-top font-medium"
                       >
-                        <span>{nt("colIM")}</span>
+                        <span className={effectiveDraft.imEnabled ? "text-foreground" : ""}>
+                          {nt("colIM")}
+                        </span>
                         {!effectiveDraft.imEnabled && (
-                          <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">
+                          <span className="block text-[11px] font-normal whitespace-nowrap">
                             {nt("colChannelOff")}
                           </span>
                         )}
                       </th>
                       <th
                         scope="col"
-                        className={cn(
-                          "w-[84px] whitespace-nowrap px-2 py-2.5 text-center font-medium",
-                          effectiveDraft.webhookEnabled ? "text-foreground" : "text-muted-foreground/70",
-                        )}
+                        className="w-[84px] whitespace-nowrap px-2 py-2 text-center align-top font-medium"
                       >
-                        <span>{nt("colWebhook")}</span>
+                        <span className={effectiveDraft.webhookEnabled ? "text-foreground" : ""}>
+                          {nt("colWebhook")}
+                        </span>
                         {!effectiveDraft.webhookEnabled && (
-                          <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">
+                          <span className="block text-[11px] font-normal whitespace-nowrap">
                             {nt("colChannelOff")}
                           </span>
                         )}
@@ -758,66 +822,65 @@ export default function AdminNotificationsPage() {
                       const sourceTitle = nt(titleKey);
                       return (
                         <tr key={key}>
-                          <th scope="row" className="whitespace-nowrap px-3.5 py-3 text-left font-normal">
-                            <div className="grid gap-0.5 whitespace-normal">
-                              <span className="text-sm font-medium text-foreground">
-                                {sourceTitle}
-                              </span>
-                              <span className="text-xs text-muted-foreground">
-                                {nt(descKey)}
-                              </span>
-                            </div>
+                          <th scope="row" className="h-[56px] whitespace-nowrap px-3.5 py-2 align-middle font-normal">
+                            <span className="block whitespace-normal text-sm font-medium text-foreground">
+                              {sourceTitle}
+                            </span>
+                            <span className="mt-0.5 block whitespace-normal text-xs text-muted-foreground">
+                              {nt(descKey)}
+                            </span>
                           </th>
-                          <td className="w-[72px] border-r border-border-subtle px-2 py-3 text-center">
-                            <div className="inline-flex justify-center">
+                          <td className="px-2 text-center align-middle">
+                            <span className="inline-flex align-middle">
                               <Switch
                                 aria-label={formatMessage(nt("routeSwitchAria"), {
                                   source: sourceTitle,
                                   channel: nt("colMaster"),
                                 })}
+                                disabled={isSaving}
                                 checked={rowEnabled}
                                 onCheckedChange={(checked) => updateRoute(key, { enabled: checked })}
                               />
-                            </div>
+                            </span>
                           </td>
-                          <td className="w-[84px] px-2 py-3 text-center">
-                            <div className="inline-flex justify-center">
+                          <td className="border-l border-border-subtle px-2 text-center align-middle">
+                            <span className="inline-flex align-middle">
                               <Switch
                                 aria-label={formatMessage(nt("routeSwitchAria"), {
                                   source: sourceTitle,
                                   channel: nt("colDesktop"),
                                 })}
-                                disabled={!rowEnabled || !effectiveDraft.desktopEnabled}
+                                disabled={isSaving || !rowEnabled || !effectiveDraft.desktopEnabled}
                                 checked={Boolean(route?.desktop)}
                                 onCheckedChange={(checked) => updateRoute(key, { desktop: checked })}
                               />
-                            </div>
+                            </span>
                           </td>
-                          <td className="w-[84px] px-2 py-3 text-center">
-                            <div className="inline-flex justify-center">
+                          <td className="px-2 text-center align-middle">
+                            <span className="inline-flex align-middle">
                               <Switch
                                 aria-label={formatMessage(nt("routeSwitchAria"), {
                                   source: sourceTitle,
                                   channel: nt("colIM"),
                                 })}
-                                disabled={!rowEnabled || !effectiveDraft.imEnabled}
+                                disabled={isSaving || !rowEnabled || !effectiveDraft.imEnabled}
                                 checked={Boolean(route?.im)}
                                 onCheckedChange={(checked) => updateRoute(key, { im: checked })}
                               />
-                            </div>
+                            </span>
                           </td>
-                          <td className="w-[84px] px-2 py-3 text-center">
-                            <div className="inline-flex justify-center">
+                          <td className="px-2 text-center align-middle">
+                            <span className="inline-flex align-middle">
                               <Switch
                                 aria-label={formatMessage(nt("routeSwitchAria"), {
                                   source: sourceTitle,
                                   channel: nt("colWebhook"),
                                 })}
-                                disabled={!rowEnabled || !effectiveDraft.webhookEnabled}
+                                disabled={isSaving || !rowEnabled || !effectiveDraft.webhookEnabled}
                                 checked={Boolean(route?.webhook)}
                                 onCheckedChange={(checked) => updateRoute(key, { webhook: checked })}
                               />
-                            </div>
+                            </span>
                           </td>
                         </tr>
                       );
@@ -834,7 +897,7 @@ export default function AdminNotificationsPage() {
               <button
                 type="button"
                 title={nt("resetTitle")}
-                disabled={saveMutation.isPending}
+                disabled={isSaving}
                 onClick={handleReset}
                 className="rounded-control px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
               >
@@ -846,14 +909,14 @@ export default function AdminNotificationsPage() {
               <>
                 <Button
                   variant="outline"
-                  disabled={!isDirty || saveMutation.isPending}
+                  disabled={!isDirty || isSaving}
                   onClick={handleCancel}
                 >
                   {nt("cancel")}
                 </Button>
                 <Button
                   type="submit"
-                  loading={saveMutation.isPending}
+                  loading={isSaving}
                   disabled={!isDirty}
                 >
                   {nt("save")}
@@ -862,15 +925,16 @@ export default function AdminNotificationsPage() {
             }
           />
         </form>
+        )}
 
         <FormSection
           title={nt("deliveriesTitle")}
           description={nt("deliveriesDescription")}
         >
-          <div data-notifications-deliveries="" className="grid gap-3">
+          <div data-notifications-deliveries="">
             <SettingsListCard>
               {allDeliveries.length === 0 ? (
-                <div className="flex min-h-[52px] items-center px-3.5 py-3 text-sm text-muted-foreground">
+                <div className="flex min-h-[52px] items-center px-3.5 py-2 text-sm text-muted-foreground">
                   {nt("deliveriesEmpty")}
                 </div>
               ) : (
@@ -888,10 +952,10 @@ export default function AdminNotificationsPage() {
                   return (
                     <div
                       key={item.id}
-                      className="flex min-h-[52px] items-center justify-between gap-3 px-3.5 py-2.5"
+                      className="flex min-h-[52px] items-center gap-3 px-3.5 py-2"
                     >
                       <div className="grid min-w-0 flex-1 gap-0.5">
-                        <span className="truncate text-sm font-medium text-foreground">
+                        <span className="truncate text-sm text-foreground" title={item.title}>
                           {item.title}
                         </span>
                         <span className="truncate text-xs text-muted-foreground tabular">
@@ -908,10 +972,11 @@ export default function AdminNotificationsPage() {
             </SettingsListCard>
 
             {hasMoreDeliveries && (
-              <div className="flex justify-center">
+              <div className="mt-2 flex justify-center">
                 <Button
                   variant="ghost"
                   size="sm"
+                  className="text-muted-foreground hover:text-foreground"
                   loading={deliveriesQuery.isFetchingNextPage}
                   onClick={() => void handleLoadMore()}
                 >

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Search, X } from "lucide-react";
-import { forwardRef, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { forwardRef, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ChannelIcon } from "@/components/channel-icon";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { client, unwrap, type Schemas } from "@/lib/api";
@@ -11,6 +11,7 @@ import { useLocale } from "@/locales/runtime";
 
 type ChannelResp = Schemas["http.ChannelResp"];
 type SessionResp = Schemas["http.SessionResp"];
+type SessionSearchResp = Schemas["http.SessionSearchResp"];
 
 export type NotificationSessionOption = {
   channelID: string;
@@ -19,12 +20,13 @@ export type NotificationSessionOption = {
   online: boolean;
   sessionID: string;
   sessionName: string;
+  remark?: string;
   sessionType: "group" | "direct" | "";
 };
 
 function targetKey(t?: { channelID?: string; sessionID?: string } | null): string {
   if (!t?.channelID || !t?.sessionID) return "";
-  return `${t.channelID}/${t.sessionID}`;
+  return `${t.channelID}:${t.sessionID}`;
 }
 
 export const NotificationSessionSelect = forwardRef<
@@ -35,6 +37,7 @@ export const NotificationSessionSelect = forwardRef<
     fallbackInfo?: NotificationIMTargetInfo;
     onChange: (next: NotificationIMTargetDTO | undefined) => void;
     allowClear?: boolean;
+    disabled?: boolean;
     "aria-describedby"?: string;
     "aria-invalid"?: boolean;
     ariaLabel: string;
@@ -46,6 +49,7 @@ export const NotificationSessionSelect = forwardRef<
     fallbackInfo,
     onChange,
     allowClear = false,
+    disabled = false,
     "aria-describedby": ariaDescribedBy,
     "aria-invalid": ariaInvalid,
     ariaLabel,
@@ -57,7 +61,19 @@ export const NotificationSessionSelect = forwardRef<
   const searchRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [pickedCache, setPickedCache] = useState<Record<string, NotificationSessionOption>>({});
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (!trimmed) {
+      setDebouncedSearch("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedSearch(trimmed), 150);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const channelsQuery = useQuery({
     queryKey: ["notifications", "im-channels"],
@@ -68,8 +84,10 @@ export const NotificationSessionSelect = forwardRef<
     staleTime: 30_000,
   });
 
+  const channelIDsKey = (channelsQuery.data ?? []).map((c) => c.id).join(",");
+
   const sessionsQuery = useQuery({
-    queryKey: ["notifications", "im-sessions", (channelsQuery.data ?? []).map((c) => c.id).join(",")],
+    queryKey: ["notifications", "im-sessions", channelIDsKey],
     enabled: (channelsQuery.data?.length ?? 0) > 0,
     staleTime: 30_000,
     queryFn: async (): Promise<NotificationSessionOption[]> => {
@@ -101,6 +119,41 @@ export const NotificationSessionSelect = forwardRef<
     },
   });
 
+  const searchQuery = useQuery({
+    queryKey: ["notifications", "im-sessions-search", channelIDsKey, debouncedSearch],
+    enabled: open && debouncedSearch.length > 0 && (channelsQuery.data?.length ?? 0) > 0,
+    staleTime: 15_000,
+    retry: false,
+    queryFn: async (): Promise<NotificationSessionOption[]> => {
+      const chList = channelsQuery.data ?? [];
+      const results = await Promise.all(
+        chList.map(async (ch) => {
+          const chName = ch.displayName || ch.alias || ch.name || ch.id || "";
+          try {
+            const res = await unwrap<SessionSearchResp>(
+              client.GET("/api/v1/channels/{channelID}/sessions/search", {
+                params: { path: { channelID: ch.id ?? "" }, query: { q: debouncedSearch, limit: 50 } },
+              }),
+            );
+            return (res.items ?? []).map<NotificationSessionOption>((item) => ({
+              channelID: ch.id ?? "",
+              channelName: chName,
+              channelType: ch.type,
+              online: Boolean(ch.online),
+              sessionID: item.id,
+              sessionName: item.name || item.id,
+              remark: item.remark,
+              sessionType: item.kind === "group" ? "group" : item.kind === "contact" ? "direct" : "",
+            }));
+          } catch {
+            return [];
+          }
+        }),
+      );
+      return results.flat();
+    },
+  });
+
   const options = useMemo(() => sessionsQuery.data ?? [], [sessionsQuery.data]);
   const selectedKey = targetKey(value);
 
@@ -108,6 +161,8 @@ export const NotificationSessionSelect = forwardRef<
     if (!selectedKey) return undefined;
     const found = options.find((opt) => targetKey(opt) === selectedKey);
     if (found) return found;
+    const cached = pickedCache[selectedKey];
+    if (cached) return cached;
     if (fallbackInfo && targetKey(fallbackInfo) === selectedKey) {
       return {
         channelID: fallbackInfo.channelID ?? "",
@@ -132,31 +187,63 @@ export const NotificationSessionSelect = forwardRef<
       };
     }
     return undefined;
-  }, [channelsQuery.data, fallbackInfo, options, selectedKey, value]);
+  }, [channelsQuery.data, fallbackInfo, options, pickedCache, selectedKey, value]);
+
+  const queryTrim = search.trim();
+  const isSearchMode = queryTrim.length > 0;
+  const searchSynced = debouncedSearch === queryTrim;
+  const isSearchingServer = isSearchMode && (!searchSynced || searchQuery.isFetching);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter(
+    if (!isSearchMode) return options;
+    const q = queryTrim.toLowerCase();
+    const clientMatches = options.filter(
       (opt) =>
         opt.sessionName.toLowerCase().includes(q) ||
         opt.sessionID.toLowerCase().includes(q) ||
-        opt.channelName.toLowerCase().includes(q),
+        opt.channelName.toLowerCase().includes(q) ||
+        (opt.remark?.toLowerCase().includes(q) ?? false),
     );
-  }, [options, search]);
+    const serverHits = searchSynced ? (searchQuery.data ?? []) : [];
+    const seen = new Set<string>();
+    const merged: NotificationSessionOption[] = [];
+    const clientByKey = new Map(clientMatches.map((opt) => [targetKey(opt), opt] as const));
+    for (const hit of serverHits) {
+      const k = targetKey(hit);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const local = clientByKey.get(k);
+      merged.push({
+        ...hit,
+        sessionName: hit.sessionName || local?.sessionName || hit.sessionID,
+        sessionType: hit.sessionType || local?.sessionType || "",
+      });
+    }
+    for (const item of clientMatches) {
+      const k = targetKey(item);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      merged.push(item);
+    }
+    return merged;
+  }, [isSearchMode, options, queryTrim, searchQuery.data, searchSynced]);
 
   const clampedIdx = filtered.length > 0 ? Math.min(activeIndex, filtered.length - 1) : -1;
 
   const handleOpenChange = (next: boolean) => {
+    if (disabled && next) return;
     setOpen(next);
     if (next) {
       setSearch("");
+      setDebouncedSearch("");
       setActiveIndex(0);
       window.setTimeout(() => searchRef.current?.focus(), 10);
     }
   };
 
   const commit = (opt: NotificationSessionOption) => {
+    if (disabled) return;
+    setPickedCache((prev) => ({ ...prev, [targetKey(opt)]: opt }));
     onChange({ channelID: opt.channelID, sessionID: opt.sessionID });
     setOpen(false);
   };
@@ -184,6 +271,7 @@ export const NotificationSessionSelect = forwardRef<
           id={id}
           type="button"
           role="combobox"
+          disabled={disabled}
           aria-haspopup="listbox"
           aria-expanded={open}
           aria-controls={open ? listboxID : undefined}
@@ -191,7 +279,7 @@ export const NotificationSessionSelect = forwardRef<
           aria-invalid={ariaInvalid}
           aria-label={ariaLabel}
           className={cn(
-            "flex h-8 w-full min-w-0 items-center gap-2 rounded-control border-0 bg-background px-2.5 text-left text-[13px] text-foreground inset-ring-1 inset-ring-input transition-shadow outline-none hover:bg-hover/40 focus-visible:ring-2 focus-visible:ring-ring",
+            "flex h-8 w-full min-w-0 items-center gap-2 rounded-control border-0 bg-background px-2.5 text-left text-[13px] text-foreground inset-ring-1 inset-ring-input transition-shadow outline-none hover:bg-hover/40 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
             ariaInvalid && "inset-ring-destructive focus-visible:inset-ring-destructive",
           )}
         >
@@ -208,7 +296,7 @@ export const NotificationSessionSelect = forwardRef<
               {nt("imSelectPlaceholder")}
             </span>
           )}
-          {allowClear && selectedOption && (
+          {allowClear && selectedOption && !disabled && (
             <span
               role="button"
               tabIndex={-1}
@@ -259,7 +347,7 @@ export const NotificationSessionSelect = forwardRef<
           aria-label={ariaLabel}
           className="max-h-64 overflow-y-auto overscroll-contain py-0.5"
         >
-          {sessionsQuery.isLoading ? (
+          {(!isSearchMode && sessionsQuery.isLoading) || (isSearchingServer && filtered.length === 0) ? (
             <div className="px-2.5 py-4 text-center text-xs text-muted-foreground">
               {nt("imLoadingChats")}
             </div>
@@ -278,7 +366,8 @@ export const NotificationSessionSelect = forwardRef<
                   : opt.sessionType === "direct"
                     ? nt("imChatTypeDirect")
                     : "";
-              const meta = [typeLabel, opt.channelName].filter(Boolean).join(" · ");
+              const remarkLabel = opt.remark && opt.remark !== opt.sessionName ? opt.remark : "";
+              const meta = [typeLabel, opt.channelName, remarkLabel].filter(Boolean).join(" · ");
               return (
                 <button
                   key={key}

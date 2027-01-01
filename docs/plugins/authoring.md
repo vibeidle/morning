@@ -18,7 +18,7 @@ morning decodes `plugin.json` strictly (`RejectUnknownMembers` / `additionalProp
 
 | Field | Required | Type / Format | Notes |
 | --- | --- | --- | --- |
-| `name` | Yes | Lowercase package name (`1..64` chars) | Single-segment identifier (`^[a-z][a-z0-9_-]{0,63}$`); cannot use reserved namespaces (`channel`, `catalog`, `jobs`, `settings`, `plugin-settings`, `notify`, host tool namespaces, or built-in domains). For community plugins, prefer `<author>-<name>` (for example `acme-weather`) to minimize name collisions—cross-source installs with an already-installed name are blocked with `409 plugin.source_conflict`. |
+| `name` | Yes | Lowercase package name (`1..64` chars) | Single-segment identifier (`^[a-z][a-z0-9_-]{0,63}$`); cannot use reserved namespaces (`channel`, `catalog`, `jobs`, `settings`, `plugin-settings`, host tool namespaces, or built-in domains). For community plugins, prefer `<author>-<name>` (for example `acme-weather`) to minimize name collisions—cross-source installs with an already-installed name are blocked with `409 plugin.source_conflict`. |
 | `description` | Yes | Non-empty UTF-8 string | Default (English) description shown in management lists, previews, and search documents. |
 | `descriptions` | No | `Record<string, string>` (max 32 locales, `1..2048` chars each, no NUL bytes) | Optional localized descriptions keyed by BCP 47 locale tag (for example `{"zh-Hans": "..."}`). **Because `plugin.json` rejects unknown fields, plugins using top-level `titles` or `descriptions` must raise `engines.morning` to at least `>=0.0.4`** so older morning hosts show a clear upgrade message instead of a schema error. |
 | `version` | Local: No<br>Remote / `pack`: Yes | SemVer (`MAJOR.MINOR.PATCH[-pre][+build]`) | Optional for local directories under `$MORNING_HOME/plugins/` and `dev` mounts; non-empty values must be valid SemVer. Required when resolving remote sources or running `morning plugin pack`. |
@@ -66,7 +66,7 @@ All plugin backend execution (`tools`, `ui.server`, `hooks`, and `automation.rul
 | `people.write` | Write `identity.*`, `person.*` | `people.read` | Requires admin principal. |
 | `events.read` | `morning.events.list(...)` and non-message `event`-triggered rules | — | Channel-scoped events also require `channels.read`. |
 | `events.write` | `morning.events.emit(name, data)` | `events.read` | Emits `plugin.<pkg>.<name>` only. |
-| `notify` | `morning.notify.send(input)` | — | Rate-limited (10/min), 5m dedup under `custom:<pkg>:` namespace, forbidden inside hooks. |
+| `notify` | `morning.notify.send(input)` | — | Rate-limited (10/min), 5m dedup under `custom:plugin.<pkg>:` namespace, forbidden inside hooks. |
 | `net` | `morning.http.fetch(url, options?)` | — | Available only inside plugin code, never in ad-hoc `execute` scripts. |
 | `llm` | `morning.llm.generate`, `morning.agent.run`, `bot.ask`, `analyze.*`, plugin `kind: "agent"` rules | — | Admin only (`analyze.*` also requires `channels.read`, and `library.write` when writing tables). |
 | `exec` | `morning.exec.{start,wait,kill,list,startService,stopService,listServices}` | — | Admin only; capability approval pins the full package `execBundleDigest`. |

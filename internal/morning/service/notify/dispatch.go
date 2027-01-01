@@ -48,21 +48,30 @@ func (s *Service) dispatch(ctx context.Context, item dispatchItem) (int, error) 
 
 	dispatched := 0
 	if cfg.DesktopEnabled && route.Desktop {
-		if _, err := s.deliverDesktop(ctx, cfg, item); err == nil {
+		if row, err := s.deliverDesktop(ctx, cfg, item); err == nil && isDeliveryDispatched(row.Status) {
 			dispatched++
 		}
 	}
 	if cfg.IMEnabled && route.IM {
-		if _, err := s.deliverIM(ctx, cfg, item); err == nil {
+		if row, err := s.deliverIM(ctx, cfg, item); err == nil && isDeliveryDispatched(row.Status) {
 			dispatched++
 		}
 	}
 	if cfg.WebhookEnabled && route.Webhook {
-		if _, err := s.deliverWebhook(ctx, item); err == nil {
+		if row, err := s.deliverWebhook(ctx, item); err == nil && isDeliveryDispatched(row.Status) {
 			dispatched++
 		}
 	}
 	return dispatched, nil
+}
+
+func isDeliveryDispatched(status string) bool {
+	switch status {
+	case model.NotificationStatusDispatched, model.NotificationStatusPending, model.NotificationStatusSent:
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Service) deliverDesktop(ctx context.Context, cfg model.NotificationConfig, item dispatchItem) (model.NotificationDelivery, error) {

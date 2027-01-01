@@ -59,7 +59,13 @@ export const notificationsEnglish = {
   imClearSelection: "Clear selection",
   imTestQueued: "Test notification queued",
   imTestSent: "Test notification delivered",
-  imTestSkippedOffline: "Primary and fallback chats are offline",
+  testSkippedReason: "Test notification skipped: {reason}",
+  testFailedReason: "Test notification failed: {reason}",
+  testFailedUnknown: "Delivery failed",
+
+  configLoading: "Loading notification settings…",
+  configLoadFailed: "Failed to load notification settings: {error}",
+  retry: "Retry",
 
   webhookTitle: "Webhook",
   webhookDescription: "Publishes system.notification events for forwarding to Bark, Pushover, or other services.",
@@ -121,6 +127,8 @@ export const notificationsEnglish = {
   errOutboxCanceled: "Canceled",
   errOutboxFailed: "Outbox delivery failed",
   errOutboxUnavailable: "Outbox unavailable",
+  errOutboxNotFound: "Outbox task not found",
+  errUnknownCode: "Delivery error ({code})",
 
   // Primary sidebar Calm UI indicator
   sidebarHealthAria: "{count} unresolved system faults",
@@ -187,7 +195,13 @@ export const notificationsChinese: typeof notificationsEnglish = {
   imClearSelection: "清除选择",
   imTestQueued: "测试通知已入队",
   imTestSent: "测试通知已送达",
-  imTestSkippedOffline: "主、备会话均离线",
+  testSkippedReason: "测试通知已跳过：{reason}",
+  testFailedReason: "测试通知发送失败：{reason}",
+  testFailedUnknown: "发送失败",
+
+  configLoading: "正在加载通知设置…",
+  configLoadFailed: "加载通知设置失败：{error}",
+  retry: "重试",
 
   webhookTitle: "Webhook 联动",
   webhookDescription: "发布 system.notification 事件，可转发到 Bark、Pushover 等服务。",
@@ -249,6 +263,8 @@ export const notificationsChinese: typeof notificationsEnglish = {
   errOutboxCanceled: "已取消",
   errOutboxFailed: "发件箱投递失败",
   errOutboxUnavailable: "发件箱不可用",
+  errOutboxNotFound: "未找到对应的发件箱任务",
+  errUnknownCode: "发送异常（{code}）",
 
   // Primary sidebar Calm UI indicator
   sidebarHealthAria: "{count} 项运维故障未恢复",
