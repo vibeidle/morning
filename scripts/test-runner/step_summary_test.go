@@ -42,6 +42,7 @@ func TestPrParallelLanesAndOrdering(t *testing.T) {
 	fakeBin := filepath.Join(work, "bin")
 	eventsLog := filepath.Join(work, "events.log")
 	skipsArgsLog := filepath.Join(work, "skips-args.log")
+	dockerArgsLog := filepath.Join(work, "docker-args.log")
 	for _, dir := range []string{scriptsDir, fakeBin} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -99,7 +100,13 @@ esac
 set -eu
 case "${1:-}" in
   build) cp "$0" "$3" ;;
-  env) echo "/tmp" ;;
+  env)
+    case "${2:-}" in
+      GOCACHE) echo "/host/GOCACHE" ;;
+      GOMODCACHE) echo "/host/GOMODCACHE" ;;
+      *) echo "/tmp" ;;
+    esac
+    ;;
   plan) printf 'pkg\tfixture/pkg\0web\t1\0' ;;
   integration) echo "fixture/pkg" ;;
   test)
@@ -134,6 +141,7 @@ set -eu
 case "${1:-}" in
   compose|image) exit 0 ;;
   run)
+    printf '%s\n' "$*" >> "` + dockerArgsLog + `"
     printf 'go-postgres\n' >> "` + eventsLog + `"
     echo "integration-postgres"
     if [ -e "` + filepath.Join(work, "fail-postgres") + `" ]; then exit 7; fi
@@ -152,6 +160,7 @@ esac
 	runPr := func() (int, string) {
 		_ = os.Remove(eventsLog)
 		_ = os.Remove(skipsArgsLog)
+		_ = os.Remove(dockerArgsLog)
 		cmd := exec.CommandContext(t.Context(), "bash", "scripts/test.sh", "pr", "HEAD")
 		cmd.Dir = repo
 		cmd.Env = isolatedGitEnv(
@@ -189,6 +198,21 @@ esac
 	}
 	if !strings.Contains(string(eventsRaw), "web:--test-only\n") {
 		t.Fatalf("missing web:--test-only in events: %s", string(eventsRaw))
+	}
+
+	dockerArgsRaw, err := os.ReadFile(dockerArgsLog)
+	if err != nil {
+		t.Fatalf("read docker args log: %v", err)
+	}
+	dockerArgs := string(dockerArgsRaw)
+	if !strings.Contains(dockerArgs, "-v morning-gocache:/gocache") {
+		t.Fatalf("docker run missing named gocache volume mount:\n%s", dockerArgs)
+	}
+	if strings.Contains(dockerArgs, "/host/GOCACHE") {
+		t.Fatalf("docker run must not bind-mount host GOCACHE:\n%s", dockerArgs)
+	}
+	if !strings.Contains(dockerArgs, "-v /host/GOMODCACHE:/gomodcache") {
+		t.Fatalf("docker run missing host GOMODCACHE mount:\n%s", dockerArgs)
 	}
 
 	skipsArgsRaw, err := os.ReadFile(skipsArgsLog)
