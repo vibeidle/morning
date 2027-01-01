@@ -51,16 +51,22 @@ describe("desktop canonical morning:// shareable links", () => {
     expect(libraryLink("morning://library?ignored=only")).toBeUndefined();
   });
 
-  it("formats heading anchors as morning:// URIs on desktop origins, preserves hashes, and rejects unsafe app paths", () => {
+  it("formats heading anchors as morning://library?...#<hash> on desktop origins, preserves hashes, and rejects unsafe app paths", () => {
     for (const desktopOrigin of ["mygo://localhost", "http://mygo.localhost"]) {
       const docAnchor = shareableHeadingAnchorURL("doc-h-0", `${desktopOrigin}/library?nodeID=doc_1`);
-      expect(docAnchor).toBe("morning://files/doc_1#doc-h-0");
+      expect(docAnchor).toBe("morning://library?nodeID=doc_1#doc-h-0");
       expect(docAnchor).not.toContain("mygo://");
+      expect(docAnchor).not.toContain("morning://files/");
       expect(libraryLink(docAnchor)).toBe("/library?nodeID=doc_1#doc-h-0");
+      expect(findBareMorningURIs(`See ${docAnchor}`).map((item) => item.uri)).toEqual([docAnchor]);
 
       const viewAnchor = shareableHeadingAnchorURL("doc-h-2", `${desktopOrigin}/library?nodeID=tbl_1&view=v1`);
-      expect(viewAnchor).toBe("morning://tables/tbl_1/views/v1#doc-h-2");
+      expect(viewAnchor).toBe("morning://library?nodeID=tbl_1&view=v1#doc-h-2");
       expect(libraryLink(viewAnchor)).toBe("/library?nodeID=tbl_1&view=v1#doc-h-2");
+
+      const pathAnchor = shareableHeadingAnchorURL("doc-h-3", `${desktopOrigin}/library?path=%2FNotes%2FSpec.md`);
+      expect(pathAnchor).toBe("morning://library?path=%2FNotes%2FSpec.md#doc-h-3");
+      expect(libraryLink(pathAnchor)).toBe("/library?path=%2FNotes%2FSpec.md#doc-h-3");
 
       const runAnchor = shareableHeadingAnchorURL("doc-h-1", `${desktopOrigin}/runs/run_123?tab=report`);
       expect(runAnchor).toBe("morning://app/runs/run_123?tab=report#doc-h-1");

@@ -637,7 +637,7 @@ describe("MarkdownEditor formatting shortcuts, link popover, and document Cmd+F 
     }
   });
 
-  it("mounts inline mention portal hosts with align-[-0.32em] h-5 leading-none instead of align-baseline", async () => {
+  it("mounts inline mention portal hosts with align-middle h-5 leading-none without baseline or top offset", async () => {
     const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     try {
       const { container } = render(
@@ -683,9 +683,11 @@ describe("MarkdownEditor formatting shortcuts, link popover, and document Cmd+F 
         expect(portal.className).toContain("inline-flex");
         expect(portal.className).toContain("h-5");
         expect(portal.className).toContain("items-center");
-        expect(portal.className).toContain("align-[-0.32em]");
+        expect(portal.className).toContain("align-middle");
         expect(portal.className).toContain("leading-none");
         expect(portal.className).not.toContain("align-baseline");
+        expect(portal.className).not.toContain("align-[-0.32em]");
+        expect(portal.className).not.toContain("top-");
       }
       expect(container.querySelector('[data-mention-kind="file"]')).not.toBeNull();
       expect(container.querySelector('[data-mention-kind="identity"]')).not.toBeNull();

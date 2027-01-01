@@ -415,7 +415,7 @@ export function EntityMentionChip({
       data-mention-kind={kind}
       data-mention-unavailable={unavailable ? "true" : undefined}
       className={cn(
-        "inline-flex h-5 min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-chip align-[-0.32em] text-sm leading-none",
+        "inline-flex h-5 min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-chip align-middle text-sm leading-none",
         !interactiveBody && "px-1.5",
         interactiveBody && detail && "pr-1.5",
         unavailable ? "bg-muted/70 text-muted-foreground" : "bg-muted text-foreground",

@@ -514,7 +514,7 @@ describe("Markdown without channelID (model and report output)", () => {
       });
       render(<Markdown variant="document" text="## Desktop Heading" />);
       fireEvent.click(screen.getByRole("button", { name: /Copy link to heading|复制标题链接/ }));
-      await vi.waitFor(() => expect(copied).toEqual(["morning://files/doc_1#doc-h-0"]));
+      await vi.waitFor(() => expect(copied).toEqual(["morning://library?nodeID=doc_1#doc-h-0"]));
 
       cleanup();
       copied.length = 0;

@@ -195,7 +195,18 @@ export function shareableHeadingAnchorURL(hash: string, currentHref?: string): s
   }
   const hashSuffix = cleanHash ? `#${encodeURIComponent(cleanHash)}` : "";
   if (url.pathname === "/library") {
-    const base = shareableLibraryURL(
+    if (hashSuffix) {
+      const params = new URLSearchParams();
+      for (const key of ["nodeID", "path", "view", "row"] as const) {
+        const value = url.searchParams.get(key);
+        if (value) params.set(key, value);
+      }
+      if (!params.has("nodeID") && !params.has("path")) {
+        params.set("path", "/");
+      }
+      return `morning://library?${params}${hashSuffix}`;
+    }
+    return shareableLibraryURL(
       {
         id: url.searchParams.get("nodeID") ?? undefined,
         path: url.searchParams.get("path") ?? undefined,
@@ -204,7 +215,6 @@ export function shareableHeadingAnchorURL(hash: string, currentHref?: string): s
       },
       effectiveOrigin,
     );
-    return `${base}${hashSuffix}`;
   }
   const pathPart = url.pathname.startsWith("/") ? url.pathname : `/${url.pathname}`;
   return `morning://app${pathPart}${url.search}${hashSuffix}`;
