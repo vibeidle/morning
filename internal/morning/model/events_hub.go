@@ -182,6 +182,7 @@ type EventRuleDiagnostic struct {
 	RuleUpdatedAt         time.Time   `json:"ruleUpdatedAt"`
 	RuleUpdatedAfterEvent bool        `json:"ruleUpdatedAfterEvent"`
 	Matched               bool        `json:"matched"`
+	NeedsContentCheck     bool        `json:"needsContentCheck,omitempty"`
 	Reason                string      `json:"reason"`
 	Detail                string      `json:"detail,omitempty"`
 }

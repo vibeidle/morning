@@ -36,6 +36,10 @@ func (s windowSource) GetMessage(ctx context.Context, channelID base.ChannelID, 
 	return model.Message{}, errors.ErrNotFound
 }
 
+func (windowSource) GetSessionReadOnly(context.Context, base.ChannelID, string) (model.Session, bool, error) {
+	return model.Session{}, false, nil
+}
+
 func (windowSource) ListSessions(context.Context, base.ChannelID, string, string, string, int) (model.SessionPage, error) {
 	return model.SessionPage{}, nil
 }

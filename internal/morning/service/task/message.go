@@ -499,43 +499,62 @@ func matchesSenderSelection(uris []string, channelID base.ChannelID, senderID st
 	return false
 }
 
-func matchesWithTargets(row model.Automation, m *model.MessageInput, lookup model.SessionLabelLookup, targets *model.SessionTargets) (bool, error) {
+func matchesWithTargets(row model.Automation, m *model.MessageInput, lookup model.SessionLabelLookup, targets *model.SessionTargets) (bool, string, error) {
 	if !row.Enabled || row.Trigger != "message" {
-		return false, nil
+		return false, "disabled_or_trigger_mismatch", nil
 	}
 	rules, err := row.SessionRules.Decode[[]model.SessionRules]()
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if !model.MatchSessionRules(rules, m.ChannelID, m.SessionID, lookup, targets, model.SessionMatchOptions{
 		EmptyPolicy: model.EmptyDeny,
 		CheckSelf:   true,
 		IsSelf:      m.IsSelf,
 	}) {
-		return false, nil
+		return false, "session_mismatch", nil
 	}
 	if m.SenderID == "" {
-		return false, nil
+		return false, "sender_mismatch", nil
 	}
 	if !row.Senders.IsSQLNull() {
 		selection, err := row.Senders.Decode[model.SenderSelection]()
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
 		if len(selection.Allow) > 0 || len(selection.Deny) > 0 {
 			if matchesSenderSelection(selection.Deny, m.ChannelID, m.SenderID) {
-				return false, nil
+				return false, "sender_mismatch", nil
 			}
 			if len(selection.Allow) > 0 && !matchesSenderSelection(selection.Allow, m.ChannelID, m.SenderID) {
-				return false, nil
+				return false, "sender_mismatch", nil
 			}
 		}
 	}
 	filters, err := row.MessageFilters.Decode[[]model.MessageFilter]()
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
-	return model.MatchesMessageFilters(filters, *m), nil
+	if len(filters) == 0 {
+		return true, "", nil
+	}
+	directState := model.DirectStateUnresolved
+	if model.NeedsDirectCheck(filters) {
+		directState, _ = resolveSessionDirectState(targets, m.ChannelID, m.SessionID)
+	}
+	if !model.MatchesMessageMetadataFilters(filters, *m, directState) {
+		if model.NeedsDirectCheck(filters) && directState == model.DirectStateUnresolved && model.MatchesMessageMetadataFilters(filters, *m, model.DirectStateDirect) {
+			return false, DetailDirectStateUnresolved, nil
+		}
+		return false, "metadata_filter_mismatch", nil
+	}
+	matchedIdx, matchedPrefix := model.MatchMessageFilters(filters, *m, directState)
+	if len(matchedIdx) == 0 {
+		return false, "content_filter_mismatch", nil
+	}
+	m.MatchedTriggers = matchedIdx
+	m.MatchedPrefix = matchedPrefix
+	return true, "", nil
 }
 
 func (s *Service) messageBusy(id base.TaskID) bool {

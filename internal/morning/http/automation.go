@@ -15,6 +15,7 @@ func (s *Service) initAutomationRouter(api *gin.RouterGroup) {
 	r.GET("", s.handleAutomations)
 	r.POST("", s.handleCreateAutomation)
 	r.PUT("", s.handleUpsertAutomation)
+	r.POST("/preview-history", s.requestTimeout, s.handlePreviewAutomationHistory)
 	r.GET("/:automationID", s.handleAutomation)
 	r.PUT("/:automationID", s.handleUpdateAutomation)
 	r.DELETE("/:automationID", s.handleDeleteAutomation)
@@ -488,6 +489,41 @@ func (s *Service) handleTrialAutomation(c *gin.Context) {
 		return
 	}
 	basehttp.Success(c, automationTrialResp(result))
+}
+
+// handlePreviewAutomationHistory estimates the metadata-level historical impact of a message Automation draft without saving or issuing upstream RPCs.
+//
+//	@Summary		Preview historical impact of a message Automation draft
+//	@Description	Administrator only. Strictly read-only dry-run against recent message.created metadata in event_log (zero DB writes, zero Runs, zero upstream GetMessage or GetSessionReadOnly calls). Returns aggregate counts, per-session deltas, and bounded samples.
+//	@ID				previewAutomationHistory
+//	@Tags			Automation
+//	@Accept			json
+//	@Produce		json
+//	@Param			body	body		PreviewAutomationHistoryReq	true	"Draft message Automation matching criteria"
+//	@Success		200		{object}	SuccessResp[PreviewAutomationHistoryResp]
+//	@Failure		400		{object}	basehttp.Response	"Invalid input"
+//	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
+//	@Failure		403		{object}	basehttp.Response	"Operation not permitted (e.g. plugin-managed Automation)"
+//	@Failure		404		{object}	basehttp.Response	"Referenced Automation, Bot, or Channel not found"
+//	@Failure		default	{object}	basehttp.Response	"Storage or service error"
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/automations/preview-history [post]
+func (s *Service) handlePreviewAutomationHistory(c *gin.Context) {
+	user, ok := s.currentPrincipal(c)
+	if !ok {
+		return
+	}
+	var req PreviewAutomationHistoryReq
+	if !readConfigJSON(c, &req) {
+		return
+	}
+	result, err := s.automations.PreviewHistory(c.Request.Context(), user.Subject, req.domain())
+	if err != nil {
+		failAutomation(c, err)
+		return
+	}
+	basehttp.Success(c, previewAutomationHistoryResp(result))
 }
 
 // handleDetachAutomation detaches a standalone plugin-owned Automation rule into an editable user Automation.

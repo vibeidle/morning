@@ -526,7 +526,7 @@ describe("W3 /automations/new & /automations/$id/edit 4-step guided flow", () =>
     const editView = renderRuleApp("/automations/tsk_int_to_msg/edit");
     await screen.findByLabelText(/名称/);
     fireEvent.click(screen.getByRole("radio", { name: /收到消息/ }));
-    expect(screen.getByRole("radio", { name: "仅被 @ 时" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "仅 @我" }).getAttribute("aria-checked")).toBe("true");
 
     void editView.router.navigate({ to: "/automations" });
     const leaveDlg = await screen.findByRole("alertdialog");

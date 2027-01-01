@@ -66,6 +66,35 @@ const FAILED_EXEC_STATUSES = new Set([
   "evicted",
 ]);
 
+function localizeDiagnosticDetail(detail: string | undefined, needsContentCheck: boolean): string {
+  if (!detail) {
+    return needsContentCheck ? eventsText.diagNeedsContentDetailGeneric : "";
+  }
+  if (detail === "Session type is not cached; cannot confirm direct chat.") {
+    return eventsText.diagDirectUnresolvedDetail;
+  }
+  if (needsContentCheck) {
+    const match = /content conditions \((.+)\) require reading the original message\./.exec(detail);
+    if (match) {
+      const zh = eventsText.diagMatched === "命中";
+      const localizedSummary = match[1]
+        .replace(/\bcontains:/g, zh ? "包含:" : "Keywords:")
+        .replace(/\bprefixes:/g, zh ? "前缀:" : "Starts with:")
+        .replace(/\bignorePrefixes:/g, zh ? "排除:" : "Ignore:")
+        .replace(/;\s*/g, zh ? "；" : "; ");
+      return formatMessage(eventsText.diagNeedsContentDetail, { summary: localizedSummary });
+    }
+    return eventsText.diagNeedsContentDetailGeneric;
+  }
+  return detail;
+}
+
+function diagnosticSortRank(item: { matched: boolean; needsContentCheck?: boolean }): number {
+  if (item.needsContentCheck) return 1;
+  if (item.matched) return 0;
+  return 2;
+}
+
 function diagnosticReasonLabel(reason: string, matched: boolean): string {
   if (matched) return eventsText.diagMatched;
   switch (reason) {
@@ -698,47 +727,77 @@ export function EventDrawer({
                           </div>
                         ) : (
                           [...diagnostics.items]
-                            .sort((a, b) => Number(b.matched) - Number(a.matched))
-                            .map((item) => (
-                            <div
-                              key={item.automationID}
-                              className="flex min-h-8 items-center gap-2 px-3 text-[12.5px]"
-                            >
-                              <span
-                                className={cn(
-                                  "size-[7px] shrink-0 rounded-full",
-                                  item.matched ? "bg-success" : "bg-faint",
-                                )}
-                              />
-                              <span
-                                className={cn(
-                                  "min-w-0 truncate",
-                                  item.matched ? "text-foreground" : "text-muted-foreground",
-                                )}
-                              >
-                                {item.name || item.automationID}
-                              </span>
-                              {item.ruleUpdatedAfterEvent && (
-                                <span
-                                  title={formatMessage(eventsText.ruleModifiedAt, {
-                                    time: formatMdHm(item.ruleUpdatedAt),
-                                  })}
-                                  className="inline-flex h-5 shrink-0 items-center rounded-pill bg-warning-soft px-2 text-[11.5px] font-medium text-warning shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--warning)_30%,transparent)] whitespace-nowrap"
+                            .sort((a, b) => diagnosticSortRank(a) - diagnosticSortRank(b))
+                            .map((item) => {
+                              const state: "check" | "ok" | "no" = item.needsContentCheck
+                                ? "check"
+                                : item.matched
+                                  ? "ok"
+                                  : "no";
+                              const detailLine = localizeDiagnosticDetail(
+                                item.detail,
+                                Boolean(item.needsContentCheck),
+                              );
+                              return (
+                                <div
+                                  key={item.automationID}
+                                  data-diag-state={state}
+                                  className="px-3 py-1.5 text-[12.5px]"
                                 >
-                                  {eventsText.ruleModified}
-                                </span>
-                              )}
-                              <span className="flex-1" />
-                              <span
-                                className={cn(
-                                  "shrink-0 whitespace-nowrap",
-                                  item.matched ? "text-success" : "text-muted-foreground",
-                                )}
-                              >
-                                {diagnosticReasonLabel(item.reason, item.matched)}
-                              </span>
-                            </div>
-                          ))
+                                  <div className="flex min-h-5 items-center gap-2">
+                                    <span
+                                      aria-hidden="true"
+                                      className={cn(
+                                        "size-[7px] shrink-0 rounded-full",
+                                        state === "ok"
+                                          ? "bg-success"
+                                          : state === "check"
+                                            ? "bg-background inset-ring-[1.5px] inset-ring-muted-foreground"
+                                            : "bg-faint",
+                                      )}
+                                    />
+                                    <span
+                                      className={cn(
+                                        "min-w-0 truncate",
+                                        state === "no" ? "text-muted-foreground" : "text-foreground",
+                                      )}
+                                    >
+                                      {item.name || item.automationID}
+                                    </span>
+                                    {item.ruleUpdatedAfterEvent && (
+                                      <span
+                                        title={formatMessage(eventsText.ruleModifiedAt, {
+                                          time: formatMdHm(item.ruleUpdatedAt),
+                                        })}
+                                        className="inline-flex h-5 shrink-0 items-center rounded-pill bg-warning-soft px-2 text-[11.5px] font-medium text-warning shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--warning)_30%,transparent)] whitespace-nowrap"
+                                      >
+                                        {eventsText.ruleModified}
+                                      </span>
+                                    )}
+                                    <span className="flex-1" />
+                                    {state === "check" ? (
+                                      <span className="inline-flex h-5 shrink-0 items-center rounded-pill bg-muted px-2 text-[11.5px] font-medium whitespace-nowrap text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)]">
+                                        {eventsText.diagPendingContentCheck}
+                                      </span>
+                                    ) : (
+                                      <span
+                                        className={cn(
+                                          "shrink-0 whitespace-nowrap",
+                                          state === "ok" ? "text-success" : "text-muted-foreground",
+                                        )}
+                                      >
+                                        {diagnosticReasonLabel(item.reason, item.matched)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {detailLine && (
+                                    <p className="mt-0.5 mb-0.5 pl-[15px] text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+                                      {detailLine}
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            })
                         )}
                       </div>
                     </div>

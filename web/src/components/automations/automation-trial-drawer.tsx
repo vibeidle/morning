@@ -8,6 +8,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { MessageFilterBadges } from "@/components/automations/message-filter-utils";
 import { Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
 import { Badge, Code } from "@/components/ui/display";
 import { Button } from "@/components/ui/button";
@@ -122,7 +123,7 @@ export function AutomationTrialDrawer({
     setSenderName(undefined);
     setSenderID("contact_trial_1");
     setContent(undefined);
-    setIsMentionSelf(Boolean(task.messageFilters?.[0]?.mentionSelf));
+    setIsMentionSelf(Boolean(task.messageFilters?.some((f) => f.mentionSelf)));
     setIsSelf(false);
     setEventType(task.events?.[0] ?? "");
     setEventDataText("{}");
@@ -334,6 +335,25 @@ export function AutomationTrialDrawer({
                     <span>{workbenchText.trialFromSelf}</span>
                   </label>
                 </div>
+
+                {(task.messageFilters?.length ?? 0) > 0 && (
+                  <div
+                    data-trial-active-filters=""
+                    className="grid gap-1.5 rounded-control border border-border-subtle bg-muted/40 px-3 py-2 text-xs"
+                  >
+                    <span className="font-medium text-muted-foreground">
+                      {workbenchText.trialActiveFiltersLabel}
+                    </span>
+                    <div className="grid gap-1">
+                      <MessageFilterBadges filters={task.messageFilters} />
+                    </div>
+                    {task.messageFilters?.some((f) => f.directOnly) && (
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        {workbenchText.trialDirectOnlyHint}
+                      </p>
+                    )}
+                  </div>
+                )}
               </>
             )}
 

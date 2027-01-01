@@ -78,6 +78,9 @@ func (a *personTestAutomationStub) Start(context.Context, string, base.TaskID) (
 func (a *personTestAutomationStub) Trial(context.Context, string, base.TaskID, model.TrialInput) (model.TrialResult, error) {
 	return model.TrialResult{}, nil
 }
+func (a *personTestAutomationStub) PreviewHistory(context.Context, string, model.AutomationHistoryPreviewInput) (model.AutomationHistoryPreviewResult, error) {
+	return model.AutomationHistoryPreviewResult{}, nil
+}
 func (a *personTestAutomationStub) ResetCircuit(context.Context, string, base.TaskID) (model.Automation, error) {
 	return a.row, nil
 }

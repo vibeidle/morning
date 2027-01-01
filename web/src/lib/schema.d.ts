@@ -348,6 +348,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/automations/preview-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview historical impact of a message Automation draft
+         * @description Administrator only. Strictly read-only dry-run against recent message.created metadata in event_log (zero DB writes, zero Runs, zero upstream GetMessage or GetSessionReadOnly calls). Returns aggregate counts, per-session deltas, and bounded samples.
+         */
+        post: operations["previewAutomationHistory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/automations/{automationID}": {
         parameters: {
             query?: never;
@@ -7760,6 +7780,7 @@ export interface components {
             enabled: boolean;
             matched: boolean;
             name?: string;
+            needsContentCheck?: boolean;
             reason: string;
             ruleUpdatedAfterEvent: boolean;
             /** Format: date-time */
@@ -9378,8 +9399,16 @@ export interface components {
             total?: components["schemas"]["http.MessageEstimateCountsResp"];
         };
         "http.MessageFilterReq": {
+            /** @description Contains matches when message body contains any term (case-insensitive substring, up to 20 terms x 128 chars). */
+            contains?: string[];
+            /** @description DirectOnly restricts matching to confirmed direct chats (GroupID empty, ContactID non-empty). */
+            directOnly?: boolean;
+            /** @description IgnorePrefixes excludes messages starting with any prefix (ignoring leading whitespace, case-insensitive, up to 10 x 64 chars). */
+            ignorePrefixes?: string[];
             /** @description MentionSelf requires a mention of the current account when true; false imposes no restriction. */
             mentionSelf?: boolean;
+            /** @description Prefixes matches when message body (ignoring leading whitespace) starts with any prefix (case-insensitive, trailing spaces preserved, up to 10 x 64 chars). */
+            prefixes?: string[];
         };
         "http.MessageResp": {
             /** @description ChannelID is the trusted Channel ownership assigned by morning. */
@@ -11375,6 +11404,79 @@ export interface components {
             templates?: {
                 [key: string]: string;
             };
+        };
+        "http.PreviewAutomationHistoryCountsResp": {
+            added: number;
+            baseline: number;
+            overlapped: number;
+            proposed: number;
+            removed: number;
+            unchanged: number;
+        };
+        "http.PreviewAutomationHistoryRefResp": {
+            id: string;
+            name: string;
+        };
+        "http.PreviewAutomationHistoryReq": {
+            automationID?: string;
+            botID?: string;
+            lookbackHours?: number;
+            messageFilters?: components["schemas"]["http.MessageFilterReq"][];
+            scanLimit?: number;
+            senders?: components["schemas"]["http.AutomationSenders"];
+            sessionRules: components["schemas"]["http.SessionRule"][];
+            /** @enum {string} */
+            trigger: "message";
+        };
+        "http.PreviewAutomationHistoryResp": {
+            baselineEnabled: boolean;
+            botDisabled: boolean;
+            bySession: components["schemas"]["http.PreviewAutomationHistorySessionResp"][];
+            counts: components["schemas"]["http.PreviewAutomationHistoryCountsResp"];
+            directUnresolvedCount: number;
+            evaluatedAsEnabled: boolean;
+            hasContentFilters: boolean;
+            /** Format: date-time */
+            newestTime?: string;
+            /** Format: date-time */
+            oldestTime?: string;
+            samples: components["schemas"]["http.PreviewAutomationHistorySamplesResp"];
+            scannedCount: number;
+            totalAffectedSessions: number;
+            truncated: boolean;
+        };
+        "http.PreviewAutomationHistorySampleResp": {
+            channelID: string;
+            channelName: string;
+            eventID: string;
+            isMentionSelf: boolean;
+            isSelf: boolean;
+            messageID: string;
+            overlappingAutomations: components["schemas"]["http.PreviewAutomationHistoryRefResp"][];
+            senderID: string;
+            senderName: string;
+            sequence: number;
+            sessionID: string;
+            sessionName: string;
+            /** Format: date-time */
+            time: string;
+        };
+        "http.PreviewAutomationHistorySamplesResp": {
+            added: components["schemas"]["http.PreviewAutomationHistorySampleResp"][];
+            overlapped: components["schemas"]["http.PreviewAutomationHistorySampleResp"][];
+            removed: components["schemas"]["http.PreviewAutomationHistorySampleResp"][];
+        };
+        "http.PreviewAutomationHistorySessionResp": {
+            added: number;
+            baseline: number;
+            channelID: string;
+            channelName: string;
+            directUnresolved: boolean;
+            overlapped: number;
+            proposed: number;
+            removed: number;
+            sessionID: string;
+            sessionName: string;
         };
         "http.PrincipalRefSummaryResp": {
             name: string;
@@ -14497,6 +14599,18 @@ export interface components {
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.PluginViewConfigResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_PreviewAutomationHistoryResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.PreviewAutomationHistoryResp"];
             /** @description Message is an optional result description. */
             message?: string;
         };
@@ -18208,6 +18322,76 @@ export interface operations {
                 };
             };
             /** @description Storage, source, or execution admission failure */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    previewAutomationHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Draft message Automation matching criteria */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.PreviewAutomationHistoryReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_PreviewAutomationHistoryResp"];
+                };
+            };
+            /** @description Invalid input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Operation not permitted (e.g. plugin-managed Automation) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Referenced Automation, Bot, or Channel not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Storage or service error */
             default: {
                 headers: {
                     [name: string]: unknown;

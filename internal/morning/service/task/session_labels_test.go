@@ -25,6 +25,10 @@ func (c *stubLabelChannels) GetMessage(context.Context, base.ChannelID, string, 
 	return model.Message{}, nil
 }
 
+func (c *stubLabelChannels) GetSessionReadOnly(context.Context, base.ChannelID, string) (model.Session, bool, error) {
+	return model.Session{}, false, nil
+}
+
 func (c *stubLabelChannels) ListSessions(_ context.Context, _ base.ChannelID, _, _, _ string, _ int) (model.SessionPage, error) {
 	return model.SessionPage{Items: c.sessions}, nil
 }

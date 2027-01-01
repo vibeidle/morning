@@ -6078,6 +6078,9 @@
                     "name": {
                         "type": "string"
                     },
+                    "needsContentCheck": {
+                        "type": "boolean"
+                    },
                     "reason": {
                         "type": "string"
                     },
@@ -10469,9 +10472,37 @@
             },
             "http.MessageFilterReq": {
                 "properties": {
+                    "contains": {
+                        "description": "Contains matches when message body contains any term (case-insensitive substring, up to 20 terms x 128 chars).",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "directOnly": {
+                        "description": "DirectOnly restricts matching to confirmed direct chats (GroupID empty, ContactID non-empty).",
+                        "type": "boolean"
+                    },
+                    "ignorePrefixes": {
+                        "description": "IgnorePrefixes excludes messages starting with any prefix (ignoring leading whitespace, case-insensitive, up to 10 x 64 chars).",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
                     "mentionSelf": {
                         "description": "MentionSelf requires a mention of the current account when true; false imposes no restriction.",
                         "type": "boolean"
+                    },
+                    "prefixes": {
+                        "description": "Prefixes matches when message body (ignoring leading whitespace) starts with any prefix (case-insensitive, trailing spaces preserved, up to 10 x 64 chars).",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     }
                 },
                 "type": "object"
@@ -16381,6 +16412,305 @@
                     "config",
                     "name",
                     "needsConfig"
+                ],
+                "type": "object"
+            },
+            "http.PreviewAutomationHistoryCountsResp": {
+                "properties": {
+                    "added": {
+                        "type": "integer"
+                    },
+                    "baseline": {
+                        "type": "integer"
+                    },
+                    "overlapped": {
+                        "type": "integer"
+                    },
+                    "proposed": {
+                        "type": "integer"
+                    },
+                    "removed": {
+                        "type": "integer"
+                    },
+                    "unchanged": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "added",
+                    "baseline",
+                    "overlapped",
+                    "proposed",
+                    "removed",
+                    "unchanged"
+                ],
+                "type": "object"
+            },
+            "http.PreviewAutomationHistoryRefResp": {
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "name"
+                ],
+                "type": "object"
+            },
+            "http.PreviewAutomationHistoryReq": {
+                "properties": {
+                    "automationID": {
+                        "type": "string"
+                    },
+                    "botID": {
+                        "type": "string"
+                    },
+                    "lookbackHours": {
+                        "maximum": 168,
+                        "minimum": 1,
+                        "type": "integer"
+                    },
+                    "messageFilters": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.MessageFilterReq"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "scanLimit": {
+                        "maximum": 1000,
+                        "minimum": 1,
+                        "type": "integer"
+                    },
+                    "senders": {
+                        "$ref": "#/components/schemas/http.AutomationSenders"
+                    },
+                    "sessionRules": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.SessionRule"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "trigger": {
+                        "enum": [
+                            "message"
+                        ],
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "sessionRules",
+                    "trigger"
+                ],
+                "type": "object"
+            },
+            "http.PreviewAutomationHistoryResp": {
+                "properties": {
+                    "baselineEnabled": {
+                        "type": "boolean"
+                    },
+                    "botDisabled": {
+                        "type": "boolean"
+                    },
+                    "bySession": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.PreviewAutomationHistorySessionResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "counts": {
+                        "$ref": "#/components/schemas/http.PreviewAutomationHistoryCountsResp"
+                    },
+                    "directUnresolvedCount": {
+                        "type": "integer"
+                    },
+                    "evaluatedAsEnabled": {
+                        "type": "boolean"
+                    },
+                    "hasContentFilters": {
+                        "type": "boolean"
+                    },
+                    "newestTime": {
+                        "format": "date-time",
+                        "type": "string"
+                    },
+                    "oldestTime": {
+                        "format": "date-time",
+                        "type": "string"
+                    },
+                    "samples": {
+                        "$ref": "#/components/schemas/http.PreviewAutomationHistorySamplesResp"
+                    },
+                    "scannedCount": {
+                        "type": "integer"
+                    },
+                    "totalAffectedSessions": {
+                        "type": "integer"
+                    },
+                    "truncated": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "baselineEnabled",
+                    "botDisabled",
+                    "bySession",
+                    "counts",
+                    "directUnresolvedCount",
+                    "evaluatedAsEnabled",
+                    "hasContentFilters",
+                    "samples",
+                    "scannedCount",
+                    "totalAffectedSessions",
+                    "truncated"
+                ],
+                "type": "object"
+            },
+            "http.PreviewAutomationHistorySampleResp": {
+                "properties": {
+                    "channelID": {
+                        "type": "string"
+                    },
+                    "channelName": {
+                        "type": "string"
+                    },
+                    "eventID": {
+                        "type": "string"
+                    },
+                    "isMentionSelf": {
+                        "type": "boolean"
+                    },
+                    "isSelf": {
+                        "type": "boolean"
+                    },
+                    "messageID": {
+                        "type": "string"
+                    },
+                    "overlappingAutomations": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.PreviewAutomationHistoryRefResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "senderID": {
+                        "type": "string"
+                    },
+                    "senderName": {
+                        "type": "string"
+                    },
+                    "sequence": {
+                        "type": "integer"
+                    },
+                    "sessionID": {
+                        "type": "string"
+                    },
+                    "sessionName": {
+                        "type": "string"
+                    },
+                    "time": {
+                        "format": "date-time",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "channelID",
+                    "channelName",
+                    "eventID",
+                    "isMentionSelf",
+                    "isSelf",
+                    "messageID",
+                    "overlappingAutomations",
+                    "senderID",
+                    "senderName",
+                    "sequence",
+                    "sessionID",
+                    "sessionName",
+                    "time"
+                ],
+                "type": "object"
+            },
+            "http.PreviewAutomationHistorySamplesResp": {
+                "properties": {
+                    "added": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.PreviewAutomationHistorySampleResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "overlapped": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.PreviewAutomationHistorySampleResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "removed": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.PreviewAutomationHistorySampleResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "required": [
+                    "added",
+                    "overlapped",
+                    "removed"
+                ],
+                "type": "object"
+            },
+            "http.PreviewAutomationHistorySessionResp": {
+                "properties": {
+                    "added": {
+                        "type": "integer"
+                    },
+                    "baseline": {
+                        "type": "integer"
+                    },
+                    "channelID": {
+                        "type": "string"
+                    },
+                    "channelName": {
+                        "type": "string"
+                    },
+                    "directUnresolved": {
+                        "type": "boolean"
+                    },
+                    "overlapped": {
+                        "type": "integer"
+                    },
+                    "proposed": {
+                        "type": "integer"
+                    },
+                    "removed": {
+                        "type": "integer"
+                    },
+                    "sessionID": {
+                        "type": "string"
+                    },
+                    "sessionName": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "added",
+                    "baseline",
+                    "channelID",
+                    "channelName",
+                    "directUnresolved",
+                    "overlapped",
+                    "proposed",
+                    "removed",
+                    "sessionID",
+                    "sessionName"
                 ],
                 "type": "object"
             },
@@ -23646,6 +23976,30 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.PluginViewConfigResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_PreviewAutomationHistoryResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.PreviewAutomationHistoryResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -32187,6 +32541,99 @@
                     }
                 ],
                 "summary": "Update or create an Automation by dedupKey",
+                "tags": [
+                    "Automation"
+                ]
+            }
+        },
+        "/api/v1/automations/preview-history": {
+            "post": {
+                "description": "Administrator only. Strictly read-only dry-run against recent message.created metadata in event_log (zero DB writes, zero Runs, zero upstream GetMessage or GetSessionReadOnly calls). Returns aggregate counts, per-session deltas, and bounded samples.",
+                "operationId": "previewAutomationHistory",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.PreviewAutomationHistoryReq",
+                                "description": "Draft message Automation matching criteria",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "Draft message Automation matching criteria",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_PreviewAutomationHistoryResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid input"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Operation not permitted (e.g. plugin-managed Automation)"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Referenced Automation, Bot, or Channel not found"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Storage or service error"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Preview historical impact of a message Automation draft",
                 "tags": [
                     "Automation"
                 ]
