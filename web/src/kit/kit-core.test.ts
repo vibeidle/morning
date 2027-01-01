@@ -28,10 +28,10 @@ function patchJsdomDialog(dialog: HTMLDialogElement): {
     dialog.dispatchEvent(new Event("close"));
   };
   const originalMatches = dialog.matches.bind(dialog);
-  dialog.matches = (selector: string) => {
+  dialog.matches = ((selector: string): boolean => {
     if (selector === ":modal") return modal;
     return originalMatches(selector);
-  };
+  }) as Element["matches"];
   return { isModal: () => modal };
 }
 

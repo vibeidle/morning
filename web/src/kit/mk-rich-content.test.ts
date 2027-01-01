@@ -12,6 +12,7 @@ class MockIntersectionObserver implements IntersectionObserver {
   static instances: MockIntersectionObserver[] = [];
   readonly root: Element | Document | null = null;
   readonly rootMargin: string;
+  readonly scrollMargin = "0px";
   readonly thresholds: readonly number[] = [0];
   readonly observed = new Set<Element>();
   readonly #cb: IntersectionObserverCallback;
@@ -59,10 +60,10 @@ function patchDialogProto(): () => void {
     this.removeAttribute("open");
     this.dispatchEvent(new Event("close"));
   };
-  HTMLDialogElement.prototype.matches = function matches(this: HTMLDialogElement, selector: string) {
+  HTMLDialogElement.prototype.matches = (function matches(this: HTMLDialogElement, selector: string): boolean {
     if (selector === ":modal") return modalSet.has(this);
     return origMatches.call(this, selector);
-  };
+  }) as Element["matches"];
 
   return () => {
     HTMLDialogElement.prototype.showModal = origShowModal;

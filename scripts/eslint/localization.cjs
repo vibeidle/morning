@@ -90,7 +90,7 @@ function lookups(context, report) {
       if (name === "formatMessage") {
         const template = node.arguments[0];
         if (template?.type === "MemberExpression" && (liveCatalog(template.object) || /(?:English|Chinese)$/.test(localeImport(context, template.object) ?? ""))) report(node);
-      } else if (signature(node)?.getReturnType().flags & 4 || /^(?:[pw]t|\w+Text|\w*FieldTerm|fieldTerm)$/.test(name)) {
+      } else if (signature(node)?.getReturnType().flags & TypeFlags.String || /^(?:[pw]t|\w+Text|\w*FieldTerm|fieldTerm)$/.test(name)) {
         report(node);
       }
     },

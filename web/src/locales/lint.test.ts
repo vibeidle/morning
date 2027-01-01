@@ -215,3 +215,17 @@ export function useUpload() {
   const [result] = await lint.lintText(code, { filePath: "web/src/lib/file-upload.ts" });
   expect(result.messages).toEqual([]);
 });
+
+it("catches module-scope locale helpers by string return type under TS 6+", async () => {
+  const bad = `import { eventDisplayLabel } from "@/locales/events";
+export const defaultLabel = eventDisplayLabel("message.created");`;
+  const [before] = await lint.lintText(bad, { filePath: "web/src/pages/tools.tsx" });
+  expect(before.messages.map(({ line, ruleId }) => [line, ruleId])).toEqual([
+    [2, "morning/no-module-catalog-copy"],
+  ]);
+
+  const good = `import { eventDisplayLabel } from "@/locales/events";
+export function renderLabel() { return eventDisplayLabel("message.created"); }`;
+  const [after] = await lint.lintText(good, { filePath: "web/src/pages/tools.tsx" });
+  expect(after.messages).toEqual([]);
+});

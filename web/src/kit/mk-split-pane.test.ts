@@ -169,7 +169,7 @@ describe("<mk-split-pane>", () => {
       const authorShadow = authorHost.attachShadow({ mode: "open" });
       const authorModal = document.createElement("dialog");
       authorModal.setAttribute("open", "");
-      authorModal.matches = (sel: string) => sel === ":modal";
+      authorModal.matches = ((sel: string): boolean => sel === ":modal") as Element["matches"];
       authorShadow.append(authorModal);
       document.body.append(authorHost);
 
@@ -177,7 +177,7 @@ describe("<mk-split-pane>", () => {
       expect(el.sidebarOpen).toBe(true);
 
       authorModal.removeAttribute("open");
-      authorModal.matches = () => false;
+      authorModal.matches = ((_sel: string): boolean => false) as Element["matches"];
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
       expect(el.sidebarOpen).toBe(false);
     } finally {
@@ -295,10 +295,10 @@ describe("<mk-split-pane>", () => {
     HTMLDialogElement.prototype.showModal = function () {
       this.setAttribute("open", "");
     };
-    HTMLDialogElement.prototype.matches = function (sel: string) {
+    HTMLDialogElement.prototype.matches = (function (this: HTMLDialogElement, sel: string): boolean {
       if (sel === ":modal") return this.hasAttribute("open");
       return origMatches.call(this, sel);
-    };
+    }) as Element["matches"];
     try {
       const el = document.createElement("mk-split-pane") as MkSplitPaneElement;
       document.body.append(el);
@@ -315,7 +315,7 @@ describe("<mk-split-pane>", () => {
 
       const modal = document.createElement("dialog");
       modal.setAttribute("open", "");
-      modal.matches = (sel: string) => sel === ":modal";
+      modal.matches = ((sel: string): boolean => sel === ":modal") as Element["matches"];
       document.body.append(modal);
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
       expect(el.asideOpen).toBe(true);
