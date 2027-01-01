@@ -65,7 +65,7 @@ services:
 
   model:
     # A standard Node image runs the existing TypeScript fake model without an extra build step.
-    image: node:24-slim
+    image: node:26-slim
     platform: ${E2E_PLATFORM:?set E2E_PLATFORM}
     working_dir: /work/web/e2e
     entrypoint: ["node", "fake-model-server.ts"]

@@ -27,7 +27,7 @@ esac
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT/web"
 
-# Read-only frontend checks, independent of Go check.sh; requires Node.js 22.22+.
+# Read-only frontend checks, independent of Go check.sh; requires Node.js ^22.22.2, ^24.15.0, or >=26.0.0.
 # Reuse locked dependencies when package-lock.json matches the last successful install;
 # do not rewrite source, generated types, or files other than build output.
 if [ ! -x node_modules/.bin/tsc ] || ! cmp -s package-lock.json node_modules/.check-package-lock.json; then
