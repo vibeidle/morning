@@ -341,7 +341,13 @@ export function EntitiesWorkbench({
       }
 
       if (drawerOpen) return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [data-state="open"][role="menu"], [data-state="open"][role="listbox"]',
+        )
+      ) {
+        return;
+      }
       if (isEditableElement(event.target)) return;
       if ((event.key === "Enter" || event.key === " ") && isInteractiveKeyTarget(event.target)) return;
 

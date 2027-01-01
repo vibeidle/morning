@@ -2288,6 +2288,32 @@ it("persists People & Groups rail state to morning-entities-rail-open, toggles w
     const railBtn = within(rail).getAllByRole("button")[0];
     railBtn.focus();
     expect(document.activeElement).toBe(railBtn);
+
+    const openMenu = document.createElement("div");
+    openMenu.setAttribute("role", "menu");
+    openMenu.setAttribute("data-state", "open");
+    const menuItem = document.createElement("button");
+    menuItem.setAttribute("role", "menuitem");
+    menuItem.textContent = "Menu Item";
+    openMenu.appendChild(menuItem);
+    document.body.appendChild(openMenu);
+    try {
+      menuItem.focus();
+      expect(document.activeElement).toBe(menuItem);
+      const downEvt = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+      menuItem.dispatchEvent(downEvt);
+      expect(downEvt.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(menuItem);
+      const upEvt = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
+      menuItem.dispatchEvent(upEvt);
+      expect(upEvt.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(menuItem);
+    } finally {
+      openMenu.remove();
+    }
+
+    railBtn.focus();
+    expect(document.activeElement).toBe(railBtn);
     fireEvent.keyDown(railBtn, { key: "ArrowDown" });
     expect(document.activeElement).not.toBe(railBtn);
     fireEvent.keyDown(window, { key: "Enter" });
