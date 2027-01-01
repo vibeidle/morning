@@ -571,14 +571,44 @@ describe("design anti-drift contracts", () => {
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
     };
-    const exactSemver = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+    const semverCore = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?`;
+    const npmPkgName = String.raw`(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*`;
+    const exactVersionSpec = new RegExp(`^(?:npm:${npmPkgName}@)?${semverCore}$`);
+    const isExactPinnedVersion = (version: string) => exactVersionSpec.test(version) && !/[\^~><*]|(?:^|@)(?:latest|next|beta|canary)$/i.test(version);
+
+    for (const valid of [
+      "7.1.2",
+      "npm:typescript@7.1.2",
+      "npm:@typescript/typescript6@6.0.2",
+      "npm:typescript@7.1.0-rc.1",
+    ]) {
+      expect(isExactPinnedVersion(valid), `expected ${valid} to be accepted`).toBe(true);
+    }
+    for (const invalid of [
+      "^7.1.2",
+      "~6.0.2",
+      "*",
+      "latest",
+      "next",
+      "npm:typescript@^7.1.2",
+      "npm:typescript@~6.0.2",
+      "npm:typescript@latest",
+      "npm:typescript@next",
+      "npm:typescript@7.x",
+      "npm:typescript",
+      "file:../foo",
+      "https://example.com/pkg.tgz",
+    ]) {
+      expect(isExactPinnedVersion(invalid), `expected ${invalid} to be rejected`).toBe(false);
+    }
+
     const offenders: string[] = [];
     for (const [section, entries] of [
       ["dependencies", pkg.dependencies ?? {}],
       ["devDependencies", pkg.devDependencies ?? {}],
     ] as const) {
       for (const [name, version] of Object.entries(entries)) {
-        if (!exactSemver.test(version) || /[\^~><*]|latest/i.test(version)) {
+        if (!isExactPinnedVersion(version)) {
           offenders.push(`${section}.${name}=${version}`);
         }
       }

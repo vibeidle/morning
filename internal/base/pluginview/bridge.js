@@ -573,10 +573,9 @@
       },
     }),
     kv: Object.freeze({
-      /** @type {MorningViewKV["get"]} */
-      get(key = undefined) {
+      get: /** @type {MorningViewKV["get"]} */ ((key = undefined) => {
         return send(key === undefined ? {op: "http", kind: "kv.get"} : {op: "http", kind: "kv.get", key});
-      },
+      }),
       /** @type {MorningViewKV["list"]} */
       list(options) {
         return send(options === undefined ? {op: "http", kind: "kv.list"} : {op: "http", kind: "kv.list", options});
