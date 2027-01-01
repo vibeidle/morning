@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { HeaderLocation, PageHeaderFrame } from "@/components/layout/page";
 import { TooltipProvider } from "@/components/ui/menu";
 import { ApiError, client, type OutboxTask } from "@/lib/api";
-import { botAvatarTone } from "@/lib/bots";
+import { defaultBotAvatarPreset } from "@/lib/bot-avatar";
 import { events } from "@/lib/events";
 import { chooseLocale } from "@/locales/locale-state";
 import OutboxDetailPage from "@/pages/outbox-detail";
@@ -1453,7 +1453,8 @@ describe("Outbox workbench v2 (SPEC §4.2, §5.3, §5.4, §5.5.1, §5.5.2)", () 
       botID: "",
       botName: "",
     });
-    const expectedToneTokens = botAvatarTone("客户成功助手").split(/\s+/).filter(Boolean);
+    const presetObj = defaultBotAvatarPreset("bot_1");
+    const expectedPreset = `${presetObj.mascot}/${presetObj.color}`;
 
     vi.spyOn(client, "GET").mockImplementation((async (path: string, init?: { params?: { path?: Record<string, string>; query?: Record<string, unknown> } }) => {
       if (path === "/api/v1/attention") return ok({ items: [], counts: { all: 1, outbox: 1, action: 0, question: 0, attention: 0 } });
@@ -1485,9 +1486,7 @@ describe("Outbox workbench v2 (SPEC §4.2, §5.3, §5.4, §5.5.1, §5.5.2)", () 
     expect(manualRowBotAvatar).toBeNull();
     for (const el of [railAvatar!, rowAvatar!]) {
       expect(el.getAttribute("aria-hidden")).toBe("true");
-      for (const token of expectedToneTokens) {
-        expect(el.classList.contains(token)).toBe(true);
-      }
+      expect(el.getAttribute("data-bot-avatar-preset")).toBe(expectedPreset);
     }
 
     fireEvent.click(document.querySelector<HTMLElement>('[data-outbox-row="ob_bot_avatar"]')!);
@@ -1502,9 +1501,7 @@ describe("Outbox workbench v2 (SPEC §4.2, §5.3, §5.4, §5.5.1, §5.5.2)", () 
     expect(canvasAvatar).not.toBeNull();
     for (const el of [envelopeAvatar, canvasAvatar!]) {
       expect(el.getAttribute("aria-hidden")).toBe("true");
-      for (const token of expectedToneTokens) {
-        expect(el.classList.contains(token)).toBe(true);
-      }
+      expect(el.getAttribute("data-bot-avatar-preset")).toBe(expectedPreset);
     }
   });
 

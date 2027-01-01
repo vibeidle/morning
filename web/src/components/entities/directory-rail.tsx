@@ -7,16 +7,19 @@ import {
   UserCheck,
   UserRound,
   Users,
+  X,
 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { ChannelIcon } from "@/components/channel-icon";
 import { TagPill } from "@/components/entities/entity-ui";
 import { SourceAvatar } from "@/components/source-avatar";
+import { Button } from "@/components/ui/button";
 import type { Channel, DirectorySummary, Schemas } from "@/lib/api";
 import type { DirectoryView } from "@/lib/entities";
 import { cn } from "@/lib/utils";
 import { entitiesText } from "@/locales/entities";
 import { formatMessage } from "@/locales/format-message";
+import { shellText } from "@/locales/library";
 import { useLocale } from "@/locales/runtime";
 
 type SummaryChannel = Schemas["http.DirectorySummaryChannelResp"];
@@ -46,10 +49,10 @@ function RailNavItem({
           : "text-sidebar-foreground hover:bg-hover hover:text-foreground",
       )}
     >
-      <span className="shrink-0 opacity-80">{icon}</span>
+      <span className="inline-flex size-4 shrink-0 items-center justify-center opacity-80">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {typeof count === "number" && (
-        <span className="font-mono text-[11px] text-faint tabular">{count}</span>
+        <span className="font-mono text-[11px] text-muted-foreground tabular">{count}</span>
       )}
     </button>
   );
@@ -64,6 +67,8 @@ export function DirectoryRail({
   channelFilter,
   morningFilter,
   selectedLabels,
+  isDrawer = false,
+  onCloseDrawer,
   onSelectView,
   onSelectChannel,
   onSelectMorning,
@@ -78,6 +83,8 @@ export function DirectoryRail({
   channelFilter: string;
   morningFilter: string;
   selectedLabels: string[];
+  isDrawer?: boolean;
+  onCloseDrawer?: () => void;
   onSelectView: (next: DirectoryView) => void;
   onSelectChannel: (channelID: string) => void;
   onSelectMorning: (morningID: string) => void;
@@ -141,12 +148,14 @@ export function DirectoryRail({
             : "text-sidebar-foreground hover:bg-hover hover:text-foreground",
         )}
       >
-        <ChannelIcon
-          type={ch.channelType}
-          icon={channelList?.find((c) => c.id === ch.channelID)?.icon}
-          size={13}
-          tone="tinted"
-        />
+        <span className="inline-flex size-4 shrink-0 items-center justify-center">
+          <ChannelIcon
+            type={ch.channelType}
+            icon={channelList?.find((c) => c.id === ch.channelID)?.icon}
+            size={14}
+            tone="tinted"
+          />
+        </span>
         <span className="min-w-0 flex-1 truncate">{label}</span>
         <span
           className={cn(
@@ -154,7 +163,7 @@ export function DirectoryRail({
             ch.online ? "bg-success" : "bg-muted-foreground/40",
           )}
         />
-        <span className="min-w-6 shrink-0 text-right font-mono text-[11px] text-faint tabular">
+        <span className="min-w-6 shrink-0 text-right font-mono text-[11px] text-muted-foreground tabular">
           {ch.count}
         </span>
       </button>
@@ -164,13 +173,35 @@ export function DirectoryRail({
   return (
     <aside
       aria-label={entitiesText.peopleGroups}
-      data-directory-rail=""
-      className="flex h-full w-[208px] shrink-0 flex-col border-r border-border bg-sidebar/60 text-[13px] wide:w-[228px]"
+      role={isDrawer ? "dialog" : undefined}
+      aria-modal={isDrawer ? "true" : undefined}
+      data-directory-rail={isDrawer ? undefined : ""}
+      data-directory-rail-drawer={isDrawer ? "" : undefined}
+      className={cn(
+        "flex h-full w-subnav shrink-0 flex-col overflow-hidden border-r border-border-subtle bg-sidebar text-sidebar-foreground",
+        isDrawer
+          ? "absolute inset-y-0 left-0 z-40 max-w-[85vw] shadow-peek subnav:hidden"
+          : "hidden subnav:flex",
+      )}
     >
-      <nav className="flex-1 space-y-5 overflow-y-auto px-2 py-3 pb-16">
+      {isDrawer && (
+        <div className="flex h-10 shrink-0 items-center justify-between border-b border-border-subtle px-3">
+          <span className="text-xs font-semibold text-foreground">{entitiesText.peopleGroups}</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={shellText("Close")}
+            onClick={onCloseDrawer}
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+      )}
+      <nav className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-2 pt-3 pb-6">
         {pinned.length > 0 && (
           <section className="space-y-0.5" data-rail-pinned="">
-            <div className="flex items-center gap-1.5 px-2 pb-1 text-[11px] font-medium text-faint">
+            <div className="flex items-center gap-1.5 px-2 pb-1 text-[11px] font-medium text-muted-foreground">
               <Pin className="size-3" aria-hidden />
               <span>{entitiesText.pinned}</span>
             </div>
@@ -181,19 +212,21 @@ export function DirectoryRail({
                 onClick={() => onOpenEntity(item.identityURI)}
                 className="flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs text-sidebar-foreground transition-colors hover:bg-hover hover:text-foreground"
               >
-                <SourceAvatar
-                  channelID={item.channelID}
-                  contactID={item.kind === "contact" ? item.sourceID : undefined}
-                  groupID={item.kind === "group" ? item.sourceID : undefined}
-                  name={item.name || item.sourceID}
-                  id={item.identityURI}
-                  avatarURL={item.avatarURL}
-                  size={20}
-                  prefetched
-                />
+                <span className="inline-flex size-4 shrink-0 items-center justify-center">
+                  <SourceAvatar
+                    channelID={item.channelID}
+                    contactID={item.kind === "contact" ? item.sourceID : undefined}
+                    groupID={item.kind === "group" ? item.sourceID : undefined}
+                    name={item.name || item.sourceID}
+                    id={item.identityURI}
+                    avatarURL={item.avatarURL}
+                    size={16}
+                    prefetched
+                  />
+                </span>
                 <span className="min-w-0 flex-1 truncate">{item.name || entitiesText.unknownName}</span>
                 {(item.accountCount ?? 0) >= 2 && (
-                  <span className="shrink-0 font-mono text-[10px] text-faint tabular">
+                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
                     {item.accountCount}
                   </span>
                 )}
@@ -264,7 +297,7 @@ export function DirectoryRail({
           <section className="space-y-3" data-rail-channels="">
             {localChannels.length > 0 && (
               <div className="space-y-0.5">
-                <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-medium text-faint">
+                <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-medium text-muted-foreground">
                   <span>{hasRemoteChannels ? entitiesText.localDeviceGroup : entitiesText.channels}</span>
                   {(channelFilter || morningFilter) && (
                     <button
@@ -306,7 +339,7 @@ export function DirectoryRail({
                       "flex w-full items-center justify-between gap-1.5 rounded-control px-2 py-1 text-left text-[11px] font-medium transition-colors",
                       deviceActive
                         ? "sidebar-active text-foreground"
-                        : "text-faint hover:bg-hover hover:text-foreground",
+                        : "text-muted-foreground hover:bg-hover hover:text-foreground",
                     )}
                   >
                     <span className="min-w-0 truncate">{group.morningName}</span>
@@ -325,7 +358,7 @@ export function DirectoryRail({
 
         {(labels.length > 0 || selectedLabels.length > 0) && (
           <section className="space-y-0.5" data-rail-labels="">
-            <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-medium text-faint">
+            <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-medium text-muted-foreground">
               <span>{entitiesText.labels}</span>
               {selectedLabels.length > 0 && (
                 <button
@@ -355,7 +388,7 @@ export function DirectoryRail({
                   <span className="min-w-0 truncate">
                     <TagPill label={item.label} />
                   </span>
-                  <span className="shrink-0 font-mono text-[11px] text-faint tabular">{item.count}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">{item.count}</span>
                 </button>
               );
             })}
@@ -372,7 +405,7 @@ export function DirectoryRail({
                   <span className="min-w-0 truncate">
                     <TagPill label={label} />
                   </span>
-                  <span className="shrink-0 font-mono text-[11px] text-faint tabular">0</span>
+                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">0</span>
                 </button>
               ))}
             {labels.length > 10 && (

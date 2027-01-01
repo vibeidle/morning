@@ -636,4 +636,117 @@ describe("MarkdownEditor formatting shortcuts, link popover, and document Cmd+F 
       cache.clear();
     }
   });
+
+  it("mounts inline mention portal hosts with align-middle h-5 leading-none without baseline or top offset", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      const { container } = render(
+        <QueryClientProvider client={cache}>
+          <EvidencePeekProvider>
+            <DocumentEditor
+              initial={{
+                id: "doc_mention_align",
+                path: "/Notes/MentionAlign.md",
+                kind: "document",
+                etag: "e1",
+                content:
+                  "参考 [规格](morning://files/doc_1) 与 [客户表](morning://files/tbl_1) 并联系 [林疏影](morning://channels/ch_1/contacts/u_1)。\n",
+                links: [],
+                refs: {
+                  files: {
+                    doc_1: { path: "/Notes/Spec.md", kind: "document" },
+                    tbl_1: { path: "/Data/Customers.data", kind: "table" },
+                  },
+                  identities: {
+                    "morning://channels/ch_1/contacts/u_1": {
+                      kind: "contact",
+                      name: "林疏影",
+                      channelID: "ch_1",
+                      sourceID: "u_1",
+                    },
+                  },
+                },
+              }}
+              navigate={() => {}}
+              renderHeader={() => <div data-testid="doc-header" />}
+            />
+          </EvidencePeekProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelectorAll("[data-mention-portal]").length).toBeGreaterThanOrEqual(3);
+      });
+
+      const portals = Array.from(container.querySelectorAll<HTMLElement>("[data-mention-portal]"));
+      for (const portal of portals) {
+        expect(portal.className).toContain("inline-flex");
+        expect(portal.className).toContain("h-5");
+        expect(portal.className).toContain("items-center");
+        expect(portal.className).toContain("align-middle");
+        expect(portal.className).toContain("leading-none");
+        expect(portal.className).not.toContain("align-baseline");
+        expect(portal.className).not.toContain("align-[-0.32em]");
+        expect(portal.className).not.toContain("top-");
+      }
+      expect(container.querySelector('[data-mention-kind="file"]')).not.toBeNull();
+      expect(container.querySelector('[data-mention-kind="identity"]')).not.toBeNull();
+    } finally {
+      cache.clear();
+    }
+  });
+
+  it("linkifies bare view/library/upload morning:// URIs in MarkdownEditor and opens /files/ uploads natively without SPA navigate", async () => {
+    const navigate = vi.fn();
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      const { container } = render(
+        <QueryClientProvider client={cache}>
+          <RefsProvider refs={{}}>
+            <EvidencePeekProvider>
+              <MarkdownEditor
+                value={[
+                  "Bare view morning://tables/tbl_1/views/v1 and path morning://library?path=%2FNotes%2FA.md",
+                  "",
+                  "Bare upload morning://uploads/file_bare and link [附件](morning://uploads/file_md)",
+                ].join("\n")}
+                onChange={() => {}}
+                onBlur={() => {}}
+                onSource={() => {}}
+                navigate={navigate}
+                resolveLink={(href) => libraryLink(href)}
+              />
+            </EvidencePeekProvider>
+          </RefsProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelectorAll('a[data-bare-morning-uri="true"]').length).toBe(3);
+      });
+
+      const bareLinks = Array.from(container.querySelectorAll<HTMLAnchorElement>('a[data-bare-morning-uri="true"]'));
+      expect(bareLinks.map((a) => a.getAttribute("href"))).toEqual([
+        "/library?nodeID=tbl_1&view=v1",
+        "/library?path=%2FNotes%2FA.md",
+        "/files/file_bare",
+      ]);
+
+      fireEvent.click(bareLinks[0], { button: 0 });
+      expect(navigate).toHaveBeenCalledWith("/library?nodeID=tbl_1&view=v1");
+
+      fireEvent.click(bareLinks[2], { button: 0 });
+      expect(openSpy).toHaveBeenCalledWith("/files/file_bare", "_blank", "noopener,noreferrer");
+      expect(navigate).not.toHaveBeenCalledWith("/files/file_bare");
+
+      const mdUploadLink = container.querySelector<HTMLAnchorElement>('a[data-document-link="morning://uploads/file_md"]');
+      expect(mdUploadLink).not.toBeNull();
+      fireEvent.click(mdUploadLink!, { button: 0, metaKey: true });
+      expect(openSpy).toHaveBeenCalledWith("/files/file_md", "_blank", "noopener,noreferrer");
+      expect(navigate).not.toHaveBeenCalledWith("/files/file_md");
+    } finally {
+      cache.clear();
+    }
+  });
 });

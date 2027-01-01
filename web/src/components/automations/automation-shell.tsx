@@ -90,7 +90,7 @@ export function useDetailEscapeBack(onBack: () => void, enabled = true) {
   }, [enabled]);
 }
 
-/** RailSection groups vertical filter items inside the 216px DirectoryRail. */
+/** RailSection groups vertical filter items inside the 228px DirectoryRail. */
 export function RailSection({
   title,
   children,
@@ -108,7 +108,7 @@ export function RailSection({
   );
 }
 
-/** RailItem renders a single 28px (h-7) vertical filter row inside the 216px DirectoryRail. */
+/** RailItem renders a single 28px (h-7) vertical filter row inside the 228px DirectoryRail. */
 export function RailItem({
   label,
   icon,
@@ -136,13 +136,13 @@ export function RailItem({
       title={title}
       onClick={onClick}
       className={cn(
-        "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
         active
           ? "sidebar-active font-medium text-foreground"
           : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
       )}
     >
-      {icon && <span className="inline-flex shrink-0 items-center justify-center">{icon}</span>}
+      {icon && <span className="inline-flex size-4 shrink-0 items-center justify-center">{icon}</span>}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {showCount && (
         countTone === "warning" ? (
@@ -172,7 +172,7 @@ export interface AutomationWorkbenchLayoutProps {
   headerBreadcrumb?: HeaderProps["breadcrumb"];
   headerActions?: HeaderProps["status"];
   headerMore?: HeaderProps["more"];
-  /** Pure vertical filter sections rendered below the 5 workbench views inside the 216px rail (ignored in create mode). */
+  /** Pure vertical filter sections rendered below the 6 workbench views inside the 228px rail (ignored in create mode). */
   filterSections?: ReactNode;
   children: ReactNode;
 }
@@ -196,7 +196,7 @@ const PRIMARY_VIEWS: {
 /**
  * AutomationWorkbenchLayout renders the two-layer automation workbench shell (SPEC §5.1):
  * - Full-width 44px PageHeader WITHOUT tabs (subnav toggle on the left, breadcrumb/title, stepper/actions on the right)
- * - Below the 44px header, a collapsible 216px pure-filter DirectoryRail (overlay drawer on <960px anchored at inset-y-0)
+ * - Below the 44px header, a collapsible 228px pure-filter DirectoryRail (overlay drawer on <960px anchored at inset-y-0)
  *   with two segments: primary workbench views and current-view vertical filter sections.
  * - Flexible right main library rendering either a full-width list table, full-page detail, or dedicated create form.
  */
@@ -389,13 +389,15 @@ export function AutomationWorkbenchLayout({
                 onClick={isDrawer ? closeDrawer : undefined}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex h-7 items-center gap-2 rounded-control px-2 text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "flex h-7 items-center gap-2 rounded-control px-2 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   active
                     ? "sidebar-active font-medium text-foreground"
                     : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
                 )}
               >
-                <Icon aria-hidden className="size-[15px] shrink-0" />
+                <span className="inline-flex size-4 shrink-0 items-center justify-center opacity-80">
+                  <Icon aria-hidden className="size-3.5 shrink-0" />
+                </span>
                 <span className="min-w-0 flex-1 truncate">{workbenchText[item.labelKey]}</span>
                 {renderPrimaryBadge(item.id, active)}
               </Link>
@@ -438,7 +440,7 @@ export function AutomationWorkbenchLayout({
           <aside
             aria-label={workbenchText.shellNavAria}
             data-automation-subnav=""
-            className="hidden min-[960px]:flex w-[216px] shrink-0 flex-col overflow-hidden border-r border-border-subtle bg-sidebar text-sidebar-foreground"
+            className="hidden min-[960px]:flex w-subnav shrink-0 flex-col overflow-hidden border-r border-border-subtle bg-sidebar text-sidebar-foreground"
           >
             {renderSidebarBody(false)}
           </aside>
@@ -458,7 +460,7 @@ export function AutomationWorkbenchLayout({
               aria-modal="true"
               aria-label={workbenchText.shellNavAria}
               data-automation-subnav-drawer=""
-              className="absolute inset-y-0 left-0 z-40 flex w-[216px] max-w-[85vw] flex-col overflow-hidden border-r border-border-subtle bg-sidebar text-sidebar-foreground shadow-peek min-[960px]:hidden"
+              className="absolute inset-y-0 left-0 z-40 flex w-subnav max-w-[85vw] flex-col overflow-hidden border-r border-border-subtle bg-sidebar text-sidebar-foreground shadow-peek min-[960px]:hidden"
             >
               {renderSidebarBody(true)}
             </aside>

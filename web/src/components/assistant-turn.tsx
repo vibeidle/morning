@@ -13,7 +13,8 @@ import { parseRouterTarget, libraryLink } from "@/lib/library";
 import { MediaView } from "@/components/conversation/media/media-view";
 import { Button } from "@/components/ui/button";
 import { Badge, LoadError } from "@/components/ui/display";
-import { client, unwrap, type Message, type Page, type Submessage, type SubmessagePage } from "@/lib/api";
+import { client, unwrap, type Bot, type Message, type Page, type Submessage, type SubmessagePage } from "@/lib/api";
+import { useBots } from "@/lib/bots";
 import { isActiveStatus as isActiveRunStatus, runDetailQuery, runKeys } from "@/lib/runs";
 import { useEvents } from "@/lib/events";
 import { refreshLive } from "@/lib/live-cache";
@@ -60,10 +61,12 @@ function Answer({ text }: { text: string }) {
   );
 }
 
-function renderUserContent(content: string): ReactNode {
-  if (!content.includes("@[")) return content;
-  const segments = parsePromptSegments(content);
-  if (!segments.some((seg) => seg.type === "mention")) return content;
+function renderUserContent(
+  content: string,
+  segments: ReturnType<typeof parsePromptSegments> | null,
+  botsByID?: Map<string, Bot>,
+): ReactNode {
+  if (!segments || !segments.some((seg) => seg.type === "mention")) return content;
   return segments.map((seg, index) => {
     if (seg.type === "text") return seg.text;
     if (seg.attrs.kind === "contact" || seg.attrs.kind === "group") {
@@ -82,6 +85,7 @@ function renderUserContent(content: string): ReactNode {
     if (seg.attrs.kind === "bot") {
       const href = libraryLink(seg.attrs.uri);
       const target = href ? parseRouterTarget(href) : null;
+      const matchedBot = seg.attrs.sourceID ? botsByID?.get(seg.attrs.sourceID) : undefined;
       const pillClass =
         "mx-0.5 inline-flex items-center gap-1 rounded-full border border-border/80 bg-background/80 px-1.5 py-0.5 align-middle text-xs font-medium leading-4 text-foreground transition-colors hover:bg-accent";
       if (target) {
@@ -94,14 +98,26 @@ function renderUserContent(content: string): ReactNode {
             data-mention-bot={seg.attrs.sourceID}
             className={pillClass}
           >
-            <BotAvatar name={seg.attrs.label} size="xs" />
+            <BotAvatar
+              id={matchedBot?.id || seg.attrs.sourceID}
+              avatar={matchedBot?.avatar}
+              name={seg.attrs.label}
+              disabled={matchedBot ? !matchedBot.enabled : false}
+              size="xs"
+            />
             <span className="max-w-[160px] truncate">{seg.attrs.label}</span>
           </Link>
         );
       }
       return (
         <span key={`${seg.attrs.uri}:${index}`} data-mention-bot={seg.attrs.sourceID} className={pillClass}>
-          <BotAvatar name={seg.attrs.label} size="xs" />
+          <BotAvatar
+            id={matchedBot?.id || seg.attrs.sourceID}
+            avatar={matchedBot?.avatar}
+            name={seg.attrs.label}
+            disabled={matchedBot ? !matchedBot.enabled : false}
+            size="xs"
+          />
           <span className="max-w-[160px] truncate">{seg.attrs.label}</span>
         </span>
       );
@@ -124,6 +140,19 @@ function renderUserContent(content: string): ReactNode {
 
 /** UserBubble is the viewer's input on the right; pending marks an optimistic, unsaved message. */
 export function UserBubble({ message, pending = false, label }: { message: Pick<Message, "content" | "media"> & Partial<Pick<Message, "status" | "time">>; pending?: boolean; label?: string }) {
+  const segments = useMemo(
+    () => (message.content?.includes("@[") ? parsePromptSegments(message.content) : null),
+    [message.content],
+  );
+  const hasBotMentions = useMemo(
+    () => Boolean(segments?.some((seg) => seg.type === "mention" && seg.attrs.kind === "bot")),
+    [segments],
+  );
+  const botsQuery = useBots(hasBotMentions);
+  const botsByID = useMemo(
+    () => (botsQuery.data ? new Map(botsQuery.data.map((bot) => [bot.id, bot])) : undefined),
+    [botsQuery.data],
+  );
   const time = formatDateTime(message.time).split(" ")[1];
   return (
     <div className="group flex flex-col items-end gap-1 px-4">
@@ -136,7 +165,7 @@ export function UserBubble({ message, pending = false, label }: { message: Pick<
             pending && "opacity-70",
           )}
         >
-          {renderUserContent(message.content)}
+          {renderUserContent(message.content, segments, botsByID)}
         </div>
       )}
       {message.media?.map((media, index) => <MediaView key={`${media.url}:${index}`} media={media} />)}

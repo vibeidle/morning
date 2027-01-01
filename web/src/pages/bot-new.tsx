@@ -14,6 +14,7 @@ import {
 } from "@/components/automations/guided-form";
 import { DetailBackBreadcrumb } from "@/components/automations/workbench-ui";
 import { BotAvatar } from "@/components/bots/bot-avatar";
+import { BotAvatarPicker } from "@/components/bots/bot-avatar-picker";
 import { MCPBindingEditor } from "@/components/mcp/binding-editor";
 import { PromptInput } from "@/components/prompt-input";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,7 @@ import {
   botSoulPath,
   formatBotSoulDisplayPath,
 } from "@/lib/bots";
+import { formatBotAvatarPreset, randomBotAvatarPreset } from "@/lib/bot-avatar";
 import { isBindableMCPServer, mcpKeys, mcpServersQuery } from "@/lib/mcp";
 import { formatPromptPlainText } from "@/lib/prompt-mentions";
 import { modShortcut } from "@/lib/platform";
@@ -83,6 +85,8 @@ export default function BotNewPage() {
   const queryClient = useQueryClient();
 
   const [name, setName] = useState("");
+  const [initialAvatar] = useState(() => formatBotAvatarPreset(randomBotAvatarPreset()));
+  const [avatar, setAvatar] = useState(initialAvatar);
   const [intro, setIntro] = useState("");
   const [mcpBindings, setMcpBindings] = useState<MCPBinding[]>([]);
   const [mcpValidationTriggered, setMcpValidationTriggered] = useState(false);
@@ -106,7 +110,7 @@ export default function BotNewPage() {
     ? matchedRole.rules()
     : [botsText.soulDefaultRule1, botsText.soulDefaultRule2, botsText.soulDefaultRule3];
 
-  const dirty = !createdBot && Boolean(trimmedName || trimmedIntro || mcpBindings.length > 0);
+  const dirty = !createdBot && Boolean(trimmedName || trimmedIntro || mcpBindings.length > 0 || avatar !== initialAvatar);
   const leaveGuard = useDirtyLeaveGuard(dirty);
 
   const mcpErrorByServerID = useMemo(() => {
@@ -131,6 +135,7 @@ export default function BotNewPage() {
         client.POST("/api/v1/bots", {
           body: {
             name: trimmedName,
+            avatar,
             soul,
             ...(normalizedBindings.length > 0 ? { mcpBindings: normalizedBindings } : {}),
           },
@@ -230,7 +235,7 @@ export default function BotNewPage() {
         {createdBot ? (
           <GuidedSuccessPanel
             ariaLabel={botsText.doneAria}
-            icon={<BotAvatar name={createdBot.name} size="lg" />}
+            icon={<BotAvatar id={createdBot.id} avatar={createdBot.avatar || avatar} name={createdBot.name} size="lg" />}
             title={formatMessage(botsText.doneTitle, { name: createdBot.name })}
             description={formatMessage(botsText.doneDesc, {
               path: formatBotSoulDisplayPath(botSoulPath(createdBot)),
@@ -270,13 +275,16 @@ export default function BotNewPage() {
                     </span>
                   </div>
                   <div className="grid max-h-[420px] min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 overflow-y-auto px-3.5 py-3 text-xs leading-relaxed">
-                    <div
-                      className={cn(
-                        "min-w-0 wrap-anywhere text-sm font-bold",
-                        trimmedName ? "text-foreground" : "text-faint",
-                      )}
-                    >
-                      # {trimmedName || botsText.previewUnnamed}
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <BotAvatar avatar={avatar} name={trimmedName} size="md" />
+                      <div
+                        className={cn(
+                          "min-w-0 wrap-anywhere text-sm font-bold",
+                          trimmedName ? "text-foreground" : "text-faint",
+                        )}
+                      >
+                        # {trimmedName || botsText.previewUnnamed}
+                      </div>
                     </div>
                     {trimmedIntro ? (
                       <p className="min-w-0 whitespace-pre-line wrap-anywhere text-foreground/90">{formatPromptPlainText(trimmedIntro)}</p>
@@ -339,7 +347,7 @@ export default function BotNewPage() {
             >
               <div className="flex items-start gap-4">
                 <span data-bot-avatar-preview="">
-                  <BotAvatar name={trimmedName} fallback="?" size="lg" />
+                  <BotAvatarPicker name={trimmedName} value={avatar} onChange={setAvatar} />
                 </span>
                 <div className="grid min-w-0 flex-1 gap-4">
                   <Field

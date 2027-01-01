@@ -82,10 +82,11 @@ export function useChatTurnCoordinator(portsRef: RefObject<ChatTurnCoordinatorPo
 
 export const chatKeys = {
   sessionsPrefix: () => ["chat-sessions"] as const,
-  generalSessions: () => ["chat-sessions", "general"] as const,
-  botSessions: (botID: string) => ["chat-sessions", "bot", botID] as const,
+  mixedSessions: () => ["chat-sessions", "mixed"] as const,
   searchSessions: (keyword: string) => ["chat-sessions", "search", keyword] as const,
-  sessions: (keyword = "") => (keyword ? (["chat-sessions", "search", keyword] as const) : (["chat-sessions", "general"] as const)),
+  botRecentPrefix: () => ["chat-sessions-recent"] as const,
+  botRecentSessions: (botID: string) => ["chat-sessions-recent", botID] as const,
+  sessions: (keyword = "") => (keyword ? (["chat-sessions", "search", keyword] as const) : (["chat-sessions", "mixed"] as const)),
   messages: (sessionID: string) => ["chat-messages", sessionID] as const,
   library: (sessionID: string | undefined) => ["chat-library", sessionID] as const,
   config: () => ["chat-config"] as const,
@@ -106,6 +107,23 @@ export function useChatSession(sessionID?: string) {
     queryKey: chatKeys.library(sessionID),
     enabled: !!sessionID,
     queryFn: () => unwrap<Schemas["http.ChatSessionResp"]>(client.GET("/api/v1/chat/sessions/{sessionID}", { params: { path: { sessionID: sessionID! } } })),
+  });
+}
+
+/** useBotRecentSessions loads up to 5 recent conversations for a Bot welcome screen. */
+export function useBotRecentSessions(botID?: string, enabled = true) {
+  return useQuery({
+    queryKey: chatKeys.botRecentSessions(botID ?? ""),
+    enabled: Boolean(botID && enabled),
+    queryFn: async ({ signal }) => {
+      const page = await unwrap<Page<Schemas["http.ChatSessionResp"]>>(
+        client.GET("/api/v1/chat/sessions", {
+          params: { query: { botID: botID!, limit: 5 } },
+          signal,
+        }),
+      );
+      return page.items ?? [];
+    },
   });
 }
 

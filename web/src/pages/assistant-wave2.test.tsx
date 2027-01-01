@@ -9,6 +9,7 @@ import { chatKeys } from "@/lib/chat-session";
 import type { ChatSessionItem } from "@/components/chat-history-sidebar";
 import { events, type CloudEvent } from "@/lib/events";
 import { assistantText } from "@/locales/assistant";
+import { formatMessage } from "@/locales/format-message";
 import { chooseLocale } from "@/locales/locale-state";
 import { shared } from "@/locales/shared";
 import { shellText } from "@/locales/library";
@@ -50,7 +51,7 @@ const listeners = new Set<(event: CloudEvent) => void>();
 beforeEach(() => {
   chooseLocale("zh-Hans");
   listeners.clear();
-  localStorage.removeItem("morning-chat-history-open");
+  localStorage.setItem("morning-chat-history-open", "true");
   vi.spyOn(events, "subscribe").mockImplementation((fn) => {
     listeners.add(fn);
     return () => {
@@ -269,20 +270,25 @@ it("shows write status unknown in Side Peek Receipts tab when write evidence is 
   expect(await within(peek).findByText(assistantText.writeStatusUnknown)).toBeTruthy();
 });
 
-it("splits Agents and General sidebar queries, supports Bot expand/new-chat/disabled state, and merges search with Bot avatar", async () => {
+it("renders Plan B sidebar: direct New conversation + inline Esc search, top-4 active Bots prioritizing enabled over disabled, mixed timeline, Bot welcome recent 5 sessions, and unified header breadcrumb", async () => {
   const sessionCalls: Array<Record<string, unknown>> = [];
   const bots = [
-    { id: "bot_a", slug: "sales", name: "销售顾问", avatar: "emerald", enabled: true },
-    { id: "bot_b", slug: "legacy", name: "归档助手", avatar: "slate", enabled: false },
+    { id: "bot_1", slug: "ops", name: "巡检助手", avatar: "preset:owl/mint", enabled: true },
+    { id: "bot_2", slug: "sales", name: "销售顾问", avatar: "preset:fox/sky", enabled: true, description: "跟进重点客户报价" },
+    { id: "bot_3", slug: "docs", name: "文档整理", avatar: "preset:cat/peach", enabled: true },
+    { id: "bot_4", slug: "hr", name: "招聘助手", avatar: "preset:bear/sand", enabled: true },
+    { id: "bot_5", slug: "finance", name: "财务助手", avatar: "preset:duck/rose", enabled: true },
+    { id: "bot_disabled", slug: "legacy", name: "归档助手", avatar: "preset:robot/slate", enabled: false },
   ];
-  const generalSessions: ChatSessionItem[] = [
-    { id: "sess_gen_1", name: "日常整理", content: "整理周报", lastMessageTime: "2026-12-20T08:00:00Z" },
+  const mixedSessions: ChatSessionItem[] = [
+    { id: "sess_bot_2", botID: "bot_2", name: "Q4 报价复盘", content: "查报价", lastMessageTime: "2026-12-20T10:00:00Z", running: true },
+    { id: "sess_gen_1", name: "日常整理", content: "整理周报", lastMessageTime: "2026-12-20T09:00:00Z" },
+    { id: "sess_bot_5", botID: "bot_5", name: "月度报销核对", content: "核对发票", lastMessageTime: "2026-12-20T08:00:00Z" },
+    { id: "sess_bot_dis", botID: "bot_disabled", name: "历史归档记录", content: "归档", lastMessageTime: "2026-12-20T11:00:00Z" },
   ];
-  const botASessions: ChatSessionItem[] = [
-    { id: "sess_bot_a1", botID: "bot_a", name: "Q4 报价复盘", content: "查报价", lastMessageTime: "2026-12-20T09:00:00Z" },
-  ];
-  const botBSessions: ChatSessionItem[] = [
-    { id: "sess_bot_b1", botID: "bot_b", name: "历史归档记录", content: "归档", lastMessageTime: "2026-12-19T09:00:00Z" },
+  const bot2Recent: ChatSessionItem[] = [
+    mixedSessions[0],
+    { id: "sess_bot_2_old", botID: "bot_2", name: "Q3 报价回溯", content: "回溯", lastMessageTime: "2026-12-19T12:00:00Z" },
   ];
 
   vi.spyOn(client, "GET").mockImplementation((async (path: string, opts?: { params?: { path?: Record<string, string>; query?: Record<string, unknown> } }) => {
@@ -297,14 +303,13 @@ it("splits Agents and General sidebar queries, supports Bot expand/new-chat/disa
     if (path === "/api/v1/chat/sessions") {
       const q = opts?.params?.query ?? {};
       sessionCalls.push(q);
-      if (q.keyword) return ok({ items: [botASessions[0], generalSessions[0]], pagination: {} });
-      if (q.botID === "bot_a") return ok({ items: botASessions, pagination: {} });
-      if (q.botID === "bot_b") return ok({ items: botBSessions, pagination: {} });
-      if (q.general === true) return ok({ items: generalSessions, pagination: {} });
-      return ok({ items: [], pagination: {} });
+      if (q.keyword) return ok({ items: [mixedSessions[0], mixedSessions[1]], pagination: {} });
+      if (q.botID === "bot_2") return ok({ items: bot2Recent, pagination: {} });
+      return ok({ items: mixedSessions, pagination: {} });
     }
     if (path === "/api/v1/chat/sessions/{sessionID}") {
-      return ok(botASessions[0]);
+      const id = opts?.params?.path?.sessionID;
+      return ok(mixedSessions.find((s) => s.id === id) ?? mixedSessions[0]);
     }
     if (path.endsWith("/messages") || path.endsWith("/questions") || path.endsWith("/approvals")) {
       return ok({ items: [], pagination: {} });
@@ -312,45 +317,99 @@ it("splits Agents and General sidebar queries, supports Bot expand/new-chat/disa
     throw Error(`Unexpected GET ${path}`);
   }) as never);
 
-  const { queryClient, router } = setup("/assistant/sess_bot_a1");
+  const { queryClient, router } = setup("/assistant/sess_bot_2");
   try {
-    expect(await screen.findByRole("link", { name: /Q4 报价复盘/ })).toBeTruthy();
-    expect(await screen.findByRole("link", { name: /日常整理/ })).toBeTruthy();
-    expect(sessionCalls).toContainEqual(expect.objectContaining({ general: true, limit: 100 }));
-    expect(sessionCalls).toContainEqual(expect.objectContaining({ botID: "bot_a", limit: 20 }));
+    const aside = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("aside");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const runningRow = await within(aside).findByRole("link", { name: /Q4 报价复盘/ });
+    expect(runningRow.textContent).toContain(assistantText.replying);
+    expect(await within(aside).findByRole("link", { name: /日常整理/ })).toBeTruthy();
+    expect(sessionCalls.some((q) => q.limit === 100 && q.general === undefined && q.botID === undefined)).toBe(true);
 
-    const botARow = document.querySelector<HTMLElement>('[data-agent-bot-row="bot_a"]')!;
-    const botANew = within(botARow).getByRole("link", { name: /销售顾问/ });
-    expect(botANew.getAttribute("href")).toBe("/assistant?botID=bot_a");
+    const visibleBotRows = Array.from(document.querySelectorAll<HTMLElement>("[data-agent-bot-row]")).map((el) =>
+      el.getAttribute("data-agent-bot-row"),
+    );
+    expect(visibleBotRows).toEqual(["bot_2", "bot_5", "bot_1", "bot_3"]);
+    expect(visibleBotRows).not.toContain("bot_disabled");
 
-    const botBRow = document.querySelector<HTMLElement>('[data-agent-bot-row="bot_b"]')!;
-    expect(within(botBRow).queryByRole("link")).toBeNull();
-    expect(botBRow.textContent).toContain("归档助手");
-    fireEvent.click(within(botBRow).getByRole("button", { name: /归档助手/ }));
-    expect(await screen.findByRole("link", { name: /历史归档记录/ })).toBeTruthy();
-    expect(router.state.location.pathname).toBe("/assistant/sess_bot_a1");
-    expect(sessionCalls).toContainEqual(expect.objectContaining({ botID: "bot_b", limit: 20 }));
+    const toggleBotsBtn = screen.getByRole("button", { name: "全部 6 个 Bot" });
+    fireEvent.click(toggleBotsBtn);
+    const allBotRows = Array.from(document.querySelectorAll<HTMLElement>("[data-agent-bot-row]")).map((el) =>
+      el.getAttribute("data-agent-bot-row"),
+    );
+    expect(allBotRows).toEqual(["bot_2", "bot_5", "bot_1", "bot_3", "bot_4", "bot_disabled"]);
+    expect(document.querySelector('[data-agent-bot-row="bot_disabled"]')?.textContent).toContain(assistantText.botDisabledStatus);
 
-    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
     const header = screen.getByRole("region", { name: shellText("ShellPageHeader") });
-    const headerNew = await within(header).findByRole("link", { name: /销售顾问/ });
-    expect(headerNew.getAttribute("href")).toBe("/assistant?botID=bot_a");
+    const breadcrumbNav = within(header).getByRole("navigation");
+    expect(within(breadcrumbNav).getByRole("link", { name: shellText("ShellChat") }).getAttribute("href")).toBe("/assistant");
+    expect(within(breadcrumbNav).getByRole("link", { name: /销售顾问/ }).getAttribute("href")).toBe("/assistant?botID=bot_2");
+    expect(breadcrumbNav.querySelector('[data-bot-avatar="销售顾问"]')?.getAttribute("data-bot-avatar-preset")).toBe("fox/sky");
 
-    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
+    fireEvent.click(document.querySelector<HTMLElement>('[data-agent-bot-row="bot_2"]')!);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/assistant");
+      expect(router.state.location.searchStr).toContain("botID=bot_2");
+    });
+    expect(document.querySelector('[data-agent-bot-row="bot_2"]')?.className).toContain("sidebar-active");
+
+    const recentSection = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[data-bot-recent-sessions]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(within(recentSection).getByRole("link", { name: /Q3 报价回溯/ })).toBeTruthy();
+    expect(sessionCalls.some((q) => q.botID === "bot_2" && q.limit === 5)).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: assistantText.searchSessions }));
     const searchInput = await screen.findByPlaceholderText(assistantText.searchConversations);
     fireEvent.change(searchInput, { target: { value: "复盘" } });
     await waitFor(() =>
       expect(sessionCalls.some((q) => q.keyword === "复盘" && q.botID === undefined && q.general === undefined)).toBe(true),
     );
-    expect(await screen.findByRole("link", { name: /Q4 报价复盘/ })).toBeTruthy();
+    expect(await within(aside).findByRole("link", { name: /Q4 报价复盘/ })).toBeTruthy();
+
+    fireEvent.keyDown(searchInput, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByPlaceholderText(assistantText.searchConversations)).toBeNull());
+    expect(document.querySelector("[data-chat-top-row]")).not.toBeNull();
+
+    fireEvent.click(within(breadcrumbNav).getByRole("link", { name: shellText("ShellChat") }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/assistant");
+      expect(router.state.location.searchStr).toBe("");
+    });
   } finally {
     queryClient.clear();
   }
 });
 
-it("handles page-level session.updated when sidebar is truly collapsed, patching title+suggestion and invalidating all session partitions on unknown ID", async () => {
+it("hides Bots section in Chat sidebar when no Bots exist", async () => {
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/bots") return ok({ items: [] });
+    if (path === "/api/v1/chat/config") return ok({ modelID: "", reasoning: "", recentMessages: 20, maxSteps: 32, timeoutSeconds: 1800 });
+    if (path === "/api/v1/models" || path === "/api/v1/skills") return ok({ items: [], pagination: {} });
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" });
+    if (path === "/api/v1/chat/sessions") {
+      return ok({ items: [{ id: "sess_only", name: "纯直接对话", content: "hello", lastMessageTime: "2026-12-20T09:00:00Z" }], pagination: {} });
+    }
+    return ok({ items: [], pagination: {} });
+  }) as never);
+
+  const { queryClient } = setup("/assistant");
+  try {
+    expect(await screen.findByRole("link", { name: /纯直接对话/ })).toBeTruthy();
+    expect(document.querySelector("[data-agents-section]")).toBeNull();
+  } finally {
+    queryClient.clear();
+  }
+});
+
+it("handles page-level session.updated when sidebar is truly collapsed, patching title+suggestion and invalidating mixed session cache on unknown ID", async () => {
   const sessionCalls: Array<Record<string, unknown>> = [];
-  const bots = [{ id: "bot_a", slug: "sales", name: "销售顾问", avatar: "emerald", enabled: true }];
+  const bots = [{ id: "bot_a", slug: "sales", name: "销售顾问", avatar: "preset:fox/sky", enabled: true }];
 
   vi.spyOn(client, "GET").mockImplementation((async (path: string, opts?: { params?: { query?: Record<string, unknown> } }) => {
     if (path === "/api/v1/bots") return ok({ items: bots });
@@ -360,8 +419,13 @@ it("handles page-level session.updated when sidebar is truly collapsed, patching
     if (path === "/api/v1/chat/sessions") {
       const q = opts?.params?.query ?? {};
       sessionCalls.push(q);
-      if (q.botID === "bot_a") return ok({ items: [{ id: "sess_b1", botID: "bot_a", name: "Bot 旧会话", content: "hi" }], pagination: {} });
-      return ok({ items: [{ id: "sess_live_title", name: "", content: "帮我整理客户回访" }], pagination: {} });
+      return ok({
+        items: [
+          { id: "sess_live_title", name: "", content: "帮我整理客户回访" },
+          { id: "sess_b1", botID: "bot_a", name: "Bot 旧会话", content: "hi" },
+        ],
+        pagination: {},
+      });
     }
     if (path === "/api/v1/chat/sessions/{sessionID}") {
       return ok({ id: "sess_live_title", name: "", content: "帮我整理客户回访", running: false });
@@ -379,10 +443,8 @@ it("handles page-level session.updated when sidebar is truly collapsed, patching
   const { queryClient } = setup("/assistant/sess_live_title");
   try {
     await screen.findByText("帮我整理客户回访", { selector: "div" });
-    fireEvent.click(within(document.querySelector<HTMLElement>('[data-agent-bot-row="bot_a"]')!).getByRole("button", { name: /销售顾问/ }));
     await screen.findByRole("link", { name: /Bot 旧会话/ });
-    expect(queryClient.getQueryData(chatKeys.generalSessions())).toBeTruthy();
-    expect(queryClient.getQueryData(chatKeys.botSessions("bot_a"))).toBeTruthy();
+    expect(queryClient.getQueryData(chatKeys.mixedSessions())).toBeTruthy();
 
     fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(document.querySelector("aside")).toBeNull());
@@ -419,8 +481,7 @@ it("handles page-level session.updated when sidebar is truly collapsed, patching
       );
     });
     const invalidatedKeys = invalidateSpy.mock.calls.map(([filter]) => JSON.stringify((filter as { queryKey?: unknown[] })?.queryKey));
-    expect(invalidatedKeys).toContain(JSON.stringify(chatKeys.generalSessions()));
-    expect(invalidatedKeys).toContain(JSON.stringify(chatKeys.botSessions("bot_a")));
+    expect(invalidatedKeys).toContain(JSON.stringify(chatKeys.mixedSessions()));
 
     const beforeReopen = sessionCalls.length;
     fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
@@ -807,7 +868,7 @@ it("keeps manual rename draft intact when session.updated arrives mid-edit (M11)
   }
 });
 
-it("highlights deep-linked 21st Bot session without duplicates, hides disabled Bot +, and reacts to bot.updated while sidebar is collapsed (M12)", async () => {
+it("highlights deep-linked 21st Bot session without duplicates in mixed timeline, hides disabled Bot new-chat action, and reacts to bot.updated while sidebar is collapsed (M12)", async () => {
   let botEnabled = true;
   const botSessionsPage1 = Array.from({ length: 20 }, (_, i) => ({
     id: `sess_bot_${i + 1}`,
@@ -818,18 +879,15 @@ it("highlights deep-linked 21st Bot session without duplicates, hides disabled B
   const session21 = { id: "sess_bot_21", botID: "bot_deep", name: "第 21 条老会话", content: "old msg" };
 
   vi.spyOn(client, "GET").mockImplementation((async (path: string, opts?: { params?: { query?: Record<string, unknown> } }) => {
-    if (path === "/api/v1/bots") return ok({ items: [{ id: "bot_deep", slug: "deep", name: "深链助手", avatar: "blue", enabled: botEnabled }] });
-    if (path === "/api/v1/bots/{botID}") return ok({ id: "bot_deep", slug: "deep", name: "深链助手", avatar: "blue", enabled: botEnabled });
+    if (path === "/api/v1/bots") return ok({ items: [{ id: "bot_deep", slug: "deep", name: "深链助手", avatar: "preset:owl/sky", enabled: botEnabled }] });
+    if (path === "/api/v1/bots/{botID}") return ok({ id: "bot_deep", slug: "deep", name: "深链助手", avatar: "preset:owl/sky", enabled: botEnabled });
     if (path === "/api/v1/chat/config") return ok({ modelID: "", reasoning: "", recentMessages: 20, maxSteps: 32, timeoutSeconds: 1800 });
     if (path === "/api/v1/models" || path === "/api/v1/skills") return ok({ items: [], pagination: {} });
     if (path === "/api/v1/settings") return ok({ defaultModelID: "" });
     if (path === "/api/v1/chat/sessions") {
       const q = opts?.params?.query ?? {};
-      if (q.botID === "bot_deep") {
-        if (q.after === "cur_20") return ok({ items: [session21], pagination: { has_more_after: false } });
-        return ok({ items: botSessionsPage1, pagination: { has_more_after: true, after_cursor: "cur_20" } });
-      }
-      return ok({ items: [], pagination: {} });
+      if (q.after === "cur_20") return ok({ items: [session21], pagination: { has_more_after: false } });
+      return ok({ items: botSessionsPage1, pagination: { has_more_after: true, after_cursor: "cur_20" } });
     }
     if (path === "/api/v1/chat/sessions/{sessionID}") return ok(session21);
     if (path.endsWith("/messages") || path.endsWith("/questions") || path.endsWith("/approvals")) return ok({ items: [], pagination: {} });
@@ -841,9 +899,9 @@ it("highlights deep-linked 21st Bot session without duplicates, hides disabled B
     const deepLink = await screen.findByRole("link", { name: /第 21 条老会话/ });
     expect(deepLink.parentElement?.className).toContain("sidebar-active");
 
-    const botSection = document.querySelector<HTMLElement>('[data-agent-bot-row="bot_deep"]')!;
-    fireEvent.click(await within(botSection).findByRole("button", { name: assistantText.loadMore }));
-    await waitFor(() => expect(within(botSection).getAllByRole("link", { name: /第 21 条老会话/ })).toHaveLength(1));
+    const aside = document.querySelector<HTMLElement>("aside")!;
+    fireEvent.click(await within(aside).findByRole("button", { name: assistantText.loadMore }));
+    await waitFor(() => expect(within(aside).getAllByRole("link", { name: /第 21 条老会话/ })).toHaveLength(1));
 
     fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(document.querySelector("aside")).toBeNull());
@@ -862,8 +920,7 @@ it("highlights deep-linked 21st Bot session without duplicates, hides disabled B
 
     await screen.findByText(assistantText.botDisabledStatus);
     const header = screen.getByRole("region", { name: shellText("ShellPageHeader") });
-    const headerLinks = within(header).queryAllByRole("link");
-    expect(headerLinks.some((a) => (a.getAttribute("href") ?? "").includes("botID=bot_deep"))).toBe(false);
+    expect(within(header).queryByRole("link", { name: formatMessage(assistantText.newChatWithBot, { name: "深链助手" }) })).toBeNull();
   } finally {
     queryClient.clear();
   }
@@ -1150,4 +1207,302 @@ it("allows expanding and collapsing trace steps in ChatRunDetailsPeek with forma
   fireEvent.click(stepToggle);
   expect(stepToggle.getAttribute("aria-expanded")).toBe("false");
   expect(peek.querySelector("pre")).toBeNull();
+});
+
+it("M1: promotes existing session on newer message.created, refreshes mixed timeline on unknown session, and refreshes Bot recent 5 list when off-list Bot session activates", async () => {
+  const bots = [{ id: "bot_a", slug: "sales", name: "销售顾问", avatar: "preset:fox/sky", enabled: true }];
+  let mixedItems: ChatSessionItem[] = [
+    { id: "sess_top", name: "最新会话", content: "top", lastMessageTime: "2026-12-20T10:00:00Z" },
+    { id: "sess_older", botID: "bot_a", name: "旧 Bot 会话", content: "old", lastMessageTime: "2026-12-20T08:00:00Z" },
+  ];
+  let recentItems: ChatSessionItem[] = [
+    { id: "sess_recent_1", botID: "bot_a", name: "近期一", content: "r1", lastMessageTime: "2026-12-20T09:00:00Z" },
+  ];
+  let recentCalls = 0;
+
+  vi.spyOn(client, "GET").mockImplementation((async (path: string, opts?: { params?: { query?: Record<string, unknown> } }) => {
+    if (path === "/api/v1/bots") return ok({ items: bots });
+    if (path === "/api/v1/bots/{botID}") return ok(bots[0]);
+    if (path === "/api/v1/chat/config") return ok({ modelID: "", reasoning: "", recentMessages: 20, maxSteps: 32, timeoutSeconds: 1800 });
+    if (path === "/api/v1/models" || path === "/api/v1/skills") return ok({ items: [], pagination: {} });
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" });
+    if (path === "/api/v1/chat/sessions") {
+      const q = opts?.params?.query ?? {};
+      if (q.botID === "bot_a") {
+        recentCalls += 1;
+        return ok({ items: recentItems, pagination: {} });
+      }
+      return ok({ items: mixedItems, pagination: {} });
+    }
+    if (path.endsWith("/messages") || path.endsWith("/questions") || path.endsWith("/approvals")) return ok({ items: [], pagination: {} });
+    throw Error(`Unexpected GET ${path}`);
+  }) as never);
+
+  const { queryClient } = setup("/assistant?botID=bot_a");
+  try {
+    const aside = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("aside");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await within(aside).findByRole("link", { name: /最新会话/ });
+    await within(aside).findByRole("link", { name: /旧 Bot 会话/ });
+    await waitFor(() => expect(document.querySelector("[data-bot-recent-sessions]")?.textContent).toContain("近期一"));
+
+    const initialOrder = Array.from(aside.querySelectorAll<HTMLElement>("[data-chat-session-row]")).map((el) =>
+      el.getAttribute("data-chat-session-row"),
+    );
+    expect(initialOrder).toEqual(["sess_top", "sess_older"]);
+
+    recentItems = [
+      { id: "sess_older", botID: "bot_a", name: "旧 Bot 会话", content: "刚刚激活", lastMessageTime: "2026-12-20T12:00:00Z" },
+      ...recentItems,
+    ];
+    const recentCallsBefore = recentCalls;
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          id: "ev-promote",
+          source: "/chat/sessions/sess_older",
+          type: "message.created",
+          data: {
+            id: "m_promote",
+            sessionID: "sess_older",
+            type: "text",
+            isSelf: true,
+            content: "刚刚激活",
+            time: "2026-12-20T12:00:00Z",
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      const nextOrder = Array.from(aside.querySelectorAll<HTMLElement>("[data-chat-session-row]")).map((el) =>
+        el.getAttribute("data-chat-session-row"),
+      );
+      expect(nextOrder).toEqual(["sess_older", "sess_top"]);
+    });
+    await waitFor(() => expect(recentCalls).toBeGreaterThan(recentCallsBefore));
+    await waitFor(() => expect(document.querySelector("[data-bot-recent-sessions]")?.textContent).toContain("旧 Bot 会话"));
+
+    mixedItems = [
+      { id: "sess_other_window", name: "另一窗口新建", content: "hi", lastMessageTime: "2026-12-20T13:00:00Z" },
+      ...mixedItems,
+    ];
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          id: "ev-new-sess",
+          source: "/chat/sessions/sess_other_window",
+          type: "message.created",
+          data: {
+            id: "m_other",
+            sessionID: "sess_other_window",
+            type: "text",
+            isSelf: true,
+            content: "hi",
+            time: "2026-12-20T13:00:00Z",
+          },
+        }),
+      );
+    });
+    expect(await within(aside).findByRole("link", { name: /另一窗口新建/ })).toBeTruthy();
+  } finally {
+    queryClient.clear();
+  }
+});
+
+it("M2: cancels in-flight initial Bot recent query on DELETE so a late pre-delete response cannot resurrect the deleted session", async () => {
+  const bots = [{ id: "bot_a", slug: "sales", name: "销售顾问", avatar: "preset:fox/sky", enabled: true }];
+  const deletedSession: ChatSessionItem = {
+    id: "sess_del",
+    botID: "bot_a",
+    name: "待删会话",
+    content: "bye",
+    lastMessageTime: "2026-12-20T10:00:00Z",
+  };
+  const keptSession: ChatSessionItem = {
+    id: "sess_keep",
+    botID: "bot_a",
+    name: "保留会话",
+    content: "stay",
+    lastMessageTime: "2026-12-20T09:00:00Z",
+  };
+  let deletedOnServer = false;
+  let recentCallCount = 0;
+  let resolveStaleRecent!: (value: unknown) => void;
+  const staleRecentPromise = new Promise((resolve) => {
+    resolveStaleRecent = resolve;
+  });
+
+  vi.spyOn(client, "GET").mockImplementation((async (path: string, opts?: { params?: { query?: Record<string, unknown> } }) => {
+    if (path === "/api/v1/bots") return ok({ items: bots });
+    if (path === "/api/v1/bots/{botID}") return ok(bots[0]);
+    if (path === "/api/v1/chat/config") return ok({ modelID: "", reasoning: "", recentMessages: 20, maxSteps: 32, timeoutSeconds: 1800 });
+    if (path === "/api/v1/models" || path === "/api/v1/skills") return ok({ items: [], pagination: {} });
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" });
+    if (path === "/api/v1/chat/sessions") {
+      const q = opts?.params?.query ?? {};
+      if (q.botID === "bot_a") {
+        recentCallCount += 1;
+        if (recentCallCount === 1) {
+          return (await staleRecentPromise) as never;
+        }
+        return ok({ items: deletedOnServer ? [keptSession] : [deletedSession, keptSession], pagination: {} });
+      }
+      return ok({ items: deletedOnServer ? [keptSession] : [deletedSession, keptSession], pagination: {} });
+    }
+    return ok({ items: [], pagination: {} });
+  }) as never);
+
+  vi.spyOn(client, "DELETE").mockImplementation((async () => {
+    deletedOnServer = true;
+    return ok({});
+  }) as never);
+
+  const { queryClient } = setup("/assistant?botID=bot_a");
+  try {
+    const aside = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("aside");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const delRow = await waitFor(() => {
+      const el = aside.querySelector<HTMLElement>('[data-chat-session-row="sess_del"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await waitFor(() => expect(recentCallCount).toBe(1));
+
+    const actionsBtn = within(delRow).getByRole("button", { name: assistantText.sessionActions });
+    fireEvent.pointerDown(actionsBtn, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: assistantText.delete }));
+    fireEvent.click(await screen.findByRole("button", { name: assistantText.deleteConversationAction }));
+
+    await waitFor(() => expect(aside.querySelector('[data-chat-session-row="sess_del"]')).toBeNull());
+    await waitFor(() => expect(recentCallCount).toBeGreaterThanOrEqual(2));
+
+    await act(async () => {
+      resolveStaleRecent(ok({ items: [deletedSession, keptSession], pagination: {} }));
+      await Promise.resolve();
+    });
+
+    const recentSection = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[data-bot-recent-sessions]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(recentSection.textContent).toContain("保留会话");
+    expect(recentSection.textContent).not.toContain("待删会话");
+  } finally {
+    queryClient.clear();
+  }
+});
+
+it("M1 follow-up: refreshes mixedSessions when message.created hits a 101st session cached only in search results", async () => {
+  const first100: ChatSessionItem[] = Array.from({ length: 100 }, (_, i) => ({
+    id: `sess_${i + 1}`,
+    name: `会话 ${i + 1}`,
+    content: `msg ${i + 1}`,
+    lastMessageTime: `2026-12-20T09:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}Z`,
+  }));
+  const session101: ChatSessionItem = {
+    id: "x101",
+    name: "第 101 条归档会话",
+    content: "old 101",
+    lastMessageTime: "2026-12-18T08:00:00Z",
+  };
+  let promoted101 = false;
+  let mixedCalls = 0;
+
+  vi.spyOn(client, "GET").mockImplementation((async (path: string, opts?: { params?: { query?: Record<string, unknown> } }) => {
+    if (path === "/api/v1/bots") return ok({ items: [] });
+    if (path === "/api/v1/chat/config") return ok({ modelID: "", reasoning: "", recentMessages: 20, maxSteps: 32, timeoutSeconds: 1800 });
+    if (path === "/api/v1/models" || path === "/api/v1/skills") return ok({ items: [], pagination: {} });
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" });
+    if (path === "/api/v1/chat/sessions") {
+      const q = opts?.params?.query ?? {};
+      if (q.keyword) return ok({ items: [session101], pagination: {} });
+      mixedCalls += 1;
+      const items = promoted101
+        ? [{ ...session101, content: "刚收到新消息", lastMessageTime: "2026-12-20T14:00:00Z" }, ...first100]
+        : first100;
+      return ok({ items, pagination: { has_more_after: true, after_cursor: "cur_100" } });
+    }
+    return ok({ items: [], pagination: {} });
+  }) as never);
+
+  const { queryClient } = setup("/assistant");
+  try {
+    const aside = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("aside");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await waitFor(() => expect(aside.querySelector('[data-chat-session-row="sess_1"]')).not.toBeNull());
+    expect(aside.querySelector('[data-chat-session-row="x101"]')).toBeNull();
+
+    queryClient.setQueryData(chatKeys.searchSessions("101"), {
+      pages: [{ items: [session101], pagination: { has_more_after: false } }],
+      pageParams: [undefined],
+    });
+
+    const mixedCallsBefore = mixedCalls;
+    promoted101 = true;
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          id: "ev-x101",
+          source: "/chat/sessions/x101",
+          type: "message.created",
+          data: {
+            id: "m_101",
+            sessionID: "x101",
+            type: "text",
+            isSelf: true,
+            content: "刚收到新消息",
+            time: "2026-12-20T14:00:00Z",
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => expect(mixedCalls).toBeGreaterThan(mixedCallsBefore));
+    expect(await within(aside).findByRole("link", { name: /第 101 条归档会话/ })).toBeTruthy();
+  } finally {
+    queryClient.clear();
+  }
+});
+
+it("defaults Chat subnav collapsed when localStorage is empty and remembers expanded state across remount", async () => {
+  localStorage.removeItem("morning-chat-history-open");
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/bots") return ok({ items: [] });
+    if (path === "/api/v1/chat/config") return ok({ modelID: "", reasoning: "", recentMessages: 20, maxSteps: 32, timeoutSeconds: 1800 });
+    if (path === "/api/v1/models" || path === "/api/v1/skills") return ok({ items: [], pagination: {} });
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" });
+    if (path === "/api/v1/chat/sessions") return ok({ items: [], pagination: {} });
+    return ok({ items: [], pagination: {} });
+  }) as never);
+
+  const first = setup("/assistant");
+  try {
+    await screen.findByRole("textbox", { name: assistantText.message });
+    expect(document.querySelector("aside")).toBeNull();
+
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(document.querySelector("aside")).not.toBeNull());
+    expect(localStorage.getItem("morning-chat-history-open")).toBe("true");
+  } finally {
+    first.queryClient.clear();
+    cleanup();
+  }
+
+  const second = setup("/assistant");
+  try {
+    await waitFor(() => expect(document.querySelector("aside")).not.toBeNull());
+  } finally {
+    second.queryClient.clear();
+  }
 });

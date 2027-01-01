@@ -7,6 +7,7 @@ import { settingsLeaf, settingsLinks, type SettingsLeaf } from "@/components/set
 import { useSession } from "@/lib/auth";
 import { computePluginAttention } from "@/lib/plugin-helpers";
 import { pluginListQuery } from "@/lib/plugins";
+import { isPrimaryModifier } from "@/lib/platform";
 import { pendingAttentionDevicesCount, remotesListQuery } from "@/lib/remotes";
 import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
@@ -61,8 +62,8 @@ const entries: Entry[] = [
 
 function navClass(active: boolean) {
   return cn(
-    "flex min-h-(--tree-row) items-center gap-2 rounded-control px-2 text-sm",
-    active ? "sidebar-active text-foreground font-medium" : "text-muted-foreground hover:bg-hover hover:text-foreground",
+    "flex h-7 items-center gap-2 rounded-control px-2 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    active ? "sidebar-active font-medium text-foreground" : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
   );
 }
 
@@ -112,10 +113,23 @@ function AdminSettingsShell() {
 
   const toggle = useCallback(() => {
     if (!docked) { setDrawerOpen(open => !open); return; }
-    const next = !dockedOpen;
-    setDockedOpen(next);
-    try { localStorage.setItem(sidebarStorageKey, String(next)); } catch { return; }
-  }, [docked, dockedOpen]);
+    setDockedOpen(current => {
+      const next = !current;
+      try { localStorage.setItem(sidebarStorageKey, String(next)); } catch { return next; }
+      return next;
+    });
+  }, [docked]);
+
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if (!isPrimaryModifier(event) || !event.shiftKey || event.altKey || event.isComposing) return;
+      if (event.code !== "Backslash" && event.key !== "\\" && event.key !== "|") return;
+      event.preventDefault();
+      toggle();
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [toggle]);
   const open = docked ? dockedOpen : drawerOpen;
   const subnav = useMemo(() => ({ label: () => shellText("ShellToggleSettings"), open, toggle, closeDrawer }), [open, toggle, closeDrawer]);
   useEffect(() => {
@@ -133,7 +147,11 @@ function AdminSettingsShell() {
     return (
       <Link key={id} {...settingsLinks[id]} onClick={closeDrawer} activeOptions={{ exact: true }}
         aria-current={leaf === id ? "page" : undefined} className={navClass(leaf === id)}>
-        {Icon && <Icon aria-hidden className="size-4 shrink-0" />}
+        {Icon && (
+          <span className="inline-flex size-4 shrink-0 items-center justify-center opacity-80">
+            <Icon aria-hidden className="size-3.5 shrink-0" />
+          </span>
+        )}
         <span className="min-w-0 flex-1 truncate">{labels[id]()}</span>
         {showRemotesBadge && (
           <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-warning-soft px-1 text-[11px] font-medium text-warning tabular">
@@ -157,8 +175,8 @@ function AdminSettingsShell() {
       <div className="relative flex h-full min-h-0 min-w-0 overflow-hidden">
         {drawerOpen && !docked && <div aria-hidden onClick={closeDrawer} className="absolute inset-0 z-30 bg-scrim" />}
         {open && (
-          <aside aria-label={settings} className={cn("flex w-[216px] max-w-[85%] shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground", !docked && "absolute inset-y-0 left-0 z-30 shadow-peek")}>
-            <nav aria-label={settings} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+          <aside aria-label={settings} className={cn("flex w-subnav max-w-[85%] shrink-0 flex-col border-r border-border-subtle bg-sidebar text-sidebar-foreground", !docked && "absolute inset-y-0 left-0 z-30 shadow-peek")}>
+            <nav aria-label={settings} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-3 pb-6">
               <div className="grid gap-0.5">
                 {entries.map(entry => {
                   if ("leaf" in entry) return leafLink(entry.leaf, entry.icon);
@@ -171,7 +189,9 @@ function AdminSettingsShell() {
                         setOpenGroup(expanded ? undefined : entry.id);
                         if (!expanded) void navigate(settingsLinks[lastChild[entry.id] ?? entry.children[0]]);
                       }}>
-                        <entry.icon aria-hidden className="size-4 shrink-0" />
+                        <span className="inline-flex size-4 shrink-0 items-center justify-center opacity-80">
+                          <entry.icon aria-hidden className="size-3.5 shrink-0" />
+                        </span>
                         <span className="min-w-0 flex-1 truncate">{entry.label()}</span>
                         {showGroupBadge && (
                           <span
@@ -183,7 +203,7 @@ function AdminSettingsShell() {
                         )}
                         <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
                       </button>
-                      {expanded && <div className="mt-1 mb-1 ml-3.5 grid gap-0.5 border-l border-border-subtle pl-2">{entry.children.map(child => leafLink(child))}</div>}
+                      {expanded && <div className="mt-1 mb-1 ml-[15px] grid gap-0.5 border-l border-border-subtle pl-2">{entry.children.map(child => leafLink(child))}</div>}
                     </div>
                   );
                 })}

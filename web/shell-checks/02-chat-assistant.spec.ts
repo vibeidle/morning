@@ -103,6 +103,8 @@ test("creates a conversation, verifies reload persistence, and renames, searches
   await loginAsAdmin(page);
   await page.goto("/assistant");
   await expect(page.locator("[data-assistant-empty]")).toBeVisible();
+  const history = page.getByRole("complementary", { name: assistantLabels.conversationHistory });
+  await expect(history).toHaveCount(0);
 
   const prompt = "Summarize Q4 engineering milestone alpha";
   const input = page.locator("[data-assistant-composer] [data-composer-input]");
@@ -122,7 +124,8 @@ test("creates a conversation, verifies reload persistence, and renames, searches
   await expect(transcript).toContainText(prompt);
   await expect(transcript).toContainText("Deterministic assistant reply #1");
 
-  const history = page.getByRole("complementary", { name: assistantLabels.conversationHistory });
+  await page.getByRole("button", { name: assistantLabels.toggleHistory }).click();
+  await expect(history).toBeVisible();
   const sessionLink = history.locator(`a[href="/assistant/${sessionID}"]`);
   await expect(sessionLink).toBeVisible();
   const sessionRow = sessionLink.locator("..");
@@ -139,6 +142,7 @@ test("creates a conversation, verifies reload persistence, and renames, searches
   await page.reload();
   await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toContainText("Renamed Milestone Thread");
 
+  await history.getByRole("button", { name: assistantLabels.searchSessions, exact: true }).click();
   const searchInput = history.getByPlaceholder(assistantLabels.searchConversations);
   const matchedSearch = page.waitForResponse(res => {
     const url = new URL(res.url());
@@ -176,15 +180,17 @@ test("creates a conversation, verifies reload persistence, and renames, searches
   await expect(history.getByText(assistantLabels.noConversationsYet, { exact: true })).toBeVisible();
   await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toHaveCount(0);
 
-  const generalListReload = page.waitForResponse(res => {
+  const mixedListReload = page.waitForResponse(res => {
     const url = new URL(res.url());
     return url.pathname === "/api/v1/chat/sessions"
       && res.request().method() === "GET"
-      && url.searchParams.get("general") === "true"
+      && url.searchParams.get("limit") === "100"
+      && !url.searchParams.has("botID")
+      && !url.searchParams.has("keyword")
       && res.status() === 200;
   });
   await page.reload();
-  await generalListReload;
+  await mixedListReload;
   await expect(history.getByText(assistantLabels.noConversationsYet, { exact: true })).toBeVisible();
   await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toHaveCount(0);
 });

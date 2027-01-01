@@ -215,7 +215,7 @@ export function AttentionFilterRail({
           active={bucket === "all"}
           count={allCountDisplay}
           countTone={(counts?.all ?? 0) > 0 ? "warning" : "plain"}
-          icon={<Layers className="size-[15px]" aria-hidden />}
+          icon={<Layers className="size-3.5" aria-hidden />}
           onClick={() => onSelectBucket("all")}
         />
         <RailItem
@@ -223,7 +223,7 @@ export function AttentionFilterRail({
           active={bucket === "outbox"}
           count={counts?.outbox}
           countTone={(counts?.outbox ?? 0) > 0 ? "warning" : "plain"}
-          icon={<Send className="size-[15px]" aria-hidden />}
+          icon={<Send className="size-3.5" aria-hidden />}
           onClick={() => onSelectBucket("outbox")}
         />
         <RailItem
@@ -231,14 +231,14 @@ export function AttentionFilterRail({
           active={bucket === "action"}
           count={counts?.action}
           countTone={(counts?.action ?? 0) > 0 ? "warning" : "plain"}
-          icon={<ShieldAlert className="size-[15px]" aria-hidden />}
+          icon={<ShieldAlert className="size-3.5" aria-hidden />}
           onClick={() => onSelectBucket("action")}
         />
         <RailItem
           label={workbenchText.attentionRailQuestions}
           active={bucket === "question"}
           count={counts?.question}
-          icon={<HelpCircle className="size-[15px]" aria-hidden />}
+          icon={<HelpCircle className="size-3.5" aria-hidden />}
           onClick={() => onSelectBucket("question")}
         />
         <RailItem
@@ -246,7 +246,7 @@ export function AttentionFilterRail({
           active={bucket === "attention"}
           count={counts?.attention}
           countTone={(counts?.attention ?? 0) > 0 ? "danger" : "plain"}
-          icon={<AlertTriangle className="size-[15px]" aria-hidden />}
+          icon={<AlertTriangle className="size-3.5" aria-hidden />}
           onClick={() => onSelectBucket("attention")}
         />
       </RailSection>
@@ -255,7 +255,7 @@ export function AttentionFilterRail({
         <RailItem
           label={workbenchText.attentionRailResolved}
           active={bucket === "resolved"}
-          icon={<CheckCircle2 className="size-[15px]" aria-hidden />}
+          icon={<CheckCircle2 className="size-3.5" aria-hidden />}
           onClick={() => onSelectBucket("resolved")}
         />
       </RailSection>
@@ -267,7 +267,7 @@ export function AttentionFilterRail({
               key={bot.id}
               label={bot.name}
               active={botID === bot.id}
-              icon={<BotAvatar name={bot.name} size="xs" />}
+              icon={<BotAvatar id={bot.id} avatar={bot.avatar} name={bot.name} disabled={!bot.enabled} size="xs" />}
               onClick={() => onSelectBot(botID === bot.id ? "" : bot.id)}
             />
           ))}

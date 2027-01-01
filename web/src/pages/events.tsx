@@ -416,19 +416,19 @@ export default function EventsPage() {
       <RailSection title={eventsText.viewSection}>
         <RailItem
           label={eventsText.viewActed}
-          icon={<Zap className="size-[15px]" aria-hidden />}
+          icon={<Zap className="size-3.5" aria-hidden />}
           active={view === "acted"}
           onClick={() => updateSearch({ view: "acted", outcome: undefined, eventID: undefined })}
         />
         <RailItem
           label={eventsText.viewAny}
-          icon={<Layers className="size-[15px]" aria-hidden />}
+          icon={<Layers className="size-3.5" aria-hidden />}
           active={view === "any"}
           onClick={() => updateSearch({ view: "any", outcome: undefined, eventID: undefined })}
         />
         <RailItem
           label={eventsText.viewLive}
-          icon={<Radio className="size-[15px]" aria-hidden />}
+          icon={<Radio className="size-3.5" aria-hidden />}
           active={view === "live"}
           onClick={() => updateSearch({ view: "live", outcome: undefined, eventID: undefined })}
         />
@@ -438,7 +438,7 @@ export default function EventsPage() {
         <RailSection title={eventsText.statusSection}>
           <RailItem
             label={eventsText.statusTriggered}
-            icon={<CheckCircle2 className="size-[15px] text-success" aria-hidden />}
+            icon={<CheckCircle2 className="size-3.5 text-success" aria-hidden />}
             active={status === "triggered"}
             onClick={() =>
               updateSearch({ outcome: status === "triggered" ? undefined : "triggered", eventID: undefined })
@@ -446,7 +446,7 @@ export default function EventsPage() {
           />
           <RailItem
             label={eventsText.statusFailed}
-            icon={<AlertCircle className="size-[15px] text-destructive" aria-hidden />}
+            icon={<AlertCircle className="size-3.5 text-destructive" aria-hidden />}
             active={status === "failed"}
             onClick={() =>
               updateSearch({ outcome: status === "failed" ? undefined : "failed", eventID: undefined })
@@ -454,7 +454,7 @@ export default function EventsPage() {
           />
           <RailItem
             label={eventsText.statusCoalesced}
-            icon={<GitMerge className="size-[15px] text-muted-foreground" aria-hidden />}
+            icon={<GitMerge className="size-3.5 text-muted-foreground" aria-hidden />}
             active={status === "coalesced"}
             onClick={() =>
               updateSearch({ outcome: status === "coalesced" ? undefined : "coalesced", eventID: undefined })
@@ -462,7 +462,7 @@ export default function EventsPage() {
           />
           <RailItem
             label={eventsText.statusWebhookError}
-            icon={<AlertTriangle className="size-[15px] text-warning" aria-hidden />}
+            icon={<AlertTriangle className="size-3.5 text-warning" aria-hidden />}
             active={status === "webhook_error"}
             onClick={() =>
               updateSearch({

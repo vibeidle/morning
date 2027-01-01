@@ -610,6 +610,7 @@ export default function RunDetailPage() {
   }
 
   const r = run.data;
+  const matchedBot = r.botID ? bots.find((item) => item.id === r.botID) : undefined;
   const origin = trace.data?.run?.originSummary;
   const result = object(r.result);
   const rawLimitations = result.limitations;
@@ -842,7 +843,13 @@ export default function RunDetailPage() {
                     data-run-bot-badge={r.botID}
                     className="inline-flex items-center gap-1.5 font-medium text-foreground hover:text-primary hover:underline"
                   >
-                    <BotAvatar name={botDisplayName} size="sm" />
+                    <BotAvatar
+                      id={matchedBot?.id || r.botID}
+                      avatar={matchedBot?.avatar}
+                      name={botDisplayName}
+                      disabled={matchedBot ? !matchedBot.enabled : false}
+                      size="sm"
+                    />
                     <span>{botDisplayName}</span>
                   </Link>
                 ) : botDisplayName ? (

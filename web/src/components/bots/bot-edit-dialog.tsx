@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { BotAvatarPicker } from "@/components/bots/bot-avatar-picker";
 import { ModelSelect } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
@@ -29,6 +30,7 @@ export function BotEditDialog({
 }: BotEditDialogProps) {
   useLocale();
   const [name, setName] = useState(bot.name);
+  const [avatar, setAvatar] = useState(bot.avatar ?? "");
   const [description, setDescription] = useState(bot.description ?? "");
   const [model, setModel] = useState(bot.model ?? "");
   const [nameError, setNameError] = useState<"required" | "too_long" | null>(null);
@@ -41,6 +43,7 @@ export function BotEditDialog({
     setSyncKey(currentKey);
     if (open) {
       setName(bot.name);
+      setAvatar(bot.avatar ?? "");
       setDescription(bot.description ?? "");
       setModel(bot.model ?? "");
       setNameError(null);
@@ -51,6 +54,7 @@ export function BotEditDialog({
   const dirty =
     open &&
     (name !== bot.name ||
+      avatar !== (bot.avatar ?? "") ||
       description !== (bot.description ?? "") ||
       model !== (bot.model ?? ""));
   useNotifyDirty(dirty, onDirtyChange);
@@ -74,6 +78,7 @@ export function BotEditDialog({
     const trimmedModel = model.trim();
     const body: UpdateBotReq = {};
     if (trimmedName !== bot.name) body.name = trimmedName;
+    if (avatar !== (bot.avatar ?? "")) body.avatar = avatar;
     if (trimmedDesc !== (bot.description ?? "")) body.description = trimmedDesc;
     if (trimmedModel !== (bot.model ?? "")) body.model = trimmedModel;
 
@@ -98,30 +103,41 @@ export function BotEditDialog({
       <DialogContent className="max-w-md" aria-label={workbenchText.botsEditProfileTitle}>
         <DialogHeader title={workbenchText.botsEditProfileTitle} />
         <form onSubmit={(e) => void handleSubmit(e)} noValidate className="grid gap-4">
-          <Field
-            label={botsText.nameLabel}
-            fieldKey="name"
-            required
-            error={
-              nameError === "required"
-                ? botsText.errNameRequired
-                : nameError === "too_long"
-                  ? botsText.errNameTooLong
-                  : undefined
-            }
-          >
-            {(p) => (
-              <Input
-                {...p}
-                value={name}
-                placeholder={botsText.namePlaceholder}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  setNameError(null);
-                }}
-              />
-            )}
-          </Field>
+          <div className="flex items-start gap-4">
+            <BotAvatarPicker
+              id={bot.id}
+              name={name || bot.name}
+              value={avatar}
+              disabled={pending}
+              onChange={setAvatar}
+            />
+            <div className="min-w-0 flex-1">
+              <Field
+                label={botsText.nameLabel}
+                fieldKey="name"
+                required
+                error={
+                  nameError === "required"
+                    ? botsText.errNameRequired
+                    : nameError === "too_long"
+                      ? botsText.errNameTooLong
+                      : undefined
+                }
+              >
+                {(p) => (
+                  <Input
+                    {...p}
+                    value={name}
+                    placeholder={botsText.namePlaceholder}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      setNameError(null);
+                    }}
+                  />
+                )}
+              </Field>
+            </div>
+          </div>
 
           <Field label={botsText.introLabel} fieldKey="description">
             {(p) => (

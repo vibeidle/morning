@@ -453,6 +453,93 @@ describe("Markdown without channelID (model and report output)", () => {
     expect(screen.getByRole("button", { name: /Copy code|复制代码/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Copy link to heading|复制标题链接/ })).toBeTruthy();
   });
+
+  it("linkifies bare morning:// view, library, upload, and app URIs across document/prose/im variants and opens uploads without SPA navigate", () => {
+    const onNavigate = vi.fn();
+    const md = [
+      "View morning://tables/tbl_1/views/v1",
+      "Path morning://library?path=%2FNotes%2FA.md",
+      "Upload morning://uploads/file_bare",
+      "Explicit [附件](morning://uploads/file_explicit)",
+    ].join("\n\n");
+
+    for (const variant of ["document", "prose", "im"] as const) {
+      cleanup();
+      onNavigate.mockClear();
+      render(<Markdown variant={variant} text={md} onNavigate={onNavigate} />);
+
+      const viewLink = screen.getByRole("link", { name: "morning://tables/tbl_1/views/v1" });
+      expect(viewLink.getAttribute("href")).toBe("/library?nodeID=tbl_1&view=v1");
+      fireEvent.click(viewLink);
+      expect(onNavigate).toHaveBeenCalledWith("/library?nodeID=tbl_1&view=v1");
+
+      const pathLink = screen.getByRole("link", { name: "morning://library?path=%2FNotes%2FA.md" });
+      expect(pathLink.getAttribute("href")).toBe("/library?path=%2FNotes%2FA.md");
+
+      const bareUpload = screen.getByRole("link", { name: "morning://uploads/file_bare" });
+      expect(bareUpload.getAttribute("href")).toBe("/files/file_bare");
+      expect(bareUpload.getAttribute("target")).toBe("_blank");
+
+      const explicitUpload = screen.getByRole("link", { name: "附件" });
+      expect(explicitUpload.getAttribute("href")).toBe("/files/file_explicit");
+      expect(explicitUpload.getAttribute("target")).toBe("_blank");
+      fireEvent.click(explicitUpload);
+      expect(onNavigate).not.toHaveBeenCalledWith("/files/file_explicit");
+    }
+  });
+
+  it("copies heading anchors as canonical morning:// URIs on desktop origins and preserves HTTP URLs on web origins", async () => {
+    const copied: string[] = [];
+    const writeText = vi.fn(async (text: string) => {
+      copied.push(text);
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const originalLocation = window.location;
+    try {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: {
+          href: "mygo://localhost/library?nodeID=doc_1",
+          origin: "null",
+          protocol: "mygo:",
+          host: "localhost",
+          pathname: "/library",
+          search: "?nodeID=doc_1",
+          hash: "",
+        },
+      });
+      render(<Markdown variant="document" text="## Desktop Heading" />);
+      fireEvent.click(screen.getByRole("button", { name: /Copy link to heading|复制标题链接/ }));
+      await vi.waitFor(() => expect(copied).toEqual(["morning://library?nodeID=doc_1#doc-h-0"]));
+
+      cleanup();
+      copied.length = 0;
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: {
+          href: "https://morning.example.com/runs/run_9",
+          origin: "https://morning.example.com",
+          protocol: "https:",
+          host: "morning.example.com",
+          pathname: "/runs/run_9",
+          search: "",
+          hash: "",
+        },
+      });
+      render(<Markdown variant="document" text="## Web Heading" />);
+      fireEvent.click(screen.getByRole("button", { name: /Copy link to heading|复制标题链接/ }));
+      await vi.waitFor(() => expect(copied).toEqual(["https://morning.example.com/runs/run_9#doc-h-0"]));
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
+  });
 });
 
 function withinLinkHref(el: HTMLElement | null): string | null {

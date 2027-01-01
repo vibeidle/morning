@@ -132,7 +132,7 @@ export function autocompleteMentionAttrs(item: AutocompleteItem): PromptMentionA
       label,
       uri,
       kind: "bot",
-      avatarURL: "",
+      avatarURL: item.bot.avatar ?? "",
       channelID: "",
       sourceID: item.bot.id,
     };
@@ -657,7 +657,7 @@ export function ComposerAutocompleteMenu({
             isHighlighted ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
           )}
         >
-          <BotAvatar name={item.bot.name} size="md" />
+          <BotAvatar id={item.bot.id} avatar={item.bot.avatar} name={item.bot.name} disabled={!item.bot.enabled} size="md" />
           <span className="min-w-0 flex-1">
             <span className="block truncate font-medium text-foreground">{item.bot.name}</span>
             {item.bot.description && (

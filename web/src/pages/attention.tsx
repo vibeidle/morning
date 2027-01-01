@@ -232,7 +232,7 @@ export default function AttentionPage() {
           <span className="hidden min-w-0 items-center gap-1.5 @[700px]/table:flex">
             {bot || item.botName ? (
               <>
-                <BotAvatar name={item.botName || bot?.name} size="xs" />
+                <BotAvatar id={bot?.id || item.botID} avatar={bot?.avatar} name={item.botName || bot?.name} disabled={bot ? !bot.enabled : false} size="xs" />
                 <span className="truncate text-[12.5px] text-foreground">{fromLabel}</span>
               </>
             ) : (

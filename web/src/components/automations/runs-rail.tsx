@@ -33,14 +33,14 @@ export function RunsFilterRail({
           label={workbenchText.runsRailAll}
           active={statusFilter === "all"}
           count={counts?.all}
-          icon={<Layers className="size-[15px]" aria-hidden />}
+          icon={<Layers className="size-3.5" aria-hidden />}
           onClick={() => onSelectStatus("all")}
         />
         <RailItem
           label={workbenchText.runsRailActive}
           active={statusFilter === "active"}
           count={counts?.active}
-          icon={<Loader2 className="size-[15px]" aria-hidden />}
+          icon={<Loader2 className="size-3.5" aria-hidden />}
           onClick={() => onSelectStatus("active")}
         />
         <RailItem
@@ -48,14 +48,14 @@ export function RunsFilterRail({
           active={statusFilter === "failed"}
           count={counts?.failed}
           countTone={(counts?.failed ?? 0) > 0 ? "danger" : "plain"}
-          icon={<XCircle className="size-[15px]" aria-hidden />}
+          icon={<XCircle className="size-3.5" aria-hidden />}
           onClick={() => onSelectStatus("failed")}
         />
         <RailItem
           label={workbenchText.runsRailDone}
           active={statusFilter === "done"}
           count={counts?.done}
-          icon={<CheckCircle2 className="size-[15px]" aria-hidden />}
+          icon={<CheckCircle2 className="size-3.5" aria-hidden />}
           onClick={() => onSelectStatus("done")}
         />
       </RailSection>
@@ -64,7 +64,7 @@ export function RunsFilterRail({
         <RailItem
           label={workbenchText.runsRailReports}
           active={view === "reports"}
-          icon={<FileText className="size-[15px]" aria-hidden />}
+          icon={<FileText className="size-3.5" aria-hidden />}
           onClick={() => onSelectView(view === "reports" ? "all" : "reports")}
         />
       </RailSection>
@@ -76,7 +76,7 @@ export function RunsFilterRail({
               key={bot.id}
               label={bot.name}
               active={botID === bot.id}
-              icon={<BotAvatar name={bot.name} size="xs" />}
+              icon={<BotAvatar id={bot.id} avatar={bot.avatar} name={bot.name} disabled={!bot.enabled} size="xs" />}
               onClick={() => onSelectBot(botID === bot.id ? "" : bot.id)}
             />
           ))}

@@ -568,7 +568,7 @@ export default function AutomationsPage() {
                               </>
                             ) : bot ? (
                               <>
-                                <BotAvatar name={bot.name} size="xs" />
+                                <BotAvatar id={bot.id} avatar={bot.avatar} name={bot.name} disabled={!bot.enabled} size="xs" />
                                 <span className="truncate text-[12.5px] text-foreground">{bot.name}</span>
                               </>
                             ) : (

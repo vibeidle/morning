@@ -375,7 +375,7 @@ export default function BotsPage() {
                         className="col-span-1 grid min-h-[48px] min-w-0 grid-cols-1 items-center gap-x-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @[720px]/table:col-span-2 @[720px]/table:grid-cols-[200px_minmax(0,1fr)]"
                       >
                         <span className="flex min-w-0 items-center gap-2.5 pr-2">
-                          <BotAvatar name={bot.name} size="md" />
+                          <BotAvatar id={bot.id} avatar={bot.avatar} name={bot.name} disabled={!bot.enabled} size="md" />
                           <span className="flex min-w-0 flex-col gap-0.5">
                             <span className="flex min-w-0 items-center gap-1.5">
                               <span className="truncate text-[13px] font-medium text-foreground">{bot.name}</span>

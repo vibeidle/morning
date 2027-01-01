@@ -323,19 +323,21 @@ export function EntityDetailPage({
     <nav
       aria-label={entitiesText.peopleGroups}
       data-entity-breadcrumb=""
-      className="flex min-w-0 items-center gap-1.5 text-[13px]"
+      className="flex min-w-0 items-center gap-0.5 text-sm"
     >
       <button
         type="button"
         onClick={onBackToList}
-        className="app-no-drag shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+        className="app-no-drag inline-flex h-[26px] shrink-0 items-center rounded-control px-1.5 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
       >
         {entitiesText.peopleGroups}
       </button>
       <span className="shrink-0 text-faint" aria-hidden>
         /
       </span>
-      <span className="max-w-[420px] truncate font-semibold text-foreground">{displayName}</span>
+      <span aria-current="page" className="inline-flex h-[26px] min-w-0 items-center px-1.5">
+        <span className="max-w-[420px] truncate font-semibold text-foreground">{displayName}</span>
+      </span>
     </nav>
   );
 

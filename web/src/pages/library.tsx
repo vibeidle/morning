@@ -68,6 +68,7 @@ import {
   object,
   readReceipt,
   libraryLink,
+  shareableLibraryURL,
   type LibraryNode,
   type Receipt,
 } from "@/lib/library";
@@ -975,9 +976,8 @@ function LibraryContent({
     </nav>
   ) : undefined;
 
-  const copyNodeLink = (target: { id?: string; path?: string }) => {
-    const query = new URLSearchParams(target.id ? { nodeID: target.id } : { path: target.path ?? "/" });
-    void copyTextToClipboard(`${window.location.origin}/library?${query}`)
+  const copyNodeLink = (target: { id?: string; path?: string; kind?: string }) => {
+    void copyTextToClipboard(shareableLibraryURL(target))
       .then(() => toast.success(shellText("LibraryLinkCopied")))
       .catch(() => setCopyError(true));
   };

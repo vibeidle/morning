@@ -415,7 +415,7 @@ export function PageHeader({ title, breadcrumb, crumbs, back, status, view, seco
       </span>
     </nav>
   ) : (
-    <div className="min-w-0 truncate">{headerLeaf}</div>
+    <div className="inline-flex h-[26px] max-w-full min-w-0 items-center px-1.5">{headerLeaf}</div>
   );
   const sidebarCollapsed = sidebarControl && !sidebarControl.sidebarVisible;
   const row = (
@@ -423,10 +423,9 @@ export function PageHeader({ title, breadcrumb, crumbs, back, status, view, seco
       role={host ? undefined : "region"}
       aria-label={host ? undefined : shellText("ShellPageHeader")}
       className={cn(
-        "app-drag flex min-w-0 items-center bg-background",
+        "app-drag flex min-w-0 items-center gap-1.5 bg-background pr-3",
         host ? "h-full" : "h-titlebar border-b",
-        compact ? "gap-1.5 pr-3" : "gap-2 pr-4 docked:pr-5",
-        compact ? (host ? "pl-1 docked:pl-3" : "pl-3") : (host ? (sidebarCollapsed ? "pl-1 docked:pl-2" : "pl-1 docked:pl-5") : "pl-4 docked:pl-5"),
+        host ? (sidebarCollapsed ? "pl-1 docked:pl-2" : "pl-1 docked:pl-3") : "pl-3",
       )}
     >
       {subnavToggle && (

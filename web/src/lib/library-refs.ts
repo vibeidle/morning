@@ -1,7 +1,7 @@
 import { createContext, createElement, Fragment, useContext, useMemo, type ReactNode } from "react";
 import { QueryClientContext, useQuery, type QueryClient } from "@tanstack/react-query";
 import { client, unwrap, type Schemas } from "./api";
-import { formatSessionURI, parseChannelReference, parseIdentityReference } from "./library";
+import { formatSessionURI, libraryLink, parseChannelReference, parseIdentityReference } from "./library";
 
 export type LibraryRefs = Schemas["http.LibraryRefsResp"];
 export type IdentityRefSummary = Schemas["http.IdentityRefSummaryResp"];
@@ -142,7 +142,7 @@ export function useLibraryRefs(): LibraryRefs {
 const FENCED_CODE_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g;
 const INLINE_CODE_RE = /`[^`\n]+`/g;
 const BARE_MORNING_URI_RE =
-  /morning:\/\/(?:channels|files|tables|redacted)\/[^\s<>()[\]{}"'`“”‘’「」『』，。；：、（）【】《》！？]+/gi;
+  /morning:\/\/(?:channels|files|tables|library|uploads|app|redacted)(?:\/|\?)[^\s<>()[\]{}"'`“”‘’「」『』，。；：、（）【】《》！？]+/gi;
 const TRAILING_PUNCT_RE = /[.,;:!?~'"]+$/;
 const REF_CACHE_STALE_MS = 5 * 60_000;
 
@@ -191,7 +191,7 @@ export function findBareMorningURIs(text: string, includeRedacted = true): BareM
     const candidate = match[0].replace(TRAILING_PUNCT_RE, "");
     if (!candidate) continue;
     const valid = includeRedacted
-      ? isRedactedURI(candidate) || isResolvableMorningURI(candidate)
+      ? isRedactedURI(candidate) || isResolvableMorningURI(candidate) || Boolean(libraryLink(candidate))
       : isResolvableMorningURI(candidate);
     if (!valid) continue;
     out.push({

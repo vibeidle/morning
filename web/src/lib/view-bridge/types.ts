@@ -468,7 +468,7 @@ export const PLUGIN_THEME_TOKENS: ReadonlyArray<readonly [name: string, light: s
   ["text-doc", "16px"], ["text-title", "32px"],
   ["grid-row-hover", "color-mix(in oklab, rgb(28 28 33 / 0.055) 60%, transparent)", "color-mix(in oklab, rgb(255 255 255 / 0.06) 60%, transparent)"],
   ["spacing", "4px"], ["sidebar-width", "200px"], ["sidebar-width-medium", "192px"],
-  ["subnav-width", "260px"], ["subnav-width-wide", "260px"], ["topbar-height", "44px"],
+  ["subnav-width", "228px"], ["subnav-width-wide", "228px"], ["topbar-height", "44px"],
   ["doc-width", "896px"], ["tree-row", "28px"], ["peek-width", "600px"],
   ["radius-chip", "4px"], ["radius-control", "6px"], ["radius-card", "8px"],
   ["radius-dialog", "12px"], ["radius-composer", "12px"], ["radius-pill", "999px"],

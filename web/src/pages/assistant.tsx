@@ -20,6 +20,7 @@ import {
   ChatHistorySidebar,
   InlineSessionTitle,
   sessionDisplayTitle,
+  sessionTime,
   useChatHistorySubnav,
   type ChatSessionItem,
   type ChatSessionPages,
@@ -44,6 +45,7 @@ import {
   draftQueueKey,
   resolveConfigPermission,
   selectStopping,
+  useBotRecentSessions,
   useChatMessages,
   useChatSession,
   useChatTurnCoordinator,
@@ -53,9 +55,10 @@ import {
 import { useEvents, type CloudEvent } from "@/lib/events";
 import { useComposerUploadQueue } from "@/lib/file-upload";
 import { patchLive, patchNow, refreshLive } from "@/lib/live-cache";
+import { formatPromptPlainText } from "@/lib/prompt-mentions";
 import { useChatStream } from "@/lib/sse";
 import { buildRows } from "@/lib/turn";
-import { cn, compareTime } from "@/lib/utils";
+import { cn, compareTime, parseTime } from "@/lib/utils";
 import { assistantText } from "@/locales/assistant";
 import { formatMessage } from "@/locales/format-message";
 import { liveCopy } from "@/locales/operations-copy";
@@ -121,6 +124,84 @@ function upsertSession(data: ChatSessionPages | undefined, session: ChatSessionI
       : page.items.filter((item) => item.id !== session.id),
   }));
   return { ...data, pages };
+}
+
+function insertSessionByRecency(items: readonly ChatSessionItem[], updated: ChatSessionItem): ChatSessionItem[] {
+  const rest = items.filter((item) => item.id !== updated.id);
+  const updatedMs = parseTime(updated.lastMessageTime)?.getTime();
+  if (updatedMs === undefined) return [updated, ...rest];
+  let insertAt = rest.length;
+  for (let i = 0; i < rest.length; i++) {
+    const itemMs = parseTime(rest[i].lastMessageTime)?.getTime();
+    if (itemMs === undefined || updatedMs >= itemMs) {
+      insertAt = i;
+      break;
+    }
+  }
+  return [...rest.slice(0, insertAt), updated, ...rest.slice(insertAt)];
+}
+
+function updateSessionInPages(
+  data: ChatSessionPages | undefined,
+  targetSessionID: string,
+  patch: Partial<ChatSessionItem>,
+  shouldPromote: boolean,
+): { next: ChatSessionPages | undefined; matched: boolean; botID?: string } {
+  if (!data?.pages.length) return { next: data, matched: false };
+  let existing: ChatSessionItem | undefined;
+  for (const page of data.pages) {
+    existing = page.items.find((item) => item.id === targetSessionID);
+    if (existing) break;
+  }
+  if (!existing) return { next: data, matched: false };
+  const updated: ChatSessionItem = { ...existing, ...patch };
+  const promote = shouldPromote && updated.lastMessageTime !== existing.lastMessageTime;
+  const pages = promote
+    ? data.pages.map((page, index) => ({
+        ...page,
+        items:
+          index === 0
+            ? insertSessionByRecency(page.items, updated)
+            : page.items.filter((item) => item.id !== targetSessionID),
+      }))
+    : data.pages.map((page) => ({
+        ...page,
+        items: page.items.map((item) => (item.id === targetSessionID ? updated : item)),
+      }));
+  return { next: { ...data, pages }, matched: true, botID: updated.botID };
+}
+
+function updateSessionInList(
+  items: ChatSessionItem[] | undefined,
+  targetSessionID: string,
+  patch: Partial<ChatSessionItem>,
+  shouldPromote: boolean,
+): { next: ChatSessionItem[] | undefined; matched: boolean } {
+  if (!items) return { next: items, matched: false };
+  const existing = items.find((item) => item.id === targetSessionID);
+  if (!existing) return { next: items, matched: false };
+  const updated: ChatSessionItem = { ...existing, ...patch };
+  const promote = shouldPromote && updated.lastMessageTime !== existing.lastMessageTime;
+  const next = promote
+    ? insertSessionByRecency(items, updated)
+    : items.map((item) => (item.id === targetSessionID ? updated : item));
+  return { next, matched: true };
+}
+
+function removeSessionFromPages(data: ChatSessionPages | undefined, targetID: string): ChatSessionPages | undefined {
+  if (!data?.pages.length) return data;
+  return {
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      items: page.items.filter((item) => item.id !== targetID),
+    })),
+  };
+}
+
+function removeSessionFromList(items: ChatSessionItem[] | undefined, targetID: string): ChatSessionItem[] | undefined {
+  if (!items) return items;
+  return items.filter((item) => item.id !== targetID);
 }
 
 type PermissionMode = ChatPermissionMode;
@@ -475,25 +556,27 @@ function Conversation({
         refreshLive(queryClient, { queryKey: chatKeys.library(targetSessionID), exact: true });
       },
       onBotSessionCreated: (botID, created, content, stillActiveScope) => {
-        patchNow<ChatSessionPages>(queryClient, chatKeys.botSessions(botID), (data) =>
-          upsertSession(data, {
-            ...created,
-            content: stillActiveScope ? content : "",
-            running: stillActiveScope,
-          }),
-        );
-        refreshLive(queryClient, { queryKey: chatKeys.botSessions(botID) });
-        queryClient.setQueryData(chatKeys.library(created.id), { ...created, running: stillActiveScope });
+        const createdItem: ChatSessionItem = {
+          ...created,
+          botID,
+          content: stillActiveScope ? content : "",
+          running: stillActiveScope,
+        };
+        patchNow<ChatSessionPages>(queryClient, chatKeys.mixedSessions(), (data) => upsertSession(data, createdItem));
+        refreshLive(queryClient, { queryKey: chatKeys.mixedSessions() });
+        refreshLive(queryClient, { queryKey: chatKeys.botRecentSessions(botID) });
+        queryClient.setQueryData(chatKeys.library(created.id), { ...created, botID, running: stillActiveScope });
       },
       onGeneralSessionCreated: (created) => {
-        patchNow<ChatSessionPages>(queryClient, chatKeys.generalSessions(), (data) => upsertSession(data, created));
-        refreshLive(queryClient, { queryKey: chatKeys.generalSessions() });
+        patchNow<ChatSessionPages>(queryClient, chatKeys.mixedSessions(), (data) => upsertSession(data, created));
+        refreshLive(queryClient, { queryKey: chatKeys.mixedSessions() });
       },
       onStreamSettled: (targetSessionID, outcomeFinished) => {
         const refresh = () => {
           refreshLive(queryClient, { queryKey: messagesKey(targetSessionID), exact: true });
           refreshLive(queryClient, { queryKey: chatKeys.library(targetSessionID), exact: true });
           refreshLive(queryClient, { queryKey: chatKeys.sessionsPrefix() });
+          refreshLive(queryClient, { queryKey: chatKeys.botRecentPrefix() });
           refreshLive(queryClient, { queryKey: ["chat-questions", targetSessionID], exact: true });
           refreshLive(queryClient, { queryKey: ["chat-approvals", targetSessionID], exact: true });
         };
@@ -509,6 +592,7 @@ function Conversation({
       invalidateAfterCancel: (targetSessionID) => {
         void queryClient.invalidateQueries({ queryKey: chatKeys.library(targetSessionID) });
         void queryClient.invalidateQueries({ queryKey: chatKeys.sessionsPrefix() });
+        void queryClient.invalidateQueries({ queryKey: chatKeys.botRecentPrefix() });
       },
       notifyError: (message) => {
         toast.error(message);
@@ -538,6 +622,8 @@ function Conversation({
     hasBlockingDock ||
     !sessionQueriesReady;
   const showEmptyState = rows.length === 0 && !isRunning && (!sessionID || !messages.isPending) && !messages.error;
+  const botRecentQuery = useBotRecentSessions(activeBotID || undefined, showEmptyState && Boolean(activeBotID) && !sessionID);
+  const recentBotSessions = botRecentQuery.data ?? [];
   const composerPlaceholder =
     activeBotID && boundBot?.name
       ? formatMessage(assistantText.messageBotPlaceholder, { name: boundBot.name })
@@ -686,11 +772,16 @@ function Conversation({
         >
         {showEmptyState ? (
           activeBotID ? (
-            <div key="assistant-bot-greeting" className="flex flex-col items-center gap-2.5 text-center">
-              <BotAvatar name={boundBot?.name || activeBotID} size="lg" className={cn(isBoundBotDisabled && "opacity-35")} />
+            <div key="assistant-bot-greeting" className="flex flex-col items-center gap-2 text-center">
+              <BotAvatar id={boundBot?.id || activeBotID} avatar={boundBot?.avatar} name={boundBot?.name || activeBotID} disabled={isBoundBotDisabled} size="lg" />
               <span className="text-[17px] font-semibold tracking-tight text-foreground">
                 {boundBot?.name || activeBotID}
               </span>
+              {boundBot?.description?.trim() && (
+                <p className="max-w-md text-xs text-muted-foreground">
+                  {formatPromptPlainText(boundBot.description.trim())}
+                </p>
+              )}
             </div>
           ) : (
             <MorningLogoMark className="size-10" />
@@ -769,6 +860,42 @@ function Conversation({
         </div>
 
         {composer}
+        {showEmptyState && activeBotID && !sessionID && recentBotSessions.length > 0 && (
+          <section
+            data-bot-recent-sessions=""
+            aria-label={formatMessage(assistantText.recentChatsWithBot, { name: boundBot?.name || activeBotID })}
+            className="flex w-full flex-col gap-1 pt-2"
+          >
+            <h2 className="px-2.5 text-[11px] font-medium text-muted-foreground">
+              {formatMessage(assistantText.recentChatsWithBot, { name: boundBot?.name || activeBotID })}
+            </h2>
+            <div className="flex flex-col gap-0.5">
+              {recentBotSessions.map((item) => (
+                <Link
+                  key={item.id}
+                  to="/assistant/$sessionID"
+                  params={{ sessionID: item.id }}
+                  className="flex h-9 items-center justify-between gap-3 rounded-control px-2.5 text-[13px] text-foreground transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <span className="min-w-0 truncate">{sessionDisplayTitle(item)}</span>
+                  <span className="inline-flex shrink-0 items-center text-[11px] text-muted-foreground">
+                    {item.running ? (
+                      <span className="inline-flex items-center gap-1 text-success">
+                        <span
+                          aria-label={assistantText.running}
+                          className="size-1.5 animate-pulse rounded-full bg-success"
+                        />
+                        <span>{assistantText.replying}</span>
+                      </span>
+                    ) : (
+                      item.lastMessageTime && <span className="tabular">{sessionTime(item.lastMessageTime)}</span>
+                    )}
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
         </div>
         {pluginPeekTarget && (
           <ChatPluginPeek
@@ -867,6 +994,7 @@ export default function AssistantPage() {
           if (!matched) {
             refreshLive(queryClient, { queryKey: chatKeys.sessionsPrefix() });
           }
+          refreshLive(queryClient, { queryKey: chatKeys.botRecentPrefix() });
           return;
         }
         if (event.type === "chat.approval.updated") {
@@ -899,30 +1027,61 @@ export default function AssistantPage() {
           void queryClient.invalidateQueries({ queryKey: ["chat-questions", targetSessionID], exact: true });
           void queryClient.invalidateQueries({ queryKey: ["chat-approvals", targetSessionID], exact: true });
         }
-        patchLive<ChatSessionPages>(queryClient, { queryKey: chatKeys.sessionsPrefix() }, (current) => {
-          if (!current) return current;
-          let matched = false;
-          const pages = current.pages.map((page) => ({
-            ...page,
-            items: page.items.map((item) => {
-              if (item.id !== targetSessionID) return item;
-              matched = true;
-              return {
-                ...item,
-                ...(data?.content ? { content: data.content } : {}),
-                ...(data?.time ? { lastMessageTime: data.time } : {}),
-                ...(isAssistantTurn ? { running: data.status === "running" } : {}),
-              };
-            }),
-          }));
-          return matched ? { ...current, pages } : current;
+        const sessionPatch: Partial<ChatSessionItem> = {
+          ...(data?.content ? { content: data.content } : {}),
+          ...(data?.time ? { lastMessageTime: data.time } : {}),
+          ...(isAssistantTurn ? { running: data.status === "running" } : {}),
+        };
+        const shouldPromote = Boolean(data?.time);
+        let matchedMixed = false;
+        let matchedBotID: string | undefined;
+        patchLive<ChatSessionPages>(queryClient, { queryKey: chatKeys.mixedSessions(), exact: true }, (current) => {
+          const result = updateSessionInPages(current, targetSessionID, sessionPatch, shouldPromote);
+          if (result.matched) {
+            matchedMixed = true;
+            if (result.botID) matchedBotID = result.botID;
+          }
+          return result.next;
         });
+        patchLive<ChatSessionPages>(
+          queryClient,
+          {
+            queryKey: chatKeys.sessionsPrefix(),
+            predicate: (query) => query.queryKey[1] !== "mixed",
+          },
+          (current) => {
+            const result = updateSessionInPages(current, targetSessionID, sessionPatch, shouldPromote);
+            if (result.matched && result.botID && !matchedBotID) {
+              matchedBotID = result.botID;
+            }
+            return result.next;
+          },
+        );
+        const knownBotID =
+          matchedBotID || queryClient.getQueryData<ChatSessionItem>(chatKeys.library(targetSessionID))?.botID;
+        if (!matchedMixed) {
+          refreshLive(queryClient, { queryKey: chatKeys.mixedSessions() });
+        }
+        let matchedRecent = false;
+        patchLive<ChatSessionItem[]>(queryClient, { queryKey: chatKeys.botRecentPrefix() }, (current) => {
+          const result = updateSessionInList(current, targetSessionID, sessionPatch, shouldPromote);
+          if (result.matched) matchedRecent = true;
+          return result.next;
+        });
+        if (!matchedRecent) {
+          if (knownBotID) {
+            refreshLive(queryClient, { queryKey: chatKeys.botRecentSessions(knownBotID) });
+          } else if (!matchedMixed) {
+            refreshLive(queryClient, { queryKey: chatKeys.botRecentPrefix() });
+          }
+        }
       },
       [isAdmin, queryClient, sessionID],
     ),
     () => {
       if (!isAdmin) return;
       refreshLive(queryClient, { queryKey: chatKeys.sessionsPrefix() });
+      refreshLive(queryClient, { queryKey: chatKeys.botRecentPrefix() });
       void queryClient.invalidateQueries({ queryKey: ["chat-messages"] });
       void queryClient.invalidateQueries({ queryKey: ["chat-questions"] });
       void queryClient.invalidateQueries({ queryKey: ["chat-approvals"] });
@@ -954,6 +1113,7 @@ export default function AssistantPage() {
         };
       });
       void queryClient.invalidateQueries({ queryKey: chatKeys.sessionsPrefix() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.botRecentPrefix() });
       toast.success(liveCopy(() => assistantText.conversationRenamed));
     } catch (e) {
       toast.error(errorMessage(e));
@@ -967,9 +1127,22 @@ export default function AssistantPage() {
     try {
       await unwrap(client.DELETE("/api/v1/chat/sessions/{sessionID}", { params: { path: { sessionID: targetID } } }));
       setDeleteTarget(undefined);
+      await queryClient.cancelQueries({ queryKey: chatKeys.sessionsPrefix() });
+      await queryClient.cancelQueries({ queryKey: chatKeys.botRecentPrefix() });
       queryClient.removeQueries({ queryKey: chatKeys.library(targetID), exact: true });
       queryClient.removeQueries({ queryKey: messagesKey(targetID), exact: true });
+      for (const query of queryClient.getQueryCache().findAll({ queryKey: chatKeys.sessionsPrefix() })) {
+        if (query.state.data !== undefined) {
+          patchNow<ChatSessionPages>(queryClient, query.queryKey, (current) => removeSessionFromPages(current, targetID));
+        }
+      }
+      for (const query of queryClient.getQueryCache().findAll({ queryKey: chatKeys.botRecentPrefix() })) {
+        if (query.state.data !== undefined) {
+          patchNow<ChatSessionItem[]>(queryClient, query.queryKey, (current) => removeSessionFromList(current, targetID));
+        }
+      }
       void queryClient.invalidateQueries({ queryKey: chatKeys.sessionsPrefix() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.botRecentPrefix() });
       toast.success(liveCopy(() => assistantText.conversationDeleted));
       if (sessionID === targetID) void navigate({ to: "/assistant", replace: true });
     } catch (e) {
@@ -1024,29 +1197,30 @@ export default function AssistantPage() {
     ? formatMessage(assistantText.newChatWithBot, { name: boundBot.name })
     : assistantText.newConversation;
 
-  const headerTitleContent = activeBotID ? (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-2">
-      <BotAvatar name={botDisplayName} size="sm" className={cn(isBoundBotDisabled && "opacity-35")} />
-      <span className="shrink-0 font-semibold text-foreground">{botDisplayName}</span>
-      <span aria-hidden className="shrink-0 font-normal text-faint">/</span>
-      {sessionID ? (
-        <InlineSessionTitle
-          sessionID={sessionID}
-          title={currentTitle}
-          editing={editingTitle}
-          onStartEdit={() => setEditingTitle(true)}
-          onCancel={cancelEditTitle}
-          onCommit={async (next) => {
-            await renameSession(sessionID, next);
-            setEditingTitle(false);
-          }}
-          className="font-normal"
-        />
-      ) : (
-        <span className="truncate font-normal text-faint">{assistantText.newConversation}</span>
-      )}
-    </span>
-  ) : sessionID ? (
+  const headerCrumbs = activeBotID
+    ? [
+        { label: t("ShellChat"), link: { to: "/assistant" as const } },
+        {
+          label: botDisplayName,
+          link: { to: "/assistant" as const, search: { botID: activeBotID } },
+          icon: (
+            <BotAvatar
+              id={boundBot?.id || activeBotID}
+              avatar={boundBot?.avatar}
+              name={botDisplayName}
+              disabled={isBoundBotDisabled}
+              size="sm"
+            />
+          ),
+        },
+      ]
+    : sessionID
+      ? [{ label: t("ShellChat"), link: { to: "/assistant" as const } }]
+      : undefined;
+
+  const headerTitle = activeBotID ? (sessionID ? currentTitle : assistantText.newConversation) : currentTitle;
+
+  const headerTitleContent = sessionID ? (
     <InlineSessionTitle
       sessionID={sessionID}
       title={currentTitle}
@@ -1064,9 +1238,9 @@ export default function AssistantPage() {
     <LibraryPending.Provider value={pending}>
       <div className="flex h-full min-h-0 flex-col">
         <PageHeader
-          title={activeBotID ? `${botDisplayName} / ${sessionID ? currentTitle : assistantText.newConversation}` : currentTitle}
+          title={headerTitle}
           titleContent={headerTitleContent}
-          crumbs={sessionID && !activeBotID ? [{ label: t("ShellChat"), link: { to: "/assistant" } }] : undefined}
+          crumbs={headerCrumbs}
           more={moreActions}
           status={
             <div className="flex items-center gap-1">
@@ -1090,7 +1264,7 @@ export default function AssistantPage() {
           {dockedOpen && !drawerOpen && (
             <aside
               aria-label={assistantText.conversationHistory}
-              className="hidden w-[var(--subnav-width-wide)] shrink-0 flex-col border-r bg-sidebar subnav:flex wide:w-subnav"
+              className="hidden w-subnav shrink-0 flex-col border-r border-border-subtle bg-sidebar text-sidebar-foreground subnav:flex"
             >
               <ChatHistorySidebar
                 selected={sessionID}
@@ -1113,7 +1287,7 @@ export default function AssistantPage() {
                 role="dialog"
                 aria-label={assistantText.conversationHistory}
                 aria-description={assistantText.chooseAPreviousAssistantConversation}
-                className="absolute inset-y-0 left-0 z-40 flex w-subnav max-w-[85%] flex-col border-r bg-sidebar text-sidebar-foreground shadow-peek subnav:hidden"
+                className="absolute inset-y-0 left-0 z-40 flex w-subnav max-w-[85%] flex-col border-r border-border-subtle bg-sidebar text-sidebar-foreground shadow-peek subnav:hidden"
               >
                 <ChatHistorySidebar
                   selected={sessionID}

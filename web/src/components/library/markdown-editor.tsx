@@ -562,7 +562,8 @@ function buildMentionDecorations(
     if (!container) {
       container = document.createElement("span");
       container.contentEditable = "false";
-      container.className = "inline-flex align-baseline";
+      container.setAttribute("data-mention-portal", "");
+      container.className = "inline-flex h-5 items-center align-middle leading-none";
       container.addEventListener("mousedown", event => {
         if (event.button === 0) event.preventDefault();
       });
@@ -630,17 +631,54 @@ function buildMentionDecorations(
         const internal = resolveInternalHref(found.uri, libraryLinks, true);
         if (!internal) continue;
         const mention = parseMentionTarget(internal.rawReference, internal.href, internal.storedPath, refs);
-        if (!mention) continue;
-        pushMention(
-          offset + found.start,
-          offset + found.end,
-          mention.kind,
-          mention.id,
-          undefined,
-          mention.path,
-          mention.itemKind,
-          mention.tableID,
-          mention.unavailable,
+        if (mention) {
+          pushMention(
+            offset + found.start,
+            offset + found.end,
+            mention.kind,
+            mention.id,
+            undefined,
+            mention.path,
+            mention.itemKind,
+            mention.tableID,
+            mention.unavailable,
+          );
+          continue;
+        }
+        const from = offset + found.start;
+        const to = offset + found.end;
+        if (focused && selection.from < to && selection.to > from) {
+          continue;
+        }
+        const linkKey = `bare:${from}:${to}:${found.uri}:${internal.href}`;
+        activeKeys.add(linkKey);
+        let linkEl = containers.get(linkKey);
+        if (!linkEl) {
+          const anchor = document.createElement("a");
+          anchor.href = internal.href;
+          anchor.setAttribute("data-bare-morning-uri", "true");
+          anchor.setAttribute("data-document-link", found.uri);
+          anchor.contentEditable = "false";
+          anchor.className = "underline decoration-faint underline-offset-[3px] hover:decoration-foreground";
+          if (internal.href.startsWith("/files/")) {
+            anchor.target = "_blank";
+            anchor.rel = "noreferrer noopener";
+          }
+          anchor.addEventListener("mousedown", (event) => {
+            if (event.button === 0) event.preventDefault();
+          });
+          anchor.textContent = found.uri;
+          linkEl = anchor;
+          containers.set(linkKey, linkEl);
+        }
+        decos.push(
+          Decoration.inline(from, to, { class: "hidden", "aria-hidden": "true" }),
+          Decoration.widget(from, () => linkEl, {
+            key: linkKey,
+            side: -1,
+            stopEvent: () => false,
+            ignoreSelection: true,
+          }),
         );
       }
       offset += child.nodeSize;
@@ -1593,12 +1631,17 @@ export function MarkdownEditor(props: Props) {
             if (event.button !== 0) return false;
             const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
             if (!link) return false;
-            if (!event.metaKey && !event.ctrlKey) return false;
+            const isBareMorning = link.dataset.bareMorningUri === "true";
+            if (!isBareMorning && !event.metaKey && !event.ctrlKey) return false;
             const raw = link.dataset.documentLink ?? link.getAttribute("href") ?? "";
             const target = latest.current.resolveLink(raw);
             if (target) {
               event.preventDefault();
-              latest.current.navigate(target);
+              if (target.startsWith("/files/")) {
+                window.open(target, "_blank", "noopener,noreferrer");
+              } else {
+                latest.current.navigate(target);
+              }
               return true;
             }
             const external = externalDocumentURL(link.getAttribute("href") ?? raw);

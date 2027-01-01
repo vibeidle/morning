@@ -124,7 +124,7 @@ function resolveMentionAttrs(
       label,
       uri,
       kind: "bot",
-      avatarURL: "",
+      avatarURL: meta?.avatarURL ?? "",
       channelID: "",
       sourceID: bot.botID,
     };

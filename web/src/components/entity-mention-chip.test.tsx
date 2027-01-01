@@ -468,4 +468,49 @@ describe("EntityMentionChip", () => {
       expect(screen.getByText(`Support Discord · ${tc.detail.originMorningName}`)).toBeTruthy();
     }
   });
+
+  it("aligns all five mention chip kinds with identical h-5 align-middle leading-none box geometry", () => {
+    const refs: LibraryRefs = {
+      files: {
+        doc_1: { path: "/Notes/Spec.md", kind: "document" },
+        tbl_1: { path: "/Data/Orders.data", kind: "table" },
+      },
+      identities: {
+        "morning://channels/ch_1/contacts/u_1": { kind: "contact", name: "Alice", channelID: "ch_1", sourceID: "u_1" },
+      },
+      sessions: {
+        "morning://channels/ch_1/sessions/s_1": { channelID: "ch_1", sessionID: "s_1", name: "General" },
+      },
+      rows: {
+        row_1: { tableID: "tbl_1", title: "Order #1" },
+      },
+    };
+    const { container } = render(
+      <RefsProvider refs={refs}>
+        <p>
+          <EntityMentionChip kind="file" id="doc_1" follow />
+          <EntityMentionChip kind="file" id="tbl_1" follow />
+          <EntityMentionChip kind="identity" id="morning://channels/ch_1/contacts/u_1" follow />
+          <EntityMentionChip kind="message" id="morning://channels/ch_1/sessions/s_1/messages/m_1" name="Quote" follow />
+          <EntityMentionChip kind="session" id="morning://channels/ch_1/sessions/s_1" follow />
+          <EntityMentionChip kind="relation" id="row_1" tableID="tbl_1" follow />
+        </p>
+      </RefsProvider>,
+    );
+
+    const chips = Array.from(container.querySelectorAll<HTMLElement>("[data-mention-kind]"));
+    expect(chips).toHaveLength(6);
+    for (const chip of chips) {
+      expect(chip.className).toContain("inline-flex");
+      expect(chip.className).toContain("h-5");
+      expect(chip.className).toContain("items-center");
+      expect(chip.className).toContain("align-middle");
+      expect(chip.className).toContain("leading-none");
+      expect(chip.className).not.toContain("align-baseline");
+      expect(chip.className).not.toContain("align-[-0.32em]");
+    }
+    const identityAvatar = container.querySelector<HTMLElement>('[data-mention-kind="identity"] span[aria-hidden="true"]');
+    expect(identityAvatar).not.toBeNull();
+    expect(identityAvatar?.className).toContain("leading-none");
+  });
 });

@@ -2178,6 +2178,152 @@ it("shows clean empty state without live or unbacked notice when switching a 0-g
   expect(document.querySelector("[data-coverage-notice]")).toBeNull();
 });
 
+it("persists People & Groups rail state to morning-entities-rail-open, toggles with Cmd+Shift+\\, and opens overlay drawer below 960px", async () => {
+  localStorage.clear();
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/channels") return ok({ items: [], pagination: {} });
+    if (path === "/api/v1/directory/summary") {
+      return ok({ counts: { all: 1, recorded: 0, friends: 0, contact: 1, group: 0, pendingMerge: 0, archived: 0 }, channels: [], labels: [], pinned: [] });
+    }
+    if (path === "/api/v1/directory") {
+      return ok({
+        items: [
+          {
+            identityURI: "morning://identities/contact/ch_1/u_1",
+            kind: "contact",
+            name: "林疏影",
+            channelID: "ch_1",
+            channelType: "feishu",
+            sourceID: "u_1",
+            recorded: true,
+          },
+        ],
+        pagination: {},
+      });
+    }
+    if (path === "/api/v1/identities/detail") {
+      return ok({
+        identityURI: "morning://identities/contact/ch_1/u_1",
+        kind: "contact",
+        name: "林疏影",
+        stats: { messageCount30d: 1, groupCount: 0, refCount: 0, relationCount: 0 },
+      });
+    }
+    if (path === "/api/v1/identities/content") {
+      return ok({
+        scope: "all",
+        unscopedCount: 0,
+        hasMoreAfter: false,
+        counts: { all: 0, document: 0, table_row: 0, chat: 0, run: 0, automation: 0, file: 0 },
+        items: [],
+      });
+    }
+    return ok({ items: [] });
+  }) as never);
+
+  const prevMatchMedia = window.matchMedia;
+  let wide = true;
+  const listeners = new Set<() => void>();
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes("min-width: 960px") ? wide : query.includes("reduce"),
+    media: query,
+    onchange: null,
+    addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+    removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+
+  try {
+    const { router } = setup("/entities");
+    await waitFor(() => expect(document.querySelector("[data-directory-rail]")).not.toBeNull());
+
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(document.querySelector("[data-directory-rail]")).toBeNull());
+    expect(localStorage.getItem("morning-entities-rail-open")).toBe("false");
+
+    fireEvent.keyDown(window, { key: "[" });
+    await waitFor(() => expect(document.querySelector("[data-directory-rail]")).not.toBeNull());
+    expect(localStorage.getItem("morning-entities-rail-open")).toBe("true");
+
+    wide = false;
+    act(() => {
+      for (const fn of listeners) fn();
+    });
+    expect(document.querySelector("[data-directory-rail-drawer]")).toBeNull();
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
+    const drawer = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[data-directory-rail-drawer]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(drawer.className).toContain("w-subnav");
+    expect(document.querySelector("[data-directory-rail-backdrop]")).not.toBeNull();
+
+    const drawerBtn = within(drawer).getAllByRole("button")[0];
+    drawerBtn.focus();
+    fireEvent.keyDown(drawerBtn, { key: "Enter" });
+    fireEvent.keyDown(drawerBtn, { key: " " });
+    expect(router.state.location.pathname).toBe("/entities");
+    expect(document.querySelector("[data-quick-peek-drawer]")).toBeNull();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(document.querySelector("[data-directory-rail-drawer]")).toBeNull());
+
+    fireEvent.keyDown(window, { key: "[" });
+    await waitFor(() => expect(document.querySelector("[data-directory-rail-drawer]")).not.toBeNull());
+    fireEvent.keyDown(window, { key: "[" });
+    await waitFor(() => expect(document.querySelector("[data-directory-rail-drawer]")).toBeNull());
+
+    wide = true;
+    act(() => {
+      for (const fn of listeners) fn();
+    });
+    const rail = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[data-directory-rail]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const railBtn = within(rail).getAllByRole("button")[0];
+    railBtn.focus();
+    expect(document.activeElement).toBe(railBtn);
+
+    const openMenu = document.createElement("div");
+    openMenu.setAttribute("role", "menu");
+    openMenu.setAttribute("data-state", "open");
+    const menuItem = document.createElement("button");
+    menuItem.setAttribute("role", "menuitem");
+    menuItem.textContent = "Menu Item";
+    openMenu.appendChild(menuItem);
+    document.body.appendChild(openMenu);
+    try {
+      menuItem.focus();
+      expect(document.activeElement).toBe(menuItem);
+      const downEvt = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+      menuItem.dispatchEvent(downEvt);
+      expect(downEvt.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(menuItem);
+      const upEvt = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
+      menuItem.dispatchEvent(upEvt);
+      expect(upEvt.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(menuItem);
+    } finally {
+      openMenu.remove();
+    }
+
+    railBtn.focus();
+    expect(document.activeElement).toBe(railBtn);
+    fireEvent.keyDown(railBtn, { key: "ArrowDown" });
+    expect(document.activeElement).not.toBe(railBtn);
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(await screen.findByRole("heading", { name: "林疏影" })).toBeTruthy();
+  } finally {
+    window.matchMedia = prevMatchMedia;
+    localStorage.clear();
+  }
+});
+
 it("awaits pending sessions before navigating on Open Chat, hydrates pending 30d stats, renders recent-message skeletons, and uses compact directory column breakpoints", async () => {
   let resolveSessions!: (value: unknown) => void;
   let resolveMessages!: (value: unknown) => void;
@@ -2259,7 +2405,10 @@ it("awaits pending sessions before navigating on Open Chat, hydrates pending 30d
   await screen.findByText("林疏影");
 
   const rail = document.querySelector("[data-directory-rail]") as HTMLElement;
-  expect(rail.className).toContain("w-[208px]");
+  expect(rail.className).toContain("w-subnav");
+  expect(rail.className).toContain("bg-sidebar");
+  expect(rail.className).not.toContain("bg-sidebar/60");
+  expect(rail.className).toContain("border-border-subtle");
   const ths = Array.from(document.querySelectorAll("thead th"));
   expect(ths.some((th) => th.className.includes("@[500px]/entities-table:table-cell"))).toBe(true);
   expect(ths.some((th) => th.className.includes("@[600px]/entities-table:table-cell"))).toBe(true);

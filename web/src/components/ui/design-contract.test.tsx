@@ -19,6 +19,8 @@ import { sectionToneClass } from "@/components/table/record-page-designer";
 import { TOKEN_FALLBACK_CSS } from "@/kit/core/tokens";
 import { client } from "@/lib/api";
 import { events } from "@/lib/events";
+import { BOT_AVATAR_COLORS, BOT_AVATAR_MASCOTS } from "@/lib/bot-avatar";
+import { BOT_AVATAR_SHAPES } from "@/lib/bot-avatar-shapes";
 import { PLUGIN_THEME_TOKENS } from "@/lib/view-bridge/types";
 import { chooseLocale } from "@/locales/locale-state";
 import AssistantPage from "@/pages/assistant";
@@ -479,10 +481,11 @@ describe("design anti-drift contracts", () => {
     view.unmount();
   });
 
-  it("sets v5 slim sidebar and subnav width tokens", () => {
+  it("sets v5 slim sidebar and unified 228px subnav width tokens", () => {
     const light = parseBlockTokens(cssSource, ":root");
     expect(light.get("--sidebar-width")).toBe("200px");
-    expect(light.get("--subnav-width")).toBe("260px");
+    expect(light.get("--subnav-width")).toBe("228px");
+    expect(light.get("--subnav-width-wide")).toBe("228px");
     expect(light.get("--topbar-height")).toBe("44px");
   });
 
@@ -1627,5 +1630,103 @@ async function findUndeclaredColorUtilities(files: Array<{ rel: string; content:
         `export function S() { return <Input type="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} />; }`,
       ),
     ).toEqual([]);
+  });
+
+  it("enforces unified 228px subnav token (w-subnav), bg-sidebar, border-border-subtle, and 52px topbar left-align baseline", () => {
+    const subnavFiles = [
+      "components/automations/automation-shell.tsx",
+      "components/library/library-shell.tsx",
+      "components/entities/directory-rail.tsx",
+      "components/settings/settings-surface.tsx",
+      "pages/assistant.tsx",
+    ];
+    for (const rel of subnavFiles) {
+      const content = readFileSync(join(srcRoot, rel), "utf8");
+      expect(content, `${rel} must consume w-subnav`).toContain("w-subnav");
+      expect(content, `${rel} must use border-border-subtle`).toContain("border-border-subtle");
+      expect(content, `${rel} must not hardcode legacy 216px rail width`).not.toContain("w-[216px]");
+      expect(content, `${rel} must not hardcode legacy 208px rail width`).not.toContain("w-[208px]");
+      expect(content, `${rel} must not use translucent bg-sidebar/60 on subnav`).not.toContain("bg-sidebar/60");
+    }
+    const pageHeaderSource = readFileSync(join(srcRoot, "components/layout/page.tsx"), "utf8");
+    expect(pageHeaderSource).toContain("pl-3");
+    expect(pageHeaderSource).toContain("gap-1.5");
+    expect(pageHeaderSource).toContain("px-1.5");
+  });
+
+  it("enforces inline document mention chip align-middle and single-layer prose -1.5px midline lift", () => {
+    const chipSource = readFileSync(join(srcRoot, "components/entity-mention-chip.tsx"), "utf8");
+    const chipSpan = chipSource.slice(chipSource.indexOf("data-mention-kind={kind}"), chipSource.indexOf("data-mention-kind={kind}") + 400);
+    expect(chipSpan).toContain("align-middle");
+    expect(chipSpan).not.toContain("align-baseline");
+
+    const editorSource = readFileSync(join(srcRoot, "components/library/markdown-editor.tsx"), "utf8");
+    const portalIdx = editorSource.indexOf('setAttribute("data-mention-portal"');
+    const portalSnippet = editorSource.slice(portalIdx, portalIdx + 220);
+    expect(portalSnippet).toContain("align-middle");
+    expect(portalSnippet).not.toContain("align-baseline");
+
+    expect(cssSource).toMatch(
+      /\.prose-document \[data-mention-kind\],\s*\.prose-morning \[data-mention-kind\]\s*\{[^}]*vertical-align:\s*middle;[^}]*position:\s*relative;[^}]*top:\s*-1\.5px;/,
+    );
+    const portalCssMatch = /\.prose-document \[data-mention-portal\],\s*\.prose-morning \[data-mention-portal\]\s*\{([^}]*)\}/.exec(cssSource);
+    expect(portalCssMatch).not.toBeNull();
+    expect(portalCssMatch?.[1]).toContain("vertical-align: middle");
+    expect(portalCssMatch?.[1]).not.toContain("top:");
+  });
+
+  it("enforces append-only Style D BotAvatar preset IDs, integer-grid viewBoxes, paired swatch rules, and zero SVG blur filters", () => {
+    expect(BOT_AVATAR_MASCOTS.slice(0, 16)).toEqual([
+      "fox",
+      "cat",
+      "bear",
+      "rabbit",
+      "dog",
+      "koala",
+      "penguin",
+      "duck",
+      "owl",
+      "frog",
+      "octopus",
+      "ghost",
+      "cloud",
+      "sun",
+      "mushroom",
+      "robot",
+    ]);
+    expect(BOT_AVATAR_COLORS.slice(0, 10)).toEqual([
+      "sand",
+      "peach",
+      "rose",
+      "lavender",
+      "sky",
+      "teal",
+      "mint",
+      "slate",
+      "cocoa",
+      "charcoal",
+    ]);
+    for (const mascot of BOT_AVATAR_MASCOTS) {
+      const shapes = BOT_AVATAR_SHAPES[mascot];
+      expect(shapes.length, `empty shape list for ${mascot}`).toBeGreaterThan(0);
+      for (const shape of shapes) {
+        expect(shape.tag === "path" || shape.tag === "rect", `disallowed SVG tag for ${mascot}`).toBe(true);
+      }
+    }
+    for (const color of BOT_AVATAR_COLORS) {
+      expect(cssSource, `missing light swatch rule for ${color}`).toContain(`[data-bot-avatar-bg="${color}"]`);
+      expect(cssSource, `missing dark swatch rule for ${color}`).toContain(`.dark [data-bot-avatar-bg="${color}"]`);
+    }
+    expect(cssSource).toContain("[data-bot-avatar-bg]::after");
+    expect(cssSource).toContain(".dark [data-bot-avatar-bg]::after");
+    expect(cssSource).not.toContain("bot-avatar-detail");
+    const avatarSource = readFileSync(join(srcRoot, "components/bots/bot-avatar.tsx"), "utf8");
+    const shapesSource = readFileSync(join(srcRoot, "lib/bot-avatar-shapes.ts"), "utf8");
+    const promptEditorSource = readFileSync(join(srcRoot, "components/assistant-prompt-editor.tsx"), "utf8");
+    expect(avatarSource).toContain("BOT_AVATAR_XS_VIEWBOX");
+    expect(avatarSource).toContain("BOT_AVATAR_VIEWBOX");
+    expect(promptEditorSource).toContain("BOT_AVATAR_PILL_VIEWBOX");
+    expect(avatarSource).not.toContain("feGaussianBlur");
+    expect(shapesSource).not.toContain("feGaussianBlur");
   });
 });

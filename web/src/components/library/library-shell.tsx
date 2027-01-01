@@ -24,7 +24,7 @@ import { useLocale } from "@/locales/runtime";
 import { shellText, libraryNoticeText, wt, type LibraryNotice, type libraryEnglish } from "@/locales/library";
 import { LocalizedError } from "@/locales/localized-error";
 
-export const LIBRARY_SUBNAV_WIDTH = 216;
+export const LIBRARY_SUBNAV_WIDTH = 228;
 const sidebarStorageKey = "morning-library-sidebar-open";
 const railFoldersOpenKey = "morning-library-rail-folders-open";
 const subnavMediaQuery = "(min-width: 960px)";
@@ -117,7 +117,7 @@ type PendingWrite =
   | { kind: "delete"; path: string; parentPath?: string };
 
 /**
- * LibraryShell renders the automation-grade 216px Library subnav rail below the 44px PageHeader:
+ * LibraryShell renders the unified 228px Library subnav rail below the 44px PageHeader:
  * - Segment 1: Views & types (All items, Recent, Documents, Tables, Files & attachments)
  * - Segment 2: Pinned folders (12px indent + 1px vertical guide lines, folders only, HTML5 drop targets)
  * - Auto-collapses on wide screens when viewing a specific document/table/dashboard so docs reach 896px.
@@ -832,13 +832,15 @@ export function LibraryShell() {
                   if (isDrawer) setDrawerOpen(false);
                 }}
                 className={cn(
-                  "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   item.active
                     ? "sidebar-active font-medium text-foreground"
                     : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
                 )}
               >
-                <Icon aria-hidden className="size-[15px] shrink-0" />
+                <span className="inline-flex size-4 shrink-0 items-center justify-center opacity-80">
+                  <Icon aria-hidden className="size-3.5 shrink-0" />
+                </span>
                 <span className="min-w-0 flex-1 truncate">{item.label}</span>
                 {item.count !== undefined && (
                   <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
@@ -856,13 +858,15 @@ export function LibraryShell() {
               }}
               aria-current={isFilesActive ? "page" : undefined}
               className={cn(
-                "flex h-7 w-full items-center gap-2 rounded-control px-2 text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex h-7 w-full items-center gap-2 rounded-control px-2 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 isFilesActive
                   ? "sidebar-active font-medium text-foreground"
                   : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
               )}
             >
-              <Paperclip aria-hidden className="size-[15px] shrink-0" />
+              <span className="inline-flex size-4 shrink-0 items-center justify-center opacity-80">
+                <Paperclip aria-hidden className="size-3.5 shrink-0" />
+              </span>
               <span className="min-w-0 flex-1 truncate">{shellText("ShellFilesAttachments")}</span>
             </Link>
           )}
@@ -881,13 +885,15 @@ export function LibraryShell() {
                 if (isDrawer) setDrawerOpen(false);
               }}
               className={cn(
-                "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 !activeFileSource && !activeFileOriginChannel
                   ? "sidebar-active font-medium text-foreground"
                   : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
               )}
             >
-              <Layers aria-hidden className="size-[15px] shrink-0" />
+              <span className="inline-flex size-4 shrink-0 items-center justify-center opacity-80">
+                <Layers aria-hidden className="size-3.5 shrink-0" />
+              </span>
               <span className="min-w-0 flex-1 truncate">{filesText.sourceAll}</span>
             </button>
             <button
@@ -898,13 +904,15 @@ export function LibraryShell() {
                 if (isDrawer) setDrawerOpen(false);
               }}
               className={cn(
-                "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 activeFileSource === "local"
                   ? "sidebar-active font-medium text-foreground"
                   : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
               )}
             >
-              <Upload aria-hidden className="size-[15px] shrink-0" />
+              <span className="inline-flex size-4 shrink-0 items-center justify-center opacity-80">
+                <Upload aria-hidden className="size-3.5 shrink-0" />
+              </span>
               <span className="min-w-0 flex-1 truncate">{filesText.sourceLocal}</span>
             </button>
             {connectedChannels.map((ch) => {
@@ -919,13 +927,15 @@ export function LibraryShell() {
                     if (isDrawer) setDrawerOpen(false);
                   }}
                   className={cn(
-                    "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     selected
                       ? "sidebar-active font-medium text-foreground"
                       : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
                   )}
                 >
-                  <ChannelIcon type={ch.type} icon={ch.icon} size={15} tone="tinted" className="shrink-0" />
+                  <span className="inline-flex size-4 shrink-0 items-center justify-center">
+                    <ChannelIcon type={ch.type} icon={ch.icon} size={14} tone="tinted" className="shrink-0" />
+                  </span>
                   <span className="min-w-0 flex-1 truncate">{channelLabel(ch, ch.id)}</span>
                 </button>
               );
@@ -938,13 +948,15 @@ export function LibraryShell() {
                 if (isDrawer) setDrawerOpen(false);
               }}
               className={cn(
-                "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 activeFileSource === "unknown"
                   ? "sidebar-active font-medium text-foreground"
                   : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
               )}
             >
-              <HardDrive aria-hidden className="size-[15px] shrink-0" />
+              <span className="inline-flex size-4 shrink-0 items-center justify-center opacity-80">
+                <HardDrive aria-hidden className="size-3.5 shrink-0" />
+              </span>
               <span className="min-w-0 flex-1 truncate">{filesText.sourceUnknown}</span>
             </button>
           </section>
@@ -1029,13 +1041,15 @@ export function LibraryShell() {
                         }
                       }}
                       className={cn(
-                        "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-control px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         isCurrent
                           ? "sidebar-active font-medium text-foreground"
                           : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
                       )}
                     >
-                      <Icon aria-hidden className="size-[15px] shrink-0" />
+                      <span className="inline-flex size-4 shrink-0 items-center justify-center opacity-80">
+                        <Icon aria-hidden className="size-3.5 shrink-0" />
+                      </span>
                       <span className="min-w-0 flex-1 truncate">{dir.name}</span>
                     </button>
                   </div>
@@ -1059,13 +1073,15 @@ export function LibraryShell() {
                   aria-pressed={selected}
                   onClick={() => toggleSidebarTag(tag.name, isDrawer)}
                   className={cn(
-                    "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "flex h-7 w-full items-center gap-2 rounded-control px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     selected
                       ? "sidebar-active font-medium text-foreground"
                       : "font-normal text-sidebar-foreground hover:bg-hover hover:text-foreground",
                   )}
                 >
-                  <span aria-hidden className={cn("size-2 shrink-0 rounded-full", nodeTagColorClass(tag.name))} />
+                  <span className="inline-flex size-4 shrink-0 items-center justify-center">
+                    <span aria-hidden className={cn("size-2 shrink-0 rounded-full", nodeTagColorClass(tag.name))} />
+                  </span>
                   <span className="min-w-0 flex-1 truncate">{tag.name}</span>
                   <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
                     {tag.count}
@@ -1100,7 +1116,7 @@ export function LibraryShell() {
                   <aside
                     aria-label={shellText("ShellLibrary")}
                     data-library-subnav=""
-                    className="hidden w-[216px] shrink-0 flex-col overflow-hidden border-r border-border-subtle bg-sidebar text-sidebar-foreground subnav:flex"
+                    className="hidden w-subnav shrink-0 flex-col overflow-hidden border-r border-border-subtle bg-sidebar text-sidebar-foreground subnav:flex"
                   >
                     {panelContent(false)}
                   </aside>
@@ -1118,7 +1134,7 @@ export function LibraryShell() {
                       aria-modal="true"
                       aria-label={shellText("ShellLibrary")}
                       data-library-subnav-drawer=""
-                      className="absolute inset-y-0 left-0 z-40 flex w-[216px] max-w-[85vw] flex-col overflow-hidden border-r border-border-subtle bg-sidebar text-sidebar-foreground shadow-peek subnav:hidden"
+                      className="absolute inset-y-0 left-0 z-40 flex w-subnav max-w-[85vw] flex-col overflow-hidden border-r border-border-subtle bg-sidebar text-sidebar-foreground shadow-peek subnav:hidden"
                     >
                       {panelContent(true)}
                     </aside>

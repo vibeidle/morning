@@ -21,6 +21,7 @@ import { FieldIcon } from "./field-icon";
 import { TableSelect } from "./table-select";
 import { useOptionalAdmin } from "@/lib/auth";
 import { copyTextToClipboard } from "@/lib/clipboard";
+import { shareableLibraryURL } from "@/lib/library";
 import { isPanelMountAccepted, localizePluginTitle, pluginListQuery } from "@/lib/plugins";
 import { effectiveRecordPageMode } from "./record-page";
 import type { LayoutPatch } from "@/lib/library-fields";
@@ -437,7 +438,7 @@ export function ViewTabs({
 
   const copyViewLink = (id: string) => {
     void copyTextToClipboard(
-      `${location.origin}/library?nodeID=${encodeURIComponent(table.id)}&view=${encodeURIComponent(id)}`,
+      shareableLibraryURL({ id: table.id, kind: "table", view: id }),
     ).catch(() => undefined);
   };
 

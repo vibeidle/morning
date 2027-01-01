@@ -71,6 +71,7 @@ beforeEach(() => {
   respondWithNewSession = undefined;
   autoRespond = false;
   listeners.clear();
+  localStorage.setItem("morning-chat-history-open", "true");
   vi.spyOn(events, "subscribe").mockImplementation((fn) => {
     listeners.add(fn);
     return () => {
@@ -318,7 +319,7 @@ it("keeps the focused composer editor mounted through the first send", async () 
   }
 });
 
-it("shows one new conversation action beside expanded history and one in the header when collapsed", async () => {
+it("defaults history sidebar closed on first visit, persists expansion, and shows one new conversation action in header when collapsed or sidebar when expanded", async () => {
   const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
   const originalUAData = Object.getOwnPropertyDescriptor(window.navigator, "userAgentData");
   const setPlatform = (platform: string) => {
@@ -327,17 +328,26 @@ it("shows one new conversation action beside expanded history and one in the hea
   };
   try {
     autoRespond = true;
+    localStorage.removeItem("morning-chat-history-open");
     setPlatform("Win32");
     setup("/assistant");
-    const sidebarAction = await screen.findByRole("link", { name: assistantText.newConversation });
-    expect(sidebarAction.closest("aside")).toBeTruthy();
+    const initialHeaderAction = await screen.findByRole("link", { name: assistantText.newConversation });
+    expect(initialHeaderAction.closest("aside")).toBeNull();
+    expect(document.querySelector("aside")).toBeNull();
 
     fireEvent.keyDown(window, { key: "\\", code: "Backslash", metaKey: true, shiftKey: true });
-    expect(screen.getByRole("link", { name: assistantText.newConversation }).closest("aside")).toBeTruthy();
+    expect(screen.getByRole("link", { name: assistantText.newConversation }).closest("aside")).toBeNull();
+
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
+    const sidebarAction = await screen.findByRole("link", { name: assistantText.newConversation });
+    expect(sidebarAction.closest("aside")).toBeTruthy();
+    expect(localStorage.getItem("morning-chat-history-open")).toBe("true");
+    expect(screen.getAllByRole("link", { name: assistantText.newConversation })).toHaveLength(1);
 
     fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
     const headerAction = await screen.findByRole("link", { name: assistantText.newConversation });
     expect(headerAction.closest("aside")).toBeNull();
+    expect(localStorage.getItem("morning-chat-history-open")).toBe("false");
     expect(screen.getAllByRole("link", { name: assistantText.newConversation })).toHaveLength(1);
 
     setPlatform("MacIntel");
@@ -347,6 +357,7 @@ it("shows one new conversation action beside expanded history and one in the hea
     fireEvent.keyDown(window, { key: "\\", code: "Backslash", metaKey: true, shiftKey: true });
     const reopenedSidebarAction = await screen.findByRole("link", { name: assistantText.newConversation });
     expect(reopenedSidebarAction.closest("aside")).toBeTruthy();
+    expect(localStorage.getItem("morning-chat-history-open")).toBe("true");
   } finally {
     if (originalPlatform) Object.defineProperty(window.navigator, "platform", originalPlatform);
     else delete (window.navigator as unknown as Record<string, unknown>).platform;

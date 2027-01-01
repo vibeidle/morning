@@ -62,7 +62,7 @@ export function Avatar({ name, id, src, size = 32, className }: { name?: string;
   return (
     <span
       className={cn(
-        "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--avatar-bg-light)] font-medium text-[var(--avatar-fg-light)] select-none dark:bg-[var(--avatar-bg-dark)] dark:text-[var(--avatar-fg-dark)]",
+        "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--avatar-bg-light)] font-medium leading-none text-[var(--avatar-fg-light)] select-none dark:bg-[var(--avatar-bg-dark)] dark:text-[var(--avatar-fg-dark)]",
         className,
       )}
       style={{

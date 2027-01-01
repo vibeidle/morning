@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { BacklinksSection } from "@/components/library/backlinks-section";
 import { RecordHeaderPluginActions } from "@/components/plugins/table-plugin-actions";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import { readOnly, libraryLink } from "@/lib/library";
+import { readOnly, shareableLibraryURL } from "@/lib/library";
 import type { LibraryRefs } from "@/lib/library-refs";
 import { readRowsWindow, referenceKind, rowTitle, type FieldInfo, type Row, type Table, type View } from "@/lib/library-rows";
 import { cn, formatRelative } from "@/lib/utils";
@@ -566,8 +566,7 @@ export function RecordOpenPage({
           <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (confirm || about) event.preventDefault(); }}>
             <DropdownMenuItem disabled={!row || !deleteRow || deleting} destructive onSelect={() => row && setConfirm({ row, name })}>{wt("DeleteRow")}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => {
-              const href = libraryLink(`morning://tables/${encodeURIComponent(table.id)}/rows/${encodeURIComponent(rowID)}`);
-              if (href) copy(new URL(href, location.origin).href);
+              copy(shareableLibraryURL({ id: table.id, kind: "table", row: rowID }));
             }}>{wt("CopyLink")}</DropdownMenuItem>
             <DropdownMenuItem disabled={!row || !table.fields.length} onSelect={() => setAbout(title?.id ?? ordered[0]?.id)}>{wt("AboutValue")}</DropdownMenuItem>
           </DropdownMenuContent>

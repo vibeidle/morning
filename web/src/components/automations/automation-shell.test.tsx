@@ -111,7 +111,7 @@ describe("AutomationWorkbenchLayout shell contract", () => {
       expect(body!.className).toContain("relative");
       expect(drawer.className).toContain("absolute");
       expect(drawer.className).toContain("inset-y-0");
-      expect(drawer.className).toContain("w-[216px]");
+      expect(drawer.className).toContain("w-subnav");
       expect(drawer.className).not.toContain("top-11");
       expect(drawer.className).not.toContain("fixed");
       expect(backdrop!.className).toContain("absolute");
@@ -128,7 +128,7 @@ describe("AutomationWorkbenchLayout shell contract", () => {
     }
   });
 
-  it("renders a 216px wide filter rail with 28px rows, list breadcrumb '自动化', and zero count fetches for non-admins", async () => {
+  it("renders a 228px wide filter rail with 28px rows, 12px labels, list breadcrumb '自动化', and zero count fetches for non-admins", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const prevMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", {
@@ -185,9 +185,10 @@ describe("AutomationWorkbenchLayout shell contract", () => {
         expect(el).not.toBeNull();
         return el!;
       });
-      expect(subnav.className).toContain("w-[216px]");
+      expect(subnav.className).toContain("w-subnav");
       const filterRow = screen.getByRole("button", { name: /全部/ });
       expect(filterRow.className).toContain("h-7");
+      expect(filterRow.className).toContain("text-xs");
 
       const breadcrumbNav = screen.getByRole("navigation", { name: "面包屑导航" });
       expect(breadcrumbNav.textContent).toContain("自动化");

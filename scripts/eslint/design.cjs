@@ -7,6 +7,7 @@ const rawPaletteColorPattern =
 const arbitraryColorPattern =
   /\b(?:bg|text|border|ring|fill|stroke|outline|decoration|divide|from|via|to)-\[(?:#[0-9a-fA-F]{3,8}|(?:rgba?|hsla?|oklch)\()/i;
 const nowrapTokenPattern = /\bwhitespace-nowrap\b/;
+const shareablePathPrefixPattern = /^\/(?:library(?=[/?#]|$)|files\/)/;
 
 const nativeDialogs = new Set(["alert", "confirm", "prompt"]);
 const globalOwners = new Set(["window", "globalThis", "self"]);
@@ -390,6 +391,84 @@ const noConditionalLiveRegion = {
   },
 };
 
+function isLocationOriginExpr(node, sourceCode, allowConst = true) {
+  if (!node) return false;
+  if (node.type === "ChainExpression") return isLocationOriginExpr(node.expression, sourceCode, allowConst);
+  if (node.type === "MemberExpression" && memberName(node) === "origin") {
+    const obj = node.object;
+    if (obj?.type === "Identifier" && obj.name === "location" && !findBinding(sourceCode, obj)) return true;
+    if (
+      obj?.type === "MemberExpression" &&
+      memberName(obj) === "location" &&
+      obj.object?.type === "Identifier" &&
+      globalOwners.has(obj.object.name) &&
+      !findBinding(sourceCode, obj.object)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (!allowConst || node.type !== "Identifier") return false;
+  const def = findBinding(sourceCode, node);
+  if (def?.type !== "Variable" || def.parent.kind !== "const" || def.node.id.type !== "Identifier") return false;
+  return isLocationOriginExpr(def.node.init, sourceCode, false);
+}
+
+function leadingStaticString(node) {
+  if (!node) return undefined;
+  const direct = literalValue(node);
+  if (typeof direct === "string") return direct;
+  if (node.type === "TemplateLiteral") return node.quasis[0]?.value.cooked ?? node.quasis[0]?.value.raw;
+  return undefined;
+}
+
+function flattenPlusOperands(node, out = []) {
+  if (node?.type === "BinaryExpression" && node.operator === "+") {
+    flattenPlusOperands(node.left, out);
+    flattenPlusOperands(node.right, out);
+  } else if (node) {
+    out.push(node);
+  }
+  return out;
+}
+
+const noRawShareOrigin = {
+  meta: {
+    messages: {
+      rawShareOrigin:
+        "Do not build shareable /library or /files/ URLs from location.origin (leaks mygo://localhost on desktop). Use shareableLibraryURL(), shareableFileURL(), or shareableHeadingAnchorURL() from @/lib/library.",
+    },
+  },
+  create(context) {
+    const sourceCode = context.sourceCode;
+    return {
+      TemplateLiteral(node) {
+        for (let i = 0; i < node.expressions.length; i++) {
+          if (!isLocationOriginExpr(node.expressions[i], sourceCode)) continue;
+          const nextText = node.quasis[i + 1]?.value.cooked ?? node.quasis[i + 1]?.value.raw ?? "";
+          if (shareablePathPrefixPattern.test(nextText)) {
+            context.report({ node, messageId: "rawShareOrigin" });
+            return;
+          }
+        }
+      },
+      BinaryExpression(node) {
+        if (node.operator !== "+") return;
+        if (node.parent?.type === "BinaryExpression" && node.parent.operator === "+") return;
+        const operands = flattenPlusOperands(node);
+        for (let i = 0; i < operands.length - 1; i++) {
+          if (!isLocationOriginExpr(operands[i], sourceCode)) continue;
+          const nextText = leadingStaticString(operands[i + 1]);
+          if (typeof nextText === "string" && shareablePathPrefixPattern.test(nextText)) {
+            context.report({ node, messageId: "rawShareOrigin" });
+            return;
+          }
+        }
+      },
+    };
+  },
+};
+
 module.exports = {
   "no-raw-colors": noRawColors,
   "no-native-dialogs": noNativeDialogs,
@@ -399,4 +478,5 @@ module.exports = {
   "table-chrome-nowrap": tableChromeNowrap,
   "no-field-id-override": noFieldIdOverride,
   "no-conditional-live-region": noConditionalLiveRegion,
+  "no-raw-share-origin": noRawShareOrigin,
 };
