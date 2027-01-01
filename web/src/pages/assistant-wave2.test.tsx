@@ -51,7 +51,7 @@ const listeners = new Set<(event: CloudEvent) => void>();
 beforeEach(() => {
   chooseLocale("zh-Hans");
   listeners.clear();
-  localStorage.removeItem("morning-chat-history-open");
+  localStorage.setItem("morning-chat-history-open", "true");
   vi.spyOn(events, "subscribe").mockImplementation((fn) => {
     listeners.add(fn);
     return () => {
@@ -1472,5 +1472,37 @@ it("M1 follow-up: refreshes mixedSessions when message.created hits a 101st sess
     expect(await within(aside).findByRole("link", { name: /第 101 条归档会话/ })).toBeTruthy();
   } finally {
     queryClient.clear();
+  }
+});
+
+it("defaults Chat subnav collapsed when localStorage is empty and remembers expanded state across remount", async () => {
+  localStorage.removeItem("morning-chat-history-open");
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/bots") return ok({ items: [] });
+    if (path === "/api/v1/chat/config") return ok({ modelID: "", reasoning: "", recentMessages: 20, maxSteps: 32, timeoutSeconds: 1800 });
+    if (path === "/api/v1/models" || path === "/api/v1/skills") return ok({ items: [], pagination: {} });
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" });
+    if (path === "/api/v1/chat/sessions") return ok({ items: [], pagination: {} });
+    return ok({ items: [], pagination: {} });
+  }) as never);
+
+  const first = setup("/assistant");
+  try {
+    await screen.findByRole("textbox", { name: assistantText.message });
+    expect(document.querySelector("aside")).toBeNull();
+
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(document.querySelector("aside")).not.toBeNull());
+    expect(localStorage.getItem("morning-chat-history-open")).toBe("true");
+  } finally {
+    first.queryClient.clear();
+    cleanup();
+  }
+
+  const second = setup("/assistant");
+  try {
+    await waitFor(() => expect(document.querySelector("aside")).not.toBeNull());
+  } finally {
+    second.queryClient.clear();
   }
 });

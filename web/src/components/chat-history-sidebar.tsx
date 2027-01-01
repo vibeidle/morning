@@ -37,12 +37,10 @@ function isDockedViewport(): boolean {
 
 function readInitialHistoryOpen(): boolean {
   try {
-    const stored = localStorage.getItem(historyStorageKey);
-    if (stored === "false") return false;
+    return localStorage.getItem(historyStorageKey) === "true";
   } catch {
-    return true;
+    return false;
   }
-  return true;
 }
 
 function writeStoredHistoryOpen(open: boolean) {

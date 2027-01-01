@@ -103,6 +103,8 @@ test("creates a conversation, verifies reload persistence, and renames, searches
   await loginAsAdmin(page);
   await page.goto("/assistant");
   await expect(page.locator("[data-assistant-empty]")).toBeVisible();
+  const history = page.getByRole("complementary", { name: assistantLabels.conversationHistory });
+  await expect(history).toHaveCount(0);
 
   const prompt = "Summarize Q4 engineering milestone alpha";
   const input = page.locator("[data-assistant-composer] [data-composer-input]");
@@ -122,7 +124,8 @@ test("creates a conversation, verifies reload persistence, and renames, searches
   await expect(transcript).toContainText(prompt);
   await expect(transcript).toContainText("Deterministic assistant reply #1");
 
-  const history = page.getByRole("complementary", { name: assistantLabels.conversationHistory });
+  await page.getByRole("button", { name: assistantLabels.toggleHistory }).click();
+  await expect(history).toBeVisible();
   const sessionLink = history.locator(`a[href="/assistant/${sessionID}"]`);
   await expect(sessionLink).toBeVisible();
   const sessionRow = sessionLink.locator("..");
